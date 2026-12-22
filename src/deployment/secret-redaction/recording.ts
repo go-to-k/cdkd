@@ -18,42 +18,6 @@ import {
 import { mergeReferenceProvenance, shareReferenceProvenance } from './reference-provenance.js';
 import { physicalNameCopiesOf, recordPhysicalNameCopy } from './physical-name-copies.js';
 
-/**
- * RECORDING and REGISTRATION as one mechanism (go-to-k/cdkd#5048, stage 3 of
- * go-to-k/cdkd#1940).
- *
- * A pass's recording is its map (plaintext -> expression, or `SECRET_MASK`)
- * PLUS side tables keyed by the map INSTANCE ({@link RECORDING_KINDS}). A
- * second map that records on the pass's behalf (an
- * export name resolved through its own map, a pass map folded into an
- * accumulator) used to carry each table by its own helper, so a table nobody
- * named was dropped, and a carry placed after a throw or a `continue` dropped
- * everything (#1940's examples). Here every such map states, per kind, what
- * reaches the pass:
- *
- * - The ENTRIES always do, and so do the LOG-ONLY needles of a live scope:
- *   they are what every masker (log lines, error text, the deploy report)
- *   reads, so a value registered through a scope is registered with every
- *   masker of the pass. Neither is a policy choice.
- * - Every other kind is `carry` or `withhold`, in a {@link RecordingPolicy}
- *   that names ALL of them: a kind added to {@link RECORDING_KINDS} is a
- *   compile error at every scope and fold until each decides.
- *
- * A LIVE scope ({@link openRecordingScope}) has no release step: entries are
- * written through as they are recorded and a carried table IS the pass's
- * table, so nothing depends on a `finally` running, and a part the drain cap
- * stopped waiting for still lands when it records late (go-to-k/cdkd#2814,
- * where a merge-back in a `finally` dropped exactly that record).
- *
- * The persistence choke point (`redactForState`) refuses a scope's map as its
- * `secrets`: the scope's own tables are a SUBSET of the pass by design, so a
- * writer persisting with one would miss what the pass recorded elsewhere.
- *
- * Not yet under a policy: the per-pass POSITIONAL evidence (resolver
- * outcomes, nested-stack parameter expressions and reads, cross-stack
- * associations, intrinsic leaf resolutions, attribute id copies). A site that
- * needs one carries it by its own helper (`mirrorInheritedParameterReads`).
- */
 export const RECORDING_KINDS = [
   'pairs',
   'log-only',
@@ -66,13 +30,10 @@ export const RECORDING_KINDS = [
 
 export type RecordingKind = (typeof RECORDING_KINDS)[number];
 
-/** Per kind: does the pass receive it? Every kind is named, none defaulted. */
 export type RecordingPolicy = Readonly<Record<RecordingKind, 'carry' | 'withhold'>>;
 
-/** A live scope's policy: its log-only needles always reach the pass's maskers. */
 export type LiveScopePolicy = RecordingPolicy & { readonly 'log-only': 'carry' };
 
-/** A map that records on behalf of a pass, and the pass it records for. */
 export interface RecordingScope {
   readonly secrets: RecordedSecretValues;
   readonly pass: RecordedSecretValues;
@@ -80,16 +41,7 @@ export interface RecordingScope {
 
 const scopeMaps = new WeakSet<RecordedSecretValues>();
 
-/**
- * A map holding its OWN entries that also writes each through to its pass the
- * moment it is recorded. Only the INSERTING operations write through: `set` is
- * the one a recorder performs (grepped: no resolver path calls `delete` or
- * `clear` on a recording map), and a `delete` here would leave the pass one
- * needle too many, which over-redacts rather than leaks. Node 26's
- * `getOrInsert` / `getOrInsertComputed` insert too, and inherited they would
- * record into this map alone — the pass would miss the needle — so they route
- * through `set`.
- */
+/** Node 26 `getOrInsert*` must route through `set`, or the pass misses the needle. */
 class WriteThroughSecrets extends Map<string, string> {
   private readonly pass: RecordedSecretValues;
 
@@ -116,17 +68,8 @@ class WriteThroughSecrets extends Map<string, string> {
 }
 
 /**
- * Open a LIVE recording scope over `pass`: a map whose own entries stay exact
- * (what a DECISION about this one resolution reads, e.g. "did a secret go into
- * this export name") while every entry and log-only needle it records is the
- * pass's at once, and each kind `policy` carries shares the pass's table.
- * A withheld kind stays on the scope only, which `policy` must justify at
- * the call site.
- *
- * `carry` SHARES a table, so it is wider than {@link foldRecording}'s for
- * `mask-only-marks`: the fold carries a mark only for a plaintext `to` holds
- * as mask-only, while a shared table holds every mark the scope records. No
- * scope carries this kind today; one that does inherits the wider reading.
+ * `carry` shares the table, so for `mask-only-marks` it is wider than `foldRecording`, which
+ * carries only marks `to` holds as mask-only.
  */
 export function openRecordingScope(
   pass: RecordedSecretValues,
@@ -143,14 +86,8 @@ export function openRecordingScope(
   return { secrets, pass };
 }
 
-/** The kinds a live scope may share or withhold (log-only is always shared). */
 type SharedKind = Exclude<RecordingKind, 'log-only'>;
 
-/**
- * How a live scope SHARES each kind with its pass. A `Record` over every
- * kind but log-only, so a kind added to {@link RECORDING_KINDS} without a
- * sharer is a compile error here, never a `carry` silently ignored.
- */
 const SCOPE_SHARERS: Readonly<
   Record<SharedKind, (scope: RecordedSecretValues, pass: RecordedSecretValues) => void>
 > = {
@@ -168,17 +105,10 @@ const SCOPE_SHARERS: Readonly<
   'secret-consumption': shareSecretConsumption,
 };
 
-/** Is `secrets` a live scope's map (never a pass to persist with)? */
 export function isRecordingScope(secrets: RecordedSecretValues): boolean {
   return scopeMaps.has(secrets);
 }
 
-/**
- * Fold `from`'s recording into `to` NOW: every entry, then each kind `policy`
- * carries. For an accumulator built from several pass maps (the deploy's
- * outputs bag). Repeating a fold is safe: an entry re-set keeps its insertion
- * order, and an unchanged pair is left alone (`recordResolvedPair`).
- */
 export function foldRecording(
   from: RecordedSecretValues,
   to: RecordedSecretValues,
@@ -194,10 +124,8 @@ export function foldRecording(
 }
 
 /**
- * How {@link foldRecording} carries each kind, run in this order after the
- * entries (a mask-only mark is carried only for a plaintext `to` holds as
- * mask-only). A `Record` over every kind, so a kind added to
- * {@link RECORDING_KINDS} without a carrier is a compile error here.
+ * Runs after the entries, in this order: a mask-only mark is carried only for a plaintext `to`
+ * already holds as mask-only.
  */
 const FOLD_CARRIERS: Readonly<
   Record<RecordingKind, (from: RecordedSecretValues, to: RecordedSecretValues) => void>
@@ -215,12 +143,6 @@ const FOLD_CARRIERS: Readonly<
   'secret-consumption': carrySecretConsumption,
 };
 
-/**
- * The resolver's ONE recording of a resolved secret: the value-keyed entry
- * and, unless the value was read at a pinned generation, the pair keyed by
- * expression (go-to-k/cdkd#2485), in one call so neither can be written
- * without the other.
- */
 export function recordSecretResolution(
   secrets: RecordedSecretValues,
   expression: string,

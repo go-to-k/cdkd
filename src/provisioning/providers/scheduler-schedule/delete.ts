@@ -34,22 +34,8 @@ import {
 } from './shared.js';
 
 /**
- * go-to-k/cdkd#4275: delete a schedule whose recorded GroupName is redacted
- * (a secret reference or its mask), which names no group. Every schedule
- * named `physicalId` is listed across all groups, and the one whose
- * `GetSchedule` {@link ScheduleIdentity} is the recorded one is deleted in its
- * group. The comparison reads `GetSchedule`, the API the date was recorded
- * from, never the listing's own copy.
- *
- * No schedule of the name carrying the recorded DATE, on a second complete
- * listing a moment later too, means the schedule is gone, so the record goes,
- * with a warning. One carrying the date whose target or role differs (edited
- * outside cdkd) is not proof of either, so the delete is skipped and the
- * record kept. Both listings read every page and are region-checked first,
- * since a client in another region would list nothing; a record with no
- * region to check against (one written before state recorded it) is skipped
- * instead and keeps its record. More than one match is refused. No AWS text
- * is quoted and no group is logged.
+ * "Gone" needs two complete, region-checked listings with no dated match; identity is read via
+ * GetSchedule, never the listing copy. Never log groups.
  */
 export async function deleteByRecordedIdentity(
   this: SchedulerScheduleProvider,
@@ -85,14 +71,8 @@ export async function deleteByRecordedIdentity(
         error instanceof Error ? error : undefined
       )
     );
-    // The read and the delete return on `ResourceNotFoundException` before
-    // reaching here, so the one `*NotFound` left is a failed LISTING, which
-    // is not this method's proof of "gone" (two complete listings with no
-    // match). The wrap carries the class, which satisfies the "already
-    // deleted" classifiers' `ResourceNotFoundException` needle and would
-    // drop the record unproven, so mark it not gone: they check the marker
-    // first (go-to-k/cdkd#5222, #5228). A listing that failed on a racing
-    // group delete keeps its retry, which re-lists.
+    // A failed listing's `NotFound` class would read as "already deleted" and drop the record, so
+    // mark it not gone.
     return error instanceof Error && error.name.includes('NotFound')
       ? markNotGone(wrapped)
       : wrapped;
@@ -125,7 +105,6 @@ export async function deleteByRecordedIdentity(
       try {
         live = await this.readIdentity(physicalId, group);
       } catch (error) {
-        // Deleted between the listing and this read: not this schedule.
         if (error instanceof ResourceNotFoundException) continue;
         throw wrapDeleteError('reading a schedule of its name', error);
       }
@@ -135,8 +114,6 @@ export async function deleteByRecordedIdentity(
     return { matches, datedOnly };
   };
   let found = await findMatches();
-  // Once more, a moment later, before concluding "gone": a listing can lag a
-  // recent write.
   if (found.matches.length === 0 && found.datedOnly === 0) {
     await this.sleep(this.readBackDelaysMs[0] ?? 0);
     found = await findMatches();
@@ -184,10 +161,7 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // go-to-k/cdkd#3952: the recorded GroupName addresses the schedule.
   const redactedFields = redactedDeleteAddressFields({ GroupName: properties?.['GroupName'] });
-  // go-to-k/cdkd#4275: a redacted group is found by the recorded creation
-  // date instead, when the record holds one.
   const recordedCreation = recordedCreationDate(context?.recordedAttributes);
   if (redactedFields.length > 0 && recordedCreation !== undefined) {
     return this.deleteByRecordedIdentity(
@@ -202,25 +176,9 @@ export async function deleteImpl(
   if (skip) return skip;
   const groupName = this.groupNameOf(properties);
   if (properties === undefined) {
-    // A degraded state record without properties cannot recover the group.
-    // The delete below targets the DEFAULT group; a custom-group schedule
-    // would then hit the NotFound-idempotent branch and be left behind —
-    // surface that instead of staying silent (the #961 orphan shape).
-    // The manual-recovery hint names a DELETE, which makes it the
-    // highest-consequence paste in this file, and `physicalId` is a
-    // `state.json` value. Same treatment as the issue [#2610] replacement
-    // advice: sanitize, shell-quote, and SUPPRESS the command when
-    // sanitizing changes the id, because a delete naming a sanitized name
-    // would remove a DIFFERENT schedule. It was previously interpolated
-    // UNQUOTED, so a name carrying a space split the arguments.
     const safeId = displaySafe(physicalId, { asciiOnly: true });
-    // A clause break in the name (`: `, `. `, ...) lets a pasted selection
-    // start INSIDE the shell quotes, so such a name is never printed, in the
-    // command or in the prose (go-to-k/cdkd#3950). Nor is one that is not
-    // inert with its quotes stripped (go-to-k/cdkd#4205): an apostrophe in
-    // whatever the operator pastes with the hint flips the quote parity.
-    // Nor is one the aws CLI itself acts on, e.g. a `file://` prefix or a
-    // leading `-` (go-to-k/cdkd#4199).
+    // Never print a name, in the command or the prose, unless it has no clause break, is inert
+    // when pasted without its quotes, and is a literal to the aws CLI.
     const nameShowable =
       !!safeId &&
       safeId === physicalId &&
@@ -232,12 +190,6 @@ export async function deleteImpl(
         `${withPasteableAwsProfile('aws scheduler delete-schedule')} --name ${shellQuote(safeId)} --group-name '<group>'`
       : `If the schedule lives in a custom group, delete it manually via the console: the ` +
         `name recorded for it cannot be reproduced safely on a command line.`;
-    // Neither value goes inside a hand-written `'...'` unless it is a plain
-    // identifier (go-to-k/cdkd#3950): `safeId` keeps `'`, `;` and `$( )`, so
-    // a `'` in it closed cdkd's quote. A name the manual hint can print is
-    // shown the way the hint prints it, through `shellQuote`, so the two
-    // agree; anything else, including an empty or unrenderable name, is
-    // described. The logical id is a `state.json` key, described likewise.
     const shownName = isPasteableIdent(physicalId)
       ? `'${physicalId}'`
       : nameShowable

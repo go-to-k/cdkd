@@ -20,34 +20,6 @@ import type { EcsRunState } from './types.js';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Start the loopback forwarder that OWNS a task container's network namespace
- * (go-to-k/cdkd#6142), before the container itself: on the task network, with
- * the container's network aliases, port publishes, host mappings and links,
- * which Docker refuses on a `--network container:` joiner. Resolves `true`
- * once it reports READY; the caller then starts the container in its
- * namespace, so the app's first AWS call cannot race the forwarder.
- *
- * The forwarder is recorded in {@link EcsRunState.forwarders} as soon as its
- * `docker run` returns, so a ^C during the readiness wait removes it too.
- * It shares no PID namespace with the container (the app keeps PID 1), so it
- * outlives the container and `cleanupEcsRun` removes it after the containers.
- *
- * When the forwarder's `docker run` itself fails, the cause is the container's
- * own network identity as often as the endpoint (a host port in use moved to
- * the forwarder with `-p`), so under `--aws-emulator` it throws the same
- * `docker run failed for container` error the container's own start would.
- * Under `forward` it is warned about like any forwarder failure, and the
- * container's own start reports a port clash under its own name.
- *
- * When the forwarder runs but reports FAIL, or never reports, it is removed.
- * Under `--aws-emulator`, and in mixed mode for a container that uses the
- * re-signing sidecar, that throws (nothing of the container has started
- * yet); under `forward` it is a warning (once per port per run for a FAIL
- * report, once per container for a start failure) and resolves
- * `false`: the caller starts the container on its own network endpoint,
- * without a forwarder, as before.
- */
 export async function startNamespaceForwarder(
   state: EcsRunState,
   forwarder: { name: string; container: string; namespace: LoopbackForwarderNamespace },
@@ -61,13 +33,8 @@ export async function startNamespaceForwarder(
       : wiring.mixed
         ? `--aws-emulator ${wiring.mixed.emulatorEndpoint.url} (mixed mode)`
         : 'The AWS endpoint override (AWS_ENDPOINT_URL*)';
-  // AWS Emulator mixed mode (go-to-k/cdkd#6150): the re-signing sidecar's
-  // port is served by the sidecar, not the TCP forwarder, and a container
-  // that uses it asked for the emulator, so a failure is fatal there as under
-  // `--aws-emulator`.
   const plan = loopbackForwarderPlan(wiring, ports);
   const fatal = wiring.mode === 'emulator' || plan.resignConfigHostPath !== undefined;
-  // Pull the image first, outside the tracked step: a pull creates nothing.
   await prepareLocalLoopbackForwarder(wiring);
   const { name } = forwarder;
   const args = buildNamespaceOwnerForwarderDockerArgs({
@@ -99,8 +66,6 @@ export async function startNamespaceForwarder(
     // A failed `docker run -d` can still have created the container.
     await removeNamespaceForwarder(state, name);
     if (fatal) throw err;
-    // `forward`: the container starts on its own endpoint as before. A host
-    // port clash then fails ITS `docker run`, under its own name.
     return failed(state, fatal, `start:${containerName}`, `${label}: ${(err as Error).message}`);
   }
   let result: LoopbackForwarderResult;
@@ -108,7 +73,6 @@ export async function startNamespaceForwarder(
     result = await awaitLoopbackForwarderStatus(name);
   } catch (err) {
     if (state.closing) throw interruptedError();
-    // The forwarder exited before reporting, or never reported.
     await removeNamespaceForwarder(state, name);
     return failed(state, fatal, `start:${containerName}`, `${label}: ${(err as Error).message}`);
   }
@@ -123,7 +87,6 @@ export async function startNamespaceForwarder(
   );
 }
 
-/** `docker run -d` the forwarder; the failure text never carries the argv. */
 async function runForwarderContainer(args: string[], containerName: string): Promise<string> {
   try {
     return (await execFileAsync(getDockerCmd(), args)).stdout.trim();
@@ -134,11 +97,6 @@ async function runForwarderContainer(args: string[], containerName: string): Pro
   }
 }
 
-/**
- * Remove the forwarder `name` and forget it: one that failed, or whose
- * container never started, owns a namespace nothing joins (it would hold the
- * container's published ports, even under `--keep-running`).
- */
 export async function removeNamespaceForwarder(state: EcsRunState, name: string): Promise<void> {
   await removeContainer(name);
   state.forwarders = state.forwarders.filter((f) => f.name !== name);

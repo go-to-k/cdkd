@@ -35,19 +35,7 @@ import {
 } from './common.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-/**
- * The client the five tokenless creates go through (issue #2080): SDK
- * retries on, except a 5xx (`withoutServerErrorRetries`). Separate so every
- * other call keeps the full SDK retry, and built in the shared client's
- * REGION (read from it, as `config.region()` resolves it) so the create
- * cannot land in another region than the calls around it. The PROMISE is
- * cached, so two creates on a cold provider build one client; a rejected
- * region read is not cached, so the next create retries it.
- *
- * A shared client that is not an `EC2Client` -- a unit-test double, like
- * the `?? ec2` fallback in the constructor -- is used as is: `AwsClients`
- * always supplies a real one.
- */
+/** Must use the shared client's region. Cache the promise, but not a rejected region read. */
 export function getCreateClient(this: EC2Provider): Promise<EC2Client> {
   const shared = this.ec2Client;
   if (!(shared instanceof EC2Client)) return Promise.resolve(shared);
@@ -62,14 +50,8 @@ export function getCreateClient(this: EC2Provider): Promise<EC2Client> {
 }
 
 /**
- * Issue #2080: after an attempt at one of the tokenless creates ended
- * AMBIGUOUS (a 5xx: EC2 may have made the resource and lost the answer),
- * name the resources that could be its orphan: tagged as that attempt could
- * have left them (see {@link mayBeLostCreate}), matching what the create
- * sent, and not created by
- * this process. EC2 reports no creation time for any of the four types, so
- * the report is the undated one -- a read command per candidate, no delete
- * command (`orphan-report.ts`). Never throws.
+ * EC2 reports no creation time for these types: print read commands only, never delete commands.
+ * Never throws.
  */
 export async function reportPossibleEc2Orphans(
   this: EC2Provider,
@@ -83,7 +65,6 @@ export async function reportPossibleEc2Orphans(
     noun: string;
     afterward?: string;
     list: () => Promise<OrphanIds>;
-    /** The `aws ec2` read command for one id, ending in `regionArg`. */
     inspect: (
       aws: ReturnType<typeof pasteableAwsCommand>,
       id: string,
@@ -105,15 +86,6 @@ export async function reportPossibleEc2Orphans(
   });
 }
 
-/**
- * VPCs with the same primary CIDR (compared host-bit-cleared, as EC2 may
- * store it), untagged or carrying exactly the tags the create sent
- * (`sent`), not a default VPC. A VPC CIDR can repeat across VPCs, so a
- * replayed `CreateVpc` is a second VPC. An IPAM-allocated VPC
- * (go-to-k/cdkd#5633) declares no CIDR: its candidates are the VPCs the
- * pool itself allocates to (`GetIpamPoolAllocations`), under the same tag
- * and default-VPC filters.
- */
 export async function reportPossibleOrphanVpcs(
   this: EC2Provider,
   logicalId: string,
@@ -125,8 +97,6 @@ export async function reportPossibleOrphanVpcs(
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const wanted =
     'cidrBlock' in match ? (canonicalizeIpv4Cidr(match.cidrBlock) ?? match.cidrBlock) : undefined;
-  // The VPCs one page of DescribeVpcs may name, never more than the pool's
-  // own allocations for an IPAM VPC.
   const listVpcs = async (inPool: ReadonlySet<string> | undefined): Promise<OrphanIds> =>
     collectOrphanIds(
       async (token) => {
@@ -177,15 +147,6 @@ export async function reportPossibleOrphanVpcs(
   });
 }
 
-/**
- * Subnets of the same VPC with the same CIDR, untagged or carrying exactly
- * the tags the create sent. A CIDR cannot repeat in one VPC, so at most one
- * matches, and its existence is what makes the replayed `CreateSubnet` fail
- * with `InvalidSubnet.Conflict`. A pool-allocated subnet (go-to-k/cdkd#5632)
- * declares no CIDR and collides with nothing: its candidates are the VPC's
- * subnets the pool itself allocates to (`GetIpamPoolAllocations`), under the
- * same tag filter.
- */
 export async function reportPossibleOrphanSubnets(
   this: EC2Provider,
   logicalId: string,
@@ -201,8 +162,6 @@ export async function reportPossibleOrphanSubnets(
   const canonical = (cidr: string): string =>
     (byCidr?.family === 'ipv6' ? canonicalizeIpv6Cidr(cidr) : canonicalizeIpv4Cidr(cidr)) ?? cidr;
   const wanted = byCidr !== undefined ? canonical(byCidr.cidr) : undefined;
-  // go-to-k/cdkd#5632: an IPv6-only subnet is keyed on its IPv6 block, held
-  // only in the two states a lost create's association can be in.
   const holdsWanted = (subnet: Subnet): boolean =>
     byCidr === undefined
       ? false
@@ -269,12 +228,6 @@ export async function reportPossibleOrphanSubnets(
   });
 }
 
-/**
- * Internet gateways attached to nothing, untagged or carrying exactly the
- * tags the create sent. `CreateInternetGateway` takes no other input to
- * match on; the attachment is a separate resource
- * (`AWS::EC2::VPCGatewayAttachment`), so an orphan stays detached.
- */
 export async function reportPossibleOrphanInternetGateways(
   this: EC2Provider,
   logicalId: string,
@@ -312,12 +265,6 @@ export async function reportPossibleOrphanInternetGateways(
   });
 }
 
-/**
- * Elastic IPs of the same domain (and the same network border group and
- * pool, when the template names them), associated with nothing, untagged or
- * carrying exactly the tags the create sent. The association is a follow-up
- * call the lost attempt never reached. `DescribeAddresses` is not paginated.
- */
 export async function reportPossibleOrphanAddresses(
   this: EC2Provider,
   logicalId: string,
@@ -358,7 +305,6 @@ export async function reportPossibleOrphanAddresses(
   });
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const orphansMethods = {
   getCreateClient,
   reportPossibleEc2Orphans,

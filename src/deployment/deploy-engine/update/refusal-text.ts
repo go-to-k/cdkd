@@ -35,7 +35,6 @@ export function unwrittenCreateOnlyRefusal(input: {
   nested: boolean;
   protectionEvidence?: string | undefined;
   nowWritten?: readonly string[] | undefined;
-  /** The record's whole `acceptedCreateOnlyDrops`, which `cdkd import` clears. */
   evidence?: readonly string[] | undefined;
 }): string {
   const { logicalId, resourceType, unwritten, routeDriving, nested, protectionEvidence } = input;
@@ -51,9 +50,6 @@ export function unwrittenCreateOnlyRefusal(input: {
     .join(',');
   const replaceFlags = unwrittenReplaceFlags(logicalId, nested);
   const routed = [...routeDriving].sort((a, b) => a.localeCompare(b)).join(', ');
-  // Every id, type and property name is flattened to one line where it
-  // enters the message, `replaceFlags` and the protection note whole
-  // (go-to-k/cdkd#2676); the message has no line break of its own.
   return (
     safeMsg`${logicalId} (${resourceType}): ${list} ${one ? 'is' : 'are'} create-only, and the ` +
     `state record holds ${one ? 'it' : 'them'} although this type's SDK provider never ` +
@@ -69,15 +65,6 @@ export function unwrittenCreateOnlyRefusal(input: {
   );
 }
 
-/**
- * The opt-in flags both #2790 refusal texts name.
- *
- * `--recreate-via-cc-api` deletes the old resource first; `--replace` takes
- * the property-driven path, which creates the new one first. A NAME collision
- * there is retried delete-first under `--replace`, but any other unique value
- * the old one still holds (a subnet's CIDR block) collides. Inside a nested
- * child only `--replace` reaches the resource.
- */
 function unwrittenReplaceFlags(logicalId: string, nested: boolean): string {
   return nested
     ? '--replace (which creates the new resource before deleting the old one, so a ' +
@@ -87,16 +74,6 @@ function unwrittenReplaceFlags(logicalId: string, nested: boolean): string {
         'unique value other than its name, such as a CIDR block, collides)';
 }
 
-/**
- * {@link unwrittenCreateOnlyRefusal}'s text when some unwritten key is one
- * the SDK provider now writes (issue #5572). It claims only what holds then:
- * an earlier cdkd's SDK provider did not write the keys, AWS does not hold
- * them, and this cdkd would send `nowWritten` but cannot without a
- * replacement. The route clause appears only when a still-dropped key or a
- * sibling drives the resource to Cloud Control. Outside a nested child it
- * also names the non-destructive way out when AWS does hold the value: a
- * selective `cdkd import --force` re-records the resource without evidence.
- */
 function nowWrittenCreateOnlyRefusal(input: {
   logicalId: string;
   resourceType: string;
@@ -140,14 +117,8 @@ function nowWrittenCreateOnlyRefusal(input: {
       : '') +
     safeMsg` To keep the resource as it is, remove ${written} from the template` +
     (keep.length > 0 ? safeMsg` and re-run with --prefer-sdk-route ${keep}.` : '.') +
-    // The record's evidence is what refuses; it can be wrong when AWS got the
-    // value another way (a default, an out-of-band change). A selective
-    // `cdkd import` rewrites the record with none, and no AWS write. Not
-    // offered inside a nested child, which `cdkd import` does not address.
-    // Only when every evidence name is one the provider now writes: the
-    // import drops ALL of the record's evidence, so it would also erase that
-    // of a still-dropped key AWS really lacks, refused here or accepted by
-    // this deploy's flag.
+    // `cdkd import` drops ALL of a record's evidence: offer it only when every evidence name is
+    // one the provider now writes.
     (nested ||
     stillDropped.length > 0 ||
     (input.evidence ?? []).some((property) => !nowWritten.includes(property))

@@ -3,76 +3,22 @@ import { withMeasuredOffFeatureSettingsRemoved } from '../cc-read-model-omitted-
 import type { ResourceUpdateResult } from '../../types/resource.js';
 import { sameUncutValue } from './unapplied-update.js';
 
-/**
- * go-to-k/cdkd#8175: an update whose AWS side effect CLEARS a declared
- * property the template did not change.
- *
- * Measured in us-east-1 on 2026-12-12 (`AWS::CloudFormation::StackSet`,
- * SELF_MANAGED): removing `ManagedExecution` makes the handler call
- * `UpdateStackSet` with no `Description`, and AWS clears it. This happens
- * under CloudFormation and Cloud Control alike, since both run the same
- * handler. The engines then diverge. CloudFormation hands the handler the
- * TEMPLATE model, so its next update that goes through the handler's full
- * path (a `Tags` or `Parameters` change) sends `Description` again. Cloud
- * Control applies cdkd's patch onto the LIVE read model, which lacks it, so
- * no later update sends it: the description stays empty for good. The record
- * keeps the template's value, and the observed snapshot captured after the
- * update holds the empty one, so `cdkd diff` and `cdkd drift` both show
- * nothing.
- *
- * The check is provenance, never a list of types: a key is proven cleared
- * only when ALL of these hold:
- *  - the template declares it, with a value that is not empty, unchanged
- *    since the previous deploy;
- *  - this update's patch did not write it, and it is not write-only;
- *  - the record does not prove the type's read model omits it
- *    (`ResourceState.ccReadModelOmittedKeys`, go-to-k/cdkd#8171);
- *  - the snapshot read after the previous deploy (`observedProperties`)
- *    held the declared value, so the read model does return it;
- *  - the read-back after this update lacks it.
- *
- * A successful update therefore sends nothing more unless the read-back
- * proves the loss (the go-to-k/cdkd#8128 lesson). For each proven key,
- * cdkd sends one more update that `add`s the declared value back. A key still
- * missing after that is left unsettled, so the next deploy sends it again
- * (`resender`, go-to-k/cdkd#8098).
- */
-
-/** The stable, greppable prefix of every report this module drives. */
 export const CC_CLEARED_SIBLING_TAG = '[cc-cleared-sibling]';
 
 export interface ClearedSiblingInput {
-  /** The previous template values, cleaned as the patch generator saw them. */
   previous: Readonly<Record<string, unknown>>;
-  /** The desired template values, cleaned as the patch generator saw them. */
   desired: Readonly<Record<string, unknown>>;
-  /**
-   * The record's `observedProperties`: what AWS held after the previous
-   * deploy. Undefined when the record has none, and then nothing is proven.
-   */
   observedBefore: Readonly<Record<string, unknown>> | undefined;
-  /** The read model after this update succeeded. */
   live: Readonly<Record<string, unknown>> | undefined;
-  /** The top-level keys this update's patch wrote. */
   sent: Iterable<string>;
   writeOnly: ReadonlySet<string>;
-  /** `ResourceState.ccReadModelOmittedKeys`. */
   readModelOmitted?: readonly string[] | undefined;
-  /**
-   * The live model a read made just before this update's first send held,
-   * when the update made one (it is never forced). A key it already lacked
-   * was lost before this update (out of band since the last deploy), so this
-   * update did not clear it: not proven.
-   */
   heldBeforeSend?: Readonly<Record<string, unknown>> | undefined;
-  /**
-   * Top-level keys the schema makes create-only: an update cannot send them,
-   * so they are never proven.
-   */
   createOnly?: ReadonlySet<string> | undefined;
 }
 
-/** The top-level keys the update provably cleared, sorted. */
+// Cloud Control patches the live model, so a property a handler clears is never re-sent; resend
+// only when proven lost.
 export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
   const { previous, desired, observedBefore, live } = input;
   if (observedBefore === undefined || live === undefined) return [];
@@ -94,7 +40,6 @@ export function provenClearedSiblings(input: ClearedSiblingInput): string[] {
   return out.sort();
 }
 
-/** One `add` per key, carrying the declared value. */
 export function clearedSiblingPatch(
   keys: readonly string[],
   desired: Readonly<Record<string, unknown>>
@@ -106,12 +51,6 @@ export function clearedSiblingPatch(
   }));
 }
 
-/**
- * Send the proven keys back in ONE update, and return the keys the read model
- * after it still lacks. `send` performs the update and returns the read model
- * after it (undefined when none could be read: every key counts as still
- * lost, so the next deploy sends it again).
- */
 export async function resendClearedSiblings(
   keys: readonly string[],
   desired: Readonly<Record<string, unknown>>,
@@ -127,10 +66,8 @@ export async function resendClearedSiblings(
 }
 
 /**
- * Cloud Control `ErrorCode`s of a FAILED operation in which the handler
- * REFUSED the patch itself. An allowlist: any other code, or none
- * (`GeneralServiceException` is the handler's catch-all, unknown outcome in
- * `retryable-errors/transient.ts`), may have landed or may still land.
+ * Allowlist: any other or missing code (e.g. GeneralServiceException) may have landed or may still
+ * land.
  */
 const REFUSING_CC_ERROR_CODES: ReadonlySet<string> = new Set([
   'InvalidRequest',
@@ -143,7 +80,6 @@ const REFUSING_CC_ERROR_CODES: ReadonlySet<string> = new Set([
   'UnsupportedTarget',
 ]);
 
-/** Synchronous `UpdateResource` exceptions that refuse the patch itself. */
 const REFUSING_EXCEPTIONS: ReadonlySet<string> = new Set([
   'ValidationException',
   'InvalidRequestException',
@@ -151,12 +87,6 @@ const REFUSING_EXCEPTIONS: ReadonlySet<string> = new Set([
   'TypeNotFoundException',
 ]);
 
-/**
- * Did AWS REFUSE the extra send (the handler or Cloud Control's validation
- * named the patch), as opposed to a throttle, a conflict, a wait cdkd
- * abandoned (`CloudControlWaitAbandonedError`), a catch-all service fault or
- * a network failure, after which the operation may still be running or land?
- */
 export function isExplicitRefusal(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   if (error.name === 'CloudControlOperationFailedError') {
@@ -166,45 +96,18 @@ export function isExplicitRefusal(error: unknown): boolean {
   return REFUSING_EXCEPTIONS.has(error.name);
 }
 
-/**
- * The whole check for one successful update: prove, send once, report. Never
- * runs for a `cdkd drift --revert` (its desired bag is a read-back) nor a
- * rollback replay (a recorded template): only the deploy's in-place update
- * hands `observedBefore`, and these flags are checked again here. Returns the
- * keys still lost (for `leftUnsettled`), the keys the extra send wrote (for
- * the written-keys list), and the read model after it, if any.
- *
- * A key still lost (or whose extra send was interrupted) goes to
- * `leftUnsettled` for ONE retry through #8098's path on the next deploy. A
- * key AWS still lacks after that retry settles silently there (an absent
- * read is "cannot judge"); the warning here named it. No case was measured
- * where AWS refuses a declared value twice.
- */
 type SettleInput = ClearedSiblingInput & {
   logicalId: string;
   resourceType: string;
   desiredFromAwsReadback?: boolean | undefined;
   replayingState?: boolean | undefined;
-  /**
-   * A fresh read of the live model, throttle-retried (undefined when the
-   * read failed). A key is sent only when the update's own read-back AND
-   * this read both lack it: the update's model can be an empty map after a
-   * failed sparse read-back, or a partial event model.
-   */
   reread: () => Promise<Readonly<Record<string, unknown>> | undefined>;
-  /** The schema's top-level create-only keys, asked only when a key is a candidate. */
   createOnlyKeys?: (() => Promise<ReadonlySet<string>>) | undefined;
   send: (patch: JsonPatchOp[]) => Promise<Readonly<Record<string, unknown>> | undefined>;
-  /**
-   * Ops the extra send carries beside its own adds, so Cloud Control's model
-   * validation passes as it did for the update (go-to-k/cdkd#8181's learned
-   * re-adds of required keys the read model omits).
-   */
   carried?: readonly JsonPatchOp[] | undefined;
   warn: (message: string) => void;
   info: (message: string) => void;
   debug: (message: string) => void;
-  /** The `update()` call's budget ({@link clearedSiblingBudgetOf}). */
   budget: ClearedSiblingBudget;
 };
 
@@ -216,14 +119,8 @@ type SettleOutcome = {
 
 export async function settleClearedSiblings(input: SettleInput): Promise<SettleOutcome> {
   const out = await settleCore(input);
-  // One update() call, whatever #8098 re-runs inside it: a key an earlier run
-  // left lost stays lost in the final result (its pre-send read no longer
-  // shows it, so a re-run cannot find it again), and a key AWS refused is
-  // never handed to the next deploy.
   const budget = input.budget;
   const restored = out.resent.filter((key) => !out.stillLost.includes(key));
-  // A carried key the NEWEST model holds landed after all (an interrupted send
-  // that completed late): it is no longer lost. No model keeps it.
   const newest = out.live ?? input.live;
   const pending = budget.pending.filter((key) => newest === undefined || isEmpty(newest[key]));
   const stillLost = union(pending, out.stillLost).filter(
@@ -247,13 +144,9 @@ async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   }
   const createOnly = await input.createOnlyKeys?.();
   const confirmed = provenClearedSiblings({ ...input, live: fresh, createOnly });
-  // Only a key BOTH reads lack: a key one read holds proves nothing.
   const keys = confirmed.filter((key) => first.includes(key));
   if (keys.length === 0) return { ...none, live: fresh };
-  // The one extra send of this update() call is spent (a #8098 re-run of the
-  // update): report the keys still lost without sending again.
   if (input.budget.used) {
-    // A key AWS refused is reported already and never handed on (see the wrapper).
     const carry = keys.filter((key) => !input.budget.refused.includes(key));
     const relost = carry.filter((key) => input.budget.restored.includes(key));
     if (relost.length > 0)
@@ -265,8 +158,6 @@ async function settleCore(input: SettleInput): Promise<SettleOutcome> {
   input.budget.used = true;
   let outcome: { stillLost: string[]; live: Readonly<Record<string, unknown>> | undefined };
   try {
-    // go-to-k/cdkd#8800: this send also goes on top of the read model, so it drops
-    // the undeclared settings the main update removed, as that update's did.
     const send = (ops: JsonPatchOp[]) =>
       input.send([
         ...withMeasuredOffFeatureSettingsRemoved(input.resourceType, ops, input.desired, fresh),
@@ -278,15 +169,12 @@ async function settleCore(input: SettleInput): Promise<SettleOutcome> {
       (error instanceof Error ? error.name : 'unknown error') +
       (typeof code === 'string' ? ` ${code}` : '');
     if (isExplicitRefusal(error)) {
-      // The update itself succeeded: a refused extra send never fails it. A
-      // REFUSED key is reported but not left unsettled: the next deploy would
-      // put it in its whole patch and fail there instead (#8175 review).
+      // A refused extra send never fails the update; do not leave refused keys unsettled, or the
+      // next deploy fails on them.
       input.warn(clearedSiblingRefusedMessage(input.logicalId, input.resourceType, keys, name));
       input.budget.refused = union(input.budget.refused, keys);
       return { ...none, live: fresh };
     }
-    // Throttled, conflicting or abandoned: the operation may still be running
-    // or land later, so the keys stay unsettled and the next deploy retries.
     input.warn(clearedSiblingInterruptedMessage(input.logicalId, input.resourceType, keys, name));
     return { resent: [], stillLost: keys, live: fresh };
   }
@@ -304,18 +192,7 @@ function union(a: readonly string[], b: readonly string[]): string[] {
   return [...new Set([...a, ...b])].sort();
 }
 
-/**
- * Fold {@link settleClearedSiblings}' outcome into the update's result:
- *  - a key the extra send RESTORED joins the written-keys list `sent`
- *    (go-to-k/cdkd#8171's own-write capture); a key still lost does not, or
- *    the capture, finding it absent after cdkd wrote it, would record the
- *    read model as omitting it;
- *  - the read model after the extra send REPLACES `attributes` (it is the
- *    newest whole model);
- *  - a key still lost joins `leftUnsettled`, so the next deploy sends it
- *    again (go-to-k/cdkd#8098's `resender`). The record keeps the template's
- *    value, which is what the next deploy must send.
- */
+/** A key still lost must not join `sent`, or it is recorded as omitted by the read model. */
 export function applyClearedSiblings(
   result: ResourceUpdateResult,
   sent: string[],
@@ -334,20 +211,10 @@ export function applyClearedSiblings(
   }
 }
 
-/**
- * The extra-send budget of ONE `update()` call: at most one cleared-sibling
- * re-send per call, whatever re-runs the update inside it (a #8098
- * confirmation). Separate from go-to-k/cdkd#8181's refusal re-send budget
- * (`absentKeyBudgetOf`), keyed on the same owner, the call's id log.
- * `restored` names the keys that send restored, so a re-run that finds one
- * lost again warns.
- */
 export interface ClearedSiblingBudget {
   used: boolean;
   restored: string[];
-  /** Keys a run of this call left lost (still lost, or the send interrupted). */
   pending: string[];
-  /** Keys AWS refused the extra send for: never left unsettled. */
   refused: string[];
 }
 

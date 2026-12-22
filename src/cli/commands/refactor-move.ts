@@ -1,15 +1,3 @@
-/**
- * `cdkd refactor` across stacks (go-to-k/cdkd#5202): a record the source
- * stack's template no longer declares is moved into the destination stack
- * whose template newly declares a resource of the same type, when the
- * destination's diff then shows that resource unchanged.
- *
- * Planning reads only. The apply lists each move in the shared refactor
- * marker before writing any record, then marks it in the SOURCE record, so an
- * interruption at any point leaves the move listed: the deploy and destroy of
- * BOTH stacks refuse, and the next `cdkd refactor` with either stack selected
- * finishes it (go-to-k/cdkd#5212).
- */
 import { CdkdError } from '../../utils/error-handler.js';
 import { displayAwsMessage, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
@@ -53,14 +41,8 @@ import {
 import { stackInstanceIdCarriedFrom } from '../../types/state.js';
 import type { ProposedMove, StackRefactorPlan } from './refactor.js';
 
-/** A move the user named in the mapping file. */
 export interface MoveOverride {
-  /** The mapping environment's region; both stacks are in it. */
   region: string;
-  /**
-   * The mapping environment's key, in `envOf`'s spelling: both stacks must be
-   * in exactly this account and region.
-   */
   env: string;
   fromStack: string;
   from: string;
@@ -68,24 +50,19 @@ export interface MoveOverride {
   to: string;
 }
 
-/** A move refused, with the reason. */
 export interface RefusedMove extends RefusedOverride {
   fromStack: string;
   toStack: string;
 }
 
-/** A detected move whose destination still changes: left for the deploy. */
 export interface DifferingMove {
   move: ProposedMove;
   paths: string[];
 }
 
-/** Look-alikes across stacks no rule can split. */
 export interface AmbiguousMoveGroup extends AmbiguousGroup {
-  /** `Stack.LogicalId` locations, not bare logical ids. */
   from: string[];
   to: string[];
-  /** The plan the sample mapping file's environment comes from. */
   plan: StackRefactorPlan;
 }
 
@@ -96,17 +73,10 @@ export interface MovePlan {
   ambiguous: AmbiguousMoveGroup[];
 }
 
-/** A row's identity across a run: stack, region and logical id. */
 const rowKey = (stack: string, region: string, logicalId: string): string =>
   JSON.stringify([stack, region, logicalId]);
-/** The `Stack.LogicalId` location a mapping file spells. */
 const location = (stack: string, logicalId: string): string => `${stack}.${logicalId}`;
 
-/**
- * Plan the moves between `plans`, the stacks one run selected. `envOf` keys a
- * plan by account and region: a move never leaves its environment. Fills each
- * plan's `movesOut` / `movesIn` with the confirmed moves.
- */
 export async function planMoves(
   plans: readonly StackRefactorPlan[],
   envOf: (plan: StackRefactorPlan) => string,
@@ -183,8 +153,6 @@ export async function planMoves(
     }
   }
 
-  // Detection, per environment and type, over rows of DIFFERENT stacks only:
-  // a row's own stack was already searched by the in-stack pass.
   const envs = new Set(plans.map(envOf));
   for (const env of envs) {
     const envPlans = plans.filter((p) => envOf(p) === env);
@@ -256,8 +224,6 @@ export async function planMoves(
     }
   }
 
-  // Confirm per destination, re-diffing after each drop as the in-stack pass
-  // does: a moved resource can reference another moved one.
   let kept = candidates;
   for (;;) {
     const failed: ProposedMove[] = [];
@@ -284,7 +250,6 @@ export async function planMoves(
       const { changes } = await dest.diff(withMoves);
       for (const m of incoming) {
         const change = changes.get(m.to);
-        // Unchanged itself, but referencing what the deploy changes (go-to-k/cdkd#6097).
         const ref =
           change?.changeType === 'NO_CHANGE'
             ? changedReferenceInDiff(dest.template, m.to, changes)
@@ -330,7 +295,6 @@ export async function planMoves(
   return result;
 }
 
-/** The move lines `cdkd refactor` prints. Exported for its unit tests. */
 export function renderMovePlan(plan: MovePlan): string[] {
   const lines: string[] = [];
   if (
@@ -377,7 +341,6 @@ type MoveBackend = Pick<
 
 const lockKey = (p: StackRefactorPlan): string => producerRecordKey(p.stackName, p.region);
 
-/** One marked move per record leaving a source. */
 function marksFor(plan: StackRefactorPlan, startedAt: number): PendingMoveOut[] {
   return plan.movesOut.map((m) => ({
     from: m.from,
@@ -388,44 +351,24 @@ function marksFor(plan: StackRefactorPlan, startedAt: number): PendingMoveOut[] 
   }));
 }
 
-/** `state` with `marks` appended to its pending moves. */
 function withMarks(state: StackState, marks: readonly PendingMoveOut[]): StackState {
   if (marks.length === 0) return state;
   const { moves } = pendingMovesOutOf(state);
   return { ...state, ...stackInstanceIdCarriedFrom(state), pendingMovesOut: [...moves, ...marks] };
 }
 
-/** `state` with the moves of `done` (by source logical id) taken off its pending moves. */
 function withoutMarks(state: StackState, done: ReadonlySet<string>): StackState {
   const { moves } = pendingMovesOutOf(state);
   const left = moves.filter((m) => !done.has(m.from));
   const { pendingMovesOut: _dropped, ...rest } = state;
   void _dropped;
-  // Carried from `rest`, which no longer holds the field this drops.
   const carried = { ...rest, ...stackInstanceIdCarriedFrom(rest) };
   return left.length > 0 ? { ...carried, pendingMovesOut: left } : carried;
 }
 
 /**
- * Apply every plan of a run that moves a record between stacks
- * (go-to-k/cdkd#5202, made interruption-safe by go-to-k/cdkd#5212):
- *
- * - lock every stack (in a fixed order, so two runs cannot deadlock) and
- *   re-read each record, refusing unless its ETag is the one planned from;
- * 1. list every move in the shared refactor marker;
- * 2. save each SOURCE with its renames and a `pendingMovesOut` entry per
- *    moving record, the record still in `resources` (rename-only stacks are
- *    saved here too, complete);
- * 3. save each DESTINATION with its renames and the moved records;
- * 4. save each source again without the moved records and their entries;
- * 5. unlist the moves.
- *
- * From step 1 on, `cdkd deploy` / `cdkd destroy` of either stack refuse: a
- * record held by both stacks can never be deleted by the source, and a
- * destination whose record knows nothing yet cannot create the resource
- * again. A failure or an interruption at any step leaves a state the next
- * `cdkd refactor` with either stack selected finishes
- * ({@link finishInterruptedMoves}). Nothing here touches AWS.
+ * Order: lock all (fixed order), write marker, mark sources, save destinations, strip sources,
+ * unlist. Any interruption must stay resumable.
  */
 export async function applyMoveGroup(input: {
   plans: readonly StackRefactorPlan[];
@@ -505,9 +448,6 @@ export async function applyMoveGroup(input: {
       }
     };
 
-    // Step 1: the shared marker, before any record (go-to-k/cdkd#5212): from
-    // here on a deploy or destroy of ANY stack a move involves refuses,
-    // including a destination whose own record knows nothing of the move.
     const markerMoves: RefactorMarkerMove[] = plans.flatMap((p) =>
       p.movesOut.map((m) => ({
         fromStack: m.fromStack,
@@ -525,7 +465,6 @@ export async function applyMoveGroup(input: {
         ...markerMoves,
       ]);
     }
-    // Step 2: the sources, marked, and the rename-only stacks.
     const sourceEtags = new Map<StackRefactorPlan, string>();
     const marked = new Map<StackRefactorPlan, StackState>();
     for (const plan of plans.filter((p) => p.movesIn.length === 0)) {
@@ -537,7 +476,6 @@ export async function applyMoveGroup(input: {
       marked.set(plan, state);
       sourceEtags.set(plan, await save(plan, state, plan.etag));
     }
-    // Step 3: the destinations.
     for (const plan of plans.filter((p) => p.movesIn.length > 0)) {
       if (plan.renames.length > 0) {
         await stateBackend.rotateCreateTokenNonce(
@@ -558,7 +496,6 @@ export async function applyMoveGroup(input: {
       );
       await save(plan, state, plan.etag);
     }
-    // Step 4: the sources, without the moved records and their marks.
     for (const plan of plans.filter((p) => p.movesOut.length > 0)) {
       const state = withoutMarks(
         removeMovedRecords(
@@ -569,9 +506,6 @@ export async function applyMoveGroup(input: {
       );
       await save(plan, state, sourceEtags.get(plan)!);
     }
-    // Step 5: the marker, without these moves. A failure here leaves every
-    // record complete and the marker stale: the next `cdkd refactor` of a
-    // source finds nothing to do and clears it.
     if (markerMoves.length > 0) {
       try {
         await updateRefactorMarker(stateBackend, (moves) =>
@@ -589,7 +523,6 @@ export async function applyMoveGroup(input: {
   });
 }
 
-/** Refuse a record this writer cannot safely rewrite. */
 function refuseReadForWrite(
   state: StackState,
   stackName: string,
@@ -601,7 +534,6 @@ function refuseReadForWrite(
   refuseMalformedOrphanRecords(state, stackName, region, recovery);
 }
 
-/** Hold the locks of `plans` (already in lock order) around `fn`, releasing every one taken. */
 async function withLocks<P extends { stackName: string; region: string }, T>(
   plans: readonly P[],
   lockManager: Pick<LockManager, 'acquireLock' | 'releaseLock'>,
@@ -634,7 +566,6 @@ async function withLocks<P extends { stackName: string; region: string }, T>(
   }
 }
 
-/** A finished, or refused, interrupted move. */
 export interface FinishedMove {
   fromStack: string;
   fromRegion: string;
@@ -644,39 +575,14 @@ export interface FinishedMove {
   to: string;
 }
 
-/**
- * Finish the moves an interrupted `cdkd refactor` left recorded in a source
- * stack's `pendingMovesOut` (go-to-k/cdkd#5212). Under the source's and every
- * destination's lock, for each entry:
- *
- * - the destination already holds the record under the same physical id:
- *   nothing to add;
- * - the destination holds no record under that id: the source's record is
- *   added there;
- * - the destination holds a DIFFERENT resource under that id (a deploy
- *   created one before the move finished): refused, naming both ids, and the
- *   entry is kept;
- * - the source no longer holds the record: the entry is dropped when the
- *   destination holds one, refused when neither does.
- *
- * Then the source drops the finished records and their entries. Destinations
- * are saved before the source, so a failure here leaves entries the next run
- * finishes again. Nothing touches AWS.
- */
+/** Save destinations before the source, so a failure leaves entries the next run can finish. */
 export async function finishPendingMoves(input: {
   stackName: string;
   region: string;
-  /**
-   * Moves out of this stack the shared refactor marker lists. A run killed
-   * after writing the marker and before marking the source leaves them only
-   * there; they are finished exactly as a marked move is.
-   */
   markerMoves?: readonly PendingMoveOut[];
   /**
-   * Whether the destination's synthesized template declares `logicalId` with
-   * `resourceType`. A record is added to a destination only when it does: a
-   * move is otherwise trusted on its listing alone, and a crafted listing
-   * could carry another stack's record into this one.
+   * Add a record to a destination only if its template declares it: a crafted listing could
+   * otherwise carry in another stack's record.
    */
   declaresInDestination: (
     stackName: string,
@@ -700,9 +606,6 @@ export async function finishPendingMoves(input: {
   });
   const first = await stateBackend.getState(stackName, region);
   if (!first) {
-    // The source's record is gone (destroyed after the move started). A
-    // marker move whose destination holds the record is finished; any other
-    // cannot be, and stays listed so the destination keeps refusing.
     const finished: FinishedMove[] = [];
     const stuck: string[] = [];
     for (const m of input.markerMoves ?? []) {
@@ -856,7 +759,6 @@ export async function finishPendingMoves(input: {
           refusals.map((r) => `  ${r}.`).join('\n'),
         'REFACTOR_REFUSED'
       );
-      // The moves that DID finish are written; the caller unlists them.
       Object.assign(error, { finishedMoves: finished });
       throw error;
     }
@@ -864,15 +766,6 @@ export async function finishPendingMoves(input: {
   });
 }
 
-/**
- * Finish, before anything is planned, every interrupted move that involves a
- * stack of this run (go-to-k/cdkd#5212). A move is known from its source
- * record's mark or from the shared marker (which a run killed before marking
- * the source leaves alone); one whose source OR destination is selected is
- * finished, and each finished move is unlisted. Under `dryRun` nothing is
- * written: the moves that would be finished are returned as `pending`.
- * Exported for its unit tests.
- */
 export async function finishInterruptedMoves(input: {
   selected: ReadonlyArray<{ stackName: string; region: string }>;
   templateOf: (stackName: string, region: string) => CloudFormationTemplate | undefined;
@@ -979,8 +872,6 @@ export async function finishInterruptedMoves(input: {
         contentionMessage: input.contentionMessage,
       });
     } catch (error) {
-      // Some moves of this source may have finished before the refusal;
-      // they are written, so unlist them before the refusal surfaces.
       const done = (error as { finishedMoves?: FinishedMove[] }).finishedMoves ?? [];
       if (done.length > 0) {
         await updateRefactorMarker(stateBackend, (moves) =>

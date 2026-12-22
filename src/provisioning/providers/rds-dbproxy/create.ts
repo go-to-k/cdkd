@@ -25,12 +25,6 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { POLL_TIMEOUT_MS, authRequired, pauseBeforeNextPoll } from './shared.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old proxy
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function createPreflight(
   this: RDSDBProxyProvider,
   logicalId: string,
@@ -45,7 +39,6 @@ export function createPreflight(
   roleArn: string;
   vpcSubnetIds: string[];
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(
     properties['Tags'],
     resourceType,
@@ -136,18 +129,11 @@ export async function create(
   } catch (error) {
     throw this.wrapCaughtError(error, 'CREATE', resourceType, logicalId, undefined, mask);
   }
-  // go-to-k/cdkd#5511: reported before the available poll.
   reportCreatedResource(logicalId, resourceType, dbProxyName);
 
-  // Wait until DBProxyStatus = 'available'. Post-create wiring (Targets via
-  // RDSDBProxyTargetGroupProvider.create()) requires the proxy to be
-  // available, so blocking here keeps the deploy engine's DAG consistent.
-  // go-to-k/cdkd#6517: Ctrl-C ends the wait, and so does what the resource
-  // deadline leaves, so the timeout below is what fails the resource.
   let endpoint: string | undefined;
   let dbProxyArn: string | undefined;
   let vpcId: string | undefined;
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const deadline = Date.now() + sdkWaitCapMs('AWS::RDS::DBProxy', POLL_TIMEOUT_MS);
   let status: string | undefined;
   const watch = startInterruptWatch(mask(`DBProxy ${dbProxyName} wait for available`));
@@ -203,8 +189,6 @@ export async function create(
       );
     }
   } catch (error) {
-    // go-to-k/cdkd#4583: CreateDBProxy returned, so the proxy exists under
-    // `dbProxyName` (the id delete() takes); name it for --revert-failed.
     markCreatedBeforeFailure(error, logicalId, resourceType, dbProxyName);
     throw error;
   } finally {

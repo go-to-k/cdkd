@@ -22,10 +22,6 @@ import { substituteOverrideRefs } from './overrides.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
 
-/**
- * `{ physicalIdShown }` when `bag` changes how `physicalId` prints
- * (go-to-k/cdkd#3869), else nothing.
- */
 function shownPhysicalId(
   physicalId: string,
   bag: RecordedSecretValues
@@ -58,29 +54,6 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     };
   }
 
-  // Pre-resolve `{Ref: <X>}` intrinsics in Properties against the overrides
-  // map. For `--migrate-from-cloudformation` this map is pre-populated from
-  // CFn's `DescribeStackResources` with every resource's PhysicalResourceId,
-  // so sub-resource providers (e.g. `SQSQueuePolicyProvider`) whose
-  // `Properties` carries `{Ref: <Parent>}` see the parent's operational
-  // identifier here rather than the raw intrinsic. The post-import
-  // `resolveImportedProperties` pass still runs full intrinsic resolution
-  // (incl. `Fn::GetAtt` / `Fn::Sub` / etc.) — this hook is the targeted
-  // pre-pass needed at provider.import() time. Closes issue #361.
-  //
-  // Before it, resolve intrinsics built only from literals and the account /
-  // region pseudo-parameters (issue #1897), so a name like
-  // `cdkd-test-${AWS::AccountId}.internal` reaches the provider as the string
-  // it names. It runs FIRST so it only ever sees what the template spelled: a
-  // `Fn::Join` mixing a pseudo-parameter with a resource `Ref` is left whole.
-  //
-  // Inside the per-resource `try`, so an unexpected rejection costs this ONE
-  // row (`failed`) rather than the whole import.
-  // go-to-k/cdkd#3869: a resource the TEMPLATE names from a secret (its name
-  // property spells a `{{resolve:` reference) prints its physical id in the
-  // provider's lines and in AWS's error. Judged with the record as the
-  // template spells it: an id from `--resource` before the read, the found
-  // one after it, for the listing.
   const printingBagWith = (physicalId: string | undefined): RecordedSecretValues =>
     secretNamePrintingBag(logicalId, {
       [logicalId]: {
@@ -93,20 +66,19 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     });
   let readBag = printingBagWith(override);
   if (task.overrideReadsSecret === true && override !== undefined) {
-    // go-to-k/cdkd#7422: the id, and the name an ARN or path ends in, which
-    // is what AWS's error text quotes.
+    // Also record the trailing ARN/path name: AWS error text quotes only that.
     recordLogOnlyValue(readBag, override);
     const tail = override.split(/[:/]/).pop() ?? '';
     if (tail !== override) recordLogOnlyValue(readBag, tail);
   }
   try {
+    // Run before Ref substitution, so a `Fn::Join` mixing a pseudo-parameter with a resource `Ref`
+    // stays whole; keep it inside the per-resource `try`.
     const pseudoResolved = await resolvePseudoParameterIntrinsics(
       resource.Properties ?? {},
       region
     );
     const properties = substituteOverrideRefs(pseudoResolved, overrides) as Record<string, unknown>;
-    // go-to-k/cdkd#8625: the deployed properties get the same pre-pass, so a
-    // provider reads a deployed `{Ref: <Topic>}` as the topic's id.
     const deployedResolved =
       cloudFormationDeployedProperties === undefined
         ? undefined
@@ -114,11 +86,8 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
             await resolvePseudoParameterIntrinsics(cloudFormationDeployedProperties, region),
             overrides
           ) as Record<string, unknown>);
-    // The routing decision carries the layer it chose, which the row records
-    // (go-to-k/cdkd#4706): a type with no SDK provider is read through Cloud
-    // Control, and a record saying `sdk` for it let `--recreate-via-cc-api`
-    // through its already-on-Cloud-Control refusal. Routed by the template, as
-    // a deploy of it routes (go-to-k/cdkd#8468; `importRouteFor`).
+    // Record the route's layer: a Cloud Control-only type recorded `sdk` slips past
+    // --recreate-via-cc-api's refusal.
     const route = importRouteFor(providerRegistry, resource.Type, properties, {
       conditions: task.conditions,
       previous: task.previous,
@@ -143,11 +112,6 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         overrideFromCloudFormation === true && { knownPhysicalIdFromCloudFormation: true }),
       ...(deployedResolved !== undefined && { cloudFormationDeployedProperties: deployedResolved }),
     };
-    // go-to-k/cdkd#8468: Cloud Control finds a resource only by a known id, so
-    // a resource whose deploy takes Cloud Control on a type with an SDK
-    // provider (its template, or a `cc-api` record it replaces) is found the
-    // way the SDK route finds it (its name property, CloudFormation, its
-    // tags), then read and recorded through Cloud Control by that id.
     const sdkProvider =
       override === undefined && route.provisionedBy === 'cc-api'
         ? providerRegistry.getProvider(resource.Type)
@@ -168,17 +132,12 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       result = await withPrintingSecrets(readBag, () => provider.import!(ccInput));
     } catch (error) {
       if (!bridged) throw error;
-      // Named, so a refusal the SDK route never met (a Cloud Control grant)
-      // says which read failed; masked by the catch below.
       throw new Error(
         `${routeCause(route)}, and its Cloud Control import failed: ${describeAwsFailure(error).detail}`,
         { cause: error }
       );
     }
     if (!result && bridged) {
-      // The SDK provider found the resource, and Cloud Control could not read
-      // it by that id: the two identify this type differently. Refused rather
-      // than recorded `sdk`, which is not the layer a deploy manages it on.
       const reason = await ccIdentifierRefusal(logicalId, resource.Type, routeCause(route));
       logger.error(
         safeMsg`Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${reason}`
@@ -191,9 +150,6 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       route.provisionedBy === 'cc-api' &&
       providerRegistry.getProvider(resource.Type) !== provider
     ) {
-      // A `--resource` or CloudFormation id on a type whose own import code a
-      // deploy of this template bypasses: the id may be one that code takes
-      // but Cloud Control does not, so the row names Cloud Control's.
       return {
         logicalId,
         resourceType: resource.Type,
@@ -219,12 +175,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       provisionedBy: route.provisionedBy,
     };
   } catch (error) {
-    // Masked with the read's bag: AWS's error text can quote the id.
     const msg = maskSecretsInText(describeAwsFailure(error).detail, readBag);
-    // The provider refusals end in a `--resource` remedy, so this line names
-    // the logical id and type only when plain and describes them otherwise
-    // (go-to-k/cdkd#3950's S1 rule, judged per line): printed raw, they put back
-    // the value the refusal itself describes.
     logger.error(
       `Failed to import ${logicalIdShown(logicalId)} (${resourceTypeShown(resource.Type)}): ${msg}`
     );
@@ -237,22 +188,13 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
   }
 }
 
-/**
- * The row of a resource no provider found: no `--resource` override, no
- * same-named CloudFormation stack to answer `DescribeStackResources`, and no
- * physical-name property in the template. (There is deliberately no
- * `aws:cdk:path` tag lookup — AWS reserves the `aws:` prefix, so that tag
- * never exists on a real resource; issue #1134.)
- */
 function notFoundRow(logicalId: string, resourceType: string): ImportRow {
   return {
     logicalId,
     resourceType,
     outcome: 'skipped-not-found',
-    // The `--resource` fragment names the logical id only when
-    // `isPasteableIdent` admits it, and both placeholders are quoted holes:
-    // a bare `<physicalId>` redirects when the line is pasted
-    // (go-to-k/cdkd#3950).
+    // Keep placeholders quoted (a bare `<physicalId>` redirects when pasted) and name the logical
+    // id only if pasteable.
     reason:
       'no matching AWS resource — pass --resource ' +
       `${remedyLogicalId(logicalId)}=${commandHole('physicalId')} ` +
@@ -260,13 +202,7 @@ function notFoundRow(logicalId: string, resourceType: string): ImportRow {
   };
 }
 
-/**
- * Why a resource its SDK provider found is not imported, when the template
- * routes it to Cloud Control and Cloud Control cannot read it by the SDK
- * provider's id (go-to-k/cdkd#8468), with the `--resource` remedy and the
- * identifier Cloud Control takes. The found id is not printed: a name can be
- * taken from a secret.
- */
+/** Do not print the found id: a name can be taken from a secret. */
 async function ccIdentifierRefusal(
   logicalId: string,
   resourceType: string,
@@ -285,7 +221,6 @@ async function ccIdentifierRefusal(
   );
 }
 
-/** Why a deploy manages a resource through Cloud Control, as an import row says it. */
 function routeCause(route: { ccRouteReason?: { properties: string[] } }): string {
   return route.ccRouteReason === undefined
     ? 'its state record is on Cloud Control, where a deploy keeps it'
@@ -293,11 +228,6 @@ function routeCause(route: { ccRouteReason?: { properties: string[] } }): string
         `type's SDK provider leaves to Cloud Control, so a deploy manages this resource through Cloud Control`;
 }
 
-/**
- * The `--migrate-from-cloudformation` partial-import warning: after
- * `DeleteStack` a resource that is not imported stays in AWS, managed by
- * neither tool. `where` names a nested child; the root passes nothing.
- */
 export function warnMigrationOrphans(
   logger: ReturnType<typeof getLogger>,
   total: number,
@@ -314,12 +244,6 @@ export function warnMigrationOrphans(
   );
 }
 
-/**
- * Refuse when a resource the Retain update REPLACED could not be imported by
- * its new id (issue #4873): adopting the rest and deleting the stack would
- * leave both copies unmanaged with no warning. `written` says what this run
- * has already saved. A re-run cannot catch this, since no update runs then.
- */
 export function refuseLostReplacedRows(lost: string[], written: string): void {
   if (lost.length === 0) return;
   throw new Error(
@@ -353,8 +277,6 @@ export function printSummary(rows: ImportRow[]): void {
         : r.reason
           ? ` — ${r.reason}`
           : '';
-    // A row's reason can carry the `--resource` remedy, so the logical id and
-    // type are named only when plain (go-to-k/cdkd#3950).
     logger.info(
       `  ${tag} ${logicalIdShown(r.logicalId)} (${resourceTypeShown(r.resourceType)})${detail}`
     );
@@ -387,13 +309,7 @@ function formatOutcome(outcome: ImportOutcome): string {
   }
 }
 
-/**
- * `cdkd import`'s confirmation prompt. Its only call site is inside the
- * `if (!options.yes)` block above, which is what keeps `confirmOrRefuse`'s
- * non-interactive refusal (issue #2275) from firing on a `--yes` run.
- *
- * Exported for unit testing — internal to the command flow otherwise.
- */
+/** Call only when --yes is unset: confirmOrRefuse refuses in non-interactive runs. */
 export async function confirmPrompt(prompt: string): Promise<boolean> {
   return confirmOrRefuse(prompt, {
     refusal:

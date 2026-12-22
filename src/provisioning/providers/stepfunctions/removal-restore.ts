@@ -12,26 +12,8 @@ import {
 } from './shared.js';
 
 /**
- * go-to-k/cdkd#7538: what an `AWS::StepFunctions::StateMachine` update sends
- * for an `EncryptionConfiguration`, `LoggingConfiguration` or
- * `TracingConfiguration` the desired bag does not declare.
- *
- * A TEMPLATE that removes one sends nothing: `UpdateStateMachine` is
- * patch-style, and CloudFormation keeps all three live values on removal
- * (real CloudFormation A/B: a customer-managed key, logging level ALL with its
- * log group, and tracing enabled all stayed). So a record without one says
- * nothing about what AWS held before a failed deploy, and only a rollback
- * revert (`replayingState`) sends anything for an absent side — what AWS held
- * after the RESTORED record's deploy, read from its `observedProperties`
- * (`UpdateContext.restoredObservedProperties`, where `readCurrentState` always
- * emits all three):
- *
- * - the failed deploy declared nothing for it: it sent nothing, so there is
- *   nothing to put back;
- * - the snapshot holds a usable value: send it back;
- * - no snapshot (a record older than the capture), or an unusable / redacted
- *   value: send nothing and say so — `replayingState` alone never licenses
- *   changing the live setting.
+ * UpdateStateMachine keeps omitted configs, as CFn does on removal; only a rollback revert
+ * restores observed values.
  */
 
 export type ConfigKey = 'EncryptionConfiguration' | 'LoggingConfiguration' | 'TracingConfiguration';
@@ -50,11 +32,6 @@ const LOG_LEVELS: ReadonlySet<string> = new Set(['ALL', 'ERROR', 'FATAL', 'OFF']
 
 type Mappers = { [K in ConfigKey]: (value: unknown) => SdkConfig<K> | undefined };
 
-/**
- * What a declared value sends: a template's, and a state record's on a
- * rollback revert (its record is a template recorded earlier). A level-less
- * `LoggingConfiguration` block sends level OFF (go-to-k/cdkd#7712).
- */
 const MAPPERS: Mappers = {
   EncryptionConfiguration: mapEncryptionConfiguration,
   LoggingConfiguration: mapDeclaredLoggingConfiguration,
@@ -62,8 +39,7 @@ const MAPPERS: Mappers = {
 };
 
 /**
- * What a `cdkd drift --revert` bag sends: an AWS readback, whose level-less
- * `LoggingConfiguration` is the `readCurrentState` placeholder and sends
+ * In a `drift --revert` readback a level-less LoggingConfiguration is a placeholder and must send
  * nothing.
  */
 const READBACK_MAPPERS: Mappers = {
@@ -77,15 +53,6 @@ const RESTORERS: { [K in ConfigKey]: (observed: unknown) => SdkConfig<K> | undef
   TracingConfiguration: restorableTracing,
 };
 
-/**
- * The SDK payload `update()` sends for `key`.
- *
- * @returns the declared value when the desired bag declares one; otherwise,
- *   on a rollback revert of a failed deploy that declared one, the observed
- *   pre-deploy value; otherwise `undefined` (send nothing, AWS keeps it).
- * @param desiredFromAwsReadback - `UpdateContext.desiredFromAwsReadback`: the
- *   bag is a `drift --revert` readback, read through {@link READBACK_MAPPERS}.
- */
 export function configToSend<K extends ConfigKey>(
   key: K,
   properties: Readonly<Record<string, unknown>>,
@@ -111,10 +78,6 @@ export function configToSend<K extends ConfigKey>(
         : undefined;
     return (observedLevelLess as SdkConfig<K> | undefined) ?? declared;
   }
-  // A template removal, a `readCurrentState` placeholder round-trip, or a
-  // failed record that declared nothing: AWS keeps the live value. The failed
-  // record is a template's, so a level-less logging block there DID send
-  // (level OFF, #7712) and counts as declared.
   if (replay === undefined || map(previousProperties[key]) === undefined) return undefined;
   const observed = replay.restoredObservedProperties?.[key];
   const restore = RESTORERS[key] as (observed: unknown) => SdkConfig<K> | undefined;
@@ -130,19 +93,13 @@ export function configToSend<K extends ConfigKey>(
 }
 
 /**
- * A rollback revert to a record whose logging block declares no `Level`: what
- * AWS held after that record's deploy, from its observed snapshot, when usable.
- * A binary before go-to-k/cdkd#7712 sent nothing for such a block and kept the
- * old level, so OFF (what the template means now) would not put back what that
- * deploy left; the snapshot says which. Without a usable one the declared OFF
- * stands. A block that declares `Level` replays as declared.
+ * Older binaries kept the live level for a level-less block, so prefer the observed snapshot over
+ * OFF.
  */
 function restoredLevelLessLogging(
   declared: unknown,
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined
 ): LoggingConfiguration | undefined {
-  // Only a declared level-less block: one declaring Level replays as declared,
-  // and an absent or `{}` block declares nothing (the restore arm owns it).
   if (mapLoggingConfiguration(declared) !== undefined) return undefined;
   if (mapDeclaredLoggingConfiguration(declared) === undefined) return undefined;
   const observed = restoredObservedProperties?.['LoggingConfiguration'];
@@ -156,7 +113,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** `{ Type }`, plus the key a customer-managed key needs. */
 function restorableEncryption(observed: unknown): EncryptionConfiguration | undefined {
   const cfg = asRecord(observed);
   const type = cfg?.['Type'];
@@ -173,10 +129,8 @@ function restorableEncryption(observed: unknown): EncryptionConfiguration | unde
 }
 
 /**
- * `{ Level, IncludeExecutionData?, Destinations? }`. A level other than OFF
- * needs a log group (AWS refuses one without), so it takes a non-empty list of
- * `CloudWatchLogsLogGroup.LogGroupArn`s; OFF with none sends `destinations: []`
- * so the failed deploy's log group goes too.
+ * AWS refuses a level other than OFF without a log group; OFF with `destinations: []` removes the
+ * current one.
  */
 function restorableLogging(observed: unknown): LoggingConfiguration | undefined {
   const cfg = asRecord(observed);
@@ -205,13 +159,7 @@ function restorableTracing(observed: unknown): TracingConfiguration | undefined 
   return typeof enabled === 'boolean' ? { enabled } : undefined;
 }
 
-/**
- * The refusals a restored value can draw when it names something gone or
- * unusable. Not `ValidationException`: a definition or role refusal shares it,
- * and dropping the restored configs would only repeat it under a wrong warning.
- * A transient log-destination refusal (#2783) is not expected here: the
- * rollback reverts the state machine before its role's policy.
- */
+/** No `ValidationException` here: definition and role refusals share it. */
 const RESTORE_REFUSALS: ReadonlySet<string> = new Set([
   'InvalidLoggingConfiguration',
   'InvalidEncryptionConfiguration',
@@ -228,20 +176,6 @@ const SDK_KEYS: Record<
   TracingConfiguration: 'tracingConfiguration',
 };
 
-/**
- * After AWS refused a revert's `UpdateStateMachine`: the same configs minus
- * those restored from the snapshot (not declared by the desired bag), to send
- * once more, or `undefined` to rethrow — not a revert, nothing restored, or a
- * refusal a restored value cannot cause. A snapshot can name a log group or a
- * key that the restored record's own deploy removed (the removal kept the
- * config live, as CloudFormation does), so the revert keeps the live value
- * for those, with the same warning as having no snapshot.
- *
- * A declared level-less logging block whose snapshot was sent instead
- * (`restoredLevelLessLogging`) is sent once more as DECLARED (level OFF): the
- * snapshot may name a log group a later deploy removed, and the declared value
- * is what the restored template means (go-to-k/cdkd#7712).
- */
 export function withoutRestored<T extends Partial<Record<(typeof SDK_KEYS)[ConfigKey], unknown>>>(
   sent: T,
   properties: Readonly<Record<string, unknown>>,

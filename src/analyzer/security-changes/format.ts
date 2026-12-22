@@ -1,16 +1,7 @@
-/**
- * The security-changes table and the stdout color check.
- * Split out of `../security-changes.ts` (#5835).
- */
-
 import { bold, gray, green, red, yellow } from '../../utils/colors.js';
 import type { SecurityChanges } from '../security-changes.js';
 import type { DiffableCollection, Json, SecurityGroupRule, SsoElement } from './model.js';
 
-// ---------------------------------------------------------------------------
-// The table
-
-/** Rows sorted by their second column (then `then`), header first. */
 function withHeader(
   color: boolean,
   header: string[],
@@ -28,20 +19,16 @@ function withHeader(
 }
 
 /**
- * A row's second column as the AWS CDK CLI compares it: with colors, wrapped
- * in chalk's codes for its sign (reopened around each line break), so a
- * removal (red) sorts before every addition (green) and a separator divides
- * the two even on one resource; without, the plain text.
+ * With colors, rows sort including chalk's color codes, as in the AWS CDK CLI: removals before
+ * additions.
  */
 function sortKey(row: string[], color: boolean): string {
   const open = !color ? '' : row[0] === '-' ? '\u001b[31m' : row[0] === '+' ? '\u001b[32m' : '';
-  // chalk leaves an empty string uncolored.
   if (open === '' || row[1] === '') return row[1]!;
   const close = '\u001b[39m';
   return open + row[1]!.replace(/\r?\n/g, (m) => close + m + open) + close;
 }
 
-/** The optional last column. Without a logical ID, return its header. */
 type SourceColumn = (logicalId?: string) => string[];
 
 function summarizeStatements(
@@ -191,11 +178,6 @@ function summarizeSecurityGroups(
   );
 }
 
-/**
- * Terminal columns a line takes (`string-width`): East Asian wide characters
- * and emoji shown as emoji take two, control and combining characters none.
- * A pictograph that displays as text (`©`, `™`) takes one.
- */
 function displayWidth(text: string): number {
   let width = 0;
   for (const ch of text.replace(
@@ -232,15 +214,6 @@ function isFullwidth(c: number): boolean {
   );
 }
 
-/**
- * A box-drawn table; the first row is the header. A line separates rows whose
- * second column differs. With colors, an added row (`+`) is green, a removed
- * one (`-`) red, the borders gray; widths are measured before any color.
- *
- * Unlike the AWS CDK CLI's `table`, a combining mark, a control character or a
- * ZWJ emoji is printed as given (it drops the first two and throws on the
- * third); only the width it takes is measured as `string-width` measures it.
- */
 function formatTable(cells: string[][], color: boolean): string {
   const paint = (fn: (text: string) => string) => (color ? fn : (text: string) => text);
   const lines = cells.map((row) => row.map((cell) => String(cell).split('\n')));
@@ -272,14 +245,6 @@ function formatTable(cells: string[][], color: boolean): string {
   return out.join('\n');
 }
 
-/**
- * The AWS CDK CLI's security table for these changes: IAM statements, managed
- * policies, IAM Identity Center and security-group rules, each as a section,
- * resources named by construct path where `logicalToPath` knows one. Empty when
- * nothing changed. `color` defaults to what chalk decides for stdout, which
- * also decides the row order (see {@link sortKey}). Pass `describeSource`
- * to show which resource defines each statement, attachment or rule.
- */
 export function formatSecurityChanges(
   changes: SecurityChanges,
   logicalToPath: Readonly<Record<string, string>> = {},
@@ -336,7 +301,6 @@ export function formatSecurityChanges(
   return out;
 }
 
-/** A construct path without its stack and a trailing `Resource` / `Default`. */
 function normalizePath(p: string): string {
   if (p.startsWith('/')) p = p.slice(1);
   let parts = p.split('/');
@@ -351,11 +315,6 @@ function normalizePath(p: string): string {
   return p;
 }
 
-/**
- * Does chalk color stdout: `supports-color` 7's rule at level 1 or above. The
- * table colors only then, as the AWS CDK CLI's does, so a CI log or a pipe gets
- * plain text in plain row order.
- */
 export function stdoutSupportsColor(
   env: NodeJS.ProcessEnv = process.env,
   argv: readonly string[] = process.argv,

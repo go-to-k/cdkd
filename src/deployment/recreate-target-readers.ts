@@ -19,76 +19,22 @@ import {
   type StatefulReason,
 } from '../provisioning/stateful-types.js';
 
-/** A same-stack resource the recreate of a target replaces when the target's id moves. */
 export interface RecreateTargetReplacedReader {
   logicalId: string;
-  /** The STATE record's type: the resource being destroyed is the recorded one. */
   resourceType: string;
-  /** The replaced resource it reads: a recreate target, or a reader replaced in turn. */
   reads: string;
-  /** Its create-only properties holding that reference. */
   properties: string[];
-  /**
-   * The mid-deploy stateful verdict of the replaced resource, or `null` when it
-   * holds no data, or when `UpdateReplacePolicy: Retain` keeps the old one.
-   */
   statefulReason: StatefulReason;
 }
 
-/**
- * go-to-k/cdkd#4383: the same-stack resources a `--recreate-via-*` deploy
- * REPLACES besides its targets, found before anything is touched.
- *
- * The diff promotes every `Ref` / `Fn::GetAtt` reader of a recreate target as
- * it promotes the readers of a property-driven replacement. A reader whose
- * referencing property is create-only is then itself replaced whenever the
- * recreate gives the target a new physical id (an AWS-assigned one always
- * moves), and its own readers in turn. This walks the same edges and asks the
- * same question the diff's synthetic changes ask ({@link createOnlyCeilingOf}):
- * the replacement registry with no values, and, for a property the registry
- * does not classify, a create-only path of the CFn schema (a nested one when
- * the value at it holds the target, go-to-k/cdkd#8609) — write-only too only
- * when the value holds the replaced resource through public references only
- * ({@link holdsOnlyPlainReferencesTo}).
- *
- * Whether the id actually moves is known for certain only once the target is
- * recreated. A target whose fixed, literal name IS its recorded physical id
- * keeps it ({@link recreateKeepsPhysicalId}), so a reader holding only its id
- * (`Ref`, `${Id}`) is not replaced: the engine lowers that replacement to an
- * in-place update (go-to-k/cdkd#3662). A reader of one of its attributes, and
- * every reader of any other target, is listed as replaced IF the id changes
- * (fail-safe). The confirmation prompt names
- * them, and `refuseStatefulReplacedReaders` refuses a stateful one without
- * `--force-stateful-recreation` after the diff and before any provider call,
- * rather than once the target is destroyed.
- *
- * Only REPLACEMENT edges are followed. The diff also promotes along in-place
- * edges (a custom resource reading a target is updated, and its `Data` may
- * move), so a stateful resource holding such a value in a create-only
- * property is not found here; the engine's own guard still refuses it, mid-
- * deploy.
- *
- * Only a reader with a state record counts: one this deploy creates has
- * nothing to replace. The targets themselves are not listed; they are
- * validated and shown on their own.
- */
 export async function findReplacedReadersOfRecreateTargets(input: {
   template: CloudFormationTemplate;
   state: StackState;
   targetIds: ReadonlyArray<string>;
-  /**
-   * The deploy's evaluated conditions. Given, a resource whose `Condition` is
-   * false is not in this deploy (the diff DELETEs it), and each `Fn::If` reads
-   * only its taken arm, so a reference on the untaken arm is no edge: the
-   * engine's own refusal passes them, as the engine diffs exactly that. Absent
-   * (the confirmation prompt, which runs before parameters are resolved),
-   * every resource and both arms count, so the list can only over-name.
-   */
   conditions?: Readonly<Record<string, boolean>>;
 }): Promise<RecreateTargetReplacedReader[]> {
   const conditions = input.conditions;
-  // Null prototype: a template-controlled `__proto__` id must index like any
-  // other, never reach the inherited setter and drop out of the walk.
+  // Null prototype: a template id of `__proto__` must index like any other.
   const resources = Object.create(null) as CloudFormationTemplate['Resources'];
   for (const [id, resource] of Object.entries(input.template.Resources ?? {})) {
     if (
@@ -106,20 +52,13 @@ export async function findReplacedReadersOfRecreateTargets(input: {
     input.targetIds.filter((id) => resources[id] !== undefined && recordOf(id) !== undefined)
   );
   if (targets.size === 0) return [];
-  // Targets whose physical id survives the recreate. Only their id does: an
-  // attribute a fixed-name recreate still changes (a table's `StreamArn`, a
-  // database's `Endpoint`) is not covered, so the exclusion is per reference,
-  // below, and only a `Ref` is skipped.
   const stableTargets = new Set(
     [...targets].filter((id) => recreateKeepsPhysicalId(resources[id]!, recordOf(id)!))
   );
 
   const parser = new TemplateParser();
   const rules = new ReplacementRulesRegistry();
-  // referencedId -> (readerId -> top-level property keys referencing it)
   const readersOf = new Map<string, Map<string, Set<string>>>();
-  // referencedId -> (readerId -> the property keys that read it ONLY through
-  // its id: `Ref`, or `${Id}` in an `Fn::Sub`)
   const idOnly = new Map<string, Map<string, Set<string>>>();
   for (const [readerId, resource] of Object.entries(resources)) {
     if (resource.Type === 'AWS::CDK::Metadata') continue;
@@ -155,8 +94,6 @@ export async function findReplacedReadersOfRecreateTargets(input: {
     }
   }
 
-  // Per type: the create-only shape the diff's synthetic ceilings read
-  // ({@link createOnlyCeilingOf}), so this list asks exactly their question.
   const shapes = new Map<string, Promise<SyntheticCreateOnly>>();
   const shapeOf = (type: string): Promise<SyntheticCreateOnly> => {
     let pending = shapes.get(type);
@@ -203,7 +140,6 @@ export async function findReplacedReadersOfRecreateTargets(input: {
       if (!record || !resource) continue;
       const properties: string[] = [];
       for (const key of keys) {
-        // A target that keeps its id moves nothing a bare id reference reads.
         if (stableTargets.has(replacedId) && idOnly.get(replacedId)?.get(readerId)?.has(key)) {
           continue;
         }
@@ -225,8 +161,6 @@ export async function findReplacedReadersOfRecreateTargets(input: {
         resourceType: record.resourceType,
         reads: replacedId,
         properties,
-        // Exactly the engine's replacement guard: a `Retain` replace policy
-        // keeps the old resource and its data.
         statefulReason:
           resource.UpdateReplacePolicy === 'Retain'
             ? null
@@ -241,17 +175,9 @@ export async function findReplacedReadersOfRecreateTargets(input: {
   return found;
 }
 
-/**
- * The pre-flight refusal for a stateful replaced reader without
- * `--force-stateful-recreation`: the message the engine's
- * `STATEFUL_REPLACE_BLOCKED` guard would raise mid-deploy, after the target
- * had already been destroyed and recreated. `undefined` when nothing is
- * refused.
- */
 export function renderStatefulReplacedReadersRefusal(
   readers: ReadonlyArray<RecreateTargetReplacedReader>,
   forceStatefulRecreation: boolean,
-  /** go-to-k/cdkd#7079: the flag that named the targets. */
   targetFlag: '--recreate-via-*' | '--replace-resource' = '--recreate-via-*'
 ): string | undefined {
   if (forceStatefulRecreation) return undefined;
@@ -261,8 +187,6 @@ export function renderStatefulReplacedReadersRefusal(
   return [
     `A ${targetFlag} target is read through a create-only property of a stateful resource, ` +
       `which is replaced when the ${recreate ? 'recreate' : 'replacement'} gives the target a new physical id:`,
-    // Template-controlled ids, one line each: a newline in one cannot forge a
-    // row of the refusal.
     ...blocked.map(
       (r) =>
         safeMsg`  - ${r.logicalId} (${shownType(r.resourceType)}) reads ${r.reads} via ${r.properties.join(', ')}`
@@ -272,23 +196,10 @@ export function renderStatefulReplacedReadersRefusal(
   ].join('\n');
 }
 
-/**
- * A STATE record's type as printed: chosen by a state-bucket writer, so any
- * type that is not a plain identifier is described rather than echoed
- * (go-to-k/cdkd#4165).
- */
 export function shownType(resourceType: string): string {
   return plainIdentOr(resourceType, 'a resource type that is not a plain identifier');
 }
 
-/**
- * The deploy engine's refusal, after the diff and before any provider call,
- * of a stateful resource the recreate would REPLACE without
- * `--force-stateful-recreation` (go-to-k/cdkd#4383). Raised there, on the
- * condition-evaluated template the engine diffs, rather than mid-deploy, where
- * the replacement guard fires only after the target was already destroyed and
- * recreated. `--dry-run` reports it too.
- */
 export async function refuseStatefulReplacedReaders(input: {
   template: CloudFormationTemplate;
   state: StackState;
@@ -300,19 +211,11 @@ export async function refuseStatefulReplacedReaders(input: {
   if (input.forceStatefulRecreation || input.targetIds.length === 0) return;
   const readers = await findReplacedReadersOfRecreateTargets(input);
   const refusal = renderStatefulReplacedReadersRefusal(readers, false, input.targetFlag);
-  // `markNonRetryable`, as the engine's sibling refusals: the verdict comes
-  // from a flag and the template, which no retry changes, and the message
-  // carries template-controlled ids the substring-matching classifiers read.
   if (refusal !== undefined) {
     throw markNonRetryable(new CdkdError(refusal, 'STATEFUL_REPLACE_BLOCKED'));
   }
 }
 
-/**
- * `value` with every `Fn::If` replaced by the arm its condition takes. A
- * condition missing from the bag keeps the whole `Fn::If`, so both arms still
- * count.
- */
 export function takenFnIfArms(
   value: unknown,
   conditions: Readonly<Record<string, boolean>>
@@ -327,25 +230,11 @@ export function takenFnIfArms(
       return takenFnIfArms(conditions[name] ? whenTrue : whenFalse, conditions);
     }
   }
-  // Null prototype, as above: a `__proto__` key would otherwise be lost to the
-  // inherited setter, and a reference under it with it.
   const out = Object.create(null) as Record<string, unknown>;
   for (const [key, item] of Object.entries(obj)) out[key] = takenFnIfArms(item, conditions);
   return out;
 }
 
-/**
- * Is the target's physical id known to survive its recreate? True only where
- * it provably does: the type's physical id is its name, the template fixes
- * that name as a literal, and the record's physical id IS that literal (a
- * fixed-name Lambda function or parameter). A type whose provider rewrites the
- * sent name (IAM, ELBv2), a computed or generated name, or any other id
- * answers false, so its readers stay listed and refused (fail-safe). Only a
- * reference to a stable target's id ({@link readsOnlyId}) is left alone, as
- * the engine lowers its replacement ceiling once it sees the unchanged id
- * (go-to-k/cdkd#3662); an attribute may still move, so a `Fn::GetAtt` of it
- * keeps its reader listed and refused.
- */
 function recreateKeepsPhysicalId(
   resource: CloudFormationTemplate['Resources'][string],
   record: StackState['resources'][string]
@@ -360,13 +249,6 @@ function recreateKeepsPhysicalId(
   return typeof name === 'string' && name !== '' && record.physicalId === name;
 }
 
-/**
- * A type's create-only shape as the synthetic ceilings read it
- * ({@link createOnlyCeilingOf}): its whole-property keys, the nested paths of
- * every other key (go-to-k/cdkd#8609), and the keys whose value may be a
- * fresh `NoEcho` one (write-only; `'all'` when that list is unknown). The
- * write-only list is asked only when the type has a create-only path.
- */
 export async function syntheticCreateOnlyOf(type: string): Promise<SyntheticCreateOnly> {
   const paths = await getCreateOnlyPropertyPaths(type);
   const whole = new Set(paths.filter((path) => path.length === 1).map((path) => path[0]!));
@@ -387,29 +269,6 @@ export async function syntheticCreateOnlyOf(type: string): Promise<SyntheticCrea
   };
 }
 
-/**
- * The replacement ceiling of a promoted reader's property, which the engine
- * may lower once it has resolved the value (go-to-k/cdkd#3662). The diff's
- * synthetic changes and the `--recreate-via-*` reader list both ask it.
- *
- * The registry answers first, with `undefined` old / new values. Where the
- * registry has no opinion on the property, the CFn schema decides, as in the
- * ordinary diff (go-to-k/cdkd#3803):
- *
- * - A WHOLE-property create-only path raises the ceiling.
- * - A NESTED create-only path (`ComputeResources.SpotIamFleetRole`) raises it
- *   only when the template value AT that path references one of
- *   `reads.upstreams` (go-to-k/cdkd#8609), marked `nestedCreateOnlyCeiling`:
- *   the engine then compares the resolved value at the nested paths, never
- *   the whole property, so a moved MUTABLE sibling never replaces a resource
- *   CloudFormation updates in place. A path the template value cannot be
- *   walked to (an intrinsic above it, a `*` list) raises none here; the
- *   engine's resolved check decides it.
- * - A WRITE-ONLY create-only property (or any, when the write-only list is
- *   unknown) raises none, unless `reads.writeOnlyThroughReferences` and the
- *   value at the path holds one of the upstreams through public references
- *   only (go-to-k/cdkd#4701, #8603, #8609, {@link holdsOnlyPlainReferencesTo}).
- */
 export function createOnlyCeilingOf(
   rules: Pick<ReplacementRulesRegistry, 'requiresReplacement' | 'isClassified'>,
   extractReferences: (value: unknown) => ReadonlySet<string>,
@@ -444,20 +303,6 @@ export function createOnlyCeilingOf(
   return { requiresReplacement: false };
 }
 
-/**
- * Is `value` exactly `{ Ref: id }`, or exactly a `Fn::GetAtt` of `id` (either
- * spelling) whose producer `type` is neither a custom resource nor a nested
- * stack? go-to-k/cdkd#4701: such a create-only property of a replaced
- * resource's reader is a replacement ceiling even when the schema also lists it
- * WRITE-ONLY (`AWS::ApplicationAutoScaling::ScalingPolicy.ScalingTargetId`).
- * The write-only exclusion (go-to-k/cdkd#3803) is for a fresh `NoEcho` value,
- * which the engine can confirm only by reading AWS, and AWS never returns a
- * write-only property. A plain reference resolves to the replaced resource's
- * id or attribute, which the engine compares with the record instead. A custom
- * resource's `Data` or a nested stack's `Outputs` may be a `NoEcho` value, and
- * any other shape (a `Fn::Join` building a `{{resolve:...}}` dynamic
- * reference, an `Fn::If`) may embed a secret, so those keep the exclusion.
- */
 export function isPlainReferenceTo(value: unknown, id: string, type: string | undefined): boolean {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const keys = Object.keys(value);
@@ -480,11 +325,6 @@ export function isPlainReferenceTo(value: unknown, id: string, type: string | un
   return typeof target === 'string' && target.startsWith(`${id}.`) && target.length > id.length + 1;
 }
 
-/**
- * The id a node of a property value references, when the node is exactly a
- * `Ref` / `Fn::GetAtt` ({@link isPlainReferenceTo}'s shape); `undefined` for
- * any other node.
- */
 function plainReferenceTarget(
   node: Record<string, unknown>
 ): { id: string; attribute?: string } | undefined {
@@ -504,26 +344,8 @@ function plainReferenceTarget(
 }
 
 /**
- * {@link isPlainReferenceTo}, or a literal object / array whose every
- * intrinsic is such a plain reference to a template resource, at least one of
- * them to `id` (go-to-k/cdkd#8603: `KinesisStreamSourceConfiguration`
- * holds the replaced stream as `{ KinesisStreamARN: { Fn::GetAtt } }`). The
- * #3803 write-only exclusion guards a value that may be a fresh `NoEcho` one;
- * such a value has none: every leaf is a literal or a resource's id or
- * attribute, which the engine compares with the record.
- *
- * go-to-k/cdkd#8609: a `Fn::Join` (a literal delimiter and a literal list) or
- * a `Fn::Sub` (either form) is admitted too when every part is one of those:
- * a literal, a pseudo parameter (`AWS::Region`), a plain reference to a
- * template resource, or a `${Id}` / `${Id.Attr}` of one (a `formatArn`-built
- * ARN). Its value is built from public parts only, so the engine compares it
- * with the record as it compares a bare reference.
- *
- * Any other intrinsic (`Fn::If`, `Fn::Select`, `Fn::ImportValue`, a template
- * parameter's `Ref` or `${Param}`), a `Fn::GetAtt` that may be a secret
- * ({@link isSecretCapableGetAtt}: a credential attribute, a custom resource,
- * a nested stack's output), or a string holding a `{{resolve:` dynamic
- * reference keeps the exclusion.
+ * Admit only values built from public parts: anything that may be NoEcho or secret keeps the
+ * write-only exclusion.
  */
 export function holdsOnlyPlainReferencesTo(
   value: unknown,
@@ -533,18 +355,14 @@ export function holdsOnlyPlainReferencesTo(
   if (isPlainReferenceTo(value, id, typeOf(id))) return true;
   if (value === null || typeof value !== 'object') return false;
   let referencesId = false;
-  // A reference to a template resource whose value is public: its id, or an
-  // attribute no reader may treat as a secret.
   const publicReference = (target: { id: string; attribute?: string }): boolean => {
     const type = typeOf(target.id);
-    // A resource of the template only: a parameter's `Ref` may be `NoEcho`.
+    // Template resources only: a parameter's Ref may be NoEcho.
     if (type === undefined) return false;
     if (target.attribute !== undefined) {
       if (!isPlainReferenceTo({ 'Fn::GetAtt': [target.id, target.attribute] }, target.id, type)) {
         return false;
       }
-      // A credential attribute (`SecretAccessKey`, `ClientSecret`) is a value
-      // the engine cannot confirm under a write-only property either.
       if (isSecretCapableGetAtt(type, target.attribute)) return false;
     }
     if (target.id === id) referencesId = true;
@@ -552,7 +370,6 @@ export function holdsOnlyPlainReferencesTo(
   };
   const literal = (text: unknown): boolean =>
     typeof text === 'string' && !text.includes('{{resolve:');
-  // `Fn::Sub`'s `${Name}` / `${Name.Attr}` placeholders; `${!...}` is literal.
   const subPlaceholders = (template: string, variables: Record<string, unknown>): boolean => {
     for (const match of template.matchAll(/\$\{([^}]*)\}/g)) {
       const name = match[1]!.trim();
@@ -595,7 +412,6 @@ export function holdsOnlyPlainReferencesTo(
         return Object.values(map).every(walk) && subPlaceholders(sub[0] as string, map);
       }
       const target = plainReferenceTarget(obj);
-      // A pseudo parameter (`AWS::Region`) is never a `NoEcho` value.
       if (target?.attribute === undefined && keys[0] === 'Ref' && target?.id.startsWith('AWS::')) {
         return true;
       }
@@ -607,12 +423,6 @@ export function holdsOnlyPlainReferencesTo(
   return walk(value) && referencesId;
 }
 
-/**
- * Does `value` reference `id` ONLY through its physical id: `{ Ref: id }` or a
- * bare `${id}` in an `Fn::Sub` template? Any `Fn::GetAtt` of it, a
- * `${id.Attr}`, or a shape this walk does not model answers false, so the
- * reference counts as one that can move (fail-safe).
- */
 function readsOnlyId(value: unknown, id: string): boolean {
   let other = false;
   let ids = 0;

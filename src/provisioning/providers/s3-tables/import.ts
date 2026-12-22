@@ -17,16 +17,6 @@ import {
   tableIdentityFromGetTable,
 } from './shared.js';
 
-// ─── Import dispatch ──────────────────────────────────────────────
-
-/**
- * Adopt an existing S3 Tables resource into cdkd state.
- *
- *  - **AWS::S3Tables::TableBucket**: `--resource <id>=<arn>` override, or
- *    a `Properties.TableBucketName` match against `ListTableBuckets`.
- *  - **AWS::S3Tables::Table**: explicit-override only.
- *  - **AWS::S3Tables::Namespace**: explicit-override only.
- */
 export async function importImpl(
   this: S3TablesProvider,
   input: ResourceImportInput
@@ -59,11 +49,8 @@ export async function importTableBucket(
     }
   }
 
-  // The `aws:cdk:path` tag match that used to ride this walk is gone: AWS
-  // rejects `aws:`-prefixed tag writes, so that tag never exists on a real
-  // resource and the comparison could not match (issue #1134). The walk
-  // stays only for the template physical-name match below, so skip it
-  // entirely when the template supplies no `TableBucketName`.
+  // No tag walk: AWS rejects `aws:`-prefixed tag writes, so `aws:cdk:path` never exists on a
+  // resource.
   const desiredName =
     typeof input.properties?.['TableBucketName'] === 'string'
       ? input.properties['TableBucketName']
@@ -86,29 +73,6 @@ export async function importTableBucket(
   return null;
 }
 
-/**
- * Adopt an existing namespace (issue #1668).
- *
- * cdkd's physicalId is `<tableBucketARN>|<namespaceName>` and so is
- * CloudFormation's — the registry declares a two-field
- * `primaryIdentifier` (`/properties/TableBucketARN` + `/properties/Namespace`,
- * verified live us-east-1 2026-08-12) and Cloud Control joins a multi-part
- * identifier with `|`. So the two agree and no foreign form has to be
- * accepted; what was missing is that a WRONG-ARITY id was recorded verbatim,
- * after which every other method on this provider — which all split the
- * stored id on `|` — failed against a state row that looked adopted.
- *
- * A wrong-arity override is REFUSED rather than silently replaced with the
- * template's identity: `knownPhysicalId` is documented as ground truth
- * (`ResourceImportInput`), so quietly adopting a different resource than the
- * one the user named would be worse than declining. An unverifiable
- * namespace returns `null` (`skipped-not-found`), which is loud and leaves
- * state clean.
- *
- * NOTE this now issues an AWS call where it previously made none, so
- * `s3tables:GetNamespace` is newly required, and a path that could not fail
- * before can now report `failed` on a non-`NotFound` error (throttle, IAM).
- */
 export async function importNamespace(
   this: S3TablesProvider,
   input: ResourceImportInput
@@ -137,13 +101,6 @@ export async function importNamespace(
     throw err;
   }
 
-  // `parseNamespaceCompositeId` accepted EXACTLY two segments, so neither can
-  // carry a `|` and this refusal is unreachable today (issue #1672). It is
-  // applied anyway so a future relaxation of that parser cannot silently
-  // start recording an ambiguous id. Warn-and-SKIP rather than throw: an
-  // unverifiable id is `skipped-not-found` on this path, which is the idiom
-  // every other unusable-id arm in this method already uses, and a throw
-  // would abort the whole `cdkd import` over one row.
   const namespaceRefusal = compositeIdSeparatorRefusal(
     'AWS::S3Tables::Namespace',
     input.logicalId,
@@ -163,47 +120,12 @@ export async function importNamespace(
   };
 }
 
-/**
- * Adopt an existing table (issue #1668).
- *
- * Unlike the namespace above, the two id shapes DISAGREE here: cdkd's
- * physicalId is `<tableBucketARN>|<namespace>|<name>` while the registry
- * declares a SINGLE-field `primaryIdentifier` of `/properties/TableARN`
- * (verified live us-east-1 2026-08-12), so CloudFormation's physicalId is
- * the table ARN. An auto-mode / `--migrate-from-cloudformation` import
- * merges CFn-derived ids into the overrides, so that ARN was landing in
- * state verbatim and every later update / delete / read then failed to parse
- * it — the #1651 class on a second type.
- *
- * **The identity is resolved from AWS, not from the template.** An earlier
- * draft rebuilt the composite out of `Properties.TableBucketARN` /
- * `Namespace` / `TableName`, and that is INERT for the case this exists to
- * fix: in a CDK-synthesized template `TableBucketARN` is
- * `{"Fn::GetAtt": ["TableBucket", "TableBucketARN"]}`, `import.ts`
- * pre-substitutes only overridden `{Ref}`s and account / region
- * pseudo-parameter intrinsics before calling a provider (never a GetAtt), and
- * full intrinsic resolution runs AFTER every `provider.import()`. So the
- * template read yielded `undefined` on exactly the
- * `--migrate-from-cloudformation` path that supplies the bare ARN, turning a
- * corrupt adoption into a non-adoption instead of canonicalizing it.
- *
- * `GetTable` accepts `tableArn` directly and returns `name` + `namespace`,
- * so the ARN resolves its own identity with no template involvement. The
- * bucket ARN is the table ARN's prefix (`<bucketArn>/table/<id>`); when the
- * template DOES carry a literal `TableBucketARN` it is cross-checked, and a
- * disagreement is refused rather than guessed at.
- */
 export async function importTable(
   this: S3TablesProvider,
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
   const known = input.knownPhysicalId;
   if (!known) {
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-    // that tag never exists on a real resource and the walk could not match
-    // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-    // `DescribeStackResources` or the template's physical-name property; a
-    // table reaching here needs an explicit `--resource` override.
     return null;
   }
 
@@ -214,10 +136,7 @@ export async function importTable(
         namespace: composite.namespace,
         name: composite.name,
       }
-    : // The `|`-free test is load-bearing: cdkd's own composite STARTS with
-      // the bucket ARN, so an `arn:` prefix alone would route a MALFORMED
-      // composite (`<bucketArn>|ns`) into the by-ARN lookup and adopt the
-      // wrong thing. A real table ARN never contains `|`.
+    : // The `|` test is required: cdkd's composite id also starts with `arn:`.
       !known.includes('|') && known.startsWith('arn:')
       ? { tableArn: known }
       : undefined;
@@ -239,9 +158,6 @@ export async function importTable(
     throw err;
   }
 
-  // Treat a response without an ARN as UNVERIFIABLE rather than adopting it:
-  // `createTable` hard-errors on exactly this condition, and the ARN is what
-  // the bucket-ARN derivation and the attribute cache both depend on.
   const tableARN = response.tableARN;
   if (!tableARN) {
     this.logger.warn(
@@ -261,12 +177,8 @@ export async function importTable(
     return null;
   }
 
-  // When the template carries a LITERAL bucket ARN, it must agree with the
-  // one the ARN resolves to. (It is usually an unresolved intrinsic here, in
-  // which case there is nothing to cross-check — see the note above.)
-  // Only compare a LITERAL that looks like the same kind of value: a
-  // name-shaped `--resource` override substituted into a `{Ref}` would
-  // otherwise produce a false refusal.
+  // Cross-check only a literal that looks like the same kind of value: an unresolved intrinsic or
+  // a name substituted into a `{Ref}` would cause a false refusal.
   const mismatch = (
     [
       [
@@ -285,15 +197,6 @@ export async function importTable(
   ).find(([key, declared, resolved]) => {
     if (!declared) return false;
     if (key === 'TableBucketARN' && !declared.startsWith('arn:')) return false;
-    // A `{Ref}` to a SIBLING resource is substituted with that resource's
-    // PHYSICAL ID before `import()` runs, and for `AWS::S3Tables::Namespace`
-    // that id is the 2-field composite `<bucketArn>|<namespace>` — the very
-    // shape this PR documents. So the canonical CDK spelling
-    // (`namespace: ns.ref`) declares `arn:...|analytics` where the resolved
-    // field is `analytics`, and comparing them raw REFUSES the adoption on
-    // exactly the migration path this fix targets. Compare the field, not
-    // the id that carries it: neither a namespace nor a table name may
-    // contain `|`, so the last segment is unambiguous.
     const declaredField = declared.includes('|')
       ? (declared.split('|').pop() ?? declared)
       : declared;
@@ -309,21 +212,8 @@ export async function importTable(
     return null;
   }
 
-  // ROUTE-AWARE physicalId. A table whose template carries an SDK-unwired
-  // property (none today: the last five were wired by go-to-k/cdkd#2762, but
-  // a schema refresh can add one) is auto-routed to Cloud
-  // Control by the #614 rule, and CC's Identifier for this type is the bare
-  // `TableARN` — not cdkd's composite. `cdkd import` records
-  // `provisionedBy: 'sdk'`, but ONLY `'cc-api'` is sticky, so the next
-  // deploy / destroy re-derives the route from the template and such a table
-  // lands on CC. Canonicalizing unconditionally would therefore hand Cloud
-  // Control `arn|ns|name` and break exactly the tables the ARN form was
-  // (accidentally) correct for before this PR.
-  //
-  // Schema-known drops only, deliberately: a key the snapshot does not know
-  // routes on a deploy only when it differs from the record (issue #3713),
-  // and the record this import writes carries the template's bag, so the
-  // next deploy keeps such a table on the SDK route.
+  // A Cloud-Control-routed table records the bare TableARN (CC's identifier), since only
+  // `provisionedBy: 'cc-api'` is sticky.
   const ccRouted = findSdkUnwiredProperties('AWS::S3Tables::Table', input.properties).length > 0;
   if (ccRouted) {
     this.logger.debug(
@@ -333,16 +223,6 @@ export async function importTable(
     return { physicalId: tableARN, attributes: tableAttributes(tableARN, response) };
   }
 
-  // Unlike `importNamespace`, this identity is NOT always the product of a
-  // fixed-arity split: when the supplied id was a bare table ARN the
-  // namespace and name come from the `GetTable` RESPONSE, so they are
-  // whatever AWS holds rather than something this method already validated
-  // (issue #1672). Warn-and-SKIP for the same reason as the namespace arm —
-  // `skipped-not-found` is this method's answer to every id it cannot use,
-  // and adopting an ambiguous composite is the #1658 failure mode (a state
-  // row that looks adopted and makes the stack undestroyable). Only the
-  // composite arm needs it; the Cloud-Control-routed arm above records the
-  // bare ARN, which has no segments.
   const tableRefusal = compositeIdSeparatorRefusal('AWS::S3Tables::Table', input.logicalId, [
     { name: 'tableBucketARN', value: identity.tableBucketARN },
     { name: 'namespace', value: identity.namespace },
@@ -355,16 +235,10 @@ export async function importTable(
 
   return {
     physicalId: `${identity.tableBucketARN}|${identity.namespace}|${identity.name}`,
-    // Cache the real ARN the same way `createTable` does, so a
-    // `Fn::GetAtt: [Table, TableARN]` resolves for an imported table too.
     attributes: tableAttributes(tableARN, response),
   };
 }
 
-/**
- * go-to-k/cdkd#6242: the attributes `createTable` records, from the GetTable
- * this import already issues; an unreported one stays absent.
- */
 function tableAttributes(
   tableARN: string,
   response: { warehouseLocation?: string | undefined; versionToken?: string | undefined }

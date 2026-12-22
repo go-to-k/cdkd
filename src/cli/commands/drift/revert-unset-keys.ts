@@ -1,26 +1,6 @@
 /**
- * `cdkd drift --revert` of a property that was UNSET when the Cloud Control
- * model was captured and is set in AWS now (go-to-k/cdkd#8224,
- * `provisioning/cc-unset-at-capture.ts`).
- *
- * Putting such a property back means UNSETTING it, and the only way a Cloud
- * Control update unsets a top-level property is a `remove` patch, which the
- * type's handler may apply, ignore (keeping the value) or refuse
- * (`provisioning/cc-top-level-removals.ts`). So:
- *
- * - a key whose removal is measured `reset` (AWS clears or defaults it) is
- *   sent ABSENT, and the update removes it, as a template removal does;
- * - any other key (measured kept or refused, or unmeasured) refuses the
- *   resource's revert before the plan's confirmation and before any AWS call.
- *   A removal that may silently keep the value would report a revert that did
- *   not happen. The next step is the user's: declare the value they want in
- *   the template and deploy, or record the live value with `--accept`.
- *
- * A whole-resource refusal, as a create-only revert's (`revert-create-only.ts`):
- * a partial revert of the other properties would still leave drift the run
- * reports as reverted. Updates can also displace an alternate value in
- * the same request that restores the recorded one. Both routes are decided
- * by `runRevert` with no AWS call.
+ * A Cloud Control `remove` patch may be ignored or refused, so only a measured reset may unset a
+ * key; otherwise refuse the whole resource.
  */
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import { observedMaskedLeavesOf } from '../../../deployment/secret-redaction.js';
@@ -48,31 +28,13 @@ import { undeclaredGrantDriftKeys } from '../../../analyzer/drift-undeclared-gra
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { isCfnTagList, isServiceManagedTagKey, isTagListKey } from './revert-merge.js';
 
-/** The unset-at-capture keys of one drifted outcome, by what a revert can do with each. */
 export interface UnsetKeyRevert {
-  /** Sent absent: the update resets each key or restores its alternate. Sorted. */
   readonly reset: readonly string[];
-  /**
-   * Sent as the measured value that reads back as unset (go-to-k/cdkd#8280,
-   * `reset-by-value` in `provisioning/unset-revert-verdicts.ts`).
-   */
   readonly resetByValue?: Readonly<Record<string, unknown>>;
-  /** Refuse the resource's revert: no measured reset, or none possible. Sorted. */
   readonly refused: readonly string[];
-  /** Of `refused`, each key AWS cannot return to unset, with why (go-to-k/cdkd#8280). */
   readonly irreversible?: Readonly<Record<string, string>>;
 }
 
-/**
- * Split the drifted top-level keys of `changes` that {@link unsetKeysForRead}
- * names by whether removing each resets it: on the Cloud Control route a
- * `reset` row of `CC_TOP_LEVEL_REMOVALS`, on an SDK provider's
- * (go-to-k/cdkd#8234) a key its `getDriftAbsentMeansDefaultKeys` names (that
- * hook's contract: its `update()` removal path resets the key) or one
- * displaced by a recorded alternate in the same request. `awsProperties`
- * is the raw read, where detection read the canonicalized one; intersecting
- * with the drifted paths keeps the answer to keys detection reported. Pure.
- */
 export function unsetKeyRevertSplit(
   resourceType: string,
   record: Pick<
@@ -89,13 +51,7 @@ export function unsetKeyRevertSplit(
       } = { ccRead: true }
 ): UnsetKeyRevert {
   const drifted = new Set(changes.map((change) => change.path.split('.', 1)[0]));
-  // go-to-k/cdkd#6627's IAM grant keys revert member-wise under their own rule.
   const grants = undeclaredGrantDriftKeys(resourceType, record.properties);
-  // go-to-k/cdkd#8568: a key the baseline recorded EMPTY is put back by
-  // sending that recorded value, as any recorded key is, and the post-revert
-  // re-read checks it; only a key the read left out is sent absent, which
-  // this split gates. A measured `irreversible` row still refuses either kind
-  // here, before any call, rather than failing at AWS.
   const baseline = record.observedProperties ?? {};
   const measuredRoute: UnsetRevertRoute = route.ccRead ? 'cc-api' : 'sdk';
   const candidates = unsetKeysForRead(resourceType, record, awsProperties, {
@@ -114,7 +70,6 @@ export function unsetKeyRevertSplit(
       ? { reset: [], refused: [] }
       : { reset: [], refused: refusedEmpty, irreversible: emptyIrreversible };
   }
-  // go-to-k/cdkd#8280: a measured row decides first.
   const resetByValue: Record<string, unknown> = {};
   const irreversible: Record<string, string> = { ...emptyIrreversible };
   const unmeasured: string[] = [];
@@ -132,9 +87,6 @@ export function unsetKeyRevertSplit(
     else if (verdict?.verdict === 'irreversible') irreversible[key] = verdict.reason;
     else unmeasured.push(key);
   }
-  // A tag list reset by removal keeps its AWS-service-authored entries
-  // (`AmazonECSManaged`, `aws:*`), as every tag revert does
-  // (docs/cli-drift-accept-revert.md): sent as just those entries instead.
   for (const key of [...measuredReset]) {
     const live = awsProperties[key];
     if (!isTagListKey(key) || !isCfnTagList(live)) continue;
@@ -145,10 +97,8 @@ export function unsetKeyRevertSplit(
     measuredReset.splice(measuredReset.indexOf(key), 1);
     resetByValue[key] = kept;
   }
-  // #8388: the Cloud Control update that restores gp2 also removes the
-  // gp3-only Throughput. Its removal alone would leave it set on gp3.
-  // Require the measured transition in the actual overlay, never infer
-  // a gp2 target from a template default or from the live value alone.
+  // Restoring gp2 also clears the gp3-only Throughput; removing it alone does not. Require the
+  // gp3-to-gp2 transition in the actual overlay, not a template default.
   const restoresGp2 =
     route.ccRead &&
     resourceType === 'AWS::EC2::Volume' &&
@@ -174,14 +124,6 @@ export function unsetKeyRevertSplit(
   };
 }
 
-/**
- * The verdict for reverting `key` of a `resourceType` record unset at capture
- * on `route` (go-to-k/cdkd#8280), or `undefined` (unmeasured: refused). A
- * measured row of `UNSET_REVERT_VERDICTS` first; then a rule measured
- * elsewhere that sending the key absent resets it: a Cloud Control `reset`
- * row of `CC_TOP_LEVEL_REMOVALS`, or a key the SDK provider's
- * `getDriftAbsentMeansDefaultKeys` names for `properties`. Pure.
- */
 export function unsetRevertVerdictOf(
   route: UnsetRevertRoute,
   resourceType: string,
@@ -193,8 +135,8 @@ export function unsetRevertVerdictOf(
   if (measured !== undefined) return measured;
   if (route === 'cc-api') {
     const row = CC_TOP_LEVEL_REMOVALS.get(resourceType);
-    // #8672: a shaped row records that AWS held nothing in that shape, not
-    // that sending the key absent clears a value AWS holds: never a reset here.
+    // A shaped row means AWS held nothing in that shape, not that omitting the key clears a value:
+    // never a reset here.
     if (
       row !== undefined &&
       hasOwnKey(row, key) &&
@@ -223,10 +165,8 @@ export function unsetRevertVerdictOf(
 }
 
 /**
- * An SDK update that restores one of a set of alternatives also removes the
- * live one (#8266). Only count what this revert will actually overlay: a key
- * in the template alone, or outside the reported changes, proves nothing.
- * Keep the live side intact for the provider's previous-properties argument.
+ * Count only what this revert actually overlays, and leave the live side intact for
+ * previousProperties.
  */
 function displacedSdkKeys(
   resourceType: string,
@@ -241,7 +181,6 @@ function displacedSdkKeys(
       return displacedAlarmKeys(observed, changes);
     case 'AWS::EC2::Route':
     case 'AWS::Route53::RecordSet': {
-      // Ask the same narrowing functions as ReplaceRoute and the record UPSERT.
       const overlay = buildRevertNewProperties(changes, observed, aws);
       const narrowed =
         resourceType === 'AWS::EC2::Route'
@@ -251,8 +190,8 @@ function displacedSdkKeys(
     }
     case 'AWS::EC2::NetworkAclEntry':
     case 'AWS::CloudTrail::Trail': {
-      // ReplaceNetworkAclEntry takes one address family. PutEventSelectors
-      // takes one nonempty selector list and overwrites the opposite kind.
+      // ReplaceNetworkAclEntry takes one address family; PutEventSelectors takes one nonempty
+      // selector list and overwrites the other kind.
       const cidr = resourceType === 'AWS::EC2::NetworkAclEntry';
       const [a, b] = cidr
         ? (['CidrBlock', 'Ipv6CidrBlock'] as const)
@@ -274,10 +213,9 @@ function displacedSdkKeys(
   }
 }
 
-/** PutMetricAlarm replaces the whole alarm. The three choices are independent:
- * a metric form, the statistic of a single metric and the threshold source.
- * A readback placeholder ('', []) is never evidence of a restored choice.
- * PromQL has its own provider default rules (#5524).
+/**
+ * PutMetricAlarm replaces the whole alarm; a readback placeholder ('', []) is not evidence of a
+ * restored choice.
  */
 function displacedAlarmKeys(
   observed: Record<string, unknown>,
@@ -326,11 +264,8 @@ function displacedAlarmKeys(
 }
 
 /**
- * DescribeRouteTables can return both an instance and its interface for
- * ONE target (#8266). When both must be restored, only a single declared
- * target matching the observation tells us which one ReplaceRoute should
- * receive. Use the same evidence for the plan and for the actual overlay,
- * including older captures without an unset-key list.
+ * DescribeRouteTables can return both instance and interface for one route target; plan and
+ * overlay must pick the same one.
  */
 export function narrowSdkRouteRevert(
   record: Pick<ResourceState, 'observedProperties' | 'properties'>,
@@ -362,7 +297,6 @@ export function narrowSdkRouteRevert(
   return narrowRevertRouteTargets(overlay, aws);
 }
 
-/** Why the revert of a resource with {@link UnsetKeyRevert.refused} keys is refused. */
 export function unsetKeyRevertRefusal(
   keys: readonly string[],
   irreversible: Readonly<Record<string, string>> = {}
@@ -378,7 +312,6 @@ export function unsetKeyRevertRefusal(
         `(the type may keep the value).`
     );
   }
-  // go-to-k/cdkd#8280: a measured verdict that AWS has no unset state.
   for (const key of keys.filter((k) => Object.hasOwn(irreversible, k))) {
     parts.push(
       `${key} was not set when cdkd recorded this resource and cannot be unset again: ${irreversible[key]}.`

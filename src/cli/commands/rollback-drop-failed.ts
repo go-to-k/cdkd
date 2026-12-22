@@ -1,21 +1,3 @@
-/**
- * `cdkd rollback <stack> --drop-failed <logicalId>` (go-to-k/cdkd#4633): remove
- * ONE journaled failed-CREATE orphan entry from the stack's rollback journal,
- * after the operator has checked its resource by hand.
- *
- * Such an entry (a failed CREATE whose provider proved it made the resource,
- * `physicalIdRecoveredFromError: true`, go-to-k/cdkd#1710) is the resource's
- * only record, so `cdkd destroy`, a successful `cdkd deploy` and `cdkd
- * rollback` all act on it before the journal may go, and keep it when acting
- * fails. When the failure can never clear (a secret the operator cannot read,
- * a key they cannot use), nothing else drops that one entry: removing the
- * journal object drops every other entry with it.
- *
- * Journal only, never AWS: nothing is deleted, replayed or read there. Every
- * other entry is kept. The read, the refusals and the write all run under the
- * stack lock, which every journal writer holds, so the entry dropped is the
- * one the operator confirmed.
- */
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import type { Logger } from '../../types/config.js';
@@ -41,7 +23,6 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { confirmOrRefuse } from './confirm-prompt.js';
 
-/** The `cdkd rollback` options `--drop-failed` cannot be combined with. */
 export function refuseDropFailedConflicts(options: {
   orphan?: string[] | undefined;
   revertFailed?: boolean | undefined;
@@ -60,31 +41,18 @@ export function refuseDropFailedConflicts(options: {
   );
 }
 
-/** The entry `--drop-failed` removes, with the companions removed beside it. */
 export interface DropTarget {
   segment: RollbackJournalSegment;
   /** 1-based, as the rollback plan numbers segments. */
   segmentNumber: number;
   op: FailedOperation;
   /**
-   * go-to-k/cdkd#4604: the segment's failed replacement UPDATE whose orphan
-   * `op` is. It names no resource of its own, and left behind it would let a
-   * later `--revert-failed` force-revert the resource it never wrote to.
+   * Failed replacement UPDATE behind the orphan `op`: if left, a later `--revert-failed`
+   * force-reverts a resource it never wrote to.
    */
   companions: FailedOperation[];
 }
 
-/**
- * Pick the ONE journal entry `--drop-failed <logicalId>` names, or throw the
- * refusal that says why there is none. Droppable: a failed CREATE whose
- * provider proved it made the resource (`physicalIdRecoveredFromError:
- * true`) or whose abandoned Cloud Control request is still unsettled
- * (`pendingCloudControlRequest`, go-to-k/cdkd#3252), in a segment that is not a nested child's pending record, of a
- * logical id no `cdkd import` adopted after the segment was recorded — the
- * entries `cdkd destroy` and a successful deploy act on and keep while acting
- * fails. Every other failed entry blocks neither, so it is refused, as are an
- * unknown id, a completed operation, and an id with several droppable entries.
- */
 export function selectDropTarget(
   segments: readonly RollbackJournalSegment[],
   logicalId: string,
@@ -162,28 +130,15 @@ export function selectDropTarget(
 function isDroppable(op: FailedOperation): boolean {
   return (
     (isJournaledOrphan(op) && op.physicalIdRecoveredFromError === true) ||
-    // go-to-k/cdkd#3252: an abandoned Cloud Control CREATE that cannot be
-    // settled refuses deploy and destroy; this is its way out once the
-    // operator has reconciled it by hand.
     (op.changeType === 'CREATE' && op.pendingCloudControlRequest !== undefined)
   );
 }
 
-/**
- * The property each policy-attachment type lists its targets in: a failed
- * create of one is the go-to-k/cdkd#4612 entry that can be left undeletable,
- * and the operator checks those targets by hand.
- */
 const POLICY_TARGETS: Readonly<Record<string, string>> = {
   'AWS::SQS::QueuePolicy': 'Queues',
   'AWS::SNS::TopicPolicy': 'Topics',
 };
 
-/**
- * The lines describing `target`, each masked as a journaled-orphan line is
- * (`displacedPhysicalIdShown`); the caller logs them under the entry's
- * printing bag, which masks a name the entry read from a state record too.
- */
 export function dropTargetLines(
   target: DropTarget,
   segmentCount: number,
@@ -199,7 +154,6 @@ export function dropTargetLines(
       }  ` +
       `[failed CREATE, segment ${target.segmentNumber}/${segmentCount}]`,
   ];
-  // `resourceType` is a journal value: own keys only, never the prototype's.
   const targetsKey = Object.hasOwn(POLICY_TARGETS, op.resourceType)
     ? POLICY_TARGETS[op.resourceType]
     : undefined;
@@ -225,7 +179,6 @@ export function dropTargetLines(
   return lines;
 }
 
-/** The `--drop-failed` confirmation prompt, refused where it cannot run. */
 async function confirmDrop(question: string): Promise<boolean> {
   return confirmOrRefuse(question, {
     suffix: ' (y/N): ',
@@ -236,11 +189,6 @@ async function confirmDrop(question: string): Promise<boolean> {
   });
 }
 
-/**
- * Drop the one entry `logicalId` names from the journal of `stackName` in
- * `region`, under the stack lock. Throws a refusal (nothing changed) per
- * {@link selectDropTarget}, and when the stack has no journal.
- */
 export async function dropFailedJournalEntry(args: {
   stateBackend: Pick<
     S3StateBackend,
@@ -252,14 +200,11 @@ export async function dropFailedJournalEntry(args: {
   logicalId: string;
   skipConfirmation: boolean;
   logger: Logger;
-  /** The prompt; injectable for tests. */
   confirm?: (question: string) => Promise<boolean>;
 }): Promise<void> {
   const { stateBackend, lockManager, stackName, region, logicalId, logger } = args;
   const stackShown = `stack ${plainOrDescribed(stackName, 'stack name')} (${plainOrDescribed(region, 'region')})`;
-  // Registered BEFORE the lock acquisition, as `cdkd rollback` does (issue
-  // #1348): a signal during it then stops the run before the write, and the
-  // `finally` releases the lock instead of stranding it.
+  // Register the signal handler before acquiring the lock, so a signal cannot strand it.
   let interrupted = false;
   const sigintHandler = (): void => {
     process.stderr.write('\nInterrupted — the rollback journal is not changed.\n');
@@ -283,9 +228,8 @@ export async function dropFailedJournalEntry(args: {
         'ROLLBACK_DROP_FAILED_NO_JOURNAL'
       );
     }
-    // Read BEFORE anything is printed, and fail closed: the record is the
-    // printing bag's source of a name an entry read from it
-    // (go-to-k/cdkd#3869). No record at all is the one case read as empty.
+    // Read state before printing anything and fail closed: it supplies the names that must be
+    // masked.
     let stateData: Awaited<ReturnType<typeof stateBackend.getState>>;
     try {
       stateData = await stateBackend.getState(stackName, region);
@@ -305,17 +249,14 @@ export async function dropFailedJournalEntry(args: {
       );
     }
     const stateResources = resources as Record<string, ResourceState>;
-    // The supersede pass `cdkd destroy` and `cdkd rollback` run on read, on a
-    // copy: an entry a newer journal entry may own is demoted there (warned
-    // about, never deleted, so it blocks nothing) and is not dropped here
-    // either. Its rollback-orphan-record arm is not consulted: dropping such an
-    // entry loses nothing, since that record still holds the resource.
+    // Judge on a copy: `demoteSupersededOrphans` mutates, and the journal is matched against the
+    // originals.
     const judged = structuredClone(journal.segments);
     demoteSupersededOrphans(judged);
     const target = selectDropTarget(judged, logicalId, stackShown);
     const drop = [target.op, ...target.companions].map((op) => ({ segment: target.segment, op }));
-    // The write matches by identity on a fresh read (`isHandledOrphan`), so
-    // the identity must name only these entries.
+    // The write matches entries by identity on a fresh read, so the identity must match only the
+    // entries being dropped.
     const matching = journal.segments.reduce(
       (n, segment) =>
         n +
@@ -330,8 +271,6 @@ export async function dropFailedJournalEntry(args: {
         'ROLLBACK_DROP_FAILED_AMBIGUOUS'
       );
     }
-    // One bag over every failed entry, as `cdkd rollback` and `cdkd destroy`
-    // build theirs: an entry can name a resource another entry holds.
     const printing = journaledOrphanPrintingBag(
       judged.flatMap((segment) => segment.failedOperations ?? []),
       stateResources
@@ -353,7 +292,6 @@ export async function dropFailedJournalEntry(args: {
         'ROLLBACK_DROP_FAILED_INTERRUPTED'
       );
     };
-    // Before the prompt too: a signal during the reads never asks.
     stopIfInterrupted();
     if (!args.skipConfirmation) {
       const ok = await (args.confirm ?? confirmDrop)('Drop this entry from the rollback journal?');
@@ -369,8 +307,6 @@ export async function dropFailedJournalEntry(args: {
       (op, segment) => isHandledOrphan(drop, segment, op)
     );
     if (removed !== drop.length) {
-      // Unreachable while every journal writer holds the lock this run holds.
-      // Reported after the write, which has already happened.
       throw new CdkdError(
         `The rollback journal of ${stackShown} was rewritten with ${removed} entr${removed === 1 ? 'y' : 'ies'} ` +
           `removed where ${drop.length} ${drop.length === 1 ? 'was' : 'were'} expected: it changed under the ` +
@@ -383,7 +319,7 @@ export async function dropFailedJournalEntry(args: {
         'Nothing was deleted in AWS; every other entry is kept.'
     );
   } finally {
-    // Release first, unregister last (issue #2118), as `cdkd rollback` does.
+    // Release the lock first, unregister the signal handler last.
     try {
       await lockManager.releaseLock(stackName, region).catch((err: unknown) => {
         logger.warn(

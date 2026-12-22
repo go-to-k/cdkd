@@ -1,9 +1,4 @@
 import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
-/**
- * The input-fingerprint walk (layout 2, go-to-k/cdkd#4543): how a masked
- * property's template value is turned into the form its input fingerprint
- * hashes; split out of `masked-property-fingerprints.ts` (#5835).
- */
 import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction.js';
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -17,108 +12,45 @@ import {
   type PassedParameterClass,
 } from './nested-outputs.js';
 
-// ---------------------------------------------------------------------------
-// Layout 2: resolved non-secret inputs (go-to-k/cdkd#4543)
-// ---------------------------------------------------------------------------
-
-/**
- * What a template parameter contributes to an input fingerprint:
- * - `value`: its bound value, which is hashed;
- * - `secret`: it stays `{Ref: P}` (a `NoEcho` parameter, a value carrying a
- *   `{{resolve:...}}` reference or the mask, a value a nested child's parent
- *   supplied);
- * - `unknown`: this side cannot say what the deploy binds (an unbound
- *   parameter of `cdkd diff`), so no input fingerprint is computed.
- */
 export type ParameterInput =
   | { kind: 'value'; value: unknown }
   | { kind: 'secret' }
   | { kind: 'unknown' };
 
-/**
- * Where an input fingerprint's resolved inputs come from. The deploy's diff,
- * its provisioning arms and `cdkd diff` each build one; the rule that turns
- * them into a hash lives here only, so the side that RECORDS and the side
- * that COMPARES cannot drift apart.
- */
 export interface MaskedInputSources {
-  /** The template the properties come from: its `Parameters` and `Resources`. */
   template: CloudFormationTemplate;
-  /** See {@link ParameterInput}; built by {@link parameterInputsFor}. */
   parameterInput(name: string): ParameterInput;
-  /** The evaluated conditions (an assumed verdict reads as unknown). */
   conditions?: Readonly<Record<string, boolean>> | undefined;
-  /**
-   * Resolves one input node (a `Ref` to a resource or a pseudo parameter, an
-   * `Fn::GetAtt`, a cross-stack read, `Fn::FindInMap`, `Fn::GetAZs`) WITHOUT
-   * resolving any `{{resolve:...}}` reference, returning the value and the bag
-   * that resolution recorded secrets into. A throw is an unknown input.
-   */
+  /** Must not resolve any `{{resolve:...}}` reference; a throw means an unknown input. */
   resolve(
     node: unknown
   ): Promise<{ value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean }>;
-  /**
-   * The template of the nested stack a `AWS::CloudFormation::Stack` row of
-   * {@link template} names, read from the cloud assembly (go-to-k/cdkd#4565).
-   * An `Fn::GetAtt` on that row's `Outputs.<Key>` is resolved only when the
-   * output is classified clean from these templates (see
-   * `nestedStackOutputClass`). Absent: every such read is kept as written.
-   */
   childTemplate?: ChildTemplateLoader | undefined;
-  /**
-   * go-to-k/cdkd#7050: a nested child's parameters the parent passed as
-   * `secret`, which {@link parameterInputsFor} keeps as written, so their
-   * values never enter a fingerprint. Their keyed value MACs (the `NoEcho`
-   * value MAC key, `noecho-value-macs.ts`) decide instead whether a masked
-   * key reading one moved. Absent: no such parameter, or a caller (`cdkd
-   * diff`) that holds no MACs.
-   */
   passedSecretMacs?: PassedSecretMacSources | undefined;
 }
 
-/** What a masked key's passed-secret MAC verdict reads ({@link MaskedInputSources.passedSecretMacs}). */
 export interface PassedSecretMacSources {
-  /** The passed-secret parameters `templateValue` reads, sorted (`[]`: none). */
   readBy(templateValue: unknown): readonly string[];
-  /**
-   * Whether the MACs the record holds for `key` (bound to `fingerprint`, the
-   * key's input fingerprint proven over `parameters`) equal today's:
-   * `'absent'` when the record holds no member for `key`, `'unavailable'`
-   * with no MAC this run, `'unusable'` for one malformed, bound elsewhere or
-   * under another key.
-   */
   verdict(args: {
     record: unknown;
     key: string;
     parameters: readonly string[];
     fingerprint: string;
   }): Promise<'confirmed' | 'changed' | 'absent' | 'unavailable' | 'unusable'>;
-  /**
-   * The member a save would stamp for `parameters` bound to `fingerprint`
-   * (go-to-k/cdkd#7050 review's backfill); `undefined` with no MAC this run.
-   */
   member(
     parameters: readonly string[],
     fingerprint: string
   ): Promise<{ fingerprint: string; macs: Record<string, string> } | undefined>;
 }
 
-/** A nested stack's template, and the loader for the nested stacks IT declares. */
 export interface NestedTemplate {
   template: CloudFormationTemplate;
-  /** Identifies the template file, so a cyclic tree is refused rather than followed. */
   identity: string;
   childTemplate: ChildTemplateLoader;
 }
 
-/**
- * The template of the nested stack a row (by logical id) of the template this
- * loader belongs to names; `undefined` when there is none, or it cannot be
- * read, parsed or contained in the assembly.
- */
 export type ChildTemplateLoader = (logicalId: string) => NestedTemplate | undefined;
 
-/** Raised inside the walk when an input is unknown; caught by its entry points. */
 export class UnknownInput extends Error {}
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -129,24 +61,14 @@ export const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 export const NESTED_OUTPUT_PREFIX = 'Outputs.';
 
 /**
- * Whether a value carries a `{{resolve:...}}` reference (the diff side never
- * resolves one), the mask (a redacted attribute read), or any needle of
- * `corpora` at ANY length.
- *
- * For an input node the only corpus is the bag ITS OWN resolution recorded
- * into: the node read a secret (a `NoEcho` custom resource's `Data`, a
- * recovered cross-stack output), which is provenance. A STACK-WIDE corpus
- * (the `NoEcho` values, a child's inherited secrets) is deliberately not
- * consulted: whether an unrelated input happens to CONTAIN a secret would
- * then decide the hash, and the hash would answer that question for anyone
- * holding the state file (and move when the secret rotates).
+ * For an input node, pass only its own resolution's bag: a stack-wide corpus would make the hash
+ * reveal whether an input contains a secret.
  */
 export function carriesSecretValue(
   value: unknown,
   corpora: ReadonlyArray<RecordedSecretValues | undefined>
 ): boolean {
-  // The mask is a WHOLE leaf wherever cdkd writes it, so only a whole leaf
-  // counts: a cron or glob value containing `***` is ordinary text.
+  // cdkd writes the mask only as a whole leaf; `***` inside a cron or glob value is ordinary text.
   if (holdsMaskLeaf(value)) return true;
   const text = canonicalJson(value);
   if (mentionsDynamicReference(text)) return true;
@@ -161,24 +83,8 @@ export function carriesSecretValue(
 }
 
 /**
- * How every declared parameter enters an input fingerprint, and the bound
- * values of the non-secret ones (what an input node is resolved against).
- * Decided by PROVENANCE, never by comparing the value with a secret (see
- * `carriesSecretValue`).
- *
- * `secret`: a `NoEcho` parameter; a value carrying a `{{resolve:...}}`
- * reference or the mask; and, in a nested child (`nestedChild`), a value the
- * parent SUPPLIED that the parent classified `secret` (`passedClasses`, from
- * `classifyPassedParameters` over the parent's own template) or did not
- * classify at all, even one equal to the `Default`. A parent can pass a
- * resolved secret, or a value embedding one, as a plain parameter, and the
- * child cannot tell that from the value (the inherited corpus can miss a short
- * ancestor secret), so only the parent's class vouches for it; the rule
- * `parentSuppliedValues` in `condition-verdicts.ts` applies for the same
- * reason. `unknown`: a parameter with no bound value, one named in `unbound`,
- * and, in a nested child, a value the parent supplied and classified
- * `unknown`. A parameter the parent did not supply binds the child's `Default`
- * (template text) and is a plain value.
+ * Only the parent's class vouches for a passed value, even one equal to `Default`: comparing
+ * values would let the hash confirm a secret.
  */
 export function parameterInputsFor(args: {
   template: CloudFormationTemplate;
@@ -202,18 +108,7 @@ export function parameterInputsFor(args: {
     const noEcho = isPlainObject(definition) && declaresNoEcho(definition);
     let secret = noEcho || carriesSecretValue(value, []);
     if (!secret && args.nestedChild === true && args.supplied !== undefined) {
-      // PASSED is decidable only here, from the parameter map the parent
-      // supplied: a name it holds was passed, any other name binds the
-      // child's `Default`, which is template text and stays clean.
       if (Object.hasOwn(args.supplied, name)) {
-        // Only the parent's class vouches for a passed value, a value equal to
-        // the `Default` included (comparing with it would let the hash confirm
-        // "the passed secret equals the Default"). With no class (a rollback
-        // replay binds a bag the parent never classified, or the parent had no
-        // fingerprint sources), the value is kept as written like a secret:
-        // nothing derived from it is hashed, and the next classified deploy
-        // sees its fingerprint move and sends once, which is what puts back
-        // a value a rollback replayed.
         const passed = args.passedClasses?.get(name);
         if (passed === 'unknown') {
           inputs.set(name, { kind: 'unknown' });
@@ -235,49 +130,25 @@ export function parameterInputsFor(args: {
   };
 }
 
-/**
- * A node's form for the hash, and whether it holds no unresolved input.
- *
- * `proven` (go-to-k/cdkd#6209): every input under the node was resolved and
- * hashed, or is a reference to a parameter in `Walk.covered` (a `NoEcho`
- * parameter whose value MAC the caller compares), `AWS::NoValue`, or a
- * template leaf holding a `{{resolve:...}}` reference no intrinsic joins
- * into another value, which is compared as its text, as CloudFormation
- * compares it (one an intrinsic joins shares its result with the value it is
- * joined to: unproven). It never
- * changes `form` or `concrete`, which the diff and the masked-property skip
- * read, and it is computed only for a walk with a `covered` set (every other
- * walk does no work for it). Absent reads as `concrete`: a site that does not say is unproven
- * whenever it keeps an input as written.
- */
+/** `proven` never changes `form` or `concrete`; absent reads as `concrete`. */
 export interface InputForm {
   form: unknown;
   concrete: boolean;
   proven?: boolean;
 }
 
-/** Whether an intrinsic's operand joins a `{{resolve:...}}` reference into its result. */
 function carriesReference(operand: unknown): boolean {
   return mentionsDynamicReference(canonicalJson(operand));
 }
 
-/**
- * {@link carriesReference} for a proof, which a walk counting a reference's
- * text as concrete (`Walk.tokensConcrete`, go-to-k/cdkd#7050) never refuses on.
- */
 function joinsReference(operand: unknown, walk: Walk): boolean {
   return walk.tokensConcrete !== true && carriesReference(operand);
 }
 
-/**
- * `{ proven }` when `walk` computes proof (`covered` set), else nothing: the
- * diff's and the masked-property skip's walks pay no work for it.
- */
 function proof(walk: Walk, proven: () => boolean): { proven?: boolean } {
   return walk.covered === undefined ? {} : { proven: proven() };
 }
 
-/** Whether every input under `part` is resolved and hashed or covered ({@link InputForm}). */
 export function isProven(part: InputForm): boolean {
   return part.concrete || part.proven === true;
 }
@@ -285,46 +156,22 @@ export function isProven(part: InputForm): boolean {
 export type Taint = 'clean' | 'tainted' | 'unknown';
 
 export interface Walk {
-  /**
-   * go-to-k/cdkd#7050: count a `{{resolve:...}}` reference's TEXT as concrete,
-   * so `concrete` answers only whether every OTHER input was resolved, and a
-   * proof never refuses a reference an intrinsic joins. Set only by
-   * `everyOtherInputConcrete` / `everyOtherInputProven`; never for a fingerprint.
-   */
+  /** Never set for a fingerprint. */
   tokensConcrete?: true;
   sources: MaskedInputSources;
   resources: Record<string, unknown>;
   parameters: Record<string, unknown>;
   taint: Map<string, Taint>;
   inProgress: Set<string>;
-  /** Nested-stack rows whose passed values are being classified above this walk. */
   stackChain: ReadonlySet<string>;
-  /** Shared by every nested-output classification one entry point starts. */
   shared: NestedShared;
-  /**
-   * go-to-k/cdkd#6209: the parameters a reference to which counts as proven
-   * though it is kept as written (see {@link InputForm}). Absent for every
-   * caller but the NoEcho value MAC binding, so nothing else reads `proven`.
-   */
   covered?: ReadonlySet<string> | undefined;
 }
 
-/**
- * What one entry point (`maskedInputFingerprint`,
- * `classifyPassedParameters`, `nestedStackOutputClass`) learns
- * about nested-stack outputs, so each row's passed values and each child
- * output are classified once, however many reads reach them: the work is
- * linear in the templates, and `steps` is a backstop for a hostile tree only.
- * Every read is made in template order ({@link inputForms}), so the same
- * templates spend the same steps, in the same order, on every side.
- */
 export interface NestedShared {
   steps: number;
-  /** A parent row's passed classes, by logical id. */
   passed: Map<string, ReadonlyMap<string, PassedParameterClass>>;
-  /** A child output's class, by template identity, output name and passed classes. */
   outputs: Map<string, NestedOutputClass>;
-  /** A child row's passed classes, by its template identity, that template's passed classes and the row. */
   rowsPassed: Map<string, ReadonlyMap<string, PassedParameterClass>>;
 }
 
@@ -332,7 +179,6 @@ export function newShared(): NestedShared {
   return { steps: 0, passed: new Map(), outputs: new Map(), rowsPassed: new Map() };
 }
 
-/** `${Name}` / `${Resource.Attr}` placeholders of an `Fn::Sub` string; `${!x}` is a literal. */
 export function subPlaceholders(text: string): string[] {
   const names: string[] = [];
   for (const match of text.matchAll(/\$\{([^}]*)\}/g)) {
@@ -343,7 +189,6 @@ export function subPlaceholders(text: string): string[] {
   return names;
 }
 
-/** The intrinsic key of a one-key `{Ref}` / `{Fn::*}` object, if it is one. */
 export function intrinsicKey(value: Record<string, unknown>): string | undefined {
   const keys = Object.keys(value);
   if (keys.length !== 1) return undefined;
@@ -352,15 +197,8 @@ export function intrinsicKey(value: Record<string, unknown>): string | undefined
 }
 
 /**
- * Types whose attributes are handler- or child-defined, and so may be a
- * `NoEcho` value (a custom resource's `Data`, a nested stack's output): an
- * `Fn::GetAtt` on one is kept as written whatever it resolves to, and a
- * resource whose definition reads one counts as reading a secret. The one
- * exception is a masked property's DIRECT read of a nested stack's
- * `Outputs.<Key>` (an `Fn::GetAtt`, or an `Fn::Sub` placeholder): it is
- * resolved when the output is classified clean from the child's template
- * (`nestedStackOutputClass`, go-to-k/cdkd#4565). A custom resource's
- * attributes are fixed only when its handler runs, so they have no such path.
+ * Attributes may be `NoEcho` values: keep an `Fn::GetAtt` as written, except a masked property's
+ * direct read of a nested stack output classed clean.
  */
 const OPAQUE_ATTRIBUTE_TYPES = new Set(['AWS::CloudFormation::CustomResource', NESTED_STACK_TYPE]);
 
@@ -372,26 +210,15 @@ export function hasOpaqueAttributes(logicalId: string, walk: Walk): boolean {
   );
 }
 
-/** The logical id an `Fn::GetAtt` operand names, either spelling. */
 export function getAttTarget(operand: unknown): string | undefined {
   if (Array.isArray(operand) && typeof operand[0] === 'string') return operand[0];
   if (typeof operand === 'string' && operand.includes('.')) return operand.split('.')[0];
   return undefined;
 }
 
-/**
- * Whether a resource's own definition reads a secret, so that what it
- * resolves to (its physical id, an attribute) counts as derived from one: a
- * `{{resolve:...}}` reference anywhere in it, a secret parameter, a
- * cross-stack read (whose value may be another stack's secret output), or a
- * `Ref` / `Fn::GetAtt` / `Fn::Sub` placeholder naming a tainted resource.
- * Read off the TEMPLATE, so the deploy and the diff decide it alike.
- */
 export function taintOf(logicalId: string, walk: Walk): Taint {
   const cached = walk.taint.get(logicalId);
   if (cached !== undefined) return cached;
-  // A reference cycle is a template CloudFormation refuses; an in-progress
-  // entry reads as tainted (fail closed) and is never cached as a verdict.
   if (walk.inProgress.has(logicalId)) return 'tainted';
   walk.inProgress.add(logicalId);
   let unknown = false;
@@ -402,9 +229,6 @@ export function taintOf(logicalId: string, walk: Walk): Taint {
       const input = walk.sources.parameterInput(name);
       return input.kind === 'value' ? 'clean' : input.kind === 'secret' ? 'tainted' : 'unknown';
     }
-    // A name the template does not declare (a shell `${VAR}` in an
-    // `Fn::Sub`, a nested input the child does not declare): what it reads is
-    // unknown, so the resource counts as reading a secret, on every side alike.
     return 'tainted';
   };
   const visit = (value: unknown): boolean => {
@@ -424,8 +248,6 @@ export function taintOf(logicalId: string, walk: Walk): Taint {
           : nameTaint(target);
     } else if (key === 'Fn::ImportValue' || key === 'Fn::GetStackOutput') verdict = 'tainted';
     else if (key === 'Fn::FindInMap' && mapReadClass(operand, walk.sources.template) !== 'clean') {
-      // A mapping leaf the operands never show, or a map name that is not a
-      // literal: the resource reads it as a secret (go-to-k/cdkd#4565).
       verdict = 'tainted';
     } else if (key === 'Fn::Sub') {
       const text = Array.isArray(operand) ? operand[0] : operand;
@@ -457,13 +279,6 @@ export function taintOf(logicalId: string, walk: Walk): Taint {
   return result;
 }
 
-/**
- * Whether a condition's verdict may be hashed: `true`/`false` for a verdict
- * whose closure reads only non-secret inputs, `'secret'` when it reads a
- * secret parameter or a `{{resolve:...}}` reference (the `Fn::If` then stays
- * whole, so a flip of it is not seen: a verdict over a secret is one bit of
- * it), `'unknown'` when a verdict or an input is not known here.
- */
 function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown' {
   const closure = conditionClosure(name, walk);
   if (closure.unknown || closure.unread) return 'unknown';
@@ -475,13 +290,6 @@ function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown
   return typeof verdict === 'boolean' ? verdict : 'unknown';
 }
 
-/**
- * What a condition's closure reads, never its verdict: `secret` when it reads
- * a secret parameter, a `{{resolve:...}}` reference, a cross-stack value or an
- * attribute; `unknown` when it names a definition it does not declare, or a
- * resource or undeclared name (fixed by the template); `unread` when a
- * parameter's input is not known this time.
- */
 export function conditionClosure(
   name: string,
   walk: Walk
@@ -512,7 +320,6 @@ export function conditionClosure(
     const classifyName = (ref: string): void => {
       if (ref.startsWith('AWS::')) return;
       if (!Object.hasOwn(walk.parameters, ref)) {
-        // A resource (CloudFormation allows none here) or an undeclared name.
         unknown = true;
         return;
       }
@@ -524,8 +331,6 @@ export function conditionClosure(
       classifyName(value['Ref']);
       return;
     }
-    // Every other way a condition can read a value is classified as strictly
-    // as `taintOf` reads a resource: a verdict over a secret is one bit of it.
     const key = keys.length === 1 ? keys[0] : undefined;
     if (key === 'Fn::FindInMap') {
       const read = mapReadClass(value['Fn::FindInMap'], walk.sources.template);
@@ -563,13 +368,7 @@ export function conditionClosure(
   return { secret, unknown, unread };
 }
 
-/**
- * What an `Fn::FindInMap` reads, from the template alone: its value is a leaf
- * of `Mappings` the operands never show, so the WHOLE map it names counts.
- * `secret` when that map holds a `{{resolve:...}}` reference or the mask
- * anywhere; `unknown` for a map name that is not a literal or names no
- * declared map; else `clean` (the key operands are the caller's to read).
- */
+/** The value is a `Mappings` leaf the operands never show, so the whole named map counts. */
 export function mapReadClass(
   operand: unknown,
   template: CloudFormationTemplate
@@ -583,7 +382,6 @@ export function mapReadClass(
   return carriesSecretValue(map, []) ? 'secret' : 'clean';
 }
 
-/** Resolves an input node, keeping it as written when its value may be a secret. */
 export async function resolvedInput(node: unknown, walk: Walk): Promise<InputForm> {
   let resolved: { value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean };
   try {
@@ -598,7 +396,6 @@ export async function resolvedInput(node: unknown, walk: Walk): Promise<InputFor
 }
 
 async function nameInput(name: string, node: unknown, walk: Walk): Promise<InputForm> {
-  // `AWS::NoValue` is template text: proven, though kept as written.
   if (name === 'AWS::NoValue') return { form: node, concrete: false, ...proof(walk, () => true) };
   if (name.startsWith('AWS::')) return resolvedInput(node, walk);
   if (Object.hasOwn(walk.resources, name)) {
@@ -611,24 +408,18 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
     const input = walk.sources.parameterInput(name);
     if (input.kind === 'unknown') throw new UnknownInput();
     if (input.kind === 'secret') {
-      // A covered parameter's value is compared by its MAC, not hashed here.
       return walk.covered?.has(name) === true
         ? { form: node, concrete: false, proven: true }
         : { form: node, concrete: false };
     }
     return { form: input.value, concrete: true };
   }
-  // A name the template does not declare: kept as written on every side.
   return { form: node, concrete: false };
 }
 
 /**
- * The input forms of `values`, IN ORDER, one after another. Never
- * concurrently: a nested-stack output read spends the walk's shared step
- * budget and fills its memo ({@link NestedShared}), so the order of the reads
- * must be the template's, never the order resolutions happen to settle in.
- * Then the same template and the same resolved inputs give the same verdict
- * on every side, the deploy's diff pass and its provisioning arms included.
+ * Sequential on purpose: reads spend the shared step budget and memo, so they must run in template
+ * order, not settle order.
  */
 async function inputForms(values: readonly unknown[], walk: Walk): Promise<InputForm[]> {
   const parts: InputForm[] = [];
@@ -636,13 +427,6 @@ async function inputForms(values: readonly unknown[], walk: Walk): Promise<Input
   return parts;
 }
 
-/**
- * The value an input fingerprint hashes for `value`: the same structure, with
- * each resolvable non-secret input replaced by what it resolved to. Pure
- * functions (`Fn::Join`, `Fn::Base64`, `Fn::Select`, ...) keep their shape, since
- * their result follows from their operands; an `Fn::Sub` keeps its text and
- * gains each placeholder's input.
- */
 export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> {
   if (typeof value === 'string') {
     return mentionsDynamicReference(value) && walk.tokensConcrete !== true
@@ -689,8 +473,6 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       ) {
         return { form: value, concrete: false };
       }
-      // An attribute NAME built from an intrinsic is itself an input: unless it
-      // resolves to a known non-secret value, the node stays as written.
       if (Array.isArray(operand) && operand.length > 1 && typeof operand[1] !== 'string') {
         const attribute = await inputForm(operand[1], walk);
         if (!attribute.concrete) {
@@ -723,7 +505,6 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       const placeholders: Array<[string, unknown]> = [];
       let concrete =
         vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
-      // Computed only for a walk with a cover (`proof`).
       let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
       for (const name of subPlaceholders(text)) {
         if (Object.hasOwn(explicit, name)) continue;
@@ -763,15 +544,12 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     case 'Fn::GetStackOutput':
     case 'Fn::FindInMap':
     case 'Fn::GetAZs': {
-      // Resolved whole, but only when every operand is itself a known
-      // non-secret input: what the node reads then follows from them.
       const args = await inputForm(operand, walk);
       if (!args.concrete) return { form: { [key]: args.form }, concrete: false };
       const resolved = await resolvedInput(value, walk);
       return resolved.concrete ? resolved : { form: { [key]: args.form }, concrete: false };
     }
     default: {
-      // A pure function of its operands (`Fn::Join`, `Fn::Base64`, ...).
       const args = await inputForm(operand, walk);
       return {
         form: { [key]: args.form },

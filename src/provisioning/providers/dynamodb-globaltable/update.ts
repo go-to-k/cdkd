@@ -71,38 +71,8 @@ import { disableRemovedStream } from './stream-removal.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
- * Update a DynamoDB Global Table in place.
- *
- * AWS-side state-machine constraint: `UpdateTable` does not accept
- * `ReplicaUpdates` alongside `BillingMode` / `GlobalSecondaryIndexUpdates`,
- * so each category must serialize into its own SDK round-trip with a
- * `waitForTableActiveAfterUpdate` between every step. `BillingMode` and
- * `GlobalSecondaryIndexUpdates` DO combine, and only in step 4's
- * `PAY_PER_REQUEST -> PROVISIONED` flip, which AWS requires to carry
- * per-GSI `ProvisionedThroughput` in the same call (Issue #1387).
- * Order:
- *   1. Wait for current ACTIVE (defensive).
- *   2. Tags diff (TagResource / UntagResource — no wait needed).
- *   3. Non-conflicting flat fields (DeletionProtectionEnabled / TableClass
- *      / SSESpecification / StreamSpecification / OnDemandThroughput)
- *      in one combined `UpdateTableCommand`. Wait ACTIVE.
- *   4. BillingMode flip (separate UpdateTable). Wait ACTIVE.
- *   5. Replica diff (serial per Create / Update / Delete). Wait ACTIVE
- *      after each.
- *   6. GSI diff (serial per Create / Update / Delete; new GSIs may need
- *      additional AttributeDefinitions). Wait ACTIVE after each.
- *   7. TimeToLiveSpecification toggle.
- *
- * Immutable properties (TableName / KeySchema / LocalSecondaryIndexes
- * changes) throw `ResourceUpdateNotSupportedError` naming the offending
- * field; an AttributeDefinitions removal a key still references (an invalid
- * template) stays a plain `ProvisioningError`, see its arm. Only
- * `TableName` is create-only in the schema, so a KeySchema change and an
- * added or changed LSI list always reach these guards (CloudFormation
- * classifies them as "Some interruptions", not as Replacement). The typed
- * error is what lets `--replace` turn the refusal into a replacement
- * (`update-in-place.ts`). A plain `ProvisioningError` made the remedy the
- * message prints a no-op (go-to-k/cdkd#6363).
+ * UpdateTable rejects ReplicaUpdates with BillingMode/GSI updates: one call each, ACTIVE between.
+ * Only the flip to PROVISIONED adds GSI capacity.
  */
 export async function update(
   this: DynamoDBGlobalTableProvider,
@@ -113,11 +83,6 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#6609: a note an earlier, failed update left (no capture
-  // followed it) must not make this update's capture re-read.
-  // Only this table's replicas (a GlobalTable lists every replica region,
-  // its own included): a same-named table elsewhere keeps its note. No region
-  // is resolved here, before the guards that must refuse without one.
   const replicaRegions = new Set<string>([
     ...declaredReplicaRegions(properties),
     ...declaredReplicaRegions(previousProperties),
@@ -125,10 +90,8 @@ export async function update(
   clearTagWrites('AWS::DynamoDB::GlobalTable', (arn) =>
     isDynamoDBTableArnIn(arn, physicalId, replicaRegions)
   );
-  // go-to-k/cdkd#5487: the sends below are spread over many helpers (some
-  // shared with create / delete), so the update's marks reach them through
-  // an async-local scope rather than a parameter on each: only a send made
-  // inside THIS update marks, and concurrent updates never share a scope.
+  // Async-local scope: only sends inside this update mark unsettled keys, and concurrent updates
+  // never share one.
   return unsettledScope.run(
     {
       mark: (key) => context?.markUnsettled?.(key),
@@ -136,7 +99,6 @@ export async function update(
       attempted: (path, items) => context?.markAttempted?.(path, items),
     },
     () =>
-      // go-to-k/cdkd#8115: a drift --revert baseline omitting TableName / KeySchema.
       warnImmutablesKeptOnRevert(
         GLOBAL_TABLE_IMMUTABLE_PROPERTIES,
         properties,
@@ -156,9 +118,6 @@ export async function update(
   );
 }
 
-/**
- * The `updateInScope` parameters and locals its phases read: the phases are its `try` block, moved verbatim and run in order.
- */
 export interface UpdateInScopeLocals {
   physicalId: string;
   logicalId: string;
@@ -175,10 +134,6 @@ export interface UpdateInScopeLocals {
   newAttrs: AttributeDefinition[];
 }
 
-/**
- * The GlobalTable properties fixed at creation (go-to-k/cdkd#8092): a removed
- * `TableName` is a generated name, another table.
- */
 export const GLOBAL_TABLE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   { key: 'TableName' },
   { key: 'KeySchema', same: (a, b) => deepEqual(a, b) },
@@ -191,33 +146,11 @@ export async function updateInScope(
   resourceType: string,
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
-  // Read for two things. `maskSecrets` (issue #1932 item 3, adopted here by
-  // issue #1997): the update path carries the same RESOLVED bag as
-  // `create()`, so the masking requirement is identical on both — a masker on
-  // one path and not the other is a fix with a hole in the shape of whichever
-  // path a given deploy takes. And the ORIGIN of the desired bag
-  // (`replayingState` / `desiredFromAwsReadback`), which decides whether the
-  // template-path refusals below refuse or the warn arms downgrade.
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#5381: a `drift --revert` desired side omits a replica member
-  // it never recorded; that absence is not a removal.
   if (context?.desiredFromAwsReadback === true) {
     properties = keepUnreadReplicaMembers(properties, previousProperties);
   }
-  // ONE masked sink for every warning in this method (issue #1997), rather
-  // than a `maskSecrets(...)` at each `this.logger.warn` call: a warning added
-  // later is masked by construction instead of by the author remembering. It
-  // is the OUTER of two layers — a finished message is always longer than the
-  // value inside it, so it can only reach `maskSecretsInText`'s SUBSTRING arm,
-  // which ignores needles below `MIN_NEEDLE_LENGTH` (4). The per-value masking
-  // below is the inner layer, handing the masker each raw string so it reaches
-  // the WHOLE-VALUE arm at any length and BEFORE `JSON.stringify` escapes it.
-  //
-  // The sinks carry the table-name needle too (issue #2177): the physical id
-  // IS the table name, paired with BOTH sides' `TableName`, so a name the
-  // previous side recorded as a `{{resolve:` reference (a rotated secret,
-  // whose plaintext this deploy's bag may not hold) is masked as well.
   const log = this.operationSinks(context, [
     [properties['TableName'], physicalId],
     [previousProperties['TableName'], physicalId],
@@ -234,16 +167,9 @@ export async function updateInScope(
     physicalId,
     warn
   );
-  // `physicalId` is the resolved table name, so the entry line needs the
-  // sink too (issue #1997) — found by a test asserting on the debug
-  // stream rather than by review.
   const debug = log.debug;
   debug(`Updating DynamoDB GlobalTable ${logicalId}: ${log.value(physicalId)}`);
-  // go-to-k/cdkd#3994: a malformed desired `Replicas[].Tags` is refused
-  // before any call.
   refuseMalformedReplicaTags(properties, resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#5570: refused before any call on the template path; warned
-  // on a state replay or a drift revert (see disassociationProtectionRefusal).
   const disassociationRefusal = disassociationProtectionRefusal(
     properties,
     previousProperties,
@@ -263,49 +189,9 @@ export async function updateInScope(
     );
   }
 
-  // ─── Immutable property guards (defense-in-depth) ───────────────────
-  // Issue [#2610] sites 5-7. The three refusals below advise a replacement,
-  // and the bare `--replace` they used to name was wrong twice over.
-  //
-  // 1. `AWS::DynamoDB::GlobalTable` is in `STATEFUL_TYPES`, so the deploy
-  //    engine's `--replace` fallback refuses a second time with
-  //    STATEFUL_REPLACE_BLOCKED unless `--force-stateful-recreation` is also
-  //    passed.
-  // 2. Neither flag can clear `DeletionProtectionEnabled`: the replacement's
-  //    DELETE runs from the deploy engine, which never sets
-  //    `DeleteContext.removeProtection` — `delete()`'s flip-off is gated on
-  //    exactly that field. See `../replacement-protection-advice.ts`.
-  //
-  // Read the RECORDED bag: all three guards fire before any `UpdateTable` in
-  // this method, so AWS still holds what `previousProperties` records. The
-  // resolution goes through `extractLocalDeletionProtection`, the SAME helper
-  // `create()` uses — the property is per-replica in this type's CFn schema
-  // (`Replicas[?Region==<deploy region>].DeletionProtectionEnabled`) with a
-  // top-level fallback, and a second spelling of that rule is how the two
-  // would come to disagree about which table is protected.
-  //
-  // An ASYNC THUNK, and both halves of that are decisions. It is a THUNK
-  // because all three guards are defence-in-depth (the replacement layer
-  // normally routes these changes away), so an ordinary `update()` must not
-  // pay for a sentence nothing will read. It is ASYNC because it resolves the
-  // client region ITSELF, lazily, rather than hoisting the method's own
-  // `currentRegion` above the guards: an earlier revision did hoist it, and
-  // the review of PR go-to-k/cdkd#2662 showed the cure was worse than the
-  // complaint. `config.region()` can REJECT, so hoisting it made a
-  // region-resolution error pre-empt the immutable-property refusal; wrapping
-  // THAT in a try/catch then degraded the method-wide `currentRegion` to `''`
-  // for its ~40 other uses -- including the replica diff loops, whose
-  // `region === currentRegion` skip is the only thing keeping the LOCAL
-  // replica from being issued a `Delete`. This file's delete path refuses
-  // outright on an unresolvable region for exactly that reason. Resolving
-  // inside the thunk keeps the method's read fail-CLOSED and unmoved, and
-  // bounds the degradation to one sentence: an unresolved region here means
-  // `extractLocalDeletionProtection` finds no local replica and falls back to
-  // the top-level flag, i.e. the short advice -- the same direction
-  // protection-enabled-out-of-band already takes.
+  // Resolve the region lazily: config.region() can reject, and an empty method-wide region would
+  // let the replica diff Delete the LOCAL replica.
   const replaceRemedy = async (): Promise<string> => {
-    // Built here, with the run's flags (go-to-k/cdkd#6245), only when a
-    // refusal needs it.
     const replaceFlags = deployReplaceCommand(true);
     let guardRegion = '';
     try {
@@ -313,11 +199,6 @@ export async function updateInScope(
     } catch {
       guardRegion = '';
     }
-    // A protected CROSS-REGION replica blocks the replacement's delete too:
-    // AWS refuses that replica's drop (go-to-k/cdkd#5355). Named with its
-    // region, since that is where the guard has to come off.
-    // An unresolved region cannot tell the local entry from the others, so
-    // nothing is named then (the degradation the note above bounds).
     const protectedReplica =
       guardRegion === '' || extractLocalDeletionProtection(previousProperties, guardRegion) === true
         ? undefined
@@ -357,18 +238,11 @@ export async function updateInScope(
             before: 'aws dynamodb update-table --table-name',
             identifier: physicalId,
             after: '--no-deletion-protection-enabled',
-            // A secret-derived table name withholds the command (issue #2177).
             maskSecrets,
           },
         })
       : `replacement required (deploy with ${replaceFlags}, or destroy + redeploy)`;
   };
-  // A secret-derived `TableName` is recorded as its `{{resolve:...}}`
-  // reference and handed here resolved: the physical id, which IS the table
-  // name, decides instead (go-to-k/cdkd#4275).
-  // go-to-k/cdkd#8092: a REMOVED or newly declared name moves it too (a
-  // generated name replaces the table), so only a change between two declared
-  // names consults the secret reference.
   const tableNameMove = immutablePropertyChange(
     GLOBAL_TABLE_IMMUTABLE_PROPERTIES[0]!,
     properties,
@@ -406,17 +280,6 @@ export async function updateInScope(
       log.mask(`KeySchema is immutable on AWS::DynamoDB::GlobalTable; ${await replaceRemedy()}`)
     );
   }
-  // go-to-k/cdkd#5489: an ADDED or REMOVED whole list is a change too. Before,
-  // the guard needed both sides to declare a list, so adding or removing it
-  // sent nothing and the update went green while DynamoDB kept the live
-  // table's LSIs (it has no API that changes them). CloudFormation never
-  // applies either in place (CFn A/B, us-east-1 + us-west-2, 2026-10-28): a
-  // removed list REPLACES the table, and an added one fails the update with
-  // "LocalSecondaryIndex template can be updated only to values matching
-  // existing resource". The diff routes a removal to a replacement
-  // (`dynamoDbLocalSecondaryIndexesRemoved` in the replacement rules), so
-  // only an added or changed list normally reaches this refusal. An absent
-  // list and an empty one both declare no index.
   if (
     !deepEqual(
       lsiListOrEmpty(properties['LocalSecondaryIndexes']),
@@ -431,21 +294,8 @@ export async function updateInScope(
       )
     );
   }
-  // AttributeDefinitions: additions are allowed (needed for new GSIs).
-  // A removal is refused ONLY when some key schema in the DESIRED template
-  // still references the removed attribute — that is a real
-  // redefine-in-place, which AWS rejects and only a replacement can apply.
-  //
-  // A removal whose attribute nothing references anymore is the ORDINARY
-  // way a GSI is deleted: dropping the index from a `TableV2` also drops
-  // its key attribute from the synthesized `AttributeDefinitions` (CDK
-  // derives the list from the keys in use, and DynamoDB rejects an entry
-  // no key schema uses). The pre-#1421 blanket refusal therefore made
-  // every GSI removal a forced replacement — caught live by the
-  // `gsi-billing-flip` integ, whose drop-one-index phase this guard
-  // failed. The `UpdateTable` GSI `Delete` action takes no
-  // `AttributeDefinitions` at all, so an unreferenced removal is pure
-  // bookkeeping on the cdkd side.
+  // Refuse removal only if a desired key still references the attribute; dropping a GSI normally
+  // drops its attribute too.
   const oldAttrs = (previousProperties['AttributeDefinitions'] ?? []) as AttributeDefinition[];
   const newAttrs = (properties['AttributeDefinitions'] ?? []) as AttributeDefinition[];
   const desiredKeyAttrNames = collectDesiredKeyAttributeNames(properties);
@@ -456,11 +306,8 @@ export async function updateInScope(
     (a) => a.AttributeName !== undefined && desiredKeyAttrNames.has(a.AttributeName)
   );
   if (removedButStillReferenced.length > 0) {
-    // Deliberately NOT the typed error the three guards above throw
-    // (go-to-k/cdkd#6363 review): a removed attribute a desired key still
-    // names is an INVALID template, which `CreateTable` rejects too. Under
-    // `--replace` a delete-first replacement would drop the table and its
-    // data, and then fail to re-create it.
+    // Not ResourceUpdateNotSupportedError: --replace would drop the table, then fail to re-create
+    // it from this invalid template.
     throw new ProvisioningError(
       `AttributeDefinitions removals are immutable on AWS::DynamoDB::GlobalTable while a ` +
         `key schema still references them (offenders: ${removedButStillReferenced.map((a) => log.value(a.AttributeName)).join(', ')}); ` +
@@ -472,25 +319,8 @@ export async function updateInScope(
     );
   }
 
-  // ─── Template-path refusals (issue #3740, the #3728 shape) ──────────
-  // Three DESIRED-side reads further down warn-and-skip a malformed value on
-  // EVERY caller: `BillingMode` (keeps the mode it compared against),
-  // `StreamSpecification` (leaves the live stream alone) and a non-array
-  // `GlobalSecondaryIndexes` (suppresses the whole GSI diff). Each runs after
-  // the tag diff, and the GSI one after the flat-field `UpdateTable` too, so
-  // a throw there would strand what was already applied. On a TEMPLATE-path
-  // update each value is template-borne and mutable in place, so it is
-  // REFUSED here, before the ACTIVE wait, the `DescribeTable` and every
-  // write. The two state-borne callers keep the warnings: the rollback
-  // executor's revert arms (`replayingState`) and `cdkd drift --revert`
-  // (`desiredFromAwsReadback`) hand a bag the user cannot edit from the
-  // template.
-  //
-  // Each is gated on the value having CHANGED from the recorded one: an
-  // unchanged malformed value is not a pending operation (the warn arms
-  // send nothing for it), so refusing it would fail a deploy that changes
-  // something else. Each asks the same predicate, key, fallback and path as
-  // its arm.
+  // Refuse changed malformed values before any write; state replay and drift revert only warn,
+  // since that bag cannot be edited.
   if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
     const changed = (key: string): boolean => !deepEqual(properties[key], previousProperties[key]);
     const refuse = (refusal: string, cause?: unknown): never => {
@@ -514,13 +344,9 @@ export async function updateInScope(
           'AWS::DynamoDB::GlobalTable BillingMode'
         );
       } catch (error) {
-        // `requireConfigString` throws only its own plain `Error`.
         refuse(describeAwsFailure(error).detail, error);
       }
     }
-    // `!deepEqual` is the StreamSpecification arm's own change test. A
-    // removal (the absent desired side) needs no gate of its own:
-    // `configStringRefusal` answers `undefined` for a nullish container.
     if (
       refusal === undefined &&
       !deepEqual(properties['StreamSpecification'], previousProperties['StreamSpecification'])
@@ -532,10 +358,6 @@ export async function updateInScope(
         'AWS::DynamoDB::GlobalTable StreamSpecification'
       );
     }
-    // go-to-k/cdkd#5355: the flat SSE update reads `SSEEnabled` with a
-    // default of ON, so a non-boolean one must not reach it. Its trigger is
-    // the block OR the local replica's key, so both gate the refusal (the
-    // key-convergence arm skips an unusable value instead).
     if (
       refusal === undefined &&
       (changed('SSESpecification') ||
@@ -553,23 +375,14 @@ export async function updateInScope(
         maskSecrets
       );
     }
-    // go-to-k/cdkd#7743: a same-named index whose KeySchema or Projection
-    // changed. DynamoDB has no call that changes either, and CloudFormation
-    // fails the update ("Cannot update a GSI's KeySchema or Projection"),
-    // where cdkd used to warn, send nothing and record the template. A replay
-    // or a revert keeps that warning (`update-indexes.ts`): AWS may already
-    // hold what such a bag declares.
     if (refusal === undefined && changed('GlobalSecondaryIndexes')) {
       let liveUnreadable = undefined as string | undefined;
       let immutable = gsiImmutableChangeNames(
         previousProperties['GlobalSecondaryIndexes'],
         properties['GlobalSecondaryIndexes']
       );
-      // A record an older cdkd wrote after skipping such a change names a
-      // shape AWS never took, so the template that restores the LIVE shape is
-      // no change at all: an index AWS already holds as declared is not
-      // refused (a read, still before any write). An unreadable table keeps
-      // the refusal.
+      // An older record may hold a shape AWS never took, so don't refuse an index that live AWS
+      // already holds as declared.
       if (immutable.length > 0) {
         immutable = await gsiImmutableNamesStillPending(
           this.dynamoDBClient,
@@ -596,24 +409,15 @@ export async function updateInScope(
             : ` (live indexes unreadable: ${maskSecrets(liveUnreadable)})`);
       }
     }
-    // go-to-k/cdkd#7743: `Enabled: true` with no `AttributeName` cannot be
-    // sent (UpdateTimeToLive needs the name), so it used to send nothing:
-    // TTL stayed on the old attribute while the record lost it.
     if (refusal === undefined && changed('TimeToLiveSpecification')) {
       refusal = ttlEnableWithoutNameRefusal(
         properties['TimeToLiveSpecification'],
         'AWS::DynamoDB::GlobalTable TimeToLiveSpecification'
       );
     }
-    // go-to-k/cdkd#2762: an unreadable list would read as "no index declared"
-    // and delete every recorded one.
     if (refusal === undefined && changed('VectorIndexes')) {
       refusal = vectorIndexesShapeDetail(properties['VectorIndexes']);
     }
-    // go-to-k/cdkd#5365: a replica's point-in-time recovery, Contributor
-    // Insights, Kinesis destination and resource policies, each block read by
-    // the reader the write plan uses — refused only for a replica whose
-    // blocks changed (an unchanged one is not a pending operation).
     if (refusal === undefined) {
       refusal = replicaSettingsRefusal(properties, previousProperties);
     }
@@ -629,18 +433,8 @@ export async function updateInScope(
     }
   }
 
-  // Resolve the region once, after the guards that must fail closed even
-  // when this client cannot resolve its region.
   const currentRegion = (await this.dynamoDBClient.config.region()) ?? '';
 
-  // issue #1653: the bag actually delivered, when a warn-and-SKIP arm below
-  // left a declared configuration un-applied. `undefined` (the normal case)
-  // means "record the desired properties" — see the `StreamSpecification`
-  // block for the full reasoning.
-  //
-  // Compose skips for an invalid index replacement (#8362), an unusable
-  // GSI list, a stream edit or a billing-mode edit. Only the implied stream
-  // recorded after DescribeTable has a canonicalization twin (#1723).
   const effectiveProperties = properties === original ? undefined : properties;
 
   try {
@@ -755,7 +549,6 @@ export async function updateInScope(
       resourceType,
       effectiveProperties: p1.effectiveProperties,
     });
-    // A disabled stream's arn is still reported as the latest one.
     return streamDisabled
       ? { ...result, attributes: { ...result.attributes, StreamArn: undefined } }
       : result;
@@ -777,14 +570,6 @@ export async function updateInScope(
   }
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via DynamoDB's
- * `TagResource` / `UntagResource` APIs against the local client. Both
- * take the table ARN as `ResourceArn`.
- *
- * Local-replica convenience wrapper around `applyTagDiffOnClient` so
- * existing call sites stay unchanged.
- */
 export async function applyTagDiff(
   this: DynamoDBGlobalTableProvider,
   tableArn: string,
@@ -807,27 +592,6 @@ export async function applyTagDiff(
   );
 }
 
-/**
- * Propagate a per-replica Tags diff to ONE cross-region replica via a
- * per-region client (Issue #389 / #441 — closes the create-side gap).
- * Centralizes the common shape used by BOTH `create()` (`oldTags`
- * undefined → every new tag is an add) and `update()` (per-replica
- * modify path's old-vs-new diff). Best-effort: a failure here logs at
- * WARN naming the offending region + ARN + reason and the deploy
- * continues — the cross-region Tags state will surface as drift on
- * the next run (or `cdkd drift --revert`) rather than aborting the
- * deploy mid-flight. Mirrors the autoscaling diff's failure contract
- * (PR #393).
- *
- * `tableArn` is the LOCAL replica's table ARN (returned by the
- * post-create `waitForTableActive` or the inline `DescribeTable` in
- * `update()`); the helper swaps the region segment via
- * `replicaArnForRegion` before issuing `TagResource` / `UntagResource`
- * against the per-region client.
- *
- * No-op when `oldTags` deep-equals `newTags` — the caller is allowed
- * to invoke unconditionally without first diffing.
- */
 export async function applyCrossRegionReplicaTagsDiff(
   this: DynamoDBGlobalTableProvider,
   tableArn: string | undefined,
@@ -837,15 +601,9 @@ export async function applyCrossRegionReplicaTagsDiff(
   resourceType: string,
   logicalId: string,
   physicalIdForLogs: string,
-  // The caller's secret masker (issue #1997). All three warnings below name
-  // `physicalIdForLogs`, which is the resolved table name. Defaults to
-  // IDENTITY; every caller is on the create or update path, both of which
-  // have one.
   maskSecrets: SecretMasker = (text) => text
 ): Promise<void> {
-  // ONE masked sink for every line in this method (issue #1997).
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
-  // go-to-k/cdkd#5487: unsettled `Replicas` re-send the tags even when the bags agree.
   if (deepEqual(oldTags, newTags) && !isUnsettled('Replicas')) return;
   if (!tableArn) {
     warn(
@@ -880,10 +638,6 @@ export async function applyCrossRegionReplicaTagsDiff(
   }
 }
 
-/**
- * Both local and cross-region replicas use planTagDiff. An unreadable
- * record untags nothing (#3994). The warning identifies the replica by id.
- */
 export async function applyTagDiffOnClient(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -893,7 +647,6 @@ export async function applyTagDiffOnClient(
   oldTagsRaw: unknown,
   newTagsRaw: unknown,
   maskSecrets: SecretMasker = (text) => text,
-  /** go-to-k/cdkd#5498: the replica whose accepted tag keys are recorded. */
   region?: string
 ): Promise<void> {
   const plan = planTagDiff(oldTagsRaw, newTagsRaw);
@@ -901,10 +654,8 @@ export async function applyTagDiffOnClient(
   if (tagWarning !== undefined) {
     this.logger.warn(maskSecrets(tagWarning));
   }
-  // go-to-k/cdkd#5487: a replica's tags are a member of `Replicas`. When an
-  // earlier failure left it unsettled, every template tag is re-sent and only
-  // the recorded tags the template dropped are removed (the previous side
-  // keeps the record's tags, never the live ones).
+  // Unsettled Replicas: re-send every template tag, but remove only recorded tags the template
+  // dropped, never live-only ones.
   const toSet = isUnsettled('Replicas') ? planTagDiff(undefined, newTagsRaw).set : plan.set;
   const tagsToAdd = [...toSet].map(([k, v]) => ({ Key: k, Value: v }));
   const tagsToRemove = plan.remove;
@@ -915,11 +666,7 @@ export async function applyTagDiffOnClient(
       () => client.send(new UntagResourceCommand({ ResourceArn: tableArn, TagKeys: tagsToRemove })),
       (message) => this.logger.warn(message)
     );
-    // The post-write capture re-reads only tags this update wrote, and only
-    // a call that succeeded is noted (#6609).
     recordTagWrite('AWS::DynamoDB::GlobalTable', tableArn, [], tagsToRemove);
-    // Masked: the table ARN carries the table name, which can be
-    // secret-derived.
     this.logger.debug(
       maskSecrets(`Removed ${tagsToRemove.length} tag(s) from DynamoDB GlobalTable ${tableArn}`)
     );
@@ -935,8 +682,6 @@ export async function applyTagDiffOnClient(
       tagsToAdd.map((t) => [t.Key, t.Value] as const),
       []
     );
-    // go-to-k/cdkd#5498: AFTER the call resolved, the keys it added that the
-    // record lacked. A malformed recorded list cannot say which: none.
     if (region !== undefined && REGION_SEGMENT.test(region)) {
       let recordedKeys: Set<string> | undefined;
       try {
@@ -957,7 +702,6 @@ export async function applyTagDiffOnClient(
   }
 }
 
-/** The `Region` of every `Replicas` entry a bag declares as a string. */
 function declaredReplicaRegions(bag: Record<string, unknown>): string[] {
   const replicas = bag['Replicas'];
   if (!Array.isArray(replicas)) return [];
@@ -968,13 +712,6 @@ function declaredReplicaRegions(bag: Record<string, unknown>): string[] {
   });
 }
 
-/**
- * The names among `names` whose desired `KeySchema` / `Projection` the live
- * index does NOT already hold (go-to-k/cdkd#7743): a record an older cdkd
- * wrote after skipping such a change, restored by the template to what AWS
- * kept, is no pending change. Fails closed: an unreadable table, or an index
- * AWS does not list, keeps every name.
- */
 async function gsiImmutableNamesStillPending(
   client: Pick<DynamoDBClient, 'send'>,
   tableName: string,

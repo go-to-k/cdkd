@@ -1,62 +1,6 @@
 /**
- * Pre-flight rule: a resource must not declare a top-level property its type
- * does not have (issue [#7573](https://github.com/go-to-k/cdkd/issues/7573)).
- * Its nested half, a member a closed nested object does not have, lives in
- * `nested-undeclared-properties.ts` (#7944) and is refused in the same error.
- *
- * CloudFormation refuses such a template at change-set creation
- * (`Unsupported property [Tags]`), before any handler runs. cdkd accepted it:
- * a key its SDK provider handles anyway was WRITTEN (`AWS::IAM::ManagedPolicy`
- * `Tags` tagged the policy), and any other key was routed through Cloud
- * Control, which rejected it only mid-deploy, after earlier resources had
- * changed. The sibling of {@link ./top-level-required}, at the same layer: it
- * runs on every deploy, NO_CHANGE resources included, before the stack
- * writes anything.
- *
  * cfn-verdict: undeclared-property-refusal (dated in scripts/cfn-verdicts.ts, #8006)
- *
- * ## Refuse only what CloudFormation refuses
- *
- * - A key is DECLARED when the type's registry snapshot lists it
- *   (`TOP_LEVEL_PROPERTIES`, every registry type since #8099, read-only
- *   properties included: CloudFormation ignores those).
- * - An undeclared key whose value resolves to `AWS::NoValue` on this deploy
- *   (directly or through an `Fn::If`) is ABSENT, as CloudFormation resolves
- *   it before validating; any other value, intrinsics included, is present.
- * - A `Properties` block holding an intrinsic KEY (`Ref`, `Fn::*`) is
- *   skipped: it resolves as that intrinsic, its sibling keys discarded.
- * - {@link CFN_ACCEPTED_UNDECLARED} lists keys CloudFormation was measured to
- *   accept although the registry schema lacks them.
- * - A key named in `--prefer-sdk-route` that the SDK provider does not write
- *   is never refused: the flag already means "deploy, leave it unwritten"
- *   (#3713). A key the provider DOES write is refused whatever the flag says,
- *   since the flag cannot make it unwritten. The exemption is per KEY: a
- *   resource that still routes through Cloud Control (another SDK-unwired
- *   key, a sticky `cc-api` record) sends the flagged key there, which
- *   rejects it mid-deploy, as before this check.
- * - A type is checked only when CloudFormation was MEASURED to refuse an
- *   undeclared key on it ({@link isUndeclaredTopLevelEnforced}): the hand
- *   list {@link CFN_ENFORCED_UNDECLARED_TYPES} (#7573, execution-measured
- *   types included) or a CREATE change set over the whole registry
- *   (`CFN_REFUSED_UNDECLARED_TYPES`, #8099). Custom resources have no table
- *   entry and are never checked.
- *
- * ## A stale snapshot never refuses a property AWS has published
- *
- * The snapshot is refreshed daily, but an installed cdkd carries the one it
- * was released with. So the table only NOMINATES a key: before refusing,
- * {@link confirmUndeclaredProperties} reads the type's LIVE registry schema
- * (`cloudformation:DescribeType`, one call per type with a hit, none on a
- * deploy without one). A key the live schema declares passes through to the
- * routing layer as before (Cloud Control applies it); a failed read refuses
- * nothing.
- *
- * ## No new override flag, by design
- *
- * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
  * cfn-verdict: undeclared-property-refusal (dated in scripts/cfn-verdicts.ts, #8006)
- * remedy (remove the key) is always available. `--prefer-sdk-route` is honored
- * only because it predates this check with the same meaning.
  */
 import { hasOwnKey } from '../utils/own-keys.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -83,12 +27,6 @@ import {
 
 export { CFN_ACCEPTED_UNDECLARED, CFN_ENFORCED_UNDECLARED_TYPES };
 
-/**
- * True when CloudFormation was measured to refuse an undeclared top-level key
- * on `resourceType`: listed by hand (#7573, #7949) or refused by the
- * registry-wide change-set measurement (#8099,
- * `tests/fixtures/cfn-undeclared-measured.json`).
- */
 export function isUndeclaredTopLevelEnforced(resourceType: string): boolean {
   return (
     CFN_ENFORCED_UNDECLARED_TYPES.has(resourceType) ||
@@ -96,33 +34,17 @@ export function isUndeclaredTopLevelEnforced(resourceType: string): boolean {
   );
 }
 
-/** One resource declaring one or more properties its type lacks. */
 export interface UndeclaredPropertyViolation {
   readonly logicalId: string;
   readonly resourceType: string;
-  /**
-   * The undeclared top-level keys, sorted, then any nested members by
-   * template path (`RecordSets[0].AZAffinity`, #7944).
-   */
   readonly properties: readonly string[];
 }
 
-/**
- * An object holding a `Ref` or `Fn::*` key. Matched by PRESENCE, as the
- * resolver dispatches (`findUnrecognizedProperties`): a mixed bag resolves as
- * the intrinsic and its sibling keys are discarded, so they are no properties.
- */
+/** Match by key presence: a mixed bag resolves as the intrinsic and its sibling keys are discarded. */
 function isIntrinsicBag(value: object): boolean {
   return Object.keys(value).some((key) => key === 'Ref' || key.startsWith('Fn::'));
 }
 
-/**
- * The top-level keys of `templateProperties` the type's schema snapshot does
- * not declare, sorted; `[]` for an unchecked type. `declared` defaults to the
- * generated list gated by {@link isUndeclaredTopLevelEnforced}; tests pass
- * their own to reach every shape. `allowedKeys` is the `--prefer-sdk-route`
- * set (`<Type>:<Property>` tokens).
- */
 export function findUndeclaredProperties(
   resourceType: string,
   templateProperties: unknown,
@@ -151,20 +73,13 @@ export function findUndeclaredProperties(
     .sort((a, b) => a.localeCompare(b));
 }
 
-/**
- * Reads the top-level property names of a type's LIVE registry schema, or
- * `undefined` when it cannot (no permission, an emulator, a throttle that
- * outlasted the retries, an unparsable body).
- */
 export type LiveSchemaProperties = (
   resourceType: string
 ) => Promise<ReadonlySet<string> | undefined>;
 
 /**
- * Keep only the candidates the live registry schema also lacks. A type whose
- * schema cannot be read keeps none: a stale snapshot must not refuse a
- * property AWS published after it, and a doubt passes through to the routing
- * layer exactly as before this check existed.
+ * The snapshot can be stale: drop candidates the live schema declares, and all of a type's if the
+ * schema cannot be read.
  */
 export async function confirmUndeclaredProperties(
   candidates: readonly UndeclaredPropertyViolation[],
@@ -184,7 +99,6 @@ export async function confirmUndeclaredProperties(
   return confirmed;
 }
 
-/** The top-level `properties` keys of a `DescribeType` `Schema` body, or `undefined`. */
 export function parseSchemaPropertyNames(
   schema: string | undefined
 ): ReadonlySet<string> | undefined {
@@ -202,14 +116,9 @@ export function parseSchemaPropertyNames(
   }
 }
 
-/**
- * The default {@link LiveSchemaProperties}: `DescribeType` through the shared
- * throttle-aware limiter. Every failure is a doubt, logged at debug.
- */
 export const liveRegistrySchemaProperties: LiveSchemaProperties = (resourceType) =>
   registrySchemaProperties(resourceType, describeTypeWithThrottleRetry);
 
-/** {@link liveRegistrySchemaProperties} reading through `describe`. */
 export async function registrySchemaProperties(
   resourceType: string,
   describe: (resourceType: string) => Promise<{ Schema?: string | undefined }>
@@ -231,19 +140,11 @@ export async function registrySchemaProperties(
   }
 }
 
-/** An error's `name`, never its message (which may echo request data). */
+/** Never the message, which may echo request data. */
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
 
-/**
- * Refuse, before this stack writes anything, every resource declaring a
- * top-level property its type does not have (see the module header), or a
- * nested member its closed schema object does not have
- * (`nested-undeclared-properties.ts`, #7944). One error for all of them, like
- * the other pre-flight checks. A nested child is checked when its own deploy
- * starts, after its parent's earlier rows.
- */
 export async function validateUndeclaredProperties(
   resources: Iterable<{
     logicalId: string;
@@ -253,13 +154,11 @@ export async function validateUndeclaredProperties(
   conditions: Readonly<Record<string, boolean>> | undefined,
   allowedKeys: ReadonlySet<string>,
   liveSchemaProperties: LiveSchemaProperties = liveRegistrySchemaProperties,
-  /** What the refusal left undone; `cdkd import` names its state write (#7590). */
   outcome = 'nothing was deployed',
   liveClosedObjects: LiveClosedObjects = liveRegistryClosedObjects
 ): Promise<void> {
   const candidates: UndeclaredPropertyViolation[] = [];
   const nestedCandidates: NestedUndeclaredCandidate[] = [];
-  /** Template order, so the error lists resources as the template does. */
   const order: string[] = [];
   for (const { logicalId, resourceType, properties } of resources) {
     order.push(logicalId);
@@ -269,8 +168,6 @@ export async function validateUndeclaredProperties(
     if (nested.length > 0) nestedCandidates.push({ logicalId, resourceType, members: nested });
   }
   if (candidates.length === 0 && nestedCandidates.length === 0) return;
-  // A type with both a top-level and a nested hit is described ONCE: the
-  // default readers share one in-flight `DescribeType` per type.
   const described = new Map<string, Promise<{ Schema?: string | undefined }>>();
   const describeOnce = (type: string) => {
     let read = described.get(type);
@@ -298,10 +195,6 @@ export async function validateUndeclaredProperties(
   if (violations.length > 0) throw new Error(buildUndeclaredPropertiesMessage(violations, outcome));
 }
 
-/**
- * One violation per resource: its top-level keys first, then its nested
- * members by template path (`RecordSets[0].AZAffinity`).
- */
 function mergeViolations(
   topLevel: readonly UndeclaredPropertyViolation[],
   nested: readonly NestedUndeclaredCandidate[]
@@ -320,7 +213,6 @@ function mergeViolations(
   return [...byId.values()];
 }
 
-/** The aggregated refusal for every confirmed violation. */
 export function buildUndeclaredPropertiesMessage(
   violations: readonly UndeclaredPropertyViolation[],
   outcome = 'nothing was deployed'

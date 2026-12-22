@@ -1,13 +1,5 @@
-/**
- * go-to-k/cdkd#8234: the top-level keys `RDSProvider.readCurrentState` reports
- * whenever AWS has the setting (see `ResourceProvider.getDriftReadbackKeys`).
- * `AutomaticBackupReplicationRetentionPeriod` is left out: it comes from a
- * second call that can come back empty.
- */
-
-// Left out (go-to-k/cdkd#8234 review): `Port`, assigned with the endpoint, which a
-// `--no-wait` capture can precede; an Aurora member instance's monitoring and
-// Performance Insights keys, which its cluster writes.
+// Left out: Port (a --no-wait capture can precede it) and Aurora members' monitoring / Performance
+// Insights keys (the cluster writes them).
 const DB_CLUSTER_KEYS = [
   'AllocatedStorage',
   'AssociatedRoles',
@@ -49,6 +41,8 @@ const DB_CLUSTER_KEYS = [
   'VpcSecurityGroupIds',
 ] as const;
 
+// AutomaticBackupReplicationRetentionPeriod is left out: it comes from a second call that can
+// return empty.
 const DB_INSTANCE_KEYS = [
   'AllocatedStorage',
   'AssociatedRoles',
@@ -105,7 +99,6 @@ const DB_SUBNET_GROUP_KEYS = [
   'Tags',
 ] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function rdsReadbackKeys(resourceType: string): readonly string[] {
   switch (resourceType) {
     case 'AWS::RDS::DBCluster':

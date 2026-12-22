@@ -218,90 +218,42 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   createClient: Promise<DynamoDBClient> | undefined;
 
-  /** The credential half of the `AwsClients` `dynamoDBClient` came from (#4639). */
   readonly credentialConfig: CredentialConfig;
 
   logger: Logger = getLogger().child('DynamoDBGlobalTableProvider');
 
-  /**
-   * Caches per-region `DynamoDBClient` instances for cross-region drift
-   * reads (`readCurrentState`) and cross-region Tag propagation
-   * (`update()`). Keyed by region string; reuses the default credential
-   * chain. Lifetime is the provider instance — one deploy run.
-   */
   regionalClientCache = new Map<string, DynamoDBClient>();
 
-  /**
-   * go-to-k/cdkd#5790: `KeyManager` per KMS key ARN, for the drift pair hook.
-   * `undefined` = could not be read. One lookup per key per provider instance.
-   */
   kmsKeyManagerCache = new Map<string, Promise<string | undefined>>();
 
   kmsClientCache = new Map<string, KMSClient>();
 
-  /**
-   * Caches per-region `ApplicationAutoScalingClient` instances for
-   * per-replica `ReadCapacityAutoScalingSettings` reverse-mapping in
-   * `readCurrentState`. Same lifetime / shape as `regionalClientCache`
-   * — one per region for the duration of the provider instance.
-   *
-   * Issue #395: per-replica read capacity autoscaling lives in the
-   * replica's region (each replica has its own scaling target +
-   * policy registered against `application-autoscaling` in that
-   * region), so we cannot reuse the local-region client.
-   */
   regionalAutoScalingClientCache = new Map<string, ApplicationAutoScalingClient>();
 
   /**
-   * Caches `getAttribute(physicalId, attribute)` results for the lifetime
-   * of this provider instance (one deploy run). `Arn` / `TableId` change
-   * only on REPLACEMENT. `StreamArn` also changes when `update()` enables a
-   * stream or changes its view type (go-to-k/cdkd#7000), so that `UpdateTable`
-   * drops the cached `StreamArn` (`dynamodb-globaltable/update-table.ts`).
+   * `update()` must drop the cached `StreamArn`: enabling a stream or changing its view type
+   * changes it.
    */
   attributeCache = new Map<string, unknown>();
 
   /**
-   * The ONE wall-clock allowance each `delete()` spends, keyed by physical id
-   * (issue #1955). Keyed rather than per-call because `destroy-runner.ts` can
-   * RE-ENTER `delete()` from the top — its outer retry loop classes a throttled
-   * `DeleteTable` as retryable — inside the SAME per-resource deadline, and a
-   * per-call budget would hand that second pass a fresh allowance. Keyed rather
-   * than per-instance because a destroy level deletes its resources
-   * CONCURRENTLY through this one provider instance.
-   *
-   * See `./dynamodb-delete-budget.ts` for the sizing and for the three failure
-   * terms it closes.
+   * Keyed by physical id: a re-entered `delete()` must continue the same allowance, and tables are
+   * deleted concurrently.
    */
   readonly deleteBudgets = new ElapsedBudgetRegistry();
 
   /**
-   * What each in-flight delete did to `DeletionProtectionEnabled` (issue
-   * #1978), keyed exactly as the allowance above and for exactly the same
-   * reason: `destroy-runner.ts` re-enters `delete()` after a retryable failure,
-   * and the second attempt's pre-flip `DescribeTable` sees the guard already
-   * off BECAUSE the first attempt turned it off. A record created per call
-   * would therefore read "nothing to undo" on precisely the retry-then-fail
-   * case the issue names. Keyed rather than a plain field for the budget's
-   * reason too — one provider instance serves a whole level's tables at once.
+   * Must survive a re-entered `delete()`, which sees protection already off because the first
+   * attempt turned it off.
    */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
   /**
-   * go-to-k/cdkd#5699: the replica regions each in-flight delete has dropped,
-   * keyed as the allowance above and for the same reason: a re-entered
-   * `delete()` reads a source table that no longer lists them, so a per-call
-   * list would forget the copies the first attempt left `DELETING`, and the
-   * destroy would return over them. Released where the allowance is.
+   * Must survive a re-entered `delete()`: the source table no longer lists replicas already
+   * dropped, though they may still be DELETING.
    */
   readonly droppedReplicaRegions = new Map<string, Set<string>>();
 
-  /**
-   * go-to-k/cdkd#8541: the regions a batched drop removed whose leftover
-   * scaling targets are not deregistered yet, keyed and released as above,
-   * so a re-entered delete that no longer reads them off the table still
-   * deregisters them.
-   */
   readonly replicaTargetsPending = new Map<string, Set<string>>();
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -327,18 +279,10 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
         'TableType',
         'VectorIndexes',
         'WarmThroughput',
-        // Note: `AWS::DynamoDB::GlobalTable` has NO top-level `Tags`
-        // property. Tags live inside `Replicas[].Tags`, which is
-        // already covered by the `Replicas` entry above.
-        //
-        // Three properties stay on the Cloud Control route: see
-        // `unhandledByDesign` below.
       ]),
     ],
   ]);
 
-  // go-to-k/cdkd#2762, #5629: these stay on the Cloud Control route. A
-  // by-design row still auto-routes the resource there, so nothing is dropped.
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::DynamoDB::GlobalTable',
@@ -360,17 +304,11 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
   ]);
 
   /**
-   * `region` pins the local client instead of the shared ambient one: the
-   * Cloud Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549)
-   * passes its OWN client's region, the one its recorded-region pre-flight
-   * vetted. Every local-region client is `dynamoDBClient` or built in its
-   * region (`getCreateClient`, `getLocalAutoScalingClient`); replica clients
-   * name their replica's region.
+   * `region` pins the local client; the Cloud Control delete hand-off passes the region it has
+   * vetted.
    */
   constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    // A test double may carry no `credentialConfig`: degrade to `{}`, as
-    // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
     this.dynamoDBClient =
@@ -398,13 +336,6 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return getRegionalAutoScalingClient.call(this, ...args);
   }
 
-  /**
-   * Lazy-init + cache the local-region `ApplicationAutoScalingClient`.
-   * Previously `applyAutoScalingDiff` constructed a fresh client per
-   * call when no `client` arg was passed, leaking SDK clients (each
-   * holds its own HTTP agent) on multi-stack runs with many
-   * GlobalTables (PR #403 review minor #4).
-   */
   localAutoScalingClient: ApplicationAutoScalingClient | undefined;
 
   getLocalAutoScalingClient(...args: Parameters<typeof getLocalAutoScalingClient>) {
@@ -431,7 +362,6 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return wrapDeleteError.call(this, ...args);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -441,7 +371,6 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s refusals once the region is read, before a replacement's delete (go-to-k/cdkd#7632). */
   refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
@@ -561,14 +490,8 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
   }
 
   /**
-   * The pauses between re-reads of a Kinesis destination this update
-   * disabled. `DisableKinesisStreamingDestination` answers `DISABLING`, and
-   * the first `DescribeKinesisStreamingDestination` after it read `ACTIVE` in
-   * one run and `DISABLING` in another, then `DISABLED` about a second later
-   * (measured us-east-1, 2026-10-28). The deploy captures its drift baseline
-   * right after the update, so a capture inside that window recorded a
-   * destination AWS was removing, and every later `cdkd drift` reported it
-   * (go-to-k/cdkd#5399's integ).
+   * A disabled Kinesis destination can still read ACTIVE or DISABLING; capturing the drift
+   * baseline then records it.
    */
   kinesisDisableSettleDelaysMs: readonly number[] = Array<number>(30).fill(2000);
 
@@ -709,7 +632,6 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return unsettledInTransition.call(this, ...args);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return GLOBAL_TABLE_READBACK_KEYS;
   }
@@ -722,17 +644,12 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
     return readReplicaSubSpecs.call(this, ...args);
   }
 
-  /**
-   * How long a resource-policy read that does NOT match the declaration is
-   * re-asked before it is believed: one entry per extra attempt.
-   */
   policyRereadDelaysMs: readonly number[] = [500, 1000, 2000];
 
   readReplicaPolicies(...args: Parameters<typeof readReplicaPolicies>) {
     return readReplicaPolicies.call(this, ...args);
   }
 
-  /** Re-read schedule of the post-write replica `Tags` capture (#6609); tests zero it. */
   tagsBaselineRereadDelaysMs: readonly number[] = TAGS_BASELINE_REREAD_DELAYS_MS;
 
   settleReplicaTags(...args: Parameters<typeof settleReplicaTags>) {

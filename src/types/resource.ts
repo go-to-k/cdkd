@@ -1,10 +1,3 @@
-/**
- * Resource provider contract and CloudFormation template types.
- *
- * The declarations live in the sibling `resource/` directory; this entry
- * re-exports every one of them, so providers and callers keep importing
- * from `src/types/resource.ts` only.
- */
 export type {
   CloudFormationTemplate,
   TemplateParameter,

@@ -93,7 +93,6 @@ import type { TagChange } from './apigatewayv2/shared.js';
 
 export { resetApiGatewayV2CreateRetryStateForTests } from './apigatewayv2/shared.js';
 
-/** go-to-k/cdkd#8234: per type, the keys the read-back reports whenever AWS has them (ApiId comes from the template, so it is left out). */
 const APIGWV2_READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::ApiGatewayV2::Api': [
     'ApiKeySelectionExpression',
@@ -140,8 +139,7 @@ const APIGWV2_READBACK_KEYS: Record<string, readonly string[]> = {
     'ModelSelectionExpression',
     'OperationName',
     'RequestModels',
-    // Schema write-only, but `GetRoute` returns it exactly while a route
-    // holds a parameter (go-to-k/cdkd#8448, measured).
+    // Schema says write-only, but `GetRoute` returns it while a route holds a parameter.
     'RequestParameters',
     'RouteKey',
     'RouteResponseSelectionExpression',
@@ -160,17 +158,6 @@ const APIGWV2_READBACK_KEYS: Record<string, readonly string[]> = {
   ],
 };
 
-/**
- * AWS API Gateway V2 (HTTP API) Provider
- *
- * Implements resource provisioning for:
- * - AWS::ApiGatewayV2::Api (HTTP API)
- * - AWS::ApiGatewayV2::Stage (Stage with auto-deploy)
- * - AWS::ApiGatewayV2::Integration (Lambda/HTTP integration)
- * - AWS::ApiGatewayV2::Route (Route with route key)
- *
- * Uses local lazy init for ApiGatewayV2Client since it's not in aws-clients.ts.
- */
 export class ApiGatewayV2Provider implements ResourceProvider {
   client: ApiGatewayV2Client | undefined;
   createClient: ApiGatewayV2Client | undefined;
@@ -268,34 +255,21 @@ export class ApiGatewayV2Provider implements ResourceProvider {
   ]);
 
   /**
-   * Clear values for a property the template REMOVED (issue #1160). A removed
-   * Authorizer `IdentitySource` is CLEARED by CloudFormation (real
-   * CloudFormation A/B, #1160): on a REQUEST authorizer it reads back as none,
-   * and on a JWT authorizer, or a REQUEST one with caching on, the update fails
-   * because AWS requires it. `UpdateAuthorizer` with `IdentitySource: []` gives
-   * exactly that (direct probe, same A/B); an omitted member keeps the value.
-   * Every other removal in this provider is decided in its `update*` method.
+   * CloudFormation clears a removed `IdentitySource`; UpdateAuthorizer needs `[]`, as an omitted
+   * member keeps the value.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     ['AWS::ApiGatewayV2::Authorizer', new Map<string, unknown>([['IdentitySource', []]])],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every Route
-   * property, each removal decided in `updateRoute`, so the shared caller warns
-   * about none of them. A removal `updateRoute` leaves in place is listed only
-   * where a CloudFormation A/B showed CloudFormation leaves it too.
-   */
+  /** List a removal that `updateRoute` leaves in place only if CloudFormation also leaves it. */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::ApiGatewayV2::Route',
       new Set([
-        // ApiId is create-only and RouteKey is required: neither is removable.
         'ApiId',
         'RouteKey',
-        // Reset on removal, as CloudFormation resets it (#5004).
         'AuthorizationScopes',
-        // Left in place, as CloudFormation leaves them (#5004, #1160, #5548).
         'Target',
         'AuthorizationType',
         'AuthorizerId',
@@ -309,18 +283,6 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Properties this provider deliberately does NOT wire through to the SDK
-   * call, with a one-line rationale per entry. Consumed by the development-
-   * time coverage check (`tests/unit/provisioning/property-coverage.test.ts`,
-   * issue #391) — see `ResourceProvider.unhandledByDesign` doc.
-   *
-   * The five OpenAPI-import fields on `AWS::ApiGatewayV2::Api` trigger an
-   * entirely separate `ImportApi` AWS API code path (inline OpenAPI spec or
-   * S3-hosted), not the field-by-field `CreateApi` cdkd already supports.
-   * Wiring them would require parsing OpenAPI semantics + a different
-   * mutation surface and is out of scope for the SDK-Provider safety net.
-   */
   unhandledByDesign = new Map<string, ReadonlyMap<string, string>>([
     [
       'AWS::ApiGatewayV2::Api',
@@ -389,7 +351,6 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -562,7 +523,6 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     return canonicalizeDriftPair.call(this, resourceType, baseline, aws, properties);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return APIGWV2_READBACK_KEYS[resourceType] ?? [];
   }
@@ -608,7 +568,6 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     return readAuthorizer.call(this, physicalId, properties);
   }
 
-  /** go-to-k/cdkd#7977: whether AWS holds nothing under an `AWS::ApiGatewayV2::Api` id. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -851,15 +810,6 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     return deepEqual.call(this, a, b);
   }
 
-  /**
-   * Refuse a malformed desired `Tags` before any call and return it as a list.
-   * `AWS::ApiGatewayV2::Api.Tags` and `::Stage.Tags` are a key -> value MAP
-   * (`{ "Env": "prod" }`, aws-cdk-lib's `TagType.MAP`), converted with
-   * `tagMapAsList`; a `{Key,Value}[]` list (a hand-authored template, which
-   * this provider has always accepted) is read as it is. `aws:` keys are
-   * reserved — AWS rejects a write of one — so they are never sent
-   * (go-to-k/cdkd#5390).
-   */
   static desiredTags(
     raw: unknown,
     resourceType: string,
@@ -876,12 +826,10 @@ export class ApiGatewayV2Provider implements ResourceProvider {
     ).filter((t) => !t.Key.startsWith('aws:'));
   }
 
-  /** A GetApi / GetStage tag map as the template's map, `aws:` keys dropped and keys sorted. */
   static observedTags(tags: Record<string, string> | undefined): Record<string, string> {
     return Object.fromEntries(normalizeAwsTagsToCfn(tags).map((t) => [t.Key, t.Value]));
   }
 
-  /** The SDK's tag map for `CreateApi` / `CreateStage`; absent when there is no tag. */
   static tagRecord(tags: CfnTagEntry[]): Record<string, string> | undefined {
     return tags.length > 0 ? Object.fromEntries(tags.map((t) => [t.Key, t.Value])) : undefined;
   }

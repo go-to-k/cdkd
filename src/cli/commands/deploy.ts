@@ -20,9 +20,6 @@ import { deployCommand } from './deploy/command.js';
 
 export { forceQuitReleaseCommand, splitUpdatePartial } from './deploy/helpers.js';
 
-/**
- * Create deploy command
- */
 export function createDeployCommand(): Command {
   const cmd = new Command('deploy')
     .description('Deploy CDK app using SDK/Cloud Control API')
@@ -33,7 +30,6 @@ export function createDeployCommand(): Command {
     .option('--all', "Deploy every top-level stack (top-level only; Stage stacks: '**')", false)
     .action(withErrorHandling(deployCommand));
 
-  // Add options
   [
     ...commonOptions,
     ...appOptions,

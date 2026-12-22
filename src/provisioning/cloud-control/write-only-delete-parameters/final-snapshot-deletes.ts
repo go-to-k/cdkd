@@ -4,38 +4,16 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DirectDelete } from '../write-only-delete-parameters.js';
 import { deleteThenWaitGone, statusOrGone } from './direct-delete-wait.js';
 
-/**
- * go-to-k/cdkd#7515: the final-snapshot delete parameters Cloud Control
- * `DeleteResource` drops. CloudFormation hands the delete handler the
- * template's write-only `FinalSnapshotName`, so the service takes the final
- * snapshot as it deletes; through Cloud Control the handler sees the
- * identifier alone and deletes WITHOUT one, losing the data the template
- * asked to keep. When the record declares a name, these send the service's
- * own delete with it, then wait until the resource is gone, as the handler
- * does.
- *
- * None of these types takes `DeletionPolicy: Snapshot` (CloudFormation
- * refuses the attribute on them; `final-snapshot.ts` refuses it too), so the
- * snapshot here is the template's property alone and never a second one.
- */
-
-/** What a gone-wait that stops early leaves behind. */
 const CONSEQUENCE =
   'AWS finishes the delete, and the final snapshot it takes, on its side; until it does, ' +
   'a create of the same name is refused.';
 
-/** Whether the record declares a `FinalSnapshotName`: any non-blank string. */
 function declaresSnapshotName(properties: Record<string, unknown> | undefined): boolean {
   const value = properties?.['FinalSnapshotName'];
   return typeof value === 'string' && value.trim() !== '';
 }
 
-/**
- * The recorded `FinalSnapshotName` to send. cdkd's own redaction (`***`, or a
- * `{{resolve:` reference) names nothing AWS could create, and deleting
- * without the snapshot would lose the data the template asked to keep, so it
- * is refused before any call: the resource and its record stay.
- */
+/** A redacted name is refused: deleting without the snapshot would lose data. */
 function snapshotNameToSend(properties: Record<string, unknown> | undefined, what: string): string {
   const value = properties?.['FinalSnapshotName'] as string;
   if (isRedactedRecordedValue(value)) {
@@ -50,11 +28,6 @@ function snapshotNameToSend(properties: Record<string, unknown> | undefined, wha
   return value;
 }
 
-/**
- * `AWS::ElastiCache::ServerlessCache` `FinalSnapshotName`. The Cloud Control
- * identifier is the cache name. `DeleteServerlessCache` is asynchronous: the
- * cache sits in `deleting` while the snapshot is taken.
- */
 export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
   applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
@@ -90,8 +63,6 @@ export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
             const cache = response.ServerlessCaches?.[0];
             return cache === undefined ? undefined : { status: cache.Status };
           }, ['ServerlessCacheNotFoundFault']),
-        // go-to-k/cdkd#7933: the refusal class is the API's documented one,
-        // not measured.
         inFlight: {
           finalSnapshotName: snapshotName,
           site: {
@@ -123,11 +94,6 @@ export const elastiCacheServerlessCacheFinalSnapshot: DirectDelete = {
   },
 };
 
-/**
- * `AWS::MemoryDB::Cluster` `FinalSnapshotName`. The Cloud Control identifier
- * is the cluster name. A member of a multi-Region cluster is deleted with the
- * recorded `MultiRegionClusterName`, as the handler reads it from the model.
- */
 export const memoryDbClusterFinalSnapshot: DirectDelete = {
   applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
@@ -163,8 +129,6 @@ export const memoryDbClusterFinalSnapshot: DirectDelete = {
             const cluster = response.Clusters?.[0];
             return cluster === undefined ? undefined : { status: cluster.Status };
           }, ['ClusterNotFoundFault']),
-        // go-to-k/cdkd#7933, measured: a second delete is refused with
-        // `InvalidClusterStateFault` while the cluster reads `deleting`.
         inFlight: {
           finalSnapshotName: snapshotName,
           site: {
@@ -196,18 +160,11 @@ export const memoryDbClusterFinalSnapshot: DirectDelete = {
   },
 };
 
-/** A recorded `FinalSnapshotRetentionPeriod` AWS accepts: an integer, or its CFn string. */
 function declaredRetentionPeriod(value: unknown): number | undefined {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return typeof n === 'number' && Number.isInteger(n) ? n : undefined;
 }
 
-/**
- * `AWS::RedshiftServerless::Namespace` `FinalSnapshotName` and
- * `FinalSnapshotRetentionPeriod` (one delete: the period is a parameter of the
- * same call and means nothing without a name). The Cloud Control identifier
- * is the namespace name.
- */
 export const redshiftServerlessNamespaceFinalSnapshot: DirectDelete = {
   applies: declaresSnapshotName,
   run: async ({ region, physicalId, properties, logger }) => {
@@ -244,8 +201,6 @@ export const redshiftServerlessNamespaceFinalSnapshot: DirectDelete = {
             );
             return { status: response.namespace?.status };
           }, ['ResourceNotFoundException']),
-        // go-to-k/cdkd#7933: the refusal class is the API's documented one,
-        // not measured.
         inFlight: {
           finalSnapshotName: snapshotName,
           site: {

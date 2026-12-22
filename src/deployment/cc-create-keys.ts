@@ -28,13 +28,11 @@ interface KeyRecord {
 type Records = Readonly<Record<string, KeyRecord>>;
 type OtherCopies = Pick<StackState, 'supersededResources' | 'orphans'>;
 
-/** The same stack's other copies, including those a replay leaves behind. */
 export interface CcCreateHistory {
   readonly state?: OtherCopies | undefined;
-  /** Null means the journal was unreadable. Undefined means no journal. */
+  /** `segments`: null means the journal is unreadable; undefined means there is no journal. */
   readonly segments?: readonly RollbackJournalSegment[] | null | undefined;
   readonly completedOps?: readonly CompletedOperation[];
-  /** Shared across completed and failed replays, including earlier segments. */
   readonly retained?: Map<KeyRecord, string>;
   readonly mintedOrphans?: readonly StackOrphanRecord[];
   readonly supersededHost?: OtherCopies;
@@ -50,7 +48,6 @@ export interface CcCreateHistory {
   readonly resumes?: ReadonlyMap<string, { resourceType: string; identifier: string }>;
 }
 
-/** These SDK providers store one component as the physical id. */
 const SDK_ID_FIELD = new Map([
   ['AWS::ApiGateway::Stage', 'StageName'],
   ['AWS::ApiGateway::Deployment', 'DeploymentId'],
@@ -59,15 +56,18 @@ const SDK_ID_FIELD = new Map([
   ['AWS::EMR::InstanceGroupConfig', 'InstanceGroupId'],
 ]);
 
-/** Match the SDK's octal, case and trailing-dot comparison, then escape
- * literal separators so the normalized name stays a single key field. */
+/**
+ * Must match the SDK's octal, case and trailing-dot comparison; literal separators are escaped to
+ * keep the name one key field.
+ */
 export function recordSetNameKey(name: string): string {
   return canonicalizeRoute53QueryName(normalizeRecordName(name));
 }
 
-/** An SDK record chosen by HostedZoneName has the resolved id only in
- * its address. A legacy import may instead have just a name containing
- * pipes, so require both anchors before extracting the zone (#3890). */
+/**
+ * A legacy import may hold only a name containing pipes, so require both anchors before extracting
+ * the zone.
+ */
 function recordSetKey(id: string, record: KeyRecord): string | undefined {
   const props = record.properties;
   const name = props?.['Name'];
@@ -86,7 +86,6 @@ function recordSetKey(id: string, record: KeyRecord): string | undefined {
   return [recordSetNameKey(name), bareHostedZoneId(zone), kind, set].join('|');
 }
 
-/** Match the CC spelling as well as the provider's exact address. No schema lookup. */
 function recordedKey(type: string, id: string, record: KeyRecord): string | undefined {
   const fields = UNREVIEWED_HELD_KEY_TYPES.get(type);
   if (!fields?.length) return undefined;
@@ -94,8 +93,8 @@ function recordedKey(type: string, id: string, record: KeyRecord): string | unde
   const sdkField = id.includes('|') ? undefined : SDK_ID_FIELD.get(type);
   const parts: string[] = [];
   for (const field of fields) {
-    // An SDK provider can generate or rewrite a name. A template property
-    // alone is not evidence against its recorded single-field physical id.
+    // An SDK provider can generate or rewrite a name, so a template property alone is no evidence
+    // against the recorded physical id.
     const value =
       field === sdkField
         ? id
@@ -109,16 +108,13 @@ function recordedKey(type: string, id: string, record: KeyRecord): string | unde
 
 function keysOf(type: string, id: string): string[] {
   if (type === 'AWS::Route53::RecordSet') {
-    // CC uses Name|HostedZoneId|Type|SetIdentifier. Both the DNS name
-    // and the case-sensitive set identifier can contain a literal pipe.
-    // Returned IDs have no field boundaries. Any valid split can veto a
-    // create, none is proof of ownership. Look ahead for overlapping splits.
+    // CC id is Name|HostedZoneId|Type|SetIdentifier; name and set id may hold pipes, so any valid
+    // split vetoes a create (splits can overlap).
     const keys: string[] = [];
     const split = /(?=(\|((?:\/hostedzone\/)?[Zz][A-Za-z0-9]*)\|([A-Z0-9]+)(?:\||$)))/g;
     for (const match of id.matchAll(split)) {
       if (!match.index) continue;
-      // A wire name is at most 255 bytes, even if every byte is
-      // represented by a four-character octal escape in the identifier.
+      // A wire name is at most 255 bytes, each possibly a four-character octal escape.
       if (match.index > 4 * 255) break;
       const name = recordSetNameKey(id.slice(0, match.index));
       const set = id.slice(match.index + match[1]!.length);
@@ -139,8 +135,7 @@ function keyOf(type: string, id: string): string {
   } else if (type === 'AWS::CloudTrail::Trail') {
     id = cfnRefValueFromPhysicalId(type, id);
   } else if (type === 'AWS::KMS::Key') {
-    // Explicit imports may retain a key ARN accepted by DescribeKey.
-    // An alias is mutable and cannot be decoded into a key id.
+    // A KMS alias is mutable and must not be decoded into a key id.
     id = id.replace(/^arn:[^:]+:kms:[^:]+:\d{12}:key\//, '');
   } else if (type === 'AWS::CodeBuild::Project') {
     id = id.replace(/^arn:[^:]+:codebuild:[^:]+:\d{12}:project\//, '');
@@ -151,11 +146,8 @@ function keyOf(type: string, id: string): string {
   } else if (type === 'AWS::Budgets::Budget') {
     id = id.replace(/^arn:[^:]+:budgets::\d{12}:budget\//, '');
   } else if (type === 'AWS::ApiGateway::Account') {
-    // One control-plane account per region, including older imported ids.
     id = 'ApiGatewayAccount';
   } else if (type === 'AWS::Lambda::Permission') {
-    // Fold the ARN or partial ARN to its function name, retaining any
-    // qualifier and the statement id. A match vetoes a create only.
     id = id.replace(/^(?:arn:[^:]+:lambda:[^:]+:)?\d{12}:function:(?=[^|]+\|)/, '');
   } else if (type === 'AWS::EC2::VPCGatewayAttachment') {
     id = vpcGatewayAttachmentRefFromPhysicalId(id);
@@ -164,9 +156,8 @@ function keyOf(type: string, id: string): string {
 }
 
 /**
- * A Cloud Control create can write an existing object and return its id
- * (#8310). Index the stack once, only on the first such create. A key is
- * always scoped to the type and stack. Never put it in an error or a log.
+ * A Cloud Control create can write an existing object and return its id. Never put a key in an
+ * error or a log (secrecy).
  */
 export class CcCreateKeys {
   private owners: Map<string, Set<string>> | undefined;
@@ -174,7 +165,6 @@ export class CcCreateKeys {
   private readonly gone = new Map<string, KeyRecord[]>();
   private readonly retained: Map<KeyRecord, string>;
   private readonly deleted = new Map<string, KeyRecord>();
-  /** go-to-k/cdkd#8642: live records whose own failed update removed their resource. */
   private readonly ownRemoved = new Set<string>();
 
   private readonly records: Records;
@@ -198,38 +188,27 @@ export class CcCreateKeys {
     this.kept = kept;
   }
 
-  /** A reverse replacement confirmed its new copy deleted before re-creating the old one. */
   confirmDeleted(logicalId: string, current: KeyRecord): void {
     this.deleted.set(logicalId, current);
   }
 
-  /**
-   * go-to-k/cdkd#8642: AWS reported gone the resource this logical id's live
-   * record names, after its own failed update removed it. The record holds no
-   * key while the rollback re-creates it from that record; another logical
-   * id's record still does.
-   */
   confirmOwnRemoval(logicalId: string): void {
     this.ownRemoved.add(logicalId);
   }
 
-  /** The re-create {@link confirmOwnRemoval} allowed has run: the record holds its key again. */
   endOwnRemoval(logicalId: string): void {
     this.ownRemoved.delete(logicalId);
   }
 
-  /** A rollback intentionally left this copy in AWS and removed its live row. */
   retain(logicalId: string, record: KeyRecord): void {
     this.retained.set(record, logicalId);
     this.record('a retained copy of ' + logicalId, record);
   }
 
-  /** A replay's survivor probe confirmed this old copy gone. */
   confirmGone(logicalId: string, previous: KeyRecord): void {
     const confirmed = this.gone.get(logicalId) ?? [];
     confirmed.push(previous);
     this.gone.set(logicalId, confirmed);
-    // Rebuild on demand without discarding reservations.
     this.owners = undefined;
   }
 
@@ -237,8 +216,10 @@ export class CcCreateKeys {
     return this.gone.get(logicalId)?.some((previous) => this.sameCopy(record, previous)) ?? false;
   }
 
-  /** Equal SDK ids need positive evidence of the same parent or source.
-   * Unlike a holder veto, an undecidable comparison cannot release a key. */
+  /**
+   * Releasing a key needs positive evidence of the same parent or source; an undecidable
+   * comparison must not release it.
+   */
   private sameCopy(record: KeyRecord, previous: KeyRecord): boolean {
     const { resourceType: type, physicalId: id } = record;
     if (typeof type !== 'string' || !isUsableIdentityValue(id)) return false;
@@ -258,7 +239,6 @@ export class CcCreateKeys {
     return true;
   }
 
-  /** Newly recorded ids, including an SDK write beside a Cloud Control create. */
   record(logicalId: string, record: KeyRecord | undefined): void {
     if (!this.owners || !record) return;
     const { resourceType, physicalId } = record;
@@ -281,8 +261,7 @@ export class CcCreateKeys {
   }
 
   private index(): void {
-    // Pending CREATE recovery can precede the command's ordinary state
-    // checks. A partial index could incorrectly clear a pending request.
+    // A partial index could wrongly clear a pending request, so unreadable history must fail.
     const { state, mintedOrphans, supersededHost, segments, resumes } = this.history;
     if (segments === null) {
       throw markNonRetryable(
@@ -307,8 +286,8 @@ export class CcCreateKeys {
         if (this.records[id] !== record) this.record(id, record);
       }
     }
-    // DeletionPolicy: Retain applies to the rollback of a CREATE. On an
-    // UPDATE the same active row may be deleted under UpdateReplacePolicy.
+    // DeletionPolicy: Retain covers rollback of a CREATE; on UPDATE the same row may be deleted
+    // under UpdateReplacePolicy.
     for (const [id, record] of this.kept) {
       if (this.records[id] !== record && this.deleted.get(id) !== record) {
         this.record('a retained copy of ' + id, record);
@@ -335,8 +314,8 @@ export class CcCreateKeys {
       for (const op of ops ?? []) {
         const old = op.previousState;
         if (op.changeType !== 'UPDATE' || !old) continue;
-        // Older journals predate oldResourceRetained. Only replacements
-        // can leave an old copy behind, and an explicit false wins.
+        // Older journals lack oldResourceRetained; only replacements can leave an old copy, and an
+        // explicit false wins.
         const legacyRetain =
           op.oldResourceRetained === undefined &&
           old.updateReplacePolicy === 'Retain' &&
@@ -377,9 +356,8 @@ export class CcCreateKeys {
   }
 
   /**
-   * Reserve before sending and before any readback. A retry can use its
-   * own reservation. Only the caller's active row can trigger delete-first:
-   * another owner MUST take precedence, regardless of insertion order.
+   * Reserve before sending and before any readback; another owner must take precedence over the
+   * caller's own row, whatever the insertion order.
    */
   holder(
     resourceType: string,
@@ -389,8 +367,6 @@ export class CcCreateKeys {
   ): string | undefined {
     if (!UNREVIEWED_HELD_KEY_TYPES.has(resourceType)) return undefined;
     if (!this.owners) this.index();
-    // Even an AWS-assigned ID needs readable history before we send
-    // the request. Otherwise we could not check its eventual result.
     if (!physicalId) return undefined;
     const keys = keysOf(resourceType, physicalId);
     let own: string | undefined;
@@ -399,8 +375,8 @@ export class CcCreateKeys {
       if (owner !== undefined && owner !== logicalId) return owner;
       own ??= owner;
     }
-    // Multiple plausible addresses may veto a write but cannot prove
-    // that this logical ID owns the target for a delete-first retry.
+    // Multiple plausible addresses may veto a write but cannot prove ownership for a delete-first
+    // retry.
     if (own !== undefined) return keys.length === 1 ? own : 'a possible copy of ' + logicalId;
     for (const key of keys) this.claims.set(key, logicalId);
     return undefined;
@@ -413,8 +389,6 @@ export class CcCreateKeys {
     beforeDelete: boolean
   ): string | undefined {
     const owners = this.owners!.get(key);
-    // A readopted journal entry may now also be an active row. Name
-    // that sibling first, while still giving every other copy a veto.
     let other: string | undefined;
     for (const owner of owners ?? []) {
       if (owner === logicalId) continue;

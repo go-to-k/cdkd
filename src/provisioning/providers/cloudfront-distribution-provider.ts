@@ -54,19 +54,10 @@ import {
 } from './cloudfront-distribution/convert.js';
 import { toSdkTags, computeTagDiff, applyTagDiff } from './cloudfront-distribution/tags.js';
 
-/** The AWS-minted id `create()` records (`E…`); anything else is not read (#7977). */
 const CLOUDFRONT_ID = /^[A-Z0-9]+$/;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const CLOUDFRONT_DISTRIBUTION_READBACK_KEYS: readonly string[] = ['DistributionConfig', 'Tags'];
 
-/**
- * SDK Provider for AWS::CloudFront::Distribution
- *
- * Uses the CloudFront SDK directly for reliable CRUD operations.
- * CloudFront Distribution has a complex nested DistributionConfig structure
- * requiring Quantity + Items pattern conversions for SDK compatibility.
- */
 export class CloudFrontDistributionProvider implements ResourceProvider {
   cloudFrontClient: CloudFrontClient;
   logger: ConsoleLogger = getLogger().child('CloudFrontDistributionProvider');
@@ -88,7 +79,6 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     this.cloudFrontClient = awsClients.cloudFront;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -140,7 +130,6 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return CLOUDFRONT_DISTRIBUTION_READBACK_KEYS;
   }
@@ -176,10 +165,6 @@ export class CloudFrontDistributionProvider implements ResourceProvider {
     return getAttribute.call(this, physicalId, _resourceType, attributeName);
   }
 
-  /**
-   * go-to-k/cdkd#7977: `GetDistribution` on the id, gone on `NoSuchDistribution`.
-   * CloudFront is global: the id names one distribution of the account from any region.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string

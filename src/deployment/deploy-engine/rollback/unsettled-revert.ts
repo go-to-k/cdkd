@@ -1,8 +1,3 @@
-/**
- * The automatic rollback's revert of what a failed UPDATE left unsettled (go-to-k/cdkd#5505).
- * Split out of `deploy-engine/rollback.ts` (go-to-k/cdkd#5835), which
- * re-exports what it exported.
- */
 import type { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -27,28 +22,17 @@ import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 
-/** go-to-k/cdkd#5505: what the engine lends the unsettled revert. */
 export interface UnsettledRevertHooks {
-  /**
-   * The names and items THIS run's failed update marked for `logicalId` (its
-   * accepted calls), never a name an earlier deploy left on the record.
-   */
+  /** Only marks from THIS run's failed update, never ones an earlier deploy left on the record. */
   runMarks: (logicalId: string) => {
     names: ReadonlySet<string>;
     items: ReadonlyMap<string, ReadonlySet<string>>;
   };
-  /**
-   * The failed update's own call, still running when the deadline abandoned
-   * it; resolves whether it then succeeded.
-   */
   stillRunning: (logicalId: string) => Promise<boolean> | undefined;
-  /** Put the engine's pending marks for `logicalId` on its record (a late mark). */
   recordMarks: (logicalId: string) => void;
-  /** The names a handled revert converged: no longer pending engine marks. */
   onReverted: (logicalId: string, settled: ReadonlySet<string>) => void;
 }
 
-/** A wait bound as the warning quotes it. */
 function waitText(ms: number): string {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))}s`;
 }
@@ -92,21 +76,13 @@ export async function revertUnsettledFailedUpdates(
     emitEnvelope: boolean;
     inlinePolicyWriters: RollbackInlinePolicyWriters;
     hooks: UnsettledRevertHooks | undefined;
-    /**
-     * go-to-k/cdkd#6120: the rollback's superseded writers and the queue it
-     * shares with its completed-op replay, which deletes an id this revert's
-     * `update()` moved off (an abandoned custom-resource Update that answered
-     * a new id) only after that replay's last op.
-     */
     cleanup?: Partial<ReturnType<typeof segmentCleanupOptions>>;
-    /** go-to-k/cdkd#6597: secrets the completed-op replay regenerated. */
     regeneratedSecrets?: ReadonlySet<string>;
   }
 ): Promise<{ handled: number[]; warnings: number; interrupted: boolean }> {
   const out = { handled: [] as number[], warnings: 0, interrupted: false };
   const hooks = options.hooks;
   if (hooks === undefined) return out;
-  // This run's marks, as far as the record carries them.
   const ownMarks = (logicalId: string): OwnUnsettled => {
     const onRecord = unsettledPropertiesOf(stateResources[logicalId]);
     const marks = hooks.runMarks(logicalId);
@@ -181,8 +157,6 @@ export async function revertUnsettledFailedUpdates(
           isInterrupted,
         };
       };
-      // First the failed update's own call, if the deadline abandoned it: it
-      // may still write, mark what it is about to change, or complete.
       if (candidate.running !== undefined) {
         let succeeded = false;
         const returned = await waitForUnsettledSettled({
@@ -196,7 +170,6 @@ export async function revertUnsettledFailedUpdates(
         if (returned === 'interrupted') return returned;
         hooks.recordMarks(op.logicalId);
         candidate.own = { ...ownMarks(op.logicalId), lateSuccess: succeeded };
-        // Failed without marking anything: there is nothing of this run's to undo.
         if (!succeeded && candidate.own.names.size === 0) return 'none';
       }
       try {
@@ -238,7 +211,6 @@ export async function revertUnsettledFailedUpdates(
   });
   if (ready.length === 0 || out.interrupted) return out;
 
-  // Copies, as for the orphans above: the journal records the originals.
   const ops = ready.map(({ op }) => ({ ...op }));
   const own = new Map(ready.map(({ op, own: marks }) => [op.logicalId, marks]));
   const replay = await withPrintingSecrets(
@@ -257,12 +229,10 @@ export async function revertUnsettledFailedUpdates(
         ...options.cleanup,
       })
   );
-  // The arm's own lines already said why an op failed or was skipped.
   out.warnings += replay.warnings + replay.failures;
   if (replay.interrupted) out.interrupted = true;
   const pending = new Set(replay.remainingFailedOps);
   const skipped = new Set(replay.skippedOps ?? []);
-  // go-to-k/cdkd#6106: such a skip printed its own remedy; no retry advice.
   const deletedOutside = new Set(replay.deletedOutsideOps ?? []);
   ops.forEach((op, k) => {
     const { index, own: marks } = ready[k]!;
@@ -275,9 +245,6 @@ export async function revertUnsettledFailedUpdates(
       return;
     }
     out.handled.push(index);
-    // Every name it handed the arm: the record now says what is left (a name
-    // its proof kept, an earlier deploy's), so the engine's copy must not
-    // re-add this run's items under a name the record keeps for another cause.
     hooks.onReverted(op.logicalId, marks.names);
   });
   return out;

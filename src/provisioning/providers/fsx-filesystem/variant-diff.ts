@@ -22,11 +22,6 @@ import {
   toBoolean,
 } from './shared.js';
 
-/**
- * Which `<Variant>Configuration` block (if any) is present on either side
- * of the update. At most one is expected — the file system's type never
- * changes (FileSystemType is registry-createOnly, guarded above).
- */
 export function detectVariantConfigKey(
   this: FSxFileSystemProvider,
   properties: Record<string, unknown>,
@@ -38,20 +33,6 @@ export function detectVariantConfigKey(
   return undefined;
 }
 
-/**
- * Diff a variant config block's sub-properties into the SDK
- * `UpdateFileSystem<Variant>Configuration` shape. A changed sub-field that
- * is NOT in the variant's mutable set is rejected with a `--replace`
- * pointer (UpdateFileSystem cannot express it).
- *
- * A mutable sub-property REMOVED from the desired block (issue #1160) is
- * returned in `leftInPlace` instead of being mapped: `UpdateFileSystem`
- * keeps a field it is not sent, and cdkd sends no reset, so mapping it to
- * `undefined` silently dropped the removal (and issued an
- * `UpdateFileSystem` with an empty variant block when it was the only
- * change). `RouteTableIds` is the exception — its removal IS expressible,
- * as a `RemoveRouteTableIds` delta.
- */
 export function computeVariantConfigDiff(
   this: FSxFileSystemProvider,
   resourceType: string,
@@ -75,9 +56,6 @@ export function computeVariantConfigDiff(
     const nextVal = next[key];
     const prevVal = prev[key];
     if (JSON.stringify(nextVal) === JSON.stringify(prevVal)) continue;
-    // go-to-k/cdkd#8510: the root volume's clients and quotas are sets that
-    // DescribeVolumes returns in its own order, so a revert sending the
-    // recorded block against the live one is no change when only that differs.
     if (
       configKey === 'OpenZFSConfiguration' &&
       key === 'RootVolumeConfiguration' &&
@@ -85,13 +63,8 @@ export function computeVariantConfigDiff(
     ) {
       continue;
     }
-    // go-to-k/cdkd#5431: OpenZFS `Options` is a DeleteFileSystem option
-    // (CFn "Update requires: No interruption"): nothing on AWS to update,
-    // so a change or removal only lands in the record delete() reads.
+    // OpenZFS `Options` is a DeleteFileSystem option: there is nothing on AWS to update.
     if (configKey === 'OpenZFSConfiguration' && key === 'Options') continue;
-    // go-to-k/cdkd#5469: Windows `Aliases` (CFn "Update requires: No
-    // interruption", not createOnly in the registry schema) changes through
-    // Associate/DisassociateFileSystemAliases, never UpdateFileSystem.
     if (configKey === 'WindowsConfiguration' && key === 'Aliases') {
       aliases = aliasDelta(nextVal, prevVal);
       continue;
@@ -116,21 +89,11 @@ export function computeVariantConfigDiff(
           : configKey === 'OntapConfiguration'
             ? this.applyOntapUpdateField(ctx, key, nextVal, prevVal, diff)
             : this.applyOpenZFSUpdateField(ctx, key, nextVal, prevVal, diff);
-    // A pure RouteTableIds reorder yields no Add/Remove delta — do not
-    // trigger a no-op UpdateFileSystem call for it.
     if (applied) hasMutableDiff = true;
   }
   return { diff, hasMutableDiff, leftInPlace, aliases };
 }
 
-/**
- * A sub-property listed in a `*_MUTABLE_SUBPROPS` set with no matching
- * `apply*UpdateField` case. Reaching here is a cdkd bug, not user error:
- * `computeVariantConfigDiff` already accepted the key as mutable, so
- * falling through would issue a no-op `UpdateFileSystem` (`hasMutableDiff`
- * true, empty diff) and silently drop the user's change. Fail loudly
- * instead so the missing mapping surfaces the moment it is added.
- */
 export function unmappedMutableSubprop(
   this: FSxFileSystemProvider,
   ctx: VariantFieldContext,

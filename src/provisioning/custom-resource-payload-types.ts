@@ -1,39 +1,13 @@
 /**
- * The JSON types a custom resource handler receives in `ResourceProperties` /
- * `OldResourceProperties` (go-to-k/cdkd#6309).
- *
- * CloudFormation turns every LITERAL number and boolean of the template into a
- * string, at any depth (inside a literal list too), including the operands an
- * `Fn::If` / `Fn::Select` / `Fn::FindInMap` picks from. A `Ref` (a `Number`
- * parameter arrives as `"7"`) and every string-producing intrinsic deliver
- * strings. A value an `Fn::GetAtt` reads keeps the JSON type the attribute
- * has (`AttachmentCount` `0`, `IsAttachable` `true`, an object's numeric
- * members), even inside a literal list or object, or picked by `Fn::If` /
- * `Fn::Select`. One exception: a custom resource's (or nested stack's)
- * attribute is a string when it is a scalar (`Data: {"Num": 5}` reads `"5"`),
- * while an object attribute keeps its members' types. `OldResourceProperties`
- * and the `Delete` payload follow the same rule. All measured against
- * CloudFormation in us-east-1 for #6309.
- *
- * The resolved bag cannot tell a literal `0` from a `0` an `Fn::GetAtt`
- * served, so the TEMPLATE decides: {@link typedPayloadLeavesOf} walks the
- * template bag beside the resolved one and names the coordinates whose value
- * keeps its type; {@link serializeResourceProperties} stringifies everything
- * else. A coordinate is a SEGMENT ARRAY (keys and array indexes), never a
- * dotted string, since a dotted key is legal in a property bag.
+ * CloudFormation sends literal numbers/booleans as strings at any depth; Fn::GetAtt values keep
+ * their type, except custom/nested-stack scalars.
  */
 
-/** A position inside a resolved property bag. */
+/** Segment array, not a dotted string: a dotted key is legal in a property bag. */
 export type PayloadCoordinate = readonly (string | number)[];
 
-/** What the walk needs to know beyond the two bags. */
 export interface PayloadTypingSources {
-  /**
-   * The condition verdicts the resolution used. An `Fn::If` whose verdict is
-   * unknown positions nothing (its value is stringified).
-   */
   readonly conditions?: Readonly<Record<string, boolean>> | undefined;
-  /** The resource type of a logical id an `Fn::GetAtt` reads, if known. */
   readonly resourceTypeOf: (logicalId: string) => string | undefined;
 }
 
@@ -58,7 +32,6 @@ function isNoValue(node: unknown): boolean {
   return isPlainObject(node) && intrinsicKeyOf(node) === 'Ref' && node['Ref'] === 'AWS::NoValue';
 }
 
-/** The types whose scalar `Fn::GetAtt` CloudFormation serves as a string. */
 function servesScalarAttributesAsStrings(resourceType: string | undefined): boolean {
   return (
     resourceType !== undefined &&
@@ -77,7 +50,6 @@ function getAttTarget(argument: unknown): string | undefined {
   return undefined;
 }
 
-/** Whether stringifying `value` would change anything. */
 function holdsNonString(value: unknown): boolean {
   if (typeof value === 'number' || typeof value === 'boolean') return true;
   if (Array.isArray(value)) return value.some(holdsNonString);
@@ -85,16 +57,6 @@ function holdsNonString(value: unknown): boolean {
   return false;
 }
 
-/**
- * The coordinates, within `resolved`, whose value the payload keeps verbatim:
- * every value an `Fn::GetAtt` in `template` served (opened through a literal
- * object or list, an `Fn::If` of known verdict and an `Fn::Select` with a
- * literal index), minus a custom resource's / nested stack's scalar
- * attribute. A coordinate whose value holds no number or boolean is left out
- * (stringifying it changes nothing), so the list is usually empty. A literal
- * list whose length the resolution changed (an `AWS::NoValue` element that is
- * not a bare `Ref`) positions nothing inside it.
- */
 export function typedPayloadLeavesOf(
   template: unknown,
   resolved: unknown,
@@ -105,7 +67,6 @@ export function typedPayloadLeavesOf(
   const push = (path: (string | number)[], value: unknown): void => {
     if (holdsNonString(value)) coordinates.push(path);
   };
-  // A custom resource's / nested stack's scalar attribute is a string.
   const pushGetAtt = (
     node: Record<string, unknown>,
     value: unknown,
@@ -162,15 +123,11 @@ export function typedPayloadLeavesOf(
           if (index !== undefined && Array.isArray(list) && index < list.length) {
             walk(list[index], value, path);
           } else if (isPlainObject(list) && intrinsicKeyOf(list) === 'Fn::GetAtt') {
-            // An element of a list attribute (unmeasured): the attribute's
-            // own rule, a custom resource's scalar a string included.
             pushGetAtt(list, value, path);
           }
         }
         return;
       }
-      // `Ref`, `Fn::FindInMap`, `Fn::Join`, `Fn::Sub`, `Fn::ImportValue`, ...:
-      // CloudFormation delivers a string (or a list of strings).
     } finally {
       ancestors.delete(source);
     }
@@ -208,10 +165,7 @@ function trieOf(coordinates: readonly PayloadCoordinate[]): CoordinateTrie {
   return root;
 }
 
-/**
- * An own data property, whatever `key` is: an assignment of `__proto__` would
- * set the prototype and drop the key from the payload.
- */
+/** defineProperty because assigning `__proto__` would set the prototype and drop the key. */
 function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(target, key, {
     value,
@@ -222,11 +176,8 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 }
 
 /**
- * The pre-#6309 rule, kept for a bag whose template positions are not known
- * (a record an earlier cdkd wrote, a rollback replay): every number and
- * boolean under plain objects becomes a string, and a list is passed as it
- * is. Some CDK handlers depend on the strings (`BucketNotificationsHandler`
- * calls `.lower()` on a boolean).
+ * For unknown template positions: lists pass as is; CDK's BucketNotificationsHandler depends on
+ * stringified booleans (calls .lower()).
  */
 function legacyStringify(properties: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
@@ -242,17 +193,10 @@ function legacyStringify(properties: Record<string, unknown>): Record<string, un
   return result;
 }
 
-/**
- * The `ResourceProperties` CloudFormation would deliver for `properties`:
- * the value at each `typedLeaves` coordinate verbatim, every other number and
- * boolean (lists included) as a string. `undefined` leaves mean the template
- * positions are unknown, and the pre-#6309 rule applies unchanged.
- */
 export function serializeResourceProperties(
   properties: Record<string, unknown>,
   typedLeaves: readonly PayloadCoordinate[] | undefined
 ): Record<string, unknown> {
-  // A malformed list (hand-edited state) reads as not known.
   const leaves = recordedTypedPayloadLeavesOf({ typedPayloadLeaves: typedLeaves });
   if (leaves === undefined) return legacyStringify(properties);
   const walk = (value: unknown, node: CoordinateTrie | undefined): unknown => {
@@ -273,10 +217,6 @@ export function serializeResourceProperties(
   return walk(properties, trieOf(leaves)) as Record<string, unknown>;
 }
 
-/**
- * `typedPayloadLeaves` as read off a state record: a list of segment arrays,
- * anything else read as ABSENT (not known).
- */
 export function recordedTypedPayloadLeavesOf(record: {
   typedPayloadLeaves?: unknown;
 }): PayloadCoordinate[] | undefined {

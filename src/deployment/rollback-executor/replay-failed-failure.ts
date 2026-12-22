@@ -9,13 +9,6 @@ import type {
   RollbackReplayResult,
 } from './types.js';
 
-/**
- * `replayFailedOperations`' catch for a failed op its replay could not
- * revert: the `--revert-failed` twin of `replaySingle`'s catch (issue #2031:
- * same plaintext bag, same DEFAULT-verbosity exposure). No registered refusal
- * is thrown on this path, so `rollbackFailureText` always takes its flat arm
- * here; it is called for the one spelling, not for a line (go-to-k/cdkd#4214).
- */
 export function recordFailedOpRevertFailure(
   s: {
     readonly ctx: RollbackExecutorContext;
@@ -31,7 +24,6 @@ export function recordFailedOpRevertFailure(
   const { ctx, stackName, result, mask } = s;
   ctx.logger.warn(rollbackFailedLine('failed-op ', op, revertError, mask, ctx));
   result.failures++;
-  // go-to-k/cdkd#8470: as `replaySingle`'s catch, for the final message.
   if (action === 'revert-failed-update')
     noteRevertError(stackName, ctx.region, op.logicalId, revertError);
   const failedRoute = createRollbackRoute ?? op.provisionedBy;

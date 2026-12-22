@@ -245,8 +245,8 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
    * The two assertions fail on disjoint mutations, so both are kept:
    *
    *   - `offends()` is precise and reports the offending LINE;
-   *   - `EXPECTED_RAW_MATCHES` pins how many times the claim regex fires in a
-   *     file AT ALL, which no qualifier can talk its way out of.
+   *   - `rawMatchCount` pins that the claim regex fires in no file AT ALL,
+   *     which no qualifier can talk its way out of.
    *
    * Three fixes to the qualifiers themselves came from the same round: the
    * context token is looked for over a ±1-line WINDOW (the population is
@@ -275,25 +275,6 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
     return ECR_CONTEXT.test(window);
   };
 
-  /**
-   * The one line in the population that makes the claim SHAPE truthfully.
-   *
-   * `ecr-puller.ts:29` enumerates the pull's three credential paths, and
-   * "Same-account, same-region: fast path. No STS hop." is a true description
-   * of the first, not a claim that the pull cannot cross a region. It sits two
-   * lines under a `**Cross-account / cross-region**` heading, so the ±1-line
-   * context window sees `ecr:GetAuthorizationToken` on the next line and would
-   * otherwise flag it.
-   *
-   * Exempted by its exact SENTENCE and its full repo-relative PATH — not by a
-   * count (satisfiable by any one match in the file) and not by a basename
-   * (inheritable by a second file of that name). Rewording the sentence, or
-   * adding a second claim to that file, both fail.
-   */
-  const TRUE_STATEMENTS: Record<string, readonly string[]> = {
-    'src/local/ecr-puller.ts': ['Same-account, same-region: fast path'],
-  };
-
   /** Convenience for the single-line discrimination table below. */
   const offends = (line: string): boolean => offendsAt([line], 0);
 
@@ -301,26 +282,9 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
     expect(ecrFiles.length).toBeGreaterThanOrEqual(6);
   });
 
-  /**
-   * Strip the exempted SENTENCES from a line, leaving the rest to be judged.
-   *
-   * Dropping the whole LINE (the first cut) let a second, false claim ride
-   * along on an already-exempted one: appending `The ECR pull is same-region
-   * only.` to `ecr-puller.ts:29` — the exact sentence #2536 removed, in the one
-   * file the probe below calls the fence's likeliest blind spot — ran fully
-   * green. An exemption may excuse the text it names and nothing else.
-   */
-  const withoutExemptions = (text: string, label: string): string =>
-    (TRUE_STATEMENTS[label] ?? []).reduce(
-      (rest, sentence) => rest.split(sentence).join(' '),
-      text
-    );
-
-  /** Every line of `file` that OFFENDS, as `line: text`. */
-  const claimLines = (file: string, label: string): string[] => {
-    const fileLines = readFileSync(file, 'utf8')
-      .split('\n')
-      .map((text) => withoutExemptions(text, label));
+  /** Every line of `text` that OFFENDS, as `line: text`. */
+  const claimLines = (source: string): string[] => {
+    const fileLines = source.split('\n');
     return fileLines
       .map((text, index) => [index + 1, text, index] as const)
       .filter(([, , index]) => offendsAt(fileLines, index))
@@ -330,42 +294,18 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
   /**
    * Raw claim-regex MATCHES, qualifiers ignored — the backstop.
    *
-   * Matches, not lines: counting lines let a second claim appended to an
-   * already-counted line leave the total unchanged, which is half of how the
-   * exempted-line evasion above stayed green.
+   * No file carries the shape, so any match at all fails, a true statement or
+   * a negation included: say it without the shape instead.
    */
   const RAW_GLOBAL = new RegExp(FORBIDDEN.source, 'gi');
   const rawMatchCount = (file: string): number =>
     [...readFileSync(file, 'utf8').matchAll(RAW_GLOBAL)].length;
 
-  /**
-   * Every file in the population that still contains the claim SHAPE, with its
-   * exact count, keyed on the repo-relative path (the deleted version keyed on
-   * the basename, so a second file of that name anywhere inherited it).
-   *
-   * These are all TRUE statements or negations of the claim; the pin exists so
-   * that swapping one of them for a false claim, or adding a sixth, fails here
-   * even if it evades `offends()`.
-   */
-  const EXPECTED_RAW_MATCHES: Record<string, number> = {
-    // `NOT same-region-only: pullEcrImage authenticates ...` — the fix's own
-    // wording, in `local-invoke/command.ts` since the invoke split (go-to-k/cdkd#5835).
-    'src/cli/commands/local-invoke/command.ts': 1,
-    // The fix's `NOT same-region-only`. Since the start-api split
-    // (go-to-k/cdkd#5835) the unrelated `across same-region stacks` sits in
-    // `local-start-api/command.ts`, which names no ECR pull, so it left the population.
-    // Likewise, since the run-task split the cross-stack index scan's unrelated
-    // `same-region filter` sits in `local-run-task/image-context.ts`, which names no ECR pull.
-    'src/cli/commands/local-start-api/container-spec.ts': 1,
-    // The true fast-path description exempted by TRUE_STATEMENTS.
-    'src/local/ecr-puller.ts': 1,
-  };
-
   it.each(ecrFiles.map((f) => [f.slice(REPO_ROOT.length + 1), f] as const))(
     '%s does not claim the ECR pull is same-region-only',
     (label, file) => {
       expect(
-        claimLines(file, label),
+        claimLines(readFileSync(file, 'utf8')),
         `${label} claims a same-account/region limit on the ECR pull, but pullEcrImage builds its ` +
           "ECR client for the image URI's own region (issue #2536)."
       ).toEqual([]);
@@ -373,27 +313,16 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
   );
 
   it.each(ecrFiles.map((f) => [f.slice(REPO_ROOT.length + 1), f] as const))(
-    '%s has exactly the claim-shaped lines it is expected to',
+    '%s has no claim-shaped line at all',
     (label, file) => {
       expect(
         rawMatchCount(file),
-        `${label} gained or lost a line matching the same-region claim shape. If you ADDED a ` +
-          'true statement or a negation, update EXPECTED_RAW_MATCHES; if you added a false ' +
-          'claim, fix it. This backstop exists because the qualifiers around `offends()` are ' +
+        `${label} gained a line matching the same-region claim shape. Reword a true statement; ` +
+          'fix a false claim. This backstop exists because the qualifiers around `offends()` are ' +
           'evadable and were measured evading (issue #2536, review round 2).'
-      ).toBe(EXPECTED_RAW_MATCHES[label] ?? 0);
+      ).toBe(0);
     }
   );
-
-  it('the pin names only files that really still carry the shape', () => {
-    // Guard-the-guard: an entry left behind after its sentence was reworded
-    // would quietly permit a new claim in that file up to the pinned count.
-    for (const label of Object.keys(EXPECTED_RAW_MATCHES)) {
-      const file = ecrFiles.find((f) => f.slice(REPO_ROOT.length + 1) === label);
-      expect(file, `${label} is pinned but is no longer an ECR file`).toBeDefined();
-      expect(rawMatchCount(file as string), `${label} is pinned but no longer matches`).toBeGreaterThan(0);
-    }
-  });
 
   it('the fence catches BOTH shapes that were measured evading it', () => {
     // Round 2 planted these two in `ecr-puller.ts` and the file ran green. The
@@ -410,16 +339,15 @@ describe('local start-api ECR fallback log names the real constraint (#2536)', (
   });
 
   it('the fence can SEE the file it would most plausibly be blind to', () => {
-    // `ecr-puller.ts` carries the sentence closest to the forbidden shape, so
-    // if the fence were inert anywhere it would be there: its REAL line must
-    // pass, and a planted claim must be caught.
+    // `ecr-puller.ts` performs the pull: its REAL text must pass, and a claim
+    // planted in that text must be caught.
     const puller = ecrFiles.find((f) => f.endsWith('/src/local/ecr-puller.ts'));
     expect(puller, 'ecr-puller.ts left the population — re-anchor this probe').toBeDefined();
-    expect(readFileSync(puller as string, 'utf8')).toContain(
-      'Same-account, same-region: fast path'
-    );
-    expect(claimLines(puller as string, 'src/local/ecr-puller.ts')).toEqual([]);
-    expect(offends(' * The ECR pull is same-account / same-region only.')).toBe(true);
+    const source = readFileSync(puller as string, 'utf8');
+    expect(claimLines(source)).toEqual([]);
+    const claim = '// The ECR pull is same-account / same-region only.';
+    const planted = source.replace('export async function pullEcrImage(', `${claim}\n$&`);
+    expect(claimLines(planted).map((l) => l.replace(/^\d+: /, ''))).toEqual([claim]);
   });
 
 

@@ -13,11 +13,8 @@ import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readines
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
- * Issue #1160: wait out a member instance's transition (`transitional`) after
- * its cluster's security groups or port changed. Only that transition is
- * waited out: a member in a lasting state (maintenance, upgrading,
- * storage-optimization, ...) or deleted out of band does not hold the update,
- * as CloudFormation reports the cluster updated in those cases too.
+ * Wait out only the transition: a member in a lasting state or deleted out of band must not block
+ * the update.
  */
 export async function waitForMemberAfterClusterChange(
   this: RDSProvider,
@@ -25,7 +22,6 @@ export async function waitForMemberAfterClusterChange(
   clusterLogicalId: string,
   transitional: ReadonlySet<string>,
   change: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -43,26 +39,17 @@ export async function waitForMemberAfterClusterChange(
     delay = Math.min(delay * 2, 10_000);
   }
   throw new Error(
-    // The member's identifier is another resource's physical id, which this
-    // cluster's masking does not cover (it can be secret-derived): name only
-    // the cluster.
+    // The member identifier can be secret-derived and is not masked here: name only the cluster.
     safeMsg`Timed out waiting for a member instance of DBCluster ${clusterLogicalId} to finish applying its new ${change}`
   );
 }
 
-/**
- * A cluster read inside an update wait (issue #5417). A vanished cluster or a
- * terminal status (`isTerminalDbWaitStatus`) never reaches the awaited state, so
- * fail now rather than after the 30-minute budget.
- */
 export function requireClusterWhileWaiting(
   this: RDSProvider,
   cluster: DBCluster | undefined,
   logicalId: string,
   change: string
 ): DBCluster {
-  // A deleted cluster usually throws DBClusterNotFoundFault from the describe
-  // itself; this arm covers an empty `DBClusters` list.
   if (cluster === undefined) {
     throw new Error(
       safeMsg`DescribeDBClusters returned no cluster for DBCluster ${logicalId} while waiting for its new ${change}`
@@ -76,17 +63,12 @@ export function requireClusterWhileWaiting(
   return cluster;
 }
 
-/**
- * Wait until the cluster is out of `modifying` and reports `port` (issue
- * #1160). `available` alone can still read before the port change starts;
- * the port cannot.
- */
+/** `available` can still read before the port change starts; wait for the port itself. */
 export async function waitForClusterPortApplied(
   this: RDSProvider,
   dbClusterIdentifier: string,
   logicalId: string,
   port: number,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -107,17 +89,12 @@ export async function waitForClusterPortApplied(
   throw new Error(`Timed out waiting for DBCluster ${logicalId} to apply its new port`);
 }
 
-/**
- * Wait until the cluster is `available` AND reports exactly `expected` as its
- * VPC security groups, all `active` (issue #1160). `available` alone can still
- * read before the group swap has started; the group statuses cannot.
- */
+/** `available` can still read before the security group swap starts; wait for the group statuses. */
 export async function waitForSecurityGroupsApplied(
   this: RDSProvider,
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
@@ -134,8 +111,6 @@ export async function waitForSecurityGroupsApplied(
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
-    // `modifying` is the swap's own transition; any lasting state (backing-up,
-    // maintenance, ...) is not this change's to wait out.
     const settled =
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
@@ -152,20 +127,12 @@ export async function waitForSecurityGroupsApplied(
   );
 }
 
-/**
- * Poll a DBCluster until `done` holds, as {@link waitForInstanceState} does
- * for an instance: a missing cluster or a terminal status fails at once, and
- * the budget is the resource's own deadline, 30 minutes when none is in scope.
- */
 export async function waitForClusterState(
   this: RDSProvider,
   logicalId: string,
   dbClusterIdentifier: string,
   done: (cluster: DBCluster) => boolean,
   change: string,
-  // The limit with no enclosing resource deadline (a rollback replay or
-  // `drift --revert` runs without one).
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   unboundedMaxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const remaining = enclosingDeadlineRemainingMs();
@@ -188,16 +155,10 @@ export async function waitForClusterState(
   throw new Error(safeMsg`Timed out waiting for DBCluster ${logicalId}'s ${change}`);
 }
 
-/**
- * Wait for a DBCluster to become available. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForClusterAvailable(
   this: RDSProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000),
   doing = 'being created',
   signal?: AbortSignal
@@ -213,7 +174,6 @@ export async function waitForClusterAvailable(
     this.logger.debug(`DBCluster ${dbClusterIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`DBCluster ${logicalId} entered status ${status ?? ''} while ${doing}, which it does not leave on its own`
@@ -227,14 +187,10 @@ export async function waitForClusterAvailable(
   throw new Error(`Timed out waiting for DBCluster ${dbClusterIdentifier} to become available`);
 }
 
-/**
- * Wait for a DBCluster to be deleted
- */
 export async function waitForClusterDeleted(
   this: RDSProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -263,19 +219,8 @@ export async function waitForClusterDeleted(
 }
 
 /**
- * go-to-k/cdkd#2762: CloudFormation's post-update reboot. Its
- * `UpdateHandler` waits for the ModifyDBInstance to settle, reboots when the
- * instance's parameter group then reads `pending-reboot` (`shouldReboot`),
- * and waits for `available` with every parameter and option group `in-sync`
- * (`rebootAwait`). Without the reboot a changed group never takes effect:
- * RDS keeps it `pending-reboot` until something reboots the instance.
- *
- * Under `--no-wait` the settle wait and the reboot still run, since nothing
- * else applies the group; only the wait for the reboot to finish is
- * skipped. Returns the last instance read, for the update's attributes.
- * `acceptStorageOptimization` (go-to-k/cdkd#7399) is the caller's: an update
- * passes `true`, a replica's or restored instance's after-create modify
- * `false` (`parameterGroupSettledStatuses`).
+ * Without the reboot a changed parameter group stays pending-reboot forever. --no-wait skips only
+ * the wait for the reboot to finish.
  */
 export async function rebootForPendingParameterGroup(
   this: RDSProvider,
@@ -306,14 +251,6 @@ export async function rebootForPendingParameterGroup(
   );
 }
 
-/**
- * Poll a DBInstance until `done` holds. A missing instance or a terminal
- * status (`isTerminalDbWaitStatus`) fails at once. The budget is the
- * resource's own deadline (`--resource-timeout`), so a settle that rides a
- * long modification (a storage optimization, a major upgrade) waits as long
- * as the deploy allows; 30 minutes when no deadline is in scope. `signal`
- * stops the poll of a wait `--no-wait` deferred (go-to-k/cdkd#6940).
- */
 export async function waitForInstanceState(
   this: RDSProvider,
   logicalId: string,
@@ -323,7 +260,6 @@ export async function waitForInstanceState(
   signal?: AbortSignal
 ): Promise<DBInstance> {
   const remaining = enclosingDeadlineRemainingMs();
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   const maxWaitMs = Number.isFinite(remaining)
     ? remaining
     : sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000);
@@ -352,16 +288,10 @@ export async function waitForInstanceState(
   throw new Error(safeMsg`Timed out waiting for DBInstance ${logicalId}'s ${change}`);
 }
 
-/**
- * Wait for a DBInstance to become available. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForInstanceAvailable(
   this: RDSProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000),
   doing = 'being created',
   signal?: AbortSignal
@@ -377,7 +307,6 @@ export async function waitForInstanceAvailable(
     this.logger.debug(`DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`DBInstance ${logicalId} entered status ${status ?? ''} while ${doing}, which it does not leave on its own`
@@ -391,14 +320,10 @@ export async function waitForInstanceAvailable(
   throw new Error(`Timed out waiting for DBInstance ${dbInstanceIdentifier} to become available`);
 }
 
-/**
- * Wait for a DBInstance to be deleted
- */
 export async function waitForInstanceDeleted(
   this: RDSProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();

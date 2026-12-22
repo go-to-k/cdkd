@@ -2,21 +2,8 @@ import { DescribeRepositoriesCommand } from '@aws-sdk/client-ecr';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 
 /**
- * go-to-k/cdkd#8546: what deleting an `AWS::ECR::ReplicationConfiguration`
- * leaves. Measured (Cloud Control, us-west-1 -> us-west-2): the delete puts
- * an empty configuration, and the destination repository ECR created on the
- * first replicated push, with every replicated image, stays and keeps
- * billing for storage.
- *
- * Read before the delete, while the rules still say where replication went:
- * every source repository a rule's filters match, then which of those names
- * exist in each destination region of the SAME registry. A repository of the
- * user's own with the same name also receives the copies, and nothing
- * records when replication began (to compare with a repository's
- * `createdAt`), so each is named as one replication MAY have created, to
- * check before deleting, and its command never carries `--force`. A destination in
- * another account's registry cannot be read with this identity: it is named
- * as not identified, with how to find it.
+ * Name destination repos only as ones replication MAY have created: a user's same-named repo also
+ * receives copies.
  */
 
 interface Sender {
@@ -30,7 +17,6 @@ export interface EcrReplicaFindings {
 
 interface Rule {
   destinations: Array<{ region: string; registryId: string | undefined }>;
-  /** PREFIX_MATCH filters; empty means every repository. */
   prefixes: string[];
 }
 
@@ -38,7 +24,6 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-/** The rules of a replication configuration model (Cloud Control's or the record's). */
 export function replicationRules(model: Record<string, unknown> | undefined): Rule[] {
   const config = model?.['ReplicationConfiguration'] as { Rules?: unknown } | undefined;
   if (!Array.isArray(config?.Rules)) return [];
@@ -64,7 +49,6 @@ export function replicationRules(model: Record<string, unknown> | undefined): Ru
   return rules;
 }
 
-/** Every repository name of a registry region, paginated. */
 export async function repositoryNames(client: Sender, signal?: AbortSignal): Promise<string[]> {
   const names: string[] = [];
   let nextToken: string | undefined;
@@ -82,11 +66,6 @@ export async function repositoryNames(client: Sender, signal?: AbortSignal): Pro
   return names;
 }
 
-/**
- * The destination repositories of `rules`, given the source region's
- * repository names and a reader of a destination region's names.
- * `registryId` is the configuration's own registry (its physical id).
- */
 export async function ecrReplicaSurvivors(
   rules: readonly Rule[],
   registryId: string,
@@ -126,8 +105,8 @@ export async function ecrReplicaSurvivors(
           `check its images first (a repository of yours with that name receives the copies ` +
           `too); the delete refuses a repository that still holds images, and cdkd never ` +
           `prints the option that would force it`,
-        // Never `--force`: it would delete every image of a repository that
-        // is not replication's.
+        // Never `--force`: it would delete every image of a repository that may not be
+        // replication's.
         commands: [
           cmd`aws ecr describe-images --repository-name ${name} --region ${region}`,
           cmd`aws ecr delete-repository --repository-name ${name} --region ${region}`,

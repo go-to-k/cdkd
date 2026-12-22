@@ -121,7 +121,7 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     reason: '`cfnFailureText` renders a CloudFormation stack\'s own failure events; not a verdict.',
   },
   'src/provisioning/providers/fsx-filesystem/shared.ts': {
-    tokens: 3,
+    tokens: 2,
     reason:
       '`cfnRefusesRemoval` only decides whether the kept-on-removal warning claims CloudFormation keeps the value; cdkd keeps it either way and refuses nothing.',
   },
@@ -138,12 +138,8 @@ const NOT_A_ROW: Readonly<Record<string, { readonly tokens: number; readonly rea
     reason: 'Refuses `--from-cfn-stack` with several stacks: a CLI argument check, not a CloudFormation verdict.',
   },
   'src/cli/commands/local-state-source.ts': {
-    tokens: 2,
-    reason: 'Refuses `--from-cfn-stack` with several stacks: a CLI argument check, not a CloudFormation verdict.',
-  },
-  'src/provisioning/providers/s3-bucket/effective-items.ts': {
     tokens: 1,
-    reason: 'Names CFN_ENFORCED_TYPES in a comment; dated at nested-required-types.',
+    reason: 'Refuses `--from-cfn-stack` with several stacks: a CLI argument check, not a CloudFormation verdict.',
   },
 };
 

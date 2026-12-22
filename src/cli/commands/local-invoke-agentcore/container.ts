@@ -37,28 +37,12 @@ import {
 import { resolveAgentCorePlatform } from './output.js';
 import type { LocalInvokeAgentCoreOptions } from './types.js';
 
-/**
- * `--watch` is supported only on the long-running HTTP / AGUI paths (the
- * `--ws` session AND the default one-shot `POST /invocations`, which the
- * reload re-runs). The MCP `POST /mcp` and A2A `POST /` paths run once and
- * exit with no reconnect surface, so `--watch` is a no-op WARN for them.
- *
- * Exported so a unit test can lock the eligibility contract without driving
- * the full synth + docker pipeline.
- */
 export function isAgentCoreWatchEligible(protocol: string): boolean {
   return protocol !== AGENTCORE_MCP_PROTOCOL && protocol !== AGENTCORE_A2A_PROTOCOL;
 }
 
-/**
- * How a `--watch` rebuild's container start stays visible to the command's
- * cleanup (issue #4488): `closing` reports that cleanup has begun, and
- * `starting` hands it the in-flight start, which settles only after a
- * container started under a closing command has been removed.
- */
 export interface ContainerStartGuard {
   closing: () => boolean;
-  /** `containerName` is the start's `--name`, so cleanup can remove it by name. */
   starting: (start: Promise<string>, containerName: string) => void;
 }
 
@@ -71,7 +55,6 @@ export interface ContainerStartGuard {
  */
 export const containerStartWait = { ms: 15_000 };
 
-/** Resolves `true` once `p` settles, or `false` after `ms`. Never rejects. */
 export async function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<boolean>((resolve) => {
@@ -90,30 +73,13 @@ export async function settlesWithin(p: Promise<unknown>, ms: number): Promise<bo
   }
 }
 
-/**
- * The rebuild stopped because the command is closing; the watch loop exits
- * quietly on it. `what` says what the rebuild did about its container.
- */
 export function watchInterruptedError(what: string): CdkdError {
   return new CdkdError(`Interrupted during the --watch rebuild; ${what}.`, WATCH_INTERRUPTED_CODE);
 }
 
-/**
- * Cold-boot (and rebuild) the agent container from an already-resolved runtime
- * descriptor: resolve an intrinsic fromS3 bucket, resolve the image, build the
- * container env, pick a free port, `docker run`, and start the log stream.
- *
- * Extracted from the main command so the `--watch` rebuild callback can re-run
- * the identical sequence against a fresh synth. The non-watch one-shot / `--ws`
- * paths and the watch loop both go through this helper, so the container boot
- * sequence is single-sourced.
- *
- * Exported so a unit test can drive the boot shape without the full command.
- */
 export async function bootAgentCoreContainer(args: {
   resolved: ResolvedAgentCoreRuntime;
   options: LocalInvokeAgentCoreOptions;
-  /** Assembly root from `Synthesizer.synthesize`; see {@link resolveAgentCoreImage}. */
   assemblyDir: string;
   profileCredentials:
     | { accessKeyId: string; secretAccessKey: string; sessionToken?: string }
@@ -124,7 +90,6 @@ export async function bootAgentCoreContainer(args: {
   imageContext: ImageResolutionContext | undefined;
   isMcp: boolean;
   isA2a: boolean;
-  /** A `--watch` rebuild's; see {@link ContainerStartGuard}. */
   startGuard?: ContainerStartGuard;
 }): Promise<{ containerId: string; hostPort: number; logStream: ContainerLogStream }> {
   const logger = getLogger();
@@ -142,18 +107,12 @@ export async function bootAgentCoreContainer(args: {
     startGuard,
   } = args;
 
-  // Bare `--assume-role` under `--from-cfn-stack`: the deployed runtime's role,
-  // read before anything asks `resolveAssumeRoleArn` (go-to-k/cdkd#8382).
+  // Must run before anything calls resolveAssumeRoleArn.
   await primeDeployedRuntimeRoleArn(options, resolved, loadedState, stateProvider);
 
-  // If the fromS3 bundle's Code.S3.Bucket is an intrinsic, resolve it against
-  // --from-state / --from-cfn-stack state BEFORE the image step (which needs a literal bucket
-  // for the S3 download).
+  // Must precede the image step: the S3 download needs a literal bucket.
   await resolveFromS3BucketIntrinsic(resolved, stateProvider, loadedState, imageContext, options);
 
-  // One platform for the image build AND `docker run`: an explicit `--platform`
-  // wins, otherwise the runtime's CpuConfigurations decides (issue #7857).
-  // Resolved per boot, so a `--watch` rebuild follows an edited Architecture.
   const { platform, source: platformSource } = resolveAgentCorePlatform(
     options.platform,
     resolved.resource
@@ -182,10 +141,8 @@ export async function bootAgentCoreContainer(args: {
 
   const hostPort = await pickFreePort();
   const containerHost = options.containerHost;
-  // Stable `cdkd-local-`-prefixed name so the orphan sweep (`docker ps --filter
-  // name=cdkd-local-`) used by `/cleanup` + `/run-integ` can find this container
-  // if the process is killed before teardown — unlike a one-shot Lambda invoke,
-  // the agent container runs a long-lived HTTP server.
+  // The `cdkd-local-` name prefix lets the orphan sweep (`docker ps --filter name=cdkd-local-`)
+  // find this container.
   const containerName = `${getEmbedConfig().resourceNamePrefix}-agentcore-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   const containerPort = isMcp ? MCP_CONTAINER_PORT : isA2a ? A2A_CONTAINER_PORT : undefined;
   const containerPortLabel = isMcp
@@ -193,8 +150,6 @@ export async function bootAgentCoreContainer(args: {
     : isA2a
       ? `${A2A_CONTAINER_PORT}${A2A_PATH}`
       : '8080';
-  // A `--watch` rebuild's synth and image step can outlast a ^C; once the
-  // command is closing, start nothing (issue #4488).
   if (startGuard?.closing()) throw watchInterruptedError('not starting a new container');
   logger.info(
     `Starting agent container (image=${image}, port=${hostPort} -> ${containerPortLabel})...`
@@ -210,11 +165,9 @@ export async function bootAgentCoreContainer(args: {
       platform,
       name: containerName,
       ...(containerPort !== undefined && { containerPort }),
-      // Keep decrypted SecureString SSM env values off the `docker run` argv.
+      // Keeps decrypted SecureString SSM values off the `docker run` argv.
       ...(sensitiveEnvKeys.size > 0 && { sensitiveEnvKeys }),
     });
-    // The command began closing while `docker run` was in flight: its cleanup
-    // could not see this id, so the start removes the container itself.
     if (startGuard?.closing()) {
       await removeContainer(id).catch(() => {});
       throw watchInterruptedError('removed the container it had just started');
@@ -222,16 +175,10 @@ export async function bootAgentCoreContainer(args: {
     return id;
   })();
   startGuard?.starting(start, containerName);
-  // Nothing from here to the caller recording `containerId` may yield to a
-  // macrotask: a ^C landing there would find neither a pending start nor a
-  // recorded id, and the container would be left behind again (issue #4488).
+  // No macrotask yield from here until the caller records containerId, or a ^C leaks the
+  // container.
   const containerId = await start;
 
-  // If anything after `runDetached` throws, the container is already up but
-  // the caller has not yet captured its id (on a `--watch` rebuild the loop's
-  // `containerId` was nulled by `cleanupBefore`), so `cleanup()` could not
-  // remove it -> orphan. Tear the just-started container down before
-  // re-throwing so a boot-tail failure never leaks a container.
   let logStream: ContainerLogStream;
   try {
     logStream = followContainerLogs(containerId);
@@ -242,20 +189,8 @@ export async function bootAgentCoreContainer(args: {
   return { containerId, hostPort, logStream };
 }
 
-/**
- * Rebuild the agent container for the `--watch` loop: tear down the OLD
- * container (via the supplied `cleanupBefore`), re-synth the CDK app, re-pick
- * the candidate stack + re-resolve the runtime (so a new asset hash / env /
- * image is picked up), then re-run {@link bootAgentCoreContainer}. The inbound
- * auth (bearer token / OIDC discovery URL) is NOT re-resolved — it is stable
- * across a CDK source edit, so the caller threads its boot-time `authorization`
- * back into the next invocation.
- *
- * Exported so a unit test can drive the rebuild shape without the full command.
- */
 export async function rebuildAgentCoreContainer(args: {
   cleanupBefore: () => Promise<void>;
-  /** See {@link ContainerStartGuard}. */
   startGuard: ContainerStartGuard;
   resolvedTarget: string;
   options: LocalInvokeAgentCoreOptions;
@@ -315,8 +250,6 @@ export async function rebuildAgentCoreContainer(args: {
   const boot = await bootAgentCoreContainer({
     resolved: newResolved,
     options,
-    // The rebuild re-synthesizes, so the bound comes from THAT run's assembly
-    // root rather than the cold boot's (issue go-to-k/cdkd#3489).
     assemblyDir: newAssemblyDir,
     profileCredentials,
     profileCredsFile,

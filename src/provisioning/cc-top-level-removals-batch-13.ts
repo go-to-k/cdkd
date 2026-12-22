@@ -1,36 +1,17 @@
-/**
- * #8040 batch 13, us-east-1. Each pair removes one top-level key on an
- * in-place update through Cloud Control and through CloudFormation, with
- * service reads before and after. A refusal a sibling lifts carries the
- * sibling as a condition; one a sibling's value decides stays unmeasured.
- * Earlier batches import these measurements for types they already list.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 const BATCH_13 = { measuredOn: '2026-12-21', evidence: '#8040' } as const;
 export const RESET_13: CcRemovalMeasurement = { ...BATCH_13, verdict: 'reset' };
 export const KEPT_13: CcRemovalMeasurement = { ...BATCH_13, verdict: 'kept-cfn-parity' };
 
-/**
- * go-to-k/cdkd#8797: removals of a top-level block holding a read-only
- * member, measured against CloudFormation and against Cloud Control patches
- * sent by hand. A plain `remove` drags the read-only member, which Cloud
- * Control refuses. A `reset` row is sent through its `REMOVED_OBJECT_CARRY`
- * shape (`cc-nested-create-only-patch.ts`); a kept one names no op. Each row
- * sits with its type's other rows.
- */
 const MEASURED_8797 = { measuredOn: '2026-12-21', evidence: '#8797' } as const;
-/** Reset by CloudFormation; sent as the measured `REMOVED_OBJECT_CARRY` shape. */
 export const RESET_8797: CcRemovalMeasurement = { ...MEASURED_8797, verdict: 'reset' };
 
-/** Kept by CloudFormation, while Cloud Control cannot send the removal. */
 export function kept8797(omitRemoval: string): CcRemovalMeasurement {
   return { ...MEASURED_8797, verdict: 'kept-cfn-parity', omitRemoval };
 }
 
-/** #8798: Cloud Control refuses every patch of these workflows (an empty parameter description). */
 const OMICS_OMIT =
   'Cloud Control refuses any patch of a workflow whose read model holds an empty parameter ' +
   'description, while CloudFormation keeps the value';
@@ -50,7 +31,6 @@ export function refused13(
   return { ...BATCH_13, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
 
-/** A refusal on a type with an SDK provider: only its Cloud Control route was measured. */
 export function refusedViaCc13(
   cause: string,
   nextStep: string,
@@ -59,11 +39,6 @@ export function refusedViaCc13(
   return { ...refused13(cause, nextStep, when), onlyViaCloudControl: true };
 }
 
-/**
- * Amazon Q in Connect refuses an AI guardrail update that leaves no policy
- * ("At least one policy config must be provided", measured on the word
- * policy); each removal beside another declared policy reset on both engines.
- */
 function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasurement {
   return refused13(
     'Amazon Q in Connect refuses an AI guardrail update that removes its last policy',
@@ -72,19 +47,7 @@ function lastGuardrailPolicy13(policy: string, others: string[]): CcRemovalMeasu
   );
 }
 
-/**
- * A Storage Gateway file share holds one encryption setting under three keys
- * (#8801): `EncryptionType`, the deprecated `KMSEncrypted`, and `KMSKey`.
- * While `KMSKey` stays declared, CloudFormation fails an update that leaves
- * neither of the other two ("KMSKey is set, but EncryptionType is set to
- * SseS3"), and accepts one that keeps either (SseKms is kept); Cloud Control
- * exited 0 and AWS kept SseKms. A `KMSKey` removal with the other two
- * undeclared reset all three under CloudFormation; Cloud Control's read model
- * still holds them (from an earlier removal, or a record written before these
- * rows), so they are removed with it.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-13 (dated in scripts/cfn-verdicts.ts) */
 function lastEncryptionSpelling13(other: string): CcRemovalMeasurement {
   return refused13(
     'Storage Gateway keeps SSE-KMS while KMSKey is declared, and CloudFormation fails the update (KMSKey is set, but EncryptionType is set to SseS3)',
@@ -186,7 +149,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     {
       AllowedTools: KEPT_13,
       AuthorizerConfiguration: RESET_13,
-      // #8797: a Cloud Control remove drags the read-only runtime ARN, ID and name.
       Environment: kept8797(
         'a Cloud Control remove drags the read-only runtime ARN, ID and name, while ' +
           'CloudFormation keeps the environment'
@@ -447,7 +409,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     {
       ContainerServiceDeployment: KEPT_13,
       IsDisabled: RESET_13,
-      // #8797: sent as its measured carry shape.
       PrivateRegistryAccess: RESET_8797,
       Tags: RESET_13,
     },
@@ -479,7 +440,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     'AWS::Lightsail::Instance',
     {
       AddOns: RESET_13,
-      // #8797: sent as its measured carry shape.
       Hardware: RESET_8797,
       KeyPairName: KEPT_13,
       Networking: kept8797(
@@ -564,8 +524,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
     'AWS::NetworkManager::CoreNetwork',
     { Description: KEPT_13, PolicyDocument: KEPT_13, Tags: RESET_13 },
   ],
-  // go-to-k/cdkd#8798: updated through the Omics API (`cloud-control/omics-workflow-update.ts`).
-  // A kept removal leaves the patch, so nothing is sent; Workflow `StorageType` measured in #8798.
   [
     'AWS::Omics::Workflow',
     { Description: OMICS_KEPT, Name: OMICS_KEPT, StorageType: OMICS_KEPT_8798, Tags: RESET_13 },
@@ -861,7 +819,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   ['AWS::WorkSpaces::WorkspaceIpGroup', { Tags: RESET_13, UserRules: KEPT_13 }],
 ];
 
-/** This batch's rows for types batch 3 owns, kept here for batch 3's line cap. */
 export const IN_BATCH_3 = {
   gateway: { ProtocolType: RESET_13, Tags: RESET_13 },
   runtimeEndpoint: { Tags: RESET_13 },

@@ -18,20 +18,8 @@ import {
 } from '../providers/sns-topic/unsubscribe-before-delete.js';
 
 /**
- * go-to-k/cdkd#8229: the Cloud Control route's half of the SNS topic
- * subscription sweep. The `AWS::SNS::Topic` handler sends only `DeleteTopic`
- * (its delete permissions are `sns:GetTopicAttributes, sns:DeleteTopic`), and
- * a topic deleted through `DeleteResource` left its subscription listed and
- * live exactly as the SDK route did (measured), so the subscriptions are
- * removed here first, through an SNS client in the Cloud Control client's
- * region (the region the recorded-region pre-flight vetted).
- *
- * Every other type, and a topic declaring an archive policy (which
- * `DeleteTopic` refuses), returns before any call. Returns a wrapper for the
- * delete that follows: once a subscription was removed, its failure is marked
- * `markDeleteStarted`, so a replacement never re-adopts the stripped topic as
- * intact. A sweep failure that is not cdkd's own refusal is reported by its
- * class, like the SDK route's (go-to-k/cdkd#2319), and `markNotGone`.
+ * The CC handler only calls DeleteTopic, which leaves subscriptions live. DeleteTopic refuses a
+ * topic with an archive policy, so skip those.
  */
 export async function unsubscribeBeforeCcTopicDelete(
   this: CloudControlProvider,
@@ -104,7 +92,6 @@ export async function unsubscribeBeforeCcTopicDelete(
         error instanceof Error ? error : undefined
       )
     );
-    // A sweep that removed a subscription marked `error`: the cause carries it.
     throw thrown;
   } finally {
     if (client !== ambient) client.destroy();

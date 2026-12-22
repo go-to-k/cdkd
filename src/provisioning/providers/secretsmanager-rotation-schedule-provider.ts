@@ -49,7 +49,6 @@ function optionalString(value: unknown, path: string): string | undefined {
   return value == null ? undefined : requireConfigString(value, '', path);
 }
 
-/** `RotationRules` as the API takes it; `AutomaticallyAfterDays` is a number there. */
 function rotationRules(value: unknown): RotationRulesType | undefined {
   if (value == null) return undefined;
   const rules = requireConfigObject(value, 'RotationRules');
@@ -85,26 +84,13 @@ function externalMetadata(value: unknown): ExternalSecretRotationMetadataItem[] 
   });
 }
 
-/** A record with a hosted rotation function and no `RotationLambdaARN`: it turns no rotation on here. */
 function hostedOnly(bag: Bag | undefined): boolean {
   return bag?.['HostedRotationLambda'] != null && bag['RotationLambdaARN'] == null;
 }
 
 /**
- * `AWS::SecretsManager::RotationSchedule` on AWS Emulator only
- * (go-to-k/cdkd#8351). The emulator's Cloud Control accepts the type and
- * returns an id, but never turns rotation on. This provider does what
- * CloudFormation's handler does: `RotateSecret` with the declared function,
- * rules and external-rotation settings, rotating at once unless
- * `RotateImmediatelyOnUpdate` is `false` (the API's default, which CDK
- * leaves unset), on create and on every update (`SecretId` is create-only,
- * so a new secret is a replacement); `CancelRotateSecret` on delete. `Ref`
- * is the secret ARN, as on AWS. Real AWS keeps the Cloud Control route.
- *
- * A `HostedRotationLambda` is the rotation function the
- * `AWS::SecretsManager-2024-09-16` transform creates on AWS. The emulator has
- * no such function, so the provider warns and enables nothing unless
- * `RotationLambdaARN` names one too.
+ * The AWS Emulator's Cloud Control never turns rotation on. RotateImmediatelyOnUpdate defaults to
+ * true, as in the API.
  */
 export class EmulatorSecretRotationScheduleProvider implements ResourceProvider {
   static isActive(): boolean {
@@ -153,13 +139,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     );
   }
 
-  /**
-   * The declared request. A malformed member is refused on the template path.
-   * A state-borne bag (a rollback replay, `drift --revert`) cannot be fixed by
-   * editing the template, so there the member is warned about and left out:
-   * `RotateSecret` keeps the secret's current function, rules and external
-   * settings, and does not rotate at once.
-   */
   private read(logicalId: string, p: Bag, stateBorne = false): RotationRequest {
     const secretId = requireConfigString(p['SecretId'], '', 'SecretId');
     if (!secretId.trim()) throw new Error(`${TYPE} needs SecretId.`);
@@ -201,13 +180,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     this.read(logicalId, p);
   }
 
-  /**
-   * Turns rotation on as declared and returns the secret ARN. A hosted
-   * rotation function alone has no function to call: a create turns nothing
-   * on; an update from a record that turned rotation on (or a delete
-   * restoring such a survivor over one) turns rotation off, so the secret
-   * never keeps an earlier function's schedule, and otherwise changes nothing.
-   */
   private async apply(
     logicalId: string,
     r: RotationRequest,
@@ -283,12 +255,10 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
       'pre-update'
     );
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
-    // `SecretId` is create-only: the update addresses the recorded secret.
     const previousTurnedOn = !hostedOnly(previous);
     const request = { ...this.read(logicalId, p, stateBorne), secretId: physicalId };
-    // `drift --revert` restores the configuration from a readback, which
-    // never holds the write-only `RotateImmediatelyOnUpdate`: it must not
-    // rotate the secret as a side effect (go-to-k/cdkd#6498 on Cloud Control).
+    // A drift --revert readback lacks RotateImmediatelyOnUpdate; it must not rotate the secret as
+    // a side effect.
     if (context?.desiredFromAwsReadback === true) request.rotateImmediately = false;
     try {
       await this.apply(logicalId, request, 'update', previousTurnedOn);
@@ -298,16 +268,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     }
   }
 
-  /**
-   * Turns rotation off. A secret already gone, or scheduled for deletion,
-   * rotates no more; a record with only a hosted rotation function turned
-   * nothing on. A renamed construct leaves two records on one secret (the
-   * new record's create runs first, then the old one's delete; a rollback
-   * deletes the new one instead): while another record of the secret
-   * outlives the operation, the delete applies THAT record's rotation again,
-   * without rotating at once, rather than turning rotation off
-   * (`specs/tla/secret-slot`).
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -327,7 +287,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     } catch (error) {
       throw markNotGone(error);
     }
-    // A hosted-only record turned nothing on, so its delete changes nothing.
     if (hostedOnly(properties)) return;
     const survivor = secretSlotSurvivor(
       TYPE,
@@ -361,16 +320,13 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     ];
   }
 
-  /** Write-only: no read returns them. */
   getDriftUnknownPaths(): string[] {
     return ['RotateImmediatelyOnUpdate', 'HostedRotationLambda'];
   }
 
   /**
-   * The rotation the secret has on: none (only `SecretId`) while rotation is
-   * off. A schedule set as `ScheduleExpression` reads back with the
-   * `AutomaticallyAfterDays` Secrets Manager derives from it; that echo is
-   * dropped unless the record declares it (go-to-k/cdkd#6497).
+   * Secrets Manager echoes a derived AutomaticallyAfterDays for ScheduleExpression; drop it unless
+   * declared.
    */
   async readCurrentState(
     physicalId: string,
@@ -412,7 +368,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     return result;
   }
 
-  /** go-to-k/cdkd#7977: gone with its secret; a live secret reads `false`. */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -434,7 +389,6 @@ export class EmulatorSecretRotationScheduleProvider implements ResourceProvider 
     );
   }
 
-  /** Adopts the secret only while its rotation is on. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, 'SecretId');
     if (!id) return null;

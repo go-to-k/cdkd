@@ -37,12 +37,6 @@ import {
   ORPHAN_LIST_PAGE_SIZE,
 } from './shared.js';
 
-// ─── AWS::ApiGatewayV2::Authorizer ────────────────────────────────
-/**
- * `createAuthorizer()`'s pre-flight: every check it makes on the bag before
- * any AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old authorizer (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function authorizerCreatePreflight(
   logicalId: string,
   resourceType: string,
@@ -75,9 +69,6 @@ export async function createAuthorizer(
   const name = (properties['Name'] as string) || logicalId;
 
   try {
-    // Issue #2080: after an earlier ambiguous attempt, name the authorizer
-    // it may have made before a second CreateAuthorizer is sent. Detection
-    // only -- see `orphan-report.ts`.
     const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
       const aws = pasteableAwsCommand(log.mask);
       const regionArg = await this.orphanCommandRegionArg(aws);
@@ -131,10 +122,6 @@ export async function createAuthorizer(
             | { Audience?: string[]; Issuer?: string }
             | undefined,
           AuthorizerUri: properties['AuthorizerUri'] as string | undefined,
-          // REQUEST-only create-time scalar (IAM role ARN API Gateway assumes
-          // to invoke the REQUEST Lambda authorizer). AWS rejects it on JWT
-          // authorizers and CDK only emits it for REQUEST; passing undefined
-          // when absent is a no-op, so no AuthorizerType gate is needed here.
           AuthorizerCredentialsArn: properties['AuthorizerCredentialsArn'] as string | undefined,
           AuthorizerPayloadFormatVersion: properties['AuthorizerPayloadFormatVersion'] as
             | string
@@ -155,8 +142,6 @@ export async function createAuthorizer(
 
     const authorizerId = response.AuthorizerId!;
     authorizersCreatedByThisProcess.add(injectiveKey(apiId, authorizerId));
-    // Issue #4687: the SDK replayed this CreateAuthorizer inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await reportOrphans(replayWindow);
@@ -233,9 +218,6 @@ export async function deleteAuthorizer(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -257,27 +239,14 @@ export async function readAuthorizer(
     result['Name'] = resp.Name ?? '';
     result['IdentitySource'] = resp.IdentitySource ? [...resp.IdentitySource] : [];
 
-    // Class 1 — JwtConfiguration / AuthorizerUri / AuthorizerPayloadFormatVersion
-    // are AuthorizerType-discriminated. JwtConfiguration is JWT-only;
-    // AuthorizerUri / AuthorizerPayloadFormatVersion are REQUEST-only.
-    // Emitting placeholders on the wrong type would have
-    // `cdkd drift --revert` push AWS-rejected values back through
-    // `UpdateAuthorizer` ("JwtConfiguration is only valid for JWT
-    // authorizers" / "AuthorizerUri is only valid for REQUEST
-    // authorizers"). Same pattern as the SNS FifoThroughputScope
-    // guard.
+    // Type-specific fields: placeholders on the wrong AuthorizerType make `drift --revert` send
+    // values AWS rejects.
     if (resp.AuthorizerType === 'JWT') {
       result['JwtConfiguration'] = resp.JwtConfiguration ?? {};
     } else if (resp.AuthorizerType === 'REQUEST') {
       result['AuthorizerUri'] = resp.AuthorizerUri ?? '';
       result['AuthorizerPayloadFormatVersion'] = resp.AuthorizerPayloadFormatVersion ?? '';
 
-      // AuthorizerCredentialsArn / AuthorizerResultTtlInSeconds /
-      // EnableSimpleResponses / IdentityValidationExpression are valid
-      // only for REQUEST authorizers. Emit-when-present (gate each on
-      // `!== undefined`) so a REQUEST authorizer that never set them
-      // does not grow a phantom-drift key, and a JWT authorizer never
-      // surfaces them at all.
       if (resp.AuthorizerCredentialsArn !== undefined)
         result['AuthorizerCredentialsArn'] = resp.AuthorizerCredentialsArn;
       if (resp.AuthorizerResultTtlInSeconds !== undefined)
@@ -294,13 +263,6 @@ export async function readAuthorizer(
   }
 }
 
-/**
- * `UpdateAuthorizer` keys on `(ApiId, AuthorizerId)`. Mutable fields
- * cdkd manages: `AuthorizerType` / `Name` / `IdentitySource` /
- * `JwtConfiguration` / `AuthorizerUri` / `AuthorizerCredentialsArn` /
- * `AuthorizerPayloadFormatVersion` / `AuthorizerResultTtlInSeconds` /
- * `EnableSimpleResponses`.
- */
 export async function updateAuthorizer(
   this: ApiGatewayV2Provider,
   logicalId: string,
@@ -311,8 +273,6 @@ export async function updateAuthorizer(
   log: MaskedLogSinks,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // A removed IdentitySource arrives as its `removalDefaults` clear value,
-  // `[]` (the caller injects it; this covers a direct call).
   properties = withRemovalDefaults(
     this.removalDefaults,
     resourceType,
@@ -356,10 +316,6 @@ export async function updateAuthorizer(
     input.Name = properties['Name'] as string;
     changed = true;
   }
-  // IdentitySource: CloudFormation CLEARS it on removal (real CloudFormation
-  // A/B, #1160), so a removed one arrives here as its `removalDefaults` value,
-  // `[]`, and is sent like any change. AWS then refuses it for a JWT
-  // authorizer or a cached REQUEST one, as it does for CloudFormation.
   if (properties['IdentitySource'] !== undefined) {
     const next = Array.isArray(properties['IdentitySource'])
       ? (properties['IdentitySource'] as string[])
@@ -374,12 +330,8 @@ export async function updateAuthorizer(
       changed = true;
     }
   }
-  // JwtConfiguration: CloudFormation KEEPS the live value when it is removed,
-  // alone or beside another change (real CloudFormation A/B, #1160), so
-  // removal sends nothing. Pass through on change only. UpdateAuthorizer merges
-  // the struct's members, so a list member (`Audience`) dropped from a KEPT
-  // block is sent as `[]`, which AWS refuses for a JWT authorizer, as it does
-  // for CloudFormation (#7900).
+  // UpdateAuthorizer merges struct members, so a list dropped from a kept block is sent as `[]`. A
+  // removed block stays live, as in CFn.
   const jwt = this.structWithDroppedListsCleared(
     properties['JwtConfiguration'],
     previousProperties['JwtConfiguration']
@@ -388,9 +340,7 @@ export async function updateAuthorizer(
     input.JwtConfiguration = jwt as UpdateAuthorizerCommandInput['JwtConfiguration'];
     changed = true;
   }
-  // AuthorizerUri: CloudFormation KEEPS the live value when it is removed,
-  // alone or beside another change (real CloudFormation A/B on a REQUEST
-  // authorizer, #1160), so removal sends nothing. Pass through on change only.
+  // CloudFormation keeps the live `AuthorizerUri` when it is removed, so removal sends nothing.
   if (
     properties['AuthorizerUri'] !== undefined &&
     properties['AuthorizerUri'] !== previousProperties['AuthorizerUri']
@@ -398,9 +348,6 @@ export async function updateAuthorizer(
     input.AuthorizerUri = properties['AuthorizerUri'] as string;
     changed = true;
   }
-  // AuthorizerCredentialsArn: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['AuthorizerCredentialsArn'] !== undefined &&
     properties['AuthorizerCredentialsArn'] !== previousProperties['AuthorizerCredentialsArn']
@@ -408,9 +355,6 @@ export async function updateAuthorizer(
     input.AuthorizerCredentialsArn = properties['AuthorizerCredentialsArn'] as string;
     changed = true;
   }
-  // AuthorizerPayloadFormatVersion: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['AuthorizerPayloadFormatVersion'] !== undefined &&
     properties['AuthorizerPayloadFormatVersion'] !==
@@ -419,9 +363,6 @@ export async function updateAuthorizer(
     input.AuthorizerPayloadFormatVersion = properties['AuthorizerPayloadFormatVersion'] as string;
     changed = true;
   }
-  // AuthorizerResultTtlInSeconds: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['AuthorizerResultTtlInSeconds'] !== undefined &&
     properties['AuthorizerResultTtlInSeconds'] !==
@@ -430,9 +371,6 @@ export async function updateAuthorizer(
     input.AuthorizerResultTtlInSeconds = properties['AuthorizerResultTtlInSeconds'] as number;
     changed = true;
   }
-  // EnableSimpleResponses: CloudFormation KEEPS the live value when it is
-  // removed, alone or beside another change (real CloudFormation A/B, #1160),
-  // so removal sends nothing. Pass through on change only.
   if (
     properties['EnableSimpleResponses'] !== undefined &&
     properties['EnableSimpleResponses'] !== previousProperties['EnableSimpleResponses']
@@ -440,9 +378,6 @@ export async function updateAuthorizer(
     input.EnableSimpleResponses = properties['EnableSimpleResponses'] as boolean;
     changed = true;
   }
-  // IdentityValidationExpression: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['IdentityValidationExpression'] !== undefined &&
     properties['IdentityValidationExpression'] !==

@@ -707,8 +707,8 @@ describe('SDK client construction critic', () => {
       const srcDir = scratchCopyOfSrc();
       const target = join(srcDir, 'utils/aws-region-resolver.ts');
       const source = readFileSync(target, 'utf8');
-      const start = source.indexOf('    // `auth` deliberately does NOT carry');
-      const end = source.indexOf('    // With no caller-supplied region the client resolves its own;');
+      const start = source.indexOf('    const auth = {\n      ...(opts.profile &&');
+      const end = source.indexOf('    let probeRegion = explicitRegion ??');
       expect(start, 'the anchored shape moved — re-point this probe').toBeGreaterThan(-1);
       expect(end).toBeGreaterThan(start);
       writeFileSync(

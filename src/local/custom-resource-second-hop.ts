@@ -1,33 +1,6 @@
 /**
- * The second hop of a `cr.Provider` custom resource under `--aws-emulator`
- * (go-to-k/cdkd#6213).
- *
- * The custom-resource runtime (`custom-resource-runtime.ts`, #6206) runs the
- * `ServiceToken` function — for a `cr.Provider`, the framework's `onEvent`
- * function — in the official Lambda runtime image. The framework then calls
- * `lambda:Invoke` on the user's `onEventHandler` (and `isCompleteHandler`),
- * and with `isCompleteHandler` it starts a Step Functions waiter. This module
- * is a small HTTP endpoint on the host's loopback that every container the
- * runtime starts gets as `AWS_ENDPOINT_URL_LAMBDA` / `AWS_ENDPOINT_URL_SFN`:
- *
- * - `Invoke` (synchronous, unqualified or `$LATEST`) of a function the
- *   CALLER's own environment names by `Fn::GetAtt [Fn, Arn]` / `Ref Fn` in the
- *   same stack runs that function locally too, with #6206's rules (code from
- *   the assembly, environment / timeout / memory from the deployed function,
- *   handler and runtime cross-checked).
- * - `StartExecution` of a state machine the caller names by `Ref` that has the
- *   shape of CDK's `WaiterStateMachine` (`custom-resource-waiter.ts`) runs
- *   locally, its tasks through the same runner.
- * - Every other call, and one of the above cdkd cannot resolve, is forwarded
- *   to AWS Emulator, signed again with the emulator's own keys.
- *
- * Security: the server binds `127.0.0.1` only (containers reach it through
- * the loopback forwarder in their own network namespace, as they reach the
- * emulator), and every request must carry the per-container token in its
- * path (`http://127.0.0.1:<port>/<token>`); anything else gets a bare 403.
- * A forwarded request goes to the emulator's endpoint only, signed with the
- * emulator credentials of the active `--aws-emulator` wiring — never with any
- * other credentials, and never anywhere else.
+ * Security: require the per-container token; forward only to the emulator, signed only with its
+ * keys.
  */
 
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -57,40 +30,24 @@ import {
   type WaiterTaskResult,
 } from './custom-resource-waiter.js';
 
-/** A function running locally: the template entry, the deployed configuration. */
 export interface LocalFunction {
   lambda: ResolvedZipLambda;
   deployed: FunctionConfiguration;
-  /** The emulator port the container's `127.0.0.1:443` forwards to, if any (#6206). */
   forwardPort?: number | undefined;
 }
 
-/** What the endpoint needs from the rest of cdkd; injected for the unit tests. */
 export interface SecondHopDeps {
-  /** `GetFunctionConfiguration` on the emulator, or `undefined` when it fails. */
   getFunctionConfiguration(functionName: string): Promise<FunctionConfiguration | undefined>;
-  /**
-   * The template function to run for a deployed one (#6206's
-   * `chooseServiceTokenFunction` with this one candidate), or a reason.
-   */
   chooseFunction(
     caller: LocalFunction,
     logicalId: string,
     deployed: FunctionConfiguration
   ): { lambda: ResolvedZipLambda } | { reason: string };
-  /** Whether the function's runtime image is usable locally. */
   imageAvailable(lambda: ResolvedZipLambda): Promise<boolean>;
-  /** Run one event in the runtime image (#6206's runner, with this endpoint wired in). */
   runLocally(target: LocalFunction, event: unknown): Promise<InvocationResponse>;
-  /** Send a request to AWS Emulator, signed with its own keys. */
   forward(req: ForwardRequest): Promise<ForwardResponse>;
   sleep(ms: number): Promise<void>;
-  /** The emulator's keys: a request must be signed with them (SigV4). */
   emulatorCredentials: EmulatorCredentials;
-  /**
-   * The address containers reach the host on when it is not the host's
-   * loopback (the Docker bridge gateway on Linux), or `undefined`.
-   */
   containerGateway?(): Promise<string | undefined>;
 }
 
@@ -116,15 +73,12 @@ export interface ForwardResponse {
   body: Buffer;
 }
 
-/** How far a request's `x-amz-date` may be from now, as AWS allows. */
 const MAX_CLOCK_SKEW_MS = 15 * 60 * 1000;
 
-/** Lambda's synchronous payload cap is 6 MB; a little room for the framing. */
 const MAX_BODY_BYTES = 7 * 1024 * 1024;
 
 const INVOKE_PATH = /^\/2015-03-31\/functions\/([^/]+)\/invocations$/;
 
-/** Headers a forwarded request is signed again without. */
 const UNSIGNED_REQUEST_HEADERS = new Set([
   'host',
   'authorization',
@@ -145,10 +99,6 @@ const HOP_BY_HOP_RESPONSE_HEADERS = new Set([
   'keep-alive',
 ]);
 
-/**
- * The logical id a resource's `Fn::GetAtt [X, Arn]` / `Ref X` value names, or
- * `undefined`.
- */
 function referencedLogicalId(value: unknown): string | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const entries = Object.entries(value as Record<string, unknown>);
@@ -163,14 +113,6 @@ function referencedLogicalId(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * The resource of `type` in the caller's stack that the caller's environment
- * names by the value `requested`: a variable whose DEPLOYED value is
- * `requested` and whose TEMPLATE value is `Fn::GetAtt [X, Arn]` or `Ref X`.
- * This is how `cr.Provider` hands the framework its targets
- * (`USER_ON_EVENT_FUNCTION_ARN`, `USER_IS_COMPLETE_FUNCTION_ARN`,
- * `WAITER_STATE_MACHINE_ARN`); nothing is guessed from names.
- */
 export function callerReferencedLogicalId(
   caller: LocalFunction,
   requested: string,
@@ -197,7 +139,6 @@ export function callerReferencedLogicalId(
   return undefined;
 }
 
-/** `Credential=<key>/<date>/<region>/<service>/aws4_request` of an `Authorization` header. */
 export function credentialScope(
   authorization: string | undefined
 ): { region: string; service: string } | undefined {
@@ -215,13 +156,11 @@ function serviceError(status: number, type: string, message: string): ForwardRes
   };
 }
 
-/** One registered container: who it is, so its calls resolve against its own template entry. */
 interface Registration {
   caller: LocalFunction;
 }
 
 export interface SecondHopEndpoint {
-  /** Register a container; its endpoint URL carries a fresh token. */
   register(caller: LocalFunction): {
     url: string;
     port: number;
@@ -230,9 +169,6 @@ export interface SecondHopEndpoint {
   close(): Promise<void>;
 }
 
-/**
- * Start the endpoint on `127.0.0.1:<free port>`.
- */
 export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<SecondHopEndpoint> {
   const registrations = new Map<string, Registration>();
   const logger = getLogger();
@@ -314,7 +250,6 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
     );
   };
 
-  /** A local answer for the request, or `undefined` to forward it. */
   const answerLocally = async (
     caller: LocalFunction,
     req: ForwardRequest
@@ -333,7 +268,6 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
     return undefined;
   };
 
-  /** Resolve a function the caller names, ready to run locally, or a reason. */
   const resolveTarget = async (
     caller: LocalFunction,
     functionName: string
@@ -372,7 +306,6 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
     const target = await resolveTarget(caller, functionName);
     if ('reason' in target) {
       if (target.referenced) {
-        // The caller names it, so it was meant to run here: say why it does not.
         warnOnce(
           `invoke:${functionName}`,
           safeMsg`Function ${functionName} runs in AWS Emulator's own Lambda runtime, not locally: ${target.reason}.`
@@ -393,8 +326,8 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
       logger.warn(
         safeMsg`Function ${target.lambda.logicalId} could not run in the Lambda runtime image locally: ${message}`
       );
-      // A function error, as Lambda reports one: a 5xx would make the
-      // caller's SDK retry, and run a Create handler again.
+      // Answer with a function error: a 5xx makes the caller's SDK retry and rerun a Create
+      // handler.
       result = {
         StatusCode: 200,
         FunctionError: 'Unhandled',
@@ -519,8 +452,6 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
     // cdkd-arn-display: the API answer to the container, never printed.
     const executionArn = `${stateMachineArn.replace(':stateMachine:', ':execution:')}:${execName}`;
     logger.info(safeMsg`Running state machine ${smLogicalId} (the cr.Provider waiter) locally`);
-    // In the background, as Step Functions runs it: the framework's own
-    // response (submitted by the last task) is what cdkd's S3 poll waits for.
     void runExecution(smLogicalId, plan, targets, input);
     return {
       status: 200,
@@ -590,16 +521,10 @@ export async function startSecondHopEndpoint(deps: SecondHopDeps): Promise<Secon
     });
   };
   const server: Server = createServer(onRequest);
-  // Never keeps cdkd alive on its own.
   server.unref();
-  // Loopback only: containers reach it through their namespace's forwarder,
-  // which connects to `host.docker.internal`, the host's loopback on Docker
-  // Desktop.
   await listen(server, 0, '127.0.0.1');
   const port = (server.address() as AddressInfo).port;
-  // On Linux that name is the Docker bridge gateway instead, which a loopback
-  // listener does not answer: listen there too (the containers' address
-  // only, never `0.0.0.0`), on the same port.
+  // On Linux, also listen on the Docker bridge gateway; never on `0.0.0.0`.
   let gatewayServer: Server | undefined;
   const gateway = deps.containerGateway === undefined ? undefined : await deps.containerGateway();
   if (gateway !== undefined) {
@@ -655,11 +580,6 @@ function listen(server: Server, port: number, host: string): Promise<void> {
   });
 }
 
-/**
- * Whether the request carries a SigV4 `Authorization` made with the
- * emulator's secret key: its access key id must be the emulator's, and the
- * signature computed again over the headers it lists must be the same.
- */
 export async function verifySignature(
   req: {
     method: string;
@@ -685,11 +605,7 @@ export async function verifySignature(
   if (Math.abs(Date.now() - signingDate.getTime()) > MAX_CLOCK_SKEW_MS) return false;
   const signedHeaders = signedHeaderList!.split(';');
   if (!signedHeaders.includes('host')) return false;
-  // The payload hash is computed HERE, from the bytes received: smithy's
-  // signer takes an `x-amz-content-sha256` header at its word, which would
-  // let a captured signature carry any body. A header that is not the body's
-  // hash (`UNSIGNED-PAYLOAD` included) is refused; without the header the
-  // signer hashes the body itself.
+  // Hash the received body: smithy's signer trusts an `x-amz-content-sha256` header as given.
   const payloadHash = createHash('sha256').update(req.body).digest('hex');
   const claimedHash = req.headers['x-amz-content-sha256'];
   if (claimedHash !== undefined && claimedHash !== payloadHash) return false;
@@ -710,7 +626,7 @@ export async function verifySignature(
     region: region!,
     service: service!,
     sha256: NodeSha256,
-    // Hash only what the client signed: no `x-amz-content-sha256` added.
+    // Hash only what the client signed: add no `x-amz-content-sha256`.
     applyChecksum: false,
   });
   const resigned = await signer.sign(
@@ -759,7 +675,6 @@ function send(res: ServerResponse, answer: ForwardResponse): void {
   res.end(answer.body);
 }
 
-/** Node's SHA-256 / HMAC in the shape `SignatureV4` takes. */
 class NodeSha256 {
   private hash: ReturnType<typeof createHash> | ReturnType<typeof createHmac>;
   private readonly secret: string | ArrayBuffer | ArrayBufferView | undefined;
@@ -791,12 +706,7 @@ function toBuffer(data: string | ArrayBuffer | ArrayBufferView): Buffer {
 
 let caCache: { path: string; pem: string } | undefined;
 
-/**
- * Send a request to the active `--aws-emulator` endpoint, signed with the
- * emulator's own credentials. Refuses (throws) unless the wiring is full
- * emulator mode with an endpoint and credentials, so no other credential and
- * no other destination can be reached through it.
- */
+/** Must throw without full emulator mode, so no other credential or destination is reachable. */
 export async function forwardToEmulator(req: ForwardRequest): Promise<ForwardResponse> {
   const wiring = getActiveWorkloadAwsWiring();
   const endpoint = wiring?.emulatorEndpoint;
@@ -842,7 +752,7 @@ export async function forwardToEmulator(req: ForwardRequest): Promise<ForwardRes
     }
     ca = caCache.pem;
   }
-  // RFC 3986 encoding, as SigV4 canonicalizes it (not URLSearchParams' `+`).
+  // SigV4 needs RFC 3986 encoding, not URLSearchParams' `+`.
   const enc = (s: string): string =>
     encodeURIComponent(s).replace(
       /[!'()*]/g,

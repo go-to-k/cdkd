@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#4821: the rollback-side reordering of a segment's replay so a
- * standalone inline policy's reversal runs after the writer that still holds
- * its name. Split out of `inline-policy-claims.ts` (go-to-k/cdkd#5835), which
- * re-exports `orderInlinePolicyReversals`.
- */
 import type { InlinePolicyPrincipalKind } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
@@ -16,11 +10,6 @@ import {
   standaloneInlinePolicyOf,
 } from './names.js';
 
-/**
- * The (principal, inline policy name) pairs a RECORD holds, as match keys
- * (lowercased; {@link ANY} for an unreadable name or principal). Empty for a
- * record of no inline-policy-writing type.
- */
 function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
   if (record === undefined || record === null || typeof record !== 'object') return [];
   const props = record.properties ?? {};
@@ -53,18 +42,8 @@ function recordInlinePolicyKeys(record: ResourceState | undefined): string[] {
 }
 
 /**
- * go-to-k/cdkd#4821: the rollback twin of `orderInlinePolicyWriters`.
- * A rollback replays a segment's completed updates and replacements one at a
- * time, newest first (`replay`, in that order). Reversing a standalone inline
- * policy's replacement RE-CREATES its old name, which Cloud Control refuses
- * while another writer of the deploy (an `AWS::IAM::Policy`, or a role /
- * group / user's `Policies`) still holds that name — the forward order ran
- * that writer first, so newest-first reverses the standalone one first. Each
- * standalone op that shares a (principal, name) pair, read from its current
- * and its pre-deploy record, with a later non-standalone op therefore moves
- * to just after the last such op, never past an op it has a dependency with
- * either way (the scan stops there). Every other op keeps its place; with no standalone op among
- * two or more inline-policy writers, `replay` is returned as is.
+ * Move standalone ops after writers still holding their name, else Cloud Control refuses the
+ * re-create.
  */
 export function orderInlinePolicyReversals<
   T extends { logicalId: string; previousState?: ResourceState | undefined },
@@ -101,8 +80,6 @@ export function orderInlinePolicyReversals<
       (r) => Array.isArray(r?.dependencies) && r.dependencies.includes(b.logicalId)
     );
   const order = [...replay];
-  // Latest-first, so a standalone op moved past another one keeps its place
-  // relative to it.
   for (const op of [...replay].reverse()) {
     if (!isStandalone(op)) continue;
     const mine = keysOf.get(op);
@@ -112,7 +89,6 @@ export function orderInlinePolicyReversals<
     for (let j = at + 1; j < order.length; j++) {
       const other = order[j]!;
       const theirs = keysOf.get(other);
-      // Never past an op it has a dependency with, colliding or not.
       if (dependsOn(op, other) || dependsOn(other, op)) break;
       if (theirs === undefined || isStandalone(other)) continue;
       if (collide(mine, theirs)) last = j;

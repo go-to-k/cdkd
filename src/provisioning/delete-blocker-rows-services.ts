@@ -10,10 +10,7 @@ import {
   type DeleteBlockerRow,
 } from './delete-blocker-inventory-shape.js';
 
-/** The inventory's compute, events, networking, API and analytics rows. */
-
 export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
-  // --- Compute, containers ---
   {
     type: 'AWS::AutoScaling::AutoScalingGroup',
     source: perms(
@@ -69,8 +66,6 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     source:
       'https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ReleaseAddress.html (a non-default VPC address must be disassociated first; handler permissions include ec2:DisassociateAddress)',
     blockers: [
-      // The handler may disassociate ANY association; cdkd meets only its
-      // own, and AWS's refusal stands for one another resource made.
       handled(
         'the association its own InstanceId made',
         `${P}ec2/igw-eip.ts`,
@@ -270,7 +265,6 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   ),
   none('AWS::Scheduler::Schedule', 'DeleteScheduleCommand', perms('scheduler:DeleteSchedule')),
 
-  // --- Events, logs, monitoring ---
   {
     type: 'AWS::Events::Rule',
     source: perms('events:ListTargetsByRule, events:RemoveTargets, events:DeleteRule'),
@@ -341,7 +335,6 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
   ),
   none('AWS::Budgets::Budget', 'DeleteBudgetCommand', perms('budgets:ModifyBudget')),
 
-  // --- Networking, edge, DNS ---
   {
     type: 'AWS::Route53::HostedZone',
     source: perms(
@@ -462,7 +455,6 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     ]
   ),
 
-  // --- API Gateway, AppSync ---
   noop(
     'AWS::ApiGateway::Account',
     'https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-apigateway-account.html ("When you delete a stack containing this resource, API Gateway can still assume the provided IAM role to write API logs to CloudWatch Logs"; the handler\'s only delete permission is apigateway:GET, so the account\'s CloudWatchRoleArn stays set, #7322)'
@@ -498,13 +490,11 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
     perms('apigateway:GET, apigateway:DELETE')
   ),
   none('AWS::AppSync::GraphQLApi', 'DeleteGraphqlApiCommand', perms('appsync:DeleteGraphqlApi')),
-  // The schema is part of its API: DeleteGraphqlApi removes it.
   noop('AWS::AppSync::GraphQLSchema', perms('(none listed)')),
   none('AWS::AppSync::DataSource', 'DeleteDataSourceCommand', perms('appsync:DeleteDataSource')),
   none('AWS::AppSync::Resolver', 'DeleteResolverCommand', perms('appsync:DeleteResolver')),
   none('AWS::AppSync::ApiKey', 'DeleteApiKeyCommand', perms('appsync:DeleteApiKey')),
 
-  // --- Analytics, developer tools, identity ---
   {
     type: 'AWS::Glue::Crawler',
     source: perms('glue:StopCrawler, glue:DeleteCrawler, glue:GetCrawler'),
@@ -554,8 +544,6 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       "appconfig:GetEnvironment, appconfig:DeleteEnvironment (#6751 probe: CloudTrail shows the handler's DeleteEnvironment carrying no DeletionProtectionCheck, so the account default applies, as when cdkd sends none)"
     )
   ),
-  // cdkd deploys a nested stack's resources itself, so its delete destroys
-  // them rather than sending DeleteStack.
   tested(
     'AWS::CloudFormation::Stack',
     perms('cloudformation:DescribeStacks, cloudformation:DeleteStack (the delete itself)'),

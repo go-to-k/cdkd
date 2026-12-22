@@ -18,31 +18,6 @@ import { CdkdError, ProvisioningError } from '../../utils/error-handler.js';
 import { isNameCollisionErrorFrom, isReplayedNameCollisionFrom } from '../retryable-errors.js';
 import { isAuxiliaryMarkOf, RETRY_AUXILIARY_OWNER } from '../../provisioning/auxiliary-failure.js';
 
-/**
- * The name-origin half of the replacement-collision messages (issue #1636).
- *
- * Every one of those refusals used to assert that the colliding resource
- * "has a user-supplied physical name" and prescribe "rename the resource in
- * your CDK code". For a resource the template never named BOTH halves are
- * wrong: `generateResourceName` produces `{stackName}-{logicalId}` with no
- * random component, so the collision is caused by cdkd's OWN naming scheme,
- * and "rename" there means renaming the CONSTRUCT — a materially different
- * and more disruptive action. The false half is the part the user is asked
- * to act on, and a reader who finds no such name in their template cannot
- * connect the message to their code at all.
- *
- * `descriptor` names WHERE the name came from; `remedy` is the accurate
- * first option. What each caller appends after it differs: the two
- * property-driven create-first sites append the shared `--replace`
- * alternative, while the update-failure fallback's two `Retain` refusals
- * (issue #2518) append the Retain clause instead — under `Retain` no flag
- * frees the name, so offering `--replace` there would send the user to a
- * flag that changes nothing.
- *
- * Classification is best-effort by construction (see
- * {@link looksLikeCdkdGeneratedName}) and falls back to the pre-#1636
- * wording, which stays correct for the template-named resource.
- */
 export function replacementNameOrigin(
   logicalId: string,
   physicalId: string,
@@ -77,24 +52,12 @@ export function replacementNameOrigin(
   };
 }
 
-/**
- * go-to-k/cdkd#5064 phase 2: what a replacement refusal adds when the name
- * that collided is the GENERATED one its next name generation asks for. That
- * name is new to this lifetime of the stack (it hashes the stack's instance
- * id), so its holder is most likely the new resource an earlier attempt of
- * this same replacement created before it was interrupted: a re-run derives
- * the same name again. cdkd does not take a resource over on a name alone, so
- * the sentence names the two ways out -- adopt it with `cdkd import` (and
- * delete the resource being replaced by hand), or delete it and re-run.
- * `''` when the move is not a generated one.
- */
+/** cdkd does not take over a resource on its name alone. */
 export function generatedReplacementHolderAdvice(input: {
   stackName: string;
   logicalId: string;
   change: { desiredName: string; generated?: true } | undefined;
-  /** The resource being replaced, which stays in place. */
   oldPhysicalId: string;
-  /** Its type, which decides how its id is shown (go-to-k/cdkd#6716). */
   oldResourceType: string;
   mask: (text: string) => string;
 }): string {
@@ -137,81 +100,8 @@ export function generatedReplacementHolderAdvice(input: {
 }
 
 /**
- * The plain-CREATE sibling of {@link replacementNameOrigin} (issue
- * [#2902](https://github.com/go-to-k/cdkd/issues/2902)).
- *
- * A CREATE that collides on a name cdkd DERIVED is very likely a resource
- * cdkd itself left behind: `DeletionPolicy: Retain` makes a rollback drop
- * the state record while leaving the resource in AWS (CloudFormation
- * semantics, and deliberate), and cdkd's generated names carry no random
- * component (`generateResourceName`) — so the next deploy asks AWS for
- * exactly the name the orphan still holds, fails, rolls back again, and
- * repeats forever. Before this, the user saw only the bare AWS sentence:
- * nothing named the collision's cause and nothing named a way out, so the
- * reported recovery was hand-deleting resources through the AWS API.
- *
- * CloudFormation never shows this because its generated names carry a
- * random suffix, so a retained orphan cannot collide with a later deploy.
- * The breakage is that combination — CFn's retain semantics with cdkd's
- * deterministic naming — rather than either half, which is why the fix here
- * is a diagnosis and a remedy rather than a behaviour change. Whether cdkd
- * should instead RE-ADOPT the retained resource is issue
- * [#2914](https://github.com/go-to-k/cdkd/issues/2914).
- *
- * Returns `undefined` — leaving the pre-existing wording untouched — for
- * every case it cannot vouch for:
- *
- * - not a CREATE. A replacement collision DOES arrive here — the
- *   `NAMED_REPLACEMENT_COLLISION` throws happen inside `provisionUpdate`,
- *   which the caller invokes inside the same `try`, and this method's own
- *   suite asserts their line was logged. What refuses them is the
- *   `ProvisioningError` check below (they throw `CdkdError`), so deleting
- *   EITHER guard alone leaves the suite green. That does not make this one
- *   dead: a non-CREATE `ProvisioningError` whose message carries
- *   `already exists` — an UPDATE-path sub-resource conflict — would reach
- *   the advice without it, and the replacement message's remedy is to
- *   RENAME, which does not recover an orphan. (An earlier revision of this
- *   comment claimed the throws "never reach this catch at all". Three
- *   reviewers disproved it independently.);
- * - not a name collision — read by EITHER classifier: the ordinary one, or
- *   the replayed one (issue [#3984](https://github.com/go-to-k/cdkd/issues/3984))
- *   for a collision `withRetry` stamped after an attempt that may already have
- *   made the resource. The ordinary one withholds that verdict so no
- *   delete-first site acts on it, which used to silence this advice too —
- *   for the very case it fits best, since the collided resource is then most
- *   likely this create's own, in no state file and so beyond any rollback or
- *   destroy. That case gets its own diagnosis below, and stays a log line;
- * - no physical id on the error (a create that failed BEFORE the AWS call
- *   never names one). At RUNTIME this is subsumed by the next guard --
- *   `looksLikeCdkdGeneratedName` refuses a falsy id on its own first line,
- *   measured: deleting this check ALONE leaves the suite green, deleting
- *   both together reds it. It stays for the TYPE narrowing the message
- *   interpolation needs, and so the refusal is readable here rather than
- *   inferred from another module;
- * - a name cdkd did not derive — a user-supplied name may collide with a
- *   resource of someone else's entirely, and telling that user to
- *   `cdkd import` it would be advice to adopt what this stack does not own.
- *   Kept for the replayed case too: an ambiguous first attempt does not prove
- *   the name was free before it;
- * - a NESTED-STACK child. Its stack name is `<parent>~<logicalId>`, and CDK's
- *   own stack-name rule bars `~`, so no Cloud Assembly stack can ever carry
- *   it — `cdkd import` resolves its target from the assembly and walks
- *   top-level stacks only, so the command would be unrunnable. That is the
- *   same #2610 class this method's `canImport` check exists for, one level
- *   down, so the child takes the delete-only arm.
- *
- * **A cdkd-DERIVED name is not proof the resource is THIS stack's**, which
- * the first revision of this advice assumed. Two ways it is not, both
- * reachable: a globally-namespaced type (`AWS::S3::Bucket` is the documented
- * exception — see `.claude/rules/provider-resource-identity.md`) can collide
- * with ANOTHER ACCOUNT's resource, and because the derivation is predictable
- * that name can be pre-registered by someone else; and the same stack name
- * deployed in two REGIONS derives the same name for a global type, so the
- * collision is with a live resource another state file already owns —
- * importing it would give two stacks one resource, and either `cdkd destroy`
- * would then delete it out from under the other. So the message names the
- * orphan as the LIKELY case rather than the certain one, and asks the reader
- * to confirm ownership before adopting.
+ * Generated names have no random suffix, so a retained orphan collides on every redeploy, unlike
+ * CloudFormation.
  */
 export function orphanedNameCollisionAdvice(
   providerRegistry: ProviderRegistry,
@@ -224,9 +114,8 @@ export function orphanedNameCollisionAdvice(
   if (!(error instanceof ProvisioningError)) return undefined;
   const physicalId = error.physicalId;
   if (!physicalId) return undefined;
-  // Seeing through `withRetry`'s own auxiliary mark ONLY: it sits on the very
-  // link that says "already exists". A provider's auxiliary mark still
-  // refuses, since that collision is on another object, not this name.
+  // See through only withRetry's auxiliary mark; a provider's means the collision is on another
+  // object.
   const replayed = isReplayedNameCollisionFrom(error, logicalId, (link) =>
     isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)
   );
@@ -235,55 +124,21 @@ export function orphanedNameCollisionAdvice(
   if (!looksLikeCdkdGeneratedName(physicalId, logicalId, stackName, getCurrentStackInstanceId())) {
     return undefined;
   }
-  // Implied by the guard above — it returns `false` for a falsy stack name —
-  // but stated so the type system can see it, and so a future change to that
-  // helper cannot make this method read an undefined stack name silently.
   if (!stackName) return undefined;
 
-  // EVERY interpolation goes through this, the prose included and not only
-  // the pasteable command. An earlier revision sanitised the command
-  // alone while `diagnosis` and `deleteArm` printed the raw value, so a name
-  // carrying a control character (which `looksLikeCdkdGeneratedName` accepts,
-  // since its skeleton strips every non-alphanumeric) reached the terminal
-  // unchanged whichever branch was taken.
   const safeId = displaySafe(displayPhysicalId(error.resourceType, physicalId), {
     asciiOnly: true,
   });
   const safeStack = displaySafe(stackName, { asciiOnly: true });
   const safeLogicalId = displaySafe(logicalId, { asciiOnly: true });
-  // The PROSE names each only while its sanitized spelling is inert with its
-  // quotes stripped, and DESCRIBES it otherwise (go-to-k/cdkd#4205): printed
-  // bare, a `;` runs, and inside `displayIdent`'s JSON quotes a `$( )` or a
-  // backtick still runs when the clause is pasted (the display residual
-  // go-to-k/cdkd#3950 tracks), so a description, which runs nothing, is the
-  // spelling for anything else.
+  // Inside JSON quotes $( ) and backticks still run when pasted, so non-inert values are
+  // described, not printed.
   const idShown = isInertUnquoted(safeId);
   const shownId = idShown ? safeId : 'a name that cannot be shown safely here';
   const shownLogicalId = isInertUnquoted(safeLogicalId)
     ? safeLogicalId
     : 'A resource whose logical id cannot be shown safely here';
 
-  // Non-replay arm: the CloudFormation comparison is stated as a DIFFERENCE,
-  // not a similarity, and that is the correction this wording carries. Both engines
-  // leave a `Retain` resource behind on a rollback and drop it from the
-  // stack — but CFn GENERATES names with a random suffix, so its next deploy
-  // asks for a NEW name and succeeds (leaving the old one orphaned but not
-  // blocking). cdkd's derivation has no random component, so its next deploy
-  // asks for the name the orphan still holds. An earlier revision said
-  // "(CloudFormation does the same)" right before the clause where it does
-  // NOT, which in a message announcing a stuck deploy reads as "this is
-  // normal, cdk deploy would stick too" — the opposite of the fact the reader
-  // needs, and false for exactly the population that hits this: a resource
-  // the template did not name. (CFn DOES stick for an explicitly-named one,
-  // which is why the sentence says "unnamed" rather than claiming CFn never
-  // collides.)
-  //
-  // Replay arm: the replayed case names a DIFFERENT cause, so it gets its own diagnosis
-  // rather than the orphan-of-an-earlier-run one, whose Retain story would
-  // misdescribe it: here the holder is most likely what this create's own
-  // earlier attempt made. cdkd records a resource only once its create
-  // returns, so that one is in no state file — no rollback and no
-  // `cdkd destroy` reaches it, and the next deploy collides with it again.
   const diagnosis = replayed
     ? `${shownLogicalId}: the name AWS reports as taken (${shownId}) is most likely held by a ` +
       `resource THIS create made. An earlier attempt of it ended without a clear verdict (a ` +
@@ -305,29 +160,6 @@ export function orphanedNameCollisionAdvice(
     `confirming it holds nothing you need${replayed ? '' : ', since Retain is what kept it'} — ` +
     `and re-deploy.`;
 
-  // Only advise `cdkd import` for a type that can actually be imported.
-  // `runImportForResource` SKIPS a provider with no `import` implementation
-  // (`skipped-no-impl`) rather than failing, so a blanket recommendation
-  // would not break anything — it would just send the user through a command
-  // that reports "provider does not implement import (yet)" and leaves them
-  // where they started. Naming a remedy whose precondition the code never
-  // checks is the defect class issue
-  // [#2610](https://github.com/go-to-k/cdkd/issues/2610) swept, so the
-  // precondition is checked here, through the route `cdkd import` takes for
-  // this template (`importRouteFor`, go-to-k/cdkd#8468): a property the
-  // type's SDK provider leaves to Cloud Control imports through Cloud
-  // Control, which adopts the `--resource` id the command below passes, so
-  // this predicts what that command will do. `properties` is the template
-  // side of the failed create.
-  //
-  // The `catch` is unreachable for the type that got us here, and is kept
-  // rather than removed: `provisionResource` already called `getProvider`
-  // with this same type before the create, to read its timeout floor, so a
-  // throwing lookup would have failed the deploy there instead. Keeping a
-  // catch inside a builder that runs on the failure path costs nothing and
-  // means a future caller cannot turn a diagnostic into a second failure --
-  // but it is NOT a checked precondition, and nothing tests it, because
-  // nothing can drive it.
   let canImport: boolean;
   try {
     canImport =
@@ -338,32 +170,7 @@ export function orphanedNameCollisionAdvice(
     canImport = false;
   }
 
-  // The command is meant to be PASTED, so it gets this repo's established
-  // sanitize / quote / SUPPRESS treatment (`renderDisableCommand` in
-  // `replacement-protection-advice.ts` is the shape). The two halves answer
-  // DIFFERENT questions, and an earlier revision of this comment got the
-  // second one wrong:
-  //
-  // - The shared gate makes the command SAFE TO RUN. A `$()` payload —
-  //   which `looksLikeCdkdGeneratedName` admits, its skeleton stripping every
-  //   non-alphanumeric before comparing — is not inert with its quotes
-  //   stripped, so it prints as a quoted hole (go-to-k/cdkd#4205); quoting it
-  //   held only while the quote parity before the command was even.
-  // - Comparing the SANITISED value against the original decides whether the
-  //   command would name the RIGHT RESOURCE. It is not about printing: the
-  //   prose above already prints the sanitised name in every branch. When
-  //   sanitising CHANGES the value, the command would carry a name AWS does
-  //   not hold, so it is withheld rather than shipped wrong — the same
-  //   reasoning `renderDisableCommand` records.
-  // All THREE values the command carries, not two. The logical id is
-  // interpolated into it as well, and `looksLikeCdkdGeneratedName` admits a
-  // dirty one for the same reason it admits a dirty name — its skeleton
-  // strips every non-alphanumeric — so a control character there produced a
-  // command naming a logical id no template or state record holds. Measured
-  // against production before this line covered it, which is the same defect
-  // the two other comparisons exist for, one field over.
-  // `safeId` is the DISPLAY form, so a secret id (go-to-k/cdkd#6716) never
-  // equals it and its command, which would carry the key, is withheld.
+  // If sanitizing changes any value, withhold the command: it would name the wrong resource.
   const commandNamesTheRightResource =
     safeId === physicalId && safeStack === stackName && safeLogicalId === logicalId;
   const importableTarget = !stackName.includes('~');
@@ -378,15 +185,9 @@ export function orphanedNameCollisionAdvice(
     return `${diagnosis} ${why}, so the way forward is to delete it. ${deleteArm}`;
   }
 
-  // Through the shared gate, on a line of its OWN and last (go-to-k/cdkd#4205):
-  // inlined in the sentence, a `shellQuote`d stack name (from the assembly,
-  // unvalidated) or id ran once the quote parity before it flipped. A value
-  // that is not inert with its quotes stripped is a quoted hole.
   const adopt = pasteableCommand('cdkd import', [
     { value: stackName, hole: 'stack' },
     { flag: '--resource', value: `${logicalId}=${physicalId}`, hole: 'logicalId=physicalId' },
-    // go-to-k/cdkd#8468: the deploy's `--prefer-sdk-route` entries, so the
-    // import routes and records the resource as `canImport` above judged it.
     ...preferSdkRouteArgs(providerRegistry),
   ]);
   const holeNote =
@@ -405,7 +206,6 @@ export function orphanedNameCollisionAdvice(
   );
 }
 
-/** `--prefer-sdk-route <entries>` from the deploy's registry, or nothing. */
 function preferSdkRouteArgs(
   providerRegistry: ProviderRegistry
 ): Array<{ flag: string; value: string; hole: string }> {
@@ -415,16 +215,6 @@ function preferSdkRouteArgs(
     : [{ flag: '--prefer-sdk-route', value: entries.join(','), hole: 'entries' }];
 }
 
-/**
- * True when a failed replacement of `logicalId` was refused by a
- * `NAMED_REPLACEMENT_COLLISION`: its create collided on the name (AWS refused
- * the name another resource holds) or was refused before it was sent. Either
- * way the create made nothing under the generation it asked for, so the record
- * keeps its generation and the retry asks for the same name the refusal names
- * (go-to-k/cdkd#5064). Walks the bounded `.cause` chain, stopping at a link
- * that names another logical id (a nested child's refusal under the parent
- * row's error).
- */
 export function isReplacementNameRefusal(error: unknown, logicalId: string): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 10 && current != null; depth++) {

@@ -49,9 +49,8 @@ export {
   resetEventSourceMappingCreateRetryStateForTests,
 } from './lambda-eventsource/shared.js';
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
-// `FilterCriteria` is left out: an encrypted filter the read cannot decrypt is
-// dropped, so its absence proves nothing (#8234).
+// FilterCriteria is excluded: an undecryptable filter is dropped from the read, so absence proves
+// nothing.
 const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'AmazonManagedKafkaEventSourceConfig',
   'BatchSize',
@@ -82,13 +81,6 @@ const LAMBDA_ESM_READBACK_KEYS: readonly string[] = [
   'TumblingWindowInSeconds',
 ];
 
-/**
- * AWS Lambda Event Source Mapping Provider
- *
- * Implements resource provisioning for AWS::Lambda::EventSourceMapping using the Lambda SDK.
- * WHY: CreateEventSourceMapping is synchronous - the CC API adds unnecessary polling overhead
- * (1s->2s->4s->8s) for an operation that completes immediately.
- */
 export class LambdaEventSourceMappingProvider implements ResourceProvider {
   lambdaClient: LambdaClient;
   createClient: Promise<LambdaClient> | undefined;
@@ -118,13 +110,8 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
         'DocumentDBEventSourceConfig',
         'ScalingConfig',
         'Tags',
-        // #609 backfill — 4 mutable (KMSKeyArn / LoggingConfig /
-        // MetricsConfig / ProvisionedPollerConfig ride both Create
-        // and Update) + 3 the Update API does not take.
-        // StartingPositionTimestamp is create-only in the CFn schema, so
-        // the diff layer replaces the mapping on a change. Queues / Topics
-        // are NOT create-only in the schema, yet CFn refuses a change
-        // (issue #5356), so update() refuses it too.
+        // Queues / Topics are not createOnly in the schema, yet CloudFormation refuses a change,
+        // so update() does too.
         // cfn-verdict: lambda-esm-queues-topics-change-keys (dated in scripts/cfn-verdicts.ts, #8006)
         'KmsKeyArn',
         'LoggingConfig',
@@ -137,39 +124,26 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every property,
-   * audited for what `update()` does when the template drops it. None is left
-   * to the caller's shared line, which says CloudFormation would reset the
-   * value: where cdkd keeps a value CloudFormation was not measured to keep,
-   * `applyUpdate` names it in its own warning instead.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Lambda::EventSourceMapping',
       new Set([
-        // Required, or create-only (a removal replaces the mapping).
         'FunctionName',
         'EventSourceArn',
         'SelfManagedEventSource',
         'StartingPosition',
         'StartingPositionTimestamp',
-        // A removal is a change, which update() refuses (issue #5356).
         'Queues',
         'Topics',
-        // Diffed by their own calls.
         'Tags',
         'SelfManagedKafkaEventSourceConfig',
         'AmazonManagedKafkaEventSourceConfig',
-        // Reset on every source kind.
         'Enabled',
         'FilterCriteria',
         'ScalingConfig',
         'DestinationConfig',
         'MetricsConfig',
         'KmsKeyArn',
-        // Reset where the source kind takes the value; otherwise kept, as
-        // CloudFormation keeps it (measured) or with applyUpdate's warning.
         'BatchSize',
         'MaximumBatchingWindowInSeconds',
         'MaximumRetryAttempts',
@@ -191,16 +165,6 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     this.lambdaClient = awsClients.lambda;
   }
 
-  /**
-   * The client `CreateEventSourceMapping` goes through: SDK retries on, except
-   * a 5xx (`withoutServerErrorRetries`, issue #2080). Separate so every other
-   * call -- and every other provider sharing `getAwsClients().lambda` -- keeps
-   * the full SDK retry. Built in the shared client's REGION (read from it, as
-   * `config.region()` resolves it), so the create cannot land in another
-   * region than the calls around it. The PROMISE is cached, so two creates on
-   * a cold provider build one client; a rejected region read is not cached,
-   * so the next create retries it.
-   */
   getCreateClient(): Promise<LambdaClient> {
     this.createClient ??= this.lambdaClient.config.region().then(
       (region) =>
@@ -213,25 +177,11 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     return this.createClient;
   }
 
-  /**
-   * The masked sinks ONE `create()` / `update()` / `delete()` logs and
-   * refuses through
-   * (issue #2177, `.claude/rules/provider-masking.md`): `createMaskedLogSinks`
-   * over the context's masker, extended by `withDerivedNameMasks` so a short
-   * secret-derived `FunctionName`, or the bare name inside a secret ARN, is
-   * masked where AWS quotes it back. The
-   * physical id is an AWS-assigned UUID, so no recorded name needs a needle.
-   * Built per call; never cached on the provider, which serves concurrent
-   * resources.
-   */
   operationSinks(
     maskSecrets: MaskerFn | undefined,
     properties: Record<string, unknown>,
     previousProperties?: Record<string, unknown>
   ): MaskedLogSinks {
-    // `FunctionName` is mutable in place, so on update() the previous side
-    // names a function AWS may still quote. Each as written and by its bare
-    // name: AWS may quote the function by name, not by ARN.
     const pairs: Array<readonly [unknown, string | undefined]> = [];
     for (const raw of [properties['FunctionName'], previousProperties?.['FunctionName']]) {
       if (typeof raw !== 'string') continue;
@@ -241,25 +191,8 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
   }
 
   /**
-   * The `create()` / `update()` / `delete()` failure wrap. A method, so
-   * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text, which can quote a rejected
-   * request value back (a source
-   * ARN, a Kafka bootstrap server, a filter pattern), goes to `debug` through `log`,
-   * masked both raw and as the finished line (issue #2177). The wrap is stamped
-   * `markRedactedCause`, so retry classification reads the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error keeps the masked pass-through of the
-   * shared `wrapMaskedAwsError`, which stamps when the mask changed the text
-   * (the #4244 class); a non-`Error` throw keeps its masked text, unstamped.
-   * The delete checks `ResourceNotFoundException` by type before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * AWS error text is persisted and can quote request values, so only its class reaches `build`,
+   * which runs twice: keep it side-effect free and pass `cause`.
    */
   wrapMaskedError(
     log: MaskedLogSinks,
@@ -284,7 +217,6 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -367,7 +299,6 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, properties, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return LAMBDA_ESM_READBACK_KEYS;
   }
@@ -394,7 +325,6 @@ export class LambdaEventSourceMappingProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /** go-to-k/cdkd#7977: whether no mapping has the UUID `physicalId`. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

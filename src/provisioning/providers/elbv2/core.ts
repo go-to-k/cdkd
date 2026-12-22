@@ -40,27 +40,7 @@ import { loadBalancerCreatePreflight } from './load-balancer.js';
 import { targetGroupCreatePreflight } from './target-group.js';
 import { listenerCreatePreflight } from './listener.js';
 
-/**
- * The failure wrap this provider's create, update and delete catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * masker, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}), so a create-first
- * replacement still recognises the collision, except from a post-create
- * wiring step's failure ({@link markAuxiliaryFailure}), where "it" would read
- * as this resource (#3826). A cdkd-authored or transport
- * error keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
- * an AWS one, unstamped (it has no chain). A delete catch tests not-found
- * before it wraps.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
- */
+/** `build` must pass `error` as `cause` and be side-effect free: it runs twice. */
 export function wrapCaughtError(
   this: ELBv2Provider,
   mask: MaskerFn,
@@ -85,14 +65,7 @@ export function getClient(this: ELBv2Provider): ElasticLoadBalancingV2Client {
   return this.elbv2Client;
 }
 
-/**
- * Wait for each Lambda target of a `lambda`-type target group to be
- * `State=Active` before RegisterTargets (go-to-k/cdkd#5002).
- * `LambdaFunctionProvider.create` returns while the function is `Pending`,
- * and registering a `Pending` function is rejected ("not in Active state").
- * The wait lives here, not in the Lambda provider, so no other deploy path
- * pays for it; any other target type returns before a Lambda client exists.
- */
+/** RegisterTargets rejects a Lambda still `Pending`, which the Lambda create can return. */
 export async function waitForLambdaTargetsActive(
   this: ELBv2Provider,
   logicalId: string,
@@ -101,7 +74,6 @@ export async function waitForLambdaTargetsActive(
 ): Promise<void> {
   if (targetType !== 'lambda') return;
   for (const target of targets) {
-    // `arn:<partition>:lambda:<region>:<account>:function:<name>[:<qualifier>]`
     const parts = typeof target.Id === 'string' ? target.Id.split(':') : [];
     if (parts[0] !== 'arn' || parts[2] !== 'lambda' || !parts[3]) {
       this.logger.debug(
@@ -134,22 +106,6 @@ export async function waitForLambdaTargetsActive(
   }
 }
 
-/**
- * A {@link RetryLogger} for this provider's `withRetry` calls, bound to the
- * caller's secret masker (issue #2050).
- *
- * Thin wrapper over the shared {@link createMaskedRetryLogger} so the two
- * providers that need it cannot drift apart — see that module for why the
- * factory is shared rather than hand-rolled per file, and for the full
- * rationale on why `warn` is threaded rather than omitted.
- *
- * WHY NOT A `maskSecrets` OPTION ON `withRetry` (issue #2050 acceptance
- * item 3): `RetryLogger` is a structural type any caller can already satisfy
- * with a masking object — `drift.ts`'s revert has done exactly that since
- * issue #1914 — so the option would be a SECOND spelling of one intent
- * across ~50 existing call sites, and two spellings is how a later author
- * reaches for the unmasked one.
- */
 export function maskedRetryLogger(
   this: ELBv2Provider,
   maskSecrets: SecretMasker | undefined
@@ -158,18 +114,8 @@ export function maskedRetryLogger(
 }
 
 /**
- * Mask a caught AWS error's message before it is interpolated into a line
- * this provider logs (issue #2050, review round 2). A thrown `create()` /
- * `update()` / `delete()` failure goes through {@link wrapCaughtError}
- * instead, which names an AWS-authored failure by its class and masks the
- * rest the same way; the wrap is stamped when it withholds or masks.
- *
- * Masks `error.message` rather than the assembled sentence ON PURPOSE. The
- * two are NOT equivalent: handing the masker the raw message can reach
- * `maskSecretsInText`'s WHOLE-VALUE arm, which matches at ANY length, while
- * a longer assembled sentence can only ever reach the SUBSTRING arm, which
- * ignores needles below 4 characters. See `SecretMaskingContext` in
- * `src/types/resource.ts`.
+ * Mask `error.message` alone, not the sentence: only a whole-value match catches secrets under 4
+ * characters.
  */
 export function maskErrorMessage(
   this: ELBv2Provider,
@@ -177,19 +123,9 @@ export function maskErrorMessage(
   maskSecrets: SecretMasker | undefined
 ): string {
   const mask = maskerOrIdentity(maskSecrets);
-  // `.detail`: the same text, without out-throwing the cleanup catch it runs
-  // in on a value `String()` cannot convert (go-to-k/cdkd#3361).
   return mask(describeAwsFailure(error).detail);
 }
 
-/**
- * The cleanup-failure text a partial-create `warn` quotes after `head`, with
- * its closing period (go-to-k/cdkd#2319). An AWS-authored failure is named by
- * its CLASS at warn, since a denied `Delete*` names the caller's assumed-role
- * ARN; AWS's own text goes to `debug` under the same `head`, masked. A
- * cdkd-authored or transport error keeps its text, masked as
- * {@link maskErrorMessage} does.
- */
 export function cleanupFailureText(
   this: ELBv2Provider,
   head: string,
@@ -204,10 +140,8 @@ export function cleanupFailureText(
 }
 
 /**
- * Whether a delete's `error` means its target is gone. go-to-k/cdkd#4606: a
- * journaled orphan's delete settles as done when it is gone, clearing its
- * only record, so only the type's own not-found error NAME counts there; a
- * record's own delete keeps the looser match.
+ * A journaled orphan's delete clears its only record, so only the type's not-found error NAME
+ * means gone.
  */
 export function isDeleteTargetGone(
   this: ELBv2Provider,
@@ -220,12 +154,6 @@ export function isDeleteTargetGone(
     : this.isNotFoundError(error);
 }
 
-/**
- * A delete whose target ELBv2 reports gone. go-to-k/cdkd#4606: a journaled
- * orphan already gone settles with exit 0, so it is named once at info
- * (masked by the caller's printing bag); a record's own delete keeps the
- * quiet `debugText`.
- */
 export function logDeleteTargetGone(
   this: ELBv2Provider,
   context: DeleteContext | undefined,
@@ -243,12 +171,9 @@ export function logDeleteTargetGone(
   }
 }
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-
 /**
- * `create()`'s pre-flight, per type: the same function each type's create
- * runs before its first AWS call. It makes no call, so a destroy-then-create
- * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old
+ * resource.
  */
 export function createPreflight(
   logicalId: string,
@@ -271,21 +196,6 @@ export function createPreflight(
   }
 }
 
-/**
- * `create()` reads `context` for ONE thing: `maskSecrets` (issue #2050). The
- * Listener create path runs a post-create `ModifyListenerAttributes` through
- * `withRetry`, whose per-attempt `debug` line and give-up `warn` summary
- * interpolate the AWS message verbatim — and that payload is built from
- * RESOLVED template properties. See {@link maskedRetryLogger}.
- *
- * The LoadBalancer arm receives it too (issue #2063). It runs no `withRetry`,
- * but it has the two surfaces that do not need one: the `ProvisioningError`
- * its catch throws (printed at ERROR — DEFAULT verbosity — by
- * `deploy-engine.ts`) and its partial-create cleanup `warn`. Its payload is
- * `Name` / `Subnets` / `SecurityGroups` / `LoadBalancerAttributes` values /
- * `Tags` values straight out of the resolved bag, and AWS quotes a rejected
- * value back.
- */
 export async function create(
   this: ELBv2Provider,
   logicalId: string,
@@ -315,19 +225,6 @@ export async function create(
   }
 }
 
-/**
- * `context` is read for ONE thing today: `maskSecrets` (issue #2050) — the
- * update-path twin of the `create()` note above.
- *
- * The catch below is the LoadBalancer arm's masking site (issue #2063), and
- * the reason that arm needs no `maskSecrets` parameter of its own.
- * `updateLoadBalancer` has no try/catch: its `ModifyLoadBalancerAttributes` /
- * `SetSubnets` / `SetSecurityGroups` / `AddTags` rejections — every one of
- * them built from the resolved `properties` bag — propagate RAW to here.
- * The sibling arms wrap their own errors into a `ProvisioningError` first,
- * so the `CdkdError` passthrough short-circuits them and this frame masks
- * only what actually escapes unwrapped.
- */
 export async function update(
   this: ELBv2Provider,
   logicalId: string,
@@ -347,14 +244,10 @@ export async function update(
       context
     );
   } catch (error) {
-    // Pass through every cdkd-typed error untouched: ResourceUpdateNotSupportedError
-    // is control flow the deploy engine matches BY CLASS, and an inner
-    // ProvisioningError already carries better context than a re-wrap.
+    // Rethrow cdkd errors as is: the deploy engine matches ResourceUpdateNotSupportedError by
+    // class.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
-    // The LoadBalancer arm has no wrap of its own, and AWS echoes its ARN,
-    // which carries a pre-rotation secret-derived name the deploy's masker
-    // never resolved (go-to-k/cdkd#4339).
     const mask =
       resourceType === 'AWS::ElasticLoadBalancingV2::LoadBalancer'
         ? recordedNameMask(
@@ -452,30 +345,7 @@ export async function deleteImpl(
   }
 }
 
-/**
- * go-to-k/cdkd#4606: whether the load balancer, target group or listener a
- * failed CREATE journaled is the one the record under the same logical id
- * holds (a fix-forward that created a new one there).
- *
- * The identity is the ARN, the physical id on both routes. Its last
- * segment(s) are an id AWS mints per create, so even a load balancer or
- * target group re-created under the same NAME gets another ARN, and none of
- * the three can be renamed: two distinct ARNs of one type name two distinct
- * resources. The name alone is no identity (it is reusable once the holder
- * is deleted), so anything but the type's ARN form is `'unknown'`, as are
- * two ARNs outside the stack's region or of different partitions or
- * accounts. Equal ARNs are `'same'` without a read. After the client-region
- * check, the record's ARN must read back as itself (else `'unknown'`); the
- * journaled one is then `'different'` when it reads back as itself or AWS
- * reports it gone (a listener whose load balancer was deleted included),
- * `'same'` when it reads back as the record's, and `'unknown'` for any
- * other answer.
- *
- * SDK-routed resources only: the settle asks the provider the journaled
- * operation was provisioned by, and only this provider's creates journal
- * one (`markCreatedBeforeFailure`, when the wiring-failure cleanup could
- * not delete what the create made).
- */
+/** Compare ARNs, never names (names are reusable); answer `unknown` whenever unsure. */
 export async function isSameResource(
   this: ELBv2Provider,
   journaledPhysicalId: string,
@@ -500,12 +370,7 @@ export async function isSameResource(
     : 'unknown';
 }
 
-/**
- * The ARN `Describe*` reports for `arn` of `resourceType`, or `undefined`
- * when ELBv2 reports it gone by the type's own not-found error NAME. Any
- * other failure, and a response naming no single resource, throws: "could
- * not read" never reads as "gone".
- */
+/** Only the type's not-found error name means gone; "could not read" must throw. */
 export async function readElbv2ArnIfExists(
   this: ELBv2Provider,
   resourceType: string,
@@ -552,9 +417,6 @@ export async function readElbv2ArnIfExists(
   return found[0];
 }
 
-/**
- * Check if an error indicates the resource was not found
- */
 export function isNotFoundError(this: ELBv2Provider, error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = (error.message || '').toLowerCase();

@@ -25,69 +25,41 @@ import type { ResourceChange, StackState } from '../../../types/state.js';
 
 export { referencedLogicalIds };
 
-/**
- * The diff `cdkd refactor` plans against: `computeStackDiff`'s changes for one
- * stack over a given record. Injected so the planner is testable without AWS.
- */
 export type RefactorDiffFn = (state: StackState) => Promise<{
   changes: Map<string, ResourceChange>;
   blocking: string[];
 }>;
 
-/** A rename the confirming diff rejected, with the properties it would change. */
 export interface DifferingRename {
   rename: ProposedRename;
-  /** The property paths (or attributes) the next deploy would change. */
   paths: string[];
 }
 
-/** A detected rename left out, with the reason. */
 export interface SkippedRename {
   rename: ProposedRename;
   reason: string;
 }
 
-/** What `cdkd refactor` will do to one stack, and why it leaves the rest. */
 export interface StackRefactorPlan {
   stackName: string;
   region: string;
-  /** The record's ETag the plan was computed from; the apply refuses any other. */
   etag: string;
-  /** Renames the confirming diff showed to be no-change. */
   renames: ProposedRename[];
-  /**
-   * Detected look-alikes whose properties differ, or that reference a resource
-   * the next deploy changes (go-to-k/cdkd#6097): left for the deploy.
-   */
   differing: DifferingRename[];
-  /** Detected renames left out for another reason (a rollback-orphan record). */
   skipped: SkippedRename[];
   ambiguous: AmbiguousGroup[];
-  /** User-named pairs refused, including those whose properties differ. */
   refusedOverrides: RefusedOverride[];
-  /**
-   * Template resources that reference a renamed one and still change after
-   * the renames: a warning that a named pair may be the wrong way round.
-   */
   stillChanging: string[];
   template: CloudFormationTemplate;
-  /**
-   * The DELETE and CREATE rows no in-stack rename took, the candidates for a
-   * move between stacks (go-to-k/cdkd#5202). A look-alike whose properties
-   * differ stays a candidate: its match may be in another stack.
-   */
+  /** Differing look-alikes stay move candidates: their match may be in another stack. */
   unpaired: { creates: RefactorCreateSide[]; deletes: RefactorDeleteSide[] };
-  /** Records moving out of this stack to another (filled by `planMoves`). */
   movesOut: ProposedMove[];
-  /** Records moving into this stack from another (filled by `planMoves`). */
   movesIn: ProposedMove[];
-  /** The record the plan read, for the move confirmation; never saved. */
+  /** The record the plan read, for move confirmation; never save it. */
   state: StackState;
-  /** The stack's diff, for the move confirmation. */
   diff: RefactorDiffFn;
 }
 
-/** A record moving between two stacks of one environment. */
 export interface ProposedMove {
   fromStack: string;
   fromRegion: string;
@@ -99,7 +71,6 @@ export interface ProposedMove {
   source: 'detected' | 'override';
 }
 
-/** The changes a rename's new logical id still shows, as paths. */
 function changedPaths(change: ResourceChange | undefined): string[] {
   if (change === undefined) return ['(not in the diff)'];
   const paths = (change.propertyChanges ?? []).map((p) => p.path);
@@ -107,14 +78,6 @@ function changedPaths(change: ResourceChange | undefined): string[] {
   return paths.length > 0 ? paths : [`(${change.changeType})`];
 }
 
-/**
- * Plan one stack's refactor from its record and template (go-to-k/cdkd#5201).
- *
- * Every proposed rename is applied to an in-memory copy of the record and
- * kept only when the diff over it shows the new logical id unchanged; a
- * look-alike group the proposal could not split is then split by the same
- * diff, pair by pair. Nothing here writes.
- */
 export async function planStackRefactor(input: {
   stackName: string;
   region: string;
@@ -126,8 +89,6 @@ export async function planStackRefactor(input: {
   recovery?: LockRecoveryContext;
 }): Promise<StackRefactorPlan> {
   const { stackName, region, state, etag, template, overrides, diff, recovery } = input;
-  // The plan reads the rollback-orphan records and the rename rewrites them,
-  // so a container or row no reader can use is refused, never carried.
   refuseMalformedOrphans(state, stackName, region, recovery);
   refuseMalformedOrphanRecords(state, stackName, region, recovery);
 
@@ -141,8 +102,6 @@ export async function planStackRefactor(input: {
     );
   }
 
-  // A rollback-orphan record (`orphans`) is re-adopted by the next deploy
-  // under its own logical id, so its CREATE row is not a free destination.
   const orphanIds = new Set(
     (Array.isArray(state.orphans) ? state.orphans : [])
       .map((o) => (o !== null && typeof o === 'object' ? o.logicalId : undefined))
@@ -184,13 +143,8 @@ export async function planStackRefactor(input: {
     return false;
   });
 
-  // Keep only the renames the diff over the renamed record shows unchanged,
-  // re-diffing after each drop: a dropped rename can be what a kept one's
-  // reference resolved through. With `checkReferences`, also drop one whose
-  // new side references a resource the diff still changes (go-to-k/cdkd#6097):
-  // as in `cdk refactor`, that is a new resource (a Lambda version after a code
-  // change), not a renamed one. Only once every pair is settled, since a
-  // look-alike the loop below has yet to split still reads as a CREATE.
+  // `checkReferences` only after all pairs are settled: a look-alike not yet split still reads as
+  // a CREATE.
   const confirm = async (
     proposed: readonly ProposedRename[],
     checkReferences = false
@@ -229,13 +183,6 @@ export async function planStackRefactor(input: {
 
   let { kept: renames, changes: confirmed } = await confirm(candidates);
 
-  // Split a look-alike group with the diff itself: try each new logical id
-  // against each old one, on top of the renames already kept, and pair the
-  // ones that match exactly one way. Two resources that differ only in what
-  // they reference look alike to the proposal (an unresolved reference
-  // matches anything) and are told apart here. Bounded, so a large group
-  // costs at most MAX_TRIAL_DIFFS diffs; what the budget does not reach
-  // stays ambiguous, which writes nothing.
   let ambiguous = proposal.ambiguous;
   let budget = MAX_TRIAL_DIFFS;
   for (;;) {
@@ -303,9 +250,6 @@ export async function planStackRefactor(input: {
     ({ kept: renames, changes: confirmed } = await confirm(renames, true));
   }
 
-  // A resource that references a renamed one and still changes after the
-  // renames points at a pair that may be wrong: a mapping file can name two
-  // look-alikes the wrong way round, and each still shows no change itself.
   const renamedTo = new Set(renames.map((r) => r.to));
   const stillChanging =
     confirmed === undefined
@@ -356,7 +300,6 @@ export async function planStackRefactor(input: {
   };
 }
 
-/** The most trial diffs one stack's look-alike groups may cost. */
 const MAX_TRIAL_DIFFS = 64;
 
 export function toLogicalIdRenames(renames: readonly ProposedRename[]): LogicalIdRename[] {

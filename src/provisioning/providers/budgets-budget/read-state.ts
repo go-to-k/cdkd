@@ -25,31 +25,8 @@ import {
 } from './shared.js';
 
 /**
- * Read the budget back in the CFn property shape (go-to-k/cdkd#5183), for
- * `cdkd drift` and the deploy-time `observedProperties` capture:
- * `DescribeBudget`, `DescribeNotificationsForBudget`, one
- * `DescribeSubscribersForNotification` per notification, and
- * `ListTagsForResource`.
- *
- * Only CFn `BudgetData` members are emitted. `CalculatedSpend`,
- * `LastUpdatedTime`, `HealthStatus`, `AutoAdjustData.LastAutoAdjustTime` and
- * `HistoricalOptions.LookBackAvailablePeriods` change on their own and
- * would read as drift. Amounts come back as numbers (AWS returns `"1.0"`,
- * a CDK template `1`), dates as ISO strings. `ThresholdType` is emitted only
- * when it is not the default `PERCENTAGE`, the shape a template that omits
- * it records. Order and the default are left to
- * {@link getDriftUnorderedPaths} and {@link canonicalizeDriftProperties},
- * which see both sides.
- *
- * `DescribeBudget` answers in one of two filter shapes, never both
- * (measured live, see PR #5188): with `ShowFilterExpression: true` it
- * returns `FilterExpression` + `Metrics` and no `CostFilters` / `CostTypes`,
- * even for a budget created with `CostFilters`; without it, the legacy
- * `CostFilters` + `CostTypes` and no `FilterExpression`. The read asks for
- * the shape the recorded properties declare ({@link declaresLegacyFilterShape}),
- * so an unchanged budget compares clean and `drift --revert`, which sends
- * the readback for every member that did not drift, sends `UpdateBudget`
- * the shape the template was deployed with, never an unfiltered budget.
+ * DescribeBudget returns either FilterExpression/Metrics or CostFilters/CostTypes; request the
+ * recorded shape or --revert drops filters.
  */
 export async function readCurrentState(
   this: BudgetsBudgetProvider,
@@ -62,8 +39,6 @@ export async function readCurrentState(
   const accountId = await this.resolveAccountId();
   const client = this.getClient();
 
-  // The Budgets namespace is global (see the class doc), so a NotFound is
-  // trustworthy from any region.
   const describe = async (): Promise<Budget | ResourceNotFound | undefined> => {
     try {
       const response = await client.send(
@@ -82,9 +57,7 @@ export async function readCurrentState(
   const budget = await describe();
   if (budget === RESOURCE_NOT_FOUND || budget === undefined) return budget;
 
-  // A NotFound from a later call is either "none of these" or the budget
-  // going away mid-read: ask again, so a deleted budget reads as deleted
-  // rather than as a budget whose notifications were all removed.
+  // A later NotFound may mean the budget was deleted mid-read, so describe again.
   const notifications = await this.listNotifications(accountId, physicalId);
   if (notifications === undefined && (await describe()) === RESOURCE_NOT_FOUND) {
     return RESOURCE_NOT_FOUND;
@@ -133,11 +106,6 @@ export async function readCurrentState(
   };
 }
 
-/**
- * Every notification on the budget, or `undefined` on a `NotFoundException`:
- * no notification, or the budget went away mid-read (`readCurrentState`
- * tells the two apart).
- */
 export async function listNotifications(
   this: BudgetsBudgetProvider,
   accountId: string,
@@ -165,11 +133,6 @@ export async function listNotifications(
   return out;
 }
 
-/**
- * Every subscriber of one notification, or `undefined` on a
- * `NotFoundException`: the notification was removed between the two reads,
- * so `readCurrentState` leaves it out rather than report it subscriber-less.
- */
 export async function listSubscribers(
   this: BudgetsBudgetProvider,
   accountId: string,
@@ -206,7 +169,6 @@ export async function listSubscribers(
   return out;
 }
 
-/** The CFn `BudgetData` members of a `DescribeBudget` response (see {@link readCurrentState}). */
 export function budgetFromSdk(
   this: BudgetsBudgetProvider,
   budget: Budget
@@ -252,13 +214,8 @@ export function budgetFromSdk(
 }
 
 /**
- * `DescribeBudget` returns the current and future `PlannedBudgetLimits`
- * only, so a period that has ended drops out of the readback while the
- * baseline keeps it. Drop from the BASELINE each key the readback lacks
- * whose period start (the key, in epoch seconds) is already past: that
- * absence is not drift, and `drift --revert`, which sends this baseline,
- * must not send an elapsed period either. A FUTURE key the readback lacks
- * stays, and is reported.
+ * DescribeBudget drops elapsed PlannedBudgetLimits periods; drop them from the baseline so
+ * --revert never sends one.
  */
 export async function canonicalizeDriftPair(
   this: BudgetsBudgetProvider,
@@ -270,13 +227,6 @@ export async function canonicalizeDriftPair(
   return { baseline: dropElapsedPlannedLimits(baseline, aws, Date.now()), aws };
 }
 
-/**
- * Adopt an existing budget into cdkd state.
- *
- * Lookup order:
- *  1. `--resource` override or `Properties.Budget.BudgetName` → verify via
- *     `DescribeBudget`.
- */
 export async function importImpl(
   this: BudgetsBudgetProvider,
   input: ResourceImportInput
@@ -304,10 +254,5 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a
-  // budget reaching here needs an explicit `--resource` override.
   return null;
 }

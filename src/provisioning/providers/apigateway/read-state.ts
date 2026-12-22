@@ -27,29 +27,12 @@ import {
   driftCfnMethodChildShape,
 } from './method-cfn-shape.js';
 
-/**
- * Authorizer `ProviderARNs` and Method `AuthorizationScopes` are unordered:
- * the update path diffs them as multisets ({@link listPatchOps}) and sends
- * nothing for a reorder, and AWS returns them in append order, so a
- * template reorder would otherwise read as drift that `--revert` can never
- * clear on the template-`properties` baseline (go-to-k/cdkd#5408).
- */
-/**
- * RestApi: a `Policy` written as JSON text is parsed, as the read-back is.
- *
- * Method `AuthorizationScopes` is a set on the update path (see
- * `updateMethod`), so a repeated scope is compared once: a template
- * declaring `['a', 'a']` against a live `['a']` is not drift
- * (go-to-k/cdkd#5408). Pure; returns the input when nothing applies.
- */
 export function canonicalizeDriftProperties(
   this: ApiGatewayProvider,
   resourceType: string,
   properties: Record<string, unknown>
 ): Record<string, unknown> {
   if (resourceType === 'AWS::ApiGateway::RestApi') {
-    // A Policy the template wrote as JSON TEXT is compared as the document
-    // the read-back parses it into (go-to-k/cdkd#6139).
     const key = 'Policy';
     const policy = properties[key];
     if (typeof policy !== 'string') return properties;
@@ -60,16 +43,12 @@ export function canonicalizeDriftProperties(
     }
   }
   if (resourceType !== 'AWS::ApiGateway::Method') return properties;
-  // A baseline an older cdkd captured holds `Integration` / `MethodResponses`
-  // in the SDK's shape; both sides are compared in CloudFormation's, with
-  // responses in status-code order (go-to-k/cdkd#8690).
   const shaped = driftCfnMethodChildShape(properties);
   const scopes = shaped['AuthorizationScopes'];
   if (!Array.isArray(scopes) || new Set(scopes).size === scopes.length) return shaped;
   return { ...shaped, AuthorizationScopes: [...new Set(scopes)] };
 }
 
-/** RestApi's write-only inputs are never read back (go-to-k/cdkd#6139). */
 export function getDriftUnknownPaths(this: ApiGatewayProvider, resourceType: string): string[] {
   return resourceType === 'AWS::ApiGateway::RestApi' ? [...REST_API_WRITE_ONLY_PATHS] : [];
 }
@@ -89,7 +68,6 @@ const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
     'Type',
   ],
   'AWS::ApiGateway::Deployment': ['Description'],
-  // AuthorizerId / AuthorizationScopes are gated on the authorization type.
   'AWS::ApiGateway::Method': [
     'ApiKeyRequired',
     'AuthorizationType',
@@ -115,7 +93,6 @@ const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
     'Tags',
     'Version',
   ],
-  // MethodSettings is rebuilt from the template's entries: template-gated.
   'AWS::ApiGateway::Stage': [
     'AccessLogSetting',
     'CacheClusterEnabled',
@@ -132,7 +109,6 @@ const DRIFT_READBACK_KEYS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function getDriftReadbackKeys(this: ApiGatewayProvider, resourceType: string): string[] {
   return [...(DRIFT_READBACK_KEYS[resourceType] ?? [])];
 }
@@ -140,24 +116,10 @@ export function getDriftReadbackKeys(this: ApiGatewayProvider, resourceType: str
 export function getDriftUnorderedPaths(this: ApiGatewayProvider, resourceType: string): string[] {
   if (resourceType === 'AWS::ApiGateway::Authorizer') return ['ProviderARNs'];
   if (resourceType === 'AWS::ApiGateway::Method') return ['AuthorizationScopes'];
-  // API Gateway lists a REST API's binary media types in its own order.
   if (resourceType === 'AWS::ApiGateway::RestApi') return ['BinaryMediaTypes'];
   return [];
 }
 
-/**
- * Read the AWS-current API Gateway resource configuration in CFn-property
- * shape.
- *
- * **Coverage**:
- *   - `AWS::ApiGateway::Account` → `GetAccount` for `CloudWatchRoleArn`.
- *   - `AWS::ApiGateway::Method` → `GetMethod`. PhysicalId is the composite
- *     `restApiId|resourceId|httpMethod`, so we have everything needed
- *     without `Properties`.
- *   - `AWS::ApiGateway::Authorizer` / `Resource` / `Deployment` / `Stage`:
- *     each uses `properties.RestApiId` (passed through PR G's signature
- *     extension) to issue the appropriate `Get*` call.
- */
 export async function readCurrentState(
   this: ApiGatewayProvider,
   physicalId: string,
@@ -200,11 +162,6 @@ export async function readCurrentStateAuthorizer(
     const result: Record<string, unknown> = { RestApiId: restApiId };
     result['Name'] = resp.name ?? '';
     if (resp.type !== undefined) result['Type'] = resp.type;
-    // AuthType is a customer-defined label (free-form string used by
-    // OpenAPI import/export tooling, no functional impact on the
-    // deployed authorizer). Emit-when-present so an Authorizer that
-    // never set AuthType does not grow a phantom field that would
-    // round-trip into drift.
     if (resp.authType !== undefined) result['AuthType'] = resp.authType;
     result['ProviderARNs'] = resp.providerARNs ? [...resp.providerARNs] : [];
     result['AuthorizerUri'] = resp.authorizerUri ?? '';
@@ -214,7 +171,6 @@ export async function readCurrentStateAuthorizer(
     if (resp.authorizerResultTtlInSeconds !== undefined) {
       result['AuthorizerResultTtlInSeconds'] = resp.authorizerResultTtlInSeconds;
     }
-    // Only a JWT authorizer carries one; emit-when-present like AuthType.
     if (resp.jwtConfiguration !== undefined) {
       result['JwtConfiguration'] = fromSdkJwtConfiguration(resp.jwtConfiguration);
     }
@@ -284,8 +240,6 @@ export async function readCurrentStateStage(
     if (resp.stageName !== undefined) result['StageName'] = resp.stageName;
     result['DeploymentId'] = resp.deploymentId ?? '';
     result['Description'] = resp.description ?? '';
-    // #609 backfill: emit-when-present (do NOT emit a default when absent,
-    // so a stage that never set these does not surface phantom drift).
     if (resp.tracingEnabled !== undefined) result['TracingEnabled'] = resp.tracingEnabled;
     if (resp.variables !== undefined) result['Variables'] = resp.variables;
     if (resp.cacheClusterEnabled !== undefined) {
@@ -324,16 +278,8 @@ export async function readCurrentStateStage(
       }
       result['CanarySetting'] = canary;
     }
-    // MethodSettings (issue #966): rebuild the CFn list shape from the
-    // get-stage `methodSettings` map, iterating the STATE's entries so the
-    // list order matches the baseline (the drift comparator walks arrays
-    // positionally) and emitting only the fields the state entry declares
-    // (get-stage returns every setting with its default filled in, which
-    // would otherwise surface phantom drift on undeclared fields).
-    // NOTE this deliberately does NOT require `resp.methodSettings` to be
-    // present: when every override was removed out-of-band, the entries
-    // still emit (with the declared fields absent) so the drift surfaces
-    // instead of the key silently dropping out of the comparison.
+    // Iterate state entries and declared fields only (positional compare, AWS fills defaults); run
+    // even without `resp.methodSettings`.
     const stateMethodSettings = properties?.['MethodSettings'] as
       | CfnStageMethodSetting[]
       | undefined;
@@ -353,7 +299,6 @@ export async function readCurrentStateStage(
         return entry;
       });
     }
-    // go-to-k/cdkd#6696: `aws:` keys are AWS-managed, as on the RestApi read.
     result['Tags'] = Object.entries(resp.tags ?? {})
       .filter(([key]) => !key.startsWith('aws:'))
       .map(([Key, Value]) => ({ Key, Value }));
@@ -397,40 +342,22 @@ export async function readCurrentStateMethod(
     if (resp.authorizationType !== undefined) {
       result['AuthorizationType'] = resp.authorizationType;
     }
-    // Class 1 (type-discriminator-dependent fields, see
-    // docs/provider-rules.md#readcurrentstate-for-drift-detection). AuthorizerId is only valid
-    // when AuthorizationType is CUSTOM or COGNITO_USER_POOLS — AWS
-    // rejects PutMethod with "Invalid authorizer ID specified" or
-    // "Authorizer not found" when sent on AuthorizationType=NONE /
-    // AWS_IAM. Emitting `''` as a placeholder on a NONE method would
-    // make `cdkd drift --revert`'s round-trip push that empty value
-    // back as Method.update's `/authorizerId` patch. Drift
-    // detection is not lost: a NONE method cannot legally have
-    // AuthorizerId on AWS, so a console-side ADD is impossible.
+    // AWS rejects AuthorizerId on NONE/AWS_IAM methods, so no `''` placeholder there: `drift
+    // --revert` would send it back.
     const authType = resp.authorizationType;
     if (authType === 'CUSTOM' || authType === 'COGNITO_USER_POOLS') {
       result['AuthorizerId'] = resp.authorizerId ?? '';
     }
-    // Same Class 1 gate: AWS refuses scopes on any other authorization
-    // type. Emitted (`[]` when none) so drift sees a console-side scope
-    // change and `--revert` diffs against the LIVE scopes rather than an
-    // absent key, which would `add` every recorded scope
-    // (go-to-k/cdkd#5408).
+    // Emit `[]` when none, so `drift --revert` diffs against live scopes instead of re-adding
+    // every recorded one.
     if (authType === 'COGNITO_USER_POOLS') {
       result['AuthorizationScopes'] = resp.authorizationScopes ? [...resp.authorizationScopes] : [];
     }
-    // go-to-k/cdkd#6696: emitted with the value an unset field has (as
-    // updateMethod sends on a removal). An out-of-band set of a
-    // never-declared ApiKeyRequired / OperationName / RequestValidatorId
-    // shows as drift; one of the two maps does not, as drift skips an
-    // undeclared key captured empty.
     result['ApiKeyRequired'] = resp.apiKeyRequired ?? false;
     result['OperationName'] = resp.operationName ?? '';
     result['RequestValidatorId'] = resp.requestValidatorId ?? '';
     result['RequestParameters'] = resp.requestParameters ?? {};
     result['RequestModels'] = resp.requestModels ?? {};
-    // CloudFormation's shape, as the template and `updateMethod` read it
-    // (go-to-k/cdkd#8690); `{}` is a method without an integration.
     result['Integration'] = cfnMethodIntegration(resp.methodIntegration ?? {});
     result['MethodResponses'] = cfnMethodResponses(resp.methodResponses ?? {});
     return result;
@@ -440,48 +367,14 @@ export async function readCurrentStateMethod(
   }
 }
 
-/**
- * Adopt an existing API Gateway sub-resource into cdkd state.
- *
- * **Explicit override only.** API Gateway sub-resources (Authorizer,
- * Resource, Deployment, Stage, Method) live under a parent `RestApi`,
- * and their physical ids are not globally unique — they're scoped
- * `<restApiId>/<sub-id>`. Auto-lookup by `aws:cdk:path` would need to
- * walk every RestApi in the account, then every sub-resource within
- * each, which is impractical and error-prone.
- *
- * `AWS::ApiGateway::RestApi` itself is verified with `GetRestApi`
- * (`importRestApi`, also explicit-override only).
- *
- * Users adopting an existing API Gateway should pass
- * `--resource <logicalId>=<physicalId>` for each sub-resource; the
- * physical id format follows what `create()` returns for the same
- * type. Note this is NOT uniformly a composite: `create()` returns a
- * BARE `resourceId` for `AWS::ApiGateway::Resource` (the parent
- * `RestApiId` is read from the recorded properties by every other
- * method), while `AWS::ApiGateway::Method` genuinely is
- * `<restApiId>|<resourceId>|<httpMethod>`.
- *
- * `import()` otherwise honours the supplied id verbatim, so a composite
- * passed for a type whose provider stores a SCALAR would be written to
- * state and then fed to the API as a resource id (issue #1663). That is
- * not merely a failed call: `deleteResource` treats `NotFoundException`
- * as an idempotent success, so the bad id would be reported as deleted
- * while the resource stayed live in AWS — a silent orphan, the same class
- * as issues #1651 / #1658. So the one type whose stored shape is
- * unambiguously scalar refuses a composite up front, where the user can
- * still act on it.
- */
 export async function importImpl(
   this: ApiGatewayProvider,
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
   if (input.resourceType === 'AWS::ApiGateway::RestApi') return await this.importRestApi(input);
   if (input.knownPhysicalId) {
-    // Scoped to Resource deliberately: `Method` IS a composite, and this
-    // type cannot take the #614 Cloud-Control route (all three of its CFn
-    // properties are in `handledProperties`), so a `|` here is always the
-    // user mis-following the old docstring rather than a CC-shaped id.
+    // A composite id for a Resource would get NotFound on delete, read as already deleted,
+    // orphaning the live resource.
     if (input.resourceType === 'AWS::ApiGateway::Resource' && input.knownPhysicalId.includes('|')) {
       this.logger.warn(
         `AWS::ApiGateway::Resource ${input.logicalId}: '${input.knownPhysicalId}' looks like a ` +

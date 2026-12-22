@@ -13,11 +13,6 @@ import { MOVING_STATES } from './shared.js';
 import { sourceParametersFromSdk, targetParametersFromSdk } from './readback-params.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
-/**
- * Live `Fn::GetAtt`. The attributes are recorded at create / update time,
- * so this serves imported or degraded records. `undefined` for an unknown
- * attribute or a pipe that is gone.
- */
 export async function getAttribute(
   this: PipesPipeProvider,
   physicalId: string,
@@ -30,8 +25,6 @@ export async function getAttribute(
     response = await this.describe(physicalId);
   } catch (error) {
     if (error instanceof NotFoundException) return undefined;
-    // The rethrow reaches the persisted deploy events: AWS's text is
-    // withheld like the create / update / delete wraps' (go-to-k/cdkd#2319).
     if (!describeAwsFailure(error).redacted) throw error;
     throw this.wrapCaughtError(
       undefined,
@@ -49,13 +42,6 @@ export async function getAttribute(
   return this.attributesOf(response)[attributeName];
 }
 
-/**
- * Drift read-back. `SourceParameters` and `TargetParameters` are write-only
- * in the CFn schema, yet `DescribePipe` returns both (AWS defaults filled), so
- * each is read whenever AWS returns it (go-to-k/cdkd#8448,
- * `pipes/readback-params.ts`). Returns `RESOURCE_NOT_FOUND` when the pipe is
- * gone (`NotFoundException`).
- */
 export async function readCurrentState(
   this: PipesPipeProvider,
   physicalId: string,
@@ -92,10 +78,6 @@ export async function readCurrentState(
   };
 }
 
-/**
- * Import by explicit name (`--resource <logicalId>=<name>` or the template's
- * `Name`). No tag lookup: a pipe carries no `aws:cdk:path` tag.
- */
 export async function importImpl(
   this: PipesPipeProvider,
   input: ResourceImportInput
@@ -111,12 +93,6 @@ export async function importImpl(
   }
 }
 
-/**
- * go-to-k/cdkd#5487: while the pipe is CREATING, UPDATING, STARTING,
- * STOPPING or DELETING, an unsettled key other than `Tags` is still
- * changing. A failed read keeps
- * every name, which only costs the next deploy a re-send.
- */
 export async function unsettledInTransition(
   this: PipesPipeProvider,
   physicalId: string,
@@ -126,24 +102,16 @@ export async function unsettledInTransition(
 ): Promise<ReadonlySet<string>> {
   try {
     const state = (await this.describe(physicalId)).CurrentState;
-    // Only a state AWS is moving through. A failed one (`*_FAILED`) is at
-    // rest: the update must run, since only another UpdatePipe recovers it
-    // (`readUnsettled` makes it re-send).
+    // Failed states (*_FAILED) are at rest and must not count as moving: only another UpdatePipe
+    // recovers them.
     if (state === undefined || !MOVING_STATES.has(state)) return new Set();
     return new Set([...names].filter((name) => name !== 'Tags'));
   } catch (error) {
-    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
     rethrowIfThrottled(error);
     return names;
   }
 }
 
-/**
- * go-to-k/cdkd#5487: `readCurrentState` for the engine's convergence step,
- * except that a pipe at rest in a failed state (`*_FAILED`) reports none of
- * the unsettled names: whatever its configuration reads, it is not what the
- * failed call asked for, so the update re-sends them.
- */
 export async function readUnsettled(
   this: PipesPipeProvider,
   physicalId: string,

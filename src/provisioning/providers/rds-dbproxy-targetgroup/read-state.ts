@@ -18,13 +18,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
 import { type TargetListKind, readTargetLists, readProxyName } from './shared.js';
 
-/**
- * Adopt an existing DBProxyTargetGroup into cdkd state.
- *
- * **Explicit override only.** AWS rejects `aws:`-prefixed tag writes, so
- * no `aws:cdk:path` tag exists to look the target group up by. Users must pass
- * `--resource <logicalId>=<TargetGroupArn>`.
- */
 // eslint-disable-next-line @typescript-eslint/require-await -- explicit-override-only intentionally has no AWS calls
 export async function importImpl(
   this: RDSDBProxyTargetGroupProvider,
@@ -42,27 +35,6 @@ export async function importImpl(
   return null;
 }
 
-/**
- * Read the AWS-current configuration as CFn property shape. Used by
- * `cdkd drift` for the SDK-provider path (without it the comparator
- * falls back to CC API, which is broken on this type — Issue #385 the
- * SDK provider was added to fix in the first place).
- *
- * Maps:
- * - `DescribeDBProxyTargetGroups` → `ConnectionPoolConfigurationInfo`
- *   (the connection pool config CFn template carries).
- * - `DescribeDBProxyTargets` → `DBClusterIdentifiers` /
- *   `DBInstanceIdentifiers` reverse-mapped from the AWS-side target
- *   list via `Type` discriminator. The full target list also carries
- *   per-target Endpoint / Port / TargetHealth but those are read-only
- *   AWS-managed fields, intentionally not surfaced.
- *
- * A missing parent DBProxyName (state corruption) surfaces as `undefined`
- * (drift comparator skips the resource), not a crash. A gone proxy, or a
- * gone `default` group, is `RESOURCE_NOT_FOUND`; a group NotFound for any
- * other recorded name addresses no group this resource made, so it stays
- * `undefined`.
- */
 export async function readCurrentState(
   this: RDSDBProxyTargetGroupProvider,
   physicalId: string,
@@ -78,8 +50,6 @@ export async function readCurrentState(
     { onUnusable: (message) => this.logger.warn(message) }
   );
   if (!dbProxyName) {
-    // No way to recover the AWS-side state without the parent name —
-    // happens on imported / hand-edited state that lost DBProxyName.
     return undefined;
   }
 
@@ -97,11 +67,6 @@ export async function readCurrentState(
       })
     );
     const tg = tgResp.TargetGroups?.[0];
-    // AWS-side `ConnectionPoolConfig` (the Describe response shape) maps
-    // 1:1 to the CFn `ConnectionPoolConfigurationInfo` field (the input
-    // shape). Surfacing it always (even when AWS returns defaults) lets
-    // a console-side change to MaxConnectionsPercent / etc. show as
-    // drift on the v3 observedProperties baseline.
     connectionPoolConfig = tg?.ConnectionPoolConfig as Record<string, unknown> | undefined;
   } catch (error) {
     if (groupGone(error)) return RESOURCE_NOT_FOUND;
@@ -123,10 +88,8 @@ export async function readCurrentState(
     throw error;
   }
 
-  // RDS reports identifiers lowercased; a live id matching a recorded one
-  // case-insensitively is reported in the RECORDED spelling, so a template's
-  // `MyCluster` is not phantom drift against AWS's `mycluster` (the same
-  // equality `update()`'s diff uses).
+  // RDS lowercases identifiers: report a case-insensitive match in the recorded spelling to avoid
+  // phantom drift.
   const recorded = readTargetLists({
     DBClusterIdentifiers: properties['DBClusterIdentifiers'],
     DBInstanceIdentifiers: properties['DBInstanceIdentifiers'],
@@ -150,9 +113,6 @@ export async function readCurrentState(
   if (connectionPoolConfig !== undefined) {
     result['ConnectionPoolConfigurationInfo'] = connectionPoolConfig;
   }
-  // Omitted, not `[]`, when the target group or its proxy is gone between the
-  // calls: "could not read" must not read as "has no tags". Any other failure
-  // throws, so `cdkd drift` reports it not compared (go-to-k/cdkd#6759).
   try {
     const tagResp = await client.send(new ListTagsForResourceCommand({ ResourceName: physicalId }));
     result['Tags'] = normalizeAwsTagsToCfn(tagResp.TagList ?? []);

@@ -1,8 +1,6 @@
 /**
- * The READ half of the wait-condition signal store (go-to-k/cdkd#6694): the
- * body-bearing versions of one signal key, oldest first. Kept apart from the
- * store, which also DELETES, so the version listing a deleter would otherwise
- * name stays the shared purge's alone (#2340).
+ * Kept apart from the store, which deletes: version listing by a deleter belongs to the shared
+ * purge alone.
  */
 
 import { ListObjectVersionsCommand, type S3Client } from '@aws-sdk/client-s3';

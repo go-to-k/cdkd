@@ -1,15 +1,4 @@
-/**
- * The refactor marker (go-to-k/cdkd#5212): `{prefix}/_refactor/pending.json`,
- * the moves between stacks a `cdkd refactor` has started and not finished.
- *
- * A move writes two state records, which no single S3 write can cover. The
- * source record's own `pendingMovesOut` guards the SOURCE stack, but a deploy
- * of the DESTINATION reads only the destination's record and would create the
- * resource a second time. This marker is written before either record and
- * removed after both, and a deploy / destroy run reads it once (beside its
- * first state read, so it adds no wait) and refuses any stack a listed move
- * involves. Ids only, never a value.
- */
+/** Write the marker before either state record and remove it after both. Ids only, never a value. */
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-command.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { markNonRetryable } from '../deployment/retryable-errors.js';
@@ -17,7 +6,6 @@ import { safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 
-/** One unfinished move between two stacks of a state prefix. */
 export interface RefactorMarkerMove {
   fromStack: string;
   fromRegion: string;
@@ -28,7 +16,6 @@ export interface RefactorMarkerMove {
   startedAt: number;
 }
 
-/** The marker's moves, or `malformed` when its body cannot be read as such. */
 export function refactorMarkerMovesOf(body: unknown): {
   moves: RefactorMarkerMove[];
   malformed: boolean;
@@ -57,21 +44,14 @@ export function refactorMarkerMovesOf(body: unknown): {
 
 type MarkerBackend = Pick<S3StateBackend, 'getRefactorMarker' | 'refactorMarkerKey'>;
 
-/** What a guarded command learned from the marker, once per run. */
 export type MarkerVerdict =
   | { kind: 'none' }
   | { kind: 'moves'; moves: RefactorMarkerMove[] }
   | { kind: 'malformed'; key: string };
 
 /**
- * The marker's verdict, read now. A read refused for lack of permission is
- * treated as no marker, with a debug line: a principal whose policy is scoped
- * to its own stacks' keys must keep deploying, and such a principal cannot
- * write the marker either -- but it then runs WITHOUT the destination guard
- * this marker provides, which the line says. (A missing key under a policy
- * without `s3:ListBucket` also answers 403, and "no marker" is right there
- * too.) Any other failure propagates, as a state read's would. A backend
- * without the marker methods (an embedder's own) reports none.
+ * AccessDenied means no marker: scoped IAM policies must keep deploying, and a missing key without
+ * `s3:ListBucket` is also 403.
  */
 export async function readRefactorMarker(backend: Partial<MarkerBackend>): Promise<MarkerVerdict> {
   if (
@@ -103,10 +83,8 @@ export async function readRefactorMarker(backend: Partial<MarkerBackend>): Promi
 }
 
 /**
- * {@link readRefactorMarker}, shared per marker key for the life of the
- * PROCESS. For a preview only (`cdkd diff`), where a verdict a few seconds
- * old decides nothing irreversible; a command that acts reads under its lock
- * with {@link readRefactorMarker}.
+ * Process-cached, so for previews (`cdkd diff`) only; a command that acts must read under its
+ * lock.
  */
 const reads = new Map<string, Promise<MarkerVerdict>>();
 
@@ -117,18 +95,15 @@ export function readRefactorMarkerOnce(backend: Partial<MarkerBackend>): Promise
   if (pending === undefined) {
     pending = readRefactorMarker(backend);
     reads.set(key, pending);
-    // A failed read is not cached: the next stack retries it.
     pending.catch(() => reads.delete(key));
   }
   return pending;
 }
 
-/** Test seam: forget every cached read. */
 export function resetRefactorMarkerReadsForTest(): void {
   reads.clear();
 }
 
-/** The moves of `verdict` that involve `stackName` in `region`, as source or destination. */
 export function markerMovesInvolving(
   verdict: MarkerVerdict,
   stackName: string,
@@ -142,7 +117,6 @@ export function markerMovesInvolving(
   );
 }
 
-/** The refusal text for a stack an unfinished move involves, or undefined. */
 export function refactorMarkerRefusalMessage(
   verdict: MarkerVerdict,
   stackName: string,
@@ -174,7 +148,6 @@ export function refactorMarkerRefusalMessage(
   );
 }
 
-/** Refuse a stack an unfinished move in the marker involves. */
 export function refuseRefactorMarker(
   verdict: MarkerVerdict,
   stackName: string,
@@ -188,12 +161,7 @@ export function refuseRefactorMarker(
 
 type MarkerWriter = Pick<S3StateBackend, 'getRefactorMarker' | 'saveRefactorMarker'>;
 
-/**
- * Read-modify-write the marker, conditional on the version read, retrying a
- * lost race with another run (a few times; each attempt is one GET and one
- * PUT). A marker that cannot be read as moves refuses: rewriting it would
- * drop what it records.
- */
+/** An unreadable marker must refuse: rewriting it would drop the moves it records. */
 export async function updateRefactorMarker(
   backend: MarkerWriter,
   update: (moves: RefactorMarkerMove[]) => RefactorMarkerMove[]
@@ -225,7 +193,6 @@ export async function updateRefactorMarker(
   );
 }
 
-/** Whether two moves name the same record leaving the same source. */
 export function sameMove(
   a: Pick<RefactorMarkerMove, 'fromStack' | 'fromRegion' | 'from'>,
   b: Pick<RefactorMarkerMove, 'fromStack' | 'fromRegion' | 'from'>

@@ -4,10 +4,6 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import { mentionsDynamicReferenceTo } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { NodeTrust } from './types.js';
 
-/**
- * Pseudo parameters whose value a deploy of the same stack cannot change
- * (go-to-k/cdkd#4479). Any other pseudo parameter is not trusted.
- */
 export const STABLE_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
   'AWS::Region',
   'AWS::AccountId',
@@ -16,23 +12,6 @@ export const STABLE_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
   'AWS::URLSuffix',
 ]);
 
-/**
- * The one DEFAULT-DENY classifier behind a node's trust (go-to-k/cdkd#4479).
- * A value is trusted only when every leaf it reads is
- * - a literal (a string carrying a public `{{resolve:ssm:...}}` excluded: the
- *   diff resolves that live);
- * - a stable pseudo parameter ({@link STABLE_PSEUDO_PARAMETERS}) or
- *   `AWS::NoValue`;
- * - a parameter in `parameters`;
- * - the CHOSEN branch of an `Fn::If`, or a `{Condition: X}`, on a condition in
- *   `conditions`;
- * - a `Ref` / `Fn::GetAtt` / `${X}` / `${X.Attr}` the `resourceLeaf`
- *   callback trusts;
- * combined only through `Fn::Join` / `Fn::Select` / `Fn::Split` / `Fn::Sub`
- * / `Fn::Base64` / `Fn::FindInMap`, and (when `plainObjects`) plain
- * containers. Anything else (an unknown intrinsic, a cross-stack read, a
- * structure this cannot classify) is not trusted.
- */
 function makeTrustClassifier(options: {
   parameters: ReadonlySet<string>;
   conditions: ReadonlySet<string>;
@@ -124,11 +103,7 @@ function makeTrustClassifier(options: {
   return walk;
 }
 
-/**
- * A resource LEAF: a trusted resource's physical id, or an attribute its
- * record HOLDS. A nested stack's attributes are excluded: its outputs can
- * move with no change to its row.
- */
+/** Nested stack attributes are excluded: its outputs can move with no change to its row. */
 function trustedResourceLeaf(
   trustedResources: ReadonlySet<string>,
   state: StackState
@@ -147,14 +122,7 @@ function trustedResourceLeaf(
   };
 }
 
-/**
- * The resources of this node the next deploy leaves as they are recorded
- * (go-to-k/cdkd#4479): `NO_CHANGE` here, AND every leaf of the entry that
- * change was computed from (`Properties`, `Condition`, `DeletionPolicy`,
- * `UpdateReplacePolicy`) trusted, a resource leaf only through a resource
- * already in the set. A `NO_CHANGE` computed over a guessed binding is no
- * evidence. A LEAST fixpoint, so a reference cycle is never trusted.
- */
+/** Must stay a LEAST fixpoint, so a reference cycle is never trusted. */
 export function trustedResourceNames(
   template: CloudFormationTemplate,
   state: StackState,
@@ -199,14 +167,6 @@ export function trustedResourceNames(
   return trusted;
 }
 
-/**
- * Whether a nested-stack row value is one this diff KNOWS the next deploy
- * passes (go-to-k/cdkd#4479): {@link makeTrustClassifier} over the parent
- * node's trust, a resource leaf only through `trust.resources`. A row value is
- * a scalar or an intrinsic, so a plain object is not trusted. The child's
- * recorded-verdict fingerprint never reads an untrusted key; the comparison
- * binding is unaffected.
- */
 export function rowValueTrusted(
   value: unknown,
   parentState: StackState,

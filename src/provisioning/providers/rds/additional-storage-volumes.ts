@@ -8,24 +8,6 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 
-/**
- * go-to-k/cdkd#5640: `AWS::RDS::DBInstance` `AdditionalStorageVolumes`, wired
- * to what CloudFormation's handler was MEASURED to send (CloudTrail, SQL
- * Server SE, us-east-1, 2026-11-11):
- *
- * - CREATE passes the declared list on `CreateDBInstance` itself, the string
- *   `AllocatedStorage` as a number; no follow-up modify.
- * - UPDATE sends one `ModifyDBInstance` (`ApplyImmediately`) carrying only the
- *   CHANGED and NEW volumes, each with every member its template entry
- *   declares; an unchanged volume is omitted. A volume dropped from the list,
- *   and every previous volume when the whole property is removed, goes as
- *   `{ VolumeName, SetForDelete: true }`. Volumes are keyed by `VolumeName`.
- * - The update waits for the instance to settle after such a modify.
- *
- * CFn spells the IOPS member `Iops`, the SDK `IOPS`.
- */
-
-/** The numeric members of a volume; CFn types `AllocatedStorage` as a string. */
 const NUMERIC_MEMBERS = [
   ['AllocatedStorage', 'AllocatedStorage'],
   ['Iops', 'IOPS'],
@@ -33,20 +15,12 @@ const NUMERIC_MEMBERS = [
   ['StorageThroughput', 'StorageThroughput'],
 ] as const;
 
-/** A whole number from a template value (a number or its decimal string). */
 function wholeNumber(value: unknown): number | 'malformed' {
   if (typeof value === 'number') return Number.isInteger(value) ? value : 'malformed';
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) return Number(value.trim());
   return 'malformed';
 }
 
-/**
- * The `AdditionalStorageVolumes` of a bag in the SDK shape: `undefined` when
- * absent, `'malformed'` when it is not a list of objects each naming a
- * distinct `VolumeName`, with whole-number numeric members and a string
- * `StorageType`. The read-only `StorageOperationStatus` /
- * `StorageOperationPercentProgress` are dropped: no request carries them.
- */
 export function additionalStorageVolumeList(
   value: unknown
 ): AdditionalStorageVolume[] | undefined | 'malformed' {
@@ -77,17 +51,10 @@ export function additionalStorageVolumeList(
   return out;
 }
 
-/** A malformed list's refusal text. */
 function refusalText(resourceType: string, logicalId: string): string {
   return `${resourceType} ${logicalId}: AdditionalStorageVolumes must be a list of { VolumeName, StorageType, AllocatedStorage, Iops, MaxAllocatedStorage, StorageThroughput } objects with distinct VolumeName values and whole-number sizes`;
 }
 
-/**
- * The CREATE's `AdditionalStorageVolumes`, or a non-retryable refusal before
- * any call. Refused on a rollback replay too: RDS takes nothing else, so the
- * replay could not have applied it either. A declared empty list goes out as
- * declared.
- */
 export function desiredAdditionalStorageVolumes(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -102,23 +69,8 @@ export function desiredAdditionalStorageVolumes(
 }
 
 /**
- * The update's two volume lists, or a non-retryable refusal: `undefined` when
- * the bag holds the list unchanged (nothing to send). Run by `updateDBInstance`
- * before any call (the pre-flight), and again by
- * {@link additionalStorageVolumeChanges}, which narrows through it; a pure
- * function, so the second run repeats the first's answer. Refused, on every
- * path:
- *
- * - a malformed DESIRED list the update would send: read as empty it would
- *   delete every volume;
- * - a CASE-ONLY rename (`rdsdbdata2` to `RDSDBDATA2`): keyed by exact name,
- *   the update would send the new name in full beside `SetForDelete` for the
- *   old one, and if RDS folds the case both name one volume, whose data the
- *   delete would destroy. A malformed record is not compared (that arm
- *   deletes nothing). On a rollback replay (`rollbackWarn` given) the rename
- *   only warns and the update sends no volume change: the forward update this
- *   replay reverses was refused the same way before any call, so there is
- *   nothing to undo, and a throw would fail the rollback.
+ * Never read a malformed list as empty or allow a case-only volume rename: either can delete data.
+ * A rollback replay only warns on a rename.
  */
 export function sendableVolumeLists(
   properties: Record<string, unknown>,
@@ -177,15 +129,11 @@ export function sendableVolumeLists(
   return { desired, previous };
 }
 
-/** How the caller's desired bag came about (`UpdateContext`). */
 export interface VolumeChangeSource {
-  /** A rollback replay: the desired bag is the record the update left. */
   rollback: boolean;
-  /** `drift --revert`: the desired bag is a recorded readback. */
   fromReadback: boolean;
 }
 
-/** Whether a desired volume differs from the previous one in a member it declares. */
 function declaredMemberChanged(
   volume: AdditionalStorageVolume,
   old: AdditionalStorageVolume
@@ -193,7 +141,6 @@ function declaredMemberChanged(
   return (Object.keys(volume) as (keyof AdditionalStorageVolume)[]).some((key) => {
     const value = volume[key];
     if (value === undefined) return false;
-    // RDS reads a storage type in any case (the readback spells it lower case).
     if (key === 'StorageType' && typeof old.StorageType === 'string') {
       return String(value).toLowerCase() !== old.StorageType.toLowerCase();
     }
@@ -202,33 +149,8 @@ function declaredMemberChanged(
 }
 
 /**
- * The ModifyDBInstance `AdditionalStorageVolumes` of an update, as
- * CloudFormation sends it (see the module comment): each desired volume that
- * is new, or whose entry differs from the previous one of the same name in a
- * member it declares, in full; each previous volume the desired list no
- * longer names, set for delete. `undefined` when nothing changed. A member the
- * desired entry no longer declares is no change, as for the instance's own
- * storage members (`diff(previous, desired)` is null for a removal): RDS
- * keeps the live value, and a readback's defaults (3000 IOPS) never read as
- * one.
- *
- * Never a shrink RDS refuses: an existing volume sent with an unchanged size,
- * or on a rollback replay, carries the larger of its declared, previous (on a
- * replay) and live size, since storage autoscaling (`MaxAllocatedStorage`) may
- * have grown it. A replay therefore never undoes a grow, the way the handler's
- * rollback arm treats the instance's own `AllocatedStorage`. Only the SIZE is
- * lifted: a replay re-sends the volume's other changed members (`Iops`,
- * `StorageThroughput`, `StorageType`) as the record holds them. A replay
- * deletes only a volume the live instance lists.
- *
- * A malformed DESIRED list is refused before any call, on every path: read as
- * empty it would delete every volume. One the record holds unchanged sends
- * nothing. A malformed RECORDED list is replaced by the LIVE volumes the
- * desired list names, so it only adds or changes: a live volume the template
- * does not name is left in place with a warning, never deleted. Likewise on
- * `drift --revert`, whose previous side is the live readback: a volume added
- * outside cdkd holds data no template ever declared, so the revert leaves it
- * in place with a warning rather than deleting it.
+ * Never shrink a volume (autoscaling may have grown it); a malformed record or a drift revert
+ * never deletes volumes.
  */
 export async function additionalStorageVolumeChanges(
   properties: Record<string, unknown>,
@@ -240,7 +162,6 @@ export async function additionalStorageVolumeChanges(
   physicalId: string,
   warn: (message: string) => void
 ): Promise<ModifyAdditionalStorageVolume[] | undefined> {
-  // Already run before any call (the pre-flight); here it only narrows.
   const lists = sendableVolumeLists(
     properties,
     previousProperties,
@@ -257,7 +178,6 @@ export async function additionalStorageVolumeChanges(
   let previous = lists.previous;
   const deletes = !source.fromReadback;
   if (previous === 'malformed') {
-    // Only the volumes the desired list names, so none is deleted.
     const live = await liveVolumes();
     const unnamed = live
       .map((volume) => volume.VolumeName)
@@ -302,10 +222,7 @@ export async function additionalStorageVolumeChanges(
   }
   const removed = (previous ?? []).filter((volume) => !named.has(volume.VolumeName));
   if (deletes) {
-    // A rollback replay deletes only a volume the live instance lists: the
-    // failed update may have stopped before the volume it added was created,
-    // and RDS refuses a delete of a volume it does not have, which would fail
-    // the whole rollback.
+    // RDS refuses to delete a volume it does not have, which would fail the whole rollback.
     const listed = source.rollback
       ? new Set((await liveVolumes()).map((volume) => volume.VolumeName))
       : undefined;
@@ -326,7 +243,6 @@ export async function additionalStorageVolumeChanges(
   return out.length > 0 ? out : undefined;
 }
 
-/** A live volume in the request shape (status members dropped). */
 function liveVolume(
   volume: NonNullable<DBInstance['AdditionalStorageVolumes']>[number]
 ): AdditionalStorageVolume {
@@ -338,13 +254,6 @@ function liveVolume(
   return out;
 }
 
-/**
- * The instance's `AdditionalStorageVolumes` in the CFn shape, or `undefined`
- * when it has none. `StorageVolumeStatus` and the `StorageOperation*`
- * progress members are status, not configuration, and are not read.
- * `AllocatedStorage` reads as the number RDS answers, as the instance's own
- * `AllocatedStorage` does.
- */
 export function readAdditionalStorageVolumes(
   instance: DBInstance
 ): Record<string, unknown>[] | undefined {
@@ -361,10 +270,8 @@ export function readAdditionalStorageVolumes(
   });
 }
 
-/** Quiet reads in a row after which a volume change no read showed under way counts as applied. */
 const QUIET_READS = 3;
 
-/** Whether an instance read shows a modification under way. */
 function changeUnderWay(instance: DBInstance): boolean {
   return (
     instance.DBInstanceStatus !== 'available' ||
@@ -373,16 +280,8 @@ function changeUnderWay(instance: DBInstance): boolean {
 }
 
 /**
- * A predicate for whether a volume change applied immediately has settled,
- * as CloudFormation's update stabilizes (`available`, no change pending):
- * the instance `available` with no volume change pending, every volume the
- * update set for delete gone from the live list, and every other sent volume
- * listed live at its sent size and type. A live size ABOVE the sent one counts
- * (storage autoscaling may have grown it). Since the instance may still read
- * `available` before RDS registers the change, the predicate also needs the
- * change seen under way (on the instance ModifyDBInstance returned or on a
- * read), or else {@link QUIET_READS} quiet reads in a row. One predicate per
- * wait: it keeps that count.
+ * The instance may still read `available` before RDS registers the change, so require it seen
+ * under way or several quiet reads.
  */
 export function additionalStorageVolumesSettled(
   sent: readonly ModifyAdditionalStorageVolume[],
@@ -418,12 +317,6 @@ export function additionalStorageVolumesSettled(
   };
 }
 
-/**
- * Drift: the baseline's volumes with numeric strings folded to numbers (a
- * template spells `AllocatedStorage` as a string, the readback a number) and
- * `StorageType` folded to lower case.
- * Anything else is left as it is.
- */
 export function canonicalAdditionalStorageVolumes(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return (value as unknown[]).map((item) => {
@@ -435,8 +328,6 @@ export function canonicalAdditionalStorageVolumes(value: unknown): unknown {
         entry[cfn] = Number(member.trim());
       }
     }
-    // RDS reads a storage type in any case, and the readback spells it lower
-    // case, as the update and the settle wait compare it.
     if (typeof entry['StorageType'] === 'string') {
       entry['StorageType'] = entry['StorageType'].toLowerCase();
     }
@@ -444,14 +335,7 @@ export function canonicalAdditionalStorageVolumes(value: unknown): unknown {
   });
 }
 
-/**
- * Drift: RDS lists every member of a live volume, defaults included (3000
- * IOPS, 125 MiB/s on gp3), while a template entry may declare only some. Each
- * live volume keeps the members its same-named baseline entry declares, so a
- * declared value that differs still reads as drift and an undeclared default
- * never does; a live volume the baseline does not name is kept whole. A side
- * that is not a list of objects is left as it is.
- */
+/** RDS lists defaults for every volume member; compare only those the baseline declares. */
 export function withDeclaredVolumeMembers(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>

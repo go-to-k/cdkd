@@ -1,7 +1,3 @@
-/**
- * go-to-k/cdkd#6655: a log group create's retry that meets the group its own
- * earlier attempt made, after that attempt's answer was lost.
- */
 import { CloudWatchLogsClient } from '@aws-sdk/client-cloudwatch-logs';
 import type { LogsLogGroupProvider } from '../logs-loggroup-provider.js';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
@@ -16,14 +12,8 @@ import { hasReplayMayCollide } from '../../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * go-to-k/cdkd#6655: an earlier attempt of THIS create whose outcome was
- * ambiguous (a 5xx, a reset or a timeout the engine retried), so the group
- * holding the name may be the one it made.
- */
 export const createLogGroupLatch = new AmbiguousCreateLatch('CreateLogGroup');
 
-/** TEST-ONLY. */
 export function resetCreateLogGroupLatchForTests(): void {
   createLogGroupLatch.resetForTests();
 }
@@ -31,16 +21,8 @@ export function resetCreateLogGroupLatchForTests(): void {
 const createClients = new WeakMap<object, Promise<CloudWatchLogsClient>>();
 
 /**
- * The client `CreateLogGroup` goes through: SDK retries on, except a 5xx
- * (`withoutServerErrorRetries`), so a 5xx whose request completed reaches the
- * engine's retry and {@link createLogGroupLatch} instead of being replayed
- * inside one `send`, and what the SDK does replay after an ambiguous attempt
- * carries the replay-may-collide stamp -- the ONLY in-send signal
- * {@link ownReplayedGroup} trusts (`$metadata.attempts > 1` also follows a
- * throttle, where the service did nothing). Built in the shared client's
- * region with the ambient identity, as `lambda-create-client.ts`; a shared
- * client that is not a `CloudWatchLogsClient` -- a unit-test double -- is
- * used as is.
+ * SDK retries stay on except for a 5xx, so a 5xx whose create completed reaches the engine's retry
+ * and createLogGroupLatch, not a replay inside one send.
  */
 export function logGroupCreateClient(shared: CloudWatchLogsClient): Promise<CloudWatchLogsClient> {
   if (!(shared instanceof CloudWatchLogsClient)) return Promise.resolve(shared);
@@ -59,18 +41,6 @@ export function logGroupCreateClient(shared: CloudWatchLogsClient): Promise<Clou
   return client;
 }
 
-/**
- * Is the log group answering `ResourceAlreadyExistsException` this create's
- * own, made by an earlier attempt whose answer was lost? Only when an attempt
- * was ambiguous -- an earlier engine attempt (`carried`, the latch) or the
- * SDK's replay inside this `send` after an ambiguous attempt (the
- * replay-may-collide stamp of {@link logGroupCreateClient}) -- and the
- * group's `creationTime` falls inside that window (from the earliest such
- * attempt's send, minus the skew margin, to that attempt's end plus it: now
- * for an in-send replay, the latch's ceiling otherwise). Otherwise, or when the read fails, it is not proven ours
- * and the create refuses: a group of another owner predates the window. The
- * `DescribeLogGroups` read runs on this rare path only.
- */
 export async function ownReplayedGroup(
   this: LogsLogGroupProvider,
   logGroupName: string,

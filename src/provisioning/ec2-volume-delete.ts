@@ -3,53 +3,11 @@ import { ProvisioningError } from '../utils/error-handler.js';
 import { markWaitAbandoned } from './wait-abandoned.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 
-/** Minimal logger surface used here (avoids coupling to the full Logger type). */
 type DebugLogger = { debug(message: string): void };
 
 /**
- * Delete a Cloud-Control-routed `AWS::EC2::Volume` with EC2 `DeleteVolume`
- * instead of Cloud Control `DeleteResource` (issue
- * [#3455](https://github.com/go-to-k/cdkd/issues/3455)).
- *
- * WHY THE CLOUD CONTROL DELETE IS BYPASSED. The registry delete handler for
- * this type holds `ec2:CreateSnapshot` (it implements CloudFormation's
- * `DeletionPolicy: Snapshot` itself), and it has been observed taking that
- * snapshot on a plain Cloud Control delete, which carries no deletion policy
- * at all: CloudTrail shows a `CreateSnapshot` from `cloudformation.amazonaws.com`
- * in the same second as cdkd's `DeleteResource`, then the handler's
- * `DeleteVolume` while that snapshot was still pending. Both times it
- * happened, the volume then sat in `deleting` for well over the 15-minute
- * wait, the delete failed, and the handler's snapshot was left behind
- * untracked. What makes the handler do it is not known, so the only fix that
- * does not depend on the trigger is not to invoke the handler. The EC2 call is
- * the same one the handler makes; cdkd's own final snapshot (when the policy
- * asks for one) is taken and waited to `completed` before this runs.
- *
- * CONTRACT, matching the Cloud Control delete it replaces:
- *  - Resolves only once the volume is GONE (`InvalidVolume.NotFound`, or state
- *    `deleted`) — returning means "deleted" to every caller.
- *  - `DeleteVolume`'s own errors propagate UNCHANGED, so the caller's
- *    existing already-deleted arm (region-checked) sees `InvalidVolume.NotFound`
- *    exactly as it saw Cloud Control's `NotFound`, and every other failure
- *    takes the caller's ordinary wrap.
- *  - `IncorrectState` from `DeleteVolume` on a volume that is already
- *    `deleting`, `deleted` or gone (a re-run after an interrupted destroy, or
- *    a race with one) is waited on rather than failed. If the describe that
- *    classifies it fails, the ORIGINAL `IncorrectState` is rethrown, carrying
- *    the describe failure as its `cause`.
- *  - A TRANSIENT describe failure during the wait (a throttle, a 5xx, a
- *    socket error — `isTransientFailure`, the Cloud Control poll's own
- *    classifier) is re-polled for up to `transientGraceMs` of unbroken
- *    failures, the same grace the Cloud Control wait gives its status poll.
- *  - Every way the wait can end without seeing the volume gone — the
- *    `maxWaitMs` deadline, the grace running out, a non-transient describe
- *    failure — throws an error marked as an abandoned wait
- *    (`wait-abandoned.ts`). Every already-deleted classifier refuses that
- *    marker structurally, and they must: they match SUBSTRINGS of a message
- *    that interpolates the user's logical id (`PageNotFound` would match). So
- *    the state record is KEPT, and the error stays retryable, like a Cloud
- *    Control DELETE abandonment, because a re-issued `DeleteVolume` is
- *    idempotent.
+ * Bypasses Cloud Control delete, whose handler may snapshot and hang; every abandoned wait must be
+ * marked (wait-abandoned.ts) so state is kept.
  */
 export async function deleteEc2VolumeDirect(
   client: EC2Client,
@@ -142,10 +100,8 @@ export async function deleteEc2VolumeDirect(
 }
 
 /**
- * Rethrow `original` carrying `cause`, without replacing it: the caller's
- * classification (the idempotent arm, the retry classifier) must see the
- * `DeleteVolume` failure, not the describe that tried to explain it. A
- * non-extensible error, or one that already has a cause, is returned as-is.
+ * Rethrow the original error (classifiers must see the DeleteVolume failure); the describe failure
+ * only rides as cause.
  */
 function withCause(original: unknown, cause: unknown): unknown {
   if (
@@ -164,7 +120,6 @@ function withCause(original: unknown, cause: unknown): unknown {
   return original;
 }
 
-/** The volume's state, or `undefined` when EC2 reports it does not exist. */
 async function readVolumeState(client: EC2Client, volumeId: string): Promise<string | undefined> {
   try {
     const described = await client.send(new DescribeVolumesCommand({ VolumeIds: [volumeId] }));
@@ -176,7 +131,6 @@ async function readVolumeState(client: EC2Client, volumeId: string): Promise<str
   }
 }
 
-/** The error's `name`, or `''` — never throws, whatever was rejected. */
 function errorName(error: unknown): string {
   if (typeof error !== 'object' || error === null) return '';
   const name = (error as { name?: unknown }).name;

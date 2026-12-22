@@ -1,9 +1,3 @@
-/**
- * Which resource types and properties the security diff reads.
- * Split out of `../security-changes.ts` (#5835).
- */
-
-/** A resource type the security diff reads as a whole. */
 export type ResourceScrutiny =
   | 'IdentityPolicyResource'
   | 'ResourcePolicyResource'
@@ -14,7 +8,6 @@ export type ResourceScrutiny =
   | 'SsoInstanceACAConfigResource'
   | 'SsoPermissionSet';
 
-/** A property the security diff reads. */
 export type PropertyScrutiny =
   | 'InlineIdentityPolicies'
   | 'InlineResourcePolicy'
@@ -22,7 +15,6 @@ export type PropertyScrutiny =
   | 'IngressRules'
   | 'EgressRules';
 
-/** `scrutinizable` of each resource type in `@aws-cdk/aws-service-spec` that has one. */
 export const RESOURCE_SCRUTINY: Readonly<Record<string, ResourceScrutiny>> = {
   'AWS::Bedrock::KnowledgeBasePolicy': 'ResourcePolicyResource',
   'AWS::Bedrock::ResourcePolicy': 'ResourcePolicyResource',
@@ -71,10 +63,7 @@ export const RESOURCE_SCRUTINY: Readonly<Record<string, ResourceScrutiny>> = {
   'AWS::VpcLattice::ResourcePolicy': 'ResourcePolicyResource',
 };
 
-/**
- * `scrutinizable` of each resource property in `@aws-cdk/aws-service-spec` that
- * has one, per type in the database's property order (the order rows are read).
- */
+/** Property order matches the service-spec database; rows are read in this order. */
 export const PROPERTY_SCRUTINY: Readonly<
   Record<string, Readonly<Record<string, PropertyScrutiny>>>
 > = {
@@ -144,10 +133,6 @@ export function propertyScrutinies(type: string): Readonly<Record<string, Proper
   return Object.hasOwn(PROPERTY_SCRUTINY, type) ? (PROPERTY_SCRUTINY[type] ?? {}) : {};
 }
 
-/**
- * Is `path` of a `type` resource read by the security diff: the resource is
- * scrutinized as a whole, or the property is.
- */
 export function isScrutinizedProperty(type: string, path: string): boolean {
   return resourceScrutiny(type) !== undefined || Object.hasOwn(propertyScrutinies(type), path);
 }

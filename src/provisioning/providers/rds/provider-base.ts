@@ -16,13 +16,8 @@ import {
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
- * `RDSProvider`'s wait delegators, each a `return fn.call(this, ...)` into
- * `./waits.ts`. Split out so `../rds-provider.ts` stays under the src
- * file-size cap while keeping its `handledProperties` / `unhandledByDesign`
- * literals, which `scripts/gen-property-coverage.ts` reads from top-level
- * provider files only. The clients and `sleep` stay on `RDSProvider`:
- * `scripts/gen-update-wrap-coverage.ts` resolves `this.x()` among the class's
- * own members and companion functions, not inherited ones.
+ * Codegen scripts require the property literals in rds-provider.ts, and clients and `sleep` as own
+ * members of RDSProvider.
  */
 export class RDSProviderBase {
   waitForMemberAfterClusterChange(
@@ -31,7 +26,6 @@ export class RDSProviderBase {
     clusterLogicalId: string,
     transitional: ReadonlySet<string>,
     change: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
   ): Promise<void> {
     return waitForMemberAfterClusterChange.call(
@@ -56,7 +50,6 @@ export class RDSProviderBase {
     dbClusterIdentifier: string,
     logicalId: string,
     port: number,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
   ): Promise<void> {
     return waitForClusterPortApplied.call(this, dbClusterIdentifier, logicalId, port, maxWaitMs);
@@ -66,7 +59,6 @@ export class RDSProviderBase {
     dbClusterIdentifier: string,
     logicalId: string,
     expected: readonly string[],
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
   ): Promise<void> {
     return waitForSecurityGroupsApplied.call(
@@ -83,7 +75,6 @@ export class RDSProviderBase {
     dbClusterIdentifier: string,
     done: (cluster: DBCluster) => boolean,
     change: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     unboundedMaxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
   ): Promise<void> {
     return waitForClusterState.call(
@@ -99,7 +90,6 @@ export class RDSProviderBase {
     this: RDSProvider,
     logicalId: string,
     dbClusterIdentifier: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000),
     doing = 'being created',
     signal?: AbortSignal
@@ -117,7 +107,6 @@ export class RDSProviderBase {
     this: RDSProvider,
     logicalId: string,
     dbClusterIdentifier: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000)
   ): Promise<void> {
     return waitForClusterDeleted.call(this, logicalId, dbClusterIdentifier, maxWaitMs);
@@ -153,7 +142,6 @@ export class RDSProviderBase {
     this: RDSProvider,
     logicalId: string,
     dbInstanceIdentifier: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000),
     doing = 'being created',
     signal?: AbortSignal
@@ -171,7 +159,6 @@ export class RDSProviderBase {
     this: RDSProvider,
     logicalId: string,
     dbInstanceIdentifier: string,
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     maxWaitMs = sdkWaitCapMs('AWS::RDS::DBInstance', 1_800_000)
   ): Promise<void> {
     return waitForInstanceDeleted.call(this, logicalId, dbInstanceIdentifier, maxWaitMs);

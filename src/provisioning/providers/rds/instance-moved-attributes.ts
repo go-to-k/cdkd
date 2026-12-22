@@ -3,66 +3,29 @@ import type { UpdateContext } from '../../../types/resource.js';
 import { instanceValueChanged } from './instance-members.js';
 
 /**
- * go-to-k/cdkd#7006: the changes of an in-place DB instance update that move
- * a recorded `Fn::GetAtt` attribute only once RDS has applied them. RDS
- * accepts the ModifyDBInstance and applies these afterwards (a port change
- * reboots the instance), so a read taken right after the call still reports
- * the old value, with the new one under `PendingModifiedValues`. Measured on
- * a MySQL db.t4g.micro (us-east-1): the port moved and left the pending
- * values after ~68 s, a CA certificate after ~65 s (with or without
- * `CertificateRotationRestart`), and a conversion to Multi-AZ named its
- * standby zone ~7 min after the call, a minute after it left the pending
- * values.
+ * RDS applies these after ModifyDBInstance returns; until then reads show the old value, the new
+ * one under PendingModifiedValues.
  */
 export interface MovedAttributeChanges {
-  /** The port sent, when the template changed it. */
   readonly port?: number;
-  /** The CA certificate sent, when the template changed it. */
   readonly caIdentifier?: string;
   /**
-   * Whether the CA certificate change holds the update: only when the template
-   * declares `CertificateRotationRestart: true`, as CloudFormation's
-   * `isCaCertificateChangesApplied` counts it (`instanceHasPendingChanges`).
-   * Without a restart, an engine that cannot rotate in place keeps the OLD
-   * certificate in use until the next reboot, so nothing waits for it, and
-   * the certificate the instance reports (the one in use) is recorded as
-   * read, as CloudFormation's GetAtt returns its live model.
+   * Wait on a CA change only with CertificateRotationRestart true; otherwise the old certificate
+   * may stay in use until a reboot.
    */
   readonly caRotationRestarts?: boolean;
-  /**
-   * Whether the instance's engine version rotates a certificate without a
-   * restart (`DescribeDBEngineVersions.SupportsCertificateRotationWithoutRestart`),
-   * read only for a CA change without `CertificateRotationRestart: true`
-   * (`withCertificateRotationInPlace`). Such an engine switches the
-   * identifier within seconds (measured: MySQL, ~7 s), so the update waits
-   * for the switch, though not for the pending value.
-   */
   readonly caRotatesInPlace?: boolean;
-  /** The Multi-AZ setting sent, when the template changed it. */
   readonly multiAZ?: boolean;
 }
 
-/** A change that moves a recorded attribute late. */
 export type MovedChange = 'port' | 'caIdentifier' | 'multiAZ';
 
-/**
- * The attribute keys each change moves, as `dbInstanceAttributes` records
- * them (`IN_PLACE_UPDATE_ATTRS_MOVED_BY` lists the same pairs for the
- * readers).
- */
 const MOVED_KEYS = {
   port: ['Endpoint.Port', 'ListenerEndpoint.Port'],
   caIdentifier: ['CertificateDetails.CAIdentifier', 'CertificateDetails.ValidTill'],
   multiAZ: ['SecondaryAvailabilityZone'],
 } as const satisfies Record<MovedChange, readonly string[]>;
 
-/**
- * What this update changes among the members that move a recorded attribute
- * late, or `undefined` when it changes none of them (the common update, which
- * then waits for nothing more). `Port` is sent on every update, so only a
- * changed one counts; the certificate and Multi-AZ members are sent only when
- * changed (`instanceModifyBackfillMembers`).
- */
 export function movedAttributeChanges(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
@@ -75,8 +38,7 @@ export function movedAttributeChanges(
     caRotationRestarts?: boolean;
     multiAZ?: boolean;
   } = {};
-  // A cluster member's port is the cluster's (an Aurora instance takes its
-  // port from `AWS::RDS::DBCluster`), so its own Port never moves it.
+  // A cluster member's port is the cluster's, so its own Port never moves it.
   const clusterMember =
     typeof properties['DBClusterIdentifier'] === 'string' &&
     properties['DBClusterIdentifier'] !== '';
@@ -94,12 +56,7 @@ export function movedAttributeChanges(
   return Object.keys(changes).length > 0 ? changes : undefined;
 }
 
-/**
- * The changes `instance` does not report as applied yet: the live value is
- * not the one sent, or RDS still lists it as pending. Compared with the value
- * SENT, so a read taken before RDS has even registered the modification
- * counts as unapplied too.
- */
+/** Compare with the value SENT: a read before RDS registers the change must count as unapplied. */
 export function unappliedMovedChanges(
   changes: MovedAttributeChanges,
   instance: DBInstance | undefined
@@ -109,8 +66,6 @@ export function unappliedMovedChanges(
   if (
     changes.port !== undefined &&
     (instance?.Endpoint?.Port !== changes.port ||
-      // An instance with a listener endpoint (SQL Server Multi-AZ) records
-      // its port too.
       (instance?.ListenerEndpoint !== undefined &&
         instance.ListenerEndpoint.Port !== changes.port) ||
       pending?.Port !== undefined)
@@ -129,10 +84,8 @@ export function unappliedMovedChanges(
     changes.multiAZ !== undefined &&
     (instance?.MultiAZ !== changes.multiAZ ||
       pending?.MultiAZ !== undefined ||
-      // A conversion to Multi-AZ is done once RDS names the standby's zone
-      // (measured: about a minute after it leaves the pending values, while
-      // still `modifying`), or once the instance is `available` again, for a
-      // configuration that names none.
+      // Multi-AZ conversion is done once the standby zone is named, or `available` for
+      // configurations that name none.
       (changes.multiAZ &&
         instance?.SecondaryAvailabilityZone === undefined &&
         instance?.DBInstanceStatus !== 'available'))
@@ -142,11 +95,6 @@ export function unappliedMovedChanges(
   return unapplied;
 }
 
-/**
- * The unapplied changes the update waits for: every one but a CA certificate
- * rotated without a restart by an engine that cannot rotate in place
- * (`MovedAttributeChanges.caRotationRestarts` / `caRotatesInPlace`).
- */
 export function blockingMovedChanges(
   changes: MovedAttributeChanges,
   unapplied: readonly MovedChange[]
@@ -159,7 +107,6 @@ export function blockingMovedChanges(
   );
 }
 
-/** Whether any change the update makes is one it waits for (`blockingMovedChanges`). */
 export function waitsForMovedChanges(changes: MovedAttributeChanges): boolean {
   return (
     changes.port !== undefined ||
@@ -169,18 +116,11 @@ export function waitsForMovedChanges(changes: MovedAttributeChanges): boolean {
   );
 }
 
-/** A CA certificate identifier as RDS compares it (it stores the name lower-cased). */
 function sameCertificate(live: string | undefined, sent: string): boolean {
   return live !== undefined && live.toLowerCase() === sent.toLowerCase();
 }
 
-/**
- * `attributes` without the keys an unapplied change moves: a value read
- * before RDS applied the change is the old one, so it is left ABSENT rather
- * than recorded stale. A reference to it in this deploy then waits for the
- * change (the deferred readiness `updateDBInstance` reports, under
- * `--no-wait`); a later deploy re-reads it.
- */
+/** Leave unapplied keys absent rather than record the stale old value. */
 export function withoutUnappliedMovedAttributes(
   attributes: Record<string, unknown>,
   unapplied: readonly MovedChange[]
@@ -190,17 +130,6 @@ export function withoutUnappliedMovedAttributes(
   return Object.fromEntries(Object.entries(attributes).filter(([key]) => !dropped.has(key)));
 }
 
-/**
- * go-to-k/cdkd#7015: the recorded attribute keys a modification RDS still
- * lists under `PendingModifiedValues` will move. A re-read of the instance
- * reports their CURRENT value, which the stale-attribute heal serves but must
- * not record as settled (`ResourceImportResult.pendingAttributeKeys`).
- *
- * A CA certificate change counts only beside `CertificateRotationRestart:
- * true` in `properties`, as `blockingMovedChanges` waits for it: without a
- * restart the certificate in use (the live one) is what CloudFormation's
- * GetAtt reports, and its pending value can sit until a maintenance reboot.
- */
 export function pendingMovedAttributeKeys(
   instance: DBInstance | undefined,
   properties: Readonly<Record<string, unknown>> = {}
@@ -219,7 +148,6 @@ export function pendingMovedAttributeKeys(
   return changes.flatMap((change) => MOVED_KEYS[change]);
 }
 
-/** The words a wait line names the changes by. */
 export function movedChangesText(changes: MovedAttributeChanges): string {
   return [
     changes.port !== undefined ? 'port' : undefined,
@@ -231,13 +159,6 @@ export function movedChangesText(changes: MovedAttributeChanges): string {
     .concat(' change');
 }
 
-/**
- * `changes` with `caRotatesInPlace` read from the engine version, for a CA
- * change the template rotates without `CertificateRotationRestart: true`; any
- * other update makes no call. An unreadable answer (a failed read, a version
- * AWS does not list, no flag) leaves the change unwaited, recording the
- * certificate the instance reports, as CloudFormation does.
- */
 export async function withCertificateRotationInPlace(
   changes: MovedAttributeChanges | undefined,
   engine: string | undefined,

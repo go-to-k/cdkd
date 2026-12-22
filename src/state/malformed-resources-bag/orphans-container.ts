@@ -1,8 +1,3 @@
-/**
- * The `orphans` container: its predicate, read-only repair, refusals, and warning.
- *
- * Part of `src/state/malformed-resources-bag.ts`, which re-exports every public name here.
- */
 import { CdkdError } from '../../utils/error-handler.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
@@ -22,63 +17,16 @@ import {
   inspectClause,
 } from './inspect-command.js';
 
-/**
- * The name `cdkd diff`'s preview prints for an `orphans` container it could not
- * read, beside {@link UNREADABLE_RESOURCES_MAP_ROW}'s for the resource map — a
- * display name rendered from the node's container field, for the reason that
- * constant gives.
- */
 export const UNREADABLE_ORPHANS_CONTAINER_ROW = '(orphans container)';
 
-/**
- * Whether the `orphans` CONTAINER is the list every reader of it assumes
- * (issue go-to-k/cdkd#3379).
- *
- * `parseStateBody` validates the record root and its schema version and returns
- * the cast record otherwise unchanged, so a hand-edited or planted
- * `"orphans": "abc"`, `5`, `{}` or `{"length": 1}` survives the load and every
- * reader reaches it on a bare `?? []`, `?.length` or `?.map`.
- *
- * ABSENT IS READABLE, for the reason {@link hasReadableOutputs}'s note gives
- * for its own container and one that is sharper here: an absent `orphans` is
- * the ORDINARY record. A stack that never had a failed deploy has no orphan
- * list at all, `JSON.stringify` drops the key when it is undefined, and
- * `orphansAfterRollback` returns `{}` on `previous.orphans === undefined`
- * WITH nothing newly orphaned — the pair of conditions that keeps such a
- * record byte-identical. Warning or refusing on absence would fire on
- * almost every record in a bucket.
- *
- * `null` is NOT readable, which is where this parts from a bare `?? []`: that
- * admits `null` silently, and the shapes this exists to catch are exactly the
- * ones it cannot see.
- *
- * The ENTRIES are a separate question with a separate answer —
- * {@link unreadableOrphanRecords}, which `cdkd orphan` refuses on through
- * {@link refuseMalformedOrphansForOrphan} (go-to-k/cdkd#3344). This one says
- * only that the container is a list.
- */
+/** Absent `orphans` is the ordinary record and counts as readable; `null` does not. */
 export function hasReadableOrphans(state: Pick<StackState, 'orphans'>): boolean {
   return state.orphans === undefined || Array.isArray(state.orphans);
 }
 
 /**
- * For a READ-ONLY command: replace an unreadable `orphans` container with an
- * empty list so the command can report the rest of the record, and return
- * whether it did, so the caller can warn with
- * {@link malformedOrphansWarning} and report the container among what it could
- * not read.
- *
- * AT THE LOAD, the placement rule
- * {@link repairMalformedResourcesForReadOnly}'s note records: `cdkd diff`
- * reaches the container through `currentState.orphans?.length` before its
- * adoption preview, so a guard written at the preview leaves the dereference
- * above it — and for a STRING that dereference is the one that lies, since
- * `'abc'.length` is 3 and the preview then walks characters.
- *
- * READ-ONLY commands only, for the reason {@link refuseMalformedState} gives:
- * a container laundered into a well-formed empty one is permanent, and for
- * this container it also erases the only record that resources were left
- * behind in AWS by an earlier failed deploy.
+ * Read-only commands only: saving the emptied list erases the only record of resources left in
+ * AWS.
  */
 export function repairMalformedOrphansForReadOnly(state: StackState): boolean {
   if (hasReadableOrphans(state)) return false;
@@ -86,27 +34,11 @@ export function repairMalformedOrphansForReadOnly(state: StackState): boolean {
   return true;
 }
 
-/**
- * The warning a caller of {@link repairMalformedOrphansForReadOnly} emits.
- *
- * Its own text rather than any of the three above, the rule this module's
- * every message follows: what continuing EMPTY costs here is not a diff's
- * left-hand side or a rendered view's rows but the record's evidence that
- * resources from an earlier failed deploy are still live in AWS. A reader who
- * sees no adoption preview and no orphan warning will conclude the stack has
- * none.
- *
- * Identifiers are sanitized in the PROSE and GATED in the command — named
- * shell-quoted only when the shared gate admits them, a quoted hole otherwise
- * ({@link inspectCommand}) — and the command is emitted LAST and UNWRAPPED,
- * for the reasons {@link safeIdentifier}'s note gives.
- */
 export function malformedOrphansWarning(
   rawStackName: string,
   rawRegion: string,
   recovery?: LockRecoveryContext
 ): string {
-  // {@link absentIfEmpty} at the boundary, then the shared clause and command.
   const stackName = absentIfEmpty(rawStackName);
   const region = absentIfEmpty(rawRegion);
   return (
@@ -121,30 +53,11 @@ export function malformedOrphansWarning(
   );
 }
 
-/**
- * The refusal text for a command that can WRITE the record.
- *
- * A DIFFERENT text from the warning because the danger is different and worse:
- * the reshaping reader is also a writer. `orphansAfterRollback` walks the
- * container with `for...of`, so over `"abc"` it returns a list holding `"c"`,
- * and `cdkd rollback` SAVES that record — a damaged container rewritten into a
- * differently damaged one, silently. `cdkd deploy`'s adoption pass assigns
- * `currentState.orphans` from what it read, and `cdkd destroy` proceeds through
- * resource deletion to `deleteState` having never reported the orphans it could
- * not read.
- *
- * Identifiers are sanitized in the PROSE and GATED in the command — named
- * shell-quoted only when the shared gate admits them, a quoted hole otherwise
- * ({@link inspectCommand}) — and the command is emitted LAST and UNWRAPPED,
- * for the reasons {@link safeIdentifier}'s note gives.
- */
 export function malformedOrphansRefusalMessage(
   rawStackName: string,
   rawRegion: string,
-  /** The caller's account flags, carried by the inspect command (go-to-k/cdkd#3909). */
   recovery?: LockRecoveryContext
 ): string {
-  // {@link absentIfEmpty} at the boundary, then the shared clause and command.
   const stackName = absentIfEmpty(rawStackName);
   const region = absentIfEmpty(rawRegion);
   return (
@@ -160,40 +73,13 @@ export function malformedOrphansRefusalMessage(
   );
 }
 
-/**
- * The DESTROY refusal text for this container (go-to-k/cdkd#3379 review).
- *
- * Its own text rather than {@link malformedOrphansRefusalMessage}, for the
- * reason every text in this module is its own: that one says the container
- * would be RESHAPED and written back, which is the rollback mechanism, and a
- * destroy never reshapes it — `buildDestroySnapshot` carries the container
- * verbatim through `...rest` into every save it makes, and then either REMOVES
- * the record (the clean path) or writes that snapshot as the final state, with
- * the container intact, on the error / interrupt / skip arm. What a destroy
- * does with the container instead is DECIDE: the count feeds `stillEmpty`, and
- * the orphan warning above it is the operator's only notice that resources from
- * an earlier failed deploy are still live in AWS.
- *
- * It also owes the remedy the sibling destroy refusal owes, and for the same
- * reason go-to-k/cdkd#3161 raised against refusing a cleanup command at all: an
- * operator who wants the record gone needs a way to do it. `cdkd state orphan`
- * is that way and reads no `orphans` container, so pointing at it is sound —
- * the same exactness split as {@link malformedDestroyResourcesRefusalMessage},
- * since a name that does not render faithfully must not become a command
- * against a record that may not be the damaged one.
- */
 export function malformedDestroyOrphansRefusalMessage(
   stackName: string,
   region: string,
-  /** See {@link malformedDestroyResourcesRefusalMessage} (go-to-k/cdkd#3909). */
   recovery?: LockRecoveryContext
 ): string {
   const exact = mayNameTargetWithDestructiveRemedy(stackName, region);
   const listing = withheldListingPointer(recovery);
-  // Both arms continue `stackClause`'s own sentence rather than starting a new
-  // one after it: the no-identity clause ends open ("The state record this
-  // command loaded"), so a second sentence bolted on renders without a verb —
-  // and that is the arm a planted identity reaches.
   const detail =
     `${stackClause(exact ? stackName : undefined, exact ? region : undefined)} has no readable ` +
     `'orphans' list — the record is malformed or truncated.`;
@@ -217,11 +103,6 @@ export function malformedDestroyOrphansRefusalMessage(
     `as EMPTY is that outcome rather than an alternative to it, so there is no repair available ` +
     `here. Repair or remove the record first. ${remedy}` +
     destroyAccountClause(recovery);
-  // ONE COMMAND PER LINE, for the reason
-  // {@link malformedDestroyResourcesRefusalMessage}'s note gives
-  // (go-to-k/cdkd#3516). go-to-k/cdkd#3379 shipped both commands on one line
-  // with the pasteable READ last, which put the substituted region AFTER the
-  // template an operator has to fill the holes of by hand.
   return [
     prose,
     ...(!exact && listing.line !== undefined ? [listing.line] : []),
@@ -230,16 +111,10 @@ export function malformedDestroyOrphansRefusalMessage(
   ].join('\n');
 }
 
-/**
- * The destroy-path twin of {@link refuseMalformedOrphans}, carrying the text
- * above. Both destroy reads take this one: the entry read and the under-lock
- * re-read, which is the record `stillEmpty` and `deleteState` act on.
- */
 export function refuseMalformedOrphansForDestroy(
   state: Pick<StackState, 'orphans'>,
   stackName: string,
   region: string,
-  /** See {@link malformedDestroyOrphansRefusalMessage}. */
   recovery?: LockRecoveryContext
 ): void {
   if (hasReadableOrphans(state)) return;
@@ -251,31 +126,16 @@ export function refuseMalformedOrphansForDestroy(
   );
 }
 
-/**
- * For a command that can WRITE state: refuse a record whose `orphans` container
- * cannot be read.
- *
- * A SIBLING of {@link refuseMalformedState} and {@link refuseMalformedOutputs}
- * rather than a widening of either, for the reason that pair already records: a
- * record can be malformed in one container alone, and the refusal a user sees
- * must name the container that is broken.
- *
- * CALL IT AT THE LOAD, above the first expression that reads the container, and
- * on a destroy at the UNDER-LOCK re-read as well — that re-read is the record
- * the run goes on to act on.
- */
+/** Call at load, and on destroy also at the under-lock re-read, which the run acts on. */
 export function refuseMalformedOrphans(
   state: Pick<StackState, 'orphans'>,
   stackName: string,
   region: string,
-  /** See {@link malformedOrphansRefusalMessage}. */
   recovery?: LockRecoveryContext
 ): void {
   if (hasReadableOrphans(state)) return;
-  // `markNonRetryable` for the reason {@link refuseMalformedOutputs} carries
-  // it: `cdkd deploy` is a caller, a nested child's deploy runs inside the
-  // parent's `withRetry(provider.create)`, and the verdict comes from a
-  // PERSISTED record no retry can change.
+  // markNonRetryable: a persisted record cannot change on retry, and a name in the message can
+  // look transient.
   throw markNonRetryable(
     new CdkdError(
       malformedOrphansRefusalMessage(stackName, region, recovery),

@@ -58,18 +58,7 @@ import { refuseRestoreFromItself } from '../../restore-source-guard.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
-// ─── DBInstance ───────────────────────────────────────────────────
-
-/**
- * `createDBInstance()`'s pre-flight: every check it makes on the bag before
- * any AWS call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old instance
- * (`refuseCreate`, go-to-k/cdkd#7627). A state replay
- * (`context.replayingState`) leaves a malformed value out with a warning
- * where the create does. It includes the call-free restore-source guard
- * (`refuseRestoreFromItself`), whose template-only refusal (a point-in-time
- * restore naming no engine source) is a pre-call refusal of the create.
- */
+/** Must make no AWS call: a replacement runs this BEFORE deleting the old instance. */
 export function instanceCreatePreflight(
   this: RDSProvider,
   logicalId: string,
@@ -78,9 +67,7 @@ export function instanceCreatePreflight(
   context?: CreateContext
 ) {
   const replaying = context?.replayingState === true;
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  // go-to-k/cdkd#5640: likewise a malformed AssociatedRoles.
   const roles = this.desiredAssociatedRoles(
     properties,
     resourceType,
@@ -90,9 +77,7 @@ export function instanceCreatePreflight(
   );
   const logExports = desiredLogExports(properties, resourceType, logicalId);
   const processor = desiredProcessorFeatures(properties, resourceType, logicalId);
-  // go-to-k/cdkd#5640: refused before any call when malformed.
   const volumes = desiredAdditionalStorageVolumes(properties, resourceType, logicalId);
-  // go-to-k/cdkd#5640: validated before any call, started once available.
   const replication = backupReplicationPlan(
     properties,
     {},
@@ -102,25 +87,14 @@ export function instanceCreatePreflight(
     replaying,
     (message) => this.logger.warn(message)
   );
-  // go-to-k/cdkd#5640: a declared source makes the instance a read replica.
   refuseMalformedReplicaSource(properties, resourceType, logicalId);
-  // go-to-k/cdkd#5640: an unknown SourceRegion is refused as CloudFormation
-  // refuses it; nothing else is sent for it (`./read-replica.ts`).
   // cfn-verdict: rds-instance-unknown-source-region (dated in scripts/cfn-verdicts.ts, #8006)
   refuseUnknownSourceRegion(properties, resourceType, logicalId, replaying, (message) =>
     this.logger.warn(message)
   );
-  // go-to-k/cdkd#5640: a point-in-time key makes the create a
-  // RestoreDBInstanceToPointInTime (`./instance-pitr.ts`), which CloudFormation's
-  // handler tests first: a declared SourceDBInstanceIdentifier is then its source.
   const pointInTime = readInstancePointInTimeRestore(properties, resourceType, logicalId);
-  // go-to-k/cdkd#5640: either source key makes a read replica (the instance's,
-  // or a Multi-AZ DB cluster's); both at once is refused, as RDS refuses it.
   if (pointInTime === undefined) refuseBothReplicaSources(properties, resourceType, logicalId);
   const replicaSource = pointInTime === undefined ? declaredReplicaSource(properties) : undefined;
-  // go-to-k/cdkd#5640: a declared snapshot makes the create a restore
-  // (`./instance-restore.ts`), unless a source makes it a read replica, which
-  // CloudFormation's handler tests first and which reads neither key.
   const snapshotRestore =
     pointInTime === undefined && replicaSource === undefined
       ? readInstanceSnapshotRestore(properties, resourceType, logicalId)
@@ -128,8 +102,6 @@ export function instanceCreatePreflight(
   const dbInstanceIdentifier =
     (properties['DBInstanceIdentifier'] as string | undefined) ||
     generatedNameFor('AWS::RDS::DBInstance', logicalId);
-  // go-to-k/cdkd#5640: never the instance's own automated snapshot, which its
-  // delete removes; a replacement's name may be generated here.
   if (snapshotRestore !== undefined || pointInTime !== undefined) {
     refuseRestoreFromItself(resourceType, properties, dbInstanceIdentifier, logicalId, {});
   }
@@ -178,14 +150,9 @@ export async function createDBInstance(
     );
   }
 
-  // go-to-k/cdkd#4583: set once CreateDBInstance returned (no self-cleanup).
   let instanceCreated = false;
-  // go-to-k/cdkd#4655: the `DbiResourceId` CreateDBInstance returned,
-  // carried on the failure's mark as the orphan's identity.
   let createdResourceId: string | undefined;
   try {
-    // #609 — `MasterUserSecret` `{ KmsKeyId }` → scalar
-    // `MasterUserSecretKmsKeyId` (same flip as the DBCluster path).
     const masterUserSecret = properties['MasterUserSecret'] as { KmsKeyId?: string } | undefined;
 
     const standaloneCreate = (): CreateDBInstanceCommand =>
@@ -196,13 +163,6 @@ export async function createDBInstance(
         DBClusterIdentifier: properties['DBClusterIdentifier'] as string | undefined,
         DBSubnetGroupName: properties['DBSubnetGroupName'] as string | undefined,
         PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
-        // #609 backfill — 8 sibling props matching DBCluster.
-        // Use `!== undefined` for booleans (DeletionProtection,
-        // StorageEncrypted) so an explicit `false` is forwarded as the
-        // user-set opt-out rather than silently dropped by a truthy gate.
-        // AllocatedStorage / MasterUsername are AWS-required for standalone
-        // (non-cluster-member) DBInstance. CFn accepts AllocatedStorage as
-        // a numeric STRING (CDK emits `"20"`); coerce through Number().
         ...(properties['AllocatedStorage'] !== undefined && {
           AllocatedStorage: Number(properties['AllocatedStorage']),
         }),
@@ -215,32 +175,18 @@ export async function createDBInstance(
         ...(properties['EngineVersion'] !== undefined && {
           EngineVersion: properties['EngineVersion'] as string,
         }),
-        // CFn `Port` → SDK `Port` on CreateDBInstance (not DBPortNumber —
-        // that's the MODIFY-side name; AWS uses different field names for
-        // the same logical setting across the create vs modify shapes).
-        // CFn types Port as a STRING in the template ("5432"); the SDK
-        // requires a number, so coerce here.
         ...(properties['Port'] !== undefined && {
           Port: Number(properties['Port']),
         }),
         ...(properties['MasterUserPassword'] !== undefined && {
           MasterUserPassword: properties['MasterUserPassword'] as string,
         }),
-        // StorageEncrypted is create-only per AWS RDS docs — set here, not
-        // forwarded on update. `!== undefined` so explicit `false` reaches
-        // AWS (vs. the AWS-side default, which depends on engine + storage class).
         ...(properties['StorageEncrypted'] !== undefined && {
           StorageEncrypted: properties['StorageEncrypted'] as boolean,
         }),
-        // CFn `VPCSecurityGroups` → SDK `VpcSecurityGroupIds` (casing + name flip).
         ...(properties['VPCSecurityGroups'] !== undefined && {
           VpcSecurityGroupIds: properties['VPCSecurityGroups'] as string[],
         }),
-        // #609 security-cluster backfill. `KmsKeyId` is the storage-encryption
-        // key (pairs with the already-handled StorageEncrypted) — create-only
-        // + immutable, so NOT forwarded on update. `MonitoringInterval` is
-        // CFn-string-typed → Number(). `!== undefined` on the booleans so an
-        // explicit `false` reaches AWS.
         ...(properties['KmsKeyId'] !== undefined && {
           KmsKeyId: properties['KmsKeyId'] as string,
         }),
@@ -259,8 +205,6 @@ export async function createDBInstance(
         ...(properties['EnableIAMDatabaseAuthentication'] !== undefined && {
           EnableIAMDatabaseAuthentication: properties['EnableIAMDatabaseAuthentication'] as boolean,
         }),
-        // go-to-k/cdkd#2762: the same names on the wire; CFn integers may
-        // arrive as strings, so they go through Number().
         ...(properties['BackupRetentionPeriod'] != null && {
           BackupRetentionPeriod: Number(properties['BackupRetentionPeriod']),
         }),
@@ -293,8 +237,7 @@ export async function createDBInstance(
         ...(properties['CACertificateIdentifier'] != null && {
           CACertificateIdentifier: properties['CACertificateIdentifier'] as string,
         }),
-        // As CloudFormation's create translation does, the flag and the
-        // key go out only when Performance Insights is enabled; the
+        // As CloudFormation: the Performance Insights flag and key go only when enabled; the
         // retention period always does.
         ...(String(properties['EnablePerformanceInsights']) === 'true' && {
           EnablePerformanceInsights: true,
@@ -307,9 +250,6 @@ export async function createDBInstance(
             properties['PerformanceInsightsRetentionPeriod']
           ),
         }),
-        // go-to-k/cdkd#2762: as CloudFormation's create translation sends
-        // them. `AllowMajorVersionUpgrade` and `CertificateRotationRestart`
-        // are not CreateDBInstance members.
         ...(properties['NetworkType'] != null && {
           NetworkType: properties['NetworkType'] as string,
         }),
@@ -327,7 +267,6 @@ export async function createDBInstance(
         ...(properties['DedicatedLogVolume'] != null && {
           DedicatedLogVolume: properties['DedicatedLogVolume'] as boolean,
         }),
-        // go-to-k/cdkd#5640: as CloudFormation's create translation sends them.
         ...(engineLifecycleSupportOf(properties) !== undefined && {
           EngineLifecycleSupport: engineLifecycleSupportOf(properties),
         }),
@@ -336,26 +275,15 @@ export async function createDBInstance(
             'MasterUserAuthenticationType'
           ] as CreateDBInstanceCommandInput['MasterUserAuthenticationType'],
         }),
-        // The group applies at create, so no reboot follows, as under
-        // CloudFormation's create handler.
         ...(properties['DBParameterGroupName'] != null && {
           DBParameterGroupName: properties['DBParameterGroupName'] as string,
         }),
-        // go-to-k/cdkd#5640: the declared list, as CloudFormation's create sends it.
         ...(logExports !== undefined &&
           logExports.length > 0 && { EnableCloudwatchLogsExports: logExports }),
-        // go-to-k/cdkd#5640: sent as declared, as CloudFormation's create
-        // sends them; RDS itself refuses a DBName on an engine that takes
-        // none (SQL Server) and a zone beside `MultiAZ: true`.
         ...(properties['DBName'] != null && { DBName: properties['DBName'] as string }),
         ...(properties['AvailabilityZone'] != null && {
           AvailabilityZone: properties['AvailabilityZone'] as string,
         }),
-        // go-to-k/cdkd#5640: create-only, sent as declared, as CloudFormation's
-        // create translation sends them; RDS itself refuses one its engine
-        // does not take (a time zone outside SQL Server and Db2, an NCHAR
-        // character set outside Oracle). A read replica's create carries none
-        // of the three, under CloudFormation too: it inherits its source's.
         ...(properties['CharacterSetName'] != null && {
           CharacterSetName: properties['CharacterSetName'] as string,
         }),
@@ -363,25 +291,14 @@ export async function createDBInstance(
           NcharCharacterSetName: properties['NcharCharacterSetName'] as string,
         }),
         ...(properties['Timezone'] != null && { Timezone: properties['Timezone'] as string }),
-        // go-to-k/cdkd#5640: as CloudFormation's create translation sends it.
-        // `UseDefaultProcessorFeatures` is no CreateDBInstance member, so the
-        // handler drops it here; a standalone create without the list runs
-        // the class defaults anyway.
         ...(processor.features !== undefined && { ProcessorFeatures: processor.features }),
-        // go-to-k/cdkd#5640: on the create call itself, as CloudFormation was
-        // measured to send it (no follow-up modify).
         ...(volumes !== undefined && { AdditionalStorageVolumes: volumes }),
         ...(tags.length > 0 && { Tags: tags }),
       });
-    // go-to-k/cdkd#5640: a read replica is created as CloudFormation's
-    // handler creates it (`./read-replica.ts`); the engine it inherits decides
-    // which storage members that call carries.
     const replicaEngineName =
       replicaSource === undefined
         ? undefined
         : await replicaEngine.call(this, properties, replicaSource);
-    // go-to-k/cdkd#5640: the snapshot reads CloudFormation's create makes
-    // before a restore; any failure stops it before anything is made.
     const restoreSource =
       snapshotRestore === undefined
         ? undefined
@@ -393,8 +310,6 @@ export async function createDBInstance(
             logicalId,
             mask
           );
-    // go-to-k/cdkd#5640: the engine a point-in-time restore sends, the
-    // source's when undeclared; any read failure stops it before anything is made.
     const pointInTimeEngine =
       pointInTime === undefined
         ? undefined
@@ -448,22 +363,17 @@ export async function createDBInstance(
                     tags,
                     logExports,
                   }),
-                  // go-to-k/cdkd#5640: both, as CloudFormation's replica create
-                  // translation sends them.
                   ...(processor.features !== undefined && {
                     ProcessorFeatures: processor.features,
                   }),
                   ...(processor.useDefault !== undefined && {
                     UseDefaultProcessorFeatures: processor.useDefault,
                   }),
-                  // go-to-k/cdkd#5640: the replica's own volumes, a
-                  // CreateDBInstanceReadReplica member like the standalone one.
                   ...(volumes !== undefined && { AdditionalStorageVolumes: volumes }),
                 })
               );
     instanceCreated = true;
     createdResourceId = response.DBInstance?.DbiResourceId;
-    // go-to-k/cdkd#5511: reported before the available wait.
     reportCreatedResource(logicalId, resourceType, dbInstanceIdentifier, createdResourceId);
 
     const instance = response.DBInstance;
@@ -473,7 +383,6 @@ export async function createDBInstance(
       );
     }
     if (snapshotRestore !== undefined) {
-      // go-to-k/cdkd#5640: what the snapshot decided instead of the template.
       const unused = [
         ...unusedSnapshotRestoreKeys(properties),
         ...snapshotRestoredDifferences(properties, instance),
@@ -485,7 +394,6 @@ export async function createDBInstance(
       }
     }
     if (pointInTime !== undefined) {
-      // go-to-k/cdkd#5640: what the source decided instead of the template.
       const unused = [
         ...unusedPointInTimeRestoreKeys(properties),
         ...snapshotRestoredDifferences(properties, instance),
@@ -499,14 +407,11 @@ export async function createDBInstance(
 
     this.logger.debug(`Successfully created DBInstance ${logicalId}: ${dbInstanceIdentifier}`);
 
-    // go-to-k/cdkd#5640: CloudFormation's after-create update of a replica or
-    // a restored instance, which needs it `available`, under --no-wait too.
     const followUpEngine = replicaEngineName ?? restoreSource?.engine ?? pointInTimeEngine;
     const restored = snapshotRestore !== undefined || pointInTime !== undefined;
     const modifyAfterCreate =
       (replicaSource !== undefined || restored) &&
       replicaNeedsModifyAfterCreate(properties, followUpEngine, instance.Engine);
-    // go-to-k/cdkd#5640: the members only that follow-up carries, when it does not run.
     const unappliedFollowUp =
       modifyAfterCreate || (replicaSource === undefined && !restored)
         ? []
@@ -524,12 +429,7 @@ export async function createDBInstance(
       );
     }
 
-    // Wait for instance to become available (skip with --no-wait)
-    // A restore copies its source's data first, so it waits to the resource
-    // deadline when `--resource-timeout` allows more than a create's 30 minutes.
-    // It waits under --no-wait too: a create-first replacement deletes the old
-    // instance as soon as this returns, and that instance (or its automated
-    // backups and snapshots, which its delete removes) may be what the
+    // Restores wait even under --no-wait: a create-first replacement may then delete the data the
     // restore is still reading.
     const waited = process.env['CDKD_NO_WAIT'] !== 'true' || modifyAfterCreate || restored;
     if (waited) {
@@ -540,7 +440,6 @@ export async function createDBInstance(
         restored ? 'being restored' : undefined
       );
     } else {
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, dbInstanceIdentifier, (signal) =>
         this.waitForInstanceAvailable(logicalId, dbInstanceIdentifier, undefined, undefined, signal)
       );
@@ -556,10 +455,6 @@ export async function createDBInstance(
       );
     }
 
-    // go-to-k/cdkd#5640: once the instance is available, as CloudFormation's
-    // create handler attaches the roles (`updateAssociatedRoles`), then starts
-    // the backup replication (`startAutomaticBackupReplicationInRegion`).
-    // Neither failure is this instance name's collision (#3826).
     try {
       if (roles !== 'skipped') {
         await this.applyAssociatedRoles(
@@ -578,13 +473,11 @@ export async function createDBInstance(
       throw auxiliaryError;
     }
 
-    // Describe to get final attributes
     const described = await this.describeDBInstance(dbInstanceIdentifier);
 
     return {
       physicalId: dbInstanceIdentifier,
       attributes: dbInstanceAttributes(described, { settled: waited }),
-      // A replayed create that attached no role records none.
       ...(roles === 'skipped' && {
         effectiveProperties: Object.fromEntries(
           Object.entries(properties).filter(([key]) => key !== 'AssociatedRoles')
@@ -607,8 +500,7 @@ export async function createDBInstance(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the instance exists and no state record will hold
-    // it; never before CreateDBInstance returned (another owner's name).
+    // Mark only after CreateDBInstance returned: before that, the name may be another owner's.
     if (instanceCreated) {
       markCreatedBeforeFailure(
         thrown,
@@ -622,11 +514,6 @@ export async function createDBInstance(
   }
 }
 
-/**
- * go-to-k/cdkd#5640: the replica's (or restored instance's) after-create `ModifyDBInstance`
- * (`replicaModifyAfterCreateInput`), then, as the handler reboots when a
- * parameter group is declared, a reboot of one left `pending-reboot`.
- */
 export async function modifyReplicaAfterCreate(
   this: RDSProvider,
   logicalId: string,
@@ -650,7 +537,6 @@ export async function modifyReplicaAfterCreate(
   });
   const group = properties['DBParameterGroupName'];
   if (typeof group === 'string' && group !== '') {
-    // go-to-k/cdkd#7399: `available` only, like the arm below.
     await this.rebootForPendingParameterGroup(logicalId, dbInstanceIdentifier, group, false, false);
   } else if (process.env['CDKD_NO_WAIT'] !== 'true') {
     await this.waitForInstanceAvailable(
@@ -663,22 +549,8 @@ export async function modifyReplicaAfterCreate(
 }
 
 /**
- * go-to-k/cdkd#5640: `CreateDBInstanceReadReplica`, waiting out a SOURCE that
- * is not `available`. Its replicas are created in parallel when a template
- * declares more than one, and the source leaves `available` as the first
- * starts, so RDS refuses the next ("DB instance is not in the available
- * state", `InvalidDBInstanceStateFault`). The refusal created nothing, so it
- * is resent once the source reads `available` again, within the #5194 retry
- * budget and its classifier (`modifyDbInstanceWhenAvailable`); under
- * --no-wait too, since the replica cannot be created otherwise. Any other
- * failure propagates at once. CloudFormation's handler maps the fault to
- * `ResourceConflict` (`DEFAULT_DB_INSTANCE_ERROR_RULE_SET`). A source in
- * `storage-optimization` / `storage-initialization` counts as proceed
- * (`isProceedDbStatus`), so should RDS keep refusing replicas there the
- * create is resent about every 10 seconds until the budget ends (bounded;
- * not verified on AWS). A Multi-AZ DB cluster source is read by its `Status`
- * the same way; how RDS refuses a replica of a busy cluster is not measured,
- * so only the shapes the classifier already knows are resent.
+ * The source leaves available while a replica starts, so RDS refuses the next; that refusal
+ * creates nothing and is safe to resend.
  */
 export async function createReadReplicaWhenSourceAvailable(
   this: RDSProvider,

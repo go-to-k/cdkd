@@ -1,24 +1,3 @@
-/**
- * `AWS::EMR::Cluster` drift read-back shapes (go-to-k/cdkd#8448): the members
- * `DescribeCluster` / `ListInstanceGroups` / `ListInstanceFleets` return, in
- * the CloudFormation shape, and the baseline completion that keeps a baseline
- * captured before this read, or a template one, from reporting what AWS
- * filled in.
- *
- * MEASURED (us-east-1, 2026-12-17, one emr-7.14.0 cluster, instance groups):
- * `DescribeCluster` returns `AutoTerminate` (the inverse of
- * `KeepJobFlowAliveWhenNoSteps`), `Ec2InstanceAttributes.RequestedEc2AvailabilityZones`
- * (the requested `Placement.AvailabilityZone`), the cluster `Configurations`
- * (an entry declared with nested `Configurations` only reads back with
- * `Properties: {}`), each application with its resolved `Version`, an empty
- * `PlacementGroups` on a single-master cluster, and `KerberosAttributes` with
- * the `Realm` and a `KdcAdminPassword` of eight `*`; `ListInstanceGroups`
- * returns the group `Configurations` as sent (and as an out-of-band
- * `ModifyInstanceGroups` left them) and one `EbsBlockDevices` entry per
- * volume, with no `EbsOptimized` and no gp3 `Iops` / `Throughput` filled in.
- * An out-of-band `SetKeepJobFlowAliveWhenNoSteps(false)` reads back as
- * `AutoTerminate: true`.
- */
 import type {
   AutoScalingPolicyDescription,
   Configuration,
@@ -35,7 +14,6 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** `value` with every `undefined` member dropped, recursively. */
 export function definedOnly(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(definedOnly);
   if (typeof value !== 'object' || value === null || value instanceof Date) return value;
@@ -46,7 +24,6 @@ export function definedOnly(value: unknown): unknown {
   );
 }
 
-/** An EMR `Configuration` in CFn shape (`Properties` is `ConfigurationProperties` there). */
 export function configurationOf(c: Configuration): Bag {
   const out: Bag = {};
   if (c.Classification !== undefined) out['Classification'] = c.Classification;
@@ -57,18 +34,10 @@ export function configurationOf(c: Configuration): Bag {
   return out;
 }
 
-/** A `Configurations` list in CFn shape, or `undefined` when EMR reports none. */
 export function configurationsOf(list: Configuration[] | undefined): Bag[] | undefined {
   return list !== undefined && list.length > 0 ? list.map(configurationOf) : undefined;
 }
 
-/**
- * The per-volume `EbsBlockDevices` folded back into CFn's
- * `EbsBlockDeviceConfigs`: consecutive volumes with an equal
- * `VolumeSpecification` are one entry, counted as `VolumesPerInstance` (how
- * EMR expands a config, measured). `undefined` when EMR reports no volume and
- * no `EbsOptimized`.
- */
 export function ebsConfigurationOf(
   devices: EbsBlockDevice[] | undefined,
   ebsOptimized: boolean | undefined
@@ -95,7 +64,6 @@ export function ebsConfigurationOf(
   return out;
 }
 
-/** A group's attached auto-scaling policy as CFn's: `Constraints` and `Rules`, the read-only `Status` dropped. */
 export function autoScalingPolicyOf(
   policy: AutoScalingPolicyDescription | undefined
 ): Bag | undefined {
@@ -103,7 +71,6 @@ export function autoScalingPolicyOf(
   return definedOnly({ Constraints: policy.Constraints, Rules: policy.Rules }) as Bag;
 }
 
-/** One `InstanceTypeSpecification` as the CFn `InstanceTypeConfig`. */
 export function instanceTypeConfigOf(spec: InstanceTypeSpecification): Bag {
   const out: Bag = {};
   if (spec.InstanceType !== undefined) out['InstanceType'] = spec.InstanceType;
@@ -121,13 +88,6 @@ export function instanceTypeConfigOf(spec: InstanceTypeSpecification): Bag {
   return out;
 }
 
-/**
- * A fleet's `InstanceTypeConfigs`, `LaunchSpecifications` and
- * `ResizeSpecifications` in CFn shape (the latter two share CFn's member
- * names). The configs come in `recorded`'s order, matched by `InstanceType`
- * (unique within a fleet), then any it does not hold, in read order: EMR does
- * not document the order it lists them in.
- */
 export function fleetSubSpecsOf(fleet: InstanceFleet, recorded: unknown): Bag {
   const out: Bag = {};
   if (fleet.InstanceTypeSpecifications !== undefined) {
@@ -144,12 +104,7 @@ export function fleetSubSpecsOf(fleet: InstanceFleet, recorded: unknown): Bag {
   return out;
 }
 
-/**
- * `read` in `recorded`'s order, each recorded entry matched to the first read
- * entry equal to it on every one of `keys` (`InstanceType`, unique within a
- * fleet, by default), then any the record does not hold, in read order. EMR
- * documents no order for its lists, and a list is compared by position.
- */
+/** EMR documents no order for its lists, and drift compares lists by position. */
 export function inRecordedOrder<T>(
   read: T[],
   recorded: unknown,
@@ -170,18 +125,12 @@ export function inRecordedOrder<T>(
   return [...out, ...left];
 }
 
-/**
- * The cluster's `KerberosAttributes` as its `Realm` only. `DescribeCluster`
- * returns the `KdcAdminPassword` as a mask (measured); the schema makes the
- * other members write-only, and none was measured on a read. None is read
- * into a baseline, compared or printed ({@link KERBEROS_UNREAD_PATHS}).
- */
+/** `KdcAdminPassword` reads back masked and the rest is write-only: read only `Realm`. */
 export function kerberosAttributesOf(attributes: KerberosAttributes | undefined): Bag | undefined {
   if (attributes?.Realm === undefined) return undefined;
   return { Realm: attributes.Realm };
 }
 
-/** The cluster's `PlacementGroups` as CFn's `PlacementGroupConfigs`, or `undefined` when EMR reports none. */
 export function placementGroupConfigsOf(
   groups: PlacementGroupConfig[] | undefined
 ): Bag[] | undefined {
@@ -192,7 +141,6 @@ export function placementGroupConfigsOf(
   );
 }
 
-/** The `KerberosAttributes` members never read into a baseline: the credentials and the write-only join user. */
 export const KERBEROS_UNREAD_PATHS: readonly string[] = [
   'KerberosAttributes.ADDomainJoinPassword',
   'KerberosAttributes.ADDomainJoinUser',
@@ -211,10 +159,6 @@ const FLEET_KEYS: ReadonlySet<string> = new Set([
   'TaskInstanceFleets',
 ]);
 
-/**
- * The `Instances` members this read started returning (go-to-k/cdkd#8448), as
- * index-free paths: a baseline captured before lacks them.
- */
 function newlyRead(path: readonly string[]): boolean {
   if (path[0] !== 'Instances') return false;
   if (path.length === 2)
@@ -224,7 +168,6 @@ function newlyRead(path: readonly string[]): boolean {
     return ['Configurations', 'EbsConfiguration', 'AutoScalingPolicy'].includes(path[2]!);
   }
   if (FLEET_KEYS.has(path[1]!)) {
-    // `LaunchSpecifications` / `ResizeSpecifications`: filledDefault, on every baseline.
     return path[2] === 'InstanceTypeConfigs';
   }
   return false;
@@ -237,34 +180,8 @@ const endsWith = (path: readonly string[], suffix: readonly string[]): boolean =
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Whether `value` at the index-free `path` is one EMR fills where the template
- * omits it. Each is either fixed at creation (no EMR API changes it, so a
- * baseline lacking it can only be one captured before the read, or the
- * template) or matched by the default VALUE, so an out-of-band change to any
- * other value stays reported.
- *
- *  - `ConfigurationProperties: {}` in any `Configurations` entry (measured:
- *    an entry declared with nested `Configurations` only);
- *  - an application's `Version` (measured; applications are create-only),
- *    and a placement group's documented default `PlacementStrategy: SPREAD`;
- *  - a group's `EbsConfiguration` and its `EbsOptimized` (EMR attaches its
- *    default volumes to an EBS-only instance type; no API changes a group's
- *    volumes), and the same inside a fleet's instance type config, beside the
- *    documented defaults `WeightedCapacity: 1` and
- *    `BidPriceAsPercentageOfOnDemandPrice: 100`;
- *  - an auto-scaling rule's documented defaults (`AdjustmentType`, `CoolDown`,
- *    `EvaluationPeriods`, `Namespace`, `Statistic`, and the one `JobFlowId`
- *    dimension EMR adds);
- *  - a group's `Market: ON_DEMAND` (fixed at creation), a fleet's
- *    `TargetOnDemandCapacity: 0` / `TargetSpotCapacity: 0`, which a task
- *    group or fleet, compared as a whole list element, would otherwise report
- *    against a template that omits them;
- *  - ANY member of a fleet's `LaunchSpecifications` or `ResizeSpecifications`
- *    (or the block) the baseline lacks, matched by no value: EMR picks
- *    per-strategy defaults there and no fleet was measured. The cost: a
- *    `ResizeSpecifications` member added by an out-of-band `ModifyInstanceFleet`
- *    where the capture held none is not reported; a member the capture held
- *    stays compared.
+ * Fill only members fixed at creation or equal to the default, so other changes stay reported;
+ * fleet Launch/ResizeSpecifications fill any value.
  */
 function filledDefault(path: readonly string[], value: unknown): boolean {
   const key = path[path.length - 1];
@@ -323,25 +240,8 @@ function filledDefault(path: readonly string[], value: unknown): boolean {
 }
 
 /**
- * `baseline` completed from `aws` where it lacks a member the read reports
- * (go-to-k/cdkd#8448), so the comparison and `drift --revert`'s desired bag
- * hold AWS's value there:
- *
- *  - a member EMR fills ({@link filledDefault}), on any baseline: a template
- *    one does not declare it, and an observed one captured it already;
- *  - every member this read started returning ({@link newlyRead}), on a
- *    baseline captured before it. That capture is told apart by its
- *    `Instances` lacking `KeepJobFlowAliveWhenNoSteps`, which this read always
- *    reports (from `AutoTerminate`); a template baseline that does not declare
- *    it takes the same completion, which compares only what it declares, as
- *    CloudFormation's drift does. Once a capture holds the marker, a member it
- *    lacks is one the cluster did not have, and one AWS reports since is drift.
- *
- * Objects are walked by key, lists by position (a task group or fleet past the
- * baseline's length stays whole, so an added one is reported). A top-level
- * key needs none of this: the comparison walks only the baseline's top-level
- * keys. Returns `baseline` by identity when nothing is completed; never
- * mutates either side.
+ * A baseline lacking `Instances.KeepJobFlowAliveWhenNoSteps` predates these members; this read
+ * always reports it.
  */
 export function completeEmrDriftBaseline(baseline: Bag, aws: Bag): Bag {
   const instances = baseline['Instances'];

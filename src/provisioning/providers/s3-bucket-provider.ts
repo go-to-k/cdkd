@@ -167,21 +167,15 @@ export {
 export class S3BucketProvider implements ResourceProvider {
   s3Client: S3Client;
   /**
-   * The client `CreateBucket` goes through, built once per provider (issue
-   * #4639). A holder object rather than a field, because `create()` runs on a
-   * `maskedView` whose prototype is this instance: assigning a field there
-   * would cache the client on the per-call view only.
+   * A holder object, not a field: `create()` runs on a `maskedView`, where assigning a field would
+   * not reach the instance.
    */
   readonly createClientHolder: { client?: Promise<S3Client> | undefined } = {};
-  /** The credential half of the `AwsClients` `s3Client` came from (#4639). */
   readonly credentialConfig: CredentialConfig;
   logger: ConsoleLogger = getLogger().child('S3BucketProvider');
   /**
-   * The masker every name this OPERATION prints goes through (issue
-   * [#2177](https://github.com/go-to-k/cdkd/issues/2177)). ABSENT on the
-   * singleton, which is also how `create()` / `update()` know they have not yet
-   * re-entered on a {@link maskedView}: only a view carries a deploy's masker,
-   * so none is ever cached on the instance concurrent resources share.
+   * Never set on the shared instance, only on a `maskedView`; absent means `create()`/`update()`
+   * have not re-entered on one.
    */
   opMask: MaskerFn | undefined = undefined;
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -207,7 +201,6 @@ export class S3BucketProvider implements ResourceProvider {
         'ReplicationConfiguration',
         'ObjectLockConfiguration',
         'ObjectLockEnabled',
-        // go-to-k/cdkd#2762.
         'AbacStatus',
         'BucketNamePrefix',
         'BucketNamespace',
@@ -236,8 +229,6 @@ export class S3BucketProvider implements ResourceProvider {
   constructor() {
     const awsClients = getAwsClients();
     this.s3Client = awsClients.s3;
-    // A test double may carry no `credentialConfig`: degrade to `{}`, as
-    // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
   }
@@ -308,8 +299,6 @@ export class S3BucketProvider implements ResourceProvider {
   applyVersioning(
     bucketName: string,
     versioningConfig: unknown,
-    // The state-replay downgrade (issue #1605). Present only on a replay-
-    // reachable call — the reverse-replacement create and the update path.
     onUnusable?: (message: string) => void
   ): Promise<boolean> {
     return applyVersioning.call(this, bucketName, versioningConfig, onUnusable);
@@ -437,7 +426,6 @@ export class S3BucketProvider implements ResourceProvider {
   applyBucketEncryption(
     bucketName: string,
     encryptionConfig: { ServerSideEncryptionConfiguration: Array<Record<string, unknown>> },
-    // The state-replay downgrade (issue #1605).
     onUnusable?: (message: string) => void
   ): Promise<void> {
     return applyBucketEncryption.call(this, bucketName, encryptionConfig, onUnusable);
@@ -445,7 +433,6 @@ export class S3BucketProvider implements ResourceProvider {
   applyLoggingConfiguration(
     bucketName: string,
     loggingConfig: unknown,
-    // The state-replay downgrade (issue #1605).
     onUnusable?: (message: string) => void,
     options?: LoggingReadOptions
   ): Promise<boolean> {
@@ -454,7 +441,6 @@ export class S3BucketProvider implements ResourceProvider {
   applyWebsiteConfiguration(
     bucketName: string,
     websiteConfig: Record<string, unknown>,
-    // The state-replay downgrade (go-to-k/cdkd#7868).
     onUnusable?: (message: string) => void
   ): Promise<void> {
     return applyWebsiteConfiguration.call(this, bucketName, websiteConfig, onUnusable);
@@ -480,10 +466,6 @@ export class S3BucketProvider implements ResourceProvider {
     dest: unknown,
     destinationPath: string,
     onUnusable?: (message: string) => void,
-    // TRAILING with an identity default, following
-    // `dynamodb-table-provider.ts`'s `skipWarmThroughputDecrease`: every
-    // existing caller keeps compiling and "absent means unmasked" stays the
-    // back-compatible contract.
     maskSecrets: MaskerFn = (text) => text
   ): Record<string, unknown> | undefined {
     return resolveS3BucketDestination.call(this, dest, destinationPath, onUnusable, maskSecrets);
@@ -492,10 +474,6 @@ export class S3BucketProvider implements ResourceProvider {
     bucketName: string,
     configs: Array<Record<string, unknown>>,
     onUnusable?: (message: string) => void,
-    // TRAILING with an identity default (same shape as
-    // `resolveS3BucketDestination` below it): the masker only reaches the
-    // destination-shape refusals, so an absent one leaves today's behaviour
-    // exactly as it was.
     maskSecrets: MaskerFn = (text) => text
   ): Promise<PerItemApplyOutcome> {
     return applyAnalyticsConfigurations.call(this, bucketName, configs, onUnusable, maskSecrets);
@@ -511,10 +489,6 @@ export class S3BucketProvider implements ResourceProvider {
     bucketName: string,
     configs: Array<Record<string, unknown>>,
     onUnusable?: (message: string) => void,
-    // TRAILING with an identity default (same shape as
-    // `resolveS3BucketDestination` below it): the masker only reaches the
-    // destination-shape refusals, so an absent one leaves today's behaviour
-    // exactly as it was.
     maskSecrets: MaskerFn = (text) => text
   ): Promise<PerItemApplyOutcome> {
     return applyInventoryConfigurations.call(this, bucketName, configs, onUnusable, maskSecrets);
@@ -529,8 +503,6 @@ export class S3BucketProvider implements ResourceProvider {
   applyObjectLockConfiguration(
     bucketName: string,
     config: Record<string, unknown>,
-    // The state-replay downgrade (issue #1605). Present only on a replay-
-    // reachable call -- the reverse-replacement create and the update path.
     onUnusable?: (message: string) => void
   ): Promise<boolean> {
     return applyObjectLockConfiguration.call(this, bucketName, config, onUnusable);
@@ -540,8 +512,6 @@ export class S3BucketProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     options: { skipDiffManaged?: boolean; context?: CreateContext } & (
       | { skipTags: true }
-      // The list `refuseMalformedDesiredTags` returned (go-to-k/cdkd#3994):
-      // required whenever tags are applied, so no caller can drop them.
       | { skipTags?: false; desiredTags: CfnTagEntry[] }
     )
   ): Promise<Map<string, unknown>> {
@@ -572,7 +542,6 @@ export class S3BucketProvider implements ResourceProvider {
     return shown.call(this, value);
   }
 
-  /** This operation's masker, or identity outside one (the singleton, `delete()`). */
   get shownMask(): MaskerFn {
     return maskerOrIdentity(this.opMask);
   }
@@ -631,12 +600,6 @@ export class S3BucketProvider implements ResourceProvider {
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
     context?: UpdateContext,
-    // `true` only from `update()`'s template-path pre-flight, which runs this
-    // method on {@link noWriteProbe} (issue #3740): the eight per-config
-    // appliers below then get NO warn callback, so each refuses exactly where
-    // it would otherwise warn-and-skip — the create-path refusal, with the
-    // same predicate, key, fallback and path, and only for the configurations
-    // this diff would actually Put.
     refuseUnusable = false
   ): Promise<Map<string, unknown>> {
     return applySubConfigDiffs.call(
@@ -694,8 +657,6 @@ export class S3BucketProvider implements ResourceProvider {
     resourceType: string,
     physicalId: string,
     expectedRegion: string,
-    // The delete's context: its remedy names the whole-stack
-    // `cdkd state orphan` only on a stack destroy (go-to-k/cdkd#4602).
     context?: DeleteContext
   ): Promise<void> {
     return assertStateBucketRegion.call(
@@ -724,7 +685,6 @@ export class S3BucketProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
   }
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -800,7 +760,6 @@ export class S3BucketProvider implements ResourceProvider {
   ): Record<string, unknown> {
     return canonicalizeDesiredProperties.call(this, resourceType, properties);
   }
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return S3_BUCKET_READBACK_KEYS;
   }
@@ -840,7 +799,6 @@ export class S3BucketProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     const logging = completeOwnBucketLogging(baseline, aws, properties);
-    // go-to-k/cdkd#8451: the `Id` S3 generated for an item declared without one.
     const completed = adoptGeneratedIds(logging.baseline, logging.aws);
     return Promise.resolve(
       completed === logging.baseline ? logging : { baseline: completed, aws: logging.aws }
@@ -864,16 +822,14 @@ export class S3BucketProvider implements ResourceProvider {
   readLifecycle(bucket: string): Promise<Record<string, unknown>> {
     return readLifecycle.call(this, bucket);
   }
-  /** Re-read schedule of the post-write lifecycle capture; tests zero it. */
   protected lifecycleBaselineRereadDelaysMs: readonly number[] =
     LIFECYCLE_BASELINE_REREAD_DELAYS_MS;
-  /** The post-write capture's lifecycle member (go-to-k/cdkd#6609); `undefined` records none. */
   readLifecycleBaseline(
     bucket: string,
     declared: DeclaredLifecycle
   ): Promise<Record<string, unknown> | undefined> {
-    // Positional, not an options literal: `gen-nested-key-coverage` reads an
-    // object literal in a readCurrentState path as reverse-map keys.
+    // Keep positional: `gen-nested-key-coverage` reads an object literal in a readCurrentState
+    // path as reverse-map keys.
     return settleLifecycleRead(
       () => this.readLifecycle(bucket),
       declared,

@@ -1,8 +1,3 @@
-/**
- * The delete of the OLD physical id an in-place update left behind
- * (go-to-k/cdkd#6117): a custom resource whose `Update` handler answered a new
- * `PhysicalResourceId`.
- */
 import type { NoEchoDeleteValues } from '../../noecho-delete-reresolution.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -14,50 +9,19 @@ import { deleteReplacedAfterCreate, recordSupersededForDeferral } from './delete
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
 
 /**
- * CloudFormation treats a changed `PhysicalResourceId` from a custom
- * resource's `Update` as a replacement: once the stack update succeeded, its
- * cleanup phase sends the handler `RequestType: Delete` for the OLD id with
- * the OLD properties. Here that delete joins the deploy's deferred deletes
- * (go-to-k/cdkd#4900), which run only after every change of the deploy
- * succeeded; a failed deploy never sends it, so its rollback finds the old id
- * as the update left it. The old record is kept in state until then
- * (go-to-k/cdkd#5111), so a deploy killed first leaves it for the next deploy
- * or `cdkd destroy`.
- *
- * The payload is the old record's properties, with the record's NoEcho
- * coordinates re-resolved from today's template (`noEchoDeleteValues`,
- * go-to-k/cdkd#4682); the custom-resource provider skips, rather than sends,
- * a payload still holding a mask. A failed or skipped delete warns naming the
- * old id and never fails the deploy, as in CloudFormation's cleanup phase;
- * a skip counts the row as a partial update, as for every replaced resource
- * whose delete was skipped (go-to-k/cdkd#4043).
- *
- * `UpdateReplacePolicy: Retain` keeps the old id: no delete is sent, as
- * CloudFormation retains a replaced resource under it. So does `Snapshot`
- * (unless `--skip-final-snapshot`): a custom resource has no snapshot, and
- * every other replacement delete refuses the policy for such a type before
- * deleting, which this one, run after the deploy, cannot do.
- *
- * Never an id another record of the stack names when the delete is sent
- * (two custom resources swapping names): cdkd never deletes an id a record
- * names, as the superseded retry and `cdkd destroy` do not.
+ * As CloudFormation cleanup: sent only after deploy success, never fails it, never for an id
+ * another record names.
  */
 export async function deleteOldIdAfterDeploy(
   run: ReplacementRunState,
   deps: ReplacementDeps,
   input: {
     logicalId: string;
-    /** The record the update ran against: the old id, type and properties. */
     oldResource: ResourceState;
     deleteProvider: ResourceProvider;
     deleteProvisionedBy: 'sdk' | 'cc-api' | undefined;
     updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
     secrets: RecordedSecretValues;
-    /**
-     * go-to-k/cdkd#4682: today's values at the old record's NoEcho
-     * coordinates. Called here so a failure to compute them never fails the
-     * update that already succeeded.
-     */
     noEchoDeleteValues: () => Promise<NoEchoDeleteValues | undefined>;
   }
 ): Promise<void> {
@@ -76,7 +40,6 @@ export async function deleteOldIdAfterDeploy(
     return;
   }
   if (keptBy === 'Snapshot') {
-    // Left untracked: the row is a partial update (#1819), as for a skip.
     run.replacedDeleteSkips.set(
       logicalId,
       `the old physical id ${shownOldId} was not sent a Delete (UpdateReplacePolicy: Snapshot) and is no longer tracked by cdkd`
@@ -90,7 +53,7 @@ export async function deleteOldIdAfterDeploy(
   try {
     noEchoDeleteValues = await input.noEchoDeleteValues();
   } catch {
-    // Its text is not shown: it may carry a re-resolved value.
+    // The error text is not shown: it may carry a re-resolved value.
     run.replacedDeleteSkips.set(
       logicalId,
       `the old physical id ${shownOldId} was not sent a Delete (its properties could not be prepared) and is no longer tracked by cdkd`
@@ -136,9 +99,6 @@ export async function deleteOldIdAfterDeploy(
   };
   const deferred = run.deferredReplacedDeletes;
   if (deferred === undefined) {
-    // Not reached by a deploy (`executeDeployment` sets the map for its whole
-    // DAG); a caller outside one has no cleanup phase to wait for. The
-    // delete prints its own "Deleting old" line.
     await send(false);
     return;
   }
@@ -153,7 +113,6 @@ export async function deleteOldIdAfterDeploy(
     resourceType: oldResource.resourceType,
     provisionedBy: input.deleteProvisionedBy,
     failureMessage: undefined,
-    // go-to-k/cdkd#6374: ordered against the other cleanup deletes too.
     ...(oldResource.dependencies !== undefined && { dependencies: oldResource.dependencies }),
     retry: () => send(true),
   });

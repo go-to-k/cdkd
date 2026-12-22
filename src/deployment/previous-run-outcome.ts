@@ -1,16 +1,8 @@
 import type { RollbackJournalSegment, RollbackSegmentReason } from '../types/rollback-journal.js';
 
 /**
- * go-to-k/cdkd#8143: what a journal segment's recorded `reason` says the run
- * that wrote it ended as, phrased to follow "A previous deploy of <stack>".
- * Every message describing an earlier run's outcome takes its words from
- * here, never from the journal's shape: a `--no-rollback` failure whose every
- * operation failed has the same shape (`operations: []`) as the failed-only
- * segment a clean automatic rollback keeps, and was not rolled back.
- *
- * A `Record` over the union, so a new reason does not compile until it says
- * what happened; a reason this binary does not know (a newer cdkd wrote it)
- * falls back to {@link UNKNOWN_OUTCOME}, which claims no rollback.
+ * Take a previous run's outcome from the recorded reason, never the journal's shape; an unknown
+ * reason must not claim a rollback.
  */
 export const PREVIOUS_RUN_OUTCOME: Readonly<Record<RollbackSegmentReason, string>> = {
   'auto-rollback-clean': 'failed and was automatically rolled back',
@@ -20,13 +12,8 @@ export const PREVIOUS_RUN_OUTCOME: Readonly<Record<RollbackSegmentReason, string
   'nested-pending-parent': "succeeded while its parent stack's deploy was still running",
 };
 
-/** The outcome of segments whose reasons differ, or one this binary does not know. */
 export const UNKNOWN_OUTCOME = 'failed or was interrupted';
 
-/**
- * The outcome clause for a journal's segments: the recorded reason's when
- * every segment records the same known one, {@link UNKNOWN_OUTCOME} otherwise.
- */
 export function previousRunOutcome(
   segments: readonly Pick<RollbackJournalSegment, 'reason'>[]
 ): string {

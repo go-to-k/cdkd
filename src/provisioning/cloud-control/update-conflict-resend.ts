@@ -7,32 +7,13 @@ import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 
 /**
- * go-to-k/cdkd#8748: a deploy's Cloud Control UPDATE whose handler applied
- * part of the patch and then failed `ResourceConflict` because the resource
- * was busy with that very change is sent again once it settles.
- *
- * Measured on a SQL Server `AWS::RDS::DBInstance` (us-east-1): a patch
- * removing `AdditionalStorageVolumes` failed `ResourceConflict` ("Database
- * instance is not in available state.") with the volume already deleted and
- * the instance `backing-up`; the same patch sent again after the instance
- * returned to `available` succeeded. CloudFormation completed the same removal.
- * `ResourceConflict` is the handler contract's "the resource is temporarily
- * unavailable to be acted upon", so the re-send is for every type. The re-run
- * sends the same patch (record against template), and Cloud Control applies
- * it onto the model it reads: what the first send applied reads back as the
- * desired value, so applying it again is a no-op (measured on the volume
- * removal). The identifier is the one the update was called with: a first
- * send that also moved it (#8695) and then conflicted is re-sent to the old
- * one, and that send's NotFound is surfaced. The rollback's revert re-sends the same way
- * (`rollback-executor/replay-retry.ts`), so this runs only for the deploy's
- * in-place update (the one that sets `markUnsettled`), never nested in it.
+ * Re-sending the same patch is safe: applied parts are no-ops. Deploy updates only; the rollback
+ * revert has its own re-send.
  */
 export const CONFLICT_RESEND_DELAYS_MS: readonly number[] = [30_000, 60_000, 60_000, 60_000];
 
-/** No re-send is scheduled once this long has passed since the first failure. */
 export const CONFLICT_RESEND_WINDOW_MS = 15 * 60_000;
 
-/** Whether `error` is a Cloud Control UPDATE its handler failed `ResourceConflict`. */
 export function isUpdateResourceConflict(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
@@ -50,7 +31,6 @@ export interface ConflictResendOptions {
   readonly info: (message: string) => void;
 }
 
-/** Run `attempt`, re-running it after a wait while it fails {@link isUpdateResourceConflict}. */
 export async function resendUpdateOnConflict<T>(
   attempt: () => Promise<T>,
   options: ConflictResendOptions
@@ -84,12 +64,6 @@ export async function resendUpdateOnConflict<T>(
   }
 }
 
-/**
- * `CloudControlProvider.update`: `update()` (`update.ts`), re-run on a
- * `ResourceConflict` on the deploy's in-place update only, the one that sets
- * `markUnsettled`. An old record's unsettled mark on a create input no update
- * applies is dropped first (go-to-k/cdkd#8749, `write-only-kept-immutable.ts`).
- */
 export function updateWithConflictResend(
   this: CloudControlProvider,
   logicalId: string,
@@ -111,16 +85,14 @@ export function updateWithConflictResend(
     kept === unsettled
       ? context
       : { ...context, unsettledProperties: kept?.size ? kept : undefined };
-  // go-to-k/cdkd#8750: a dropped mark's previous side came from the live read,
-  // which lacks a write-only key, so the #809 strip would re-add it as changed.
-  // It is unchanged against the record: the previous side says so.
+  // A dropped mark's live-read previous side lacks write-only keys; mark them unchanged or they
+  // are re-added as changed.
   const dropped = [...(unsettled ?? [])].filter((key) => kept?.has(key) !== true);
   const previous =
     dropped.length === 0
       ? previousProperties
       : { ...previousProperties, ...Object.fromEntries(dropped.map((k) => [k, properties[k]])) };
   const args = [logicalId, physicalId, resourceType, properties, previous, ctx] as const;
-  // Through `updateOnce`: gen-update-wrap-coverage follows `this.x()` into update.ts.
   if (context?.markUnsettled === undefined) return this.updateOnce(...args);
   const info = (message: string) => this.logger.info(message);
   const once = () => this.updateOnce(...args);

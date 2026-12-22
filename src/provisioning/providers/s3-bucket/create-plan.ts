@@ -28,19 +28,15 @@ import {
 } from './apply-inventory-replication.js';
 
 /**
- * What `applyAllSubConfigsForCreate` parsed before its first call
- * (go-to-k/cdkd#7643). A key is absent when its property is not applied;
- * `null` is a whole-block replay SKIP, and an item array holds `undefined`
- * for a skipped item.
+ * Absent key: property not applied. `null`: whole block skipped on replay. `undefined` array item:
+ * item skipped.
  */
 export interface SubConfigPlan {
   notification?: ParsedNotificationConfiguration | null;
-  /** `warnings`: the rule warnings, printed with the bucket's name at the Put. */
   lifecycle?: {
     parsed: ParsedLifecycleConfiguration;
     warnings: LifecycleWarning[];
   } | null;
-  /** Never the clearing status: the create gates logging on a destination. */
   logging?: ParsedLoggingConfiguration | null;
   metrics?: ParsedConfigItem[];
   analytics?: ParsedConfigItem[];
@@ -51,37 +47,23 @@ export interface SubConfigPlan {
   website?: ParsedWebsiteConfiguration;
 }
 
-/** Every sub-configuration `create()` applies after `CreateBucket`, parsed. */
 export interface CreatePlan {
   configuration: ConfigurationPlan;
   subConfigs: SubConfigPlan;
   /**
-   * A state replay's downgrade warnings, in parse order, NOT yet printed:
-   * `create()` prints each once through its (masking) logger right after
-   * `CreateBucket` succeeds, where the old post-`CreateBucket` appliers
-   * printed them, so a replay whose `CreateBucket` fails warns about no
-   * bucket. `refuseCreate` never prints them. Empty off the replay path.
+   * Replay warnings, printed by create() only after CreateBucket succeeds; refuseCreate never
+   * prints them.
    */
   deferredWarnings: string[];
 }
 
-/** A non-empty item array, or `undefined`: the gate each per-item applier takes. */
 function declaredItems(value: unknown): Array<Record<string, unknown>> | undefined {
   return Array.isArray(value) && value.length > 0
     ? (value as Array<Record<string, unknown>>)
     : undefined;
 }
 
-/**
- * `create()`'s sub-configuration refusals, run in its pre-flight before
- * `CreateBucket` (go-to-k/cdkd#7643) and therefore by `refuseCreate` too: a
- * template `create()` refuses no longer leaves a half-configured bucket, nor,
- * on a destroy-then-create replacement, the old one deleted. The members are
- * parsed in the order `create()` used to reach them after `CreateBucket`, each
- * refusal wrapped as that `create()` wrapped it, and a state replay's
- * downgrades are collected into `deferredWarnings` for `create()` to print once
- * after `CreateBucket`.
- */
+/** Must stay call-free: it runs before CreateBucket and in refuseCreate. */
 export function parseCreatePlan(
   this: S3BucketProvider,
   logicalId: string,
@@ -89,13 +71,6 @@ export function parseCreatePlan(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): CreatePlan {
-  // `create()` is NOT always template-borne: the rollback replay's
-  // reverse-replacement arm (`rollback-executor/replay-reverse-replacement.ts`)
-  // revives the OLD resource by calling
-  // `create(..., previousState.properties, REPLAYING_STATE_CREATE_CONTEXT)`,
-  // and a state record written by a pre-fix binary must stay restorable
-  // (issues #1463 / #1605), so the replay downgrades warn and skip. The
-  // warnings wait for `CreateBucket` (see `CreatePlan.deferredWarnings`).
   const deferredWarnings: string[] = [];
   const replayOnUnusable =
     context?.replayingState === true
@@ -114,19 +89,13 @@ export function parseCreatePlan(
   }
 }
 
-/** `applyAllSubConfigsForCreate`'s call-free half, in the order it applies them. */
 export function parseSubConfigsForCreate(
   this: S3BucketProvider,
   properties: Record<string, unknown>,
   replayOnUnusable: ((message: string) => void) | undefined
 ): SubConfigPlan {
   const plan: SubConfigPlan = {};
-  // The REAL masker for this call: the destination-shape refusals quote
-  // values read straight off the desired `properties` bag, which arrives
-  // RESOLVED (issue #2178).
   const maskSecrets = this.shownMask;
-  // Notification (with EventBridge gate kept for backwards-compat with the
-  // pre-existing single-EventBridge create path)
   const notifConfig = properties['NotificationConfiguration'] as
     | Record<string, unknown>
     | undefined;
@@ -134,7 +103,6 @@ export function parseSubConfigsForCreate(
     plan.notification = parseNotificationConfiguration(notifConfig, replayOnUnusable) ?? null;
   }
 
-  // Lifecycle — skip empty-rules placeholder
   const lifecycleConfig = properties['LifecycleConfiguration'] as
     | { Rules: Array<Record<string, unknown>> }
     | undefined;
@@ -150,14 +118,7 @@ export function parseSubConfigsForCreate(
     plan.lifecycle = parsed === undefined ? null : { parsed, warnings };
   }
 
-  // Logging
   const loggingConfig = properties['LoggingConfiguration'];
-  // A malformed container is refused by the parse below (issue #1471): the
-  // old `loggingConfig?.['DestinationBucketName']` gate indexed it to
-  // `undefined` and silently skipped the whole block.
-  //
-  // The replay downgrade (issue #1605) is probed here first, so a malformed
-  // destination in a replayed record skips the block rather than throwing.
   const loggingRefusal = replayOnUnusable
     ? configStringRefusal(
         loggingConfig,
@@ -173,13 +134,8 @@ export function parseSubConfigsForCreate(
     );
     plan.logging = null;
   } else if (loggingConfig != null) {
-    // Every PRESENT block is parsed: one without `DestinationBucketName` logs
-    // to the bucket itself, as CloudFormation does (go-to-k/cdkd#7873). It
-    // used to be skipped, so the bucket came up with no access logging. Only
-    // an absent block means none, and a new bucket has none to clear.
     const parsed = parseLoggingConfiguration(loggingConfig, replayOnUnusable);
     if (parsed === undefined) plan.logging = null;
-    // A replay of a blank destination parses to the clear: nothing to send.
     else if (parsed.BucketLoggingStatus?.LoggingEnabled !== undefined) plan.logging = parsed;
   }
 
@@ -210,12 +166,9 @@ export function parseSubConfigsForCreate(
   if (replConfig) {
     plan.replication = parseReplicationConfiguration(replConfig, replayOnUnusable) ?? null;
   }
-  // Object Lock Configuration (rule/retention, not the ObjectLockEnabled flag)
   const objectLockConfig = properties['ObjectLockConfiguration'] as
     | Record<string, unknown>
     | undefined;
-  // `!= null`: a falsy non-object (`0`, `false`) is refused like any other
-  // (go-to-k/cdkd#7868), not skipped.
   if (objectLockConfig != null) {
     plan.objectLock = parseObjectLockConfiguration(objectLockConfig, replayOnUnusable) ?? null;
   }

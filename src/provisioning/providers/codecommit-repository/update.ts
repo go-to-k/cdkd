@@ -33,26 +33,6 @@ import {
   type RepoListKind,
 } from './shared.js';
 
-/**
- * Update a CodeCommit Repository
- *
- * Mutable properties: RepositoryName (UpdateRepositoryName — CFn's docs
- * mark the property "Update requires: No interruption" and the registry
- * schema's createOnlyProperties is empty, so CFn parity is an IN-PLACE
- * rename that preserves the repository's git history; the repository ID —
- * CFn's `Ref` value — survives the rename), RepositoryDescription
- * (UpdateRepositoryDescription), KmsKeyId (UpdateRepositoryEncryptionKey),
- * Tags (TagResource / UntagResource — full tag removal handled explicitly,
- * see the ECR Tags regression class in issue #981), Triggers
- * (PutRepositoryTriggers — a full-set replace, so a dropped or fully-removed
- * `Triggers` property is applied by putting the new/empty set; issue #1066).
- * `Code` is create-only seed content (CFn ignores it on update) and is NOT
- * re-applied here.
- *
- * A rename returns the NEW repository name as `physicalId` with
- * `wasReplaced: false`; the deploy engine persists the returned physical
- * id into state unconditionally.
- */
 export async function update(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -64,8 +44,6 @@ export async function update(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating CodeCommit Repository ${logicalId} (${physicalId})`);
 
-  // go-to-k/cdkd#3989: a malformed desired list is refused before any call,
-  // the rename included.
   const next = this.readDesiredLists(
     logicalId,
     resourceType,
@@ -74,9 +52,6 @@ export async function update(
   );
   const prevTriggers = readRepoList('Triggers', previousProperties['Triggers'], 'recorded');
   const prevTags = readRepoList('Tags', previousProperties['Tags'], 'recorded');
-  // Every call below is addressed by a state-recorded NAME, so a client in
-  // another region would act on a same-named repository cdkd does not manage.
-  // The client's region is resolved only when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -85,16 +60,9 @@ export async function update(
     physicalId,
     'pre-update'
   );
-  // The repository id cdkd recorded for this resource (go-to-k/cdkd#4051):
-  // the identity every call below is verified against.
   const recordedId = recordedRepositoryId(context?.recordedAttributes);
   const renameTo = properties['RepositoryName'];
   const renaming = typeof renameTo === 'string' && renameTo.length > 0 && renameTo !== physicalId;
-  // An update that does not rename addresses the recorded name only, so on
-  // that path the repository holding it must be the recorded one before
-  // anything is read for, or written to, it (go-to-k/cdkd#4157); the rename
-  // path checks the same before renaming. A record with no RepositoryId
-  // keeps the historical by-name update: nothing identifies a foreign holder.
   if (!renaming && recordedId !== undefined) {
     await this.assertRecordedHolder(
       logicalId,
@@ -104,9 +72,6 @@ export async function update(
       maskerOrIdentity(context?.maskSecrets)
     );
   }
-  // A recorded Triggers cdkd cannot read is replaced by the live set, read
-  // before the rename so a failed read changes nothing. A retry after a
-  // rename that already landed finds the repository under the NEW name.
   const liveTriggers =
     prevTriggers.kind === 'malformed'
       ? await this.readLiveTriggers(
@@ -118,25 +83,14 @@ export async function update(
         )
       : undefined;
 
-  // Rename first so every subsequent call targets the current name.
-  // `previousProperties.RepositoryName` is not consulted — the physical id
-  // IS the deployed name (a template without an explicit name got a
-  // generated one at create time that no longer matches the property).
   let currentName = physicalId;
 
   try {
     const newName = renaming ? (renameTo as string) : undefined;
     if (newName !== undefined) {
-      // Read the repository's id BEFORE renaming, and remember it: a retry
-      // then adopts the repository under the new name only when it is the
-      // same one (go-to-k/cdkd#4042). A repository under the recorded name
-      // whose id is not the recorded one (the recorded repository deleted
-      // out of band and the name taken since) is refused before anything is
-      // sent to it (go-to-k/cdkd#4051).
       let gone = false;
       try {
         const before = await this.getRepositoryMetadata(physicalId);
-        // A read with no id leaves no evidence, never an earlier attempt's.
         this.renamesStarted.delete(physicalId);
         if (
           recordedId !== undefined &&
@@ -168,13 +122,6 @@ export async function update(
         }
       }
       if (gone) {
-        // Retry safety: the deploy engine's outer `withRetry` re-invokes
-        // update() with the OLD physicalId. If a previous attempt (this run's
-        // or an earlier deploy's) already renamed the repository and then
-        // failed before recording the new name, the old name is gone. The
-        // repository under the NEW name is adopted only when its id is the
-        // recorded RepositoryId or the one this instance read before
-        // renaming; any other holder is refused, with nothing sent to it.
         await this.verifyRenamedRepository(
           logicalId,
           resourceType,
@@ -190,8 +137,6 @@ export async function update(
       this.logger.debug(`Renamed CodeCommit Repository from ${physicalId} to ${newName}`);
     }
 
-    // Update RepositoryDescription if changed. An empty string clears the
-    // description, matching CFn's behavior when the property is removed.
     const newDescription = properties['RepositoryDescription'] as string | undefined;
     const oldDescription = previousProperties['RepositoryDescription'] as string | undefined;
     if (newDescription !== oldDescription) {
@@ -204,10 +149,6 @@ export async function update(
       this.logger.debug(`Updated description for ${currentName}`);
     }
 
-    // Update KmsKeyId if changed. When the property is removed from the
-    // template, CFn reverts the repository to the AWS-managed key
-    // (`aws/codecommit`) — mirror that by passing the managed-key alias
-    // (UpdateRepositoryEncryptionKey requires a kmsKeyId argument).
     const newKmsKeyId = properties['KmsKeyId'] as string | undefined;
     const oldKmsKeyId = previousProperties['KmsKeyId'] as string | undefined;
     if (newKmsKeyId !== oldKmsKeyId) {
@@ -220,18 +161,6 @@ export async function update(
       this.logger.debug(`Updated encryption key for ${currentName}`);
     }
 
-    // Update Tags if changed. `TagResource` is additive-only, so a tag
-    // dropped from the template (partial removal) — or the entire `Tags`
-    // property removed (full removal, `newTags === undefined`) — would
-    // survive on AWS unless we explicitly `UntagResource` the removed keys.
-    // The diff compares the SDK-shaped tag MAPS (key-sorted by
-    // construction order-independence) so a pure re-order of the CFn
-    // `Tags` list does not trigger needless API churn.
-    //
-    // A recorded `Tags` cdkd cannot read is applied ADD-only
-    // (go-to-k/cdkd#3989): nothing is untagged, and the desired map is
-    // tagged whenever it is non-empty. A recorded Key holding a dynamic
-    // reference or its mask is left out of the untag set.
     const newTagMap = toSdkTagMap(next.Tags as CfnTag[]) ?? {};
     const oldTagMap =
       prevTags.kind === 'list'
@@ -253,16 +182,12 @@ export async function update(
       metadata = await this.getRepositoryMetadata(currentName);
       const repoArn = metadata?.Arn;
       if (repoArn) {
-        // Untag keys present in the old set but absent from the new set.
-        // `newTags === undefined` is treated as "remove all old tags".
         const removedKeys = Object.keys(oldTagMap).filter((k) => !Object.hasOwn(newTagMap, k));
         if (removedKeys.length > 0) {
           await this.getClient().send(
             new UntagResourceCommand({ resourceArn: repoArn, tagKeys: removedKeys })
           );
         }
-        // Apply added / changed tags. Skip the call when the new set is
-        // empty (a pure removal has nothing left to add).
         if (Object.keys(newTagMap).length > 0) {
           await this.getClient().send(
             new TagResourceCommand({ resourceArn: repoArn, tags: newTagMap })
@@ -270,25 +195,12 @@ export async function update(
         }
         this.logger.debug(`Updated tags for ${currentName}`);
       } else {
-        // GetRepository returning metadata without an Arn is unexpected;
-        // surface it instead of silently dropping the tag reconcile.
         this.logger.warn(
           `Could not resolve ARN for CodeCommit Repository ${currentName}; tag update skipped`
         );
       }
     }
 
-    // Update Triggers if changed. `PutRepositoryTriggers` REPLACES the full
-    // trigger set, so a template that dropped an entry — or removed the
-    // `Triggers` property entirely (`newTriggers === undefined`) — is
-    // handled by putting the new set (empty array = clear all). `Code` is
-    // create-only seed content and is intentionally NOT re-applied here
-    // (CFn ignores `Code` on update).
-    //
-    // A recorded `Triggers` cdkd cannot read is applied ADD-only
-    // (go-to-k/cdkd#3989): the set put is the desired triggers plus every
-    // live trigger whose name the desired side does not use, so nothing is
-    // cleared on the strength of a record cdkd could not read.
     let newSdkTriggers = toSdkTriggers(next.Triggers as CfnTrigger[]);
     let oldSdkTriggers: RepositoryTrigger[] | undefined;
     let retainedCount = 0;
@@ -318,12 +230,6 @@ export async function update(
         );
       } catch (error) {
         if (retainedCount === 0) throw error;
-        // The kept live triggers count toward CodeCommit's per-repository
-        // limit (10), so name them: removing them is the way out. A plain
-        // Error carrying the AWS one as `cause`: the catch below wraps it,
-        // and the retry classifies through the chain. AWS's failure is named
-        // by its class, its text at `debug` (go-to-k/cdkd#2319), and the
-        // stamp points the classifiers at the chain.
         const failure = describeAwsFailure(error);
         if (failure.redacted) {
           this.logger.debug(
@@ -346,8 +252,6 @@ export async function update(
       );
     }
 
-    // Get current attributes (re-read so rename / description / key
-    // updates above are reflected).
     metadata = await this.getRepositoryMetadata(currentName);
     this.renamesStarted.delete(physicalId);
 
@@ -357,8 +261,6 @@ export async function update(
       attributes: this.toAttributes(metadata),
     };
   } catch (error) {
-    // A refusal (go-to-k/cdkd#4042) already names the resource and carries
-    // its non-retryable mark.
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -376,12 +278,6 @@ export async function update(
   }
 }
 
-/**
- * Read the DESIRED lists of a create or update, refusing a malformed one
- * before any call (go-to-k/cdkd#3989). The caller passes its own literal read
- * of each property so the call site shows (and a grep finds) which property
- * feeds the calls. `physicalId` is set on the update path.
- */
 export function readDesiredLists(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -420,11 +316,6 @@ export function readDesiredLists(
   );
 }
 
-/**
- * Refuse an update whose recorded name is now held by a repository that is
- * not the recorded one (go-to-k/cdkd#4157): nothing is sent to it. Any other
- * failure to read it fails the update as before, retryable.
- */
 export async function assertRecordedHolder(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -444,13 +335,6 @@ export async function assertRecordedHolder(
   }
 }
 
-/**
- * The update's failed identity read, wrapped. The class, never AWS's text
- * (it quotes the caller's role and session); a redacted message is stamped
- * so the retry classifier still reads the cause's text (an IAM grant still
- * propagating, go-to-k/cdkd#2302). AWS's text goes to `debug`, and the class
- * is masked too: it is AWS-authored text (go-to-k/cdkd#2319).
- */
 export function wrapHolderReadError(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -477,11 +361,6 @@ export function wrapHolderReadError(
   return failure.redacted ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * The live trigger set, for a recorded `Triggers` cdkd cannot read
- * (go-to-k/cdkd#3989). A failed read throws before any write; it is not
- * marked non-retryable, since a throttled read is worth the retry.
- */
 export async function readLiveTriggers(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -491,8 +370,6 @@ export async function readLiveTriggers(
   resourceType: string
 ): Promise<RepositoryTrigger[]> {
   try {
-    // A retry after the rename already landed finds the old name gone
-    // (`undefined` here), so it reads under the new one.
     const first = await this.getClient()
       .send(new GetRepositoryTriggersCommand({ repositoryName }))
       .catch((error: unknown) => {
@@ -502,7 +379,6 @@ export async function readLiveTriggers(
         return undefined;
       });
     if (first === undefined) {
-      // Only this resource's own repository is read under the new name.
       await this.verifyRenamedRepository(
         logicalId,
         resourceType,
@@ -532,17 +408,8 @@ export async function readLiveTriggers(
 }
 
 /**
- * The rename-retry probe's identity check (go-to-k/cdkd#4042,
- * go-to-k/cdkd#4051). The old name is gone; accept the repository holding
- * `newName` only when its id is one this resource is KNOWN to have: the
- * `RepositoryId` cdkd recorded for it (`UpdateContext.recordedAttributes`),
- * or the id this instance read just before starting the rename. A holder
- * with any other id is refused with nothing sent to it: adopting it would
- * overwrite its description, key, tags and triggers and record it as this
- * resource, which a later destroy deletes. With NO known id (a record from
- * before the attribute existed, and no rename started by this run) the
- * holder cannot be verified, so it is refused too, naming the manual
- * re-adoption.
+ * Refuse a holder whose id is unknown or different: adopting it overwrites it, and a later destroy
+ * deletes it.
  */
 export async function verifyRenamedRepository(
   this: CodeCommitRepositoryProvider,
@@ -556,7 +423,6 @@ export async function verifyRenamedRepository(
     (id): id is string => id !== undefined
   );
   const holder = await this.getRepositoryMetadata(newName);
-  // The id alone identifies the repository, whatever name it now holds.
   if (holder?.repositoryId !== undefined && known.includes(holder.repositoryId)) return;
   const intro =
     safeMsg`CodeCommit Repository ${logicalId} no longer exists under the name cdkd recorded, and ` +
@@ -572,10 +438,6 @@ export async function verifyRenamedRepository(
         `recording the new name), first confirm it is yours (\`aws codecommit get-repository\` ` +
         `shows its id, ARN, description and creation date), and re-adopt it only then; ` +
         `otherwise choose a RepositoryName no other repository holds.\nRe-adopt with:\n` +
-        // Unwrapped, on its own line, last; every value through the shared
-        // gate (a hole when it cannot be printed exactly, or is not inert
-        // with its quotes stripped, go-to-k/cdkd#4205). The joining `=` is
-        // mid-word, which the measured predicate admits.
         pasteableCommand('cdkd import', [
           { hole: 'stack' },
           {
@@ -592,12 +454,6 @@ export async function verifyRenamedRepository(
   );
 }
 
-/**
- * The refusal for a repository whose id is KNOWN not to be this resource's
- * (go-to-k/cdkd#4042, go-to-k/cdkd#4051): nothing is sent to it, and no
- * re-adoption is offered. `which` names the repository by role, never by
- * name.
- */
 export function wrapNotThisRepositoryError(
   this: CodeCommitRepositoryProvider,
   logicalId: string,
@@ -605,9 +461,6 @@ export function wrapNotThisRepositoryError(
   physicalId: string,
   which: 'recorded-name' | 'desired-name'
 ): ProvisioningError {
-  // The remedy depends on WHICH name a foreign repository holds: a new
-  // RepositoryName clears a collision on the desired name, but not one on the
-  // recorded name, which every later update is addressed to.
   const remedy =
     which === 'desired-name'
       ? `The repository holding the desired RepositoryName is not this resource's (its ` +

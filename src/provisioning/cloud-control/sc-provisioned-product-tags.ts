@@ -9,31 +9,8 @@ import { maskCallerIdentity } from './caller-identity.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 
 /**
- * go-to-k/cdkd#8180: Cloud Control's update handler for
- * `AWS::ServiceCatalog::CloudFormationProvisionedProduct` leaves two `Tags`
- * changes unapplied while reporting SUCCESS (measured, CloudTrail):
- * - a removal: it never sends `tags: []`, so the stack keeps its tags;
- * - a change Service Catalog refuses ("Tag updates not permitted", a product
- *   without a `RESOURCE_UPDATE` constraint allowing tag updates): the tags
- *   stay, while cdkd's record claimed the new ones.
- * Under `TagUpdateOnProvisionedProduct: ALLOWED` the handler does apply an
- * added or changed tag. The read model never returns `Tags`, so nothing after
- * the update noticed either gap.
- *
- * CloudFormation's update of the same type sends the declared tags, and
- * `tags: []` when the template drops them, which removes the stack's tags
- * (measured).
- *
- * This step does the same after a successful Cloud Control update whose
- * `Tags` changed. It sends `UpdateProvisionedProduct` with the declared tags
- * (`[]` for a removal). The other fields come from AWS: the provisioned
- * product's current product, version and launch path, plus `UsePreviousValue`
- * for every parameter of that version. The call therefore changes the tags
- * and nothing else. The provisioned product's update is asynchronous, so the
- * step waits for it to settle before the call and for the call's record to
- * finish after it. A failed record or a refused call fails the update with
- * AWS's cause; a refused tag change warns and keeps the previous `Tags` in
- * the record, never a silent no-op.
+ * Cloud Control reports SUCCESS but never removes (or applies a refused change to) these Tags;
+ * apply them via Service Catalog.
  */
 export const SC_PROVISIONED_PRODUCT_TYPE = 'AWS::ServiceCatalog::CloudFormationProvisionedProduct';
 
@@ -44,10 +21,6 @@ export interface ScTag {
 
 type Bag = Record<string, unknown>;
 
-/**
- * The tags as a canonical sorted list: `[]` when absent, `undefined` when the
- * value is not a list of string `Key` / `Value` pairs (nothing cdkd can send).
- */
 export function canonicalTags(value: unknown): ScTag[] | undefined {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return undefined;
@@ -61,11 +34,6 @@ export function canonicalTags(value: unknown): ScTag[] | undefined {
   return out.sort((a, b) => (a.Key < b.Key ? -1 : a.Key > b.Key ? 1 : 0));
 }
 
-/**
- * The keys (never the values) of the entries {@link canonicalTags} cannot
- * read: a non-string `Value` (a `CfnInclude` number) or `Key`, or a non-object
- * entry (named by its index).
- */
 export function unreadableTagKeys(value: unknown): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return ['Tags'];
@@ -82,14 +50,6 @@ export function unreadableTagKeys(value: unknown): string[] {
   return out;
 }
 
-/**
- * The tags to send after the update, or `undefined` when there is nothing to
- * do: another type, a desired side read back from AWS (whose model never holds
- * `Tags`, so its absence says nothing), a desired side cdkd cannot read as
- * tags (the caller warns), or tags equal on both sides (order aside: the
- * schema's `insertionOrder` is false). A previous side cdkd cannot read
- * differs from any readable desired one.
- */
 export function provisionedProductTagsToApply(
   resourceType: string,
   previous: Bag,
@@ -105,12 +65,10 @@ export function provisionedProductTagsToApply(
   return after;
 }
 
-/** The provisioned product as Service Catalog describes it. */
 export interface ProvisionedProductState {
   status: string | undefined;
   productId: string | undefined;
   provisioningArtifactId: string | undefined;
-  /** The last record that succeeded, else the last one. */
   recordId: string | undefined;
 }
 
@@ -121,30 +79,25 @@ export interface RecordState {
 }
 
 export interface ProvisionedProductTagClient {
-  /** `undefined` when the provisioned product is gone. */
   describe(id: string): Promise<ProvisionedProductState | undefined>;
   describeRecord(recordId: string): Promise<RecordState>;
-  /** The parameter keys of a product version on a launch path. */
   parameterKeys(
     productId: string,
     artifactId: string,
     pathId: string | undefined
   ): Promise<string[]>;
-  /** Send the update; returns its record id. */
   update(input: {
     id: string;
     productId: string;
     artifactId: string;
     pathId: string | undefined;
     parameterKeys: string[];
-    /** The declared `ProvisioningPreferences` (a StackSet product), sent as they are. */
     preferences: Record<string, unknown> | undefined;
     tags: ScTag[];
   }): Promise<string>;
   destroy(): void;
 }
 
-/** The StackSet preference keys `UpdateProvisioningPreferences` takes, named as the template names them. */
 const PREFERENCE_KEYS = [
   'StackSetAccounts',
   'StackSetRegions',
@@ -156,10 +109,8 @@ const PREFERENCE_KEYS = [
 ] as const;
 
 /**
- * The declared `ProvisioningPreferences`, for a StackSet product: Service
- * Catalog defaults omitted ones to every account and region of the product's
- * STACKSET constraint, so a tag-only call carries the template's, as the
- * Cloud Control and CloudFormation updates do. `undefined` when none is declared.
+ * Send declared preferences: Service Catalog defaults omitted ones to every account and region of
+ * the STACKSET constraint.
  */
 export function declaredPreferences(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
@@ -171,20 +122,13 @@ export function declaredPreferences(value: unknown): Record<string, unknown> | u
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/** Statuses of a provisioned product still applying an earlier operation. */
 const BUSY_STATUSES: ReadonlySet<string> = new Set(['UNDER_CHANGE', 'PLAN_IN_PROGRESS']);
-/**
- * Record statuses that end the wait: SUCCEEDED, FAILED, and
- * IN_PROGRESS_IN_ERROR (the update failed and Service Catalog is remediating
- * it, so the tags were not applied).
- */
+/** IN_PROGRESS_IN_ERROR means the update failed and is being remediated. */
 const RECORD_DONE: ReadonlySet<string> = new Set(['SUCCEEDED', 'FAILED', 'IN_PROGRESS_IN_ERROR']);
 
 const POLL_MS = 5_000;
-/** How long each wait polls before failing the update with what it saw. */
 const WAIT_LIMIT_MS = 60 * 60_000;
 
-/** Build the Service Catalog client in `region` (the Cloud Control client's). */
 export async function buildProvisionedProductTagClient(
   regionOf: () => Promise<string | undefined>
 ): Promise<ProvisionedProductTagClient> {
@@ -287,10 +231,6 @@ export interface ProvisionedProductTagsInput {
   previousProperties: Bag;
   desiredFromAwsReadback?: boolean | undefined;
   log: IdLogSink;
-  /**
-   * Told the top-level paths this step left as they were in AWS, so the
-   * record keeps their previous value and the next deploy re-sends them.
-   */
   reportUnapplied?: ((path: string[]) => void) | undefined;
 }
 
@@ -300,20 +240,13 @@ export interface ProvisionedProductTagsDeps {
   ) => Promise<ProvisionedProductTagClient>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
-  /** One poll pause; false when Ctrl-C interrupted it. */
   pause?: (ms: number, what: string) => Promise<boolean>;
 }
 
 const ACCESS_DENIED = /AccessDenied|UnauthorizedOperation|NotAuthorized/;
 
-/**
- * Service Catalog's refusal of a tag change on a product without a
- * `RESOURCE_UPDATE` constraint allowing it (measured, CloudTrail
- * `errorMessage`: "Tag updates not permitted on ProvisionedProduct pp-...").
- */
 const TAG_UPDATES_NOT_PERMITTED = /Tag updates not permitted/i;
 
-/** Whether `error` is {@link TAG_UPDATES_NOT_PERMITTED}. */
 export function isTagUpdateRefusal(error: unknown): boolean {
   const message = (error as { message?: unknown } | undefined)?.message;
   return typeof message === 'string' && TAG_UPDATES_NOT_PERMITTED.test(message);
@@ -322,11 +255,6 @@ export function isTagUpdateRefusal(error: unknown): boolean {
 const failureText = (error: unknown): string =>
   displaySafe(maskCallerIdentity(describeAwsFailure(error).detail));
 
-/**
- * After a successful Cloud Control update: apply a changed `Tags` through
- * Service Catalog (see the module comment). Makes no call for another type,
- * nor when the tags did not change.
- */
 export async function applyProvisionedProductTags(
   provider: {
     cloudControlClient: { config: { region: () => Promise<string | undefined> } };
@@ -359,7 +287,6 @@ export async function applyProvisionedProductTags(
   const now = deps.now ?? Date.now;
   const pause =
     deps.pause ?? ((ms: number, what: string) => waitUnlessInterrupted(sleep, ms, what));
-  /** After the send: the record may still apply, so say how to check it. */
   const pendingHint = async (recordId: string): Promise<string> => {
     let region: string | undefined;
     try {
@@ -383,9 +310,8 @@ export async function applyProvisionedProductTags(
       physicalId,
       cause instanceof Error ? cause : undefined
     );
-    // cdkd's own verdicts (a failed record, a timeout) and a denial repeat on
-    // a re-send; an AWS error (a throttle, a busy product) is left to the
-    // retry classifier, whose re-send repeats this idempotent step.
+    // Verdicts and denials are non-retryable; AWS errors stay retryable since this step is
+    // idempotent.
     throw denied || cause === undefined ? markNonRetryable(error) : error;
   };
 
@@ -393,8 +319,6 @@ export async function applyProvisionedProductTags(
     provider.cloudControlClient.config.region()
   );
   try {
-    // Wait for the provisioned product to settle (Cloud Control's update can
-    // report before Service Catalog's record does).
     let state: ProvisionedProductState | undefined;
     const settleBy = now() + WAIT_LIMIT_MS;
     for (;;) {
@@ -435,9 +359,6 @@ export async function applyProvisionedProductTags(
       });
     } catch (error) {
       if (isTagUpdateRefusal(error)) {
-        // CloudFormation's handler meets the same refusal and re-sends the
-        // update without tags, leaving them as they were (CloudTrail,
-        // measured). Do the same, but say so, and keep the record honest.
         log.warn(
           `${logicalId}: Service Catalog refused the provisioned product's Tags change (${failureText(error)}); the tags stay as they were in AWS, as CloudFormation leaves them, and the record keeps the previous Tags so the next deploy tries again. To allow tag changes, add a RESOURCE_UPDATE constraint with TagUpdateOnProvisionedProduct set to ALLOWED to the product in its portfolio (go-to-k/cdkd#8180).`
         );

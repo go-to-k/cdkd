@@ -1143,9 +1143,6 @@ describe('cdkd local: the rawStackRegion doc matches its real consumers (issue #
       .trim();
   };
 
-  /** The round-3 claim, which is FALSE for any file that also feeds the marker probe. */
-  const ONLY_RECORD_MATCH_CLAIM = 'Consumed ONLY by the state-record match';
-
   /**
    * The COMMAND files only — those that DECLARE the flag, i.e. the four with
    * their own handler. `local-state-loader.ts` and `local-state-source.ts` also
@@ -1184,31 +1181,23 @@ describe('cdkd local: the rawStackRegion doc matches its real consumers (issue #
     const doc = rawStackRegionDoc(file);
 
     if (callsMarkerProbe(file)) {
-      // The round-3 shape, asserted as the regression's own text.
-      expect(
-        doc,
-        `${file} feeds loadBootstrapContainerRepo, so "${ONLY_RECORD_MATCH_CLAIM}" is false`
-      ).not.toContain(ONLY_RECORD_MATCH_CLAIM);
-      expect(doc).toContain('loadBootstrapContainerRepo');
+      expect(doc, `${file} feeds loadBootstrapContainerRepo`).toContain('marker-key probe');
     } else {
-      // The counter-case: these three copies ARE accurate, and stay pinned so
-      // the correspondence is a rule rather than one file's exception.
-      expect(doc).toContain(ONLY_RECORD_MATCH_CLAIM);
+      expect(doc, `${file} never feeds the marker probe`).not.toContain('marker');
     }
+    expect(doc).toMatch(/\bonly\b.*\bstate[- ]record\b/);
   });
 
   /**
-   * The shared loader's own copy of the doc. Round 3 claimed the raw spelling
-   * "never reaches an SDK client, an endpoint, or an S3 key that is not a
-   * record's own spelling" — but `loadBootstrapContainerRepo` builds
+   * The shared loader's own copy of the doc: `loadBootstrapContainerRepo` builds
    * `cdkd-bootstrap/{RAW}.json`, a key no state record spells, as its SECOND
    * probe.
    */
   it('local-state-loader.ts admits the raw marker KEY the probe builds', () => {
     const doc = rawStackRegionDoc('local-state-loader.ts');
 
-    expect(doc).not.toContain('or an S3 key that is not a record');
-    expect(doc).toContain('cdkd-bootstrap/');
+    expect(doc).toContain('record matching');
+    expect(doc).toContain('marker-key probe');
   });
 });
 

@@ -1,27 +1,3 @@
-/**
- * go-to-k/cdkd#6418: the sibling context for the deploy-time
- * `observedProperties` capture of an `AWS::EC2::SecurityGroup`, so the rules a
- * standalone `AWS::EC2::SecurityGroupIngress` / `SecurityGroupEgress` of the
- * stack authorizes on the group stay out of its captured inline lists
- * (`provisioning/sg-sibling-rules.ts` is the filter the provider's readback
- * applies to this context).
- *
- * Two sources, both needed:
- * - the stack's RECORDED rule records naming the group: on an UPDATE capture
- *   they exist and their rules are live; one this deploy replaces or removes
- *   still holds its rule until its own operation runs, which the capture can
- *   precede;
- * - the TEMPLATE's rule resources naming the group (`Ref` or
- *   `Fn::GetAtt [<group>, GroupId]`), resolved: a rule created in this deploy
- *   depends on the group and is dispatched the moment it settles, so its
- *   authorize RACES the capture's read, as an `AWS::IAM::Policy` races its
- *   principal's (`buildObservedCaptureSiblings`). A rule whose properties do
- *   not resolve yet (its peer group not created) is skipped: it cannot have
- *   been authorized either.
- *
- * Returns `undefined` when neither source names the group, which leaves the
- * capture as before.
- */
 import type { CloudFormationTemplate, ReadCurrentStateContext } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import type { ObservedCaptureSiblingsDeps } from './observed-capture.js';
@@ -31,7 +7,6 @@ const RULE_TYPES: ReadonlySet<string> = new Set([
   'AWS::EC2::SecurityGroupEgress',
 ]);
 
-/** The rule keys `sgRuleOwnershipIdentity` reads, both directions. */
 const IDENTITY_KEYS = [
   'IpProtocol',
   'FromPort',
@@ -49,7 +24,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Does a template `GroupId` name the captured group? */
 function namesGroup(groupId: unknown, logicalId: string, physicalId: string): boolean {
   if (groupId === physicalId) return true;
   if (!isPlainRecord(groupId)) return false;
@@ -104,8 +78,8 @@ export async function buildSgRuleCaptureSiblings(
     );
     let resolved: unknown;
     try {
-      // Only the keys a rule's identity reads: a `Description` may hold a secret
-      // reference, which nothing here needs fetched or held in plaintext.
+      // Resolve only identity keys: `Description` may hold a secret reference that must not be
+      // fetched.
       const identity = Object.fromEntries(
         IDENTITY_KEYS.filter((key) => props[key] !== undefined).map((key) => [key, props[key]])
       );
@@ -114,8 +88,7 @@ export async function buildSgRuleCaptureSiblings(
       continue;
     }
     if (!isPlainRecord(resolved)) continue;
-    // The recorded record (above) keeps its own key: until this deploy's
-    // operation on it runs, the rule it RECORDS is the one live.
+    // The recorded rule keeps its own key: it stays live until this deploy's operation on it runs.
     const key = siblings[lid] === undefined ? lid : `${lid}#template`;
     siblings[key] = {
       resourceType: res.Type,

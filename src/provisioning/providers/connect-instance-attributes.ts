@@ -1,11 +1,6 @@
 import type { InstanceAttributeType } from '@aws-sdk/client-connect';
 import { coerceCfnBoolean } from '../config-shape.js';
 
-/**
- * Every member of the CFn `Attributes` block (the schema's
- * `additionalProperties: false` definition) and the `InstanceAttributeType`
- * `UpdateInstanceAttribute` / `DescribeInstanceAttribute` take for it.
- */
 export const CONNECT_INSTANCE_ATTRIBUTE_TYPES: Readonly<Record<string, InstanceAttributeType>> = {
   InboundCalls: 'INBOUND_CALLS',
   OutboundCalls: 'OUTBOUND_CALLS',
@@ -24,19 +19,8 @@ export const CONNECT_INSTANCE_ATTRIBUTE_TYPES: Readonly<Record<string, InstanceA
 };
 
 /**
- * The attributes a new instance turns on by itself while it is still
- * CREATION_IN_PROGRESS, after it already accepts writes (measured, us-east-1,
- * go-to-k/cdkd#6912: readable about 16-20 s after `CreateInstance`, these in
- * two batches at about 33 s and 38 s, ACTIVE at about 56 s). A `false` written
- * before its default lands is overwritten, so a create that declares one of
- * these `false` writes the other `Attributes` members only once every one of
- * these reads `true`, or the instance is ACTIVE (a region or account whose
- * defaults differ falls back to that). A `true`, or a member outside this
- * list, written at readiness stays (measured: `ContactflowLogs`,
- * `ContactLens` and `EarlyMedia` `true` kept; `AutoResolveBestVoices` `false`
- * overwritten). Only a default-mode create reads the members back once
- * ACTIVE: under `--no-wait`, a region whose late defaults reach a member
- * outside this list would leave that member's `false` overwritten.
+ * A new instance turns these on while still creating, overwriting an earlier `false`; write
+ * `false`s only once all read true or it is ACTIVE.
  */
 export const CONNECT_INSTANCE_ASYNC_DEFAULTS: readonly InstanceAttributeType[] = [
   'MESSAGE_STREAMING',
@@ -49,10 +33,8 @@ export const CONNECT_INSTANCE_ASYNC_DEFAULTS: readonly InstanceAttributeType[] =
   'ENHANCED_CONTACT_MONITORING',
 ];
 
-/** The two `Attributes` members `CreateInstance` itself takes; the rest go through `UpdateInstanceAttribute`. */
 export const CREATE_CALL_ATTRIBUTES = new Set(['InboundCalls', 'OutboundCalls']);
 
-/** One `Attributes` read: the usable members, and the names of any that are not booleans. */
 export interface AttributesRead {
   values: Map<string, boolean>;
   malformed: string[];
@@ -60,7 +42,6 @@ export interface AttributesRead {
   container: 'absent' | 'object' | 'malformed';
 }
 
-/** Read an `Attributes` block into booleans, by member name. */
 export function readAttributes(value: unknown): AttributesRead {
   const read: AttributesRead = {
     values: new Map(),
@@ -83,7 +64,6 @@ export function readAttributes(value: unknown): AttributesRead {
   return read;
 }
 
-/** The CFn `Attributes` block of a `ListInstanceAttributes` answer. */
 export function attributesFromList(
   list: ReadonlyArray<{ AttributeType?: string | undefined; Value?: string | undefined }>
 ): Record<string, boolean> {
@@ -96,25 +76,13 @@ export function attributesFromList(
   return out;
 }
 
-/** What a rollback revert hands {@link removedAttributeResets}; `undefined` on every other caller. */
 export interface AttributesReplay {
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
 }
 
 /**
- * The writes an update owes for every member the previous record declared
- * and the desired block no longer does (go-to-k/cdkd#7901).
- *
- * - A TEMPLATE update writes `false`: CloudFormation does (measured,
- *   us-east-1: `ContactflowLogs`, `UseCustomTTSVoices` and `ContactLens` each
- *   removed while the block stayed), whatever the instance's own default.
- * - A rollback revert (`replay` set) runs the diff BACKWARD: the member is one
- *   the FAILED deploy added, and the restored record never declared it, so
- *   `false` says nothing about what AWS held before. It puts back what the
- *   restored record's `observedProperties` read (`readCurrentState` emits
- *   every member AWS reports), unless that is the value the failed deploy
- *   declared. With no usable reading it sends nothing and names the members
- *   in `warn`: `replayingState` alone never licenses turning a feature off.
+ * Template updates write false for removed members, as CloudFormation does; a rollback restores
+ * the observed value and never assumes false.
  */
 export function removedAttributeResets(
   previous: ReadonlyMap<string, boolean>,
@@ -141,14 +109,8 @@ export function removedAttributeResets(
 }
 
 /**
- * The live `Attributes` block narrowed for the engine's unsettled convergence
- * (`readUnsettled`, go-to-k/cdkd#5380/#5487): only the members the record or
- * the template declares, plus those an earlier failed attempt WROTE
- * (`attempted`, recorded by `markAttempted` after each resolved write, #5498).
- * The convergence makes this the update's previous side, so a member on it
- * that the template omits is reset like any removal: a member NO bag declares
- * and no attempt wrote must stay off it, or the update would turn off a
- * feature (enabled by default or out of band) nobody declared.
+ * A member that no record, template or attempted write names must stay out, or the update would
+ * turn that feature off.
  */
 export function projectUnsettledAttributes(
   live: unknown,
@@ -167,7 +129,6 @@ export function projectUnsettledAttributes(
   );
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 export const INSTANCE_READBACK_KEYS = [
   'Attributes',
   'IdentityManagementType',

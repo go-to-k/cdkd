@@ -90,29 +90,9 @@ import { driftCfnMethodChildShape } from './apigateway/method-cfn-shape.js';
 
 export { resetApiGatewayCreateRetryStateForTests, methodChildCalls } from './apigateway/shared.js';
 
-/**
- * AWS API Gateway Provider
- *
- * Implements resource provisioning for:
- * - AWS::ApiGateway::Account (API Gateway account settings)
- * - AWS::ApiGateway::Authorizer (API Gateway authorizer - Cognito, Token, Request)
- * - AWS::ApiGateway::Resource (API Gateway resource / path)
- * - AWS::ApiGateway::Deployment (API Gateway deployment)
- * - AWS::ApiGateway::Stage (API Gateway stage)
- * - AWS::ApiGateway::Method (API Gateway method)
- * - AWS::ApiGateway::RestApi (the REST API itself; go-to-k/cdkd#6139)
- *
- * These resource types have issues with Cloud Control API:
- * - Account: Needs IAM trust propagation retry logic
- * - Resource: Needs parent ID resolution from properties
- * - Deployment: Needs RestApiId from Ref resolution
- * - Stage: Needs RestApiId and DeploymentId from properties; a StageName the
- *   template omits is generated (go-to-k/cdkd#7366)
- */
 export class ApiGatewayProvider implements ResourceProvider {
   apiGatewayClient: APIGatewayClient;
   logger: ConsoleLogger = getLogger().child('ApiGatewayProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -210,8 +190,6 @@ export class ApiGatewayProvider implements ResourceProvider {
           'CFn-only convenience for inline-creating a Stage; declare AWS::ApiGateway::Stage with the Description property instead',
         ],
         [
-          // Issue #2762, measured in us-east-1 (request 2571bd53-7f09-4cbd-9c38-0bff4edf32ec):
-          // a stage-less CreateDeployment with canarySettings is refused on both routes.
           'DeploymentCanarySettings',
           'API Gateway requires StageName for a canary deployment ("Non null and non empty stageName must be provided for canary deployment"), and StageName is not handled here, so a valid canary Deployment routes to Cloud Control; declare AWS::ApiGateway::Stage with CanarySetting for an SDK-routed canary',
         ],
@@ -220,20 +198,14 @@ export class ApiGatewayProvider implements ResourceProvider {
   ]);
 
   /**
-   * Issue #1160: a `CloudWatchRoleArn` REMOVED from the template is cleared,
-   * as CloudFormation clears it (measured by a CFn A/B in us-east-1).
-   * `UpdateAccount` is a PATCH, so with no operation for the removed key the
-   * role ARN would stay set on the region's account. `''` is the clear
-   * value; `updateAccountWithRetry` forwards it verbatim as
-   * `replace /cloudwatchRoleArn ''`.
+   * `UpdateAccount` is a PATCH: `''` is needed to clear a removed CloudWatchRoleArn, as
+   * CloudFormation does.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     ['AWS::ApiGateway::Account', new Map<string, unknown>([['CloudWatchRoleArn', '']])],
   ]);
 
-  /** Maximum number of retries for IAM propagation delays */
   static readonly MAX_IAM_RETRIES = 3;
-  /** Delay between IAM propagation retries (ms) - exponential backoff */
   static readonly IAM_RETRY_DELAY_MS = 10000;
 
   constructor() {
@@ -270,7 +242,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -629,10 +600,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     return getRestApiAttribute.call(this, physicalId, attributeName);
   }
 
-  /**
-   * On the capture right after cdkd's own write (`afterOwnWrite`), the
-   * declared `Policy` is settled by `settleRestApiPolicy` (go-to-k/cdkd#6609).
-   */
   async readCurrentStateRestApi(
     physicalId: string,
     properties?: Record<string, unknown>,
@@ -685,11 +652,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     return canonicalizeDriftProperties.call(this, resourceType, properties);
   }
 
-  /**
-   * A Method's response lists are compared in CloudFormation's shape and by
-   * status code, as drift compares them (go-to-k/cdkd#8690): AWS keys them by
-   * status code and reads them back in its own order.
-   */
   canonicalizeUnsettledProperties(
     resourceType: string,
     properties: Record<string, unknown>
@@ -703,7 +665,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     return getDriftUnknownPaths.call(this, resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): string[] {
     return getDriftReadbackKeys.call(this, resourceType);
   }
@@ -719,7 +680,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    // The RestApi read alone takes the context (go-to-k/cdkd#6609).
     if (resourceType === 'AWS::ApiGateway::RestApi') {
       return this.readCurrentStateRestApi(physicalId, properties, context, _logicalId);
     }
@@ -768,7 +728,6 @@ export class ApiGatewayProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /** go-to-k/cdkd#7977: whether AWS holds nothing under a RestApi / Method id. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,

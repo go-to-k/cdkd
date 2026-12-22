@@ -6,27 +6,14 @@ import { policyDocumentMatchesDeclared } from '../../settle-after-own-write.js';
 import { readbackEc2Tags } from '../ec2/read-network-state.js';
 import { dnsEntryStrings } from '../../vpc-endpoint-dns-entries.js';
 
-/**
- * The pure halves of `EC2VPCEndpointProvider` (go-to-k/cdkd#6939): reading
- * the template's properties into `CreateVpcEndpoint` / `ModifyVpcEndpoint`
- * members, and an endpoint `DescribeVpcEndpoints` reports back into the
- * record's attributes and the drift readback.
- */
-
 export const VPC_ENDPOINT_TYPE = 'AWS::EC2::VPCEndpoint';
 
-/**
- * `DescribeVpcEndpoints` answers `InvalidVpcEndpointId.NotFound` for an id it
- * does not hold; `DeleteVpcEndpoints` lists it as an `Unsuccessful` item coded
- * `InvalidVpcEndpoint.NotFound` (measured, us-east-1), also for an id of
- * another account.
- */
+/** DescribeVpcEndpoints and DeleteVpcEndpoints spell the not-found code differently. */
 export const VPC_ENDPOINT_NOT_FOUND_NAMES: ReadonlySet<string> = new Set([
   'InvalidVpcEndpointId.NotFound',
   'InvalidVpcEndpoint.NotFound',
 ]);
 
-/** The create-only properties (the registry schema's `createOnlyProperties`). */
 export const VPC_ENDPOINT_CREATE_ONLY = [
   'VpcId',
   'ServiceName',
@@ -36,22 +23,16 @@ export const VPC_ENDPOINT_CREATE_ONLY = [
   'ServiceRegion',
 ] as const;
 
-/** The nested create-only paths (the schema's `createOnlyPropertyPaths`). */
 const VPC_ENDPOINT_CREATE_ONLY_NESTED = [
   ['DnsOptions', 'PrivateDnsPreference'],
   ['DnsOptions', 'PrivateDnsSpecifiedDomains'],
 ] as const;
 
-/** A property's value with CloudFormation's default filled in for an absent `VpcEndpointType`. */
 function createOnlyValue(properties: Record<string, unknown>, key: string): unknown {
   const value = properties[key] ?? null;
   return key === 'VpcEndpointType' && value === null ? 'Gateway' : value;
 }
 
-/**
- * The first create-only path whose value differs between the two bags, as
- * `Key` or `Key.Member`, or `undefined` when none does.
- */
 export function createOnlyChange(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -81,12 +62,8 @@ export function createOnlyChange(
   return undefined;
 }
 
-/**
- * The endpoint states a wait ends on. `pendingAcceptance` waits on the
- * service OWNER accepting the connection, which no deploy can bring about.
- */
+/** pendingAcceptance counts as settled: only the service owner can accept, which no deploy can do. */
 const SETTLED_STATES: ReadonlySet<string> = new Set(['available', 'pendingacceptance']);
-/** The states an endpoint never leaves for `available`. */
 const FAILED_STATES: ReadonlySet<string> = new Set([
   'failed',
   'rejected',
@@ -96,13 +73,11 @@ const FAILED_STATES: ReadonlySet<string> = new Set([
   'deleted',
 ]);
 
-/** The endpoint's state, lower-cased (the API answers `pendingAcceptance`, the SDK enum `PendingAcceptance`). */
 export function endpointState(endpoint: VpcEndpoint | undefined): string | undefined {
   const state = endpoint?.State;
   return typeof state === 'string' ? state.toLowerCase() : undefined;
 }
 
-/** Whether a wait for the endpoint is over, still running, or failed. */
 export function endpointWaitVerdict(
   endpoint: VpcEndpoint | undefined
 ): 'settled' | 'pending' | 'failed' {
@@ -112,7 +87,6 @@ export function endpointWaitVerdict(
   return 'pending';
 }
 
-/** A read of a list of ids: absent, a usable list, or not a list of non-empty strings. */
 export type IdListRead =
   | { kind: 'absent' }
   | { kind: 'usable'; ids: string[] }
@@ -126,7 +100,6 @@ export function readIdList(value: unknown): IdListRead {
   return { kind: 'usable', ids: [...new Set(value as string[])] };
 }
 
-/** A read of `PolicyDocument`: an object is sent as its JSON text, a string as it is. */
 export type PolicyRead =
   | { kind: 'absent' }
   | { kind: 'usable'; text: string }
@@ -143,7 +116,6 @@ export function readPolicyDocument(value: unknown): PolicyRead {
   return { kind: 'malformed' };
 }
 
-/** A read of a boolean property: absent, a boolean, or a value that is neither. */
 export type BooleanRead =
   | { kind: 'absent' }
   | { kind: 'usable'; value: boolean }
@@ -155,10 +127,6 @@ export function readBoolean(value: unknown): BooleanRead {
   return flag === undefined ? { kind: 'malformed' } : { kind: 'usable', value: flag };
 }
 
-/**
- * CloudFormation's `DnsOptions.PrivateDnsOnlyForInboundResolverEndpoint` is an
- * enum; the SDK member is a boolean. `NotSpecified` sends nothing.
- */
 const INBOUND_RESOLVER_TO_SDK: Readonly<Record<string, boolean | undefined>> = {
   OnlyInboundResolver: true,
   AllResolvers: false,
@@ -177,7 +145,6 @@ export type DnsOptionsRead =
   | { kind: 'usable'; spec: DnsOptionsSpecification }
   | { kind: 'malformed'; reason: string };
 
-/** `DnsOptions` as the SDK's `DnsOptionsSpecification`, every member converted by name. */
 export function readDnsOptions(value: unknown): DnsOptionsRead {
   if (value === undefined || value === null) return { kind: 'absent' };
   if (typeof value !== 'object' || Array.isArray(value)) {
@@ -228,7 +195,6 @@ export function readDnsOptions(value: unknown): DnsOptionsRead {
   return { kind: 'usable', spec };
 }
 
-/** An optional string property: absent, a non-empty string, or anything else. */
 export function readOptionalString(
   value: unknown
 ): { kind: 'absent' } | { kind: 'usable'; value: string } | { kind: 'malformed' } {
@@ -239,10 +205,8 @@ export function readOptionalString(
 }
 
 /**
- * The record's attributes from one `DescribeVpcEndpoints` (or
- * `CreateVpcEndpoint`) answer. `withNetwork: false` leaves out `DnsEntries`
- * and `NetworkInterfaceIds`, so an `Fn::GetAtt` of either reads the endpoint
- * live (`getatt-construct-core.ts`) instead of a value taken mid-change.
+ * withNetwork: false omits DnsEntries and NetworkInterfaceIds, so GetAtt reads them live, not a
+ * mid-change value.
  */
 export function vpcEndpointAttributes(
   endpoint: VpcEndpoint | undefined,
@@ -258,7 +222,6 @@ export function vpcEndpointAttributes(
   });
 }
 
-/** The CFn spelling of a live `PrivateDnsOnlyForInboundResolverEndpoint`, in the declared form. */
 function inboundResolverReadback(live: boolean | undefined, declared: unknown): unknown {
   if (typeof declared === 'boolean') return live;
   if (declared === 'NotSpecified' && live !== true) return 'NotSpecified';
@@ -267,11 +230,8 @@ function inboundResolverReadback(live: boolean | undefined, declared: unknown): 
 }
 
 /**
- * The live endpoint as the CloudFormation properties the record holds. Ids
- * are read back whenever any is live or the record declares the list;
- * `PolicyDocument`, `DnsOptions` and `ServiceRegion` only when the record
- * declares them, since EC2 fills each with a default the template never set.
- * A declared policy equal in content to the live one reads back as declared.
+ * Read back PolicyDocument, DnsOptions and ServiceRegion only when declared: EC2 fills each with a
+ * default.
  */
 export function readbackVpcEndpoint(
   endpoint: VpcEndpoint,

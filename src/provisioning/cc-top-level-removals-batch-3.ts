@@ -1,12 +1,4 @@
-/**
- * #8040 batch 3; verdicts in `./cc-top-level-removals.ts`. `measuredTable`
- * rejects duplicate types, so later rows join a type here (or `IN_BATCH_3`).
- * Each row removes one non-default property through cdkd (Cloud Control) and
- * CloudFormation, read back from the service (us-east-1, 2026-12-12 UTC unless
- * dated separately). Unmeasured rows stay in the removal baseline (scripts/).
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-3 (dated in scripts/cfn-verdicts.ts, #8006) */
 import { IN_BATCH_3 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import {
@@ -18,41 +10,19 @@ import {
 import { KEPT_9 } from './cc-top-level-removals-batch-9.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
-/** The live A/Bs of go-to-k/cdkd#8040's third batch. */
 const BATCH_3 = { measuredOn: '2026-12-12', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_3, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_3, verdict: 'kept-cfn-parity' };
 
-/**
- * CloudFormation completes the removal and AWS keeps the value, while Cloud
- * Control's handler cannot apply the `remove` (go-to-k/cdkd#8169): the update
- * leaves the key out of its patch. EKS rows: lane L13 of #8040's third batch.
- */
 function omitted(reason: string): CcRemovalMeasurement {
   return { ...BATCH_3, verdict: 'kept-cfn-parity', omitRemoval: reason };
 }
 
-/** The EKS nodegroup handler's reading of a removed config block (#8040 L13, CloudTrail). */
 const EMPTY_NODEGROUP_UPDATE =
   'the handler sends an UpdateNodegroupConfig carrying only the nodegroup name, which EKS ' +
   'refuses ("You cannot specify an empty request")';
 
-/**
- * A required property of the registry schema, removed: CloudFormation fails
- * the update, and Cloud Control rejects it ("Model validation failed (#:
- * required key [X] not found)"), measured per row. Only for a property the
- * top-level required pre-flight does not enforce: CloudFormation's
- * `Properties: {}` change set named no required property of these types
- * (`tests/fixtures/cfn-top-level-required-measured.json`), so the pre-flight
- * does not check them (see the batch-1 helper in `./cc-top-level-removals.ts`,
- * go-to-k/cdkd#8100). `ECS::PrimaryTaskSet` `TaskSetId` has its own row
- * below: Cloud Control ACCEPTED that removal (cdkd exited 0 and the primary
- * task set stayed unchanged) while CloudFormation failed it. Not every
- * required property fails: CloudFormation keeps SSM Association `Name`
- * (an `omitRemoval` row, go-to-k/cdkd#8169), so each is measured.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040) */
 function requiredProperty(property: string): CcRemovalMeasurement {
   return {
     ...BATCH_3,
@@ -64,7 +34,6 @@ function requiredProperty(property: string): CcRemovalMeasurement {
   };
 }
 
-/** A measured refusal that is not a schema-required property. */
 function refused(
   cause: string,
   nextStep: string,
@@ -73,7 +42,6 @@ function refused(
   return { ...BATCH_3, verdict: 'refuse-cfn-fails', cause, nextStep, ...condition };
 }
 
-/** The measured rows, by resource type then top-level property. */
 export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
 > = [
@@ -83,7 +51,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       BuildSpec: KEPT,
       CacheConfig: KEPT,
       ComputeRoleArn: KEPT,
-      // CloudFormation's request omits the key too (#8182's A/B).
       CustomHeaders: { measuredOn: '2026-12-13', evidence: '#8182', verdict: 'kept-cfn-parity' },
       CustomRules: KEPT,
       Description: KEPT,
@@ -162,7 +129,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     'AWS::ApiGatewayV2::ApiGatewayManagedOverrides',
     {
       Integration: RESET,
-      // Measured with Integration declared: removing Route resets it on both engines.
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       Route: refused(
         "once the Route and Integration overrides are both cleared the handler cannot read the overrides back (NotFound); Cloud Control and CloudFormation both fail this update, and CloudFormation's rollback fails too",
@@ -245,7 +211,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       MemoryExecutionRoleArn: KEPT,
       NamespaceKeys: RESET,
       StreamDeliveryResources: KEPT,
-      Tags: { ...RESET, measuredOn: '2026-12-13' }, // Batch 7
+      Tags: { ...RESET, measuredOn: '2026-12-13' },
     },
   ],
   ['AWS::BedrockAgentCore::OAuth2CredentialProvider', { Tags: RESET }],
@@ -295,7 +261,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
         'every hook type configuration needs Configuration (registry schema oneOf); Cloud Control and CloudFormation both reject the update',
         'keep Configuration in the template'
       ),
-      // Fail-opens before these rows: cdkd exited 0 and AWS kept the old configuration.
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       TypeArn: refused(
         'a hook type configuration must name its hook by TypeArn or TypeName; Cloud Control would report success while AWS kept the configuration, and CloudFormation fails this update',
@@ -334,7 +299,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
         'an activation needs PublicTypeArn or PublisherId, Type and TypeName, and AWS rejects switching forms in place; Cloud Control and CloudFormation both fail this update',
         'keep PublicTypeArn; to change form, remove the activation and add it back'
       ),
-      // Fail-opens before these rows: cdkd exited 0 and AWS kept the activation.
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       PublisherId: refused(
         'an activation named by type name needs PublisherId; Cloud Control would report success while AWS kept the activation, and CloudFormation fails this update',
@@ -422,9 +386,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       ImageId: KEPT,
       OverflowBehavior: KEPT,
       ScalingConfiguration: RESET,
-      // The read model holds Tags, but the handler sends UpdateFleet `tags:
-      // null` for `remove /Tags` and `add /Tags []` alike, so the fleet keeps
-      // its tags; CloudFormation removes them. A non-empty list is applied.
       Tags: {
         measuredOn: '2026-12-12',
         evidence: '#8171',
@@ -522,9 +483,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
     'AWS::EKS::Addon',
     { AddonVersion: KEPT, ConfigurationValues: RESET, ServiceAccountRoleArn: RESET, Tags: RESET },
   ],
-  // An ARGOCD capability's removal changes create-only Configuration.ArgoCd
-  // members, so both engines plan a replacement (CloudFormation's create then
-  // fails, cdkd's stateful guard refuses it): outside this in-place row (#8040 batch 11).
   ['AWS::EKS::Capability', { Configuration: KEPT, Tags: RESET }],
   [
     'AWS::EKS::Cluster',
@@ -615,9 +573,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Glue::Classifier',
     {
-      // Measured on a classifier declaring its block's create-only Name, where
-      // cdkd REPLACES on the removal and findCcTopLevelRemovalRefusals skips
-      // the row; it fires only when that Name is not declared.
       CsvClassifier: refused(
         'a classifier must declare one of its four classifier blocks (registry schema oneOf); Cloud Control and CloudFormation both reject the update',
         'keep CsvClassifier, or replace the classifier to change its type',
@@ -702,7 +657,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::Glue::UserDefinedFunction',
     {
-      // Measured under the default governance mode only (IAM_ONLY, undeclared).
       ArtifactLocation: neverHeld8672({
         property: 'GovernanceMode',
         values: [],
@@ -830,10 +784,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::SES::Template',
     {
-      // Measured with the create-only Template.TemplateName declared, where
-      // cdkd REPLACES and the row is skipped; it fires only without that name.
-      // That in-place shape is unmeasured: its failure is inferred from the
-      // handler's NPE on the measured replacement's create, on both engines.
       Tags: RESET,
       Template: refused(
         'the SES handler dereferences Template.TemplateName, so an update without the Template block fails; Cloud Control and CloudFormation both fail this update',
@@ -862,10 +812,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
       DocumentVersion: RESET,
       MaxConcurrency: KEPT,
       MaxErrors: KEPT,
-      // Schema-required: CloudFormation's change set passes, execution warns
-      // "required key [Name] not found" and the handler's UpdateAssociation
-      // omits `name` (CloudTrail), so SSM keeps the document; a Cloud Control
-      // `remove /Name` fails model validation. Re-measured in #8169.
       Name: {
         measuredOn: '2026-12-12',
         evidence: '#8169',
@@ -945,7 +891,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
     {
-      // Fail-opens before these rows: cdkd exited 0 and AWS kept the product and version.
       // cfn-verdict: cc-top-level-removal-refusals-batch-3 (CloudFormation A/B in #8040)
       ProductId: refused(
         'a provisioned product update must name its product by ProductId or ProductName; Cloud Control would report success while AWS kept the product, and CloudFormation fails this update',

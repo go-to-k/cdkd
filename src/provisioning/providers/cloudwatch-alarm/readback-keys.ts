@@ -1,4 +1,5 @@
-// Left out: EvaluationCriteria / EvaluationInterval (PromQL-only) and EvaluationWindow (default omitted).
+// Left out: EvaluationCriteria / EvaluationInterval (PromQL-only) and EvaluationWindow (default
+// omitted).
 const ALARM_READBACK_KEYS = [
   'ActionConfiguration',
   'ActionsEnabled',
@@ -26,7 +27,6 @@ const ALARM_READBACK_KEYS = [
   'WarmUpConfiguration',
 ] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function alarmReadbackKeys(resourceType: string): string[] {
   return resourceType === 'AWS::CloudWatch::Alarm' ? [...ALARM_READBACK_KEYS] : [];
 }

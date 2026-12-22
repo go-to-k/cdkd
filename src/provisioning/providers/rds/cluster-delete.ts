@@ -56,11 +56,6 @@ import {
   GlobalClusterDetachError,
 } from './shared.js';
 
-/**
- * The compensation boundary (issue #2204): a `--remove-protection` flip whose
- * delete then fails terminally is undone here, so a destroy that did not
- * happen does not leave a live cluster with its guard stripped.
- */
 export async function deleteDBCluster(
   this: RDSProvider,
   logicalId: string,
@@ -87,9 +82,6 @@ export async function deleteDBCluster(
         notFoundFault: 'DBClusterNotFoundFault',
         isNotFound: (error) => this.isNotFoundError(error, 'DBClusterNotFoundFault'),
       }),
-      // go-to-k/cdkd#5639: the flip succeeds in the window a busy cluster
-      // opens, so the re-enable waits that window out too, within the same
-      // bounded budget, rather than leaving the guard off on one refusal.
       reEnable: async () => {
         await modifyDbInstanceWhenAvailable({
           send: () =>
@@ -126,19 +118,12 @@ export async function deleteDBClusterOnce(
   flip: ProtectionFlipRecord
 ): Promise<void> {
   this.logger.debug(`Deleting DBCluster ${logicalId}`);
-  // Issue #4029: set once a global-cluster detach was issued, so a delete
-  // failing after it says the cluster is already standalone.
   let detachedFrom: string | undefined;
-  // go-to-k/cdkd#4946: set once the detach is accepted, even when its wait
-  // then fails: a detached cluster is not the global member its record
-  // describes, so a refused delete is never read as a whole survivor.
   const progress: DeleteProgress = { stripped: false };
 
   try {
-    // go-to-k/cdkd#6655 (D1): with a `DBClusterResourceId` recorded, the
-    // cluster under the identifier must be the one cdkd created, checked
-    // before the protection flip, the global-cluster detach, the express
-    // writer's delete or the cluster delete. Its describe is reused below.
+    // Verify the recorded DBClusterResourceId before any write: the identifier may now belong to
+    // another cluster.
     const identityRead = await readRecordedClusterIdentity.call(
       this,
       logicalId,
@@ -147,12 +132,6 @@ export async function deleteDBClusterOnce(
       context
     );
 
-    // `--remove-protection`: flip DeletionProtection off in-place
-    // before delete. Idempotent — RDS accepts the call when protection
-    // is already disabled. Non-fatal: log at debug if the flip-off
-    // errors (e.g. NotFound) so the actual delete still proceeds. The
-    // pre-flip readback is what lets a terminal failure restore ONLY a
-    // guard this run turned off (issue #2204).
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -164,9 +143,6 @@ export async function deleteDBClusterOnce(
           observe: async () =>
             (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
             true,
-          // go-to-k/cdkd#5639: RDS refuses the flip while the cluster is
-          // busy (a member still taking its settings); wait that out and
-          // resend, within a bounded budget.
           disable: async () => {
             await modifyDbInstanceWhenAvailable({
               send: () =>
@@ -202,14 +178,6 @@ export async function deleteDBClusterOnce(
       }
     }
 
-    // Issue #4029: a global-cluster member cannot be deleted until it is
-    // detached, which is what the Cloud Control handler did before its own
-    // (unwanted) final snapshot.
-    // go-to-k/cdkd#5639: a restore (point in time or snapshot) joins none (no restore call
-    // has no member for it), so a restored record's one is detached only when
-    // AWS lists the cluster as its member.
-    // go-to-k/cdkd#6104: a source key the record lists as an accepted drop
-    // was never sent, so its create was plain; no list reads as before.
     const acceptedDrops = recordedCreateOnlyDropsOf(context);
     const restored = isRestoredRecord(properties, acceptedDrops);
     const globalClusterId = recordedGlobalClusterIdentifier(properties);
@@ -235,16 +203,8 @@ export async function deleteDBClusterOnce(
         : undefined;
     }
 
-    // go-to-k/cdkd#5984: RDS refuses the cluster delete while the writer it
-    // created for an express-configuration cluster exists.
-    // go-to-k/cdkd#5639: a restore (point in time or snapshot) creates no writer, and its
-    // record holds no writer id; a restored record is then never handed a
-    // writer by name. One that holds an id (a plain create recorded with its
-    // source under `--prefer-sdk-route`) made a writer: delete it, matched by
-    // that id and by the live cluster listing it, as for any other record.
-    // go-to-k/cdkd#6104: a `WithExpressConfiguration` the record lists as an
-    // accepted drop was never sent, so RDS made no writer: an instance under
-    // the writer's name is not one cdkd created, and is never deleted here.
+    // Never delete a writer cdkd did not create: restored records without a writer id, or a
+    // dropped WithExpressConfiguration.
     const recordedWriterId = recordedExpressWriterId(context?.recordedAttributes);
     if (
       !(restored && recordedWriterId === undefined) &&
@@ -255,23 +215,17 @@ export async function deleteDBClusterOnce(
         this,
         logicalId,
         physicalId,
-        // The identity describe, when one was made: the flip in between is
-        // what `flippedOffByThisRun` covers, and the detach changes no member.
         identityRead ?? (await this.describeDBCluster(physicalId)),
         recordedWriterId,
-        // The read can lag the flip this run just made.
         flip.flippedOffByThisRun,
         maskerOrIdentity(context?.maskSecrets)
       );
       if (writerDeleted) progress.stripped = true;
     }
 
-    // `DeletionPolicy: Snapshot` (issue #1352): flip to the atomic
-    // final-snapshot delete when the destroy call site passed an id.
     const finalSnapshotId = context?.finalSnapshotIdentifier;
-    // Issue #5155: a final snapshot needs `available`, which the flip above
-    // briefly takes away. Only a flip of this run AND a snapshot wait, and
-    // never once AWS accepted the delete (a re-entry after a failed wait).
+    // A final snapshot needs `available`, which the protection flip briefly removes; never wait
+    // once AWS accepted the delete.
     const sendDelete = () =>
       this.getClient().send(
         new DeleteDBClusterCommand({
@@ -282,21 +236,18 @@ export async function deleteDBClusterOnce(
           ...deleteAutomatedBackupsInput(properties),
         })
       );
-    // go-to-k/cdkd#7933: a joined delete is latched only once its wait
-    // confirms it, so a wrong join keeps the protection restore.
+    // Latch a joined delete as accepted only after its wait succeeds, so a wrong join still
+    // restores protection.
     let joinedInFlight = false;
     try {
       if (finalSnapshotId && flip.flippedOffByThisRun && !flip.deleteAccepted) {
-        // Issue #5184: waits, then retries a delete AWS refuses as not `available`.
         await this.deleteAfterProtectionFlip(logicalId, physicalId, sendDelete);
       } else {
         await sendDelete();
       }
     } catch (deleteError) {
-      // go-to-k/cdkd#7933: a delete already under way (an earlier attempt
-      // whose wait failed) is waited on, not failed; under a final snapshot
-      // only when it is taking cdkd's snapshot of this cluster. Never resent
-      // without the snapshot: AWS accepts that while one runs.
+      // Join an in-flight delete; under a final snapshot only if it takes cdkd's, and never resend
+      // without the snapshot.
       if (
         !(await joinsInFlightDelete(
           deleteError,
@@ -322,11 +273,8 @@ export async function deleteDBClusterOnce(
       joinedInFlight = true;
       this.logger.debug(safeMsg`DBCluster ${logicalId} is already deleting; waiting for it`);
     }
-    // AWS took the delete: a later throw is the WAIT failing, and the guard
-    // must not be put back on a cluster that is being deleted.
     if (!joinedInFlight) flip.deleteAccepted = true;
-    // Not the identifier: it embeds the physical id, which may be secret-derived
-    // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
+    // Do not log the snapshot identifier: it embeds the physical id, which may be secret-derived.
     if (finalSnapshotId) {
       this.logger.info(
         `Deleting DBCluster ${logicalId} with a final snapshot (DeletionPolicy: Snapshot)`
@@ -335,24 +283,16 @@ export async function deleteDBClusterOnce(
 
     this.logger.debug(`Successfully initiated deletion of DBCluster ${logicalId}`);
 
-    // Wait for cluster to be fully deleted
     await this.waitForClusterDeleted(
       logicalId,
       physicalId,
-      // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
       sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
     );
     flip.deleteAccepted = true;
   } catch (error) {
-    // go-to-k/cdkd#6655: the identity refusals, already worded (no AWS text)
-    // and marked; raised before any write, so never `markDeleteStarted`.
     if (error instanceof RecordedIdentityError) {
-      // Raised before any write. A deletion-protection flip an EARLIER
-      // attempt made (latched on the record) is not put back: the
-      // compensation re-enables BY NAME, and the resource under the name is
-      // not proven ours -- another one (a mismatch), or unconfirmed (an
-      // answer without the id). Said instead, so the stripped guard is not
-      // silent (#1978 / #2204). No value is printed.
+      // Do not re-enable protection here: it goes by name, and the cluster under that name is not
+      // proven ours.
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {
         flip.flippedOffByThisRun = false;
         this.logger.warn(
@@ -364,8 +304,6 @@ export async function deleteDBClusterOnce(
       throw error;
     }
     if (error instanceof ExpressWriterRefusal) {
-      // Raised before the writer or cluster delete. Not gone (#5228), and
-      // non-retryable: a retry reads the same members.
       const refusal = markNotGone(
         markNonRetryable(
           new ProvisioningError(
@@ -380,11 +318,7 @@ export async function deleteDBClusterOnce(
       throw progress.stripped ? markDeleteStarted(refusal) : refusal;
     }
     if (error instanceof GlobalClusterDetachError) {
-      // Not gone, so the destroy / deploy classifiers never read an AWS
-      // "not found" in the detail as the cluster being gone (#5228). Also
-      // non-retryable: the detach already waited out busy states and
-      // throttles within the delete budget, so a retry would only spend it
-      // again; a re-run of the destroy repeats the detach.
+      // markNotGone: an AWS "not found" in the detail must not read as the cluster being gone.
       const detachFailure = markNotGone(
         markNonRetryable(
           new ProvisioningError(
@@ -402,8 +336,6 @@ export async function deleteDBClusterOnce(
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone settles with
-        // exit 0, so say so once. Masked by the caller's printing bag.
         this.logger.info(
           safeMsg`  RDS DB cluster ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -433,12 +365,6 @@ export async function deleteDBClusterOnce(
   }
 }
 
-/**
- * Issue #5426: after a failed cleanup delete of a partially-created cluster,
- * whether AWS already has it on its way out: `gone` on `DBClusterNotFoundFault`
- * by class, `deleting` on that status, `undefined` for anything else (an
- * empty read or another failure included), which keeps the caller's warning.
- */
 export async function partialClusterRetiring(
   this: RDSProvider,
   dbClusterIdentifier: string
@@ -451,15 +377,6 @@ export async function partialClusterRetiring(
   }
 }
 
-/**
- * A {@link GlobalClusterDetachError} for a failed detach or membership read.
- * Its message is the "Failed to delete DBCluster" wrap's, which is persisted
- * to `deployments/{runId}.jsonl`, so an AWS-authored failure is named by its
- * CLASS plus the `--verbose` pointer (go-to-k/cdkd#2319) and AWS's text goes
- * to `debug` through the delete's masker. No `cause` is threaded, as before
- * (the wrap is non-retryable, so no retry classifier needs AWS's text on a
- * chain).
- */
 export function wrapGlobalClusterDetachError(
   this: RDSProvider,
   error: unknown,
@@ -468,34 +385,12 @@ export function wrapGlobalClusterDetachError(
 ): GlobalClusterDetachError {
   const failure = describeAwsFailure(error);
   if (failure.redacted) this.logger.debug(mask(build(mask(failure.detail))));
-  // Masked: the class is AWS-authored text too.
   return new GlobalClusterDetachError(build(mask(failure.summary)));
 }
 
 /**
- * Detach cluster `physicalId` from global cluster `globalClusterId` and wait
- * until it is out of the member list and `available` again, as the
- * CloudFormation handler does before its delete (issue #4029). Returns
- * whether a detach was issued, for the caller's failure message.
- *
- * The PRIMARY of a global cluster that still has other members is refused
- * at once, naming them (go-to-k/cdkd#5853): AWS refuses its detach, as a
- * busy fault no wait clears.
- *
- * The detach is IRREVERSIBLE (a secondary becomes a standalone writer), so
- * `beforeDelete`, a cluster whose deletion protection is still on is refused
- * BEFORE it: the delete could only fail after it. Under `--remove-protection`
- * the flip just made gets a short grace to show. An update's detach (a
- * removed `GlobalClusterIdentifier`, go-to-k/cdkd#5639) is the change
- * itself, and deletion protection guards only a delete, so it is not
- * consulted there.
- *
- * A cluster that is gone surfaces as the describe's `DBClusterNotFoundFault`
- * or an empty answer, both left to the caller's region-checked not-found
- * arm. A global cluster that is gone, or a cluster that is not (or no
- * longer) a member, needs no detach. A busy cluster or global cluster, or a
- * throttle, is waited through within the delete budget. Every other failure
- * is a {@link GlobalClusterDetachError}.
+ * Detach is irreversible, so refuse a protected cluster before it on delete; an update's detach
+ * ignores protection.
  */
 export async function detachFromGlobalCluster(
   this: RDSProvider,
@@ -525,8 +420,6 @@ export async function detachFromGlobalCluster(
   }
 
   const startTime = Date.now();
-  // The protection flip may be down: the detach fails, and the flip is put
-  // back, inside the deadline even with no flag (go-to-k/cdkd#8731 review).
   const detachWaitMs = withinEnclosingDeadlineMs(
     sdkWaitCapMs('AWS::RDS::DBCluster', RDS_DELETE_WAIT_MS)
   );
@@ -541,11 +434,8 @@ export async function detachFromGlobalCluster(
     delay = Math.min(delay * 2, 10_000);
   };
 
-  // go-to-k/cdkd#5853: AWS refuses to detach the primary while secondaries
-  // remain, as `InvalidGlobalClusterStateFault`, which the loop below waits
-  // through as busy. No wait changes that, so name them and fail at once, as
-  // the DocDB detach does. A busy or throttled read is waited through; a
-  // global cluster that is gone has no members to check.
+  // AWS refuses to detach a primary with secondaries as a busy fault no wait clears, so fail at
+  // once.
   for (;;) {
     let members:
       | Array<{ DBClusterArn?: string | undefined; IsWriter?: boolean | undefined }>
@@ -573,12 +463,8 @@ export async function detachFromGlobalCluster(
       continue;
     }
     const own = members.find((member) => member.DBClusterArn === clusterArn);
-    // go-to-k/cdkd#8719: a cluster the global cluster does not hold (detached
-    // outside cdkd, or by an update that failed after its detach) needs no
-    // detach. RDS refuses one as InvalidParameterValue, and the record's
-    // GlobalClusterIdentifier alone would fail every destroy. As DocDB does.
-    // A detach an interrupted run sent leaves the cluster `modifying`, which
-    // RDS refuses to delete or modify meanwhile: that settles first.
+    // RDS refuses to detach a non-member; a `modifying` cluster must settle before delete or
+    // modify.
     if (own === undefined) {
       for (let status = cluster.Status; status === 'modifying';) {
         await backOff();
@@ -586,7 +472,7 @@ export async function detachFromGlobalCluster(
       }
       return false;
     }
-    // The identifier, not the ARN: the ARN carries the account id.
+    // Use identifiers, not ARNs: an ARN carries the account id.
     const others = members
       .filter((member) => member.DBClusterArn !== clusterArn)
       .map(
@@ -624,8 +510,6 @@ export async function detachFromGlobalCluster(
     } catch (error) {
       const name = awsErrorName(error);
       if (name === 'GlobalClusterNotFoundFault') return false;
-      // Not (or no longer) a member: nothing to detach, and the delete that
-      // follows reports the cluster's real state.
       if (name === 'DBClusterNotFoundFault') break;
       if (!TRANSIENT_DETACH_FAULTS.has(name)) {
         throw this.wrapGlobalClusterDetachError(
@@ -671,11 +555,6 @@ export async function detachFromGlobalCluster(
   }
 }
 
-/**
- * Issues #5155 / #5184: the final-snapshot delete after a `--remove-protection`
- * flip (deleteAfterProtectionFlipWithFinalSnapshot owns the wait, the retry
- * and their bounds).
- */
 export async function deleteAfterProtectionFlip(
   this: RDSProvider,
   logicalId: string,
@@ -700,24 +579,6 @@ export async function deleteAfterProtectionFlip(
   });
 }
 
-/**
- * go-to-k/cdkd#6655 (D1): a DB cluster delete addresses the cluster BY
- * IDENTIFIER, and an identifier freed by a delete can be taken again by
- * another cluster. With a `DBClusterResourceId` recorded, one
- * `DescribeDBClusters` must answer with it, or the delete is refused
- * (`RecordedIdentityMismatchError`) before any write: no protection flip, no
- * global-cluster detach, no writer or cluster delete, no final snapshot.
- * Returns that describe (the latest, after a mismatch's re-read) for the
- * delete's own reads to reuse.
- *
- * No usable `DBClusterResourceId` recorded (a legacy, masked or
- * secret-reference value): `undefined` with NO read, the by-identifier delete
- * as before. The not-found fault propagates to the delete's idempotent
- * not-found path; a denied read is the non-retryable
- * `deniedIdentityReadRefusal`; any other failure to the retry classifiers. A
- * response with no cluster of this identifier carries no id, and refuses
- * (`assertRecordedIdentity`).
- */
 export async function readRecordedClusterIdentity(
   this: RDSProvider,
   logicalId: string,
@@ -731,8 +592,6 @@ export async function readRecordedClusterIdentity(
     try {
       cluster = await this.describeDBCluster(physicalId);
     } catch (error) {
-      // go-to-k/cdkd#6655: a denied read refuses, non-retryably, naming the
-      // permission; every other failure keeps its path.
       throw (
         deniedIdentityReadRefusal(error, {
           label: 'RDS DB cluster',

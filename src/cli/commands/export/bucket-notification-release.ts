@@ -19,38 +19,20 @@ import {
 import { plainOrNotShown, recordValueOrNotShown } from './render.js';
 
 /**
- * go-to-k/cdkd#7491: an unmanaged `Custom::S3BucketNotifications` (CDK's
- * `addEventNotification` on a bucket the stack does not own, `Managed: false`)
- * cannot be CREATEd by phase 2 while the rules it wrote are on the bucket.
- * Phase 2 CREATEs it under the CloudFormation stack's new StackId, and the CDK
- * handler's `Create` keeps every rule already on the bucket and appends its
- * own: the old rule (Id `<the StackId cdkd sent>-<hash>`) duplicates the new
- * one, and S3 refuses two overlapping rules. So the export takes the old rules
- * off right before phase 2 and journals them; a failure or an interrupt puts
- * them back. A managed one writes the whole configuration and needs nothing.
+ * CDK's unmanaged notification handler appends on Create, and S3 rejects overlaps: remove old
+ * rules before phase 2.
  */
 export const BUCKET_NOTIFICATIONS_TYPE = 'Custom::S3BucketNotifications';
 
-/** One unmanaged notification custom resource phase 2 will CREATE. */
 export interface BucketNotificationRelease {
   logicalId: string;
   bucket: string;
-  /** The stack's region: the bucket's, as CDK's handler assumes. */
   region: string;
-  /** `<the StackId its Create was sent>-`: every rule it wrote starts with it. */
   idPrefix: string;
-  /**
-   * A legacy record's prefix (`stack/cdkd-<logicalId>/cdkd-`) is shared by
-   * every stack with that logical id, so only a rule whose content
-   * ({@link ruleContentKey}) the record's own configuration holds is taken.
-   */
+  /** A legacy prefix is shared by every stack with that logical id, so also match rule content. */
   contentKeys?: string[];
 }
 
-/**
- * A rule's content with its Id left out: destination, events and key filter,
- * the filter names case-folded and sorted as CDK's handler compares them.
- */
 export function ruleContentKey(rule: Record<string, unknown>): string {
   const filter = (rule['Filter'] as { Key?: { FilterRules?: unknown } } | undefined)?.Key
     ?.FilterRules;
@@ -70,7 +52,6 @@ export function ruleContentKey(rule: Record<string, unknown>): string {
   ]);
 }
 
-/** The content keys of the rules a record's `NotificationConfiguration` holds. */
 function recordedContentKeys(properties: Record<string, unknown> | undefined): string[] {
   const config = properties?.['NotificationConfiguration'];
   if (typeof config !== 'object' || config === null) return [];
@@ -86,18 +67,11 @@ function recordedContentKeys(properties: Record<string, unknown> | undefined): s
   return keys;
 }
 
-/** The handler reads `Managed` as a string, `'true'` when absent. */
 function isUnmanaged(properties: Record<string, unknown> | undefined): boolean {
   const managed = properties?.['Managed'];
   return managed === false || (typeof managed === 'string' && managed.toLowerCase() !== 'true');
 }
 
-/**
- * The unmanaged notification custom resources among `phase2Creates`, each
- * with the Id prefix of the rules it wrote: the StackId its record carries,
- * or, for a record an earlier cdkd wrote, the legacy synthetic one the custom
- * resource provider sent (`syntheticStackId`, the stack's region).
- */
 export async function planBucketNotificationReleases(
   phase2Creates: readonly Phase2CreateEntry[],
   records: Record<string, ResourceState>,
@@ -138,7 +112,6 @@ const WINDOW =
   'For a few seconds to about a minute, S3 events matching those rules are NOT delivered ' +
   '(an event in that window is not delivered later).';
 
-/** The plan's lines for {@link planBucketNotificationReleases}' entries ([] when none). */
 export function bucketNotificationPlanLines(
   releases: readonly BucketNotificationRelease[]
 ): string[] {
@@ -155,7 +128,6 @@ export function bucketNotificationPlanLines(
   ];
 }
 
-/** The confirmation's sentence ('' when none). */
 export function bucketNotificationConfirmNote(count: number): string {
   return count === 0
     ? ''
@@ -163,10 +135,6 @@ export function bucketNotificationConfirmNote(count: number): string {
         `right before phase 2, which re-creates them: ${WINDOW}`;
 }
 
-/**
- * What a phase 2 run by hand needs first, one line per bucket ('' when none):
- * the rules off the bucket, or its CREATE fails as the export's would have.
- */
 export function bucketRulesBeforeRerunLines(
   releases: readonly BucketNotificationRelease[] | undefined,
   indent: string
@@ -218,9 +186,8 @@ async function readConfig(client: S3Client, bucket: string): Promise<Config> {
 
 async function writeConfig(client: S3Client, bucket: string, config: Config): Promise<void> {
   const s3 = await import('@aws-sdk/client-s3');
-  // Destination validation is skipped: a rule put back may point at a
-  // destination phase 2's rollback is still settling, and another stack's
-  // rules on a shared bucket are not cdkd's to validate.
+  // Skip destination validation: destinations may still be settling, and other stacks' rules are
+  // not ours to validate.
   await client.send(
     new s3.PutBucketNotificationConfigurationCommand({
       Bucket: bucket,
@@ -230,18 +197,11 @@ async function writeConfig(client: S3Client, bucket: string, config: Config): Pr
   );
 }
 
-/**
- * Take each release's rules off its bucket, keeping every other rule and the
- * EventBridge setting, and journal them BEFORE the write: a write that lands
- * but answers an error is still put back, and a put-back adds only what is
- * absent. A bucket holding none of them is left alone. `stop` is asked
- * before each bucket: an interrupt is acted on by the UPDATE's first check.
- */
+/** Journal before the write: a write can land yet return an error. */
 export async function releaseBucketNotificationRules(args: {
   releases: readonly BucketNotificationRelease[];
   journal: PreDeleteJournal;
   stop?: () => boolean;
-  /** Told which release is in flight, for the failure message. */
   onBucket?: (release: BucketNotificationRelease) => void;
   client?: S3Client;
 }): Promise<void> {
@@ -291,21 +251,15 @@ export async function releaseBucketNotificationRules(args: {
   }
 }
 
-/** The outcome of {@link putBackBucketNotificationRules}. */
 export interface BucketRulesPutBackOutcome {
-  /** Buckets a missing rule was written back to. */
   restored: ReleasedBucketNotificationRules[];
-  /** Buckets that needed nothing: they hold each rule, or the rules phase 2 wrote. */
   unchanged: ReleasedBucketNotificationRules[];
   failed: Array<{ entry: ReleasedBucketNotificationRules; reason: string }>;
 }
 
 /**
- * Put each journaled bucket's rules back: read the CURRENT configuration and
- * add each journaled rule it holds neither by Id nor by content, never a
- * stale snapshot over it (other stacks write rules on a shared bucket, and a
- * rule phase 2 wrote for the same events would make S3 refuse the pair).
- * Each bucket is independent; a failure is returned by its error class.
+ * Merge into the CURRENT configuration, never a stale snapshot: other stacks write rules on a
+ * shared bucket.
  */
 export async function putBackBucketNotificationRules(
   entries: readonly ReleasedBucketNotificationRules[],
@@ -344,11 +298,6 @@ export async function putBackBucketNotificationRules(
   return outcome;
 }
 
-/**
- * Whether phase 2's custom resources wrote their rules: every journaled
- * bucket holds a rule under `prefix` (the CloudFormation stack's
- * `<StackId>-`). `undefined` when a bucket cannot be read.
- */
 export async function bucketsHoldPrefix(
   entries: readonly ReleasedBucketNotificationRules[],
   prefix: string,
@@ -366,12 +315,10 @@ export async function bucketsHoldPrefix(
   }
 }
 
-/** `the notification rules of X on bucket B`, for a message. */
 export function releasedRulesLabel(e: ReleasedBucketNotificationRules): string {
   return `the notification rules of ${plainOrNotShown(e.logicalId)} on bucket ${recordValueOrNotShown(e.bucket)}`;
 }
 
-/** Each journaled rule's destination, events and filter, to put back by hand. */
 function describeRules(e: ReleasedBucketNotificationRules): string {
   const parts: string[] = [];
   for (const list of BUCKET_NOTIFICATION_RULE_LISTS) {
@@ -394,14 +341,12 @@ function describeRules(e: ReleasedBucketNotificationRules): string {
   return parts.join('; ');
 }
 const NO_EVENTS = '(no events)';
-/** An S3 event name (`s3:ObjectCreated:*`): prose, not a command, so its `*` is shown. */
 function eventName(e: unknown): string {
   return typeof e === 'string' && /^s3:[A-Za-z]+(?::[A-Za-z*]+)*$/.test(e)
     ? e
     : recordValueOrNotShown(e);
 }
 
-/** The failure message's lines about the put-back ('' when nothing was written or failed). */
 export function bucketRulesPutBackText(outcome: BucketRulesPutBackOutcome): string {
   let text = '';
   if (outcome.restored.length > 0) {
@@ -420,7 +365,6 @@ export function bucketRulesPutBackText(outcome: BucketRulesPutBackOutcome): stri
   return text;
 }
 
-/** The lines for rules cdkd did not put back because the stack had not settled. */
 export function bucketRulesNotPutBackText(
   entries: readonly ReleasedBucketNotificationRules[]
 ): string {
@@ -435,13 +379,6 @@ export function bucketRulesNotPutBackText(
   return text;
 }
 
-/**
- * The error for a failure while taking the rules off (single-stack and nested
- * alike): phase 2 was not started, and what was removed so far is back.
- * `finish` is the last recovery step (the record clean-up, or the nested
- * resume tail). The inline policies the put-back re-attached are deleted by
- * hand again before that phase 2.
- */
 export function bucketReleaseFailureError(args: {
   release: BucketNotificationRelease;
   err: unknown;
@@ -449,9 +386,7 @@ export function bucketReleaseFailureError(args: {
   releases: readonly BucketNotificationRelease[];
   putBackText: string;
   recreate: readonly RecreateBeforePhase2Entry[];
-  /** How many policies the put-back re-attached. */
   policiesPutBack: number;
-  /** The by-hand phase-2 step, its lines ending in a newline. */
   phase2Step: string;
   finish: string;
 }): Error {

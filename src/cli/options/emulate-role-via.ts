@@ -3,12 +3,6 @@ import { assertFlagRoleArn } from '../../utils/role-arn.js';
 import { getLogger } from '../../utils/logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
-/**
- * The entry check every command runs for `--emulate-role-via`: a malformed ARN
- * is refused before any AWS call (like `--ecr-role-arn`), and a value given
- * without the role flag (absent, or `--no-assume-role`) warns, since nothing
- * would ever read it.
- */
 export function checkEmulateRoleVia(
   value: string | undefined,
   args: { roleFlag: string; roleRequested: boolean }
@@ -23,14 +17,6 @@ export function checkEmulateRoleVia(
   }
 }
 
-/**
- * `--emulate-role-via <arn>` (go-to-k/cdkd#6201), shared by the cdkd-owned
- * `cdkd local` commands whose role flag (`roleFlag`) assumes the workload's
- * execution role. When that AssumeRole is refused, cdkd emulates the role's
- * permissions with session policies (`src/local/role-permission-emulation.ts`);
- * an IAM user needs no flag (GetFederationToken), any other caller names a role
- * it can assume here.
- */
 export function emulateRoleViaOption(roleFlag: string): Option {
   return new Option(
     '--emulate-role-via <arn>',

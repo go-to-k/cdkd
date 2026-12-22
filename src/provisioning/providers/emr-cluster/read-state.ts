@@ -68,24 +68,8 @@ export async function getAttribute(
 }
 
 /**
- * go-to-k/cdkd#4606: whether the cluster a failed CREATE journaled (one whose
- * own terminate failed) is the one the record under the same logical id holds
- * — a fix-forward that created a new cluster there.
- *
- * The identity is the `j-…` id `RunJobFlow` mints: unique per account and
- * region and never reassigned, so two distinct ids in the stack's region name
- * two distinct clusters. Any other id form is `'unknown'`; equal ids are
- * `'same'` without a read. After the region check, `DescribeCluster` must
- * read the record's cluster back under its own id, in any state: the same
- * client then proves it is in the stack's account and region, and a
- * transient cluster (no `KeepJobFlowAliveWhenNoSteps`, an idle
- * `AutoTerminationPolicy`) may already be terminating by the settle. A
- * record cluster EMR does not know, or one reading back as another id, is
- * `'unknown'`. The journaled cluster is then `'different'`, whether it reads back in any
- * state (a `TERMINATED_WITH_ERRORS` one included: the settle's delete names
- * it already terminated) or EMR answers `InvalidRequestException` for it;
- * only a read naming the record's cluster makes it `'same'`. Any other
- * failure throws, which the caller reads as `'unknown'`.
+ * Answer `'different'` only after the record's cluster reads back, proving the client's account
+ * and region.
  */
 export async function isSameResource(
   this: EMRClusterProvider,
@@ -110,12 +94,7 @@ export async function isSameResource(
   return journaled?.id === recorded.id ? 'same' : 'different';
 }
 
-/**
- * The id `DescribeCluster` reports for `clusterId`, or `undefined`
- * on `InvalidRequestException` (EMR's answer for an id it does not know).
- * Any other failure, and a response naming no cluster, throws: "could not
- * read" never reads as "gone".
- */
+/** Only `InvalidRequestException` reads as gone; any other failure must throw. */
 export async function readClusterIdentity(
   this: EMRClusterProvider,
   clusterId: string
@@ -134,16 +113,6 @@ export async function readClusterIdentity(
   return { id };
 }
 
-/**
- * Adopt an existing EMR cluster into cdkd state.
- *
- * Lookup order:
- *  1. `--resource <logicalId>=j-XXXX` override (`knownPhysicalId`) → verify
- *     via `DescribeCluster`. There is no template name property that equals
- *     the physical id — a cluster's id (`j-...`) is service-generated, while
- *     the template `Name` is only the display name — so no name fallback
- *     applies (`resolveExplicitPhysicalId(..., null)`).
- */
 export async function importImpl(
   this: EMRClusterProvider,
   input: ResourceImportInput
@@ -151,36 +120,17 @@ export async function importImpl(
   const explicit = resolveExplicitPhysicalId(input, null);
   if (explicit) {
     const cluster = await this.describeClusterOrUndefined(explicit);
-    // A cluster that has aged out of DescribeCluster (returns null) or that
-    // is already terminated is not adoptable — report not-found so the
-    // import command marks it skipped rather than writing dead state.
     if (!cluster || (cluster.Status?.State && TERMINAL_STATES.has(cluster.Status.State))) {
       return null;
     }
     return { physicalId: explicit, attributes: this.buildAttributes(cluster) };
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so that
-  // tag never exists on a real resource and the walk could not match (issue
-  // #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a
-  // cluster reaching here needs an explicit `--resource` override.
+  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so the tag never exists.
   return null;
 }
 
-/**
- * `DescribeCluster` that maps a not-found (`InvalidRequestException` — the
- * cluster id is unknown in this region / aged out of Describe) to
- * `undefined` instead of throwing, so `import()` can treat it as "no match"
- * rather than aborting the whole adoption run. Also consumed by
- * `readCurrentState` for the same gone-cluster tolerance.
- *
- * Note the mapping is BROAD — `InvalidRequestException` covers more than
- * not-found, so a genuine failure here degrades to "no match" and a
- * subsequent deploy would CREATE a duplicate cluster rather than adopt the
- * existing one. Narrowing the mapping needs a message/code-level
- * discriminator AWS does not currently document.
- */
+/** `InvalidRequestException` covers more than not-found, so "no match" can hide a real failure. */
 export async function describeClusterOrUndefined(
   this: EMRClusterProvider,
   clusterId: string
@@ -195,41 +145,8 @@ export async function describeClusterOrUndefined(
 }
 
 /**
- * Read the currently-deployed properties for `cdkd drift` and to seed the
- * `observedProperties` baseline right after `cdkd import`.
- *
- * The bulk of the work is reversing the flatten that `create()` applies to
- * the CFn `Instances` block: `DescribeCluster` reports the cluster's
- * `InstanceCollectionType`, and the instance groups / fleets themselves come
- * from `ListInstanceGroups` / `ListInstanceFleets` as FLAT arrays with a
- * per-entry `InstanceGroupType` / `InstanceFleetType` discriminator — the
- * exact inverse of the role-keyed CFn `MasterInstanceGroup` /
- * `CoreInstanceGroup` / `TaskInstanceGroups` (+ `*InstanceFleet(s)`) shape.
- * `reverseInstancesToCfn` re-buckets them and folds in the flat
- * `Ec2InstanceAttributes` (subnet / key name / security groups).
- *
- * Scope: every member these reads return (go-to-k/cdkd#8448), in the CFn
- * shape (`./readback.ts`): the reverse-mapped `Instances` block with each
- * group's and fleet's sub-specs, `Tags` (via `normalizeAwsTagsToCfn`, `aws:*`
- * stripped), `Configurations`, `KerberosAttributes` without a credential,
- * `PlacementGroupConfigs`, `Applications`, and the top-level scalar fields
- * `DescribeCluster` returns directly. `AutoTerminationPolicy` and
- * `ManagedScalingPolicy` (go-to-k/cdkd#6854) are read with their own `Get*`
- * call, alongside the instance list read: when the template declares it, and
- * on a read against a recorded drift baseline even when it does not
- * ({@link readsUndeclaredPolicies}, go-to-k/cdkd#8554). What no read returns
- * (`AdditionalInfo`, `Instances.HadoopVersion`, the Kerberos passwords) is
- * declared in `getDriftUnknownPaths`. The declared `Steps` and
- * `BootstrapActions` are read with `ListSteps` / `ListBootstrapActions`, each
- * only when the template declares it (`./steps-readback.ts`,
- * go-to-k/cdkd#8510). A member EMR fills, or one a baseline captured
- * before this read lacks, is completed from the read by the provider's
- * `canonicalizeDriftPair` (`completeEmrDriftBaseline`).
- *
- * Returns `RESOURCE_NOT_FOUND` for a `TERMINATED*` cluster (the state
- * `delete` and `import` already read as gone). An `InvalidRequestException`
- * stays `undefined` (drift-unknown): EMR uses it for more than an unknown id,
- * so it is not evidence the cluster is gone.
+ * `InvalidRequestException` stays drift-unknown, not gone: EMR uses it for more than an unknown
+ * id.
  */
 export async function readCurrentState(
   this: EMRClusterProvider,
@@ -269,12 +186,9 @@ export async function readCurrentState(
         },
         context?.driftBaseline
       ),
-      // go-to-k/cdkd#8510: ListSteps / ListBootstrapActions, each only when declared.
       readDeclaredLists.call(this, physicalId, properties, cluster.Status?.Timeline?.ReadyDateTime),
     ]);
   } catch (err) {
-    // The cluster left between the Describe and these reads: the same
-    // drift-unknown answer `describeClusterOrUndefined` gives.
     if (err instanceof InvalidRequestException) return undefined;
     throw err;
   }
@@ -296,7 +210,6 @@ export async function readCurrentState(
     StepConcurrencyLevel: cluster.StepConcurrencyLevel,
     VisibleToAllUsers: cluster.VisibleToAllUsers ?? false,
     JobFlowRole: cluster.Ec2InstanceAttributes?.IamInstanceProfile ?? '',
-    // In the record's order, by Name: compared by position.
     Applications: inRecordedOrder(cluster.Applications ?? [], properties?.['Applications'], [
       'Name',
     ]),
@@ -316,9 +229,6 @@ export async function readCurrentState(
   if (kerberos !== undefined) out['KerberosAttributes'] = kerberos;
   const placementGroups = placementGroupConfigsOf(cluster.PlacementGroups);
   if (placementGroups !== undefined) out['PlacementGroupConfigs'] = placementGroups;
-  // go-to-k/cdkd#5824: emitted only when DescribeCluster reports them (a
-  // declared response field is not a populated one); compared since
-  // go-to-k/cdkd#8448.
   if (typeof cluster.SessionEnabled === 'boolean') out['SessionEnabled'] = cluster.SessionEnabled;
   const cw = cluster.MonitoringConfiguration?.CloudWatchLogConfiguration;
   if (cw) {
@@ -339,24 +249,8 @@ export async function readCurrentState(
 
 const POLICY_KEYS = ['AutoTerminationPolicy', 'ManagedScalingPolicy'] as const;
 
-/** How one policy is read: not at all, as the template declares it, or undeclared. */
 type PolicyRead = false | 'declared' | 'undeclared';
 
-/**
- * go-to-k/cdkd#8554: whether this read also reads a policy the template does
- * not declare. Only a read against a recorded drift baseline does
- * (`context.driftBaseline`, which `buildReadCurrentStateContext` sets from
- * the record's own `observedProperties` for `cdkd drift`, its `--revert`,
- * `state refresh-observed` and `import`), never
- * one right after cdkd's own write (`afterOwnWrite`: the deploy's capture and
- * the rollback replay's refresh) nor any other deploy-time read, which pass
- * no drift baseline. So `deploy` makes no extra call: its capture records no
- * undeclared policy, which `getDriftAbsentMeansDefaultKeys` compares as unset.
- * EMR gives a cluster created through the API without a policy none: both
- * `Get*Policy` calls answer empty, with no error (measured us-east-1,
- * 2026-12-17, on five API-created clusters; the console, not the API, adds
- * its default auto-termination policy).
- */
 export function readsUndeclaredPolicies(
   context: ReadCurrentStateContext | undefined
 ): 'undeclared' | false {
@@ -366,12 +260,8 @@ export function readsUndeclaredPolicies(
 }
 
 /**
- * The unsettled-update read (go-to-k/cdkd#6854): `readCurrentState` with each
- * unsettled policy read whether or not the record declares it, its removed
- * spelling (`{}`) reported as absent, and a FAILURE when an unsettled
- * policy's `Get*Policy` could not be read. The convergence would otherwise
- * take the missing key as "the cluster holds no policy", and a template that
- * also omits it would skip the Remove while the record calls it settled.
+ * Fail on an unreadable unsettled policy: a missing key reads as "no policy" and would skip the
+ * Remove.
  */
 export async function readUnsettled(
   this: EMRClusterProvider,
@@ -400,28 +290,8 @@ export async function readUnsettled(
 }
 
 /**
- * go-to-k/cdkd#6854: the cluster's `AutoTerminationPolicy` /
- * `ManagedScalingPolicy`, each read only when asked for. EMR returns each as
- * it was put, with no member filled in, and an empty answer once removed
- * (measured us-east-1, 2026-11-23: `IdleTimeout`, and `ComputeLimits` with
- * and without the optional limits, `ScalingStrategy` and
- * `UtilizationPerformanceIndex`). An empty answer emits the key as `{}`, so a
- * declared policy removed out of band reads as removed (and a revert's
- * previous side holds no policy, so `update()` puts it back).
- *
- * A read that fails for any reason but a gone cluster (a denied
- * `elasticmapreduce:Get*Policy`, a throttle) leaves only that key out, with a
- * warning naming the error class: the rest of the readback stands, and
- * `canonicalizeDriftPair` leaves the key uncompared on that read.
- *
- * go-to-k/cdkd#8554: an `'undeclared'` read emits a policy only while one is
- * set, and nothing for an unset one: a baseline recorded from this read
- * (`state refresh-observed`) then lacks the key, which drift compares
- * against unset, where a recorded `{}` would be an undeclared key captured
- * empty, which drift never compares (`undeclaredEmptyObservedKeys`). A failed
- * read (`InvalidRequestException` included: the template never asked for the
- * policy, so its read never fails the cluster's) emits the drift baseline's
- * value, so the key is not compared on that read and a refresh keeps it.
+ * Emit an unset undeclared policy as no key, never `{}`: drift never compares a key captured
+ * empty.
  */
 async function readDeclaredPolicies(
   this: EMRClusterProvider,
@@ -438,9 +308,6 @@ async function readDeclaredPolicies(
     send().then(
       (value) => ({ value }),
       (err: unknown) => {
-        // A declared read fails the cluster's read on an InvalidRequestException
-        // (the cluster left between the Describe and this read); an undeclared
-        // one only leaves its key out, as on any other error.
         if (err instanceof InvalidRequestException && mode === 'declared') throw err;
         const name = (err as { name?: unknown } | null)?.name;
         const errorClass =
@@ -525,19 +392,6 @@ export async function listInstanceFleets(
   return fleets;
 }
 
-/**
- * Reverse of `toJobFlowInstancesConfig` — re-bucket the flat SDK
- * `InstanceGroup[]` / `InstanceFleet[]` (each carrying a role discriminator)
- * back into the role-keyed CFn `Instances` shape, and fold in the flat
- * `Ec2InstanceAttributes` (subnet / key name / security groups).
- *
- * Each group and fleet carries its sub-specs too (go-to-k/cdkd#8448): a
- * group's `Configurations`, `EbsConfiguration` and `AutoScalingPolicy`, a
- * fleet's `InstanceTypeConfigs` (in the order `recorded`, the record's
- * `Instances`, lists them), `LaunchSpecifications` and `ResizeSpecifications`.
- * `KeepJobFlowAliveWhenNoSteps` is the inverse of `AutoTerminate`, and
- * `Placement` the one requested availability zone.
- */
 export function reverseInstancesToCfn(
   this: EMRClusterProvider,
   cluster: Cluster,
@@ -567,8 +421,6 @@ export function reverseInstancesToCfn(
         break;
     }
   }
-  // Task groups and fleets compare by position: in the record's order, a group
-  // matched by Name and InstanceType, a fleet by Name.
   if (taskGroups.length > 0) {
     instances['TaskInstanceGroups'] = inRecordedOrder(
       taskGroups,
@@ -665,8 +517,7 @@ export function reverseInstanceGroup(
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {
     InstanceType: g.InstanceType ?? '',
-    // CFn's `InstanceCount` maps to the requested (not running) count so a
-    // mid-resize read does not report transient drift.
+    // Requested count, not running count, so a mid-resize read is not drift.
     InstanceCount: g.RequestedInstanceCount ?? 0,
   };
   if (g.Name !== undefined) out['Name'] = g.Name;

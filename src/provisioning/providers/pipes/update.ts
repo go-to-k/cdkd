@@ -37,7 +37,6 @@ import {
   toUpdateSourceParameters,
 } from './shared.js';
 
-/** The pipe properties fixed at creation (go-to-k/cdkd#8092). */
 export const PIPE_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   { key: 'Name' },
   { key: 'Source' },
@@ -52,7 +51,6 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8115: a drift --revert baseline omitting Name / Source.
   return warnImmutablesKeptOnRevert(
     PIPE_IMMUTABLE_PROPERTIES,
     properties,
@@ -81,11 +79,7 @@ async function updatePipe(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#8448: drift reports a create-only SourceParameters member
-  // (the read returns it), but `toUpdateSourceParameters` drops it from the
-  // update, so a revert of one refuses before any AWS call. A deploy's diff
-  // replaces the pipe for such a change before this is called, and a
-  // rollback replay is no revert.
+  // toUpdateSourceParameters drops create-only members, so a drift revert of one must refuse.
   if (isDriftRevert(context)) {
     const createOnly = createOnlySourceChanges(
       properties['SourceParameters'],
@@ -108,19 +102,10 @@ async function updatePipe(
     physicalId,
     'pre-update'
   );
-  // Name and Source are create-only: the diff replaces the pipe before this
-  // is called. Refuse rather than send an UpdatePipe that would act on the
-  // old pipe while the record claims the new values. A secret-derived value
-  // is recorded as its `{{resolve:...}}` reference and handed here resolved,
-  // which is no change (go-to-k/cdkd#4275): the Name is checked against the
-  // physical id, which is the pipe's name.
   for (const spec of PIPE_IMMUTABLE_PROPERTIES) {
     const key = spec.key;
     const desiredValue = properties[key];
     const recordedValue = previousProperties[key];
-    // go-to-k/cdkd#8092: a removed or newly declared Name moves it too (a
-    // generated name is another pipe); only a change between two declared
-    // values consults the secret reference.
     const moved = immutablePropertyChange(spec, properties, previousProperties, context);
     if (
       moved !== undefined &&
@@ -143,8 +128,6 @@ async function updatePipe(
       );
     }
   }
-  // go-to-k/cdkd#7538: a removed KmsKeyIdentifier / LogConfiguration keeps
-  // its live value, as CloudFormation does; `unsent` leaves it out of the diff.
   const { desired, unsent, restored } = withPipeKeptRemovals(
     withRemovalDefaults(
       this.removalDefaults,
@@ -164,17 +147,11 @@ async function updatePipe(
   const desiredTags = desiredTagMap(desired['Tags'], logicalId, physicalId);
   this.logger.debug(mask(`Updating Pipe ${logicalId}: ${physicalId}`));
 
-  // go-to-k/cdkd#6233: an unsettled TargetParameters reaches here with its
-  // recorded value replaced by the live read, which omits it for a pipe at
-  // rest in a failed state (`readUnsettled`), so what AWS holds may be
-  // unknown: re-send it, clearing any InputTemplate the template does not
-  // declare (a '' sent to a pipe holding none was measured accepted and inert).
+  // The live read omits TargetParameters for a failed pipe, so re-send it when unsettled.
   const targetUnknown = context?.unsettledProperties?.has('TargetParameters') === true;
   let settled: DescribePipeCommandOutput | undefined;
   try {
     if (changedFields.length > 0 || targetUnknown) {
-      // go-to-k/cdkd#6233: a removed InputTemplate is sent as '' (UpdatePipe
-      // keeps an omitted member); any other removed member is reported.
       const enrichmentParameters = toUpdateParameterBlock(
         desired['EnrichmentParameters'],
         previousProperties['EnrichmentParameters'],
@@ -185,9 +162,6 @@ async function updatePipe(
         targetUnknown ? { InputTemplate: '' } : previousProperties['TargetParameters'],
         toSdkTargetParameters
       );
-      // go-to-k/cdkd#8448: an unsettled TargetParameters' previous side is the
-      // live read (AWS's own members included), not a block any template
-      // declared, so none of it was "removed from the template".
       const leftInPlace = (['EnrichmentParameters', 'TargetParameters'] as const).flatMap((block) =>
         parameterMembersLeftInPlace(
           block,
@@ -231,8 +205,7 @@ async function updatePipe(
         previousProperties['SourceParameters']
       );
       if (sourceParameters !== undefined) input.SourceParameters = sourceParameters;
-      // Every key the call changes, before it: the settle wait that follows
-      // can fail with the change accepted.
+      // Mark before the call: the settle wait can fail after the change was accepted.
       for (const key of changedFields) {
         context?.markUnsettled?.(key);
       }
@@ -241,8 +214,6 @@ async function updatePipe(
       try {
         accepted = await this.getClient().send(new UpdatePipeCommand(input));
       } catch (error) {
-        // go-to-k/cdkd#7538: a restored reading naming a key now disabled or
-        // pending deletion (a later deploy deleted it) is dropped; the live key stays.
         if (
           !restored.has('KmsKeyIdentifier') ||
           !isUnusableKeyRefusal(error, input.KmsKeyIdentifier)
@@ -273,9 +244,8 @@ async function updatePipe(
       tagMapAsList(previousProperties['Tags']),
       tagMapAsList(desiredTags)
     );
-    // go-to-k/cdkd#5487: unsettled Tags re-send every template tag (AWS may
-    // lack the ones a failed update did not reach) and remove only the
-    // recorded ones the template dropped.
+    // Unsettled Tags: re-send every template tag, but remove only recorded ones the template
+    // dropped.
     const plan =
       context?.unsettledProperties?.has('Tags') === true
         ? { ...recordedPlan, set: planTagDiff([], tagMapAsList(desiredTags)).set }
@@ -313,8 +283,6 @@ async function updatePipe(
       );
     }
     const cause = error instanceof Error ? error : undefined;
-    // AWS echoes resolved inputs into its text: masked like the settle
-    // reason (`waitForSettled`).
     throw this.wrapCaughtError(
       mask,
       error,

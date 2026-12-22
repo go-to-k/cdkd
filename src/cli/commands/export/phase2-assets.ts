@@ -15,33 +15,8 @@ import { getLogger } from '../../../utils/logger.js';
 import { quotedOrNotShown, quotedRegion } from './render.js';
 
 /**
- * Make every asset the stack's template references exist where the template
- * points, before the export changes anything (go-to-k/cdkd#7435).
- *
- * The synthesized template names the asset manifest's destinations — the CDK
- * bootstrap bucket and repository — while `cdkd deploy` may have published
- * the assets to cdkd-owned asset storage instead. Phase 2 CREATEs resources
- * from that template, and a custom resource such as `BucketDeployment` reads
- * its asset at create time, so phase 2 failed after the IAM policies were
- * already removed. This publishes the stack's file and image assets to the
- * manifest's destinations verbatim, as `cdk deploy` does; an object already
- * there is skipped by its HeadObject.
- *
- * Called only when phase 2 CREATEs a custom resource, the one kind of resource
- * that reads an asset while CloudFormation creates it. Phase 1 imports
- * resources as they are, and re-creating an `AWS::IAM::Policy` reads none: the
- * imported resources keep the code they run, and the next `cdk deploy`
- * publishes before it changes them.
- *
- * Every file destination bucket is first checked to be owned by the caller's
- * account (`HeadBucket` with `ExpectedBucketOwner`), so a bootstrap-shaped
- * name another account holds receives no upload and lends no object.
- * Zero calls for a stack with no publishable asset. A `LegacyStackSynthesizer`
- * stack is skipped: its template's asset parameters are bound to the bucket
- * cdkd published to. A `--template` export has no assembly, so no manifest.
- *
- * A failed publish THROWS naming every asset, before anything is changed.
- * Returns the number of assets in the manifest it published (0 when skipped).
+ * Publishes to the manifest's destinations because `cdkd deploy` may use cdkd-owned storage;
+ * phase-2 custom resources read them at create.
  */
 export async function publishAssetsForExport(
   stack: StackInfo | undefined,
@@ -50,7 +25,6 @@ export async function publishAssetsForExport(
     profile?: string | undefined;
     accountId?: () => Promise<string>;
     publisher?: Pick<AssetPublisher, 'addAssetsToGraph' | 'executeNode'>;
-    /** Throws unless `bucket` is owned by `accountId`. */
     assertBucketOwner?: (bucket: string, accountId: string, region: string) => Promise<void>;
   }
 ): Promise<number> {
@@ -58,7 +32,6 @@ export async function publishAssetsForExport(
   const manifest = loadPublishableAssetManifest(stack.assetManifestPath);
   if (!manifest) return 0;
   const logger = getLogger();
-  // Unflattened until the account is known: a failed STS call still names them.
   let assets = describeManifestAssets(manifest, stack.assetManifestPath, undefined, opts.region);
   const publisher = opts.publisher ?? new AssetPublisher();
   try {
@@ -81,7 +54,6 @@ export async function publishAssetsForExport(
       accountId,
       region: opts.region,
       ...(opts.profile && { profile: opts.profile }),
-      // A graph-node id prefix, never printed.
       nodePrefix: stack.stackName + ':',
       ...(stack.assetOutdir !== undefined && { assetOutdir: stack.assetOutdir }),
     });
@@ -90,7 +62,6 @@ export async function publishAssetsForExport(
     );
   } catch (err) {
     const failure = describeAwsFailure(err);
-    // AWS's own text can name the caller's identity: debug only.
     if (failure.redacted) logger.debug(safeMsg`Asset publish failed: ${failure.detail}`);
     throw new Error(
       `Refusing to export ${quotedOrNotShown(stack.stackName)}: phase 2 creates resources from ` +
@@ -108,12 +79,9 @@ export async function publishAssetsForExport(
   return assets.length;
 }
 
-/** One line per publishable asset: its name and every destination the template references. */
 export function describeManifestAssets(
   manifest: AssetManifest,
-  /** The manifest's own file, which names the stack's template. */
   manifestPath: string,
-  /** `undefined` before the account is known: the placeholder stays as written. */
   accountId: string | undefined,
   region: string
 ): string[] {
@@ -139,10 +107,8 @@ export function describeManifestAssets(
   return lines;
 }
 
-/** Each file destination's bucket and region, flattened, once. */
 export function fileDestinationBuckets(
   manifest: AssetManifest,
-  /** The manifest's own file, which names the stack's template. */
   manifestPath: string,
   accountId: string,
   region: string
@@ -150,8 +116,8 @@ export function fileDestinationBuckets(
   const out = new Map<string, string>();
   for (const [, asset] of publishableFileAssetEntries(manifest, manifestPath)) {
     for (const d of Object.values(asset.destinations)) {
-      // The name as the publisher spells it (placeholders take the STACK
-      // region); `r` is only where the bucket is asked.
+      // Placeholders in the bucket name take the STACK region; the destination region is only
+      // where the bucket is queried.
       const r = d.region ? flattenAssetPlaceholders(d.region, accountId, region) : region;
       out.set(flattenAssetPlaceholders(d.bucketName, accountId, region), r);
     }

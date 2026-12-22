@@ -18,15 +18,6 @@ import {
 import type { AppSyncProvider } from '../appsync-provider.js';
 import { displayAppSyncPhysicalId } from './shared.js';
 
-/**
- * Apply a Tags diff to a GraphqlApi via TagResource / UntagResource.
- *
- * Tags are keyed by the GraphqlApi ARN — recover it from
- * `GetGraphqlApi`. Failure to recover the ARN is a hard error (the API
- * itself just changed) rather than a silent drop, so the user knows
- * the tag diff was not applied. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyTagDiff(
   this: AppSyncProvider,
   apiId: string,
@@ -98,11 +89,7 @@ export function wrapUpdateError(
   logicalId: string,
   physicalId: string,
   subType: string,
-  // AWS can quote a child's secret-derived name back (go-to-k/cdkd#4275);
-  // absent means unmasked.
   mask: MaskerFn = maskerOrIdentity(undefined),
-  // A post-create step's failure (go-to-k/cdkd#2319): no "already exists"
-  // restatement, which would read as this resource's collision.
   auxiliary = false
 ): ProvisioningError {
   const cause = error instanceof Error ? error : undefined;
@@ -118,29 +105,10 @@ export function wrapUpdateError(
   if (error instanceof Error && failure.redacted) {
     return this.withheldAwsFailure(mask, failure.detail, failure.summary, build, auxiliary);
   }
-  // A cdkd-authored or transport error, or a non-`Error` throw, keeps its
-  // text masked, stamped exactly when the mask changed it, so the retry
-  // classifiers read the unmasked cause (go-to-k/cdkd#2302).
   return wrapMaskedAwsError(mask, error, build);
 }
 
-/**
- * The failure wrap every `create()` / `delete()` catch (and the `*S3Location`
- * fetch) throws.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319), as in {@link withheldAwsFailure}. A
- * cdkd-authored or transport error, or a non-`Error` throw, keeps its text
- * masked by `mask`, stamped exactly when the mask changed it, as
- * {@link wrapUpdateError} does: the deploy engine masks a thrown message only
- * with the needles it holds, and an ApiKey id is not one (go-to-k/cdkd#5860).
- * Every delete checks {@link isNotFoundError} before it wraps, and stamps a
- * wrap naming another `NotFound` class `markNotGone`: the class itself would
- * otherwise read as "already deleted".
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
- */
+/** `build` must pass `error` as `cause` and be side-effect free: it runs twice. */
 export function wrapCaughtError(
   this: AppSyncProvider,
   mask: MaskerFn,
@@ -159,17 +127,8 @@ export function wrapCaughtError(
 }
 
 /**
- * The wrap for an AWS-authored failure (go-to-k/cdkd#2319): a thrown message
- * is persisted to `deployments/{runId}.jsonl`, and an
- * `AccessDeniedException` names the caller's account and assumed-role ARN,
- * so the message carries only the error class and the `--verbose` pointer.
- * AWS's own text goes to `debug` through `mask`, and the wrap is stamped
- * `markRedactedCause`, so the retry classifiers read the withheld text on
- * the `cause` chain. An "already exists" is restated
- * ({@link relayedNameCollision}) so a create-first replacement still
- * recognises a name collision, except from a post-create step's failure
- * (`auxiliary`, {@link markAuxiliaryFailure}), where "it" would read as this
- * resource.
+ * Thrown messages are persisted and AWS text can name account and role ARNs, so it goes only to
+ * debug, masked.
  */
 export function withheldAwsFailure(
   this: AppSyncProvider,
@@ -196,7 +155,6 @@ export async function deleteImpl(
     case 'AWS::AppSync::GraphQLApi':
       return this.deleteGraphQLApi(logicalId, physicalId, resourceType, context);
     case 'AWS::AppSync::GraphQLSchema':
-      // Schema is deleted with the API, no-op
       this.logger.debug(`Schema ${logicalId} is deleted with its API, skipping`);
       return;
     case 'AWS::AppSync::DataSource':
@@ -227,29 +185,10 @@ export function getAttribute(
   return Promise.resolve(undefined);
 }
 
-/**
- * Per-type drift-unknown paths for AppSync resources.
- *
- * `AWS::AppSync::GraphQLSchema.DefinitionS3Location` is a write-only
- * input — at create time AppSync downloads the S3 object and stores
- * the SDL body internally; `GetIntrospectionSchema` returns only the
- * SDL bytes, never the original S3 URL. State templates that pin
- * `DefinitionS3Location` would otherwise fire false drift on every
- * run since `readCurrentState` returns `Definition` (the canonical
- * SDL) instead. This is the same pattern as Lambda `Code` /
- * SecretsManager `SecretString` (write-only via S3 / unrecoverable
- * via the read API).
- */
 export function getDriftUnknownPaths(this: AppSyncProvider, resourceType: string): string[] {
   if (resourceType === 'AWS::AppSync::GraphQLSchema') {
     return ['DefinitionS3Location'];
   }
-  // Same rationale as `DefinitionS3Location` above: at create time AppSync
-  // receives the RESOLVED body (cdkd fetches the S3 object and passes it as
-  // `code` / `requestMappingTemplate` / `responseMappingTemplate`), and
-  // `GetResolver` returns only that body — never the original S3 URL. A
-  // state template pinning any of the three would otherwise fire false
-  // drift on every run.
   if (resourceType === 'AWS::AppSync::Resolver') {
     return [
       'CodeS3Location',

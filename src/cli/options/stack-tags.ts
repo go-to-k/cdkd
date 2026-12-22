@@ -1,27 +1,5 @@
 /**
- * `--tags KEY=VALUE` on `cdkd deploy` / `cdkd diff` (AWS CDK CLI parity,
- * go-to-k/cdkd#6886), and on `cdkd import` / `cdkd export`, which resolve the
- * stack tags as a deploy does (go-to-k/cdkd#6909).
- *
- * The AWS CDK CLI's `cdk deploy --tags` (alias `-t`, repeatable, marked
- * deprecated in its help: tags belong in the cloud assembly) REPLACES the
- * stack's own tags for every selected stack when at least one tag is given:
- * toolkit-lib passes `options.tags?.length ? options.tags : tagsForStack(stack)`.
- * Its value also comes from the top-level `"tags"` key of cdk.json, a
- * `[{Key, Value}]` list, the flag winning. Its parser splits each argument at
- * the first `=` and warns about (and drops) one without `=`; empty strings
- * are ignored, and a flag given only empty strings keeps each stack's own
- * tags without falling back to cdk.json. Each `-t` takes ONE value
- * (yargs `nargs: 1`), so `-t A=1 MyStack` still selects `MyStack`.
- *
- * CloudFormation refuses an empty tag key or value (`Member must have length
- * greater than or equal to 1`, measured 2026-11-24), so cdkd refuses them up
- * front; for a repeated key the LAST value is the one CloudFormation keeps
- * (measured the same day), as here.
- *
- * `cdkd diff` takes the same flag (the CDK CLI's diff has none) so its
- * preview shows the tags `cdkd deploy --tags` would apply.
- *
+ * Each `-t` takes ONE value, as in the CDK CLI, so `-t A=1 MyStack` still selects `MyStack`.
  * cfn-verdict: cli-stack-tags-empty (dated in scripts/cfn-verdicts.ts, #8006)
  */
 import { Option } from 'commander';
@@ -52,11 +30,8 @@ function checkPair(key: string, value: string, source: string): void {
 }
 
 /**
- * The tags `--tags` arguments name: `undefined` when they name none (no flag,
- * or only non-assignments), so cdk.json's `"tags"` applies; an EMPTY map when
- * the flag held only empty strings, which keeps each stack's own tags (the
- * CDK CLI's `[]`). An argument without `=` is passed to `warn` and dropped,
- * as the CDK CLI does.
+ * CDK CLI parity: `undefined` falls back to cdk.json tags; an empty map (only empty strings given)
+ * keeps each stack's own tags.
  */
 export function parseTagsArgs(
   args: readonly string[] | undefined,
@@ -82,7 +57,6 @@ export function parseTagsArgs(
   return count > 0 ? tags : undefined;
 }
 
-/** cdk.json's top-level `"tags"` (`[{Key, Value}]`), or `undefined` when absent or empty. */
 function cdkJsonTags(configured: unknown): Record<string, string> | undefined {
   if (configured === undefined) return undefined;
   if (!Array.isArray(configured)) {
@@ -105,12 +79,6 @@ function cdkJsonTags(configured: unknown): Record<string, string> | undefined {
   return configured.length > 0 ? tags : undefined;
 }
 
-/**
- * The stack tags this run sets in place of each stack's own: the `--tags`
- * flag, else cdk.json's `"tags"`, else `undefined` (each stack keeps its
- * cloud-assembly tags, as it does for an empty answer:
- * `tags?.length ? tags : tagsForStack(stack)`).
- */
 export function resolveStackTagsOverride(
   cliArgs: readonly string[] | undefined,
   warn: (line: string) => void,

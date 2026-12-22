@@ -1,17 +1,6 @@
 /**
- * go-to-k/cdkd#8807: a `drift --revert` of a Cloud Control-routed resource
- * sends the read-back bag, so its properties that did not drift go out with
- * the values AWS has. For a measured key of {@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}
- * the read model is no witness of that value: it keeps the setting after the
- * feature is turned off, and sending it turns the feature back on (measured:
- * reverting a Redshift cluster's maintenance window re-enabled its audit
- * logging, us-east-1). The read model looks the same whether the feature is on
- * or off, so the feature's own API decides: off, the key goes out removed, as
- * a deploy's does (#8800); on, it goes out as read, which keeps it on.
- *
- * Only a key the template does not set (absent, null, or holding nothing) is
- * asked about; a template value that holds a setting is the revert's to keep.
- * One read of the feature's API per such resource, only on this path.
+ * Cloud Control's read model keeps a feature's settings after it is off, and sending them turns it
+ * back on; ask the feature's own API.
  */
 import { DescribeLoggingStatusCommand, RedshiftClient } from '@aws-sdk/client-redshift';
 import { ambientClientDefaults } from '../../../utils/ambient-client-defaults.js';
@@ -21,15 +10,13 @@ import {
   undeclaredOffFeatureSettingKeys,
 } from '../../../provisioning/cc-read-model-omitted-enablers.js';
 
-/** Whether the feature a key configures is on, read from the feature's own API. */
 export type OffFeatureLiveState = (physicalId: string, region: string) => Promise<boolean>;
 
-/** The IAM action each type's reader calls, named in the refusal. */
 const OFF_FEATURE_READ_ACTION: Readonly<Record<string, string>> = {
   'AWS::Redshift::Cluster': 'redshift:DescribeLoggingStatus',
 };
 
-/** One reader per key of {@link CC_READ_MODEL_OFF_FEATURE_SETTINGS}; a test holds the two in step. */
+/** Must cover every key of `CC_READ_MODEL_OFF_FEATURE_SETTINGS`. */
 export const OFF_FEATURE_LIVE_STATE: Readonly<
   Record<string, Readonly<Record<string, OffFeatureLiveState>>>
 > = {
@@ -51,23 +38,17 @@ export const OFF_FEATURE_LIVE_STATE: Readonly<
   },
 };
 
-/** What {@link revertBagWithoutOffFeatureSettings} decided for one revert bag. */
 export type OffFeatureRevertBag =
   | {
       readonly kind: 'bag';
       readonly desired: Record<string, unknown>;
       readonly dropped: readonly string[];
     }
-  /** The feature's state could not be read: the revert sends no update (`refusal` is the reason, AWS's wire class only). */
   | { readonly kind: 'unreadable'; readonly refusal: string; readonly detail: string };
 
 /**
- * `desired` without each measured key the template does not set whose feature
- * is OFF, and the keys dropped; or, when the feature's state cannot be read,
- * the refusal: sending the key could turn the feature on and dropping it could
- * turn it off, so the revert sends no update. The refusal carries AWS's wire
- * class only ({@link describeAwsFailure}'s `summary`): an access denial's text
- * names the caller's ARN; `detail` (the full message) is for the debug log.
+ * The refusal carries only AWS's wire class (an access denial names the caller's ARN); `detail` is
+ * for the debug log.
  */
 export async function revertBagWithoutOffFeatureSettings(args: {
   readonly resourceType: string;
@@ -107,12 +88,6 @@ export async function revertBagWithoutOffFeatureSettings(args: {
   return { kind: 'bag', desired: out, dropped };
 }
 
-/**
- * The `withheld` entry for each dropped key (go-to-k/cdkd#8807): the revert
- * baseline may hold a drifted value for it that the revert left out on
- * purpose, so the post-revert check reports it as withheld by cdkd, not as an
- * update AWS failed to apply.
- */
 export function offFeatureWithheld(dropped: readonly string[]): { path: string; reason: string }[] {
   return dropped.map((path) => ({
     path,
@@ -122,7 +97,6 @@ export function offFeatureWithheld(dropped: readonly string[]): { path: string; 
   }));
 }
 
-/** Every table type has a reader for every key (the test's ratchet reads this). */
 export function offFeatureKeysWithoutReader(): string[] {
   return Object.entries(CC_READ_MODEL_OFF_FEATURE_SETTINGS).flatMap(([type, keys]) =>
     keys.filter((k) => OFF_FEATURE_LIVE_STATE[type]?.[k] === undefined).map((k) => `${type}.${k}`)

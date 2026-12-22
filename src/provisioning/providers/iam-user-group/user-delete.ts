@@ -28,31 +28,19 @@ export async function deleteUser(
   resourceType: string,
   context?: DeleteContext
 ): Promise<void> {
-  // go-to-k/cdkd#2007: the user name can be secret-derived. One sink set for
-  // the whole delete, the cleanup helpers it shares with `update()` included.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const { value: v } = log;
   log.debug(`Deleting IAM user ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#4946: set once a step below changes the user, so a refused
-  // `DeleteUser` is never read as a whole survivor.
   const progress: DeleteProgress = { stripped: false };
-  // Whether the read below saw a boundary: the delete of one is sent either way.
   let hadBoundary = false;
 
   try {
-    // Check if user exists, and (go-to-k/cdkd#6655) that it is the user cdkd
-    // created: a record holding a `UserId` refuses a holder of the name with
-    // another one before anything is removed. No `UserId` recorded: the
-    // by-name delete as before.
     try {
       const readUser = async () => {
         const user = (await this.iamClient.send(new GetUserCommand({ UserName: physicalId }))).User;
-        // The last read's: after a re-read, the user it answered for.
         hadBoundary = user?.PermissionsBoundary !== undefined;
-        // A response naming another user carries no id of this one: with an
-        // id recorded, that refuses rather than compares. IAM user names are
-        // unique regardless of case and `GetUser` answers the stored spelling,
-        // so a record holding another case (an import) names this very user.
+        // IAM user names are case-insensitive and `GetUser` returns the stored spelling, so
+        // another case is the same user.
         return user?.UserName?.toLowerCase() === physicalId.toLowerCase() ? user.UserId : undefined;
       };
       await assertRecordedIdentity({
@@ -75,9 +63,7 @@ export async function deleteUser(
           physicalId
         );
         if (context?.failedCreateOrphan === true) {
-          // A journaled failed-CREATE orphan already gone settles with exit
-          // 0 (go-to-k/cdkd#4606), so it is said once at info. The name is
-          // interpolated verbatim for the caller's printing bag to mask.
+          // The name is left unmasked here; the caller's printing bag masks it.
           this.logger.info(
             safeMsg`  IAM user ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
           );
@@ -89,16 +75,12 @@ export async function deleteUser(
       throw error;
     }
 
-    // Step 1: Remove from all groups
     await this.removeUserFromAllGroups(physicalId, log, progress);
 
-    // Step 2: Detach all managed policies
     await this.detachAllUserPolicies(physicalId, log, progress);
 
-    // Step 3: Delete all inline policies
     await this.deleteAllUserInlinePolicies(physicalId, log, progress);
 
-    // Step 4: Delete login profile if exists
     try {
       await this.iamClient.send(new DeleteLoginProfileCommand({ UserName: physicalId }));
       progress.stripped = true;
@@ -109,10 +91,8 @@ export async function deleteUser(
       }
     }
 
-    // Step 5: Delete all access keys
     await this.deleteAllAccessKeys(physicalId, log, progress);
 
-    // Step 6: Delete permissions boundary if exists
     try {
       await this.iamClient.send(new DeleteUserPermissionsBoundaryCommand({ UserName: physicalId }));
       if (hadBoundary) progress.stripped = true;
@@ -122,15 +102,12 @@ export async function deleteUser(
       }
     }
 
-    // Step 7: Delete the user
     await this.iamClient.send(new DeleteUserCommand({ UserName: physicalId }));
 
     log.debug(`Successfully deleted IAM user ${logicalId}`);
   } catch (error) {
-    // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
-    // Named by its class when AWS-authored (`wrapMaskedError`, issue #2319).
     const failure = this.wrapMaskedError(
       log.mask,
       error,
@@ -147,7 +124,6 @@ export async function deleteUser(
   }
 }
 
-/** Every group the user belongs to, read from IAM (paginated). */
 export async function readLiveGroups(
   this: IAMUserGroupProvider,
   userName: string
@@ -167,8 +143,6 @@ export async function readLiveGroups(
 export async function removeUserFromAllGroups(
   this: IAMUserGroupProvider,
   userName: string,
-  // REQUIRED, so a create-path caller cannot silently fall back to an
-  // unmasked sink; the delete path passes its own (issue #2007).
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {
@@ -239,8 +213,6 @@ export async function deleteAllAccessKeys(
 export async function detachAllUserPolicies(
   this: IAMUserGroupProvider,
   userName: string,
-  // REQUIRED, so a create-path caller cannot silently fall back to an
-  // unmasked sink; the delete path passes its own (issue #2007).
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {
@@ -280,8 +252,6 @@ export async function detachAllUserPolicies(
 export async function deleteAllUserInlinePolicies(
   this: IAMUserGroupProvider,
   userName: string,
-  // REQUIRED, so a create-path caller cannot silently fall back to an
-  // unmasked sink; the delete path passes its own (issue #2007).
   log: MaskedLogSinks,
   progress?: DeleteProgress
 ): Promise<void> {

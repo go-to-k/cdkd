@@ -59,27 +59,8 @@ const ENDPOINT_READBACK_KEYS = [
 ] as const;
 
 /**
- * AWS Lambda Web Function Endpoint Provider (go-to-k/cdkd#4926)
- *
- * Implements `AWS::Lambda::WebFunctionEndpoint` through the dedicated
- * `lambda-web` service SDK (`@aws-sdk/client-lambda-web`). The endpoint is
- * what a code change UPDATES on every deploy — its `RevisionWeights` move to
- * the new revision — so this provider sits on the per-deploy path: the direct
- * update settles about 1.7 s sooner than Cloud Control (median of three).
- *
- * **Physical id is the endpoint ARN** (`primaryIdentifier` =
- * `/properties/EndpointArn`), the id Cloud Control records too. The API
- * addresses an endpoint by function + endpoint name, both read off the ARN.
- *
- * **Create waits for `Active`; update waits for `UpdateStatus` to leave
- * `InProgress`**, as the Cloud Control handler does: the deploy has not
- * switched traffic until then, and the replaced revision cannot be deleted
- * while the endpoint still routes to it.
- *
- * **Removing an optional block clears it.** `UpdateWebFunctionEndpoint` keeps
- * any field it is not sent, so `update()` sends `Description: ''`,
- * `ScalingConfig: {}` and `ThrottleConfig: {}` for an absent one — measured to
- * clear each (the readback is `''` / `{}`).
+ * Update must wait out InProgress: the replaced revision cannot be deleted while the endpoint
+ * still routes to it.
  */
 export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   private client: LambdaWebClient;
@@ -128,7 +109,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     return LAMBDA_WEB_MAX_POLL_ATTEMPTS * LAMBDA_WEB_POLL_INTERVAL_MS;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -138,10 +118,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before its first AWS call; returns
-   * the `CreateWebFunctionEndpoint` request it builds.
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -226,7 +202,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
           logicalId
         );
       }
-      // go-to-k/cdkd#5511: reported before the settle wait.
       reportCreatedResource(logicalId, resourceType, createdArn);
       const settled = await this.waitForSettled(
         input.functionName!,
@@ -247,8 +222,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
         error,
         context?.maskSecrets
       );
-      // The endpoint exists once CreateWebFunctionEndpoint returned its ARN;
-      // name it for --revert-failed (go-to-k/cdkd#4583).
       if (createdArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdArn);
       throw thrown;
     }
@@ -262,7 +235,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     _previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#2613: refuse a wrong-region client before any write.
     assertRegionMatch(
       context?.expectedRegion ? await this.client.config.region() : undefined,
       context?.expectedRegion,
@@ -281,36 +253,26 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
       );
     }
     const fail = this.refusal(logicalId, resourceType, physicalId);
-    // A state-borne desired bag (rollback replay, drift --revert) warns and
-    // omits a malformed optional block instead of stranding the resource.
     const lenient = context?.replayingState === true || context?.desiredFromAwsReadback === true;
 
     const input: UpdateWebFunctionEndpointRequest = {
       functionName: parts.functionArn,
       endpointName: parts.childId,
-      // An absent optional field is SENT cleared: the API keeps whatever it is
-      // not sent, so omitting it would leave a removed block live.
+      // The API keeps any field it is not sent, so send an absent one cleared.
       description: typeof properties['Description'] === 'string' ? properties['Description'] : '',
     };
     if (typeof properties['AuthType'] === 'string')
       input.authType = properties['AuthType'] as AuthType;
-    // A malformed weights list is refused on every path: it decides where all
-    // traffic goes, and no default is safe.
     const weights = readRevisionWeights(properties['RevisionWeights'], fail);
     if (weights !== undefined) {
       input.revisionWeights = weights.map((w) => ({ revisionId: w.RevisionId, weight: w.Weight }));
     } else if (!lenient) {
-      // Measured: AWS refuses an endpoint without weights ("The revisionWeights
-      // must be specified when the autoDeploymentMode is Disabled", and
-      // CloudFormation exposes no AutoDeploymentMode). The API keeps weights it
-      // is not sent, so a template that drops them would deploy "successfully"
-      // with traffic still on the old revisions.
+      // The API keeps unsent weights, so dropping RevisionWeights must fail rather than silently
+      // keep old routing.
       fail(
         'RevisionWeights is required; AWS keeps routing to the current revisions when it is removed'
       );
     }
-    // Absent is sent cleared (`{}`); a malformed block skipped under `lenient`
-    // is not sent, which leaves the live one as it is.
     const scaling = this.readIntegerBlock(
       properties['ScalingConfig'],
       'ScalingConfig',
@@ -431,11 +393,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     return buildAttributes(resp)[attributeName];
   }
 
-  /**
-   * Adopt an existing endpoint: the `--resource` ARN when given, else the
-   * template's `FunctionName` + `EndpointName`, which name exactly one
-   * endpoint (an endpoint is not taggable, so there is no cdk-path lookup).
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     let functionName: string | undefined;
     let endpointName: string | undefined;
@@ -468,10 +425,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether no endpoint has the ARN `physicalId`; the
-   * function is in the ARN, so its not-found counts.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -494,12 +447,10 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return ENDPOINT_READBACK_KEYS;
   }
 
-  /** Read the live endpoint for `cdkd drift`, laid onto the recorded bag's shape. */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -560,8 +511,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     return out;
   }
 
-  // -- helpers -------------------------------------------------------------
-
   private refusal(
     logicalId: string,
     resourceType: string,
@@ -577,11 +526,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * An optional integer block. Absent is `undefined`; malformed is refused on a
-   * template path and omitted with a warning when `lenient` (a state-borne
-   * bag), so the update leaves the live block as it is.
-   */
   private readIntegerBlock(
     value: unknown,
     blockKey: 'ScalingConfig' | 'ThrottleConfig',
@@ -605,11 +549,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * Poll until the endpoint is `Active` with no update in progress. After an
-   * update that moved the weights, also until the endpoint REPORTS those
-   * weights, so a read taken before `UpdateStatus` turned `InProgress` cannot
-   * end the wait early. A not-found on the first polls after a create is a
-   * read-after-create gap, not a deleted endpoint.
+   * Also wait for the new weights: a read before UpdateStatus turns InProgress would end early.
+   * Early not-found after create is lag.
    */
   private async waitForSettled(
     functionName: string,
@@ -704,17 +645,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * The error a FAILED state read off a successful Get throws
-   * (go-to-k/cdkd#2319). AWS's reason reaches the same persisted sink as a
-   * caught failure and can name the account, so the message carries only the
-   * `--verbose` pointer instead ({@link describeAwsStatusReason}). The
-   * reason goes to `debug` through the operation's masker, and becomes the
-   * `cause` the wrap is stamped `markRedactedCause` over, so the retry
-   * classifiers still read it as they read the message before. No reason keeps
-   * cdkd's fallback text.
-   *
-   * `build` runs twice, so it must stay a side-effect-free constructor call
-   * threading `cause`.
+   * Persisted messages omit AWS's reason (may name the account). `build` runs twice: keep it
+   * side-effect free and thread `cause`.
    */
   private wrapStatusReasonError(
     mask: ((text: string) => string) | undefined,
@@ -730,19 +662,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * The failure wrap every create / update / delete catch builds. A
-   * `ProvisioningError` raised deeper passes through untouched.
-   *
-   * An AWS-authored failure reaches the message as its CLASS plus the
-   * `--verbose` pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error, or a non-`Error` throw, keeps its text;
-   * the deploy engine masks a thrown message. The delete checks
-   * `ResourceNotFoundException` by type before it wraps.
+   * Thrown messages are persisted: AWS text (may name the caller's role ARN) goes to debug and
+   * stays on the redacted `cause`, never in the message.
    */
   private wrapError(
     operation: string,
@@ -770,11 +691,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   }
 }
 
-/**
- * `RevisionWeights`, validated. Absent is `undefined`; anything else
- * must be a list of `{ RevisionId: string, Weight: integer }`, refused
- * otherwise on every path.
- */
 function readRevisionWeights(
   value: unknown,
   fail: (message: string) => never
@@ -791,7 +707,6 @@ function readRevisionWeights(
   });
 }
 
-/** Order-insensitive equality of two weight lists (exported for its boundary test, go-to-k/cdkd#6854). */
 export function sameWeights(
   a: ReadonlyArray<{ revisionId?: string | undefined; weight?: number | undefined }>,
   b: ReadonlyArray<{ revisionId?: string | undefined; weight?: number | undefined }> | undefined
@@ -804,11 +719,6 @@ export function sameWeights(
   return left.every((k, i) => k === right[i]);
 }
 
-/**
- * One entry of `GetWebFunctionEndpointResponse.regionalEndpoints`.
- * CloudFormation's `RegionalEndpoints` attribute is the whole region -> entry
- * map, in CloudFormation casing.
- */
 interface RegionalEndpointRead {
   domainName?: string | undefined;
   authType?: string | undefined;
@@ -823,11 +733,6 @@ interface RegionalEndpointRead {
   updateStatusReason?: string | undefined;
 }
 
-/**
- * A `RegionalEndpoints` entry in CloudFormation casing, with every member AWS
- * did not assign left out (a MultiRegion endpoint reports `domainName: null`
- * per region).
- */
 function regionalEndpointAttribute(entry: RegionalEndpointRead): Record<string, unknown> {
   const scaling = definedAttributes({ MaxEnvironments: entry.scalingConfig?.maxEnvironments });
   const throttle = definedAttributes({ RateLimit: entry.throttleConfig?.rateLimit });
@@ -846,7 +751,6 @@ function regionalEndpointAttribute(entry: RegionalEndpointRead): Record<string, 
   });
 }
 
-/** The scalar members of a `RegionalEndpoints` entry, recorded as flat dot-keys. */
 const REGIONAL_SCALAR_MEMBERS = [
   'DomainName',
   'AuthType',
@@ -856,24 +760,7 @@ const REGIONAL_SCALAR_MEMBERS = [
   'UpdateStatusReason',
 ] as const;
 
-/**
- * The attribute map recorded for an endpoint read.
- *
- * `RegionalEndpoints` is recorded as the nested region -> entry object, as the
- * Cloud Control path recorded it before this provider took the type: the
- * resolver serves the whole map (`attrRegionalEndpoints`) from it, and walks a
- * dotted path through an object member (`RegionalEndpoints.<region>.
- * ScalingConfig.MaxEnvironments`) into it (go-to-k/cdkd#4992). The scalar
- * members are ALSO recorded as flat dot-keys (`RegionalEndpoints.<region>.
- * DomainName`), which the resolver looks up first (go-to-k/cdkd#4978). Without
- * either, the GetAtt degrades to the endpoint ARN — a multi-region CloudFront
- * origin built from it then gets an ARN as its domain name.
- *
- * The per-region `State` / `UpdateStatus` are a snapshot taken when the parent
- * reached `Active`; nothing refreshes them later. That is harmless: `drift` and
- * `diff` do not compare `attributes`, and the top-level `State` / `UpdateStatus`
- * are recorded the same way.
- */
+/** The resolver needs both: the nested region map and the flat dot-keys for scalars. */
 function buildAttributes(resp: {
   endpointArn?: string | undefined;
   functionArn?: string | undefined;
@@ -901,7 +788,6 @@ function buildAttributes(resp: {
   const regional: Record<string, Record<string, unknown>> = {};
   for (const [region, entry] of Object.entries(resp.regionalEndpoints)) {
     const members = regionalEndpointAttribute(entry ?? {});
-    // An entry AWS assigned nothing in is left out, like an empty config object.
     if (Object.keys(members).length === 0) continue;
     regional[region] = members;
     for (const member of REGIONAL_SCALAR_MEMBERS) {

@@ -1,21 +1,3 @@
-/**
- * `AWS::EMR::Cluster` `Steps` and `BootstrapActions` drift read-back
- * (go-to-k/cdkd#8510), each read only when the template declares it.
- *
- * MEASURED (us-east-1, 2026-12-17, one emr-7.14.0 cluster created by
- * `RunJobFlow`): `ListSteps` lists the cluster's steps newest first, every
- * step submitted after creation (`AddJobFlowSteps`) included, a `FAILED` or
- * `CANCELLED` one with its definition. Each `Config` holds the `Jar`, the
- * `Args` (`[]` when none was sent), the `MainClass` (absent when none was
- * sent) and the `Properties` as a map (`{}` when none was sent, in an order of
- * EMR's own); an omitted `ActionOnFailure` reads `TERMINATE_CLUSTER`.
- * `ListBootstrapActions` lists each action's `Name`, `ScriptPath` and `Args`
- * (`[]` when none was sent).
- *
- * Steps and bootstrap actions are create-only: a later step is no drift, so
- * only the steps the template declares are compared, matched by `Name`
- * (`matchByName`); a declared one the read lacks stays reported.
- */
 import {
   InvalidRequestException,
   ListBootstrapActionsCommand,
@@ -34,45 +16,30 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** The create-only lists drift reads and compares when the template declares them. */
 export const EMR_DECLARED_LIST_KEYS: readonly string[] = ['Steps', 'BootstrapActions'];
 
-/**
- * The members EMR fills where a declared step or bootstrap action omits them
- * (measured): `ActionOnFailure: TERMINATE_CLUSTER`, and an empty `Args` /
- * `StepProperties`. Dropped from both sides only where the template omits
- * them, so a declared value stays compared.
- */
 export const EMR_LIST_FILLED_DEFAULTS = filledDefaultsFrom({
   ActionOnFailure: ['TERMINATE_CLUSTER', 'TERMINATE_JOB_FLOW'],
   Args: [[]],
   StepProperties: [[]],
 });
 
-/** `TERMINATE_JOB_FLOW` is the legacy name of `TERMINATE_CLUSTER`: EMR and the CFn schema accept both. */
 const TERMINATE_ALIASES: ReadonlySet<unknown> = new Set([
   'TERMINATE_CLUSTER',
   'TERMINATE_JOB_FLOW',
 ]);
 
-/**
- * The read `ActionOnFailure` in `declared`'s spelling when the two name one
- * action (`TERMINATE_JOB_FLOW` / `TERMINATE_CLUSTER`), so a declared legacy
- * name EMR answers under the current one compares equal on every baseline.
- */
 function actionOnFailureOf(read: string, declared: unknown): string {
   return TERMINATE_ALIASES.has(read) && TERMINATE_ALIASES.has(declared)
     ? (declared as string)
     : read;
 }
 
-/** Whether `properties` declares `key` as a non-empty list's worth of entries (`[]` declares none). */
 export function declaresList(properties: Bag | undefined, key: string): boolean {
   const value = properties?.[key];
   return value != null && !(Array.isArray(value) && value.length === 0);
 }
 
-/** One `ListSteps` summary as the CFn `StepConfig`, its properties in `declared`'s order. */
 export function stepConfigOf(step: StepSummary, declared: unknown): Bag {
   const config = step.Config ?? {};
   const jar: Bag = {};
@@ -97,7 +64,6 @@ export function stepConfigOf(step: StepSummary, declared: unknown): Bag {
   return out;
 }
 
-/** One `ListBootstrapActions` command as the CFn `BootstrapActionConfig`. */
 export function bootstrapActionConfigOf(command: Command): Bag {
   const script: Bag = {};
   if (command.ScriptPath !== undefined) script['Path'] = command.ScriptPath;
@@ -109,12 +75,8 @@ export function bootstrapActionConfigOf(command: Command): Bag {
 }
 
 /**
- * The `read` entries the `declared` list names, in its order: each declared
- * entry takes the OLDEST unmatched read entry of its `Name` (`read` is oldest
- * first), so a later step re-submitted under a declared name does not stand
- * in for the declared one. A declared entry no read entry matches is left
- * out, so the comparison reports it; a read entry no declared one names is
- * dropped.
+ * `read` is oldest first: match the oldest, so a later step re-submitted under the same name
+ * cannot stand in.
  */
 export function matchByName<T extends { Name?: string | undefined }>(
   read: readonly T[],
@@ -131,19 +93,6 @@ export function matchByName<T extends { Name?: string | undefined }>(
   return out;
 }
 
-/**
- * The declared `Steps` and `BootstrapActions` as EMR holds them, each read
- * only when `properties` declares it (no call otherwise). A read that fails
- * for any reason but a gone cluster (a denied `elasticmapreduce:ListSteps`, a
- * throttle) leaves only that key out, with a warning naming the error class:
- * `canonicalizeDriftPair` then leaves it uncompared on that read. An
- * `InvalidRequestException` (the cluster left) is rethrown.
- *
- * `Steps` is also left out, with a warning, when the listing no longer holds
- * the steps the cluster was created with ({@link stepHistoryCut}): a declared
- * step is then missing because EMR dropped its record, not because it
- * changed, and a later step of its name would stand in for it.
- */
 export async function readDeclaredLists(
   this: EMRClusterProvider,
   clusterId: string,
@@ -188,8 +137,7 @@ export async function readDeclaredLists(
             );
             return undefined;
           }
-          // Newest first on the wire: oldest first, so a declared step matches
-          // the one RunJobFlow submitted.
+          // ListSteps returns newest first; reverse to match the step RunJobFlow submitted.
           return matchByName(summaries.reverse(), declaredSteps).map((m) =>
             stepConfigOf(m.read, m.declared)
           );
@@ -206,7 +154,6 @@ export async function readDeclaredLists(
             );
             return { items: resp.BootstrapActions, marker: resp.Marker };
           });
-          // Listed in the order sent (measured).
           return matchByName(commands, declaredActions).map((m) => bootstrapActionConfigOf(m.read));
         })
       : Promise.resolve(undefined),
@@ -217,16 +164,7 @@ export async function readDeclaredLists(
   return out;
 }
 
-/**
- * Whether `steps` has lost some of the `declaredCount` steps `RunJobFlow`
- * submitted: none is listed, or fewer than `declaredCount` were created by
- * the time the cluster became ready. `RunJobFlow`'s steps are created with
- * the cluster, minutes before it is ready (measured: 0.2 s after its
- * creation, ready 4 min later), and EMR keeps a capped step history, dropping
- * the oldest records first. A step with no creation time, or a cluster not
- * ready yet, proves no cut. A cluster created with other steps (one adopted
- * by `cdkd import`) lists as many, so its difference stays reported.
- */
+/** EMR caps step history and drops the oldest, so a missing declared step may not be a change. */
 export function stepHistoryCut(
   steps: readonly StepSummary[],
   declaredCount: number,

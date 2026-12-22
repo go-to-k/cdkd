@@ -5,27 +5,10 @@ import { splitGetAttStringForm } from './cross-stack.js';
 import { noEchoLeavesOf, valueAtCoordinate } from './noecho-leaves.js';
 
 /**
- * A custom resource's attribute KEY holding a secret (go-to-k/cdkd#7153).
- *
- * The state redaction reads values, never keys, and every other bag's keys
- * are template text or AWS-chosen names. A custom resource's `attributes` are
- * its handler's `Data` object verbatim, keys included, so a handler that names
- * an attribute after a secret it was given (or a `NoEcho` value it returned)
- * had that key persisted in plaintext.
- *
- * Such an attribute is DROPPED from the persisted record, unless a
- * `Fn::GetAtt` in the template spells the key: then the key is template text,
- * which the template already discloses, and a dependent reading it keeps
- * working. The record names nothing about a dropped key (any name would be
- * the secret), so a later `Fn::GetAtt` of one finds no attribute and fails as
- * a missing attribute does. A template whose `Fn::GetAtt` of this resource
- * names the attribute through an expression could read any key, so nothing is
- * dropped. Rewriting the key instead would make two keys collide, and a key
- * holding a needle only by coincidence would no longer answer the `Fn::GetAtt`
- * spelling it; the template exemption covers that coincidence.
+ * Drop a secret-bearing attribute key, never rewrite it: rewritten keys can collide. Keep it if a
+ * template Fn::GetAtt spells it or could read any key.
  */
 
-/** The resource types CloudFormation treats as custom resources. */
 export function isCustomResourceType(resourceType: unknown): boolean {
   return (
     typeof resourceType === 'string' &&
@@ -33,14 +16,8 @@ export function isCustomResourceType(resourceType: unknown): boolean {
   );
 }
 
-/** Per template object, every resource's {@link templateGetAttNamesOf} answer, from one walk. */
 const readsByTemplate = new WeakMap<object, Map<string, Set<string> | 'any'>>();
 
-/**
- * The attribute names a template reads of `logicalId` through `Fn::GetAtt`
- * (array or string form) or a `${X.Attr}` in `Fn::Sub`, or `'any'` when one
- * of those names is not a literal string. Walked once per template object.
- */
 export function templateGetAttNamesOf(template: object, logicalId: string): Set<string> | 'any' {
   let reads = readsByTemplate.get(template);
   if (reads === undefined) {
@@ -93,22 +70,6 @@ function templateGetAttReadsOf(template: unknown): Map<string, Set<string> | 'an
   return reads;
 }
 
-/**
- * `record` with every attribute dropped whose KEY contains a secret this
- * resource's pass knows (a key of `secrets`, the in-memory value of an
- * attribute it declares `NoEcho`, or the in-memory value at one of its
- * `noEchoLeaves` positions, both from `raw`; `secrets` holds no `NoEcho`
- * parameter value under the needle floor), unless `getAttNames` spells the
- * key. Only a custom resource's attributes, only with a template to read the
- * names from. A value equal to a public token (the region, the stack name) is
- * no needle; one under the needle floor, or contained in the physical id,
- * drops only a key EQUAL to it (as a substring it would match incidental
- * key text). The cost is an over-drop, never an exposure: a key that only
- * coincides with such a value (a pre-v11 record positioned by today's
- * template can hold a public literal at a `NoEcho` position) is dropped, and a
- * later template that adds a `Fn::GetAtt` of it finds no attribute until the
- * handler runs again. Returns `record` by identity when nothing is dropped.
- */
 export function withSecretAttributeKeysDropped<
   R extends {
     resourceType?: unknown;
@@ -137,9 +98,6 @@ export function withSecretAttributeKeysDropped<
     else needles.add(value);
   };
   for (const plaintext of secrets?.keys() ?? []) learn(plaintext);
-  // go-to-k/cdkd#7181: a `NoEcho` value the resource was given, of any length
-  // (a long one is usually in `secrets` too); a stored record's `properties`
-  // hold the mask there, which teaches nothing.
   for (const coordinate of noEchoLeavesOf(record) ?? []) {
     learn(valueAtCoordinate(raw.properties, coordinate));
   }
@@ -170,8 +128,6 @@ export function withSecretAttributeKeysDropped<
     }
   }
   const next = { ...record, attributes: kept };
-  // The declaration names keys too: a dropped key leaves it, or the name
-  // would persist what the drop removed.
   if (Array.isArray(declared)) {
     const names = declared.filter((name) => !dropped.includes(name as string));
     if (names.length > 0) next.noEchoAttributeNames = names;

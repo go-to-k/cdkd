@@ -21,15 +21,8 @@ import {
 } from './shared.js';
 
 /**
- * Poll `DescribePipe` until the pipe rests in `RUNNING` / `STOPPED`.
- * Throws on a `*_FAILED` state (AWS's `StateReason` is where a bad role or
- * target is reported), on the cap, and on Ctrl-C. A throttled or transient
- * read, and a not-found straight after `CreatePipe` (read-after-create lag),
- * keep polling. `modifiedAt` (the `UpdatePipe` answer's `LastModifiedTime`)
- * keeps a read that still shows the state from BEFORE the update — a pipe
- * that has not yet left `RUNNING` — from counting as settled. When an update
- * has no such time to compare, a settled read counts only after a
- * non-settled read or one poll interval.
+ * After an UpdatePipe, `modifiedAt` stops a read still showing the pre-update state from counting
+ * as settled.
  */
 export async function waitForSettled(
   this: PipesPipeProvider,
@@ -65,13 +58,9 @@ export async function waitForSettled(
           return response;
         }
         if (!settled) sawUnsettled = true;
-        // A stale read shows the state from BEFORE the update, a failure
-        // included, which the update may be about to clear: poll again.
         if (state !== undefined && state.endsWith('_FAILED') && !stale) {
-          // AWS's `StateReason` is persisted with the thrown message, and a
-          // bad role names the account (go-to-k/cdkd#2319): the message
-          // carries the `--verbose` pointer, the reason goes to `debug`
-          // through the masker and onto the `cause`.
+          // Persisted message: keep StateReason out (it can name the account); it goes to debug,
+          // masked, and onto `cause`.
           const reason = describeAwsStatusReason({ message: response.StateReason }, '');
           const build = (text: string, cause?: Error): ProvisioningError =>
             new ProvisioningError(

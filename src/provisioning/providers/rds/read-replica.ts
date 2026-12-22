@@ -15,73 +15,19 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { declaredPerformanceInsightsKmsKeyId } from './performance-insights-key.js';
 
-/**
- * go-to-k/cdkd#5640: `SourceDBInstanceIdentifier` on `AWS::RDS::DBInstance`,
- * the read replica, following CloudFormation's RDS handler
- * (`aws-cloudformation-resource-providers-rds`, `aws-rds-dbinstance`):
- *
- * - CREATE: a declared source makes the instance a replica, created with
- *   `CreateDBInstanceReadReplica` (`Translator.createDbInstanceReadReplicaRequest`)
- *   instead of `CreateDBInstance`. The members that call has no room for go
- *   out in one `ModifyDBInstance` once the replica is `available`
- *   (`ResourceModelHelper.shouldUpdateAfterCreate`,
- *   `Translator.modifyDbInstanceAfterCreateRequest`); what neither carries
- *   (`Engine`, `MasterUsername`, `DBName`, `StorageEncrypted`, ...) the
- *   replica inherits from its source, as under CloudFormation.
- * - UPDATE: a removed source promotes the replica (`PromoteReadReplica`); an
- *   added or changed one fails as CloudFormation fails it, "Resource is
- *   immutable" (`ImmutabilityHelper.isSourceDBInstanceIdentifierMutable`).
- * cfn-verdict: rds-read-replica-source-change (dated in scripts/cfn-verdicts.ts, #8006)
- * - DELETE: a replica is deleted without a final snapshot whatever its
- *   `DeletionPolicy`, as the delete handler skips it for a replica (RDS
- *   refuses `FinalDBSnapshotIdentifier` on one). A replica on the Cloud
- *   Control route goes to `DeleteResource` without one (go-to-k/cdkd#6047,
- *   `ccRoutedInstanceTakesNoSnapshot` in `final-snapshot.ts`, which also
- *   lets through a live cluster member); any other instance there is handed
- *   to this provider with the snapshot (go-to-k/cdkd#7906).
- *
- * - `SourceRegion` (go-to-k/cdkd#5640): the handler refuses a region the SDK
- *   does not know ("Unknown source region", `Validations.validateSourceRegion`)
- *   and otherwise only hands it to the Java SDK, which presigns the
- *   cross-region `PreSignedUrl` for that region and keeps `SourceRegion` off
- *   the wire. The JS SDK's RDS middleware presigns the same URL by itself,
- *   from the source ARN's region whenever it differs from the client's, so
- *   nothing is sent for it here: {@link refuseUnknownSourceRegion} is the
- *   whole of its handling. RDS honours that URL only in GovCloud and China,
- *   and the middleware always signs it for `rds.<region>.amazonaws.com`:
- *   right in GovCloud, wrong in China (`amazonaws.com.cn`), so an `aws-cn`
- *   cross-region replica keeps the Cloud Control route
- *   (`findValueRoutedProperties` in `property-coverage.ts`).
- *
- * - `SourceDBClusterIdentifier` (go-to-k/cdkd#5640): a replica of a Multi-AZ
- *   DB cluster (`ResourceModelHelper.isDBClusterReadReplica`; `isReadReplica`
- *   covers both keys). The same create, follow-up, promotion and immutability
- *   (`isSourceDBClusterIdentifierMutable`), the cluster's engine read with
- *   `DescribeDBClusters`. RDS takes no cross-region cluster source and none
- *   in GovCloud or China, and the middleware presigns nothing for this key,
- *   so it needs no routing. The handler sends both keys when both are
- *   declared, which RDS refuses ("Can't be specified if ... is also
- *   specified"); cdkd refuses that before any call.
- *
- * `ReplicaMode` stays SDK-unwired, so a template declaring it keeps its Cloud
- * Control route. A point-in-time key beside a source makes the create a
- * point-in-time restore instead (`./instance-pitr.ts`).
- */
+/** cfn-verdict: rds-read-replica-source-change (dated in scripts/cfn-verdicts.ts, #8006) */
 
-/** The two keys that make a replica, in the order the handler's `fetchEngine` tests them. */
 export const REPLICA_SOURCE_KEYS = [
   'SourceDBInstanceIdentifier',
   'SourceDBClusterIdentifier',
 ] as const;
 export type ReplicaSourceKey = (typeof REPLICA_SOURCE_KEYS)[number];
 
-/** A declared replica source: which key, and its value. */
 export interface ReplicaSource {
   readonly key: ReplicaSourceKey;
   readonly value: string;
 }
 
-/** The value of one source key: `undefined` when absent or empty, as the handler's `hasValue`. */
 function sourceValue(
   properties: Record<string, unknown> | undefined,
   key: ReplicaSourceKey
@@ -91,14 +37,12 @@ function sourceValue(
   return typeof value === 'string' ? value : undefined;
 }
 
-/** The declared instance source: `undefined` when absent or empty, as the handler's `hasValue`. */
 export function replicaSourceOf(
   properties: Record<string, unknown> | undefined
 ): string | undefined {
   return sourceValue(properties, 'SourceDBInstanceIdentifier');
 }
 
-/** The declared replica source of either kind, the instance's first; `undefined` for none. */
 export function declaredReplicaSource(
   properties: Record<string, unknown> | undefined
 ): ReplicaSource | undefined {
@@ -109,10 +53,6 @@ export function declaredReplicaSource(
   return undefined;
 }
 
-/**
- * Refuses a declared source that is not a string (an unresolved intrinsic,
- * a list) before any call: it is neither a replica nor a standalone instance.
- */
 export function refuseMalformedReplicaSource(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -135,13 +75,6 @@ export function refuseMalformedReplicaSource(
   }
 }
 
-/**
- * Refuses a replica create declaring both source keys, before any call:
- * CloudFormation's handler sends both and RDS refuses the pair
- * (`CreateDBInstanceReadReplica`: each "Can't be specified if" the other "is
- * also specified"), so nothing is made either way. It holds on a state replay
- * too: no deploy that succeeded recorded such a bag.
- */
 export function refuseBothReplicaSources(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -157,10 +90,6 @@ export function refuseBothReplicaSources(
   );
 }
 
-/**
- * The partition-global pseudo regions the Java SDK's `Region.regions()` also
- * lists (one per partition in its partitions data), which no DB instance is in.
- */
 const SDK_GLOBAL_PSEUDO_REGIONS: ReadonlySet<string> = new Set([
   'aws-global',
   'aws-cn-global',
@@ -171,15 +100,6 @@ const SDK_GLOBAL_PSEUDO_REGIONS: ReadonlySet<string> = new Set([
   'aws-iso-f-global',
 ]);
 
-/**
- * `SourceRegion`, as the handler validates every request before any call
- * (`BaseHandlerStd.validateRequest`): absent or blank passes; a value that is
- * neither a region id some partition knows nor one of the SDK's global pseudo
- * regions, compared lower-cased as the handler compares it, fails "Unknown
- * source region". A non-string (an unresolved
- * intrinsic) is refused the same way. A state-borne replay (`replaying`) only
- * warns: the value is never sent, so it cannot fail the create there.
- */
 export function refuseUnknownSourceRegion(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -188,7 +108,6 @@ export function refuseUnknownSourceRegion(
   warn: (message: string) => void
 ): void {
   const value = properties['SourceRegion'];
-  // The handler's `StringUtils.isNotBlank`: a blank value skips the check.
   if (value == null || (typeof value === 'string' && value.trim() === '')) return;
   if (typeof value === 'string') {
     const region = value.toLowerCase();
@@ -205,19 +124,16 @@ export function refuseUnknownSourceRegion(
   throw markNonRetryable(new ProvisioningError(message, resourceType, logicalId));
 }
 
-/** The region of an RDS ARN, `undefined` for a bare identifier. */
 export function replicaSourceRegion(source: string): string | undefined {
   if (!source.startsWith('arn:')) return undefined;
   const region = source.split(':')[3];
   return region === undefined || region === '' ? undefined : region;
 }
 
-/** The source's DB identifier: an ARN's last segment, or the value itself. */
 export function replicaSourceName(source: string): string {
   return source.startsWith('arn:') ? (source.split(':').pop() ?? source) : source;
 }
 
-/** The region and account an RDS ARN names; both `undefined` for a bare identifier. */
 function replicaSourceScope(source: string): { region?: string; account?: string } {
   if (!source.startsWith('arn:')) return {};
   const [, , , region, account] = source.split(':');
@@ -227,21 +143,13 @@ function replicaSourceScope(source: string): { region?: string; account?: string
   };
 }
 
-/** The region and account an instance's own ARN names (`DBInstanceArn`). */
 export function ownScopeOf(instanceArn: string | undefined): { region?: string; account?: string } {
   return instanceArn === undefined ? {} : replicaSourceScope(instanceArn);
 }
 
 /**
- * Whether two spellings name the same source DB instance. A bare identifier
- * names an instance in the replica's OWN region and account (`own`), as RDS
- * reads it; an ARN names its own. The identifiers compare case-insensitively
- * (RDS stores them lower-cased), the region always, the account where both
- * sides know it. A region neither side can name fails closed (not the same),
- * so the caller refuses or reports drift. A same-named instance in another
- * region or account is ANOTHER source, which CloudFormation refuses as an
- * immutable change.
- *
+ * A bare identifier means the replica's own region and account. If that region is unknown, a bare
+ * name and an ARN are not the same source.
  * cfn-verdict: rds-read-replica-source-change (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function sameReplicaSource(
@@ -261,7 +169,6 @@ export function sameReplicaSource(
   return aa === undefined || ab === undefined || aa === ab;
 }
 
-/** The handler's `isSqlServer`: an unknown engine counts as SQL Server. */
 function isSqlServer(engine: string | undefined): boolean {
   return engine === undefined || engine.includes('sqlserver');
 }
@@ -271,12 +178,9 @@ function isOracleCdbEngine(engine: string | undefined): boolean {
 }
 
 const isTrue = (value: unknown): boolean => String(value) === 'true';
-/** The handler's follow-up trigger reads a number as set only when positive. */
 export const positive = (value: unknown): boolean => value != null && Number(value) > 0;
-/** ...and a string as set when non-empty (`StringUtils.hasValue`). */
 export const declared = (value: unknown): boolean => value != null && value !== '';
 
-/** The handler's `isStorageParametersModified`. */
 function storageDeclared(properties: Record<string, unknown>): boolean {
   return (
     declared(properties['AllocatedStorage']) ||
@@ -288,10 +192,8 @@ function storageDeclared(properties: Record<string, unknown>): boolean {
 }
 
 /**
- * The source instance, read by the value as declared from its own region: an
- * ARN keeps its account, so a same-named instance of the caller's account is
- * never read in its place (RDS answers another account's ARN as not found or
- * denied). `undefined` when DescribeDBInstances lists none.
+ * Read by the value as declared: an ARN keeps its account, so a same-named local instance is never
+ * read instead.
  */
 export async function describeReplicaSource(
   this: RDSProvider,
@@ -305,11 +207,6 @@ export async function describeReplicaSource(
   return describeDBInstanceInRegion(source, sourceRegion);
 }
 
-/**
- * One `DescribeDBInstances` from a client built for `region` and destroyed
- * after the call. `undefined` when it lists none; an AWS failure (a
- * `DBInstanceNotFoundFault` among them) propagates.
- */
 export async function describeDBInstanceInRegion(
   identifier: string,
   region: string
@@ -325,15 +222,6 @@ export async function describeDBInstanceInRegion(
   }
 }
 
-/**
- * The source Multi-AZ DB cluster, read from the ARN's region when it names
- * another, as the handler's `fetchEngine` reads it. By the value as declared
- * (the handler reads an ARN's last segment): an ARN keeps its account, so a
- * same-named cluster of the caller's account is never read in its place, as
- * {@link describeReplicaSource} reads an instance. `undefined` when
- * DescribeDBClusters lists none; an AWS failure (a `DBClusterNotFoundFault`
- * among them) propagates.
- */
 export async function describeReplicaSourceCluster(
   this: RDSProvider,
   source: string
@@ -354,7 +242,6 @@ export async function describeReplicaSourceCluster(
   }
 }
 
-/** The source's status (`DBInstanceStatus`, or a cluster's `Status`); `undefined` when unlisted. */
 export async function replicaSourceStatus(
   this: RDSProvider,
   source: ReplicaSource
@@ -364,12 +251,6 @@ export async function replicaSourceStatus(
     : (await describeReplicaSource.call(this, source.value))?.DBInstanceStatus;
 }
 
-/**
- * The replica's engine: the declared one, else the source's, which the
- * handler reads before the create (`CreateHandler.fetchEngine`) from the
- * source's own region: the instance's, or the Multi-AZ DB cluster's. It
- * decides which storage members the create carries.
- */
 export async function replicaEngine(
   this: RDSProvider,
   properties: Record<string, unknown>,
@@ -377,7 +258,6 @@ export async function replicaEngine(
 ): Promise<string | undefined> {
   const declaredEngine = properties['Engine'];
   if (typeof declaredEngine === 'string' && declaredEngine !== '') return declaredEngine;
-  // As the handler's `fetchEngine` fails the create before it starts.
   if (source.key === 'SourceDBClusterIdentifier') {
     const cluster = await describeReplicaSourceCluster.call(this, source.value);
     if (cluster === undefined) {
@@ -396,7 +276,6 @@ export async function replicaEngine(
   return instance.Engine;
 }
 
-/** What {@link replicaCreateInput} needs beyond the declared bag. */
 export interface ReplicaCreateParts {
   readonly identifier: string;
   readonly source: ReplicaSource;
@@ -406,15 +285,6 @@ export interface ReplicaCreateParts {
   readonly logExports: string[] | undefined;
 }
 
-/**
- * `CreateDBInstanceReadReplica`, as `Translator.createDbInstanceReadReplicaRequest`
- * builds it from the declared members (an undeclared one is left out). The
- * storage members go out unless the engine is SQL Server (they then ride the
- * after-create ModifyDBInstance), and `DBParameterGroupName` only for a
- * cross-region MySQL replica of an instance
- * (`isCrossRegionDBInstanceReadReplica`, which reads the instance key only).
- * The source goes out under the key it was declared with.
- */
 export function replicaCreateInput(
   properties: Record<string, unknown>,
   parts: ReplicaCreateParts
@@ -496,11 +366,6 @@ export function replicaCreateInput(
   };
 }
 
-/**
- * The handler's `shouldUpdateAfterCreate` for a replica: whether a member the
- * create could not carry is declared. `liveEngine` is the created replica's,
- * against which a declared Oracle CDB engine is a conversion.
- */
 export function replicaNeedsModifyAfterCreate(
   properties: Record<string, unknown>,
   engine: string | undefined,
@@ -525,7 +390,6 @@ export function replicaNeedsModifyAfterCreate(
   );
 }
 
-/** `ImmutabilityHelper.isOracleConvertToCDB`. */
 function isOracleCdbConversion(liveEngine: string | undefined, desired: unknown): boolean {
   if (liveEngine === undefined || typeof desired !== 'string') return false;
   const live = liveEngine.toLowerCase();
@@ -536,11 +400,6 @@ function isOracleCdbConversion(liveEngine: string | undefined, desired: unknown)
   );
 }
 
-/**
- * The after-create `ModifyDBInstance`, as `Translator.modifyDbInstanceAfterCreateRequest`
- * builds it: every declared member below, applied at once. The storage
- * members ride it on SQL Server only (the create carried them otherwise).
- */
 export function replicaModifyAfterCreateInput(
   properties: Record<string, unknown>,
   identifier: string,
@@ -614,36 +473,16 @@ export function replicaModifyAfterCreateInput(
         }),
         ...(p['StorageType'] != null && { StorageType: p['StorageType'] as string }),
       }),
-    // The handler's model engine, the declared one or the source's.
     ...(engine !== undefined && isOracleCdbEngine(engine) && { Engine: engine }),
   };
 }
 
-/** What an update does with the replica source, and the keys that decide it. */
 export interface ReplicaSourceChange {
   readonly kind: 'unchanged' | 'promote' | 'immutable';
-  /** `'promote'`: the keys removed. `'immutable'`: the keys added or changed. */
   readonly keys: readonly ReplicaSourceKey[];
-  /** The keys the template removed (on `'immutable'`, a switch's other half). */
   readonly removed: readonly ReplicaSourceKey[];
 }
 
-/**
- * What an update does with the source, per key as the handler's
- * `isSourceDBInstanceIdentifierMutable` / `isSourceDBClusterIdentifierMutable`
- * read it (each passes when equal or a promotion):
- *
- * - `'unchanged'`: each key spells the same source on both sides, or neither
- *   names one.
- * - `'promote'`: every key that changed was removed; the handler promotes the
- *   replica (`ResourceModelHelper.isReadReplicaPromotion`).
- * - `'immutable'`: a key was added or changed as written (a switch from one
- *   key to the other included), which the handler fails as "Resource is
- *   immutable". `updateDBInstance` still reads the live instance: one already
- *   replicating the declared source ({@link sameReplicaSource}) is no change
- *   (a record lacking it, the same source re-spelled, a `drift --revert`
- *   readback).
- */
 export function replicaSourceChange(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -659,7 +498,6 @@ export function replicaSourceChange(
     : { kind: 'immutable', keys: added, removed };
 }
 
-/** The live source an instance replicates under `key` (`ReadReplicaSource...`). */
 export function liveReplicaSource(
   instance: DBInstance | undefined,
   key: ReplicaSourceKey
@@ -671,10 +509,6 @@ export function liveReplicaSource(
   return value === undefined || value === '' ? undefined : value;
 }
 
-/**
- * The desired bag with the sources the instance KEPT: each key the previous
- * side's, or no key where that side declared none. A copy.
- */
 export function withPreviousReplicaSource(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -691,7 +525,6 @@ export function withPreviousReplicaSource(
   return kept;
 }
 
-/** Whether a described instance is a read replica (of an instance or a cluster). */
 export function isLiveReadReplica(instance: DBInstance | undefined): boolean {
   return (
     (instance?.ReadReplicaSourceDBInstanceIdentifier ?? '') !== '' ||

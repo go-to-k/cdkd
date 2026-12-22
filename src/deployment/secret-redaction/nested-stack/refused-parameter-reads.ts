@@ -2,14 +2,6 @@ import type { RecordedSecretValues } from '../pairs.js';
 import { isPlainObject } from '../rules.js';
 import { attributionRefusedParameters } from './parameter-tables.js';
 
-/**
- * What the parameters a child template node READS say about attributing its
- * value (go-to-k/cdkd#7050, #7059): `masked` when it reads one the parent
- * masked; `sub-floor` when it reads one holding a sub-floor secret's text;
- * else `undefined`. A read is a `{Ref: <name>}` anywhere in the node, an
- * `Fn::Sub` `${name}` placeholder, or one inside a `${name.Attr}` (whose base
- * name is the parameter's). Over-reading only ever masks more.
- */
 export function attributionRefusedReadsOf(
   node: unknown,
   secrets: RecordedSecretValues

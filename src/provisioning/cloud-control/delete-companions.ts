@@ -40,31 +40,14 @@ import { SNAPSHOT_COPY_ROWS } from './snapshot-copy-companions.js';
 import { withReadDeadline } from './companion-read-deadline.js';
 
 /**
- * What an ORDINARY delete leaves in AWS that the service created on the
- * user's behalf (go-to-k/cdkd#8232). The failed-CREATE twin is
- * `remnant-companions.ts` (#7997), which deletes what it finds; this table
- * deletes nothing. CloudFormation's delete handler leaves these resources
- * too, so cdkd keeps parity and does not remove them, but the delete must not
- * be silent: once the resource is gone, nothing names them.
- *
- * Each row reads, BEFORE the delete, what identifies the survivors (the
- * delete erases that link) and, once the delete succeeded, the destroy or
- * deploy warns naming each one with the command that deletes it. Survivors
- * are addressed by an identity read from the resource itself, never by a
- * name prefix: a prefix would also match a live resource's companions.
- *
- * Only a listed type's delete makes these calls, so an ordinary deploy pays
- * nothing. A type joins when its ordinary delete is MEASURED to leave a
- * service-created resource; `scripts/cc-delete-companion-population.ts`
- * names the types still to measure.
+ * Warn only, never delete (CloudFormation parity). Identify survivors from the resource itself,
+ * never by name prefix.
  */
 
-/** The narrow client surface a reader uses: one `send`, abortable. */
 interface Sender {
   send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
 }
 
-/** Clients in the Cloud Control client's region, built only when a row reads. */
 export interface DeleteCompanionClients {
   cloudControl: Sender;
   logs: () => Sender;
@@ -72,47 +55,33 @@ export interface DeleteCompanionClients {
   ec2: () => Sender;
   efs: () => Sender;
   rds: () => Sender;
-  /** ECR in `region` (a replication destination may be another region). */
   ecrIn: (region: string) => Sender;
-  /** Redshift and Redshift Serverless in `region` (a snapshot copy's region too). */
   redshiftIn: (region: string) => Sender;
   redshiftServerlessIn: (region: string) => Sender;
 }
 
 export interface DeleteCompanionDeps {
-  /** The Cloud Control client's region, printed on every command. */
   region: string;
   clients: DeleteCompanionClients;
-  /** The delete's secret masker, applied to every value a command names. */
   mask?: ((text: string) => string) | undefined;
-  /** Aborted at the read's deadline, so no read outlives it. */
   signal?: AbortSignal | undefined;
 }
 
-/** One resource the delete leaves, and the commands that delete it, in order. */
 export interface DeleteSurvivor {
   what: string;
   commands: readonly PasteableAwsCommand[];
 }
 
-/**
- * What a reader has found SO FAR. Readers fill it as they go, so a read that
- * fails or times out part-way keeps what it already identified.
- */
+/** Fill the sink as reads answer, so a later failure or timeout keeps what was found. */
 export interface CompanionSink {
   survivors: DeleteSurvivor[];
-  /** What part of the read could not identify, each with how to find it. */
   unidentified: string[];
-  /** What keeps costing, said once above the list. */
   billing?: string;
-  /** An ordering the commands need, said once below the list. */
   order?: string;
-  /** Survivors read only once the delete succeeded (replaces `survivors`). */
   after?: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
 }
 
 export interface CapturedCompanions {
-  /** Survivors known before the delete, or read once it succeeded. */
   survivors: (signal?: AbortSignal) => Promise<readonly DeleteSurvivor[]>;
   unidentified?: readonly string[];
   billing: string;
@@ -127,35 +96,13 @@ type CompanionReader = (
 ) => Promise<void>;
 
 export interface DeleteCompanionRow {
-  /** The service that creates the survivors, for the messages. */
   service: string;
   read: CompanionReader;
-  /** How to find the survivors when the read failed (no ids to print). */
   findBy: (region: string) => string;
-  /** The measurement that put the type here. */
   evidence: string;
-  /**
-   * The delete erases the link to the survivors BEFORE it can fail (EFS
-   * deletes the replication, then the file system): a delete that fails or
-   * is abandoned still warns, once, naming them, since a re-run reads nothing.
-   */
   warnIfDeleteFails?: true;
-  /**
-   * For a type with an SDK provider: the properties that route it to Cloud
-   * Control (its provider's `unhandledByDesign`), the only way a row's
-   * delete reaches `CloudControlProvider`.
-   */
   routedToCloudControlBy?: readonly string[];
-  /**
-   * The survivors are a same-service copy (a replication destination), the
-   * #8546 population (`scripts/delete-copy-population.ts`).
-   */
   namesSameServiceCopy?: true;
-  /**
-   * The survivors may be the user's own (an ECR destination repository of the
-   * same name receives the copies too): the warning never says the service
-   * created them, and asks to check each before deleting it.
-   */
   survivorsMayBeTheUsers?: true;
 }
 
@@ -195,16 +142,6 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
-/**
- * `AWS::Logs::Integration` (OPENSEARCH): measured on #8232. Cloud Control's
- * delete sends `DeleteIntegration` with `force: true` (CloudTrail
- * `invokedBy: cloudformation.amazonaws.com`); without `force` AWS refuses it
- * ("linked resources are not deleted"). After it, the collection, its
- * encryption, network, data-access and retention-lifecycle policies, and the
- * direct-query data source all remain, and the collection bills OCU hours.
- * The OpenSearch application stays too, but it is SHARED: CloudWatch Logs
- * reuses an existing one (measured), so it is named without a delete.
- */
 async function logsIntegrationCompanions(
   physicalId: string,
   properties: Record<string, unknown> | undefined,
@@ -293,10 +230,7 @@ async function logsIntegrationCompanions(
     (n) =>
       cmd`aws opensearchserverless delete-lifecycle-policy --type retention --name ${n} --region ${region}`
   );
-  // The application is SHARED: CloudWatch Logs reuses an existing one, and
-  // other OpenSearch UI users may hold it. It is named, never with a delete
-  // command, and not at all when the template declares it (CloudFormation
-  // spells the property `ApplicationARN`).
+  // The OpenSearch application is shared: never print a delete command for it.
   const declaredApplication = (
     (properties?.['ResourceConfig'] as Record<string, unknown> | undefined)?.[
       'OpenSearchResourceConfig'
@@ -313,16 +247,6 @@ async function logsIntegrationCompanions(
   }
 }
 
-/**
- * `AWS::SageMaker::Domain`: measured on #7126 (`tests/integration/
- * sagemaker-domain-vpc`). After the Cloud Control delete the home EFS file
- * system (with its mount targets) and the two NFS security groups SageMaker
- * made for the domain remain: `DeleteDomain`'s `RetentionPolicy` defaults to
- * `Retain`, and `DeleteResource` cannot carry it. The groups are named for
- * the domain id, which SageMaker mints per domain, and each references the
- * other, so their rules go first. Each read adds to the sink as soon as it
- * answers: a later read that fails or times out keeps what came before.
- */
 async function sageMakerDomainCompanions(
   physicalId: string,
   _properties: Record<string, unknown> | undefined,
@@ -341,8 +265,6 @@ async function sageMakerDomainCompanions(
   sink.order =
     'Delete the mount targets, then the file system once they are gone; revoke the group rules, then delete the groups.';
   if (efsId !== undefined) {
-    // Named before its mount targets are read, so a failed or unfinished
-    // read still names the file system.
     const efs: DeleteSurvivor = {
       what: `EFS file system ${efsId} (the domain's home directories)`,
       commands: [cmd`aws efs delete-file-system --file-system-id ${efsId} --region ${region}`],
@@ -398,8 +320,6 @@ async function sageMakerDomainCompanions(
     return;
   }
   if (groupIds.length === 0) return;
-  // Named before their rules are read, so a failed or unfinished rule read
-  // still names the groups.
   const groupsSurvivor: DeleteSurvivor = {
     what: `security groups ${groupIds.join(', ')} (NFS, made for the domain)`,
     commands: groupIds.map(
@@ -422,8 +342,7 @@ async function sageMakerDomainCompanions(
         ReferencedGroupInfo?: { GroupId?: string };
       }>;
     };
-    // Every cross-reference of BOTH groups is revoked before EITHER is
-    // deleted: a group another group's rule names cannot be deleted.
+    // Revoke both groups' cross-references before deleting either.
     const revokes: PasteableAwsCommand[] = [];
     for (const rule of rules.SecurityGroupRules ?? []) {
       const ruleId = str(rule.SecurityGroupRuleId);
@@ -447,15 +366,6 @@ async function sageMakerDomainCompanions(
   }
 }
 
-/**
- * `AWS::Synthetics::Canary`: measured on #8232. A canary on a runtime that
- * publishes its code as a layer (`Code.SourceLocationArn`; puppeteer up to
- * 10.0) gets a new layer version per code update. The Cloud Control delete
- * removes the backing function and the CURRENT layer version only; every
- * earlier version stays. They are read AFTER the delete (`ListLayerVersions`
- * on the layer Synthetics named `cwsyn-<name>-<canary Id>`; the Id is minted
- * per canary), so only what is left is named.
- */
 async function canaryCompanions(
   physicalId: string,
   _properties: Record<string, unknown> | undefined,
@@ -476,13 +386,10 @@ async function canaryCompanions(
     return;
   }
   const layerName = `cwsyn-${physicalId}-${id}`;
-  // The layer the canary records must be the one named for it; any other
-  // spelling is one cdkd has not measured, so it names nothing.
   if (!layerArn.includes(`:layer:${layerName}:`)) return;
   const cmd = pasteableAwsCommand(deps.mask);
   const region = deps.region;
   sink.billing = 'each layer version is kept as Lambda code storage until it is deleted';
-  // After the delete, under the report's own deadline signal (never the pre-delete read's).
   const lambda = deps.clients.lambda();
   sink.after = async (signal) => {
     const versions: number[] = [];
@@ -512,11 +419,6 @@ async function canaryCompanions(
   };
 }
 
-/**
- * `AWS::EFS::FileSystem` (replication source): measured on #8546. Read
- * before the delete, which removes the replication and with it the only
- * link from the source to its destination.
- */
 async function efsReplicaCompanions(
   physicalId: string,
   properties: Record<string, unknown> | undefined,
@@ -533,21 +435,12 @@ async function efsReplicaCompanions(
   sink.unidentified.push(...found.unidentified);
 }
 
-/**
- * `AWS::RDS::DBInstance` on the Cloud Control route (a template property
- * routes it there, and the delete is not handed to the SDK provider):
- * measured on #8546 (`providers/rds/replicated-backups.ts`, the SDK route's
- * twin). The replicated automated backups stay `retained` in the other region.
- */
 async function rdsReplicatedBackupCompanions(
   physicalId: string,
   properties: Record<string, unknown> | undefined,
   deps: DeleteCompanionDeps,
   sink: CompanionSink
 ): Promise<void> {
-  // Only a record declaring a replication region pays the describe, as on the
-  // SDK route (`instance-delete.ts`): an ordinary delete makes no extra call.
-  // A replication started outside the template is not read here.
   if (!declaresBackupReplication(properties)) return;
   let response: { DBInstances?: DBInstance[] };
   try {
@@ -575,11 +468,6 @@ async function rdsReplicatedBackupCompanions(
   }
 }
 
-/**
- * `AWS::ECR::ReplicationConfiguration`: measured on #8546 (see
- * `ecr-replica-companions.ts`). The rules are read before the delete empties
- * them; the destination repositories after nothing else links them.
- */
 async function ecrReplicaCompanions(
   physicalId: string,
   properties: Record<string, unknown> | undefined,
@@ -603,13 +491,6 @@ async function ecrReplicaCompanions(
   sink.unidentified.push(...found.unidentified);
 }
 
-/**
- * The types whose ordinary delete is MEASURED to leave a service-created
- * resource. `tests/unit/provisioning/cc-delete-companion-population-8232.test.ts`
- * fails when a type of the population has neither a row here, a
- * {@link DELETE_LEAVES_NOTHING} verdict, nor a line in the unreviewed baseline.
- */
-/** The find-it hints' commands, through the same gate as every printed command. */
 const hint = pasteableAwsCommand();
 
 export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>> = {
@@ -665,10 +546,7 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
       `ECR names them as the source repositories`,
     evidence:
       '#8546: Cloud Control delete put an empty configuration; the replicated repository and its image stayed',
-    // The delete only empties the configuration: a failed attempt changed nothing.
     namesSameServiceCopy: true,
-    // Nothing records when replication began, so a same-named repository
-    // cannot be told from one replication created.
     survivorsMayBeTheUsers: true,
   },
   'AWS::RDS::DBInstance': {
@@ -687,10 +565,6 @@ export const DELETE_COMPANION_ROWS: Readonly<Record<string, DeleteCompanionRow>>
   ...SECURITY_LAKE_ROWS,
 };
 
-/**
- * Types of the population whose ordinary delete was measured to leave
- * nothing the service created, keyed by type, valued by the evidence.
- */
 export const DELETE_LEAVES_NOTHING: Readonly<Record<string, string>> = {
   'AWS::DocDB::DBCluster':
     '#8543: Cloud Control delete of a cluster created with ManageMasterUserPassword sent ' +
@@ -706,32 +580,14 @@ interface Logger {
   warn(message: string): void;
 }
 
-/**
- * What the pre-delete read found: the survivors, or that it could not
- * identify them (said only once the delete succeeded).
- */
 export type CompanionCapture =
   | { kind: 'identified'; captured: CapturedCompanions; region: string }
   | { kind: 'unidentified'; summary: string; region: string };
 
-/**
- * How long a failed attempt's read is reused by the next attempt: past the
- * engine's whole retry schedule (`withRetry`, eight backoffs of at most 8 s),
- * so a retry reuses it and a later, separate delete reads again.
- */
 export const COMPANION_RETRY_REUSE_MS = 5 * 60_000;
 
-/** The bound on the whole pre-delete read, so a hanging read cannot eat the delete's own wait. */
 export const COMPANION_READ_TIMEOUT_MS = 30_000;
 
-/**
- * Reads what the delete will leave, before it runs. Never throws and never
- * warns. A read that fails or misses its deadline keeps what it already
- * identified, with a "not identified" note for the rest; one that identified
- * nothing answers `unidentified`, reported after the delete. `undefined`
- * when the type has no row or the read found nothing. At the deadline the
- * pending reads are aborted.
- */
 export async function captureDeleteCompanions(
   resourceType: string,
   physicalId: string,
@@ -781,7 +637,7 @@ export async function captureDeleteCompanions(
   if (failure !== undefined) {
     unidentified.push(`anything the unfinished read missed (${failure}); ${row.findBy(region)}`);
   }
-  // Copied now: a read still settling after its deadline cannot change it.
+  // Copy now: a read still settling after its deadline must not change the result.
   const survivors = sink.survivors.map((s) => ({ ...s, commands: [...s.commands] }));
   const after = sink.after;
   return {
@@ -796,11 +652,6 @@ export async function captureDeleteCompanions(
   };
 }
 
-/**
- * Warns naming each survivor and the commands that delete it, or how to
- * find them, once the delete succeeded. Never throws. A failed attempt's
- * twin is {@link reportFailedDeleteCompanions}.
- */
 export async function reportDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
@@ -853,17 +704,11 @@ export async function reportDeleteCompanions(
     safeMsg`Deleted ${logicalId} (${resourceType}), but ${service} created resources for it that ` +
       safeMsg`the delete leaves in AWS, as CloudFormation's delete does; cdkd does not delete them, ` +
       safeMsg`and ${captured.billing}. Delete them yourself if nothing else uses them:\n` +
-      // Each line is built by `safeMsg` above; only cdkd's own breaks join them.
       safeMsg`${asIsMessage(lines.join('\n'))}` +
       (captured.order !== undefined ? safeMsg`\n  ${captured.order}` : '')
   );
 }
 
-/**
- * go-to-k/cdkd#8546: the success of a retry whose failed attempt already
- * named the survivors: says the delete is done and points at that list,
- * rather than printing it twice.
- */
 export function reportDeleteCompanionsNamedEarlier(
   resourceType: string,
   logicalId: string,
@@ -892,14 +737,6 @@ function survivorLines(
   ];
 }
 
-/**
- * go-to-k/cdkd#8546: the delete failed or was abandoned, possibly after it
- * removed the only link to the survivors (EFS deletes the replication
- * first), so a re-run reads nothing. Names them now, as known before the
- * delete. Only a pre-delete list: an after-the-delete read cannot run here.
- * Answers whether it printed anything, so a retry's success names the
- * survivors itself when it did not.
- */
 export async function reportFailedDeleteCompanions(
   capture: CompanionCapture,
   resourceType: string,
@@ -944,11 +781,8 @@ export async function reportFailedDeleteCompanions(
 }
 
 /**
- * Builds the clients a row reads with FROM the Cloud Control client's own
- * resolved credentials and region, so the read is by construction the same
- * identity and region as the delete. cdkd runs per-stack AWS scopes, so the
- * ACTIVE clients (`ambientClientDefaults()`) can belong to another stack's
- * scope; the rest of the ambient config (proxy, user agent) still applies.
+ * Use the Cloud Control client's credentials and region: the ambient clients can belong to another
+ * stack's scope.
  */
 export async function defaultDeleteCompanionDeps(
   cloudControl: Sender & {

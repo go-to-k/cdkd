@@ -19,27 +19,8 @@ import type { DeployEngine } from '../../deploy-engine.js';
 import { isPinnedToCcApi } from '../routing.js';
 
 /**
- * go-to-k/cdkd#7324: the engine's guarantee that no update it sends renames
- * an IAM role or managed policy inside the provider's `update()` (which
- * deletes the old copy before the deploy succeeds, whatever its
- * `UpdateReplacePolicy`). The plan marks the renames it can see
- * (`markPrefixRenames`); this catches an update the plan did not mark: a row
- * whose only change is a `NoEcho` value that turned out to have moved, a
- * record on Cloud Control (whose update never renames, so the diff leaves it)
- * that this update returns to its SDK provider (both types are `sdk-coverage`
- * sticky exemptions), or a row the engine updates on its own (a reader an
- * in-place replacement promotes mid-deploy, a lost child of a re-created
- * parent). Found where the update's route is known (the decision
- * `updateInPlace` takes, with no AWS call), it is replaced create-first like a
- * planned one, after the late questions a replacement only the deploy could
- * see gets (`approveLate`: the cross-prefix check and `--require-approval`).
- * Declined, nothing is sent: the update would rename it.
- *
- * A row the diff marked, one already replacing, or one of a type without a
- * declared-name property returns at the first checks; a type whose update
- * never renames returns at the record lookup's type check, so only a role or
- * managed policy pays a name derivation, and only a pending rename a routing
- * decision.
+ * A rename inside update() deletes the old IAM role/policy before the deploy succeeds, so replace
+ * create-first instead.
  */
 export async function routeUnplannedPrefixRename(
   engine: DeployEngine,
@@ -51,7 +32,6 @@ export async function routeUnplannedPrefixRename(
     resolvedProps: Record<string, unknown>;
     replacing: boolean;
     approveLate: (pc: PropertyChange) => Promise<boolean>;
-    /** Called on a decline: a cross-prefix refusal must not also count the resource kept. */
     uncountCrossPrefixKept: () => void;
   }
 ): Promise<void> {
@@ -99,8 +79,5 @@ export async function routeUnplannedPrefixRename(
     safeMsg`  ${logicalId} (${change.resourceType}) is updated by its SDK provider, which renames it (${prefixRenameReason(direction)}): replacing it create-first. The plan could not show this replacement.`
   );
   change.prefixRename = direction;
-  // The plan promoted none of its readers: they are promoted when its node
-  // completes, as an in-place row's that ended under a new id
-  // (`enqueueReadersOfInPlaceReplacement`).
   engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
 }

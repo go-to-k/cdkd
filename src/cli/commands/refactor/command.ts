@@ -127,7 +127,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     );
   }
 
-  // Read before any AWS call, so a malformed file costs nothing.
   let environments: MappingEnvironment[] = [];
   if (options.overrideFile !== undefined) {
     let text: string;
@@ -163,8 +162,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     ...(options.profile && { profile: options.profile }),
   });
   setAwsClients(awsClients);
-  // go-to-k/cdkd#8796: per-stack-region clients for the deploy pre-flight's
-  // reads the refusal preview below makes, as the deploy runs them.
   const regionClients = new Map<string, AwsClients>();
   const inRegion =
     (scopeRegion: string) =>
@@ -199,7 +196,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     };
     const { stacks: allStacks, failedLookups } = await synthesizer.synthesize(synthOptions);
     const targetStacks = selectStacks(allStacks, stacks, options);
-    // A failed context lookup blocks only the stacks it refactors (go-to-k/cdkd#5807).
     refuseFailedLookups(targetStacks, allStacks, failedLookups);
     await synthesizer.expandMacrosForStacks(targetStacks, synthOptions);
 
@@ -235,7 +231,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
     };
     const assetModeContext = createLazyAssetModeContext(assetModeOptions);
     const resolveAssetRedirect = createAssetRedirectResolver(assetModeOptions, assetModeContext);
-    // Issue #6421: bound as `cdkd deploy` binds them.
     const bindLegacyAssets = createLegacyAssetParameterBinder(assetModeContext);
     let callerAccount: string | undefined;
     const accountOf = async (stackInfo: StackInfo): Promise<string> => {
@@ -244,9 +239,8 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
       return callerAccount;
     };
 
-    // An earlier `cdkd refactor` interrupted mid-move (go-to-k/cdkd#5212):
-    // finish every one involving a selected stack before ANY stack is
-    // planned, since finishing one writes its destination's record too.
+    // Finish interrupted moves before planning ANY stack: finishing one also writes the
+    // destination's record.
     const selectedStacks: Array<{ stackName: string; region: string }> = [];
     for (const stackInfo of targetStacks) {
       selectedStacks.push({
@@ -297,7 +291,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
 
     const plans: StackRefactorPlan[] = [];
     const planStacks = new Map<StackRefactorPlan, StackInfo>();
-    // go-to-k/cdkd#6146: one set of NoEcho value MACs per stack for the run.
     const noEchoMacCache: NoEchoMacCache = new Map();
     const macWriteOnlyLookups: MacWriteOnlyLookups = new Map();
     for (const stackInfo of targetStacks) {
@@ -342,10 +335,8 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
             ...(stackInfo.account && { consumerAccount: stackInfo.account }),
             noEchoMacCache,
             macWriteOnlyLookups,
-            // go-to-k/cdkd#7057: the deploy's zone read, in the stack's region.
             readLiveDbInstanceZone: (id) => readDbInstanceAvailabilityZone(id, stackRegion),
             refusalRecovery: recovery,
-            // go-to-k/cdkd#8796: the deploy's template pre-flight refuses too.
             preflight: { registry, inStackRegion: inRegion(stackRegion) },
             inheritSecretBearingTemplate: false,
             previewMaskedInputs: true,
@@ -368,8 +359,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
       planStacks.set(plan, stackInfo);
     }
 
-    // Moves between stacks (go-to-k/cdkd#5202), over the rows no in-stack
-    // rename took. Only a run that selected two or more stacks can move.
     const accountByPlan = new Map<StackRefactorPlan, string>();
     if (plans.length > 1) {
       for (const plan of plans) accountByPlan.set(plan, await accountOf(planStacks.get(plan)!));
@@ -383,7 +372,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
           )
         : { moves: [], differing: [], refused: [], ambiguous: [] as AmbiguousMoveGroup[] };
     if (plans.length <= 1 && environments.length > 0) {
-      // A named move with fewer than two stacks selected can never apply.
       const lone = moveOverridesOf(
         environments,
         new Set(plans.length === 1 ? [await accountOf(planStacks.get(plans[0]!)!)] : []),
@@ -464,7 +452,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
       }
     }
     if (movePlan.moves.length > 0) {
-      // Every stack of the run as one unit: a move writes two records.
       await withDeferredInterrupts(
         () =>
           applyMoveGroup({
@@ -534,7 +521,6 @@ export async function refactorCommand(stacks: string[], options: RefactorOptions
   }
 }
 
-/** Stack selection, as `cdkd diff` selects. */
 function selectStacks(
   allStacks: StackInfo[],
   stacks: string[],

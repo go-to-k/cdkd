@@ -1,21 +1,6 @@
 /**
- * go-to-k/cdkd#7946: the `AWS::Lambda::MicrovmImage` values the provider's
- * mappers cannot read. `buildCommonImageInput`'s mappers used to drop them
- * (an update then rebuilt from the rest: a non-list `EnvironmentVariables`
- * cleared the live variables), so the image was built without the declared block (or
- * element) and the deploy reported success. CloudFormation refuses each one
- * at template validation (us-west-2, 2026-12-10: `Logging: 'x'` -> "expected
- * type: JSONObject, found: String"; `CpuConfigurations: ['ARM_64']` -> the
- * same at `CpuConfigurations/0`; `MinimumMemoryInMiB: 'abc'` -> "expected
- * type: Integer, found: String").
- *
- * Not here, because CloudFormation accepts them (same measurement): a
- * `Logging` object that is neither `Disabled: true` nor a `CloudWatch` block
- * (`{}`, `{Disabled: false}`) builds the image with the default CloudWatch log
- * group, on create and on an update from `Disabled: true`, and the request
- * that omits `logging` gets the same from Lambda. A MISSING required member
- * (`Architecture`, `MinimumMemoryInMiB`) is left to the deploy's
- * nested-required pre-flight (the type is CloudFormation-enforced there).
+ * Do not refuse `Logging: {}` or `{Disabled: false}`: CloudFormation accepts them (default log
+ * group).
  */
 
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -29,27 +14,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // cfn-verdict: lambda-microvm-image-shape (dated in scripts/cfn-verdicts.ts, #8006)
-/**
- * An integer, or a decimal integer string (a resolved `Ref` to a Number
- * parameter): `coerceCfnInteger`, so `'3.5'` / `'1e2'` / `' 32 '`, which
- * CloudFormation's Integer type refuses, are refused here too.
- */
 function isInteger(value: unknown): boolean {
   return coerceCfnInteger(value) !== undefined;
 }
 
-/**
- * The first unreadable value, phrased for an error, or `undefined`. Unlike the
- * EMR refusal it does not look at what changed: CloudFormation validates the
- * whole template, so an unchanged malformed value (an older record on a
- * tags-only update) is refused too.
- */
+/** Refuse even an unchanged malformed value: CloudFormation validates the whole template. */
 export function microvmImageShapeRefusal(properties: Record<string, unknown>): string | undefined {
   const logging = properties['Logging'];
   if (logging != null) {
     if (!isPlainRecord(logging)) return 'Logging must be an object';
-    // `Disabled` is read with `coerceCfnBoolean` (a String parameter `Ref`
-    // resolves to `'true'`); anything else would silently enable logging.
     const disabled = configBooleanRefusal(logging, 'Disabled', 'Logging');
     if (disabled !== undefined) return disabled;
     const cloudWatch = logging['CloudWatch'];
@@ -116,11 +89,6 @@ export function microvmImageShapeRefusal(properties: Record<string, unknown>): s
   return undefined;
 }
 
-/**
- * Refuse an unreadable value before any AWS call: non-retryable, and on an
- * update refused-before-applying. A state replay cannot edit its record, so
- * it warns and the mappers leave the value out, as before.
- */
 export function refuseUnreadableMicrovmImageShape(
   properties: Record<string, unknown>,
   site: {

@@ -1,11 +1,6 @@
-/**
- * go-to-k/cdkd#7977: `DLMLifecyclePolicyProvider.readResourceAbsence`, here
- * for the provider file's size cap.
- */
 import { GetLifecyclePolicyCommand, type DLMClient } from '@aws-sdk/client-dlm';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 
-/** Whether no policy has the DLM-minted id `physicalId` (`GetLifecyclePolicy` ResourceNotFoundException). */
 export async function readLifecyclePolicyAbsence(
   client: DLMClient,
   physicalId: string,

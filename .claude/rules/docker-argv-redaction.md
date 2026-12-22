@@ -43,6 +43,6 @@ command line into `err.message`, so a failure echoes the argv.
   not a pure port is masked as `user:password`, and a `@` in a LATER part fails
   the param.
 - **One spelling only**: `ARGV_VALUE_TOKEN_RE` is BUILT from
-  `ARGV_VALUE_BEARING_FLAGS`, whose JSDoc says which flags stay unmasked.
+  `ARGV_VALUE_BEARING_FLAGS`.
 - Backstop: `tests/unit/local/docker-argv-redaction-fence.test.ts`, anchored on
   the CATCH BLOCK.

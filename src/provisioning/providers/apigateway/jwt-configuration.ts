@@ -1,18 +1,7 @@
 import type { JwtConfiguration, JwtConfigurationInput } from '@aws-sdk/client-api-gateway';
 
-/**
- * `AWS::ApiGateway::Authorizer` `JwtConfiguration` (a `JWT` authorizer,
- * go-to-k/cdkd#6690) between the CFn and SDK spellings.
- *
- * Measured us-east-1, 2026-11-21: `UpdateAuthorizer` takes the block only as a
- * whole-object `replace /jwtConfiguration` whose value is the SDK-shaped JSON
- * (a child path is refused), refuses `remove /jwtConfiguration`, and drops it
- * by itself when `/type` leaves `JWT`. `GetAuthorizer` adds a read-only
- * `jwksUri` per issuer, which CloudFormation does not model.
- */
 export function toSdkJwtConfiguration(value: unknown): JwtConfigurationInput | undefined {
   if (value === undefined || value === null) return undefined;
-  // Anything but an object is CloudFormation's to refuse; send it as given.
   if (!isRecord(value)) return value as JwtConfigurationInput;
   return {
     issuers: mapList(value['Issuers'], (issuer) => ({
@@ -31,7 +20,6 @@ export function toSdkJwtConfiguration(value: unknown): JwtConfigurationInput | u
   } as JwtConfigurationInput;
 }
 
-/** The CFn spelling of what `GetAuthorizer` reports, `jwksUri` left out. */
 export function fromSdkJwtConfiguration(config: JwtConfiguration): Record<string, unknown> {
   return {
     Issuers: (config.issuers ?? []).map((issuer) => ({

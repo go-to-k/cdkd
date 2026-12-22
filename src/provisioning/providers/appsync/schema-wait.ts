@@ -13,46 +13,12 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
-/** The longest pause between two `GetSchemaCreationStatus` reads. */
 export const SCHEMA_POLL_MAX_INTERVAL_MS = 5_000;
-/** The wait's cap; an explicit `--resource-timeout` can only lower it (half of it). */
 export const SCHEMA_WAIT_MAX_MS = 15 * 60_000;
 
-/** The statuses AppSync reports once the schema it was given is in place. */
 const APPLIED = new Set(['SUCCESS', 'ACTIVE']);
 
-/**
- * Wait for the schema a `StartSchemaCreation` just submitted to be applied
- * (go-to-k/cdkd#7127). AppSync applies it asynchronously: until
- * `GetSchemaCreationStatus` leaves `PROCESSING` the API still serves the
- * previous schema, and a schema AppSync refuses ends `FAILED`. CloudFormation
- * waits the same way and fails the resource (`NotStabilized`) on `FAILED`.
- *
- * Without the wait the observed-baseline capture read the previous schema (so
- * `cdkd drift --revert` pushed it back, and AppSync dropped the resolvers of
- * the fields it lacks), and a refused schema deployed with exit 0.
- *
- * `--no-wait` does not skip it: this is the resource's own completion, not
- * stabilization — a `FAILED` schema IS a failed create or update.
- *
- * Every status other than `PROCESSING` (or none) ends the wait. `SUCCESS` /
- * `ACTIVE` mean applied; `FAILED`, `NOT_APPLICABLE` ("no schema creation is
- * ongoing", which right after a start leaves the outcome unknown) and
- * `DELETING` (the API is going away) fail the resource with AWS's `details`,
- * which go to `debug` through `mask` — the thrown message is persisted, so it
- * carries the `--verbose` pointer (go-to-k/cdkd#2319). A throttled or
- * transient read re-polls.
- *
- * `startStatus` is the `status` `StartSchemaCreation` answered, the first
- * observation of THIS submission. It seeds the last-status report only: every
- * outcome, a refusal included, is decided by a poll (only `PROCESSING` has been
- * measured as a start answer).
- *
- * Bounded by {@link SCHEMA_WAIT_MAX_MS}, lowered to half an explicit
- * `--resource-timeout` so this message wins over the outer deadline — the
- * formula of the Connect / VPC endpoint / Pipes waits, so a raised flag never
- * shortens the wait — and Ctrl-C aware.
- */
+/** AppSync applies schemas asynchronously and may end FAILED, so wait even under --no-wait. */
 export async function waitForSchemaCreation(
   this: AppSyncProvider,
   apiId: string,

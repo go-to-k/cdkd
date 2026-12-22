@@ -23,11 +23,7 @@ import { generatedNameFor } from '../../resource-name.js';
 import { isReadableTagList } from './shared.js';
 import { mapMskSourceConfiguration } from './describe-to-cfn.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call. It makes no call, so a destroy-then-create replacement runs it before
- * deleting the old delivery stream (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a replacement runs this before deleting the old stream. */
 export function createPreflight(
   this: FirehoseProvider,
   logicalId: string,
@@ -35,8 +31,6 @@ export function createPreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): { mskSource: MSKSourceConfiguration | undefined } {
-  // The same Tags read the update path uses: a malformed list would reach
-  // `tags.map` in `create()` (go-to-k/cdkd#3948).
   if (!isReadableTagList(properties['Tags'])) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -48,8 +42,6 @@ export function createPreflight(
     );
   }
 
-  // go-to-k/cdkd#5636: a ReadFromTimestamp CloudFormation refuses (anything
-  // but epoch milliseconds) is refused here, before any AWS call.
   const mskSource =
     properties['MSKSourceConfiguration'] === undefined
       ? undefined
@@ -62,9 +54,6 @@ export function createPreflight(
   return { mskSource };
 }
 
-/**
- * Create a Firehose delivery stream
- */
 export async function create(
   this: FirehoseProvider,
   logicalId: string,
@@ -80,30 +69,24 @@ export async function create(
 
   const { mskSource } = createPreflight.call(this, logicalId, resourceType, properties, context);
 
-  // go-to-k/cdkd#4583: the stream's name once CreateDeliveryStream returned
-  // (no self-cleanup), so a later failure can name it for rollback.
+  // Set only once CreateDeliveryStream returns, so a later failure can name the created stream for
+  // rollback.
   let createdStreamName: string | undefined;
   try {
     const input: CreateDeliveryStreamCommandInput = {
-      // go-to-k/cdkd#5095: a stack with an instance id generates the name;
-      // a legacy stack keeps the bare logical id.
       DeliveryStreamName:
         deliveryStreamName || generatedNameFor('AWS::KinesisFirehose::DeliveryStream', logicalId),
       DeliveryStreamType:
         deliveryStreamType as CreateDeliveryStreamCommandInput['DeliveryStreamType'],
     };
 
-    // go-to-k/cdkd#5636: create-only in the CloudFormation schema, so a
-    // change plans a replacement and update() never sends it.
     if (mskSource !== undefined) input.MSKSourceConfiguration = mskSource;
 
-    // Map S3DestinationConfiguration (CFn PascalCase -> SDK format)
     if (properties['S3DestinationConfiguration']) {
       const s3Config = properties['S3DestinationConfiguration'] as Record<string, unknown>;
       input.S3DestinationConfiguration = this.mapS3DestinationConfiguration(s3Config);
     }
 
-    // Map ExtendedS3DestinationConfiguration
     if (properties['ExtendedS3DestinationConfiguration']) {
       const extS3Config = properties['ExtendedS3DestinationConfiguration'] as Record<
         string,
@@ -113,7 +96,6 @@ export async function create(
         this.mapExtendedS3DestinationConfiguration(extS3Config);
     }
 
-    // Map KinesisStreamSourceConfiguration
     if (properties['KinesisStreamSourceConfiguration']) {
       const kinesisConfig = properties['KinesisStreamSourceConfiguration'] as Record<
         string,
@@ -126,8 +108,6 @@ export async function create(
       };
     }
 
-    // go-to-k/cdkd#2762: create-only in the CloudFormation schema, so a
-    // change plans a replacement and update() never sends it.
     if (properties['DirectPutSourceConfiguration'] !== undefined) {
       const directPut = properties['DirectPutSourceConfiguration'] as Record<string, unknown>;
       input.DirectPutSourceConfiguration = {
@@ -135,7 +115,6 @@ export async function create(
       };
     }
 
-    // Map HttpEndpointDestinationConfiguration
     if (properties['HttpEndpointDestinationConfiguration']) {
       const httpConfig = properties['HttpEndpointDestinationConfiguration'] as Record<
         string,
@@ -180,7 +159,6 @@ export async function create(
       } as HttpEndpointDestinationConfiguration;
     }
 
-    // Map RedshiftDestinationConfiguration
     if (properties['RedshiftDestinationConfiguration']) {
       const rsConfig = properties['RedshiftDestinationConfiguration'] as Record<string, unknown>;
       input.RedshiftDestinationConfiguration = {
@@ -215,7 +193,6 @@ export async function create(
       } as RedshiftDestinationConfiguration;
     }
 
-    // Map ElasticsearchDestinationConfiguration
     if (properties['ElasticsearchDestinationConfiguration']) {
       const esConfig = properties['ElasticsearchDestinationConfiguration'] as Record<
         string,
@@ -255,7 +232,6 @@ export async function create(
       } as ElasticsearchDestinationConfiguration;
     }
 
-    // Map AmazonopensearchserviceDestinationConfiguration
     if (properties['AmazonopensearchserviceDestinationConfiguration']) {
       const aosConfig = properties['AmazonopensearchserviceDestinationConfiguration'] as Record<
         string,
@@ -295,7 +271,6 @@ export async function create(
       } as AmazonopensearchserviceDestinationConfiguration;
     }
 
-    // Map SplunkDestinationConfiguration
     if (properties['SplunkDestinationConfiguration']) {
       const splunkConfig = properties['SplunkDestinationConfiguration'] as Record<string, unknown>;
       input.SplunkDestinationConfiguration = {
@@ -329,7 +304,6 @@ export async function create(
       } as SplunkDestinationConfiguration;
     }
 
-    // Map AmazonOpenSearchServerlessDestinationConfiguration
     if (properties['AmazonOpenSearchServerlessDestinationConfiguration']) {
       const aossConfig = properties['AmazonOpenSearchServerlessDestinationConfiguration'] as Record<
         string,
@@ -363,14 +337,12 @@ export async function create(
       } as AmazonOpenSearchServerlessDestinationConfiguration;
     }
 
-    // go-to-k/cdkd#5636
     if (properties['IcebergDestinationConfiguration']) {
       input.IcebergDestinationConfiguration = this.mapIcebergDestinationConfiguration(
         properties['IcebergDestinationConfiguration'] as Record<string, unknown>
       );
     }
 
-    // Map DeliveryStreamEncryptionConfigurationInput
     if (properties['DeliveryStreamEncryptionConfigurationInput']) {
       const encConfig = properties['DeliveryStreamEncryptionConfigurationInput'] as Record<
         string,
@@ -384,7 +356,6 @@ export async function create(
       } as DeliveryStreamEncryptionConfigurationInput;
     }
 
-    // Map Tags
     const tags = properties['Tags'] as Array<{ Key: string; Value: string }> | undefined;
     if (tags && tags.length > 0) {
       input.Tags = tags.map((t) => ({ Key: t.Key, Value: t.Value })) as Tag[];
@@ -398,13 +369,12 @@ export async function create(
       response.DeliveryStreamARN?.split('/').pop() ||
       '';
     createdStreamName = physicalId;
-    reportCreatedResource(logicalId, resourceType, physicalId); // go-to-k/cdkd#5511
+    reportCreatedResource(logicalId, resourceType, physicalId);
     const arn = response.DeliveryStreamARN;
 
     this.logger.debug(`Successfully created Firehose delivery stream ${logicalId}: ${physicalId}`);
 
-    // Wait for delivery stream to become ACTIVE before returning.
-    // SubscriptionFilter and other dependents fail if the stream is still CREATING.
+    // SubscriptionFilter and other dependents fail while the stream is still CREATING.
     await this.waitForActive(
       physicalId,
       logicalId,
@@ -434,8 +404,6 @@ export async function create(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the stream exists and no state record will hold it;
-    // never before CreateDeliveryStream returned (another owner's name).
     if (createdStreamName !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdStreamName);
     }

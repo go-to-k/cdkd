@@ -1,11 +1,6 @@
 /**
- * go-to-k/cdkd#8604: a record written before #8604 holds an
- * `AWS::CloudWatch::AnomalyDetector`'s descriptor where the AWS id belongs.
- * When the heal cannot read the id (a denied or failed read, no detector
- * listed, a read reporting none, or no read on this path), `Ref` / `Fn::GetAtt`
- * keep serving the descriptor, the value they served before #8604: refusing
- * would break a stack that deploys today under a restricted role. The serve is
- * warned once per resource and resolver, naming the cause.
+ * Old AnomalyDetector records hold a descriptor, not the AWS id. If the heal fails, serve it with
+ * a warning: refusing would break deploys.
  */
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -23,7 +18,6 @@ import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
 const warned = new WeakMap<IntrinsicFunctionResolver, Set<string>>();
 
-/** Why the heal served no AWS id, and the step that fits it, worded from its outcome. */
 function explain(
   resolver: IntrinsicFunctionResolver,
   outcome: StaleAttributeHealOutcome | undefined,
@@ -61,11 +55,6 @@ function explain(
   }
 }
 
-/**
- * Warn, once per resource, that `resource`'s id attribute is served as the
- * pre-#8604 descriptor. No-op for anything but a pre-#8604 AnomalyDetector
- * record's id attribute.
- */
 export function warnAnomalyDetectorDescriptorServed(
   resolver: IntrinsicFunctionResolver,
   resource: ResourceState,
@@ -75,7 +64,6 @@ export function warnAnomalyDetectorDescriptorServed(
   context: ResolverContext
 ): void {
   if (!ANOMALY_DETECTOR_ID_ATTRIBUTES.includes(attributeName)) return;
-  // Any id attribute: the record's physical id stands in for the copy it holds.
   if (
     !isLegacyAnomalyDetectorIdAttribute(
       resource.resourceType,

@@ -4,30 +4,10 @@ import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-repla
 import { schemaPathOverlaps } from './cc-patch-model.js';
 
 /**
- * go-to-k/cdkd#8798: an empty-member refusal (#7799 / #8033) whose member is at
- * or below a create-only path of the type's registry schema.
- *
- * Cloud Control applies every update on top of its read model. An Omics
- * workflow's model holds `ParameterTemplate.<input>.Description: ""` (a WDL
- * input with no description), which the schema's `+` pattern refuses, so every
- * patch is refused. The re-send without the member changes the create-only
- * `ParameterTemplate`, which Cloud Control refuses as `NotUpdatable` (measured,
- * as were the member's parent entry and the whole key), and that refusal read
- * as "CloudFormation replaces the resource", which is false.
- *
- * Decided on the member's path, not on the constraint: removing a member at or
- * below a create-only path changes that path's value. An empty member ABOVE
- * one holds nothing at it, so its removal changes no create-only value and is
- * re-sent as before. Only the schema's own paths count: the spec-replacement
- * rows both lookups add (#7070) are properties Cloud Control updates in place
- * (as `cli/commands/drift/revert-create-only.ts` filters them).
+ * Removing a member at or below a create-only path is refused as NotUpdatable. Count schema paths
+ * only, not spec-replacement rows.
  */
 
-/**
- * The `members` (model paths, array indices as digits) at or below one of
- * `resourceType`'s schema create-only paths (`*` for any index). The lookup is
- * cdkd's cached `DescribeType`, which falls back to the committed snapshot.
- */
 export async function membersUnderCreateOnly(
   resourceType: string | undefined,
   members: ReadonlyArray<readonly string[]>,
@@ -43,7 +23,6 @@ export async function membersUnderCreateOnly(
     .map((member) => [...member]);
 }
 
-/** Whether `root` holds `tokens` as an own member, every ancestor an object or array. */
 export function holdsMember(root: unknown, tokens: readonly string[]): boolean {
   let node = root;
   for (const token of tokens) {
@@ -53,10 +32,7 @@ export function holdsMember(root: unknown, tokens: readonly string[]): boolean {
   return true;
 }
 
-/**
- * The cause appended to the refusal when a member is under a create-only path.
- * Names only paths (each segment through `displayIdent`), never a value.
- */
+/** Name paths only, never values. */
 export function createOnlyEmptyMemberCause(members: ReadonlyArray<readonly string[]>): string {
   const paths = members.map((m) => m.map((t) => displayIdent(t)).join('.')).join(', ');
   return (
@@ -69,7 +45,6 @@ export function createOnlyEmptyMemberCause(members: ReadonlyArray<readonly strin
   );
 }
 
-/** `error` with `cause` appended to its message (AWS's text stays first); a frozen error as sent. */
 export function withAppendedCause(error: unknown, cause: string): unknown {
   try {
     (error as { message: string }).message += cause;
@@ -79,12 +54,7 @@ export function withAppendedCause(error: unknown, cause: string): unknown {
   return error;
 }
 
-/**
- * go-to-k/cdkd#8062: the cause appended to a refusal the declared gate
- * declined. `tokens` is the member's path; each segment is a schema key or a
- * map key, shown through `displayIdent`. The declared VALUE is never shown: it
- * may be secret-derived.
- */
+/** Never show the declared value: it may be secret-derived. */
 export function declaredEmptyReadBackCause(tokens: readonly string[]): string {
   const path = tokens.map((t) => displayIdent(t)).join('.');
   return (

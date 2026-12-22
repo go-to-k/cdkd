@@ -55,60 +55,11 @@ import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 
-/**
- * AWS Lambda MicroVM Image Provider
- *
- * Implements `AWS::Lambda::MicrovmImage` using the dedicated `lambda-microvms`
- * service SDK (`@aws-sdk/client-lambda-microvms`) — NOT `@aws-sdk/client-lambda`.
- * The MicroVM image APIs (`CreateMicrovmImage` / `GetMicrovmImage` /
- * `UpdateMicrovmImage` / `DeleteMicrovmImage`) live in their own service model.
- *
- * **The build is asynchronous.** `CreateMicrovmImage` returns immediately with
- * the image in `CREATING` state; Lambda then downloads the code artifact zip
- * from S3, runs the Dockerfile, starts the application, and captures a
- * Firecracker snapshot. The image reaches `CREATED` on success or
- * `CREATE_FAILED` on failure (build logs land in CloudWatch under
- * `/aws/lambda-microvms/<name>`). `create()` polls `GetMicrovmImage` until the
- * image reaches `CREATED`. `UpdateMicrovmImage` triggers the same async rebuild
- * (`UPDATING` -> `UPDATED` / `UPDATE_FAILED`).
- *
- * `CDKD_NO_WAIT=true` (or `cdkd deploy --no-wait`) short-circuits the create /
- * update poll and returns immediately with the image ARN. The build continues
- * asynchronously on the AWS side — cdkd will NOT observe a later
- * `CREATE_FAILED`, and an immediate `destroy` may race the in-flight build.
- * The Cloud Control fallback path does NOT honor `--no-wait` (it always polls
- * its request token to a terminal state), so this SDK provider is what makes
- * `--no-wait` effective for this resource type.
- *
- * **Physical id is the image ARN** (`primaryIdentifier` = `/properties/ImageArn`,
- * an AWS-assigned read-only attribute). CFn `Ref` returns the ARN. `Name` is a
- * create-only property, so a `Name` change is routed to REPLACEMENT by cdkd's
- * create-only detection (`getCreateOnlyPropertyPaths`) and never reaches
- * `update()`.
- *
- * **CFn <-> SDK shape translation.** The template carries CloudFormation-schema
- * PascalCase properties (e.g. `CodeArtifact: { Uri }`, `Tags: [{Key, Value}]`,
- * `Logging: { Disabled: true }`); the SDK expects camelCase with different
- * container shapes (`codeArtifact: { uri }`, `tags: Record<string,string>`,
- * `logging: { disabled: {} }`). The mapping helpers below translate each field
- * explicitly so this provider accepts the exact same template the Cloud Control
- * fallback would.
- *
- * **Tags update out-of-band.** `Tags` is `tagUpdatable` but is NOT a field on
- * `UpdateMicrovmImage`, so `update()` reconciles tag changes via `TagResource`
- * / `UntagResource` (no rebuild). A change limited to `Tags` skips the
- * `UpdateMicrovmImage` rebuild entirely; only a build-affecting property change
- * ({@link BUILD_AFFECTING_CFN_KEYS}) issues the async rebuild.
- */
+/** `CDKD_NO_WAIT` returns before the build ends; a later `CREATE_FAILED` goes unobserved. */
 export class LambdaMicrovmImageProvider implements ResourceProvider {
   private client: LambdaMicrovmsClient;
   private logger = getLogger().child('LambdaMicrovmImageProvider');
 
-  // Configurable via env for test runs. Default = 30 min (180 polls x 10s):
-  // a MicroVM image build runs the user's Dockerfile + boots the app +
-  // snapshots, which can take several minutes. `getMinResourceTimeoutMs()`
-  // lifts the deploy engine's per-resource deadline to match so the outer
-  // wrapper never truncates the inner poll.
   private readonly maxPollAttempts = positiveIntFromEnv(
     process.env['CDKD_MICROVM_IMAGE_POLL_ATTEMPTS'],
     180
@@ -163,7 +114,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return this.maxPollAttempts * this.pollIntervalMs;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -173,19 +123,13 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Every check `create()` makes on the bag before its first AWS call; returns
-   * the `CreateMicrovmImage` request it builds.
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     context?: CreateContext
   ): CreateMicrovmImageRequest {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-    // go-to-k/cdkd#7946: a block the mappers below cannot read, ditto.
     refuseUnreadableMicrovmImageShape(properties, {
       logicalId,
       resourceType,
@@ -243,16 +187,12 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
           logicalId
         );
       }
-      // go-to-k/cdkd#5511: reported before any wait.
       reportCreatedResource(logicalId, resourceType, imageArn);
       this.logger.debug(
         `Created MicroVM image ${logicalId}: ${imageArn} (state=${response.state})`
       );
 
       const noWait = process.env['CDKD_NO_WAIT'] === 'true';
-      // Prefer the terminal poll result for the returned attributes (State
-      // CREATED, populated version); under --no-wait fall back to the
-      // still-CREATING create response.
       let latest: GetImageResult = {
         state: response.state,
         latestActiveImageVersion: response.latestActiveImageVersion,
@@ -267,7 +207,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
           `Skipping wait for MicroVM image ${logicalId} (CDKD_NO_WAIT=true). ` +
             `The build continues asynchronously; a CREATE_FAILED will not be observed here.`
         );
-        // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
         deferReadiness(logicalId, resourceType, imageArn, (signal) =>
           this.waitForTerminalState(imageArn, logicalId, 'create', signal)
         );
@@ -291,8 +230,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
         error,
         context?.maskSecrets
       );
-      // go-to-k/cdkd#4583: the image exists once CreateMicrovmImage returned its
-      // ARN (the id delete() takes); name it for --revert-failed.
       if (createdArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdArn);
       throw thrown;
     }
@@ -306,7 +243,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
     refuseUnreadableMicrovmImageShape(properties, {
       logicalId,
@@ -317,13 +253,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     });
     this.logger.debug(`Updating MicroVM image ${logicalId}: ${physicalId}`);
 
-    // Name is create-only; cdkd's create-only detection routes a Name change to
-    // REPLACEMENT before reaching here. Guard defensively: the SDK
-    // UpdateMicrovmImage input has no name field, so a Name change would be
-    // silently dropped if it ever slipped through. A secret-derived Name is
-    // recorded as its `{{resolve:...}}` reference and handed here resolved,
-    // which is no change (go-to-k/cdkd#4275): the masker arm decides, since
-    // the writes below address the image by its ARN and never send the name.
     if (
       properties['Name'] !== previousProperties['Name'] &&
       !(await unchangedBehindSecretReference({
@@ -348,10 +277,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     }
 
     try {
-      // Tags are `tagUpdatable` and are NOT a field on UpdateMicrovmImage —
-      // they are reconciled out-of-band via TagResource / UntagResource, and a
-      // tags-only change must NOT trigger an image rebuild. Reconcile them
-      // first (a build rebuild below re-applies nothing tag-related).
       await this.reconcileTags(
         physicalId,
         resourceType,
@@ -360,9 +285,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
         previousProperties['Tags']
       );
 
-      // Only issue an UpdateMicrovmImage (which triggers an async rebuild) when
-      // a build-affecting property actually changed. A tags-only update skips
-      // the rebuild entirely.
       const buildChanged = BUILD_AFFECTING_CFN_KEYS.some(
         (key) => JSON.stringify(properties[key]) !== JSON.stringify(previousProperties[key])
       );
@@ -398,9 +320,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
         buildRoleArn,
         codeArtifact,
         ...buildCommonImageInput(properties),
-        // UpdateMicrovmImage rebuilds from the full desired config; send
-        // environmentVariables explicitly (`{}` when cleared) so removing the
-        // last variable is applied, not silently dropped.
+        // Send `{}` when cleared, or removing the last variable is silently dropped.
         environmentVariables: mapKeyValueListToRecord(properties['EnvironmentVariables']) ?? {},
       };
 
@@ -415,7 +335,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
           `Skipping wait for MicroVM image ${logicalId} update (CDKD_NO_WAIT=true). ` +
             `The rebuild continues asynchronously.`
         );
-        // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
         deferReadiness(logicalId, resourceType, physicalId, (signal) =>
           this.waitForTerminalState(physicalId, logicalId, 'update', signal)
         );
@@ -470,8 +389,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
         }
         throw error;
       }
-      // DeleteMicrovmImage is asynchronous (DELETING -> DELETED). Poll until the
-      // image is gone so the destroy leaves no orphan behind.
       await this.waitForDeleted(physicalId, logicalId);
       this.logger.debug(`Successfully deleted MicroVM image ${logicalId}`);
     } catch (error) {
@@ -491,7 +408,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     _resourceType: string,
     attributeName: string
   ): Promise<unknown> {
-    // Ref returns the ARN (handled by physicalId); ImageArn is a defensive alias.
     if (attributeName === 'ImageArn') return physicalId;
 
     const resp = await this.client.send(
@@ -513,25 +429,12 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Adopt an existing MicroVM image into cdkd state.
-   *
-   * Override-only: the image ARN must be supplied via `--resource
-   * <logicalId>=<arn>`. There is no auto-lookup — MicroVM images have no
-   * `aws:cdk:path` tag (AWS reserves the `aws:` tag prefix) and a bare `Name`
-   * is rejected by `GetMicrovmImage` ("Invalid ARN format"), so the physical id
-   * must be the image ARN. Returns `null` when the image does not exist.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const arn = input.knownPhysicalId;
     if (!arn) {
-      // No auto-lookup — the user must pass the image ARN via --resource.
       return null;
     }
     if (!arn.startsWith('arn:')) {
-      // Names the `--resource` flag, so the logical id and the supplied id are
-      // shown only when plain (go-to-k/cdkd#4273): inside cdkd's own `'...'`,
-      // a `'` in the id closed the quote and the rest ran when pasted.
       throw new Error(
         `--resource override for ${logicalIdShown(input.logicalId)} must be a MicroVM image ARN ` +
           `(got ${isPlainImportValue(arn) ? `'${arn}'` : VALUE_NOT_SHOWN}). A bare image name is not accepted; use the arn:...:microvm-image:... ARN.`
@@ -546,7 +449,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#7977: whether no image has the ARN `physicalId` (a DELETING one is still there). */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -565,7 +467,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return readAbsenceInRegion(this.client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /** go-to-k/cdkd#8234 / #8527: see `microvmReadbackKeys`. */
   getDriftReadbackKeys(
     _type: string,
     observed?: Readonly<Record<string, unknown>>
@@ -573,17 +474,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return microvmReadbackKeys(observed);
   }
 
-  /**
-   * Read the AWS-current MicroVM image for `cdkd drift`: `Name` from
-   * `GetMicrovmImage`, the build configuration from `GetMicrovmImageVersion`
-   * on the image's active version (go-to-k/cdkd#8510; none is reported for an
-   * image with no active version or one mid-build), and `Tags`
-   * from `ListTags` (the authoritative tag source; the `tags` field of the
-   * Get responses is not guaranteed populated). `properties` (the template)
-   * shapes a declared member AWS fills in (`lambda-microvm-image-read.ts`).
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the image is gone.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -594,13 +484,10 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       const resp = await this.client.send(
         new GetMicrovmImageCommand({ imageIdentifier: physicalId })
       );
-      // While a build runs (a `--no-wait` deploy's capture) the active version
-      // is the one being replaced, so no build configuration is reported.
+      // Mid-build, the active version is the one being replaced, so report no build configuration.
       const settled =
         readUnlessReported(resp.state, 'CREATING') && readUnlessReported(resp.state, 'UPDATING');
       const version = settled ? resp.latestActiveImageVersion : undefined;
-      // A version gone alone (DeleteMicrovmImageVersion) is read as no version;
-      // the image gone between the calls makes ListTags not-found too.
       const [build, tagsResp] = await Promise.all([
         version === undefined
           ? undefined
@@ -630,16 +517,10 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     }
   }
 
-  /** Every managed property is read back (go-to-k/cdkd#8510). */
   getDriftUnknownPaths(_resourceType: string): string[] {
     return [];
   }
 
-  /**
-   * go-to-k/cdkd#8510: a baseline captured before the read returned the build
-   * configuration is completed with the template's values, and a read that
-   * read no version compares no build member (`canonicalizeMicrovmDriftPair`).
-   */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -648,8 +529,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     return canonicalizeMicrovmDriftPair(this, resourceType, baseline, aws, properties);
   }
-
-  // -- helpers -------------------------------------------------------------
 
   private buildAttributes(
     imageArn: string,
@@ -674,12 +553,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     return attributes;
   }
 
-  /**
-   * Poll `GetMicrovmImage` until the image reaches a terminal success state
-   * (`CREATED` after create, `CREATED` / `UPDATED` after update). Throws on the
-   * matching failure state (`CREATE_FAILED` / `UPDATE_FAILED`) or on
-   * poll-cap exhaustion.
-   */
   private async waitForTerminalState(
     imageArn: string,
     logicalId: string,
@@ -712,8 +585,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       await abortableSleep(sleep, this.pollIntervalMs, signal);
     }
 
-    // Names `--resource-timeout`, so the logical id and the ARN are shown only
-    // when plain and the duration is a quoted hole (go-to-k/cdkd#4295).
     throw new Error(
       `MicroVM image ${logicalIdShown(logicalId)} ${isPlainImportValue(imageArn) ? `(${imageArn})` : VALUE_NOT_SHOWN} did not finish ${operation} within ` +
         `${(this.maxPollAttempts * this.pollIntervalMs) / 1000}s. ` +
@@ -721,10 +592,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Poll `GetMicrovmImage` until it 404s (image fully deleted). Throws on
-   * `DELETE_FAILED` or poll-cap exhaustion.
-   */
   private async waitForDeleted(imageArn: string, logicalId: string): Promise<void> {
     for (let attempt = 1; attempt <= this.maxPollAttempts; attempt++) {
       let resp: GetImageResult;
@@ -733,7 +600,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
           new GetMicrovmImageCommand({ imageIdentifier: imageArn })
         )) as GetImageResult;
       } catch (error) {
-        if (error instanceof ResourceNotFoundException) return; // gone
+        if (error instanceof ResourceNotFoundException) return;
         throw error;
       }
       if (resp.state === 'DELETE_FAILED') {
@@ -754,14 +621,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Reconcile the resource's tags to the desired set via TagResource /
-   * UntagResource (diff of the CFn `Tags` list, old vs new). Tags are NOT a
-   * field on UpdateMicrovmImage, so this is the only way a tag change reaches
-   * AWS on update — and it applies without an image rebuild. Both sides are
-   * read through `planTagDiff` (go-to-k/cdkd#3994): an unreadable record
-   * untags nothing.
-   */
   private async reconcileTags(
     physicalId: string,
     resourceType: string,
@@ -788,19 +647,8 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 
   /**
-   * The failure wrap every create / update / delete catch builds. A
-   * `ProvisioningError` raised deeper passes through untouched.
-   *
-   * An AWS-authored failure reaches the message as its CLASS plus the
-   * `--verbose` pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error, or a non-`Error` throw, keeps its text;
-   * the deploy engine masks a thrown message. The delete checks
-   * `ResourceNotFoundException` by type before it wraps.
+   * Thrown messages are persisted: AWS text (may name the caller's role ARN) goes only to debug;
+   * `markRedactedCause` keeps retry classification.
    */
   private wrapError(
     operation: string,
@@ -812,9 +660,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   ): ProvisioningError {
     if (error instanceof ProvisioningError) return error;
     const cause = error instanceof Error ? error : undefined;
-    // The wrapped message can carry a pasteable flag (the poll-cap refusal's
-    // `--resource-timeout`) on this same line, so the logical id is shown only
-    // when plain (go-to-k/cdkd#4295).
+    // The message can carry a pasteable flag, so show the logical id only when plain.
     const build = (text: string): ProvisioningError =>
       new ProvisioningError(
         `Failed to ${operation} MicroVM image ${logicalIdShown(logicalId)}: ${text}`,
@@ -831,12 +677,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 }
 
-/**
- * CFn property names whose change requires an UpdateMicrovmImage call (an async
- * image rebuild). Everything the SDK's UpdateMicrovmImage accepts EXCEPT tags
- * (which reconcile out-of-band via TagResource / UntagResource) and Name
- * (create-only). A change limited to `Tags` skips the rebuild.
- */
 const BUILD_AFFECTING_CFN_KEYS = [
   'BaseImageArn',
   'BaseImageVersion',
@@ -850,24 +690,14 @@ const BUILD_AFFECTING_CFN_KEYS = [
   'AdditionalOsCapabilities',
   'Hooks',
   'EnvironmentVariables',
-  // go-to-k/cdkd#5825: each build is a new image version, encrypted with the
-  // key the request names or, when it names none, an AWS owned key. A change
-  // or a removal therefore rebuilds.
   'KmsKeyIdentifier',
 ] as const;
 
-/**
- * Parse a positive-integer poll-config env var, falling back to `dflt` for an
- * unset / non-numeric / non-positive value (so a garbage override cannot yield
- * `NaN`, which would make the poll loop exit immediately with a spurious
- * timeout).
- */
 function positiveIntFromEnv(value: string | undefined, dflt: number): number {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : dflt;
 }
 
-/** Minimal shape of the `GetMicrovmImage` response fields the provider reads. */
 interface GetImageResult {
   state?: string | undefined;
   latestActiveImageVersion?: string | undefined;
@@ -880,11 +710,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/**
- * Build the optional create/update input fields shared by both operations,
- * translating each from its CloudFormation-schema shape to the SDK shape.
- * Only defined fields are included so the request never carries `undefined`.
- */
 function buildCommonImageInput(
   properties: Record<string, unknown>
 ): Partial<CreateMicrovmImageRequest> {
@@ -927,8 +752,7 @@ function mapCodeArtifact(value: unknown): CodeArtifact | undefined {
 
 function mapLogging(value: unknown): Logging | undefined {
   if (!isRecord(value)) return undefined;
-  // go-to-k/cdkd#7946: CloudFormation coerces a string 'true' (a String
-  // parameter Ref); a strict `=== true` turned it into the default log group.
+  // CloudFormation coerces a string 'true' (a String parameter Ref), so do not use `=== true`.
   if (coerceCfnBoolean(value['Disabled']) === true) return { disabled: {} };
   const cloudWatch = value['CloudWatch'];
   if (isRecord(cloudWatch)) {
@@ -956,22 +780,11 @@ function mapResources(value: unknown): Resources[] | undefined {
     .map((minimumMemoryInMiB) => ({ minimumMemoryInMiB }));
 }
 
-/**
- * Translate the CFn `Hooks` structure (PascalCase keys throughout, all leaf
- * values are strings/numbers) to the SDK `hooks` shape (camelCase keys). Safe
- * to lower-case the first character of every key recursively because Hooks
- * carries no tagged unions and no array-of-record members.
- */
 function mapHooks(value: unknown): Hooks | undefined {
   if (!isRecord(value)) return undefined;
   return lowerFirstKeysDeep(value) as Hooks;
 }
 
-/**
- * Convert a CFn `[{Key, Value}]` list (`EnvironmentVariables`; `Tags` is read
- * through `tag-list.ts`) to the SDK `Record<string, string>` shape. Returns
- * `undefined` for an empty / absent list so the request omits the field.
- */
 function mapKeyValueListToRecord(value: unknown): Record<string, string> | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: Record<string, string> = {};

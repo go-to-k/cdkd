@@ -19,7 +19,6 @@ import type { JournaledWrite } from '../../../deployment/stack-records-scope.js'
 import { PRINCIPAL_READ_CONCURRENCY } from './principal-identity.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
-/** One principal an `AWS::IAM::Policy` create puts its inline policy on. */
 export type InlinePolicyPrincipal = readonly ['role' | 'group' | 'user', string];
 
 const LIST_KEY = { role: 'Roles', group: 'Groups', user: 'Users' } as const;
@@ -36,36 +35,8 @@ const STANDALONE_TYPE = {
 } as const;
 
 /**
- * Refuse an `AWS::IAM::Policy` CREATE whose `PolicyName` a target principal
- * already holds as an inline policy cdkd did not put there
- * (go-to-k/cdkd#7432), as CloudFormation does ("The policy X already exists
- * on the role Y."). `Put{Role,Group,User}Policy` is an upsert: without this
- * the create overwrites another owner's grant and records it as the stack's,
- * so `cdkd destroy` or a rollback then deletes it. Runs before any put.
- *
- * A holder the create may write over:
- * - another record of THIS stack writing that name on that principal (an
- *   `AWS::IAM::Policy` listing it, the principal's own `Policies`, a
- *   standalone `RolePolicy` / `GroupPolicy` / `UserPolicy`): a construct
- *   moved or renamed is created under its new logical id before the old one
- *   is deleted, whose delete keeps the name (go-to-k/cdkd#4156);
- * - this logical id's own leftover: the document a put of THIS dispatch sent
- *   and got no definite answer for (`notePossiblyLanded`), or the one a bag
- *   the stack's rollback journal keeps for an earlier failed or interrupted
- *   attempt sent, on the same principal under the same name;
- * - this logical id's own record: the old policy of its own create-first
- *   replacement (or, on a rollback replay, the forward deploy's copy);
- * - on a rollback replay (`replayingState`), also the replayed journal's
- *   writes. Any other holder refuses there too;
- * - the copy a destroy-then-create replacement is about to delete
- *   (`replaced`, go-to-k/cdkd#7632): the check runs before that delete
- *   through `refuseCreateAfterReads`, while the old copy still holds its name.
- *
- * A read refused with 403 warns and creates, as before this check (the
- * deploying role may lack `iam:Get*Policy`); any other read failure is thrown
- * for the engine's retry, marked as applying nothing.
- * UPDATE is not checked: CloudFormation overwrites there too (measured on
- * the issue).
+ * Put*Policy is an upsert, so this must run before any put to avoid overwriting another owner's
+ * grant.
  */
 export async function assertNoForeignInlinePolicy(args: {
   client: IAMClient;
@@ -76,7 +47,6 @@ export async function assertNoForeignInlinePolicy(args: {
   principals: readonly InlinePolicyPrincipal[];
   replayingState: boolean;
   log: MaskedLogSinks;
-  /** The copy a replacement deletes after this check (go-to-k/cdkd#7632). */
   replaced?: JournaledWrite | undefined;
 }): Promise<void> {
   const { logicalId, policyName, log } = args;
@@ -101,10 +71,6 @@ export async function assertNoForeignInlinePolicy(args: {
         );
         continue;
       }
-      // Anything else (a throttle, a 5xx) is left to the engine's retry, as a
-      // put failure is; nothing was sent, so the attempt is no evidence.
-      // Unless an earlier put of this dispatch may have landed: its bag is the
-      // next deploy's only evidence of that write.
       const readFailure = markHolderReadFailure(error);
       throw getPriorAttempts(logicalId)?.possiblyLanded() === true
         ? readFailure
@@ -153,13 +119,12 @@ export async function assertNoForeignInlinePolicy(args: {
       policyName
     );
     markNonRetryable(refusal);
-    // Nothing was applied, so the journal must not keep this attempt's bag as
-    // evidence; unless an earlier put of this dispatch may have landed.
+    // Nothing applied, so keep this bag out of the journal as evidence, unless an earlier put of
+    // this dispatch may have landed.
     throw ownAttemptMayHaveLanded ? refusal : markRefusedBeforeApplying(refusal);
   }
 }
 
-/** The refusal {@link assertNoForeignInlinePolicy} throws; the create rethrows it as is. */
 export class ForeignInlinePolicyError extends ProvisioningError {}
 
 const holderReadFailures = new WeakSet<object>();
@@ -170,21 +135,12 @@ function markHolderReadFailure(error: unknown): Error {
   return wrapped;
 }
 
-/**
- * Whether `error` is a held-name READ that failed: no put was sent, so it is
- * never a write that may have landed.
- */
 export function isHolderReadFailure(error: unknown): boolean {
   return typeof error === 'object' && error !== null && holderReadFailures.has(error);
 }
 
-/** A principal that holds no inline policy of the name. */
 const ABSENT = Symbol('absent');
 
-/**
- * Every principal's held document, at most {@link PRINCIPAL_READ_CONCURRENCY}
- * reads at a time, each settled before any verdict is acted on.
- */
 async function readHolders(
   client: IAMClient,
   principals: readonly InlinePolicyPrincipal[],
@@ -216,12 +172,7 @@ function capitalized(kind: 'role' | 'group' | 'user'): string {
   return kind[0]!.toUpperCase() + kind.slice(1);
 }
 
-/**
- * The principal's raw (URL-encoded) document for `policyName`; NoSuchEntity
- * when it holds none. `PolicyDocument` is a REQUIRED member of every
- * `Get*Policy` answer, so one without it comes only from a test double, which
- * answers every call alike: it reads as no holder, the pre-#7432 behaviour.
- */
+/** A response without PolicyDocument (only from test doubles) reads as no holder. */
 async function getInlinePolicyDocument(
   client: IAMClient,
   kind: 'role' | 'group' | 'user',
@@ -253,13 +204,6 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
-/**
- * A record of this stack writing `policyName` on the principal, shown for a
- * message; `undefined` for none (`foreign-create-holder.ts`, go-to-k/cdkd#7433:
- * this logical id's own record counts, as the old policy of a create-first
- * replacement). Principal names compare ignoring case (IAM holds them unique
- * that way), policy names exactly.
- */
 function stackRecordHoldingName(
   principal: InlinePolicyPrincipal,
   policyName: string,
@@ -270,7 +214,6 @@ function stackRecordHoldingName(
   );
 }
 
-/** Whether one record or journaled write puts `policyName` on the principal. */
 function writeHoldsName(
   write: JournaledWrite,
   [kind, name]: InlinePolicyPrincipal,
@@ -282,7 +225,6 @@ function writeHoldsName(
   const properties = write.properties ?? {};
   const physicalId = typeof write.physicalId === 'string' ? write.physicalId : '';
   if (write.resourceType === 'AWS::IAM::Policy') {
-    // A pre-#1658 record's id is `<name>:<principal>`.
     const recorded =
       typeof properties['PolicyName'] === 'string'
         ? properties['PolicyName']
@@ -312,11 +254,6 @@ function writeHoldsName(
   return false;
 }
 
-/**
- * Is the held document this logical id's own write: equal in content to what
- * it sends, after a put of this dispatch that may have landed, or naming the
- * same principal and name in a bag the rollback journal keeps for it?
- */
 async function isOwnLeftover(
   logicalId: string,
   [kind, name]: InlinePolicyPrincipal,
@@ -334,7 +271,6 @@ async function isOwnLeftover(
     return false;
   }
   const heldKey = policyContentKey(decoded);
-  // This dispatch's own put, which sent this very document.
   if (lookup.possiblyLanded() && policyContentKey(policyDocument) === heldKey) return true;
   let attempts: ReadonlyArray<Record<string, unknown>>;
   try {
@@ -345,8 +281,6 @@ async function isOwnLeftover(
     );
     return false;
   }
-  // An earlier deploy's failed attempt: what it SENT, which the template may
-  // have changed since.
   const target = name.toLowerCase();
   return attempts.some(
     (bag) =>

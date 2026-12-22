@@ -9,11 +9,6 @@ import { settleReportedCreates } from './helpers.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
 import type { DeployRun } from './run.js';
 
-/**
- * The failed deploy's record fixes made before its first save: lost
- * children of re-created parents, then the deadline-failed creates
- * (go-to-k/cdkd#5835: moved out of `executeDeployment`'s catch).
- */
 export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
   const {
     engine,
@@ -24,30 +19,15 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
     failedOperations,
     reportedCreatesToSettle,
   } = run;
-  // go-to-k/cdkd#4443: a resource AWS stored inside a parent this deploy
-  // destroyed and re-created under the same id went with the old parent;
-  // the UPDATE arm restores it, but this deploy failed before it did. Its
-  // record would survive (the rollback keeps an equal-id parent as done)
-  // and every later deploy would diff it unchanged, so forget it: the next
-  // deploy creates it. Before every save below, the interrupt path's
-  // included.
-  // Written: restored, or any completed operation -- minus a re-put child on
-  // Cloud Control, whose completed update sent nothing.
+  // Before every save, forget lost children this deploy did not write back, or later deploys diff
+  // them as unchanged and never re-create them.
   const written = new Set([
     ...engine.replacementRun.restoredLostChildren,
     ...completedOperations.map((op) => op.logicalId),
   ]);
   for (const logicalId of engine.replacementRun.updatesThatSentNothing) written.delete(logicalId);
-  // A child whose own write was ATTEMPTED and then threw (a deadline race, a
-  // lost response, a definite AWS rejection -- only EC2 marks a refusal as
-  // never applied, so the rest all carry an attempted bag; a multi-holder put
-  // that landed on one holder) may be live in AWS: it keeps its record,
-  // accepting the old fail-open for that narrower set, rather than risk an
-  // untracked live grant. Applied LAST, so nothing above can undo it.
-  // ...except one whose provider reported it sent NOTHING before the throw
-  // (a later step failed): nothing could have reached AWS, so it is
-  // unwritten and forgotten. A child that threw BEFORE that word stays
-  // attempted -- an accepted fail-open (the PR's known edges).
+  // Apply last: an attempted child may be live in AWS and keeps its record, unless its provider
+  // reported it sent nothing.
   const attempted = new Set(
     failedOperations
       .filter(
@@ -63,9 +43,6 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
   ): string | undefined => {
     const type = record.resourceType;
     if (record.provisionedBy === 'cc-api') {
-      // The validator can still refuse it while the template uses a
-      // property the SDK provider does not cover; its refusal names the
-      // `--prefer-sdk-route` that lets it through.
       return engine.providerRegistry.getProviderType?.(type) === 'sdk'
         ? safeMsg`--recreate-via-sdk-provider ${logicalId} (adding the --prefer-sdk-route the refusal names, if it is refused over a property the SDK provider does not cover)`
         : undefined;
@@ -87,25 +64,10 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
   })) {
     const record = newResources[lost.logicalId]!;
     const childType = shownType(record.resourceType);
-    // The one recovery flag the validator accepts for this record, or
-    // none: `validate.ts` refuses --recreate-via-cc-api on a record already
-    // on Cloud Control or a type with no usable Cloud Control route (no
-    // handlers, an SDK opt-out, or a 'cc-broken' type), and
-    // --recreate-via-sdk-provider on an SDK record or a type with no SDK
-    // provider.
+    // Recovery flags offered here must be ones validate.ts accepts for this record.
     const recovery = recoveryFlagFor(lost.logicalId, record);
-    // Kept only while that way back exists. Without one (an SDK-recorded
-    // IAM `Policy`, or a topic or queue policy), keeping
-    // the record would leave a possibly-missing Deny with no recovery, so
-    // the ordinary forget / trim applies: those types' creates are
-    // overwrite-style puts, which the next deploy re-writes whatever landed,
-    // or else the next CREATE collides loudly (a Cloud Control-only alias or
-    // log stream that did land).
-    // A resource merely ATTACHED to the parent (go-to-k/cdkd#4461) is
-    // always trimmed instead: re-attaching is idempotent (`Attach*Policy`,
-    // `AddUserToGroup`; an instance profile that kept its role fails loudly),
-    // while the flag would destroy and re-create the resource itself -- for
-    // a user, revoking its access keys -- to redo one attach.
+    // Keep the record only if a recovery flag exists, else a possibly-missing Deny could never be
+    // restored.
     if (
       attempted.has(lost.logicalId) &&
       recovery !== undefined &&
@@ -119,10 +81,6 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
       );
       continue;
     }
-    // An attempted write forgotten for lack of a recovery flag may still be
-    // live on the parent, and once its record is gone nothing removes it.
-    // The parent is named with its physical id too: that is what a hand
-    // removal in AWS has to look up.
     const parentPhysicalId = displayPhysicalId(
       newResources[lost.parent]?.resourceType,
       newResources[lost.parent]?.physicalId
@@ -150,17 +108,9 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
         safeMsg`  ⚠ ${lost.logicalId} (${childType}) went with a resource this deploy re-created under the same id, and the deploy failed before restoring it: it is gone from AWS and the resource runs without it until the next deploy, which creates it again (its state record is dropped).`
       );
     } else if (survivesParent(record.resourceType)) {
-      // go-to-k/cdkd#4461: the resource exists; only its attachment to the
-      // re-created principal is gone. An attach that partly landed is NOT
-      // in the trimmed record: harmless while the template keeps naming
-      // the principal (the next attach is idempotent), and a delete of the
-      // resource detaches whatever IAM lists, but a list that drops the
-      // principal before the next deploy diffs unchanged and leaves the
-      // landed attachment untracked.
       newResources[lost.logicalId] = {
         ...record,
-        // go-to-k/cdkd#5076: the trimmed lists only drop elements of the
-        // record's own lists, so the copy keeps the bag's redaction marks.
+        // withPropertiesMarksOf keeps the bag's redaction marks on the copy.
         properties: withPropertiesMarksOf(record.properties, {
           ...record.properties,
           ...lost.trimmed,
@@ -180,8 +130,6 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
     } else {
       newResources[lost.logicalId] = {
         ...record,
-        // go-to-k/cdkd#5076: the trimmed lists only drop elements of the
-        // record's own lists, so the copy keeps the bag's redaction marks.
         properties: withPropertiesMarksOf(record.properties, {
           ...record.properties,
           ...lost.trimmed,
@@ -195,11 +143,9 @@ export async function settleFailedDeployRecords(run: DeployRun): Promise<void> {
     }
   }
 
-  // go-to-k/cdkd#5511: as late as possible before the first save, so a
-  // report or retraction an abandoned provider call made after its deadline
-  // is reflected. One made after this point is not.
+  // Run as late as possible before the first save, to catch late reports from abandoned provider
+  // calls.
   await settleReportedCreates(engine, template, failedOperations, reportedCreatesToSettle);
-  // go-to-k/cdkd#8662: after the catch's `recordUnsettledMarks`, before every
-  // journal write of the failure: a mark the update made after its op was built.
+  // Must run after recordUnsettledMarks and before every journal write of the failure.
   stampOwnUpdateMarks(engine, failedOperations);
 }

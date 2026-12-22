@@ -31,22 +31,13 @@ import { randHex } from './docker-run-args.js';
 
 const execFileAsync = promisify(execFile);
 
-/**
- * Resolve every container's `Image` to a tag the runner can pass to
- * `docker run`. The map is keyed by container name; entries are
- * populated in parallel up to the asset-manifest bound (single
- * `docker build` for shared assets is left to docker's own cache).
- */
 export async function prepareImages(
   task: ResolvedEcsTask,
   out: Map<string, string>,
   options: RunEcsTaskOptions
 ): Promise<void> {
   const logger = getLogger().child('ecs-runner');
-  // Sequential is fine — most tasks have 1–3 containers and each
-  // `docker build` / pull would saturate IO anyway.
   for (const container of task.containers) {
-    // A local-only `--image-override` tag exists in no registry: never pull it.
     const overrideTag = options.imageOverrideByContainer?.get(container.name);
     if (overrideTag !== undefined) {
       out.set(container.name, overrideTag);
@@ -70,8 +61,6 @@ async function prepareOneImage(
   switch (image.kind) {
     case 'same-stack-ecr':
     case 'unresolved':
-      // No URI to pull. The CLI refuses this before any resource exists
-      // (`assertEcsTaskImagesResolvable`); this covers a direct runner caller.
       throw new EcsTaskRunnerError(image.unresolvedReason);
     case 'public': {
       await pullImage(image.uri, options.skipPull);
@@ -79,7 +68,6 @@ async function prepareOneImage(
     }
     case 'ecr': {
       return pullEcrImage(image.uri, {
-        // Mixed mode: real ECR only when THIS container excepts ECR (#6179).
         workload: { containerName: container.name },
         skipPull: options.skipPull,
         ...(options.region !== undefined && { region: options.region }),
@@ -121,39 +109,17 @@ async function prepareOneImage(
       const actualTag = await buildDockerImage(asset, cdkOutDir, {
         tag,
         workload: { containerName: container.name },
-        // `cdkOutDir` is the MANIFEST's directory, which for a stack inside a
-        // `cdk.Stage` is `cdk.out/assembly-<Stage>/` while the asset itself is
-        // staged in the app root — so the containment bound is the app outdir,
-        // or a Stage's legitimate `../asset.<hash>` is refused
-        // (issue go-to-k/cdkd#3489). `task.stack` is cdkd's own `StackInfo`,
-        // which carries it. Absent on a hand-built record, and then
-        // `resolveDockerContextDirectory` falls back to `cdkOutDir`, the
-        // correct bound for a top-level stack.
+        // The containment bound is the app outdir, not `cdkOutDir`: a cdk.Stage asset sits at
+        // `../asset.<hash>`.
         ...(task.stack.assetOutdir !== undefined && { assetOutdir: task.stack.assetOutdir }),
         ...(options.platformOverride !== undefined && { platform: options.platformOverride }),
         wrapError: (stderr: string) =>
           new LocalInvokeBuildError(
-            // The `executable` branch renders a user-supplied command line, so
-            // it is redacted like every other argv this repo displays
-            // (issue #2623). The `directory` branch is a path, not an argv.
-            // Every operand sanitized, not just the new one: `container.name`
-            // is a template key and `stderr` is docker's free-form output, so
-            // a guard on one neighbour is defeated by the other
-            // (go-to-k/cdkd#3277). NOT fenced by
-            // `local-profile-display-population.test.ts` — that test derives
-            // its population from identifiers matching `/profile/i` and does
-            // not reach these two statements; it only flagged them once
-            // `displaySafe` appeared in this file. Keeping them sanitized is
-            // a rule followed by hand. Names and tags render through
-            // `displayIdent`, never inside cdkd's own quotes, which a `'` in
-            // either would close (go-to-k/cdkd#3617).
+            // Sanitize every operand by hand: the profile-display population test does not reach
+            // this code. Never put displayIdent output inside quotes.
             `docker build failed for ECS container ${displayIdent(container.name)} (${
               asset.source.directory !== undefined
-                ? // `source.directory` is an assembly-supplied path and the
-                  // containment refusal (go-to-k/cdkd#3489) is raised BEFORE
-                  // docker runs, so this wrapper renders an attacker-chosen
-                  // path; `displayAssemblyPath` bounds it (go-to-k/cdkd#3590).
-                  displayAssemblyPath(asset.source.directory)
+                ? displayAssemblyPath(asset.source.directory)
                 : asset.source.executable
                   ? redactDockerArgvValues(asset.source.executable).join(' ')
                   : undefined
@@ -162,18 +128,10 @@ async function prepareOneImage(
       });
       if (actualTag !== tag) {
         const tagArgs = ['tag', actualTag, tag];
-        // `executable` source mode returns the script's own tag — re-tag
-        // to the deterministic `tag` so the downstream `docker run` finds
-        // the image under the expected name. Routed through the shared
-        // `runDockerStreaming` helper for consistency with publisher /
-        // local-invoke.
         try {
           await runDockerStreaming(tagArgs);
         } catch (err) {
           throw new LocalInvokeBuildError(
-            // `actualTag` is the `executable` build script's own STDOUT, so
-            // it is the least trusted value on this line; `container.name` is
-            // a template key. Both sanitized beside the composed docker text.
             `docker tag failed re-tagging ${displayIdent(actualTag)} → ${displayIdent(tag)} ` +
               `for ECS container ${displayIdent(container.name)}: ${displaySafe(describeDockerFailure(err, tagArgs))}`,
             redactedDockerCause(err, tagArgs)
@@ -185,11 +143,6 @@ async function prepareOneImage(
   }
 }
 
-/**
- * `docker volume create` for every `DockerVolumeConfiguration` entry.
- * Anonymous + host-path volumes need no create call — they're realized
- * at `docker run` time via `-v <hostPath>:<containerPath>`.
- */
 export async function realizeDockerVolumes(
   volumes: ResolvedEcsVolume[],
   state: EcsRunState
@@ -224,9 +177,8 @@ export async function realizeDockerVolumes(
         try {
           await execFileAsync(getDockerCmd(), args);
         } catch (err) {
-          // `--opt` carries `DockerVolumeConfiguration.DriverOpts`, which for the
-          // `local` driver holds mount options (`o=addr=...,username=...,password=...`).
-          // `execFile` puts the whole command line in `err.message` (issue #2440).
+          // `args` can hold DriverOpts passwords and execFile puts the command line in
+          // `err.message`: never print it raw.
           throw new DockerRunnerError(
             `docker volume create failed for '${v.name}': ${describeDockerFailure(err, args)}`
           );

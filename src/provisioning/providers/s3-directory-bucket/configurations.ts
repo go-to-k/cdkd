@@ -17,34 +17,20 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
-// --- Bucket configurations (go-to-k/cdkd#2762) ---------------------------------
-//
-// `BucketEncryption`, `LifecycleConfiguration`, `MetricsConfigurations` and
-// `InventoryConfigurations` ride the S3 bucket-configuration calls, which the
-// SDK routes to the S3 Express regional (control) endpoint for a `--x-s3`
-// bucket name. The CloudFormation shapes are FLATTER than the S3 ones (a rule's
-// `Prefix` / `ObjectSizeGreaterThan` / `ObjectSizeLessThan` sit on the rule
-// itself, a metrics filter's `Prefix` / `AccessPointArn` on the item), so each
-// is translated both ways here: to the SDK input on write, back to the CFn
-// shape on `readCurrentState`.
-
 type Json = Record<string, unknown>;
 
-/** Refuses the value at `path` as not being `expected`. Never returns. */
 export type Refuse = (path: string, expected: string) => never;
 
 function isRecord(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** A list member's own `Id`, when it is a non-empty string. */
 export function itemId(item: unknown): string | undefined {
   if (!isRecord(item)) return undefined;
   const id = item['Id'];
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/** `JSON.stringify` with object keys sorted, so key order never reads as a change. */
 function canonicalJson(value: unknown): string {
   const sorted = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(sorted);
@@ -70,20 +56,13 @@ function optionalString(value: unknown, path: string, refuse: Refuse): string | 
   return value;
 }
 
-/** A boolean, or its `'true'` / `'false'` spelling (a template parameter's). */
 function optionalBoolean(value: unknown, path: string, refuse: Refuse): boolean | undefined {
   if (value === undefined || value === null) return undefined;
-  // go-to-k/cdkd#8016: in any case, as CloudFormation reads it (`'True'`).
   const read = coerceCfnBoolean(value);
   if (read !== undefined) return read;
   return refuse(path, 'a boolean');
 }
 
-/**
- * A non-negative integer, or its decimal string (the CFn `ObjectSize*` spelling).
- * At most 15 digits where the schema allows 20: a longer string has no exact
- * JavaScript number, and an S3 object is far smaller.
- */
 function optionalInteger(value: unknown, path: string, refuse: Refuse): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
@@ -96,10 +75,6 @@ function listOf(value: unknown, path: string, refuse: Refuse): unknown[] {
   return value;
 }
 
-/**
- * The `ServerSideEncryptionConfiguration` for `BucketEncryption`, or
- * `undefined` when there is nothing to send (absent, or an empty rule list).
- */
 export function encryptionToSdk(
   value: unknown,
   refuse: Refuse
@@ -146,12 +121,7 @@ export function encryptionToSdk(
   };
 }
 
-/**
- * A lifecycle rule's filter. CloudFormation puts `Prefix` and the two object
- * size bounds on the rule; S3 takes them in `Filter`, under `And` when more
- * than one is set. A rule with none applies to every object, which S3 spells
- * as an empty prefix.
- */
+/** S3 spells "every object" as an empty prefix. */
 function lifecycleFilterToSdk(rule: Json, path: string, refuse: Refuse): LifecycleRuleFilter {
   const prefix = optionalString(rule['Prefix'], `${path}.Prefix`, refuse);
   const greater = optionalInteger(
@@ -171,10 +141,6 @@ function lifecycleFilterToSdk(rule: Json, path: string, refuse: Refuse): Lifecyc
   return { And: members };
 }
 
-/**
- * The `LifecycleConfiguration` for S3, or `undefined` when there is nothing to
- * send (absent, or an empty rule list: S3 holds no empty lifecycle).
- */
 export function lifecycleToSdk(
   value: unknown,
   refuse: Refuse
@@ -212,11 +178,6 @@ export function lifecycleToSdk(
   };
 }
 
-/**
- * The `Id`-keyed items of `MetricsConfigurations` / `InventoryConfigurations`:
- * each must carry a distinct non-empty `Id`, which is what names it to S3 (its
- * Put and its Delete), so an item without one could never be removed again.
- */
 function keyedItems(value: unknown, property: string, refuse: Refuse): Map<string, Json> {
   const out = new Map<string, Json>();
   if (value === undefined || value === null) return out;
@@ -230,7 +191,6 @@ function keyedItems(value: unknown, property: string, refuse: Refuse): Map<strin
   return out;
 }
 
-/** The lenient read of a RECORDED list: its items that carry an `Id`, by `Id`. */
 export function recordedItems(value: unknown): Map<string, unknown> {
   const out = new Map<string, unknown>();
   if (!Array.isArray(value)) return out;
@@ -313,7 +273,6 @@ function inventoryItemToSdk(
   };
 }
 
-/** Every configuration write a desired bag asks for, built before any call. */
 export interface DesiredConfigurations {
   encryption: ServerSideEncryptionConfiguration | undefined;
   lifecycle: BucketLifecycleConfiguration | undefined;
@@ -321,11 +280,6 @@ export interface DesiredConfigurations {
   inventory: Map<string, InventoryConfiguration>;
 }
 
-/**
- * Translates the four configuration properties of `properties`, refusing a
- * malformed one through `refuse` — so a create or update refuses BEFORE its
- * first call, never halfway through its writes.
- */
 export function desiredConfigurations(
   properties: Json,
   refuse: Refuse,
@@ -336,11 +290,6 @@ export function desiredConfigurations(
       `${error.message.replace(/ — the resource was not created$/, '')}; replaying a recorded ` +
         `state, so the bucket is created without ${what}`
     );
-  /**
-   * Builds one property; with `onUnusable` (a CREATE replaying a state record,
-   * which the template cannot fix), a malformed property is warned about and
-   * left out instead of refusing the whole create.
-   */
   const build = <T>(fallback: T, what: string, run: () => T): T => {
     if (!onUnusable) return run();
     try {
@@ -351,12 +300,7 @@ export function desiredConfigurations(
       return fallback;
     }
   };
-  /**
-   * An `Id`-keyed list. On a replay, a malformed ITEM is left out alone (the
-   * others are still created); a value that is not a list leaves the whole
-   * list out. A path names an item by its INDEX, never by its `Id`, so a
-   * refusal quotes no template value.
-   */
+  /** Name a list item by index, never by `Id`, so a refusal quotes no template value. */
   const buildList = <T>(
     property: string,
     toSdk: (id: string, item: Json, path: string) => T
@@ -406,7 +350,6 @@ export function desiredConfigurations(
   };
 }
 
-/** The refusal a malformed configuration property raises: no value is quoted. */
 export function configurationRefuser(
   resourceType: string,
   logicalId: string,
@@ -426,7 +369,6 @@ export function configurationRefuser(
   };
 }
 
-/** CFn shape of a `GetBucketEncryption` rule list. */
 export function encryptionFromSdk(rules: ServerSideEncryptionRule[]): Json {
   return {
     ServerSideEncryptionConfiguration: rules.map((rule) => {
@@ -446,7 +388,6 @@ export function encryptionFromSdk(rules: ServerSideEncryptionRule[]): Json {
   };
 }
 
-/** CFn shape of a `GetBucketLifecycleConfiguration` rule list. */
 export function lifecycleFromSdk(rules: LifecycleRule[]): Json {
   return {
     Rules: rules.map((rule) => {
@@ -454,10 +395,7 @@ export function lifecycleFromSdk(rules: LifecycleRule[]): Json {
       if (rule.ID !== undefined) out['Id'] = rule.ID;
       if (rule.Status !== undefined) out['Status'] = rule.Status;
       const scope = { ...(rule.Filter?.And ?? {}), ...(rule.Filter ?? {}) } as Json;
-      // A legacy rule-level prefix, should S3 answer one.
       const prefix = (scope['Prefix'] as string | undefined) ?? rule.Prefix;
-      // An empty prefix is "every object", which the CFn rule spells by
-      // carrying none (and the write side sends for one).
       if (prefix !== undefined && prefix !== '') out['Prefix'] = prefix;
       if (typeof scope['ObjectSizeGreaterThan'] === 'number') {
         out['ObjectSizeGreaterThan'] = String(scope['ObjectSizeGreaterThan']);
@@ -476,7 +414,6 @@ export function lifecycleFromSdk(rules: LifecycleRule[]): Json {
   };
 }
 
-/** CFn shape of a listed metrics configuration. */
 export function metricsFromSdk(item: MetricsConfiguration): Json {
   const filter = item.Filter;
   const scope = (filter?.And ?? filter ?? {}) as { Prefix?: string; AccessPointArn?: string };
@@ -487,7 +424,6 @@ export function metricsFromSdk(item: MetricsConfiguration): Json {
   };
 }
 
-/** CFn shape of a listed inventory configuration. */
 export function inventoryFromSdk(item: InventoryConfiguration): Json {
   const dest = item.Destination?.S3BucketDestination;
   return {
@@ -512,25 +448,13 @@ export function inventoryFromSdk(item: InventoryConfiguration): Json {
   };
 }
 
-/**
- * The value S3 reads `BucketKeyEnabled` as when a rule leaves it unset, by
- * algorithm: off for SSE-S3, and ALWAYS on for SSE-KMS, which a directory
- * bucket cannot turn off ("S3 Bucket Keys are always enabled for GET and PUT
- * operations in a directory bucket", the `PutBucketEncryption` reference).
- */
+/** Directory buckets always enable S3 Bucket Keys for SSE-KMS. */
 function impliedBucketKey(algorithm: unknown): boolean | undefined {
   if (algorithm === 'AES256') return false;
   if (algorithm === 'aws:kms') return true;
   return undefined;
 }
 
-/**
- * {@link S3DirectoryBucketProvider.canonicalizeDriftProperties}'s two
- * rewrites, each the identity when it does not apply: a `BucketKeyEnabled`
- * at the value its algorithm implies, and a lifecycle rule's empty `Prefix`,
- * are both dropped, since the readback and a template can each spell the same
- * bucket with or without them.
- */
 export function canonicalizeConfigurationsForDrift(properties: Json): Json {
   let out = properties;
   const encryption = properties['BucketEncryption'];
@@ -540,7 +464,6 @@ export function canonicalizeConfigurationsForDrift(properties: Json): Json {
       if (!isRecord(rule) || !('BucketKeyEnabled' in rule)) return rule;
       const byDefault = rule['ServerSideEncryptionByDefault'];
       const implied = impliedBucketKey(isRecord(byDefault) ? byDefault['SSEAlgorithm'] : undefined);
-      // A template parameter spells the boolean as a string.
       const declared = rule['BucketKeyEnabled'];
       const asBoolean = coerceCfnBoolean(declared) ?? declared;
       if (implied === undefined || asBoolean !== implied) return rule;
@@ -569,13 +492,6 @@ export function canonicalizeConfigurationsForDrift(properties: Json): Json {
   return out;
 }
 
-/**
- * Whether the live value of configuration `name` is the one `desired` asks for,
- * read the way `cdkd drift` reads the pair: both sides canonicalized
- * ({@link canonicalizeConfigurationsForDrift}), the two `Id`-keyed lists as
- * sets, and an `Id` S3 assigned to a lifecycle rule the template left
- * unnamed not counted.
- */
 export function liveMatchesDesired(name: string, desired: Json, live: Json): boolean {
   const d = canonicalizeConfigurationsForDrift({ [name]: desired[name] })[name];
   let l = canonicalizeConfigurationsForDrift({ [name]: live[name] })[name];
@@ -593,7 +509,6 @@ export function liveMatchesDesired(name: string, desired: Json, live: Json): boo
     };
   }
   if (name === 'MetricsConfigurations' || name === 'InventoryConfigurations') {
-    // An inventory's `OptionalFields` is a set too.
     const withSortedFields = (item: unknown): unknown =>
       isRecord(item) && Array.isArray(item['OptionalFields'])
         ? { ...item, OptionalFields: [...(item['OptionalFields'] as unknown[])].map(String).sort() }
@@ -607,7 +522,6 @@ export function liveMatchesDesired(name: string, desired: Json, live: Json): boo
   return sameJson(d, l);
 }
 
-/** The IAM action each configuration read needs, named when it is denied. */
 export const CONFIGURATION_READ_ACTIONS: Record<string, string> = {
   BucketEncryption: 's3express:GetEncryptionConfiguration',
   LifecycleConfiguration: 's3express:GetLifecycleConfiguration',

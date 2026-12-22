@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#7977: `ApiGatewayProvider.readResourceAbsence`. Only the two
- * types whose physical id names everything the read needs are read:
- * `RestApi` (`<restApiId>`) and `Method` (`<restApiId>|<resourceId>|<httpMethod>`).
- * `Authorizer` / `Resource` / `Deployment` / `Stage` ids omit the RestApiId
- * every Get* call requires, and `Account` is a per-region singleton.
- */
 import {
   GetMethodCommand,
   GetRestApiCommand,
@@ -46,8 +39,6 @@ export async function readApiGatewayAbsence(
     ) {
       return undefined;
     }
-    // A NotFoundException names the method, its resource or its RestApi:
-    // every one of them is a segment of the id, so the method cannot exist.
     return readAbsenceInRegion(
       client,
       expectedRegion,

@@ -42,7 +42,6 @@ import {
 
 const WHAT = 'CloudWatch Logs delivery source';
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const LOGS_DELIVERY_SOURCE_READBACK_KEYS: readonly string[] = [
   'DeliverySourceConfiguration',
   'LogType',
@@ -50,27 +49,6 @@ const LOGS_DELIVERY_SOURCE_READBACK_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * CloudWatch Logs Delivery Source Provider
- *
- * Implements `AWS::Logs::DeliverySource` with `PutDeliverySource` /
- * `GetDeliverySource` / `DeleteDeliverySource`. The calls are synchronous, so
- * the SDK route skips Cloud Control's polling, and it is the route that works
- * against the AWS Emulator, whose Cloud Control reports a delivery source
- * created without making one.
- *
- * **Physical id is the source `Name`**, the schema's primaryIdentifier and
- * what `Ref` returns. `Name` is create-only, so a rename is a replacement.
- *
- * **Create refuses an existing name.** `PutDeliverySource` is an upsert, so a
- * create without the `GetDeliverySource` probe would silently take over a
- * same-named source another stack owns; CloudFormation's create fails there too.
- *
- * **Update re-sends the source** (`ResourceArn`, `LogType`,
- * `DeliverySourceConfiguration`) only when one of them changed; AWS decides
- * whether the change is accepted in place. Tags go through
- * `TagResource` / `UntagResource` on the source ARN.
- */
 export class LogsDeliverySourceProvider implements ResourceProvider {
   private client: CloudWatchLogsClient;
   private logger = getLogger().child('LogsDeliverySourceProvider');
@@ -99,7 +77,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     ],
   ]);
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -109,11 +86,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call. It makes no call, so a destroy-then-create replacement runs it
-   * before deleting the old delivery source (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -182,7 +154,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     const sourceChanged = ['ResourceArn', 'LogType', 'DeliverySourceConfiguration'].some(
       (key) => !isDeepStrictEqual(properties[key], previousProperties[key])
     );
-    // Validated before the first write.
     const input = sourceChanged ? this.putInput(reader, physicalId) : undefined;
     try {
       let source: DeliverySource | undefined;
@@ -236,9 +207,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
         this.logger.debug(safeMsg`${WHAT} ${logicalId} does not exist, skipping deletion`);
         return;
       }
-      // A source a delivery still uses is refused with ConflictException; the
-      // DAG deletes the delivery first, so it surfaces only for a delivery
-      // outside this stack.
       throw this.wrapError('delete', logicalId, resourceType, physicalId, error);
     }
   }
@@ -252,11 +220,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     return sourceAttributes(resp.deliverySource)[attributeName];
   }
 
-  /**
-   * Adopt an existing source by the `--resource` override or the template's
-   * `Name`, verified with `GetDeliverySource`. There is no tag-based lookup:
-   * `Name` is required, so the explicit path always applies.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const name = resolveExplicitPhysicalId(input, 'Name');
     if (!name) return null;
@@ -273,7 +236,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#7977: whether no delivery source is named `physicalId` (`GetDeliverySource`). */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -297,12 +259,10 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return LOGS_DELIVERY_SOURCE_READBACK_KEYS;
   }
 
-  /** Read the live source for `cdkd drift`, in the CFn shape. */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -320,13 +280,12 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     if (!source) return RESOURCE_NOT_FOUND;
     const result: Record<string, unknown> = {};
     if (source.name !== undefined) result['Name'] = source.name;
-    // The write-only ResourceArn is the single entry of the read-only list.
     if (source.resourceArns?.length === 1) result['ResourceArn'] = source.resourceArns[0];
     if (source.logType !== undefined) result['LogType'] = source.logType;
     const liveConfig = source.deliverySourceConfiguration;
     if (liveConfig !== undefined && Object.keys(liveConfig).length > 0) {
-      // AWS reports every configuration key, defaults included; keep the keys
-      // the record declares so an undeclared default is not drift.
+      // AWS reports every configuration key, defaults included; keep only declared ones so a
+      // default is not drift.
       const declared = properties?.['DeliverySourceConfiguration'];
       result['DeliverySourceConfiguration'] = isPlainRecord(declared)
         ? Object.fromEntries(Object.entries(liveConfig).filter(([k]) => k in declared))
@@ -343,9 +302,6 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     return result;
   }
 
-  // -- helpers -------------------------------------------------------------
-
-  /** A failed operation as the `ProvisioningError` it throws ({@link wrapLogsError}). */
   private wrapError(
     operation: string,
     logicalId: string,
@@ -395,10 +351,7 @@ export class LogsDeliverySourceProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * Refuse a create whose name is already a source: `PutDeliverySource` would
-   * overwrite it in place.
-   */
+  /** PutDeliverySource overwrites a same-named source in place, so create must probe first. */
   private async refuseExisting(name: string, resourceType: string, logicalId: string) {
     try {
       await this.client.send(new GetDeliverySourceCommand({ name }));

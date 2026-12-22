@@ -28,7 +28,6 @@ import type { CompositeIdFormat } from '../../composite-id.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { documentFromJsonString } from '../../json-document-member.js';
 
-/** Shapes of the two `AWS::S3Tables::*` composite physicalIds (issue #1657). */
 export const S3_TABLES_NAMESPACE_ID_FORMAT: CompositeIdFormat = {
   label: 'S3 Tables Namespace',
   segments: ['tableBucketARN', 'namespace'],
@@ -40,14 +39,6 @@ export const S3_TABLES_TABLE_ID_FORMAT: CompositeIdFormat = {
   alsoAccepts: 'a table ARN',
 };
 
-/**
- * Parse cdkd's composite namespace physicalId `<tableBucketARN>|<namespace>`.
- *
- * Returns `undefined` for any other shape. Exactly two non-empty segments are
- * required: every other method on the provider splits the stored id on `|` and
- * indexes segments 0 and 1, so a wrong-arity id recorded verbatim produces a
- * state row that cannot be updated, deleted or read back (issue #1668).
- */
 export function parseNamespaceCompositeId(
   physicalId: string
 ): { tableBucketARN: string; namespace: string } | undefined {
@@ -58,19 +49,12 @@ export function parseNamespaceCompositeId(
   return { tableBucketARN, namespace };
 }
 
-/**
- * What `resolveTableParts` could make of a stored physicalId.
- *
- * `'not-found'` and `'unparseable'` are deliberately DISTINCT: the first is a
- * valid id whose table is gone (delete must no-op), the second is an id cdkd
- * cannot interpret (delete must fail loudly).
- */
+/** `not-found` (table gone: delete no-ops) must stay distinct from `unparseable` (delete fails). */
 export type TablePartsResolution =
   | { tableBucketARN: string; namespace: string; name: string }
   | 'not-found'
   | 'unparseable';
 
-/** Parse cdkd's composite table physicalId `<tableBucketARN>|<namespace>|<name>`. */
 export function parseTableCompositeId(
   physicalId: string
 ): { tableBucketARN: string; namespace: string; name: string } | undefined {
@@ -81,7 +65,6 @@ export function parseTableCompositeId(
   return { tableBucketARN, namespace, name };
 }
 
-/** Read a non-blank string property, tolerating a malformed properties bag. */
 export function readStringProperty(
   properties: Record<string, unknown> | undefined,
   key: string
@@ -90,19 +73,6 @@ export function readStringProperty(
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/**
- * Rebuild a table's identity from what `GetTable` returned.
- *
- * Deliberately NOT from the template: a CDK-synthesized `TableBucketARN` is an
- * `Fn::GetAtt` object at import time (full intrinsic resolution runs after
- * `provider.import()`), so a template-side read is `undefined` on exactly the
- * `--migrate-from-cloudformation` path this exists to serve.
- *
- * The bucket ARN is the table ARN's prefix — S3 Tables ARNs are
- * `arn:<p>:s3tables:<region>:<acct>:bucket/<bucket>` and
- * `…:bucket/<bucket>/table/<id>` — so it is recovered by trimming at the last
- * `/table/` segment. `namespace` comes back as a single-element list.
- */
 export function tableIdentityFromGetTable(
   tableARN: string,
   namespace: string[] | undefined,
@@ -117,20 +87,12 @@ export function tableIdentityFromGetTable(
   return { tableBucketARN, namespace: ns, name };
 }
 
-// ─── Configuration properties (go-to-k/cdkd#2762) ─────────────────
-
 export type CfnObject = Record<string, unknown>;
 
 function isCfnObject(value: unknown): value is CfnObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * A DESIRED object-valued property, or `undefined` when the template omits it.
- * Any other shape is refused before a call: read as absent it would skip the
- * write (or, on an update, take the removal path) for a value the template
- * does declare.
- */
 export function desiredObject(
   properties: CfnObject,
   key: string,
@@ -149,13 +111,11 @@ export function desiredObject(
   );
 }
 
-/** A RECORDED object-valued property: an unreadable one reads as absent. */
 export function recordedObject(properties: CfnObject, key: string): CfnObject | undefined {
   const value = properties[key];
   return isCfnObject(value) ? value : undefined;
 }
 
-/** A CFn integer member that is not one, named for the refusal. */
 class NotAnInteger extends Error {
   readonly member: string;
   constructor(member: string) {
@@ -164,13 +124,6 @@ class NotAnInteger extends Error {
   }
 }
 
-/**
- * A CFn integer, which a template may carry as a numeric string. Anything
- * else (a non-numeric string, a fraction, a boolean) is refused
- * ({@link NotAnInteger}, turned into a ProvisioningError by
- * {@link refuseNonIntegers} before any call) rather than sent for AWS to
- * reject after earlier writes landed.
- */
 function integer(value: unknown, member: string): number | undefined {
   if (value === undefined) return undefined;
   const n =
@@ -183,7 +136,6 @@ function integer(value: unknown, member: string): number | undefined {
   throw new NotAnInteger(member);
 }
 
-/** Run a CFn -> SDK conversion, a {@link NotAnInteger} refused as a ProvisioningError. */
 export function refuseNonIntegers<T>(
   convert: () => T,
   key: string,
@@ -205,27 +157,18 @@ export function refuseNonIntegers<T>(
   }
 }
 
-/** A CFn list member, or `undefined`: the SDK serializer refuses a non-list. */
 function list(value: unknown): unknown[] | undefined {
   return Array.isArray(value) ? value : undefined;
 }
 
-/** Drop `undefined` members, so an omitted CFn member stays off the wire. */
 export function defined<T extends CfnObject>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
-/**
- * The maintenance APIs spell a status `enabled` / `disabled`, while the
- * TableBucket's `UnreferencedFileRemoval.Status` is `Enabled` / `Disabled` in
- * the CFn schema (the Table's `Compaction` / `SnapshotManagement` already
- * use the lowercase form).
- */
 function maintenanceStatus(value: unknown): MaintenanceStatus | undefined {
   return typeof value === 'string' ? (value.toLowerCase() as MaintenanceStatus) : undefined;
 }
 
-/** CFn `EncryptionConfiguration` -> the SDK shape. */
 export function sdkEncryption(cfn: CfnObject): EncryptionConfiguration {
   return defined({
     sseAlgorithm: cfn['SSEAlgorithm'] as SSEAlgorithm,
@@ -233,12 +176,10 @@ export function sdkEncryption(cfn: CfnObject): EncryptionConfiguration {
   });
 }
 
-/** CFn `StorageClassConfiguration` -> the SDK shape. */
 export function sdkStorageClass(cfn: CfnObject): StorageClassConfiguration {
   return defined({ storageClass: cfn['StorageClass'] as StorageClass });
 }
 
-/** CFn `ReplicationConfiguration` -> the SDK shape. */
 export function sdkReplication(cfn: CfnObject): TableBucketReplicationConfiguration {
   return defined({
     role: cfn['Role'] as string,
@@ -250,7 +191,6 @@ export function sdkReplication(cfn: CfnObject): TableBucketReplicationConfigurat
               destinationTableBucketARN: (isCfnObject(destination)
                 ? destination['DestinationTableBucketARN']
                 : undefined) as string,
-              // Same `enabled` / `disabled` spelling on both sides.
               metrics:
                 isCfnObject(destination) && isCfnObject(destination['Metrics'])
                   ? defined({
@@ -264,13 +204,6 @@ export function sdkReplication(cfn: CfnObject): TableBucketReplicationConfigurat
   });
 }
 
-/**
- * Refuse, before any call, a `LoggingConfiguration` whose required string
- * members (`TargetBucket`, `TargetPrefix`,
- * `TargetObjectKeyFormat.PartitionedPrefix.PartitionDateSource`) are missing
- * or not strings: sent as-is, AWS would reject it only after the create or
- * the earlier configuration writes landed.
- */
 export function refuseMalformedLogging(
   cfn: CfnObject,
   resourceType: string,
@@ -302,11 +235,6 @@ export function refuseMalformedLogging(
   }
 }
 
-/**
- * CFn `LoggingConfiguration` -> PutTableBucketLogging's status. The schema
- * requires every member, so a declared configuration always enables logging;
- * the empty status, which turns it off, is sent only for a removal.
- */
 export function sdkLogging(cfn: CfnObject): TableBucketLoggingStatus {
   const keyFormat = isCfnObject(cfn['TargetObjectKeyFormat'])
     ? cfn['TargetObjectKeyFormat']
@@ -331,7 +259,6 @@ export function sdkLogging(cfn: CfnObject): TableBucketLoggingStatus {
   };
 }
 
-/** CFn `UnreferencedFileRemoval` -> a maintenance configuration value. */
 export function sdkUnreferencedFileRemoval(
   cfn: CfnObject
 ): TableBucketMaintenanceConfigurationValue {
@@ -346,7 +273,6 @@ export function sdkUnreferencedFileRemoval(
   });
 }
 
-/** CFn `Compaction` -> a maintenance configuration value. */
 function sdkCompaction(cfn: CfnObject): TableMaintenanceConfigurationValue {
   const targetFileSizeMB = integer(cfn['TargetFileSizeMB'], 'TargetFileSizeMB');
   return defined({
@@ -356,7 +282,6 @@ function sdkCompaction(cfn: CfnObject): TableMaintenanceConfigurationValue {
   });
 }
 
-/** CFn `SnapshotManagement` -> a maintenance configuration value. */
 function sdkSnapshotManagement(cfn: CfnObject): TableMaintenanceConfigurationValue {
   const minSnapshotsToKeep = integer(cfn['MinSnapshotsToKeep'], 'MinSnapshotsToKeep');
   const maxSnapshotAgeHours = integer(cfn['MaxSnapshotAgeHours'], 'MaxSnapshotAgeHours');
@@ -369,12 +294,10 @@ function sdkSnapshotManagement(cfn: CfnObject): TableMaintenanceConfigurationVal
   });
 }
 
-/** Each element of a CFn list of objects, mapped; a non-object element is sent as `{}`. */
 function mapObjects<T>(value: unknown, map: (o: CfnObject) => T): T[] | undefined {
   return list(value)?.map((element) => map(isCfnObject(element) ? element : {}));
 }
 
-/** CFn `IcebergMetadata` -> CreateTable's `metadata.iceberg`. */
 export function sdkIcebergMetadata(cfn: CfnObject): IcebergMetadata {
   const schema = isCfnObject(cfn['IcebergSchema']) ? cfn['IcebergSchema'] : undefined;
   const schemaV2 = isCfnObject(cfn['IcebergSchemaV2']) ? cfn['IcebergSchemaV2'] : undefined;
@@ -403,8 +326,6 @@ export function sdkIcebergMetadata(cfn: CfnObject): IcebergMetadata {
           defined({
             id: integer(f['Id'], 'IcebergSchemaV2.SchemaV2FieldList.Id') as number,
             name: f['Name'] as string,
-            // A primitive type name, or a nested Iceberg type as a JSON document
-            // (an SDK document: a JSON-string spelling is parsed, #7878).
             type: documentFromJsonString(f['Type']) as SchemaV2Field['type'],
             required: f['Required'] as boolean,
             doc: f['Doc'] as string | undefined,
@@ -447,7 +368,6 @@ export function sdkIcebergMetadata(cfn: CfnObject): IcebergMetadata {
   });
 }
 
-/** The object-valued properties an update writes, per type. */
 export const UPDATABLE_CONFIG_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::S3Tables::TableBucket': [
     'EncryptionConfiguration',
@@ -460,12 +380,6 @@ export const UPDATABLE_CONFIG_KEYS: Readonly<Record<string, readonly string[]>> 
   'AWS::S3Tables::Table': ['Compaction', 'SnapshotManagement'],
 };
 
-/**
- * Whether a desired `MetricsConfiguration` turns metrics on. There is no
- * member to send it in (PutTableBucketMetricsConfiguration takes only the
- * bucket ARN), so the status is interpreted here, and a value the schema does
- * not allow is refused rather than read as off.
- */
 export function metricsEnabled(
   metrics: CfnObject | undefined,
   resourceType: string,
@@ -488,7 +402,6 @@ export interface TableMaintenanceWrite {
   value: TableMaintenanceConfigurationValue;
 }
 
-/** The Table's maintenance properties: CFn key, maintenance type, CFn -> SDK. */
 export const TABLE_MAINTENANCE: readonly [
   string,
   TableMaintenanceType,
@@ -498,7 +411,6 @@ export const TABLE_MAINTENANCE: readonly [
   ['SnapshotManagement', 'icebergSnapshotManagement', sdkSnapshotManagement],
 ];
 
-/** The updatable properties with integer members, per type, and their conversion. */
 export const INTEGER_BEARING_CONFIGS: Readonly<
   Record<string, readonly (readonly [string, (cfn: CfnObject) => unknown])[]>
 > = {
@@ -506,12 +418,10 @@ export const INTEGER_BEARING_CONFIGS: Readonly<
   'AWS::S3Tables::Table': TABLE_MAINTENANCE.map(([key, , toSdk]) => [key, toSdk] as const),
 };
 
-/** A bucket maintenance status read back (`enabled`) -> its CFn spelling (`Enabled`). */
 export function cfnBucketStatus(status: string | undefined): string | undefined {
   return status === undefined ? undefined : `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
 }
 
-/** `text` closed as a sentence, for a wrap that continues after it. */
 export function sentence(text: string): string {
   return text.endsWith('.') ? text : `${text}.`;
 }

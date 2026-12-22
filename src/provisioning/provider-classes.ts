@@ -1,11 +1,4 @@
-/**
- * Every SDK provider class, re-exported for `registerAllProviders()`, which
- * imports this module DYNAMICALLY. Provider modules statically import their
- * `@aws-sdk/client-*` packages, so a static path from the command tree to here
- * would make every `cdkd` invocation (`--help`, `synth`, `list`) evaluate all
- * of them (issue #4521). Import provider classes through
- * `registerAllProviders()`, never from here statically.
- */
+/** Import only dynamically: a static path loads every AWS SDK client on each CLI start. */
 export { IAMRoleProvider } from './providers/iam-role-provider.js';
 export { IAMPolicyProvider } from './providers/iam-policy-provider.js';
 export { IAMManagedPolicyProvider } from './providers/iam-managed-policy-provider.js';

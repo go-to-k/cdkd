@@ -1,16 +1,6 @@
 /**
- * go-to-k/cdkd#2631: whether the OLD resource of a replacement whose cleanup
- * delete was not confirmed (`CompletedOperation.oldResourceMaySurvive`) still
- * exists, read before the reverse replacement re-creates it.
- *
- * The read is the provider's `readCurrentState` — the drift read, which
- * answers `RESOURCE_NOT_FOUND` on AWS's not-found — through the provider the
- * re-create would take. Only that sentinel proves the resource gone. Only a
- * NON-EMPTY property bag proves it there: a few providers answer `{}` without
- * reading AWS at all. The replay refuses anything else rather than guess:
- * `'unreadable'` (no such read for the type, or the empty bag — a re-run
- * meets the same answer) and `'unknown'` (an error, no usable old id, or a
- * read that did not answer in time — a re-run reads again).
+ * Only RESOURCE_NOT_FOUND proves gone; an empty bag proves nothing, as some providers answer {}
+ * without reading AWS.
  */
 import { isDeleteStarted, isRefusedByName } from '../../provisioning/delete-started.js';
 import { RESOURCE_NOT_FOUND, type SurvivorIdentityRead } from '../../types/resource.js';
@@ -26,19 +16,14 @@ import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
- * go-to-k/cdkd#2631: whether a replaced resource's failed delete was refused
- * by AWS outright (`'kept'`), by NAME (`isRefusedByName`). Anything else is
- * `'unconfirmed'`: the delete may have been accepted and still be running.
- * So is a refusal from a delete that had already stripped the resource
- * (`markDeleteStarted`, go-to-k/cdkd#4946): what survives is not what the
- * old record describes, so it is never re-adopted.
+ * A delete that already stripped the resource (markDeleteStarted) is 'unconfirmed': never re-adopt
+ * what survives.
  */
 export function replacedDeleteFailureVerdict(error: unknown): 'kept' | 'unconfirmed' {
   if (isDeleteStarted(error)) return 'unconfirmed';
   return isRefusedByName(error) ? 'kept' : 'unconfirmed';
 }
 
-/** How long the read may take; no SDK client here sets a request timeout. */
 export const REPLACED_SURVIVOR_PROBE_TIMEOUT_MS = 30_000;
 
 export type ReplacedSurvivorVerdict =
@@ -47,72 +32,21 @@ export type ReplacedSurvivorVerdict =
   | 'unreadable'
   | 'unknown'
   | 'interrupted'
-  /**
-   * go-to-k/cdkd#8076: AWS answers a read of a parent-slot record, but which
-   * value the parent's slot holds could not be read (a missing permission,
-   * a read that kept failing). Never re-adopted: the slot may hold the
-   * replacement's value, which the new record's delete then empties.
-   */
   | 'slot-unread'
-  /**
-   * go-to-k/cdkd#6393: AWS reports a resource under the old physical id, but
-   * an AWS-minted identity the old record carries differs from it: another
-   * resource took the name after the stack's was deleted. Never re-adopted.
-   */
   | 'foreign'
-  /**
-   * go-to-k/cdkd#6621, {@link SURVIVOR_LIVE_READ_TYPES}: what else proves a
-   * holder not the stack's: not this account's, in another region than the
-   * stack's, a generation other than the journaled one where only a
-   * re-create changes it, or absent when the rollback started.
-   */
   | 'foreign-account'
   | 'foreign-region'
   | 'foreign-recreated'
   | 'foreign-appeared'
-  /**
-   * go-to-k/cdkd#6621: this account's resource under the old id, but its
-   * generation differs from the journaled one where a configuration write
-   * moves it too (an S3 bucket outside us-east-1): modified or re-created,
-   * undecidable. Never re-adopted.
-   */
   | 'modified'
-  /**
-   * go-to-k/cdkd#6621: who holds the id could not be read (no
-   * `s3:ListAllMyBuckets`, a throttle). `exists-unverified`: AWS reports it,
-   * so it re-adopts as `'exists'` with a warning; `owner-unverified`: the
-   * existence read did not answer either, so it is refused.
-   */
   | 'exists-unverified'
   | 'owner-unverified'
-  /**
-   * go-to-k/cdkd#6655 (D5): AWS reports a resource under the old id, and
-   * nothing can prove it the one cdkd created: the type records no
-   * AWS-minted id, the old record holds none, or the type's provider has no
-   * read for it ({@link unverifiedIdentityCause}). Re-adopted as `'exists'`,
-   * with a warning naming the `cdkd state orphan` way out.
-   */
   | 'identity-unverified'
-  /**
-   * go-to-k/cdkd#6655 (D5): AWS reports a resource under the old id and the
-   * old record carries an identity id, but it could not be compared:
-   * `identity-uncompared` when that holds on every run (a redacted recorded
-   * value, a read that cannot name the resource), `identity-unread` when the
-   * identity read failed (a re-run reads it again). Both take the `'unknown'`
-   * rule (go-to-k/cdkd#6399), with their own wording.
-   */
   | 'identity-uncompared'
   | 'identity-unread'
-  /**
-   * go-to-k/cdkd#6621: refused, never re-adopted. `free-unreadable`: nothing
-   * held the id when the rollback started and its state now cannot be read;
-   * `vacated`: the probe's confirmation read found the id free after the
-   * existence read reported it.
-   */
   | 'free-unreadable'
   | 'vacated';
 
-/** Every verdict naming a holder that is not the stack's resource. */
 export function isForeignSurvivor(
   verdict: ReplacedSurvivorVerdict
 ): verdict is ForeignSurvivorVerdict {
@@ -121,26 +55,15 @@ export function isForeignSurvivor(
 export type ForeignSurvivorVerdict = Extract<ReplacedSurvivorVerdict, `foreign${string}`>;
 
 /**
- * go-to-k/cdkd#6621: types whose old id is a global, AWS-unminted name, so
- * the rollback asks the provider's `replacedSurvivorIdentity` who holds it
- * rather than trusting existence, and the deploy journals the generation it
- * read when it deferred the delete (`oldResourceIdentity`). The value is the
- * region whose generation token only a re-create changes (measured for
- * #6621: an S3 bucket's CreationDate moves on configuration writes
- * elsewhere).
+ * Value: the only region where an S3 bucket's CreationDate changes solely on re-create; elsewhere
+ * config writes move it.
  */
 export const SURVIVOR_LIVE_READ_TYPES: Readonly<Record<string, string>> = {
   'AWS::S3::Bucket': 'us-east-1',
 };
 
-/** The bound on the deploy's one generation read at a deferral. */
 export const DEFERRAL_IDENTITY_TIMEOUT_MS = 10_000;
 
-/**
- * go-to-k/cdkd#6621: the generation to journal beside a `'deferred'` old
- * resource, or `undefined` (a type outside {@link SURVIVOR_LIVE_READ_TYPES},
- * an unanswered or slow read). Never throws.
- */
 export async function readDeferralIdentity(
   registry: Pick<ProviderRegistry, 'getProvider'>,
   oldType: string,
@@ -166,19 +89,13 @@ export async function readDeferralIdentity(
   }
 }
 
-/** Key of a survivor in `RollbackExecutorContext.survivorIdentities`. */
 export function survivorKey(oldType: string, physicalId: string): string {
   return JSON.stringify([oldType, physicalId]);
 }
 
 /**
- * go-to-k/cdkd#6621: read who holds each {@link SURVIVOR_LIVE_READ_TYPES}
- * survivor among `ops` BEFORE the replay applies any op, into
- * `ctx.survivorIdentities`: a revert running earlier (a bucket policy put
- * back) would move an S3 bucket's CreationDate outside us-east-1 first. A
- * later snapshot of the same id replaces an earlier one (each segment's
- * before its own replay). Never throws; a probe without a snapshot reads
- * live.
+ * Must run before any op is applied: a revert (e.g. bucket policy) moves an S3 CreationDate
+ * outside us-east-1.
  */
 export async function snapshotSurvivorIdentities(
   ctx: RollbackExecutorContext,
@@ -201,7 +118,6 @@ export async function snapshotSurvivorIdentities(
   await Promise.all(reads);
 }
 
-/** {@link snapshotSurvivorIdentities} over every segment of a journal. */
 export function snapshotSegmentSurvivors(
   ctx: RollbackExecutorContext,
   segments: ReadonlyArray<{ operations: readonly CompletedOperation[] }>
@@ -234,24 +150,10 @@ async function liveSurvivorRead(
   }
 }
 
-/**
- * go-to-k/cdkd#6393 / #6655: the recorded identity attribute per type, read
- * by {@link identityVerdict}. The table lives in a leaf
- * (`../recorded-identity-attributes.ts`), whose JSDoc says, per type, why its
- * recorded value equals the `resourceIdentity` token: the provider deletes
- * and the deploy's attribute heal read it too.
- */
 export { SURVIVOR_IDENTITY_ATTRIBUTES };
 
-/** How often a running read checks for an interrupted rollback. */
 const INTERRUPT_POLL_MS = 250;
 
-/**
- * Read AWS for the replacement's old resource: `prev.physicalId` of `oldType`,
- * routed by the old record's `provisionedBy`. Never throws. An interrupted
- * rollback (`isInterrupted`) sends no read, and stops waiting for one: both
- * answer `'interrupted'`, which refuses the op with the journal kept.
- */
 export async function probeReplacedSurvivor(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets' | 'isInterrupted'>,
   oldType: string,
@@ -260,7 +162,6 @@ export async function probeReplacedSurvivor(
   if (s.isInterrupted?.() === true) return 'interrupted';
   let timer: ReturnType<typeof setTimeout> | undefined;
   let poll: ReturnType<typeof setInterval> | undefined;
-  // go-to-k/cdkd#7269: ends the reads' throttle retry once this stops waiting.
   const done = new AbortController();
   const stopped = new Promise<'unknown' | 'interrupted'>((resolve) => {
     timer = setTimeout(() => resolve('unknown'), timeoutMs);
@@ -309,7 +210,6 @@ async function readExistence(
       provisionedBy: prev?.provisionedBy,
     });
     if (typeof provider.readCurrentState !== 'function') return 'unreadable';
-    // go-to-k/cdkd#7269: a throttle is re-asked, never `'unknown'` at once.
     const read = await withReplayDeletePrinting(s, () =>
       withGuardReadRetry(
         () => provider.readCurrentState!(physicalId, s.op.logicalId, oldType, prev?.properties),
@@ -318,16 +218,10 @@ async function readExistence(
       )
     );
     if (read === RESOURCE_NOT_FOUND) return 'gone';
-    // `undefined` is the contract's "not implemented" for this type.
     if (read === undefined) return 'unreadable';
     if (typeof read !== 'object' || read === null || Array.isArray(read)) return 'unknown';
     if (Object.keys(read).length === 0) return 'unreadable';
     if (typeof provider.parentSlotMoved !== 'function') return 'exists';
-    // go-to-k/cdkd#8076: a parent-slot record AWS still answers a read of,
-    // while the slot holds another value (the replacement's new one): taking
-    // it back would leave the slot on that value, so it is re-created, which
-    // puts its value back. A slot that cannot be read refuses: the deferred
-    // arm re-adopts on `'unknown'`, which is this bug.
     const parentSlotMoved = provider.parentSlotMoved.bind(provider);
     try {
       const moved = await withReplayDeletePrinting(s, () =>
@@ -344,23 +238,6 @@ async function readExistence(
   }
 }
 
-/**
- * go-to-k/cdkd#6621: a {@link SURVIVOR_LIVE_READ_TYPES} survivor, judged by
- * who holds its id: the read `snapshotSurvivorIdentities` took before the
- * replay applied any op, else a live one. What the holder read PROVES comes
- * before the existence read, which a transient failure (or another
- * account's 403) leaves unanswered: a holder not the stack's, one absent
- * when the rollback started, or this account's bucket under another
- * generation than the journaled one is refused whatever existence says.
- * Then the existence read decides. A holder that could not be read (no
- * `s3:ListAllMyBuckets`, a throttle) refuses unless existence answers, and
- * then re-adopts with a warning (`'exists-unverified'`). None journaled (an
- * older binary's journal, an unanswered read at the deferral) keeps the
- * re-adopt, as the IAM arm does for a record without its RoleId. In the
- * region whose generation only a re-create moves, an equal snapshot is
- * confirmed by a second read at the probe (a re-create in between);
- * elsewhere the rollback's own writes move it, so the snapshot decides.
- */
 async function holderVerdict(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
   physicalId: string,
@@ -371,13 +248,8 @@ async function holderVerdict(
     withReplayDeletePrinting(s, () => liveSurvivorRead(s.ctx, oldType, physicalId));
   const snapshot = s.ctx.survivorIdentities?.get(survivorKey(oldType, physicalId));
   const verdict = judgeHolder(s, oldType, existence, snapshot ?? (await live()), snapshot);
-  // A confirmation read at the probe, in every region, before any verdict the
-  // deferred arm may re-adopt on (`'unknown'` / `'unreadable'` too, while
-  // state lists the old bucket): the holder may have changed since the
-  // snapshot, and another account's 403 leaves existence unanswered. Who
-  // holds it (account, region) and whether anything does are compared
-  // everywhere; the generation only where the stack's own writes leave it
-  // alone, and only for a verdict that read existence.
+  // Re-read before any verdict that may re-adopt, 'unknown' and 'unreadable' included: the holder
+  // may have changed since the snapshot.
   if (
     snapshot === undefined ||
     (verdict !== 'exists' && verdict !== 'unknown' && verdict !== 'unreadable')
@@ -386,8 +258,6 @@ async function holderVerdict(
   }
   const now = await live();
   if (now.kind === 'foreign') return foreignHolder(now);
-  // The name went free since the snapshot: re-adopting would delete the new
-  // bucket for nothing.
   if (now.kind === 'gone') return 'vacated';
   if (verdict !== 'exists') return verdict;
   const journaled = s.op.oldResourceIdentity;
@@ -410,11 +280,7 @@ function judgeHolder(
   snapshot: SurvivorIdentityRead | undefined
 ): ReplacedSurvivorVerdict {
   if (read.kind === 'foreign') return foreignHolder(read);
-  // A live read finding it gone saw it go between the two reads.
   if (read.kind === 'gone') {
-    // Absent at the snapshot and reported now: someone created it since.
-    // Absent at the snapshot and unreadable now: nothing proves either, and
-    // re-adopting what may be another owner's deletes the new bucket.
     if (snapshot !== undefined)
       return existence === 'exists' ? 'foreign-appeared' : 'free-unreadable';
     return existence === 'exists' ? 'gone' : existence;
@@ -432,21 +298,7 @@ function judgeHolder(
   return read.identity === undefined ? 'unknown' : 'exists';
 }
 
-/**
- * go-to-k/cdkd#6393 / #6655 (D5): the live resource under the old physical
- * id, judged against the identity the old record carries: `'foreign'` only
- * when both are known and differ, `'gone'` when the identity read finds
- * nothing (it went between the two reads). What cannot prove identity at
- * all (no table entry, nothing recorded, no `resourceIdentity`) answers
- * `'identity-unverified'`, which re-adopts with a warning. A recorded value
- * that is no id (masked, a secret reference) and a read that cannot name the
- * resource answer `'identity-uncompared'`, a read that fails
- * `'identity-unread'`: an id was recorded, so the proof exists and could not
- * be made.
- *
- * Read through the TYPE's provider, not the record's route: a Cloud Control
- * record's provider has no `resourceIdentity`, and the token is the type's.
- */
+/** Use the type's provider, not the record's route: Cloud Control's has no resourceIdentity. */
 async function identityVerdict(
   s: Pick<ReplayOpScope, 'op' | 'ctx' | 'secrets'>,
   physicalId: string,
@@ -455,12 +307,9 @@ async function identityVerdict(
 ): Promise<
   'exists' | 'gone' | 'foreign' | 'identity-unverified' | 'identity-uncompared' | 'identity-unread'
 > {
-  // go-to-k/cdkd#7378: the id the existence read found IS the identity.
   if (physicalIdIsIdentity(oldType, physicalId, s.op.previousState?.provisionedBy)) return 'exists';
   const held = recordedIdentityValue(oldType, s.op.previousState?.attributes);
   if (held.kind === 'no-attribute' || held.kind === 'not-recorded') return 'identity-unverified';
-  // A masked or secret-reference value is no id (`recordedIdentityId`, the
-  // delete's own reading of the record).
   const recorded = recordedIdentityId(oldType, {
     recordedAttributes: s.op.previousState?.attributes,
   })?.value;
@@ -468,7 +317,6 @@ async function identityVerdict(
   try {
     const provider = s.ctx.providerRegistry.getProvider(oldType);
     if (typeof provider.resourceIdentity !== 'function') return 'identity-unverified';
-    // go-to-k/cdkd#7269: a throttle is re-asked, never `'identity-unread'` at once.
     const live = await withReplayDeletePrinting(s, () =>
       withGuardReadRetry(
         () => provider.resourceIdentity!(physicalId, oldType, { expectedRegion: s.ctx.region }),
@@ -477,7 +325,6 @@ async function identityVerdict(
       )
     );
     if (live === RESOURCE_NOT_FOUND) return 'gone';
-    // `undefined`: the read could not name the resource (the contract's answer).
     if (typeof live !== 'string' || live === '') return 'identity-uncompared';
     return live === recorded ? 'exists' : 'foreign';
   } catch {
@@ -485,34 +332,25 @@ async function identityVerdict(
   }
 }
 
-/** Whether the old record carries the type's identity attribute at all. */
 function recordedIdentityValue(
   oldType: string,
   attributes: Readonly<Record<string, unknown>> | null | undefined
 ): { kind: 'no-attribute' | 'not-recorded' } | { kind: 'held'; key: string } {
   if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, oldType)) return { kind: 'no-attribute' };
   const key = SURVIVOR_IDENTITY_ATTRIBUTES[oldType]!;
-  // A journal can carry `attributes: null`; this runs outside the read's try.
+  // A journal can carry attributes: null, and this runs outside the read's try.
   const value =
     typeof attributes === 'object' && attributes !== null && Object.hasOwn(attributes, key)
       ? attributes[key]
       : undefined;
-  // Empty is nothing recorded, as `isUsableIdentityValue` reads it; a masked
-  // or otherwise unusable value is a recorded id that could not be compared.
   return value === undefined || value === null || value === ''
     ? { kind: 'not-recorded' }
     : { kind: 'held', key };
 }
 
-/**
- * go-to-k/cdkd#6655 (D5): why an `'identity-unverified'` survivor could not be
- * proven the stack's, for its warning: the type and attribute named, never a
- * value.
- */
 export function unverifiedIdentityCause(
   oldType: string,
   attributes: Readonly<Record<string, unknown>> | null | undefined,
-  /** The type as the line may print it (plain, else described). */
   shownType: string
 ): string {
   const held = recordedIdentityValue(oldType, attributes);

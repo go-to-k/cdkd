@@ -46,34 +46,6 @@ import {
 import { SECRET_MASK, crossStackSourceKey } from '../secret-redaction.js';
 import { maskStateReadError } from './stack-output/name-masks.js';
 
-/**
- * Resolve Fn::GetStackOutput (cross-stack / cross-region / cross-account
- * output reference).
- *
- * Shape: { "Fn::GetStackOutput": { "StackName": "...", "OutputName": "...",
- *                                   "Region": "...", "RoleArn": "..." } }
- *
- * Unlike Fn::ImportValue, the producer stack is named explicitly and no
- * Export is required. cdkd reads the producer's `outputs` from the
- * region-scoped state record at
- * `s3://{bucket}/cdkd/{StackName}/{Region}/state.json`. When `Region` is
- * omitted, the consumer's deploy region is used.
- *
- * **RoleArn (cross-account)**: when set, cdkd issues `sts:AssumeRole`
- * against the supplied role and reads the PRODUCER ACCOUNT's separate
- * cdkd state bucket (`cdkd-state-{producerAccountId}`) — bucket name
- * derived from the role ARN's account ID and the canonical
- * region-free bucket convention. The assumed credentials are cached
- * per-RoleArn for the deploy lifetime so a stack that references the
- * same producer multiple times only pays one STS hop. **The inline
- * `RoleArn` argument is constrained to literal strings only** — no
- * `Ref` / `Fn::GetAtt` / `Fn::Sub` chains — because the resolver
- * context isn't guaranteed to have the producer-account info available
- * at intrinsic-resolution time and a typo'd role lookup is far worse
- * than a clear "literal-string required" error at template-author
- * time. Same-account references (no RoleArn) take the original
- * shared-state-backend path.
- */
 export async function resolveGetStackOutput(
   resolver: IntrinsicFunctionResolver,
   arg: unknown,
@@ -97,11 +69,7 @@ export async function resolveGetStackOutput(
     throw markNonRetryable(new Error('Fn::GetStackOutput: OutputName is required'));
   }
 
-  // Same as `Fn::ImportValue`'s: built from the RAW args, so the persist
-  // path's key over the unresolved template leaf is the same string (issue
-  // #2059). A non-literal `StackName` / `OutputName` / `Region` / `RoleArn`
-  // yields no key, and the redaction path then falls back to today's
-  // behaviour rather than guessing.
+  // Built from the RAW args so it equals the persist path's key over the unresolved template leaf.
   const sourceKey = crossStackSourceKey({ 'Fn::GetStackOutput': args });
 
   const stackName = await resolver.resolveValue(args['StackName'], context);
@@ -125,10 +93,6 @@ export async function resolveGetStackOutput(
   refuseSecretDerivedName('Fn::GetStackOutput', 'OutputName', args['OutputName'], context);
 
   let region = resolver.resolverRegion;
-  // The spelling every line below prints `region` with (issue #3150): the
-  // log text of the resolver's own region, which a string this pass
-  // assembled can equal, or of a template-supplied region's RAW value, since
-  // `canonicalizeRegion` lowercases it past any twin lookup.
   let loggedRegionText = logTextOfLeaf(resolver, region, context);
   if ('Region' in args && args['Region'] !== undefined && args['Region'] !== null) {
     const resolvedRegion = await resolver.resolveValue(args['Region'], context);
@@ -139,32 +103,11 @@ export async function resolveGetStackOutput(
         )
       );
     }
-    // Region-shape gate (issue #1957 review). This value is TEMPLATE-derived
-    // — `{"Region": {"Ref": "SomeParam"}}` resolves through `resolveValue`
-    // above — and it reaches TWO sinks that both treat it as trusted:
-    //
-    //   1. an SDK client region, via `lookupCfnStackOutputs` ->
-    //      `getCfnClient(region)` -> `new CloudFormationClient({ region })`.
-    //      A region is substituted into the service hostname, so
-    //      `evil.example.com#` yields a SigV4-SIGNED `DescribeStacks` to
-    //      `https://cloudformation.evil.example.com/#.amazonaws.com`.
-    //   2. an S3 STATE-KEY segment, via `getState(stackName, region)` ->
-    //      `cdkd/{stack}/{region}/state.json`. A `../` there traverses within
-    //      the state bucket and reads a key the template never named.
-    //
-    // Older than this PR — the client has always been built from it — but the
-    // gate is one call away and the sink list is exactly this PR's subject,
-    // so it is closed here. THROW rather than fall back to the resolver's own
-    // region, for the same reason as `Fn::GetAZs` and one more: silently
-    // substituting a different region would read ANOTHER region's stack
-    // outputs and hand them to the consumer as if they were the requested
-    // ones. The CANONICAL form is what flows onward, so the client and the
-    // state key agree on one spelling.
+    // Template-derived region reaches the SDK endpoint hostname and S3 state key: validate it, and
+    // never fall back to another region.
     const requestedRegion = canonicalizeRegion(resolvedRegion);
     if (!isClientSafeRegion(requestedRegion)) {
-      // MASKED BEFORE THE TRANSFORM, the exact twin of `Fn::GetAZs`' region
-      // gate — see the comment there for why the order is load-bearing
-      // (issue [#2827](https://github.com/go-to-k/cdkd/issues/2827)).
+      // Mask from the raw value: canonicalizing lowercases it past the log-twin lookup.
       throw markNonRetryable(
         new Error(
           // allow-raw-region-compare: a mask test (did the log text alter this value?), not a region equality.
@@ -178,27 +121,15 @@ export async function resolveGetStackOutput(
     loggedRegionText = regionLogText(resolver, resolvedRegion, context);
   }
 
-  // RoleArn must be a LITERAL string in the template — we check the raw
-  // value rather than running it through resolveValue, because a Ref /
-  // Fn::GetAtt / Fn::Sub chain would either silently resolve to the
-  // wrong principal or quietly fail in a way that masks the
-  // cross-account intent. The error message is specific so template
-  // authors know to inline the ARN.
   let roleArn: string | undefined;
-  // The aws-cdk-lib-generated cross-account reference (`cdk-cross-account-ref.ts`),
-  // classified ONLY here, inside the `RoleArn` branch: a reference without a
-  // `RoleArn` runs none of it.
   let cdkRef:
     | Extract<CdkCrossAccountRefVerdict, { kind: 'generated' | 'producer-absent' }>
     | undefined;
   if ('RoleArn' in args && args['RoleArn'] !== undefined && args['RoleArn'] !== null) {
     const raw = args['RoleArn'];
     const refuseNonLiteral = (): Error =>
-      // The shape through the builder (issue #3441), for the reason the
-      // `Invalid Fn::GetAtt format` echo takes it: being pre-resolution
-      // answers the secret question, not the control-character one, and
-      // `JSON.stringify` escapes C0 controls but passes `U+2028` / `U+2029`
-      // and the bidi overrides through as written.
+      // JSON.stringify passes U+2028/U+2029 and bidi overrides through, so echo the shape through
+      // the builder.
       markNonRetryable(
         new Error(
           `Fn::GetStackOutput: RoleArn must be a literal string in the template ` +
@@ -208,12 +139,9 @@ export async function resolveGetStackOutput(
             }${typeof raw === 'object' ? ` (intrinsic shape: ${logOperand(resolver, JSON.stringify(raw).slice(0, 80), context, { render: 'plain' })})` : ''}.`
         )
       );
-    // S1: a literal role ARN, or EXACTLY aws-cdk-lib's `Fn::Join` over
-    // `AWS::Partition`. Any other non-literal keeps the refusal above.
     const shape = roleArnShape(raw);
     if ((typeof raw !== 'string' || raw === '') && shape === undefined) throw refuseNonLiteral();
     if (shape !== undefined) {
-      // S2, memoized per resolver instance.
       const key = JSON.stringify([
         shape.form,
         stackName,
@@ -226,56 +154,19 @@ export async function resolveGetStackOutput(
         verdict = classifyCdkCrossAccountRef(shape, stackName, region, resolver.producerLookup);
         resolver.cdkCrossAccountRefVerdicts.set(key, verdict);
       }
-      // A user-written `Fn::Join` of this shape keeps today's refusal; a
-      // literal `RoleArn` that is not the generated one is used as written.
       if (verdict.kind === 'not-generated' && typeof raw !== 'string') throw refuseNonLiteral();
       if (verdict.kind !== 'not-generated') cdkRef = verdict;
     }
     roleArn = typeof raw === 'string' ? raw : shape && roleArnOf(shape, region);
   }
 
-  // Reject obvious self-reference (same stack AND same region AND
-  // same account — we cannot detect the account-id mismatch without
-  // STS, so we only enforce same-region same-stack here; the
-  // cross-account RoleArn case is by definition NOT self-reference).
   if (
     !roleArn &&
     context.stackName &&
     context.stackName === stackName &&
-    // BOTH sides folded AT THE COMPARISON, which is the only place that can
-    // be done without moving a state key.
-    //
-    // `region` enters this method by two paths with different spellings:
-    // folded when the template names a `Region` (`canonicalizeRegion`, issue
-    // #1957), RAW when it does not, since it then defaults to
-    // `resolver.resolverRegion`. On the no-`Region` path both sides were the same
-    // raw string before issue #1882 folded `AWS::Region`, so it compared a
-    // value to itself and always fired; on the named-`Region` path they have
-    // been folded-against-raw since issue #1957, which is the pre-existing
-    // half of the miss. Folding only ONE side repairs the first path
-    // and breaks the second — measured on this branch, where a mis-cased
-    // resolver region with no `Region` argument resolved its OWN stack's
-    // output instead of refusing, and `cfnFallback` defaults to true, so the
-    // read can land on a same-named CloudFormation stack.
-    //
-    // Do not fold either operand at its DEFINITION. `region` is passed on to
-    // `getSameAccountStackState` / `getCrossAccountStackState` /
-    // `lookupCfnStackOutputs`, where it is a state-key segment, and
-    // `resolver.resolverRegion` keys this stack's own `getState` / `saveState`.
-    // Normalizing only for the duration of the comparison leaves both, which
-    // is what `sameRegion` does (issue #2209).
+    // Fold both regions only for this comparison: the raw values are state-key segments.
     sameRegion(region, resolver.resolverRegion)
   ) {
-    // MASKED at the throw (issue
-    // [#2827](https://github.com/go-to-k/cdkd/issues/2827)). This refusal
-    // fires BEFORE `loggedStackName` is bound a few lines down, so it masks
-    // its own raw values; `region` is masked too — `isClientSafeRegion` is
-    // `/^[a-z0-9][a-z0-9-]{0,30}$/`, wide enough for a real plaintext to
-    // pass it.
-    // Stripped too (go-to-k/cdkd#3408 round 2). It fires BEFORE
-    // `loggedStackName` is bound, so it cannot reuse that binding — but it
-    // renders the SAME value class, and the comment above arguing that
-    // masking suffices is what the round-1 measurement disproved.
     throw markNonRetryable(
       new Error(
         `Fn::GetStackOutput: cannot reference own stack ` +
@@ -285,100 +176,29 @@ export async function resolveGetStackOutput(
     );
   }
 
-  // MASKED, same reason as `Fn::ImportValue`'s export name (issue #2133
-  // review): both `StackName` and `OutputName` come back from `resolveValue`,
-  // so either can carry a resolved secret.
-  // STRIPPED as well as masked, since issue
-  // [#3397](https://github.com/go-to-k/cdkd/issues/3397). `maskSecretsRaw`
-  // answers "does this text contain a recorded secret"; it makes no claim
-  // about CONTROL CHARACTERS, and both of these are template-derived through
-  // `resolveValue` with only a non-empty-string gate in front of them. So the
-  // lines below rendered a `StackName` carrying `ESC[2K` + CR raw — measured
-  // on this very throw during go-to-k/cdkd#3408's security review, which
-  // emitted a line that erases and rewrites itself.
-  //
-  // That is the SAME defect this issue is about, one operand to the left: the
-  // `RoleArn` on these lines is sanitized and its neighbour was not, which is
-  // exactly what `local-profile-display-population.test.ts`'s mixed-render arm
-  // exists to catch and cannot see here (this whole directory is outside
-  // `inMixedScope`; go-to-k/cdkd#3405 owns that widening).
-  //
-  // NOTE TO AN EDITOR OF THIS COMMENT: never write a slash followed by two
-  // stars anywhere in this file outside a real doc comment — a directory glob
-  // is the way it happens. Several source-shape fences over this file strip
-  // block comments with a non-greedy regex pass, and that sequence OPENS one
-  // even inside a line comment, so everything up to the next close-marker
-  // vanishes from what the fence reads. Measured twice while writing this
-  // very paragraph (go-to-k/cdkd#3408): the first spelling swallowed the
-  // `hasReadableOutputs(` anchor 150 lines down and reported the
-  // malformed-producer refusal as deleted; the second was this warning
-  // quoting the sequence it warns about.
-  //
-  // `maskThenStripThenMask` rather than a bare `stripControlChars` is the
-  // rule `cross-stack/import-value.ts` (`resolveImportValue`) already settled: stripping DELETES, so a
-  // plaintext split by an invisible would be reconstituted contiguous by a
-  // strip applied after a single mask. Masking on both sides of it closes
-  // that, and it is a no-op on any ordinary name.
-  // go-to-k/cdkd#7105: through `logOperand`, so a name built from a
-  // sub-floor secret's piece prints `***` on every line and throw below.
   const loggedStackName = logOperand(resolver, stackName, context, {
     render: (text) => displayMaskedIdent(resolver, text, context, STACK_REF_MAX_CODE_POINTS),
   });
   const loggedOutputName = logOperand(resolver, outputName, context, {
     render: (text) => displayMaskedIdent(resolver, text, context),
   });
-  // The THIRD resolved value of this trio (issue
-  // [#2827](https://github.com/go-to-k/cdkd/issues/2827)): a `Region`
-  // argument also comes back from `resolveValue`, and the shape gate above
-  // only proves it is `[a-z0-9-]{1,31}` — a real plaintext can be. Bound
-  // here so the log lines and the three throws below share ONE masked
-  // spelling instead of each deciding.
   const loggedRegion = logOperand(resolver, loggedRegionText, context, { render: 'plain' });
-  // The FOURTH value of this group, and the one that needed a different
-  // helper (issue
-  // [#3397](https://github.com/go-to-k/cdkd/issues/3397)). `roleArn` is NOT a
-  // resolved value — the notes below say so, and that is a statement about
-  // MASKING. It is still a LITERAL the user wrote in their own template,
-  // reaching a terminal with no shape gate between: the `parseIamRoleArn`
-  // check that would reject a malformed one runs later, in
-  // `getCrossAccountStackState`, and only on the cross-account branch. So the
-  // three lines below and the refusal there used to render argv-grade text
-  // raw, which is the class issue
-  // [#2170](https://github.com/go-to-k/cdkd/issues/2170) closed for
-  // `src/utils/role-arn.ts` and issue
-  // [#3390](https://github.com/go-to-k/cdkd/issues/3390) closed for the
-  // `cdkd local` surface.
-  //
-  // Bound ONCE, for the reason `loggedRegion` above is: four renders sharing
-  // one spelling cannot drift into three. `displayIdent` rather than
-  // `displaySafe` because an ARN is an IDENTIFIER — a positive allowlist plus
-  // a length cap, and a JSON-quoted boundary the moment the value is not one.
-  // A COMMON ARN's characters are all in `PLAIN_IDENT`, so an ordinary value
-  // renders byte-identically and no fixture's grep moves. NOT "every
-  // legitimate ARN" -- IAM paths admit `( ) ! # $ % & * [ ]`, which render
-  // JSON-quoted; `src/utils/role-arn.ts` carries that cost note in full.
   const shownRoleArn = roleArn
     ? displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS })
     : '';
-  // not-in-class(roleArn ? `, RoleArn=${shownRoleArn}` : ''): the RoleArn argument, refused unless it is a literal template string.
   resolver.logger.debug(
     `Resolving Fn::GetStackOutput: StackName=${loggedStackName}, Region=${loggedRegion}, ` +
       `OutputName=${loggedOutputName}${roleArn ? `, RoleArn=${shownRoleArn}` : ''}`
   );
 
-  // go-to-k/cdkd#7077: an output the preview marks as derived from a secret
-  // taints every call enclosing this read, diffed producer or not.
   if (crossStackTaintOf(context)?.stackOutputTainted(region, stackName, outputName) === true) {
     markCrossStackReadTainted();
   }
-  // `cdkd diff` (go-to-k/cdkd#6796): a same-account producer diffed earlier in
-  // this run that changes the output decides it, as its deploy will first.
   const previewed = roleArn
     ? undefined
     : context.crossStackPreview?.stackOutput(region, stackName, outputName);
   if (previewed) {
     if (previewed.kind === 'unknown') {
-      // The diff keeps the raw intrinsic and shows the value as known after deploy.
       throw markNonRetryable(
         new Error(
           `Fn::GetStackOutput: StackName=${loggedStackName}, OutputName=${loggedOutputName}: ` +
@@ -392,11 +212,8 @@ export async function resolveGetStackOutput(
     return previewed.value;
   }
 
-  // The aws-cdk-lib-generated cross-account reference: its role trusts only the
-  // consumer's CloudFormation execution role, so the producer's state is read
-  // through the producer account's CDK lookup role instead, by the same
-  // assume-then-read path. Never the run's own credentials: when the lookup
-  // role cannot be used, the reference is REFUSED with both remedies.
+  // The generated role trusts only the consumer's CFn role: read via the producer's lookup role,
+  // never the run's own credentials.
   let readRoleArn = roleArn;
   let refuseCdkRead: ((error: unknown) => Error) | undefined;
   if (cdkRef !== undefined) {
@@ -434,16 +251,8 @@ export async function resolveGetStackOutput(
     const shownLookupRoleArn = displayIdent(readRoleArn, {
       maxCodePoints: ROLE_ARN_MAX_CODE_POINTS,
     });
-    // A DENIED AssumeRole or state read is the refusal naming the remedies,
-    // never a fallback to other credentials. It quotes the INNERMOST AWS error
-    // (the wrappers' advice is about a user-chosen role), sanitized, and the
-    // error itself rides along as `cause`.
-    //
-    // go-to-k/cdkd#2319: the refusal reaches the persisted deploy events, and
-    // AWS words an AssumeRole or S3 denial with the CALLER's assumed-role ARN.
-    // An AWS-authored innermost error is quoted by its class plus the
-    // `--verbose` pointer, its text going to `debug`; the lookup role named
-    // above is the producer's own (its CDK bootstrap), so it stays.
+    // This refusal is persisted in deploy events. An AWS-authored error can name the caller's ARN,
+    // so quote only its class and send its text to debug.
     refuseCdkRead = (error: unknown): Error => {
       const denialText = (text: string): string =>
         `assuming the lookup role ${shownLookupRoleArn} or reading cdkd-state-${producerAccount} ` +
@@ -466,26 +275,8 @@ export async function resolveGetStackOutput(
       ? shownRoleArn
       : displayIdent(readRoleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS });
 
-  // Cross-account branch: assume the role, derive the producer's
-  // state bucket from the role ARN's account ID, build an ephemeral
-  // S3StateBackend pointed at it with the assumed credentials, then
-  // read the producer's state.
-  //
-  // MASKED AT THIS BOUNDARY (issue
-  // [#3234](https://github.com/go-to-k/cdkd/issues/3234)), and it has to be
-  // HERE rather than at the throw: the reads take the RAW `stackName` and
-  // `region` because those are state-KEY segments, and `S3StateBackend` — a
-  // module that holds no secrets bag — quotes them back through
-  // `displaySafe`, an ASCII sanitizer rather than a masker. This frame is the
-  // last one holding both the raw names and their masked spellings, so it is
-  // the only place the substitution can be exact.
-  //
-  // The `Fn::ImportValue` sibling catches its own read, but masks the caught
-  // message with the BAGS alone (`displayMasked` over a composed AWS
-  // sentence finds no twin and falls to the needle pass). That closes the
-  // 4+ character class there and leaves the POSITIONAL half open — the same
-  // gap in the same shape. Do not read it as the pattern this site is
-  // catching up to.
+  // Reads need the raw names (state keys) and S3StateBackend quotes them unmasked, so mask its
+  // errors here.
   let stateData: Awaited<ReturnType<S3StateBackend['getState']>>;
   try {
     stateData = readRoleArn
@@ -494,13 +285,8 @@ export async function resolveGetStackOutput(
   } catch (error) {
     maskStateReadError(
       resolver,
-      // Any other failure (a malformed record, a missing bucket, throttling, a
-      // network or 5xx error) takes the ordinary path, as for any `RoleArn`.
       refuseCdkRead && isLookupRoleDenial(error) ? refuseCdkRead(error) : error,
       [
-        // The pair's replacement is the MASKED spelling, not the bounded
-        // one: it rewrites the name inside text another module already
-        // rendered, where a second boundary would only nest quotes.
         [stackName, logOperand(resolver, stackName, context, { render: 'plain' })],
         [region, loggedRegion],
       ],
@@ -508,12 +294,6 @@ export async function resolveGetStackOutput(
     );
   }
   if (!stateData) {
-    // CloudFormation fallback (issue #1697): the producer may be a
-    // CloudFormation-managed stack (deployed via `cdk deploy` / raw CFn)
-    // whose outputs live in CloudFormation, not cdkd state. Same-account
-    // only — the RoleArn (cross-account) path keeps reading cdkd state
-    // exclusively (a cross-account CFn read would need a different
-    // permission model; see the issue's out-of-scope note).
     if (!roleArn && resolver.cfnFallback) {
       const cfnOutputs = await resolver.cfnFallbackCache.lookupCfnStackOutputs(
         stackName,
@@ -522,12 +302,9 @@ export async function resolveGetStackOutput(
         loggedRegionText
       );
       if (cfnOutputs) {
-        // `Object.hasOwn` (issue #2767): `outputName` is template-controlled and
-        // `cfnOutputs` is built from an AWS response, so a bare `in` let
-        // `OutputName: "constructor"` past this refusal and returned the function.
+        // Object.hasOwn, not `in`: outputName is template-controlled (e.g. "constructor").
         if (!Object.hasOwn(cfnOutputs, outputName)) {
           const available = describeAvailableOutputs(resolver, Object.keys(cfnOutputs), context);
-          // not-in-class(available): already rendered through describeAvailableOutputs, which masks each key.
           throw markNonRetryable(
             new Error(
               `Fn::GetStackOutput: output ${loggedOutputName} not found in CloudFormation stack ` +
@@ -536,25 +313,18 @@ export async function resolveGetStackOutput(
           );
         }
         const value = cfnOutputs[outputName];
-        // No VALUE (issue #2133), same reason as the `Fn::ImportValue`
-        // CloudFormation fallback: a CFn stack output never passed through
-        // cdkd's redaction, so it is whatever the producer resolved.
+        // Never log the value: a CFn output has not passed through cdkd's redaction.
         resolver.logger.info(
           `Resolved Fn::GetStackOutput: StackName=${loggedStackName}, Region=${loggedRegion}, ` +
             `OutputName=${loggedOutputName} ` +
             `(from CloudFormation stack outputs; weak reference — producer is not cdkd-managed)`
         );
-        // Deliberately NOT recorded into `recordedOutputReads` —
-        // `state.outputReads` names cdkd-managed producers so recreate
-        // warnings can list downstream consumers; a CFn-managed producer
-        // is never recreated by cdkd. And deliberately NOT re-resolved, for
-        // the same reason as the `Fn::ImportValue` CloudFormation fallback
-        // (issue #1934): this value never passed through cdkd's redaction.
+        // Not recorded in outputReads (cdkd never recreates a CFn producer) and not re-resolved.
         return value;
       }
     }
-    // `roleArn`, which this method refuses unless it is a literal template
-    // string, so it carries no resolved value.
+    // Not markNonRetryable: the CFn fallback swallows any lookup failure, throttles included, so
+    // this miss may be transient.
     // cdkd-arn-display: the SECOND substitution of this statement
     // (`!roleArn && resolver.cfnFallback ? … : …`) mentions `roleArn` as a
     // TRUTHINESS TEST and renders neither arm from it -- both arms are
@@ -579,32 +349,8 @@ export async function resolveGetStackOutput(
     );
   }
 
-  // The producer's record is UNCHECKED data — `parseStateBody` validates the
-  // root object and the schema version and nothing inside — so `outputs` can
-  // hold a string, a list, a number, a boolean or `null` (issue #3207).
-  //
-  // THIS ARM IS THE ONE READER OF THAT BAG THAT RE-APPLIES RATHER THAN
-  // DISPLAYS, which is why it REFUSES where `importableOutputKeys` fails
-  // closed for the `Fn::ImportValue` sibling (`cross-stack.ts`). `Object.hasOwn('abcdef',
-  // '0')` is TRUE, so an `OutputName: '0'` against a six-character bag passed
-  // the membership test below and resolved the single CHARACTER `'a'` — a
-  // value this deploy then SENDS to AWS as a live resource's property. The
-  // `describeAvailableOutputs(Object.keys(outputs))` tail in that same
-  // refusal echoed the fabricated keys back as the producer's outputs.
-  //
-  // Through the SHARED predicate, so the ABSENCE rule is the one every other
-  // consumer of this bag uses: an absent bag is an ORDINARY record (the
-  // deploy's failure-path saves write `outputs: currentState.outputs`, which
-  // `JSON.stringify` drops when undefined) and falls through to the ordinary
-  // not-found refusal below.
-  //
-  // `MalformedProducerRecordRefusalError`, an
-  // `IntrinsicResolutionRefusalError` SUBCLASS, so an enclosing `Fn::Sub`
-  // re-raises it instead of laundering it into a literal `${...}` shipped to
-  // AWS (issue #1740) while `cdkd scrub`'s pre-pass can still tell it from
-  // its siblings — the class's own JSDoc carries why that distinction has to
-  // exist. `markNonRetryable` because the input is a persisted state record,
-  // which no retry can change.
+  // State `outputs` is unvalidated (hasOwn on a string resolves one character); an absent bag is
+  // an ordinary record.
   if (!hasReadableOutputs(stateData.state)) {
     throw markNonRetryable(
       new MalformedProducerRecordRefusalError(
@@ -619,12 +365,8 @@ export async function resolveGetStackOutput(
     );
   }
   const outputs = stateData.state.outputs ?? {};
-  // `Object.hasOwn` for the same reason as the CloudFormation-sourced arm
-  // above (issue #2767); the sibling `Fn::ImportValue` path was already safe
-  // because it tests membership through `importableOutputKeys`.
   if (!Object.hasOwn(outputs, outputName)) {
     const available = describeAvailableOutputs(resolver, Object.keys(outputs), context);
-    // not-in-class(available): already rendered through describeAvailableOutputs, which masks each key.
     throw markNonRetryable(
       new Error(
         `Fn::GetStackOutput: output ${loggedOutputName} not found in stack ${loggedStackName} (${displayIdent(loggedRegion)}). ` +
@@ -634,73 +376,21 @@ export async function resolveGetStackOutput(
   }
 
   const value = outputs[outputName];
-  // NAMES the reference, never the VALUE (issue #2133) — the SIBLING of the
-  // `Fn::ImportValue` arms in `cross-stack.ts` and wrong for the same reason: "a producer's
-  // state holds the `{{resolve:...}}` EXPRESSION" is a property of
-  // POST-#1934 state, and `cdkd scrub`'s whole population is state written
-  // before that, holding the plaintext.
-  // not-in-class(roleArn ? `, RoleArn=${shownRoleArn}` : ''): the RoleArn argument, refused unless it is a literal template string.
+  // Never log the value: older state can hold the plaintext.
   resolver.logger.info(
     `Resolved Fn::GetStackOutput: StackName=${loggedStackName}, Region=${loggedRegion}, ` +
       `OutputName=${loggedOutputName}${roleArn ? `, RoleArn=${shownRoleArn}` : ''} ` +
       `(${carriesDynamicReference(value) ? 'redacted dynamic reference' : 'literal value'})`
   );
-  // Schema v8 (issue #668): record same-account reads so
-  // `findDownstreamConsumers` can name `Fn::GetStackOutput`
-  // consumers in the recreate warn block. Cross-account
-  // `RoleArn`-based reads are deferred to a future schema bump
-  // alongside a `sourceAccountId` field (the cross-account
-  // consumer set is rarely large in practice, and the resolver
-  // already pays an STS hop on the read side).
   if (!roleArn) {
     recordOutputRead(resolver, context, stackName, region, outputName);
   }
 
-  // The SIBLING read path of `Fn::ImportValue`, reading the same persisted
-  // `state.outputs` bag, so it carries the same redacted expressions and
-  // needs the same re-resolution (issue #1934 Direction item 2).
-  //
-  // Except CROSS-ACCOUNT, where cdkd REFUSES rather than resolving. The
-  // expression names a secret in the PRODUCER's account; the only credentials
-  // in hand for a lookup are the consumer's, and resolving under them would
-  // silently answer from a same-named secret in the WRONG account — the
-  // disclosure shape issue #1957 exists to close, and strictly worse than
-  // stopping. (The `RoleArn` credentials are assumed for a state READ and
-  // carry no promise of `secretsmanager:GetSecretValue` / `ssm:GetParameter`;
-  // resolving through them is a real option, but it is a permission-model
-  // change that belongs in its own issue rather than smuggled in behind a
-  // silent fallback.) Refusing is also better than the pre-#1934 behaviour of
-  // shipping the literal token: a `{{resolve:...}}` string reaching AWS as a
-  // password is a PREDICTABLE credential, not merely a broken value.
-  //
-  // `CrossAccountSecretRefusalError` — an `IntrinsicResolutionRefusalError`
-  // SUBCLASS, so an `Fn::Sub` still re-raises it instead of laundering it into
-  // a literal `${...}` — and non-retryable because the inputs (a persisted
-  // state record, a template's literal `RoleArn`) are ones no retry can
-  // change. The subclass exists because this is the ONE refusal in the family
-  // that is PERMANENT: the other five (a stale placeholder ARN, a fabricated
-  // account, an unenriched `Fn::GetAtt`, `--strict-getatt`, a malformed
-  // `Fn::Split`) are all user-fixable, so a consumer treating the base class
-  // as "no re-run can change this" downgrades all five (issue #2133 review).
-  //
-  // GATED ON THE DEPLOY PATH. Under `skipDynamicReferences` (the diff / no-op
-  // comparison) nothing would be fetched from any account — a secret
-  // reference is left unresolved by design — so there is no wrong-account
-  // read to refuse, and refusing anyway would make `cdkd diff` fail (or, via
-  // the diff calculator's best-effort catch, degrade to the raw intrinsic)
-  // for a template that deploys fine everywhere except this one cross-account
-  // output. The comparison then does what it does for every other secret:
-  // compares expression against expression.
+  // Refuse cross-account secret refs: a lookup would read the consumer account's same-named
+  // secret. Diff fetches none, so skip there.
   if (roleArn && !context.skipDynamicReferences && carriesDynamicReference(value)) {
-    // Only the RENDERING of `roleArn` changed here (issue
-    // go-to-k/cdkd#3397). The SUBCLASS and the `markNonRetryable` marker are
-    // untouched and must stay: `cdkd scrub` branches on
-    // `CrossAccountSecretRefusalError` by `instanceof` down the cause chain
-    // to tell this PERMANENT refusal from its user-fixable siblings
-    // (`.claude/rules/intrinsic-refusals.md`), and the marker keeps a
-    // substring-matching retry classifier from reading template-controlled
-    // text as transient.
-    // not-in-class(shownRoleArn): the RoleArn argument, refused unless it is a literal template string.
+    // `cdkd scrub` matches this subclass by instanceof down the cause chain; keep it and the
+    // non-retryable mark.
     throw markNonRetryable(
       new CrossAccountSecretRefusalError(
         `Fn::GetStackOutput: output ${loggedOutputName} of stack ${loggedStackName} (${displayIdent(loggedRegion)}) is a ` +
@@ -717,43 +407,16 @@ export async function resolveGetStackOutput(
     );
   }
 
-  // go-to-k/cdkd#7831: a credential the producer exported, judged from the
-  // record just read. The same-account arm records inside the re-resolution,
-  // through the run's producer-state memo, which a cross-account record must
-  // never seed (a same-named stack here would be served it).
+  // Cross-account records must never seed the producer-state memo: a same-named local stack would
+  // be served them.
   if (roleArn) recordCredentialNeedlesOfState(context, value, stateData.state);
   return await reresolveCrossStackValue(
     resolver,
     value,
     region,
     context,
-    // All THREE operands, not the two the first pass moved. `loggedRegionText`
-    // survived raw one operand to the left of two sanitized ones — the
-    // "guard defeated by its own neighbour" shape, on the line the guard was
-    // added to. It is not an exposure on the template-supplied path
-    // (`isClientSafeRegion(canonicalizeRegion(...))` gates it, and no control
-    // character lower-cases into `[a-z0-9-]`), but the DEFAULT path binds
-    // `logTextOfLeaf(resolver.resolverRegion)`, which has no such gate. Sanitized
-    // here rather than annotated, because this string flows into
-    // `redactedAttributeReads[].display` and out through a
-    // `ProvisioningError` message, and this whole tree is outside
-    // `inMixedScope` so no fence watches it.
-    //
-    // (That sentence named the tree with a trailing glob until the scanner
-    // fence caught it. A path separator directly followed by a star is a
-    // block-comment opener as far as that stripper is concerned -- it runs
-    // before line comments are removed, so a line comment is no shelter --
-    // and the accidental span swallowed 1,036 characters of real code. Do
-    // not write a glob in a comment in this file; the fence in
-    // `tests/unit/deployment/resolver-display-masked-population.test.ts`
-    // will refuse it, and its message will say so.)
     `Fn::GetStackOutput ${quotedRender(displayLeaf(resolver, outputName, context), "'")} (producer ${displayLeaf(resolver, stackName, context)} / ${displayLeaf(resolver, loggedRegionText, context)})`,
     sourceKey,
-    // Issue #2274: this read is `outputs[outputName]` of that producer's
-    // state, so the coordinate is exact — see the ImportValue arms. A
-    // `RoleArn` makes it cross-ACCOUNT, which the coordinate cannot express,
-    // so recovery is refused there rather than answered from the ambient
-    // account's store.
     {
       stackName,
       region,
@@ -765,13 +428,8 @@ export async function resolveGetStackOutput(
 }
 
 /**
- * Push a resolved `Fn::GetStackOutput` into the consumer's
- * recorded-output-reads bag (schema v8+, issue #668). Skips
- * duplicates within the SAME bag — multiple references to the
- * same `(sourceStack, sourceRegion, outputName)` triple emit one
- * entry. Same dedup discipline as `recordImport`, region spelling included:
- * `producerRegion` is folded when the template named a `Region` and RAW
- * when it fell back to `resolverRegion` (issue #2209).
+ * producerRegion is canonical when the template names Region, raw when it defaults to
+ * resolverRegion.
  */
 export function recordOutputRead(
   _resolver: IntrinsicFunctionResolver,

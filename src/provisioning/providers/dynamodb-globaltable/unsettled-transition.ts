@@ -3,16 +3,8 @@ import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
- * go-to-k/cdkd#5487: the unsettled names AWS is still changing. Only states
- * it is moving through count: a table CREATING / UPDATING / DELETING moves
- * every name but `TimeToLiveSpecification`; a replica in one of those states
- * moves `Replicas`; an index in one moves `GlobalSecondaryIndexes`; SSE
- * ENABLING / DISABLING / UPDATING moves `SSESpecification`; a vector index in
- * one moves `VectorIndexes`; a warm throughput UPDATING moves `WarmThroughput`
- * (go-to-k/cdkd#2762); TTL ENABLING
- * moves `TimeToLiveSpecification` (DISABLING reads as its destination). A
- * state at rest (an inaccessible key, an archived or disabled region) lets
- * the update run, so AWS's error names it. A failed read keeps every name.
+ * A table at rest (inaccessible key, archived/disabled region) is not in transition, so AWS's
+ * error names it; a failed read keeps every name.
  */
 export async function unsettledInTransition(
   this: DynamoDBGlobalTableProvider,
@@ -72,7 +64,6 @@ export async function unsettledInTransition(
     }
     return moving;
   } catch (error) {
-    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
     rethrowIfThrottled(error);
     return names;
   }

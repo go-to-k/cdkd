@@ -9,22 +9,12 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { ImportRow } from './types.js';
 
 /**
- * go-to-k/cdkd#7402 — the records a `--migrate-from-cloudformation` writes
- * across the stack tree (the root and every nested child), so one AWS
- * resource is never recorded twice: once as a resource the code REMOVED from
- * one stack and once as a resource the code declares in another (it MOVED it
- * between a stack and a nested stack, keeping its name). The removal record
- * would make the next deploy delete the resource the other record manages.
- *
- * Each stack's walk drops a removed row a template row ALREADY imported
- * (`held`, passed to `withoutRowsHeldByTemplateRows`); a removed row written
- * BEFORE the stack whose template row imports the same resource is dropped
- * from its record once the walk ends ({@link dropRecordsHeldElsewhere}).
+ * Never record one AWS resource twice across the stack tree: the removed-row record would make the
+ * next deploy delete it.
  */
 export interface MigrationRecordIndex {
-  /** `type\0physicalId` -> the stack and template row that record it. */
+  /** Keys come from `recordKey(resourceType, physicalId)`. */
   held: Map<string, { stackName: string; logicalId: string }>;
-  /** The removed rows each stack recorded. */
   adopted: { key: string; stackName: string; logicalId: string; resourceType: string }[];
 }
 
@@ -36,7 +26,6 @@ export function recordKey(resourceType: string, physicalId: string): string {
   return JSON.stringify([resourceType, physicalId]);
 }
 
-/** Register what `stackName` records from `rows` (call once, with the rows it saves). */
 export function registerStackRecords(
   index: MigrationRecordIndex,
   stackName: string,
@@ -59,14 +48,7 @@ export function registerStackRecords(
   }
 }
 
-/**
- * After the walk: drop from its stack's record each removed row whose AWS
- * resource a template row of ANOTHER stack recorded later. `rootStackName`'s
- * lock is held by the caller; any other stack's is taken for the rewrite.
- * Every stack is tried; each record that could not be dropped is warned about
- * and returned (`stack logicalId`), for the caller to refuse the retirement:
- * left as it is, the next deploy deletes a resource another stack manages.
- */
+/** The caller holds `rootStackName`'s lock; any other stack's lock is taken for the rewrite. */
 export async function dropRecordsHeldElsewhere(params: {
   index: MigrationRecordIndex;
   rootStackName: string;
@@ -103,8 +85,6 @@ export async function dropRecordsHeldElsewhere(params: {
         if (current === null) throw new Error('its state record is gone');
         const resources = { ...current.state.resources };
         for (const id of ids.keys()) delete resources[id];
-        // A record whose deployed properties named a dropped row keeps no
-        // dependency on an id the record no longer holds.
         for (const [logicalId, record] of Object.entries(resources)) {
           const deps = record?.dependencies;
           if (Array.isArray(deps) && deps.some((dep) => ids.has(dep))) {

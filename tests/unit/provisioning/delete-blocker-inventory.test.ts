@@ -150,6 +150,8 @@ describe('delete-blocker inventory (#6715)', () => {
       file: 'tests/unit/provisioning/ec2-eip-delete-disassociate-6715.test.ts',
       title: 'disassociates its own instance association after an InUse refusal, then releases',
     };
+    // Read from the site, so an edit to its comments cannot orphan the fixture.
+    const commentOnly = /^\s*\/\/ (\S.{19,})$/m.exec(readRepoFile(site) ?? '')?.[1] ?? '';
     const handled = (over: object): DeleteBlocker => ({
       blocker: 'x',
       disposition: { kind: 'handled', site, call: 'DisassociateAddressCommand', test, ...over },
@@ -165,7 +167,7 @@ describe('delete-blocker inventory (#6715)', () => {
       ['a missing test file', { test: { ...test, file: 'tests/unit/no-such.test.ts' } }],
       ['a title the test lacks', { test: { ...test, title: 'no test is titled like this one' } }],
       ['a case label the test lacks', { test: { ...test, caseLabel: 'no case is labelled like this' } }],
-      ['a call named only in a comment', { call: 'go-to-k/cdkd#6715' }],
+      ['a call named only in a comment', { call: commentOnly }],
       [
         'a title the test spells only as a prefix of a longer one',
         { test: { ...test, title: 'disassociates its own instance association after an InUse refusal' } },
@@ -175,9 +177,10 @@ describe('delete-blocker inventory (#6715)', () => {
     });
 
     it('keeps the comment-only fixture in a comment', () => {
-      // The case above proves comment stripping only while the literal is
-      // still in the site's comment text.
-      expect(readRepoFile(site)).toContain('go-to-k/cdkd#6715');
+      // The case above proves comment stripping only while the literal is real
+      // comment text, long enough that its length is not what rejects it.
+      expect(commentOnly.length).toBeGreaterThanOrEqual(20);
+      expect(readRepoFile(site)).toContain(commentOnly);
     });
 
     it('checks a refusal against its site', () => {
@@ -189,7 +192,9 @@ describe('delete-blocker inventory (#6715)', () => {
       expect(blockerProblems(refused('from its instance before release'))).toEqual([]);
       expect(blockerProblems(refused('a refusal no provider spells'))).toHaveLength(1);
       // Spelled only in a comment at the site, so not a refusal.
-      expect(blockerProblems(refused('go-to-k/cdkd#6715: in a non-default VPC'))).toHaveLength(1);
+      expect(blockerProblems(refused(commentOnly))).toEqual([
+        `${site} lacks the refusal "${commentOnly}" outside comments and imports`,
+      ]);
     });
   });
 });

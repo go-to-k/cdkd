@@ -16,21 +16,12 @@ import type {
   ResourceUpdateResult,
 } from '../../../types/resource.js';
 
-// ─── DBSubnetGroup ────────────────────────────────────────────────
-
-/**
- * `createDBSubnetGroup()`'s pre-flight: every check it makes on the bag
- * before any AWS call. It makes no call, so a destroy-then-create
- * replacement runs it BEFORE deleting the old group (`refuseCreate`,
- * go-to-k/cdkd#7627).
- */
 export function subnetGroupCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
 }
 
@@ -96,24 +87,14 @@ export async function updateDBSubnetGroup(
   mask: ((text: string) => string) | undefined
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Neptune DBSubnetGroup ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
   try {
-    // Class 2 — `SubnetIds: []` would be rejected by AWS as a
-    // structurally invalid input (DBSubnetGroup requires ≥ 2 subnets in
-    // distinct AZs). Skip the field when empty so description-only
-    // updates work.
+    // AWS rejects an empty `SubnetIds`, so omit it to let description-only updates work.
     const subnetIds = properties['SubnetIds'] as string[] | undefined;
     const sendSubnetIds = subnetIds !== undefined && subnetIds.length > 0;
     const modifyInput = {
       DBSubnetGroupName: physicalId,
-      // #1160 reset-on-removal (kept; not measurable in the #5004 A/B):
-      // CFn declares DBSubnetGroupDescription
-      // required, so a CFn-valid template can never remove it — but
-      // cdkd's create() tolerates absence with the `Subnet group for
-      // <logicalId>` fallback, so removal resets to the same fallback for
-      // create/update parity instead of silently keeping the old value.
       DBSubnetGroupDescription: clearOnUpdateRemoval(
         properties['DBSubnetGroupDescription'] as string | undefined,
         previousProperties['DBSubnetGroupDescription'] as string | undefined,
