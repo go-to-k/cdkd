@@ -492,6 +492,6 @@ export function parseStateBody(
   }
 
   // go-to-k/cdkd#8848: a snapshot an older cdkd keyed by AWS's name.
-  renameSnapshotKeysOnLoad((parsed as { resources?: unknown }).resources);
+  renameSnapshotKeysOnLoad(parsed);
   return parsed;
 }

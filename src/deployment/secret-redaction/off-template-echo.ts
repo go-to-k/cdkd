@@ -17,6 +17,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
+import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
 
 /**
  * A secret echoed by a READBACK under a key the template lacks
@@ -42,6 +43,7 @@ import {
 
 /** The record fields the pass reads and writes, structurally. */
 export interface OffTemplateEchoRecord {
+  resourceType?: unknown;
   properties?: Record<string, unknown>;
   observedProperties?: Record<string, unknown>;
   physicalId?: unknown;
@@ -705,9 +707,13 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly readback?: Record<string, unknown>;
   },
   publicTokens?: ReadonlySet<string>,
-  prior: readonly PriorSecretRecord[] = []
+  earlier: readonly PriorSecretRecord[] = []
 ): R {
   const observed = record.observedProperties;
+  // go-to-k/cdkd#8848: a template that switched a key's spelling removed no block.
+  const prior = earlier.map((generation) =>
+    priorUnderKeysOf(record.resourceType, record.properties, generation)
+  );
   if (observed === undefined) {
     const positions = positionsWithoutReadback(
       record.properties ?? {},

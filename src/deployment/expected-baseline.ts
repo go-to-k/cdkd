@@ -198,7 +198,7 @@ function keepReadAtIntrinsics(
   key: string
 ): boolean {
   const paths = collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
-  if (paths.length === 0) return true;
+  if (paths.length === 0 || key === TAGS) return true; // `resolvedTagsOf`
   for (const path of paths) {
     const segments = objectPathIn(path, declared) ?? [key];
     const held = valueAt(read, segments);
@@ -261,7 +261,7 @@ function seedKey(
 ): 'wrote' | 'same' | 'tags-shape' {
   if (key === TAGS) {
     const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
-    const tags = expectedTagsOverLive(declared[TAGS], held);
+    const tags = expectedTagsOverLive(resolvedTagsOf(declared[TAGS]), held);
     if (tags === undefined) return 'tags-shape';
     if (isDeepStrictEqual(tags, held)) return 'same';
     setOwn(baseline, TAGS, tags);
@@ -598,6 +598,15 @@ export function tagMap(value: unknown): Map<string, unknown> | undefined {
   }
   if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
   return undefined;
+}
+
+/** The tags whose key and value the record knows: an unresolved one stays as read. */
+function resolvedTagsOf(declared: unknown): unknown {
+  const unresolved = (value: unknown): boolean =>
+    collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value'])).length > 0;
+  if (Array.isArray(declared)) return declared.filter((tag) => !unresolved(tag));
+  if (!isPlainRecord(declared) || unresolved(declared) === false) return declared;
+  return Object.fromEntries(Object.entries(declared).filter(([, value]) => !unresolved(value)));
 }
 
 /**

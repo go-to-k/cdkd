@@ -25,6 +25,19 @@ function isBag(value: unknown): value is Bag {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** [name to use, other name] for each aliased key `properties` declares by one name only. */
+function spellingsDeclared(resourceType: unknown, properties: unknown): [string, string][] {
+  if (typeof resourceType !== 'string' || !Object.hasOwn(READBACK_KEY_ALIASES, resourceType)) {
+    return [];
+  }
+  if (!isBag(properties)) return [];
+  return Object.entries(READBACK_KEY_ALIASES[resourceType]!).flatMap(([declared, reported]) => {
+    const legacy = Object.hasOwn(properties, declared);
+    if (legacy === Object.hasOwn(properties, reported)) return [];
+    return [legacy ? [declared, reported] : [reported, declared]] as [string, string][];
+  });
+}
+
 /** [declared, reported] pairs of `resourceType` that `properties` declares by the first name only. */
 function aliasesDeclared(resourceType: unknown, properties: unknown): [string, string][] {
   if (typeof resourceType !== 'string' || !Object.hasOwn(READBACK_KEY_ALIASES, resourceType)) {
@@ -43,15 +56,19 @@ function renamed(bag: Bag, from: string, to: string): Bag {
   return { ...rest, [to]: value };
 }
 
-/** `read` with each aliased key as `properties` declares it; by identity when none applies. */
+/**
+ * `read` with each aliased key as `properties` declares it, whichever name it
+ * came under (a read made for a record of the other spelling, before a
+ * template switched it); by identity when none applies.
+ */
 export function underDeclaredKeys(
   resourceType: string,
   properties: Bag | undefined,
   read: Bag
 ): Bag {
   let out = read;
-  for (const [declared, reported] of aliasesDeclared(resourceType, properties)) {
-    out = renamed(out, reported, declared);
+  for (const [name, other] of spellingsDeclared(resourceType, properties)) {
+    out = renamed(out, other, name);
   }
   return out;
 }
@@ -73,6 +90,14 @@ export function underReportedKeys(resourceType: string, bag: Bag): Bag {
   return out;
 }
 
+/** `coordinates` pointing under `to` where they pointed under `from`. */
+function repointed(coordinates: unknown, from: string, to: string): unknown {
+  if (!Array.isArray(coordinates)) return coordinates;
+  return coordinates.map((leaf: unknown) =>
+    Array.isArray(leaf) && leaf[0] === from ? [to, ...(leaf as unknown[]).slice(1)] : leaf
+  );
+}
+
 /**
  * A loaded record with its drift snapshot, and the coordinates that point into
  * it, under the declared keys. Any shape a state body can hold is tolerated;
@@ -80,31 +105,60 @@ export function underReportedKeys(resourceType: string, bag: Bag): Bag {
  */
 export function withSnapshotUnderDeclaredKeys<T>(record: T): T {
   if (!isBag(record)) return record;
-  const aliases = aliasesDeclared(record['resourceType'], record['properties']);
-  const snapshot = record['observedProperties'];
-  if (aliases.length === 0 || !isBag(snapshot)) return record;
   let next: Bag = record;
-  for (const [declared, reported] of aliases) {
-    const bag = renamed(next['observedProperties'] as Bag, reported, declared);
-    if (bag === next['observedProperties']) continue;
+  for (const [name, other] of spellingsDeclared(record['resourceType'], record['properties'])) {
+    const snapshot = next['observedProperties'];
+    if (!isBag(snapshot)) return record;
+    const bag = renamed(snapshot, other, name);
+    if (bag === snapshot) continue;
     next = { ...next, ['observedProperties']: bag };
-    const leaves = next['observedMaskedLeaves'];
-    if (Array.isArray(leaves)) {
-      next['observedMaskedLeaves'] = leaves.map((leaf: unknown) =>
-        Array.isArray(leaf) && leaf[0] === reported
-          ? [declared, ...(leaf as unknown[]).slice(1)]
-          : leaf
-      );
+    if (next['observedMaskedLeaves'] !== undefined) {
+      next['observedMaskedLeaves'] = repointed(next['observedMaskedLeaves'], other, name);
     }
   }
   return next as T;
 }
 
-/** {@link withSnapshotUnderDeclaredKeys} over a freshly parsed `resources` map, in place. */
-export function renameSnapshotKeysOnLoad(resources: unknown): void {
-  if (!isBag(resources)) return;
-  for (const [logicalId, record] of Object.entries(resources)) {
-    const next = withSnapshotUnderDeclaredKeys(record);
-    if (next !== record) resources[logicalId] = next;
+/**
+ * An earlier generation of a record as its successor's `properties` spell the
+ * aliased keys, with every coordinate it names: a template that switched the
+ * spelling did not remove the block, only what the block no longer holds.
+ */
+export function priorUnderKeysOf<T extends object>(
+  resourceType: unknown,
+  properties: unknown,
+  prior: T
+): T {
+  let next = prior as Bag;
+  for (const [name, other] of spellingsDeclared(resourceType, properties)) {
+    const bag = next['properties'];
+    if (!isBag(bag)) return prior;
+    const spelled = renamed(bag, other, name);
+    if (spelled === bag) continue;
+    next = { ...next, properties: spelled };
+    for (const field of ['noEchoLeaves', 'observedMaskedLeaves']) {
+      if (next[field] !== undefined) next[field] = repointed(next[field], other, name);
+    }
+  }
+  return next as T;
+}
+
+/**
+ * {@link withSnapshotUnderDeclaredKeys} over every record of a freshly parsed
+ * state body (`resources`, and the `state` of each orphan and superseded
+ * entry), in place.
+ */
+export function renameSnapshotKeysOnLoad(state: unknown): void {
+  if (!isBag(state)) return;
+  const rename = (holder: unknown, key: string): void => {
+    if (!isBag(holder)) return;
+    const next = withSnapshotUnderDeclaredKeys(holder[key]);
+    if (next !== holder[key]) holder[key] = next;
+  };
+  const resources = state['resources'];
+  if (isBag(resources))
+    for (const logicalId of Object.keys(resources)) rename(resources, logicalId);
+  for (const list of [state['orphans'], state['supersededResources']]) {
+    if (Array.isArray(list)) for (const entry of list as unknown[]) rename(entry, 'state');
   }
 }
