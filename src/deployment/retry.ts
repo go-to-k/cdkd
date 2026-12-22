@@ -930,6 +930,8 @@ export async function withResourcePolicyPrincipalRetry<T>(
   try {
     return await withRetry(op, logicalId, {
       ...opts,
+      // go-to-k/cdkd#8837: a provider's own retry; no new write past its deadline.
+      stopAtResourceDeadline: true,
       isRetryable: (classificationText) => isResourcePolicyPrincipalError(classificationText),
       maxRetries: IAM_PROPAGATION_MAX_RETRIES,
       initialDelayMs: IAM_PROPAGATION_INITIAL_DELAY_MS,

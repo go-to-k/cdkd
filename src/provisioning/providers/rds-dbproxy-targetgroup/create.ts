@@ -21,6 +21,7 @@ import { readTargetLists, readProxyName, withoutKey } from './shared.js';
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { isInterruptedWaitError } from '../../interrupt-watch.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 export function createPreflight(
   this: RDSDBProxyTargetGroupProvider,
@@ -176,28 +177,32 @@ export async function create(
     );
     targetGroupArn = describeResponse.TargetGroups?.[0]?.TargetGroupArn;
   } catch (error) {
-    throw await this.retireRegistrationAfterFailedCreate(
-      this.wrapError(error, 'CREATE (describe)', resourceType, logicalId, undefined, mask),
-      dbProxyName,
-      targetGroupName,
-      dbClusterIdentifiers,
-      dbInstanceIdentifiers,
-      context?.maskSecrets
+    throw await continueAfterDeadline(() =>
+      this.retireRegistrationAfterFailedCreate(
+        this.wrapError(error, 'CREATE (describe)', resourceType, logicalId, undefined, mask),
+        dbProxyName,
+        targetGroupName,
+        dbClusterIdentifiers,
+        dbInstanceIdentifiers,
+        context?.maskSecrets
+      )
     );
   }
 
   if (!targetGroupArn) {
-    throw await this.retireRegistrationAfterFailedCreate(
-      new ProvisioningError(
-        `Failed to recover TargetGroupArn for ${dbProxyName}/${targetGroupName} after create`,
-        resourceType,
-        logicalId
-      ),
-      dbProxyName,
-      targetGroupName,
-      dbClusterIdentifiers,
-      dbInstanceIdentifiers,
-      context?.maskSecrets
+    throw await continueAfterDeadline(() =>
+      this.retireRegistrationAfterFailedCreate(
+        new ProvisioningError(
+          `Failed to recover TargetGroupArn for ${dbProxyName}/${targetGroupName} after create`,
+          resourceType,
+          logicalId
+        ),
+        dbProxyName,
+        targetGroupName,
+        dbClusterIdentifiers,
+        dbInstanceIdentifiers,
+        context?.maskSecrets
+      )
     );
   }
 
@@ -234,14 +239,16 @@ export async function create(
               undefined,
               error as Error
             );
-      throw await this.retireRegistrationAfterFailedCreate(
-        original,
-        dbProxyName,
-        targetGroupName,
-        dbClusterIdentifiers,
-        dbInstanceIdentifiers,
-        context?.maskSecrets,
-        { logicalId, resourceType, physicalId: targetGroupArn }
+      throw await continueAfterDeadline(() =>
+        this.retireRegistrationAfterFailedCreate(
+          original,
+          dbProxyName,
+          targetGroupName,
+          dbClusterIdentifiers,
+          dbInstanceIdentifiers,
+          context?.maskSecrets,
+          { logicalId, resourceType, physicalId: targetGroupArn }
+        )
       );
     }
   }
@@ -255,14 +262,16 @@ export async function create(
         })
       );
     } catch (error) {
-      throw await this.retireRegistrationAfterFailedCreate(
-        this.wrapError(error, 'CREATE (add tags)', resourceType, logicalId, undefined, mask),
-        dbProxyName,
-        targetGroupName,
-        dbClusterIdentifiers,
-        dbInstanceIdentifiers,
-        context?.maskSecrets,
-        { logicalId, resourceType, physicalId: targetGroupArn }
+      throw await continueAfterDeadline(() =>
+        this.retireRegistrationAfterFailedCreate(
+          this.wrapError(error, 'CREATE (add tags)', resourceType, logicalId, undefined, mask),
+          dbProxyName,
+          targetGroupName,
+          dbClusterIdentifiers,
+          dbInstanceIdentifiers,
+          context?.maskSecrets,
+          { logicalId, resourceType, physicalId: targetGroupArn }
+        )
       );
     }
   }

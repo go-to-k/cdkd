@@ -90,15 +90,47 @@ underlying provider activity.
 ```
 
 After the timeout, cdkd's own retry of that operation sends no new attempt,
-and neither do `cdkd destroy`'s delete loop and the EC2 security group and VPC
-delete loops: a retry that was waiting stops at the timeout. `cdkd destroy`
-also gives up before the timeout when its next attempt could not start in
-time. Under `--remove-protection`, a destroy attempt already promised (it is
-what puts the protection back if AWS refuses the delete) is still sent when a
-stalled process wakes up after the timeout. An AWS call already in flight
-when the timeout fired may still finish on the AWS side, and some providers'
-own retry loops may still send further attempts. A rollback that follows
-keeps its own retries.
+and neither do `cdkd destroy`'s delete loop or any provider's own retry or
+wait loop (a status poll, an AWS waiter, a retry on a busy or propagating
+resource): a loop that was waiting stops at the timeout and reports the
+operation as not finished, never as done or deleted. A loop that was retrying
+an AWS refusal reports that refusal. `cdkd destroy` also gives up before the
+timeout when its next attempt could not start in time. Under
+`--remove-protection`, a destroy attempt already promised (it is what puts the
+protection back if AWS refuses the delete) is still sent when a stalled process
+wakes up after the timeout.
+
+What can still reach AWS after the timeout: an AWS call already in flight
+when the timeout fired (it may finish on the AWS side), and the straight-line
+calls remaining in a step that was running when it fired; no retry or poll
+sends one. A loop that
+sends a write per round (a retry, or one call per tag, policy or page of
+objects) checks the timeout before each write, so it sends none of its later
+ones. A custom resource handler still running when the timeout fired may
+write its response afterwards; the state bucket's lifecycle rule and
+`cdkd gc` remove that object.
+
+A cleanup that must finish runs to its end after the timeout: deleting what a
+failed create left behind, putting back a protection `--remove-protection`
+turned off, a setting a failed update already changed (a Cognito user pool's
+MFA, an EC2 instance the failed update stopped, an inline IAM policy whose
+re-put failed, a subnet's cleared IP auto-assign settings), cancelling an Auto
+Scaling instance refresh, a terminated instance's SSM associations, the rest
+of an SNS subscription's attribute update once it cleared the filter policy,
+a function setting a custom resource re-run changed, and the custom
+resource's response object. A rollback that follows keeps its own retries.
+
+A change made in two halves (a detach then an attach, a disable then an
+enable, a stop then a start) is checked against the timeout once, before
+its first half. Once AWS accepted that half, the second half, or putting
+back the first when the second fails, still goes out after the timeout, and
+its waits run on their own bound. An inline policy respelled with a different
+document is put back instead, under its old name and document. When the
+recorded document cannot be put back (it holds a dynamic reference or was not
+recorded), cdkd reads the live one before the delete and puts that back; if
+that read fails or returns no policy document, nothing is deleted and the
+deploy stops. Ctrl-C there puts
+the first half back where it can, or finishes the second, before cdkd stops.
 
 ### Value format
 

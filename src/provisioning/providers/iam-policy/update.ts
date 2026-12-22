@@ -6,6 +6,9 @@ import {
   DeleteGroupPolicyCommand,
   PutUserPolicyCommand,
   DeleteUserPolicyCommand,
+  GetGroupPolicyCommand,
+  GetRolePolicyCommand,
+  GetUserPolicyCommand,
   NoSuchEntityException,
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -20,9 +23,9 @@ import {
   assertInlinePolicyAttachTargets,
   verifyInlinePolicyPrincipals,
 } from './principal-identity.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import { prepareRespell, putRespelledInlinePolicy, type PreparedRespell } from './respell.js';
 
 export async function update(
   this: IAMPolicyProvider,
@@ -165,6 +168,12 @@ export async function update(
           this.iamClient.send(
             new DeleteRolePolicyCommand({ RoleName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetRolePolicyCommand({ RoleName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
       {
         kind: 'group',
@@ -182,6 +191,12 @@ export async function update(
           this.iamClient.send(
             new DeleteGroupPolicyCommand({ GroupName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetGroupPolicyCommand({ GroupName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
       {
         kind: 'user',
@@ -199,6 +214,12 @@ export async function update(
           this.iamClient.send(
             new DeleteUserPolicyCommand({ UserName: name, PolicyName: policyName })
           ),
+        read: async (name: string, policyName: string) =>
+          (
+            await this.iamClient.send(
+              new GetUserPolicyCommand({ UserName: name, PolicyName: policyName })
+            )
+          ).PolicyDocument,
       },
     ] as const;
 
@@ -259,56 +280,43 @@ export async function update(
       }
       return verdict?.kind === 'gone';
     };
-    // CFn deletes the old spelling then puts the new one on a case-only rename; a put alone keeps
-    // IAM's first spelling.
+    // gets that delete right before its put (`putRespelledInlinePolicy`).
     const respelled = oldPolicyNames.filter(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
     );
     const recordedDocument = previousProperties['PolicyDocument'];
-    const previousDoc =
-      typeof recordedDocument === 'string'
-        ? recordedDocument
-        : recordedDocument !== undefined && recordedDocument !== null
-          ? JSON.stringify(recordedDocument)
-          : undefined;
-    for (const { kind, desired, recorded, put, remove } of kinds) {
+    // go-to-k/cdkd#8837: every principal's document to put back is found
+    // before any principal changes (`prepareRespell`), so a refused read
+    // never leaves the rename done on some principals only.
+    const prepared = new Map<string, PreparedRespell>();
+    for (const { kind, desired, recorded, read } of kinds) {
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
-        const respell = held.has(name.toLowerCase()) ? respelled : [];
-        for (const policyName of respell) {
-          try {
-            await remove(name, policyName);
-          } catch (error) {
-            if (!(error instanceof NoSuchEntityException)) throw error;
-          }
-          log.debug(
-            `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
-          );
-        }
-        try {
-          await put(name, newPolicyName);
-        } catch (error) {
-          // Restore only a document AWS actually held, never a {{resolve: reference or mask; one
-          // spelling suffices.
-          const restoreName = respell[0];
-          if (restoreName !== undefined) {
-            let restored = false;
-            if (previousDoc !== undefined && !holdsSecretDerivedEntry(recordedDocument)) {
-              try {
-                await put(name, restoreName, previousDoc);
-                restored = true;
-              } catch {
-                // warned below
-              }
-            }
-            if (!restored) {
-              log.warn(
-                `Could not put inline policy ${v(restoreName)} back on ${kind} ${v(name)} after its re-put as ${v(newPolicyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-              );
-            }
-          }
-          throw error;
-        }
+        prepared.set(
+          injectiveKey(kind, name),
+          await prepareRespell({
+            oldNames: held.has(name.toLowerCase()) ? respelled : [],
+            newName: newPolicyName,
+            oldDocument: recordedDocument,
+            read: (policyName) => read(name, policyName),
+            v,
+          })
+        );
+      }
+    }
+    for (const { kind, desired, recorded, put, remove } of kinds) {
+      for (const name of desired) {
+        await putRespelledInlinePolicy({
+          what: `IAM policy ${logicalId} respell on ${kind} ${name}`,
+          newName: newPolicyName,
+          newDocument: policyDoc,
+          prepared: prepared.get(injectiveKey(kind, name))!,
+          remove: (policyName) => remove(name, policyName),
+          put: (policyName, document) => put(name, policyName, document),
+          debug: (message) => log.debug(`${message} (${kind} ${v(name)})`),
+          warn: (message) => log.warn(`${message} (${kind} ${v(name)})`),
+          v,
+        });
         log.debug(`Attached inline policy ${v(newPolicyName)} to ${kind} ${v(name)}`);
       }
       // IAM principal names ignore case: a case-only respelling stays listed and must not be
@@ -323,6 +331,7 @@ export async function update(
             continue;
           }
           if (!stays.has(name.toLowerCase()) && settledByVerdict(kind, name)) continue;
+          throwIfDeadlineExpired();
           try {
             await remove(name, policyName);
             log.debug(`Removed inline policy ${v(policyName)} from ${kind} ${v(name)}`);

@@ -12,6 +12,7 @@ import { markNotGone } from '../../not-gone.js';
 import { markDeleteStarted } from '../../delete-started.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { DeleteContext } from '../../region-check.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * DeleteTopic does not remove subscriptions at once; one left over delivers to a re-created
@@ -43,6 +44,7 @@ export async function unsubscribeTopicSubscriptions(input: {
       }
       if (pass > 0) await sleep(VERIFY_DELAY_MS * pass);
       for (let i = 0; i < todo.length; i += UNSUBSCRIBE_CONCURRENCY) {
+        throwIfDeadlineExpired();
         // allSettled, not all: a failure must not hide a sibling's removal (delete-started counts
         // it) nor leave it running.
         const outcomes = await Promise.allSettled(
@@ -86,7 +88,7 @@ const VERIFY_DELAY_MS = 200;
 const UNSUBSCRIBE_CONCURRENCY = 8;
 
 function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 async function unsubscribeOne(

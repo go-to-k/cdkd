@@ -16,6 +16,10 @@ import { localReplicaEntry, readReplicaDeletionProtection } from './replica-shap
 import { autoScalingTargetKey, collectAutoScalingTargets } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import type { CreateLocals } from './create.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `create`, final phase (moved verbatim): the `CreateTable` call, replica and
@@ -143,6 +147,7 @@ export async function createPhaseCommit(
       if (!region || region === currentRegion) continue;
       const replicaTags = desiredReplicaTags.get(replica);
       if (!replicaTags || replicaTags.length === 0) continue;
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.applyCrossRegionReplicaTagsDiff(
         tableInfo.tableArn,
         region,
@@ -271,118 +276,131 @@ export async function createPhaseCommit(
     warn(`Wiring failed after CreateTable for ${tableName}; attempting best-effort cleanup`);
     let tableLeftBehind = false;
     try {
-      const describe = await this.dynamoDBClient.send(
-        new DescribeTableCommand({ TableName: tableName })
-      );
-      const replicasForCleanup = describe.Table?.Replicas ?? [];
-      for (const replica of replicasForCleanup) {
-        const region = replica.RegionName;
-        if (!region || region === currentRegion) continue;
-        try {
-          // A replica `addReplica` protected (go-to-k/cdkd#5355) refuses
-          // the drop below. This create built it, so there is no user
-          // setting to preserve: turn the guard off first. Only a replica
-          // the template asked to protect can carry it, and even then it is
-          // read from AWS first: the failure may have come before the guard
-          // was set, and a flip against a replica still CREATING is refused.
-          // Its own best-effort try, so a failed flip still leaves the drop
-          // below to be attempted (and refused loudly).
-          const declared = readReplicaDeletionProtection(
-            localReplicaEntry(wiringProperties, region),
-            region
-          );
+      // go-to-k/cdkd#8837: a failed create's whole cleanup (replica protection
+      // flips, replica drops, scaling targets, the table) runs on past the
+      // --resource-timeout.
+      await continueAfterDeadline(async () => {
+        const describe = await this.dynamoDBClient.send(
+          new DescribeTableCommand({ TableName: tableName })
+        );
+        const replicasForCleanup = describe.Table?.Replicas ?? [];
+        for (const replica of replicasForCleanup) {
+          throwIfDeadlineExpired();
+          const region = replica.RegionName;
+          if (!region || region === currentRegion) continue;
           try {
-            const live =
-              declared === true
-                ? await this.getRegionalClient(region).send(
-                    new DescribeTableCommand({ TableName: tableName })
-                  )
-                : undefined;
-            if (live?.Table?.DeletionProtectionEnabled === true) {
-              await this.setReplicaDeletionProtection(
-                tableName,
-                region,
-                false,
-                logicalId,
-                maskSecrets
+            // A replica `addReplica` protected (go-to-k/cdkd#5355) refuses
+            // the drop below. This create built it, so there is no user
+            // setting to preserve: turn the guard off first. Only a replica
+            // the template asked to protect can carry it, and even then it is
+            // read from AWS first: the failure may have come before the guard
+            // was set, and a flip against a replica still CREATING is refused.
+            // Its own best-effort try, so a failed flip still leaves the drop
+            // below to be attempted (and refused loudly).
+            const declared = readReplicaDeletionProtection(
+              localReplicaEntry(wiringProperties, region),
+              region
+            );
+            try {
+              const live =
+                declared === true
+                  ? await this.getRegionalClient(region).send(
+                      new DescribeTableCommand({ TableName: tableName })
+                    )
+                  : undefined;
+              if (live?.Table?.DeletionProtectionEnabled === true) {
+                await this.setReplicaDeletionProtection(
+                  tableName,
+                  region,
+                  false,
+                  logicalId,
+                  maskSecrets
+                );
+              }
+            } catch (flipError) {
+              if (isInterruptedWaitError(flipError)) throw flipError;
+              log.debug(
+                `Partial-create cleanup: could not turn off deletion protection on the ` +
+                  `${region} replica of ${log.value(tableName)}: ` +
+                  log.mask(describeAwsFailure(flipError).detail)
               );
             }
-          } catch (flipError) {
-            if (isInterruptedWaitError(flipError)) throw flipError;
-            log.debug(
-              `Partial-create cleanup: could not turn off deletion protection on the ` +
-                `${region} replica of ${log.value(tableName)}: ` +
-                log.mask(describeAwsFailure(flipError).detail)
+            throwIfDeadlineExpired();
+            await this.dynamoDBClient.send(
+              new UpdateTableCommand({
+                TableName: tableName,
+                ReplicaUpdates: [{ Delete: { RegionName: region } }],
+              })
+            );
+            await continueAfterDeadline(() =>
+              this.waitForReplicaGone(
+                tableName,
+                region,
+                logicalId,
+                undefined,
+                undefined,
+                maskSecrets
+              )
+            );
+            // go-to-k/cdkd#5581: DynamoDB registered targets for the replica
+            // this create added; they outlive it.
+            await continueAfterDeadline(() =>
+              this.deregisterRemovedReplicaScalableTargets(tableName, region, {
+                maskSecrets,
+              })
+            );
+          } catch (replicaCleanupErr) {
+            // A Ctrl-C stops the cleanup like every other wait here.
+            if (isInterruptedWaitError(replicaCleanupErr)) throw replicaCleanupErr;
+            // The class at warn, AWS's text at debug (go-to-k/cdkd#2319).
+            const msg = this.cleanupFailureText(
+              log,
+              `Partial-create cleanup: failed to drop replica ${region} on ${tableName}: `,
+              replicaCleanupErr
+            );
+            // `Delete={RegionName=` and `}` are cdkd's own text, so they sit in
+            // the template's literal part: passed as a value, their `{` and `}`
+            // would withhold the command for every table (`PASTE_ARG_UNSAFE`,
+            // go-to-k/cdkd#3950). The literal is single-quoted around the
+            // value, so in a normal paste the shell sees one word,
+            // `Delete={RegionName=<region>}`, with the braces never exposed:
+            // unquoted, zsh's `BRACE_CCL` would expand them. A line flipped by
+            // an apostrophe in `msg` (AWS error text) leaves them unquoted, but
+            // the words stay glued to prose, so the worst case is an aws parse
+            // error, not a run. `region` is an AWS region name read from
+            // `DescribeTable`, so it holds no quote.
+            warn(
+              `Partial-create cleanup: failed to drop replica ${region} on ${tableName}: ${msg} ` +
+                `Run: ${pasteableAwsCommand(maskSecrets)`aws dynamodb update-table --table-name ${tableName} --replica-updates 'Delete={RegionName='${region}'}' --region ${currentRegion}`.render()}`
             );
           }
-          await this.dynamoDBClient.send(
-            new UpdateTableCommand({
-              TableName: tableName,
-              ReplicaUpdates: [{ Delete: { RegionName: region } }],
-            })
-          );
-          await this.waitForReplicaGone(
+        }
+        // go-to-k/cdkd#5615: this handler does not route through `delete()`, and a
+        // table it cannot delete is `delete()`'s to clean up, targets included.
+        for (const spec of registeredBeforeReplicas) {
+          await this.applyAutoScalingDiff(
             tableName,
-            region,
-            logicalId,
+            spec.dimension,
+            spec.settings,
             undefined,
+            undefined,
+            spec.indexName,
             undefined,
             maskSecrets
           );
-          // go-to-k/cdkd#5581: DynamoDB registered targets for the replica
-          // this create added; they outlive it.
-          await this.deregisterRemovedReplicaScalableTargets(tableName, region, {
-            maskSecrets,
-          });
-        } catch (replicaCleanupErr) {
-          // A Ctrl-C stops the cleanup like every other wait here.
-          if (isInterruptedWaitError(replicaCleanupErr)) throw replicaCleanupErr;
-          // The class at warn, AWS's text at debug (go-to-k/cdkd#2319).
-          const msg = this.cleanupFailureText(
-            log,
-            `Partial-create cleanup: failed to drop replica ${region} on ${tableName}: `,
-            replicaCleanupErr
-          );
-          // `Delete={RegionName=` and `}` are cdkd's own text, so they sit in
-          // the template's literal part: passed as a value, their `{` and `}`
-          // would withhold the command for every table (`PASTE_ARG_UNSAFE`,
-          // go-to-k/cdkd#3950). The literal is single-quoted around the
-          // value, so in a normal paste the shell sees one word,
-          // `Delete={RegionName=<region>}`, with the braces never exposed:
-          // unquoted, zsh's `BRACE_CCL` would expand them. A line flipped by
-          // an apostrophe in `msg` (AWS error text) leaves them unquoted, but
-          // the words stay glued to prose, so the worst case is an aws parse
-          // error, not a run. `region` is an AWS region name read from
-          // `DescribeTable`, so it holds no quote.
-          warn(
-            `Partial-create cleanup: failed to drop replica ${region} on ${tableName}: ${msg} ` +
-              `Run: ${pasteableAwsCommand(maskSecrets)`aws dynamodb update-table --table-name ${tableName} --replica-updates 'Delete={RegionName='${region}'}' --region ${currentRegion}`.render()}`
-          );
         }
-      }
-      // go-to-k/cdkd#5615: this handler does not route through `delete()`, and a
-      // table it cannot delete is `delete()`'s to clean up, targets included.
-      for (const spec of registeredBeforeReplicas) {
-        await this.applyAutoScalingDiff(
-          tableName,
-          spec.dimension,
-          spec.settings,
-          undefined,
-          undefined,
-          spec.indexName,
-          undefined,
-          maskSecrets
+        // A tag write can still be pending even without a vector index.
+        await continueAfterDeadline(() =>
+          this.rollBackCreatedTable(
+            logicalId,
+            tableName,
+            maskSecrets,
+            createdTableId,
+            createVectorIndexes !== undefined
+          )
         );
-      }
-      // A tag write can still be pending even without a vector index.
-      await this.rollBackCreatedTable(
-        logicalId,
-        tableName,
-        maskSecrets,
-        createdTableId,
-        createVectorIndexes !== undefined
-      );
-      retractCreatedResource(logicalId, resourceType, tableName);
+        retractCreatedResource(logicalId, resourceType, tableName);
+      });
     } catch (cleanupErr) {
       tableLeftBehind = true;
       const cleanupMsg = this.cleanupFailureText(

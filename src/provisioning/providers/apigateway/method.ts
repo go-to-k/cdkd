@@ -44,6 +44,10 @@ import {
   putIntegrationResponseInput,
   methodChildCalls,
 } from './shared.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ApiGateway::Method ──────────────────────────────────────
 
@@ -306,6 +310,7 @@ export async function createMethod(
         | undefined;
       if (methodResponses) {
         for (const resp of methodResponses) {
+          throwIfDeadlineExpired();
           await this.apiGatewayClient.send(
             new PutMethodResponseCommand(
               putMethodResponseInput({ restApiId, resourceId, httpMethod }, resp)
@@ -326,6 +331,7 @@ export async function createMethod(
           | undefined;
         if (integrationResponses) {
           for (const ir of integrationResponses) {
+            throwIfDeadlineExpired();
             await this.apiGatewayClient.send(
               new PutIntegrationResponseCommand(
                 putIntegrationResponseInput({ restApiId, resourceId, httpMethod }, ir)
@@ -339,13 +345,16 @@ export async function createMethod(
       // committed. Failures here are logged at warn but do NOT mask the
       // original error — the user needs to see what actually broke.
       try {
-        await this.apiGatewayClient.send(
-          new DeleteMethodCommand({ restApiId, resourceId, httpMethod })
-        );
-        retractCreatedResource(logicalId, resourceType, physicalId);
-        log.debug(
-          `Cleaned up partially-created API Gateway Method ${logicalId} (${methodPath}) after wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.apiGatewayClient.send(
+            new DeleteMethodCommand({ restApiId, resourceId, httpMethod })
+          );
+          retractCreatedResource(logicalId, resourceType, physicalId);
+          log.debug(
+            `Cleaned up partially-created API Gateway Method ${logicalId} (${methodPath}) after wiring failure`
+          );
+        });
       } catch (cleanupError) {
         methodLeftBehind = true;
         // The engine's retry of this dispatch meets the method before any

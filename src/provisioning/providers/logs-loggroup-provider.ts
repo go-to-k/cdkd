@@ -48,6 +48,7 @@ import {
 import type { LogGroupIdentityRead } from './logs-loggroup/shared.js';
 import { getAttribute, readCurrentState } from './logs-loggroup/read-state.js';
 import { importImpl } from './logs-loggroup/import.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const LOG_GROUP_READBACK_KEYS = [
   'BearerTokenAuthenticationEnabled',
@@ -67,7 +68,7 @@ export class LogsLogGroupProvider implements ResourceProvider {
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
   readonly protectionFlips = new ProtectionFlipRegistry();
   lateLogPollMs = 2000;
-  sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+  sleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
   handledProperties = new Map<string, ReadonlySet<string>>([
     [

@@ -104,7 +104,7 @@
             deletes on the key's delete path, key-referent-detach.ts --,
             ecs/service-removal-keep.ts#withKeptServiceRemovals -- likewise for an ECS
             service's target group or Cloud Map service, one kept
-            by an earlier deploy, and before the referent's delete,
+            by an earlier deploy (#withoutRemovedReferents), and before the referent's delete,
             service-referent-detach.ts --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot

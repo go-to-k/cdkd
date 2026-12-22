@@ -1,4 +1,5 @@
 import { LAMBDA_FUNCTION_ARN } from './lambda-waiter.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * IAM-authorization-propagation signals in a custom resource FAILED reason that
@@ -236,7 +237,7 @@ export const CR_ERROR_CAUSE_MAX_DEPTH = 5;
  * `sleep` option `withRetry` already exposes for the same reason.
  */
 export const customResourceRetryDelays = {
-  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number): Promise<void> => deadlineSleep(ms),
 };
 
 /**

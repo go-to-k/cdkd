@@ -6,7 +6,11 @@ import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+} from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { vectorIndexesSettled } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -62,7 +66,7 @@ export async function waitForTableActive(
     }
 
     // Wait 1 second between polls
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await deadlineSleep(1000);
   }
 
   throw new Error(`Table ${tableName} did not reach ACTIVE status within ${maxAttempts} seconds`);
@@ -116,7 +120,7 @@ export async function waitForTableActiveAfterUpdate(
     // interval` when it checks the delete path against the per-resource
     // deadline, so a private copy here would let the two drift while the
     // arithmetic went on claiming they agree.
-    await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
+    await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
   }
   throw new Error(
     `Table ${tableName} did not reach ACTIVE status within ${wait.pollsRun} seconds after ` +
@@ -170,11 +174,8 @@ export async function waitForTableSseSettled(
         return table;
       }
       if (poll === KINESIS_DESTINATION_SETTLE_POLLS) break;
-      await new Promise((resolve) =>
-        setTimeout(
-          resolve,
-          Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-        )
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
       );
     }
   } finally {
@@ -250,7 +251,7 @@ export async function waitForTableAndIndexesActive(
     if (tableActive && indexesActive && vectorIndexesSettled(table?.VectorIndexes)) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await deadlineSleep(1000);
   }
   const m = maskerOrIdentity(opts.maskSecrets);
   throw new Error(

@@ -40,6 +40,7 @@ import {
 import { asSentence } from './lambda-payload.js';
 import { isUntaggedAutoDeleteBucket } from './s3-auto-delete-untagged.js';
 import { SNS_SERVICE_TOKEN_ARN_RE } from './retry-policy.js';
+import { rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
 
 /**
  * Delete a custom resource by invoking its Lambda handler
@@ -326,6 +327,9 @@ export async function deleteImpl(
     }
     this.logger.debug(`Successfully deleted custom resource ${logicalId}`);
   } catch (error) {
+    // go-to-k/cdkd#8837: a deadline stop fails the delete as itself (the run
+    // already reported its timeout), never as this lenient skip.
+    rethrowIfDeadlineStopped(error);
     // Issue #2033: lenient, but NOT silent. This catch used to swallow the
     // error and fall through to `return undefined`, which `deleteSkipReason`
     // reads as DELETED — so `cdkd destroy` printed `✓ … deleted`, dropped the

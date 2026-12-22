@@ -49,6 +49,7 @@ import {
   readbackWarmThroughput,
   sentWarmThroughputMembers,
 } from './warm-throughput.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * A stream-member read failure worth keeping the declared member over (issue
@@ -662,7 +663,7 @@ export async function reAskUntilSettled<T>(
   let answer = await read();
   for (const delayMs of this.streamMemberRereadDelaysMs) {
     if (settled(answer)) break;
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await deadlineSleep(delayMs);
     answer = await read();
   }
   return answer;

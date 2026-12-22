@@ -81,7 +81,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['refuseCreate', 'create', 'createPreflight', 4],
   ['update', 'update', 'update', 6],
   ['updateManagedPolicies', 'update', 'updateManagedPolicies', 4],
-  ['updateInlinePolicies', 'update', 'updateInlinePolicies', 5],
+  ['updateInlinePolicies', 'update', 'updateInlinePolicies', 6],
   ['updateTags', 'update', 'updateTags', 6],
   ['delete', 'delete', 'deleteImpl', 5],
   ['detachAllManagedPolicies', 'delete', 'detachAllManagedPolicies', 3],

@@ -17,6 +17,7 @@ import { acquireIdempotencyToken, type IdempotencyToken } from '../idempotency-t
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { dnsValidationZones } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -207,12 +208,15 @@ export async function create(
     // leaves. `requestedArn` is set only once AWS has answered, so a failure
     // BEFORE the request (a missing DomainName, a rejected input) deletes
     // nothing.
-    const survivorNote = requestedArn
-      ? await this.cleanupRequestedCertificate(
-          requestedArn,
-          logicalId,
-          idempotencyToken,
-          context?.maskSecrets
+    const retiredArn = requestedArn;
+    const survivorNote = retiredArn
+      ? await continueAfterDeadline(() =>
+          this.cleanupRequestedCertificate(
+            retiredArn,
+            logicalId,
+            idempotencyToken,
+            context?.maskSecrets
+          )
         )
       : undefined;
     // go-to-k/cdkd#5511: the cleanup deleted the certificate.

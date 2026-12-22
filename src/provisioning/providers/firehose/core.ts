@@ -16,7 +16,10 @@ import {
   wrapMaskedAwsError,
 } from '../../../deployment/retryable-errors.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import {
   ACTIVE_POLL_INTERVAL_MS,
   ACTIVE_POLL_MAX_ATTEMPTS,
@@ -148,7 +151,7 @@ export async function waitForActive(
         deadlineNear = true;
         break;
       }
-      await new Promise((resolve) => setTimeout(resolve, ACTIVE_POLL_INTERVAL_MS));
+      await deadlineSleep(ACTIVE_POLL_INTERVAL_MS);
     }
     throw markNonRetryable(
       new ProvisioningError(

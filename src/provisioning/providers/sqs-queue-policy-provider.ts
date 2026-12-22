@@ -60,6 +60,7 @@ import {
   policyDocumentMatchesDeclared,
   reReadUntilSettled,
 } from '../settle-after-own-write.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = ['PolicyDocument', 'Queues'];
 
@@ -141,6 +142,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
 
       for (const queueUrl of queues) {
         this.logger.debug(`Setting policy for queue: ${queueUrl}`);
+        throwIfDeadlineExpired();
         await this.sqsClient.send(
           new SetQueueAttributesCommand({
             QueueUrl: queueUrl,
@@ -211,6 +213,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
 
       for (const queueUrl of queues) {
         this.logger.debug(`Updating policy for queue: ${queueUrl}`);
+        throwIfDeadlineExpired();
         await this.sqsClient.send(
           new SetQueueAttributesCommand({
             QueueUrl: queueUrl,
@@ -223,6 +226,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
 
       // Clear dropped queues only after the new set holds the policy.
       for (const queueUrl of removed) {
+        throwIfDeadlineExpired();
         await this.clearQueuePolicy(
           queueUrl,
           resourceType,
@@ -299,6 +303,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     let clearedAny = false;
     for (const queueUrl of queueUrls) {
       try {
+        throwIfDeadlineExpired();
         const shared = await this.settleSharedQueue(
           queueUrl,
           logicalId,
@@ -312,6 +317,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
         }
         if (shared === 'restored') clearedAny = true;
         if (shared !== 'clear') continue;
+        throwIfDeadlineExpired();
         await this.clearQueuePolicy(queueUrl, resourceType, logicalId, context?.expectedRegion);
         clearedAny = true;
       } catch (error) {
@@ -401,6 +407,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
     for (const queueUrl of named) {
       let shared: SharedPolicySettlement;
       try {
+        throwIfDeadlineExpired();
         shared = await this.settleSharedQueue(
           queueUrl,
           logicalId,
@@ -459,6 +466,7 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
       ) {
         // Clear even when the read shows no policy: a read right after the write can be stale.
         try {
+          throwIfDeadlineExpired();
           await this.clearQueuePolicy(queueUrl, resourceType, logicalId, context.expectedRegion);
         } catch (error) {
           if (error instanceof ProvisioningError) throw error;

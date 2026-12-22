@@ -50,6 +50,7 @@ import {
   snapshotRestoreStaysUnencrypted,
   unusedRestoreKeys,
 } from './cluster-restore.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 export async function createDBCluster(
   this: RDSProvider,
@@ -353,49 +354,52 @@ export async function createDBCluster(
     } catch (innerError) {
       let ownWriter = false;
       try {
-        if (wantsDeletionProtection) {
-          try {
-            await this.getClient().send(
-              new ModifyDBClusterCommand({
-                DBClusterIdentifier: dbClusterIdentifier,
-                DeletionProtection: false,
-                ApplyImmediately: true,
-              })
-            );
-          } catch (disableError) {
-            this.logger.debug(
-              maskerOrIdentity(mask)(
-                `Could not disable DeletionProtection on partially-created DBCluster ${dbClusterIdentifier}: ${describeAwsFailure(disableError).detail} (proceeding with DeleteDBCluster anyway)`
-              )
-            );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          if (wantsDeletionProtection) {
+            try {
+              await this.getClient().send(
+                new ModifyDBClusterCommand({
+                  DBClusterIdentifier: dbClusterIdentifier,
+                  DeletionProtection: false,
+                  ApplyImmediately: true,
+                })
+              );
+            } catch (disableError) {
+              this.logger.debug(
+                maskerOrIdentity(mask)(
+                  `Could not disable DeletionProtection on partially-created DBCluster ${dbClusterIdentifier}: ${describeAwsFailure(disableError).detail} (proceeding with DeleteDBCluster anyway)`
+                )
+              );
+            }
           }
-        }
-        // RDS refuses the cluster delete while its express writer exists; delete only a writer
-        // that is a member of this cluster.
-        ownWriter = express && (await isOwnExpressWriter.call(this, dbClusterIdentifier));
-        if (ownWriter) {
-          try {
-            await this.getClient().send(
-              new DeleteDBInstanceCommand({
-                DBInstanceIdentifier: expressWriterIdentifier(dbClusterIdentifier),
-                SkipFinalSnapshot: true,
-              })
-            );
-          } catch (writerError) {
-            if (!this.isNotFoundError(writerError, 'DBInstanceNotFoundFault')) throw writerError;
+          // RDS refuses the cluster delete while its express writer exists; delete only a writer
+          // that is a member of this cluster.
+          ownWriter = express && (await isOwnExpressWriter.call(this, dbClusterIdentifier));
+          if (ownWriter) {
+            try {
+              await this.getClient().send(
+                new DeleteDBInstanceCommand({
+                  DBInstanceIdentifier: expressWriterIdentifier(dbClusterIdentifier),
+                  SkipFinalSnapshot: true,
+                })
+              );
+            } catch (writerError) {
+              if (!this.isNotFoundError(writerError, 'DBInstanceNotFoundFault')) throw writerError;
+            }
           }
-        }
-        await this.getClient().send(
-          new DeleteDBClusterCommand({
-            DBClusterIdentifier: dbClusterIdentifier,
-            SkipFinalSnapshot: true,
-          })
-        );
-        clusterLeftBehind = false;
-        retractCreatedResource(logicalId, resourceType, dbClusterIdentifier);
-        this.logger.debug(
-          `Delete requested for partially-created DBCluster ${logicalId} (${dbClusterIdentifier}) after wiring failure (not waiting for deleted state)`
-        );
+          await this.getClient().send(
+            new DeleteDBClusterCommand({
+              DBClusterIdentifier: dbClusterIdentifier,
+              SkipFinalSnapshot: true,
+            })
+          );
+          clusterLeftBehind = false;
+          retractCreatedResource(logicalId, resourceType, dbClusterIdentifier);
+          this.logger.debug(
+            `Delete requested for partially-created DBCluster ${logicalId} (${dbClusterIdentifier}) after wiring failure (not waiting for deleted state)`
+          );
+        });
       } catch (cleanupError) {
         // Keep the created-before-failure mark even when not found: it can be read-after-create
         // lag.

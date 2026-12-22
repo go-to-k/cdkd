@@ -46,6 +46,7 @@ import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import { s3BucketArn } from '../../../utils/s3-endpoints.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export async function applyVersioning(
   this: S3BucketProvider,
@@ -486,7 +487,7 @@ export async function waitForMetadataTables(
       );
       return;
     }
-    await new Promise((r) => setTimeout(r, METADATA_TABLE_POLL_MS));
+    await deadlineSleep(METADATA_TABLE_POLL_MS);
   }
 }
 

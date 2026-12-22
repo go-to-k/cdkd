@@ -20,6 +20,10 @@ import {
   type TriggersRead,
   readTriggers,
 } from './shared.js';
+import {
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * The wrap `create()`'s catch throws, shared with {@link createPreflight} so a
@@ -238,6 +242,7 @@ export async function createWebhookOnNewProject(
   try {
     for (let attempt = 1; ; attempt++) {
       try {
+        throwIfDeadlineExpired();
         await this.createWebhook(projectName, read);
         return;
       } catch (error) {
@@ -254,7 +259,7 @@ export async function createWebhookOnNewProject(
         while (remaining > 0) {
           if (watch.isInterrupted()) throw watch.onInterrupted();
           const chunk = Math.min(1_000, remaining);
-          await this.sleep(chunk);
+          await deadlineRetrySleep(chunk, error, (ms) => this.sleep(ms));
           remaining -= chunk;
         }
         if (watch.isInterrupted()) throw watch.onInterrupted();

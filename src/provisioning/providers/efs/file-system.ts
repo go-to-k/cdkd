@@ -29,8 +29,10 @@ import {
   type InterruptWatch,
 } from '../../interrupt-watch.js';
 import {
+  deadlineSleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -350,7 +352,7 @@ async function sleepUnlessInterrupted(ms: number, watch: InterruptWatch): Promis
   for (let left = ms; ; left -= 1_000) {
     if (watch.isInterrupted()) throw watch.onInterrupted();
     if (left <= 0) return;
-    await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, left)));
+    await deadlineSleep(Math.min(1_000, left));
   }
 }
 
@@ -425,6 +427,7 @@ export async function deleteFileSystem(
           await sleepUnlessInterrupted(Math.min(REPLICATION_TEARDOWN_WAIT.intervalMs, left), watch);
           if (enclosingDeadlineExpired()) break;
           try {
+            throwIfDeadlineExpired();
             await send();
             lastRefusal = undefined;
             break;

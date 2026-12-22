@@ -78,14 +78,14 @@ import type {
   ResourceNotFound,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export class S3BucketPolicyProvider implements ResourceProvider {
   private s3Client: S3Client;
   private logger = getLogger().child('S3BucketPolicyProvider');
   protected ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
   protected transientUniqueIdRereadDelaysMs: readonly number[] = [2000, 3000, 4000];
-  sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
+  sleep = (ms: number): Promise<void> => deadlineSleep(ms);
   // PutBucketPolicy replaces the whole policy, so a replay converges.
   readonly idempotentCreateTypes: ReadonlySet<string> = new Set(['AWS::S3::BucketPolicy']);
 

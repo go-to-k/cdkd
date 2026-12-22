@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { abortableSleep, deferReadiness } from './deferred-readiness.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /**
  * How long after an IAM permission write a custom resource downstream of it
@@ -50,12 +51,7 @@ export function deferIamPropagationSettle(
     logicalId,
     resourceType,
     physicalId,
-    (signal) =>
-      abortableSleep(
-        (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        remainingMs(),
-        signal
-      ),
+    (signal) => abortableSleep((ms) => deadlineSleep(ms), remainingMs(), signal),
     { kind: 'iam-propagation', remainingMs }
   );
 }

@@ -11,6 +11,7 @@ import type { ResourceImportInput, SecretMasker } from '../../../types/resource.
 import { safeMsg } from '../../../utils/display-safe.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import type { ProtectionGuardSite } from '../deletion-protection-compensation.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function loadBalancerNameFromArn(arn: string): string | undefined {
   return nameFromElbv2Arn(arn, ':loadbalancer/', 3);
@@ -95,7 +96,7 @@ export function recordedNameMask(
 }
 
 export const capacityReservationDelays = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
 };
 
 export interface CfnTargetDescription {
