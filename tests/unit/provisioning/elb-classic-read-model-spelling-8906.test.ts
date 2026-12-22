@@ -81,25 +81,13 @@ describe('classicElbListenersShown', () => {
     expect(classicElbListenersShown(V1, live)).toBe(false);
   });
 
-  it('tolerates only ELB default SSL policy on a port, not another name', () => {
-    const DEFAULT_SSL = 'ELBSecurityPolicy-2016-08';
-    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', DEFAULT_SSL] }];
-    const model = {
-      Policies: [
-        {
-          PolicyName: DEFAULT_SSL,
-          PolicyType: 'SSLNegotiationPolicyType',
-          Attributes: [{ Name: 'Reference-Security-Policy', Value: DEFAULT_SSL }],
-          InstancePorts: [],
-          LoadBalancerPorts: [],
-        },
-      ],
-    };
-    expect(classicElbListenersShown(V1, live, model)).toBe(true);
-    expect(classicElbListenersShown(V1, live)).toBe(false);
-    // A policy a failed update attached and the revert dropped.
+  it('a name only a previous side managed is wrong; ELB default SSL and out-of-band names stay', () => {
+    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'ELBSecurityPolicy-2016-08', 'oob'] }];
+    expect(classicElbListenersShown(V1, live)).toBe(true);
+    // A policy the failed update attached and the revert dropped.
     const left = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'st9'] }];
-    expect(classicElbListenersShown(V1, left, model)).toBe(false);
+    expect(classicElbListenersShown(V1, left, new Set(['st9']))).toBe(false);
+    expect(classicElbListenersShown(V1, left)).toBe(true);
   });
 
   it('a declared member differs, a listener is missing or extra', () => {
@@ -286,14 +274,18 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
       },
     ],
   });
-  function run(names: string[]) {
+  function run(names: string[], forward?: Record<string, unknown>) {
     let clock = 0;
     return {
       logicalId: 'Lb',
       resourceType: T,
       physicalId: LB,
       desired,
-      context: { replayingState: true, unsettledProperties: new Set(['Listeners']) },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Listeners']),
+        ...(forward !== undefined && { unsettledForwardValues: forward }),
+      },
       first: { physicalId: LB, wasReplaced: false },
       read: async () => structuredClone(model(names)),
       resend: vi.fn(async () => ({ physicalId: LB, wasReplaced: false })),
@@ -314,8 +306,21 @@ describe('the late-apply settle confirms Listeners in the read model spelling', 
     expect(r.resend).not.toHaveBeenCalled();
   });
 
-  it('a listener still holding another policy fails the revert', async () => {
-    const r = run([DEFAULT_SSL, 'st9']);
+  it('a listener still holding a policy the failed update attached fails the revert', async () => {
+    const r = run([DEFAULT_SSL, 'st9'], { Listeners: [{ ...https, PolicyNames: ['st9'] }] });
     await expect(confirmLateApplyRevert(r)).rejects.toThrow(/Failed to restore Lb/);
+  });
+
+  it('an out-of-band policy on the listener is left alone', async () => {
+    const r = run([DEFAULT_SSL, 'oob']);
+    await expect(confirmLateApplyRevert(r)).resolves.toMatchObject({ physicalId: LB });
+  });
+
+  it('the provider verdict reads the names the settle noted', () => {
+    const provider = new CloudControlProvider();
+    const left = { ...model([DEFAULT_SSL, 'st9']) };
+    expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(true);
+    provider.noteClassicElbManagedNames(LB, new Set(['st9']));
+    expect(provider.unsettledValueSettled(T, 'Listeners', desired, left.Listeners, left, LB)).toBe(false);
   });
 });

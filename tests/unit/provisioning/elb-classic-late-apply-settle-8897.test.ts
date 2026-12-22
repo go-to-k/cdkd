@@ -499,6 +499,7 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
         cloudControlClient: { config: { region: async () => 'us-east-1' } },
         buildClassicElbClient: vi.fn(async () => client),
         noteClassicElbAttachmentsHeld: vi.fn(),
+        noteClassicElbManagedNames: vi.fn(),
       },
     };
   }
@@ -527,6 +528,8 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(p.value.buildClassicElbClient).toHaveBeenCalledTimes(1);
     expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', desired);
+    // The provider verdict on Listeners reads the names the update's sides managed (go-to-k/cdkd#8906).
+    expect(p.value.noteClassicElbManagedNames).toHaveBeenLastCalledWith('lb-1', new Set());
     expect(p.destroy).toHaveBeenCalledTimes(1);
   });
 

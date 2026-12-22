@@ -12,6 +12,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import {
   planClassicElbDetaches,
+  ownedForwardSide,
   prepareClassicElbUpdate,
   stickinessPoliciesToDelete,
   type ClassicElbAttachments,
@@ -74,28 +75,10 @@ const OBSERVED = {
 };
 
 describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#8906)', () => {
-  const sides = { previousPoliciesReadBack: [ATTEMPTED], observedBefore: OBSERVED };
+  const sides = { previousPoliciesReadBack: [ATTEMPTED] };
 
-  it('deletes a stickiness policy only the failed update declared, absent before the deploy', () => {
+  it('deletes a stickiness policy only the failed update declared', () => {
     expect(stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), sides)).toEqual(['st9']);
-  });
-
-  it('keeps it when the pre-deploy read listed it, or there is no pre-deploy read', () => {
-    const held = {
-      ...OBSERVED,
-      LBCookieStickinessPolicy: [
-        ...OBSERVED.LBCookieStickinessPolicy,
-        { PolicyName: 'st9', CookieExpirationPeriod: '120' },
-      ],
-    };
-    expect(
-      stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), { ...sides, observedBefore: held })
-    ).toEqual([]);
-    expect(
-      stickinessPoliciesToDelete(V1, V1, live(['st', 'st9']), {
-        previousPoliciesReadBack: [ATTEMPTED],
-      })
-    ).toEqual([]);
   });
 
   it('without the failed update side, the added policy is not seen', () => {
@@ -110,10 +93,7 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
   it('re-creates a kept stickiness policy the failed update redefined', () => {
     const redefined = { Policies: [PP, { ...ST, Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }] }] };
     expect(
-      stickinessPoliciesToDelete(V1, V1, live(['st']), {
-        previousPoliciesReadBack: [redefined],
-        observedBefore: OBSERVED,
-      })
+      stickinessPoliciesToDelete(V1, V1, live(['st']), { previousPoliciesReadBack: [redefined] })
     ).toEqual(['st']);
     // The same definition is left alone.
     expect(
@@ -163,7 +143,6 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
           properties: V1,
           previousProperties: V1,
           previousPoliciesReadBack,
-          observedBefore: OBSERVED,
           log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
         },
         async () => client
@@ -176,10 +155,45 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
   });
 });
 
+/** The pre-deploy read model, also listing an out-of-band st9. */
+const OBSERVED_ST9 = {
+  ...OBSERVED,
+  LBCookieStickinessPolicy: [
+    ...OBSERVED.LBCookieStickinessPolicy,
+    { PolicyName: 'st9', CookieExpirationPeriod: '120' },
+  ],
+};
+
+describe('ownedForwardSide', () => {
+  it('keeps a policy the failed update was first to declare where the pre-deploy read lacked it', () => {
+    expect(ownedForwardSide(ATTEMPTED, V1, OBSERVED)).toEqual(ATTEMPTED);
+  });
+
+  it('drops one the pre-deploy read listed (out of band), from Policies and listeners alike', () => {
+    const forward = { ...ATTEMPTED, Listeners: [{ ...LISTENER, PolicyNames: ['st9', 'st'] }] };
+    expect(ownedForwardSide(forward, V1, OBSERVED_ST9)).toEqual({
+      Policies: [PP, ST],
+      Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
+    });
+  });
+
+  it('drops every name the record lacks when there is no pre-deploy read', () => {
+    expect(ownedForwardSide(ATTEMPTED, V1, undefined)).toEqual({
+      Policies: [PP, ST],
+      Listeners: [{ ...LISTENER, PolicyNames: [] }],
+    });
+  });
+});
+
 describe('the automatic rollback hands the failed update values to the revert (go-to-k/cdkd#8906)', () => {
   async function replay(
     attemptedProperties: Record<string, unknown> | undefined,
-    c: { type?: string; lateSuccess?: boolean; earlier?: string[] } = {}
+    c: {
+      type?: string;
+      lateSuccess?: boolean;
+      earlier?: string[];
+      observed?: Record<string, unknown> | null;
+    } = {}
   ) {
     const update = vi.fn().mockResolvedValue({ physicalId: PID, attributes: {} });
     const provider = { update, readCurrentState: vi.fn().mockResolvedValue({ ...V1 }) };
@@ -207,6 +221,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       attributes: {},
       dependencies: [],
       ...(c.earlier !== undefined && { unsettledProperties: c.earlier }),
+      ...(c.observed !== null && { observedProperties: c.observed ?? OBSERVED }),
     };
     const current: ResourceState = {
       ...previousState,
@@ -249,6 +264,13 @@ describe('the automatic rollback hands the failed update values to the revert (g
   it('leaves out a key an earlier failed deploy left unsettled, on a late success', async () => {
     const context = await replay(ATTEMPTED, { lateSuccess: true, earlier: ['Listeners'] });
     expect(context.unsettledForwardValues).toEqual({ Policies: ATTEMPTED.Policies });
+  });
+
+  it('leaves out a policy the pre-deploy read already held', async () => {
+    const context = await replay(ATTEMPTED, { observed: OBSERVED_ST9 });
+    expect(context.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
+    const none = await replay(ATTEMPTED, { observed: null });
+    expect(none.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
   });
 
   it('passes none when the op carries no attempted bag', async () => {

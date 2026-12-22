@@ -233,7 +233,7 @@ export async function confirmLateApplyRevert(
                     previouslyManaged
                   )
                 : elbListeners(name)
-                  ? !classicElbListenersShown({ ...desired }, live[name], live)
+                  ? !classicElbListenersShown({ ...desired }, live[name], previouslyManaged)
                   : removals.has(name)
                     ? !showsRemoved(input.resourceType, name, live[name], context)
                     : !showsSent(input.resourceType, name, desired[name], live, context)
@@ -349,6 +349,7 @@ export async function confirmedUpdate(
       physicalId: string,
       desired: Record<string, unknown> | undefined
     ) => void;
+    noteClassicElbManagedNames?: (physicalId: string, names: ReadonlySet<string>) => void;
     cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
     buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
@@ -431,6 +432,14 @@ export async function confirmedUpdate(
       if (current !== ids.physicalId)
         provider.noteClassicElbAttachmentsHeld?.(ids.physicalId, undefined);
       provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
+      provider.noteClassicElbManagedNames?.(
+        current,
+        previouslyManagedNames(
+          classicElbPreviousSides(ids.previous, ids.context),
+          { ...ids.desired },
+          false
+        )
+      );
     }
     if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
   }

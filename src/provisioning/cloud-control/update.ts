@@ -577,8 +577,6 @@ export async function applyUpdateInIdLogScope(
         previousProperties: cleanPreviousProperties,
         desiredFromAwsReadback: context?.desiredFromAwsReadback,
         previousPoliciesReadBack: classicElbRecordedPolicySides(context),
-        observedBefore:
-          context?.replayingState === true ? context.restoredObservedProperties : undefined,
         log: idLog,
         patch,
         live,

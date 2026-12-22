@@ -13,7 +13,10 @@ import {
   type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import {
+  CLASSIC_ELB_RESOURCE_TYPE,
+  ownedForwardSide,
+} from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
@@ -810,8 +813,17 @@ function classicElbForwardValues(
   if (op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return {};
   // A key an earlier failed deploy left unsettled stays as AWS holds it.
   const earlier = own.lateSuccess ? unsettledPropertiesOf(op.previousState) : new Set<string>();
-  return forwardUnsettledValuesFor(
+  const sent = forwardUnsettledValuesFor(
     op.attemptedProperties,
     [...own.names].filter((name) => !earlier.has(name))
-  );
+  ).unsettledForwardValues;
+  if (sent === undefined) return {};
+  const previous = op.previousState;
+  return {
+    unsettledForwardValues: ownedForwardSide(
+      sent,
+      previous?.properties ?? {},
+      previous?.observedProperties
+    ),
+  };
 }

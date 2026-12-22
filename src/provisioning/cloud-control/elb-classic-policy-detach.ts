@@ -226,13 +226,13 @@ function spelled(value: unknown): string {
 
 /**
  * Whether the read model shows the template's `Listeners`: it fills `InstanceProtocol` and lists
- * under `PolicyNames` every policy attached to the port, the `LoadBalancerPorts` ones and ELB's
- * default SSL policy included.
+ * under `PolicyNames` every policy attached to the port. A name on a port is wrong only if the
+ * template or `managedBefore` manages it (ELB's default SSL policy and out-of-band ones stay).
  */
 export function classicElbListenersShown(
   desired: Bag,
   live: unknown,
-  liveModel: Bag = {}
+  managedBefore: ReadonlySet<string> = new Set()
 ): boolean {
   const byPort = (list: unknown): Map<string, Bag> | undefined => {
     const out = new Map<string, Bag>();
@@ -247,12 +247,7 @@ export function classicElbListenersShown(
   const held = byPort(live);
   if (want === undefined || held === undefined || want.size !== held.size) return false;
   const expected = desiredAttachments(desired).listener;
-  const declared = declaredPolicies(desired);
-  const defaults = new Set(
-    [...declaredPolicies(liveModel)]
-      .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
-      .map(([name]) => name)
-  );
+  const managed = new Set([...managedNames(desired), ...managedBefore]);
   for (const [port, entry] of want) {
     const shown = held.get(port);
     if (shown === undefined) return false;
@@ -263,7 +258,7 @@ export function classicElbListenersShown(
     const names = new Set(arrayOf(shown['PolicyNames']).filter((n) => typeof n === 'string'));
     for (const name of expected.get(port) ?? []) if (!names.has(name)) return false;
     for (const name of names) {
-      if (!defaults.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
+      if (managed.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
     }
   }
   return true;
@@ -363,8 +358,8 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
 }
 
 /**
- * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`. A
- * name only a failed update's side declared is deleted only where the pre-deploy read lacked it.
+ * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`, so a
+ * read-back previous side takes them from the template-sourced sides.
  */
 export function stickinessPoliciesToDelete(
   previous: Bag,
@@ -373,15 +368,12 @@ export function stickinessPoliciesToDelete(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
-    observedBefore?: Bag | undefined;
   } = {}
 ): string[] {
   if (options.desiredFromAwsReadback === true) return [];
   const before = declaredPolicies(previous);
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
-  const heldBefore =
-    options.observedBefore === undefined ? undefined : managedNames(options.observedBefore);
   for (const side of options.previousPoliciesReadBack ?? []) {
     for (const [name, policy] of declaredPolicies(side)) {
       const kept = after.get(name);
@@ -392,8 +384,7 @@ export function stickinessPoliciesToDelete(
         if (!before.has(name)) before.set(name, kept);
         continue;
       }
-      if (before.has(name) || heldBefore === undefined || heldBefore.has(name)) continue;
-      before.set(name, policy);
+      if (!before.has(name)) before.set(name, policy);
     }
   }
   const stillNamed = managedNames(desired);
@@ -440,7 +431,6 @@ export function planClassicElbDetaches(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
-    observedBefore?: Bag | undefined;
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
@@ -807,8 +797,6 @@ export interface ClassicElbDetachInput {
   desiredFromAwsReadback?: boolean | undefined;
   /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
   previousPoliciesReadBack?: readonly Bag[] | undefined;
-  /** A rollback's pre-deploy read of the load balancer. */
-  observedBefore?: Bag | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -918,7 +906,6 @@ export async function prepareClassicElbUpdate(
     const options = {
       desiredFromAwsReadback: input.desiredFromAwsReadback,
       previousPoliciesReadBack: input.previousPoliciesReadBack,
-      observedBefore: input.observedBefore,
     };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
@@ -989,4 +976,32 @@ async function respellReadModelSslPolicies(
     `${logicalId}: sending Classic ELB SSL ${rewritten.respelled.length === 1 ? 'policy' : 'policies'} ${rewritten.respelled.join(', ')} as ${rewritten.respelled.length === 1 ? 'its' : 'their'} Reference-Security-Policy alone, which Elastic Load Balancing accepts on create (go-to-k/cdkd#8146)`
   );
   patch.splice(0, patch.length, ...rewritten.patch);
+}
+
+/**
+ * A failed update's sent values, less the policies it did not create: a name it is the first to
+ * declare counts only where the pre-deploy read lacked it (else an out-of-band policy shares it).
+ */
+export function ownedForwardSide(
+  forward: Bag,
+  recorded: Bag,
+  observedBefore: Bag | undefined
+): Bag {
+  const before = managedNames(recorded);
+  const heldBefore = observedBefore === undefined ? undefined : managedNames(observedBefore);
+  const owned = (name: unknown): boolean =>
+    typeof name === 'string' &&
+    (before.has(name) || (heldBefore !== undefined && !heldBefore.has(name)));
+  const out: Bag = { ...forward };
+  for (const key of ['Policies', ...Object.keys(STICKINESS_ATTRIBUTE)]) {
+    if (Array.isArray(forward[key])) out[key] = forward[key].filter((p) => owned(policyName(p)));
+  }
+  if (Array.isArray(forward['Listeners'])) {
+    out['Listeners'] = forward['Listeners'].map((entry) =>
+      isObject(entry) && Array.isArray(entry['PolicyNames'])
+        ? { ...entry, PolicyNames: entry['PolicyNames'].filter(owned) }
+        : entry
+    );
+  }
+  return out;
 }
