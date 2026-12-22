@@ -194,7 +194,7 @@ export async function describeForPoll(
     if (transient && transientState.count < maxConsecutiveTransient) {
       transientState.count += 1;
       this.logger.debug(
-        `Transient DescribeCluster error while polling ${clusterId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
+        `Transient DescribeCluster error while polling ${clusterId} (${transientState.count} in a row): ${msg} — retrying`
       );
       return undefined;
     }

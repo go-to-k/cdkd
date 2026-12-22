@@ -35,7 +35,9 @@ import { NeptuneClient } from '@aws-sdk/client-neptune';
 import { RDSClient } from '@aws-sdk/client-rds';
 import { DuplicateRequest, ServiceDiscoveryClient } from '@aws-sdk/client-servicediscovery';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { mayReadAsAlreadyDeleted } from '../../../src/deployment/already-deleted.js';
 import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
 import { DocDBProvider } from '../../../src/provisioning/providers/docdb-provider.js';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
@@ -76,7 +78,7 @@ interface Driver {
   /** What the read answers once the resource is gone: an error to throw, or a response. */
   readonly gone: () => Error | object;
   readonly refusal: () => Error;
-  readonly properties?: Record<string, unknown>;
+  properties?: Record<string, unknown>;
 }
 
 const DB = 'db-1';
@@ -324,8 +326,8 @@ const CLIENTS = [
   ServiceDiscoveryClient,
 ];
 
-let deletes: number;
-let reads: number;
+let deletes = 0;
+let reads = 0;
 let respond: (command: string, input: Record<string, unknown>) => unknown;
 
 beforeEach(() => {
@@ -334,10 +336,11 @@ beforeEach(() => {
   deletes = 0;
   reads = 0;
   for (const client of CLIENTS) {
-    vi.spyOn(client.prototype as { send: unknown }, 'send' as never).mockImplementation(((command: {
-      constructor: { name: string };
-      input: Record<string, unknown>;
-    }) => Promise.resolve().then(() => respond(command.constructor.name, command.input))) as never);
+    const target = client.prototype as unknown as { send: (command: never) => Promise<unknown> };
+    vi.spyOn(target, 'send').mockImplementation(
+      (command: { constructor: { name: string }; input: Record<string, unknown> }) =>
+        Promise.resolve().then(() => respond(command.constructor.name, command.input))
+    );
   }
 });
 afterEach(() => {
@@ -555,6 +558,35 @@ describe('a refused second delete (go-to-k/cdkd#8947)', () => {
   );
 });
 
+it('a joined Lambda delete is waited for without a capacity provider', async () => {
+  const d = DRIVERS['AWS::Lambda::Function']!;
+  const properties = d.properties;
+  d.properties = {};
+  try {
+    refused(d, [d.deleting, d.deleting]);
+    expect(await run('AWS::Lambda::Function')).toBeUndefined();
+    expect(reads).toBeGreaterThan(2);
+  } finally {
+    d.properties = properties;
+  }
+});
+
+it('a resource timeout during the status re-reads keeps the refusal', async () => {
+  const type = 'AWS::DocDB::DBInstance';
+  const d = DRIVERS[type]!;
+  refused(d, Array.from({ length: 1000 }, () => d.live));
+  let inner!: Promise<unknown>;
+  const outer = withResourceDeadline(() => (inner = run(type)), {
+    warnAfterMs: 1,
+    timeoutMs: 1_000,
+    onTimeout: () => new Error('deadline fired'),
+  });
+  await Promise.allSettled([outer, inner]);
+  await expect(outer).rejects.toThrow('deadline fired');
+  expect(causeNames(await inner)).toContain(d.refusal().name);
+  expect(reads).toBe(1);
+});
+
 describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
   it.each([
     ['another kind of operation', { Type: 'UPDATE_HTTP_NAMESPACE', Status: 'PENDING' }],
@@ -572,7 +604,15 @@ describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
     );
   });
 
-  it.each(['AWS::DocDB::DBInstance', 'AWS::Neptune::DBInstance'])(
+  it.each([
+    'AWS::DocDB::DBInstance',
+    'AWS::Neptune::DBInstance',
+    'AWS::RDS::DBInstance',
+    'AWS::DocDB::DBCluster',
+    'AWS::Neptune::DBCluster',
+    'AWS::RDS::DBCluster',
+    'AWS::ElastiCache::CacheCluster',
+  ])(
     '%s: another error whose text says "not found"',
     async (type) => {
       const d = DRIVERS[type]!;
@@ -581,7 +621,9 @@ describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
       expect(causeNames(await run(type))).toContain(d.refusal().name);
       deletes = 0;
       acceptedThenFailedRead(d, other, 1000);
-      expect(await run(type)).toBeInstanceOf(Error);
+      const failure = await run(type);
+      expect(failure).toBeInstanceOf(Error);
+      expect(mayReadAsAlreadyDeleted(failure)).toBe(false);
     }
   );
 

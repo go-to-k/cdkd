@@ -254,6 +254,14 @@ export function isDbInstanceGone(error: unknown): boolean {
   return isAwsFault(error, ['DBInstanceNotFoundFault']);
 }
 
+export function isDbClusterGone(error: unknown): boolean {
+  return isAwsFault(error, ['DBClusterNotFoundFault']);
+}
+
+export function isCacheClusterGone(error: unknown): boolean {
+  return isAwsFault(error, ['CacheClusterNotFoundFault']);
+}
+
 /**
  * Sends the delete of a type that takes no final snapshot. A refusal joins the delete already
  * under way only when the resource's own status reads it; the caller's gone-wait follows either.

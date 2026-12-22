@@ -5,7 +5,7 @@ import {
   RemoveTagsFromResourceCommand,
 } from '@aws-sdk/client-neptune';
 import { EC2Client } from '@aws-sdk/client-ec2';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import {
   markRedactedCause,
   relayedNameCollision,
@@ -210,18 +210,14 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * An error class naming another object's NotFound would read as "already deleted", so mark it
- * not-gone.
- */
+/** Callers handle the resource being gone first, so no "not found" left in the text is proof of it. */
 export function wrapDeleteError(
   this: NeptuneProvider,
   mask: ((text: string) => string) | undefined,
   error: unknown,
   build: (text: string) => ProvisioningError
 ): ProvisioningError {
-  const thrown = this.wrapCaughtError(mask, error, build);
-  return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  return markIfMisreadAsGone(this.wrapCaughtError(mask, error, build), error);
 }
 
 export async function applyTagDiff(

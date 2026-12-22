@@ -12,6 +12,7 @@ import {
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { isDbInstanceGone, isDbClusterGone } from '../../final-snapshot/in-flight-delete.js';
 
 /**
  * Wait out only the transition: a member in a lasting state or deleted out of band must not block
@@ -206,7 +207,7 @@ export async function waitForClusterDeleted(
 
       if (!cluster) return;
     } catch (error) {
-      if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
+      if (isDbClusterGone(error)) {
         return;
       }
       if (!readsStatusAgain(error, this.logger, `DBCluster ${logicalId}`)) throw error;
@@ -339,7 +340,7 @@ export async function waitForInstanceDeleted(
 
       if (!instance) return;
     } catch (error) {
-      if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) {
+      if (isDbInstanceGone(error)) {
         return;
       }
       if (!readsStatusAgain(error, this.logger, `DBInstance ${logicalId}`)) throw error;

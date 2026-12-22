@@ -1,3 +1,5 @@
+import { markNotGone } from './not-gone.js';
+
 /**
  * Widening this list reads more failures as already deleted: a false positive drops a live
  * resource from state.
@@ -25,4 +27,12 @@ export function messageReadsAsAlreadyDeleted(
   needles: readonly string[] = ALREADY_DELETED_NEEDLES
 ): boolean {
   return needles.some((needle) => message.includes(needle));
+}
+
+/** For a delete failure whose caller already handled the resource itself being gone. */
+export function markIfMisreadAsGone<E extends Error>(thrown: E, error: unknown): E {
+  const misread =
+    error instanceof Error &&
+    (error.name.includes('NotFound') || messageReadsAsAlreadyDeleted(error.message));
+  return misread ? markNotGone(thrown) : thrown;
 }

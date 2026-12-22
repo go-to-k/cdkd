@@ -30,6 +30,7 @@ import {
   deferReadiness,
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
+import { isCacheClusterGone } from '../../final-snapshot/in-flight-delete.js';
 import { readsStatusAgain } from '../../status-read-again.js';
 
 export function cacheClusterCreatePreflight(
@@ -182,7 +183,7 @@ export async function deleteCacheCluster(
 
     await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs());
   } catch (error) {
-    if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) {
+    if (isCacheClusterGone(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`CacheCluster ${logicalId} does not exist, skipping deletion`);
@@ -218,7 +219,7 @@ function cacheClusterInFlightSite(
       try {
         return (await this.describeCacheCluster(cacheClusterId))?.CacheClusterStatus ?? 'unknown';
       } catch (error) {
-        if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) return undefined;
+        if (isCacheClusterGone(error)) return undefined;
         throw error;
       }
     },
@@ -226,7 +227,7 @@ function cacheClusterInFlightSite(
       try {
         return (await this.describeCacheCluster(cacheClusterId))?.CacheClusterCreateTime;
       } catch (error) {
-        if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) return undefined;
+        if (isCacheClusterGone(error)) return undefined;
         throw error;
       }
     },
@@ -352,7 +353,7 @@ export async function waitForClusterDeleted(
 
       if (!cluster) return;
     } catch (error) {
-      if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) {
+      if (isCacheClusterGone(error)) {
         return;
       }
       if (!readsStatusAgain(error, this.logger, `CacheCluster ${logicalId}`)) throw error;

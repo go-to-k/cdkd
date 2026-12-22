@@ -83,7 +83,7 @@ export async function describeForPoll(
     if (isTransientFsxError(error) && transientState.count < maxConsecutiveTransient) {
       transientState.count += 1;
       this.logger.debug(
-        `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
+        `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count} in a row): ${msg} — retrying`
       );
       return undefined;
     }

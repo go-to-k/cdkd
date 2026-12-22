@@ -15,7 +15,7 @@ import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS }
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
-import { isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
+import { isDbClusterGone, isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
 
 export async function waitForApplied(
   this: NeptuneProvider,
@@ -199,7 +199,7 @@ export async function waitForClusterDeleted(
 
       if (!cluster) return;
     } catch (error) {
-      if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
+      if (isDbClusterGone(error)) {
         return;
       }
       if (!readsStatusAgain(error, this.logger, `Neptune DBCluster ${logicalId}`)) throw error;

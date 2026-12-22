@@ -1,7 +1,7 @@
 import type { DocDBProvider } from '../docdb-provider.js';
 import { isDeepStrictEqual } from 'node:util';
 import { DocDBClient } from '@aws-sdk/client-docdb';
-import { markNotGone } from '../../not-gone.js';
+import { markIfMisreadAsGone } from '../../already-deleted-message.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -169,18 +169,14 @@ export function wrapCaughtError(
   return wrapDocDBFailure(this.logger, mask, error, build);
 }
 
-/**
- * Another object's not-found class is `markNotGone`, else delete classifiers read it as "already
- * deleted".
- */
+/** Callers handle the resource being gone first, so no "not found" left in the text is proof of it. */
 export function wrapDeleteError(
   this: DocDBProvider,
   mask: ((text: string) => string) | undefined,
   error: unknown,
   build: (text: string) => ProvisioningError
 ): ProvisioningError {
-  const thrown = this.wrapCaughtError(mask, error, build);
-  return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
+  return markIfMisreadAsGone(this.wrapCaughtError(mask, error, build), error);
 }
 
 export function markChangedUnsettled(

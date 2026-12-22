@@ -85,8 +85,9 @@ export async function deleteImpl(
     await this.waitForLambdaUpdateCompleted(physicalId);
   }
 
+  let joined = false;
   try {
-    await sendDeleteOrJoin(
+    const outcome = await sendDeleteOrJoin(
       () => this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: physicalId })),
       {
         faults: 'any',
@@ -108,6 +109,7 @@ export async function deleteImpl(
         what: `Lambda function ${logicalId}`,
       }
     );
+    joined = outcome === 'joined';
     this.logger.debug(`Successfully deleted Lambda function ${logicalId}`);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
@@ -146,7 +148,7 @@ export async function deleteImpl(
     );
   }
 
-  if (properties?.['CapacityProviderConfig'] !== undefined) {
+  if (joined || properties?.['CapacityProviderConfig'] !== undefined) {
     await this.waitForFunctionGone(
       { logicalId, resourceType, functionName: physicalId },
       createMaskedLogSinks(this.logger, context?.maskSecrets)

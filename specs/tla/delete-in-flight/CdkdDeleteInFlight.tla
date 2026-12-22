@@ -58,7 +58,8 @@
        or an earlier generation's under the same name).
    Not modelled: a status that lags behind an accepted delete (it is read
    again, then fails closed), and AWS accepting a second delete WITH the snapshot dropped
-   (Aurora / Neptune / DocDB do, measured): cdkd never sends one.
+   (Aurora / Neptune / DocDB do, measured): cdkd never sends one;
+   the recorded creation time a MicroVM image or web function endpoint join also needs.
    Narrower than Kind = "atomic" here: the direct delete
    (`deleteThenWaitGone`, `templateNamedSnapshot: true`) names the template's
    snapshot, which may be an earlier generation's, so it joins only on "own"
