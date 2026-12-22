@@ -25,7 +25,10 @@ export interface ServiceField {
   readonly input: string;
   /** What CloudFormation sends for a removal. Without it, it sends nothing and AWS keeps the value. */
   readonly cleared?: unknown;
-  /** CloudFormation fails a removal, so Cloud Control's refusal of it stays. */
+  /**
+   * CloudFormation fails a removal, so Cloud Control's refusal of it stays.
+   * cfn-verdict: scn-dataset-description-removal
+   */
   readonly removalFails?: true;
   /** The value in the shape of the call; undefined when it cannot hold every member. */
   readonly shape?: (value: unknown) => unknown;
