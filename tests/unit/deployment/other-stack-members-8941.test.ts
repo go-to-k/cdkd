@@ -330,6 +330,19 @@ describe('a default readback', () => {
     expect(getState).not.toHaveBeenCalled();
   });
 
+  // The record names the pool, and AWS chooses the block.
+  it.each([{ Ipv6IpamPoolId: 'ipam-pool-1' }, { Ipv6IpamPoolId: 'ipam-pool-1', Ipv6NetmaskLength: 64 }])(
+    'is the block of a subnet that declares %j',
+    async (properties) => {
+      const live = { ...properties, Ipv6CidrBlock: '2001:db8::/64' };
+      const s = { key: '', parent: record('AWS::EC2::Subnet', 'subnet-1', properties), secret: '', clean: {}, live };
+      for (const run of Object.values(PATHS)) await run(s, undefined);
+      expect(listStacks).not.toHaveBeenCalled();
+      await PATHS['a rollback']!({ ...s, parent: record('AWS::EC2::Subnet', 'subnet-1', {}) }, undefined);
+      expect(listStacks).toHaveBeenCalledTimes(1);
+    }
+  );
+
   const V6 = { IpProtocol: '-1', CidrIpv6: '::/0' };
   it.each([
     ['a group that declares none', {}, [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }, V6]],

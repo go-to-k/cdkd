@@ -48,11 +48,23 @@ interface ExpectedBaselineArgs {
   against?: 'drift-baseline' | 'template';
   keys?: ReadonlySet<string>;
   proof?: Record<string, unknown>;
+  /** Asked last, about what is really stored: a seeded key no longer holds what AWS added. */
+  settle?: SettleBaseline | undefined;
 }
+
+export type SettleBaseline = (
+  baseline: Record<string, unknown>
+) => Promise<Record<string, unknown>>;
 
 export async function baselineHoldingExpected(
   args: ExpectedBaselineArgs
 ): Promise<ExpectedBaseline> {
+  const expected = await expectedBaselineOf(args);
+  if (args.settle === undefined) return expected;
+  return { ...expected, baseline: await args.settle(expected.baseline) };
+}
+
+async function expectedBaselineOf(args: ExpectedBaselineArgs): Promise<ExpectedBaseline> {
   const none = (compared: boolean): ExpectedBaseline => ({
     baseline: args.read,
     seeded: [],

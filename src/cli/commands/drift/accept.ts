@@ -43,7 +43,6 @@ import { deepEqualUnordered } from './revert-payload.js';
 import { humanTextSink, printAcceptPlan, confirmPrompt, revertCommandLine } from './plan.js';
 import { settleUnsettled } from './report-json.js';
 import { withheldAcceptRefusal } from './withheld-members.js';
-import { withoutUnexplainedMembers } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import { stampAcceptedLateReadPaths } from '../../../provisioning/late-read-paths.js';
 import { displayDriftPath } from './report.js';
 
@@ -248,10 +247,7 @@ export async function runAccept(
         // baseline as a full readback.
         const newBaseline =
           existing.observedProperties === undefined
-            ? withoutUnexplainedMembers(
-                structuredClone(outcome.awsProperties),
-                outcome.withheld?.keys ?? []
-              )
+            ? structuredClone(outcome.awsProperties)
             : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
@@ -285,6 +281,10 @@ export async function runAccept(
             raw === undefined ? change.awsValue : raw.value
           );
           accepted.push(change);
+        }
+        if (outcome.withheld?.startsBaseline) {
+          onlySiblingMembers = true;
+          continue;
         }
         // Redacts the whole bag, scrubbing plaintext already in the old baseline; the
         // physical-name copies apply to this write only.

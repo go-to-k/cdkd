@@ -1,4 +1,5 @@
 import { isAwsDefaultEgress, leavesIpv6EgressToAws } from '../sg-egress-holders.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { isPlainRecord } from './rows.js';
 import {
   SPECS_BY_PARENT,
@@ -46,10 +47,17 @@ function textOf(value: unknown): string {
 function explains(
   spec: RedactedSiblingSpec,
   siblings: readonly RedactedSiblingRecord[],
-  bag: Bag
+  bag: Bag,
+  certain: boolean
 ): boolean {
-  return siblings.some((s) => matchMember(spec, s.properties!, s.physicalId, bag) !== 'no');
+  return siblings.some((s) => {
+    const match = matchMember(spec, s.properties!, s.physicalId, bag);
+    return match === 'yes' || (match === 'maybe' && !(certain && isRedacted(s)));
+  });
 }
+
+const isRedacted = (sibling: RedactedSiblingRecord): boolean =>
+  isRedactedRecordedValue(sibling.properties);
 
 /** AWS adds `::/0` to a group that allows all IPv4 egress once its VPC gains an IPv6 block. */
 const isAddedIpv6Egress = (
@@ -80,7 +88,8 @@ function unexplainedListMember(
   path: string[],
   live: readonly unknown[],
   properties: Bag | undefined,
-  writers: readonly Writers[]
+  writers: readonly Writers[],
+  certain: boolean
 ): (member: unknown) => boolean {
   const declared = (bag: Bag): string[] => declaredMatches({ spec, path }, properties, bag);
   // A declaration with a secret matches any member it might be, but accounts for only one.
@@ -101,7 +110,7 @@ function unexplainedListMember(
     if (isAddedIpv6Egress(spec, bag, properties)) return false;
     const matches = declared(bag);
     if (matches.includes('yes') || (matches.length > 0 && !tooMany)) return false;
-    return !writers.some((w) => explains(w.spec, w.known, bag));
+    return !writers.some((w) => explains(w.spec, w.known, bag, certain));
   };
 }
 
@@ -124,7 +133,8 @@ function unexplainedStatement(
 
 /**
  * The one decision on what another stack's record may have written. `previous`: a baseline whose
- * members are already recorded, so are not asked about again.
+ * members are already recorded, so are not asked about again. `certain`: a redacted sibling's own
+ * member was already taken out, so one it only may have written is not explained by it.
  */
 export function unexplainedKeys(
   resourceType: string,
@@ -132,7 +142,7 @@ export function unexplainedKeys(
   readback: Bag,
   properties: Bag | undefined,
   siblings: Siblings,
-  previous?: Readonly<Bag>
+  { previous, certain = false }: { previous?: Readonly<Bag> | undefined; certain?: boolean } = {}
 ): UnexplainedKey[] {
   const specs = SPECS_BY_PARENT.get(resourceType);
   if (specs === undefined || typeof physicalId !== 'string' || physicalId === '') return [];
@@ -149,12 +159,11 @@ export function unexplainedKeys(
     const declared = getAt(properties, path);
     const writers = forKey.map((spec) => ({
       spec,
-      known: Object.values(siblings).filter(
-        (s) =>
-          s.resourceType === spec.child &&
-          isPlainRecord(s.properties) &&
-          namesParent(spec, s.properties, physicalId, names) !== false
-      ),
+      known: Object.values(siblings).filter((s) => {
+        if (s.resourceType !== spec.child || !isPlainRecord(s.properties)) return false;
+        const named = namesParent(spec, s.properties, physicalId, names);
+        return named === true || (named === undefined && !(certain && isRedacted(s)));
+      }),
     }));
     const first = forKey[0]!;
     const recordedIn = (members: unknown): ((member: unknown) => boolean) => {
@@ -163,13 +172,14 @@ export function unexplainedKeys(
     };
     if (first.fields !== undefined) {
       if (!Array.isArray(live)) continue;
-      const open = unexplainedListMember(first, path, live, properties, writers);
+      const open = unexplainedListMember(first, path, live, properties, writers, certain);
       const recorded = recordedIn(before);
       const isUnexplained = (m: unknown): boolean => open(m) && !recorded(m);
       if (live.some(isUnexplained)) out.push({ key, path, isUnexplained });
       continue;
     }
     if (declared === undefined) {
+      if (first.chosenByAws?.some((name) => (properties?.[name] ?? null) !== null)) continue;
       if (writers.every(({ known }) => known.length === 0)) out.push({ key, path });
       continue;
     }

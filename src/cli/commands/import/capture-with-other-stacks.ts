@@ -66,7 +66,8 @@ export async function captureOptionsFor(
         record.physicalId,
         readback,
         record.properties,
-        buildReadCurrentStateContext(state, logicalId, others.siblings).siblings ?? {}
+        buildReadCurrentStateContext(state, logicalId, others.siblings).siblings ?? {},
+        { certain: true }
       );
       if (!open) return false;
       refused.add(logicalId);

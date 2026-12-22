@@ -5,6 +5,7 @@ import {
   unreadableStacksRemedy,
 } from '../../../deployment/cross-stack-writers.js';
 import { recordWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
+import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { hasUnexplainedMember } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -287,15 +288,23 @@ export async function refreshObservedForStack(
               return;
             }
             const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
-            const unexplained = (bag: Record<string, unknown>): boolean =>
+            const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
               hasUnexplainedMember(
                 resource.resourceType,
                 resource.physicalId,
-                bag,
+                withoutRedactedSiblingMembers(
+                  resource.resourceType,
+                  resource.physicalId,
+                  bag,
+                  resource.properties,
+                  readContext.siblings,
+                  read && { previous: resource.observedProperties, context: readContext }
+                ),
                 resource.properties,
-                readContext.siblings ?? {}
+                readContext.siblings ?? {},
+                { certain: true }
               );
-            if (unreadable.length > 0 && unexplained(observed)) {
+            if (unreadable.length > 0 && unexplained(observed, true)) {
               const previous = resource.observedProperties;
               const kept = previous !== undefined && !unexplained(previous);
               if (!kept) failed++;

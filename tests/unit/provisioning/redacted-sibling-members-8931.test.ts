@@ -722,6 +722,17 @@ describe('a readback no known record explains', () => {
     expect(known({ Child: s.child })).toBe(false);
   });
 
+  it('is explained for certain only by a record that surely names the parent', () => {
+    const rule = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '192.0.2.1/32' };
+    const record = (GroupId: string) =>
+      ({ Rule: { resourceType: 'AWS::EC2::SecurityGroupIngress', physicalId: 'r', properties: { ...rule, GroupId } } }) as never;
+    const open = (GroupId: string, certain: boolean) =>
+      hasUnexplainedMember('AWS::EC2::SecurityGroup', 'sg-1', { SecurityGroupIngress: [rule] }, {}, record(GroupId), { certain });
+    expect(open('sg-1', true)).toBe(false);
+    expect(open('***', false)).toBe(false);
+    expect(open('***', true)).toBe(true);
+  });
+
   it('is not a bucket with the event bridge flag off', () => {
     const live = { NotificationConfiguration: { EventBridgeConfiguration: { EventBridgeEnabled: false } } };
     expect(hasUnexplainedMember('AWS::S3::Bucket', 'b', live, {}, {})).toBe(false);

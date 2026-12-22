@@ -572,6 +572,28 @@ describe('a separate rule of a stack drift cannot read (go-to-k/cdkd#8941)', () 
   });
 });
 
+describe('two stacks with a rule on one port, one of them unreadable (go-to-k/cdkd#8941)', () => {
+  it('does not take the secret of the unreadable one for the redacted rule of the other', async () => {
+    listStacks.mockResolvedValue(
+      ['TestStack', 'Readable', 'Theirs'].map((stackName) => ({ stackName, region: 'us-east-1' }))
+    );
+    mockGetState.mockImplementation(async (name: string) => {
+      if (name === 'Theirs') throw new Error('denied');
+      const { Group, Rule } = record([INLINE], HIDDEN, RULE_ID).resources;
+      const resources = name === 'TestStack' ? { Group } : { Rule };
+      return { state: { ...record([], HIDDEN, RULE_ID), stackName: name, resources }, etag: '"e"' };
+    });
+    live = [INLINE, { ...SIBLING, cidr: OLD_SECRET }, { ...SIBLING, id: 'sgr-0c' }];
+    for (const flags of [[], ['--json'], ['--accept', '--dry-run'], ['--revert', '--dry-run']]) {
+      const { text } = await drift(...flags);
+      expect(text, flags.join(' ')).not.toMatch(/198\.51\.100\./);
+      expect(text, flags.join(' ')).toContain('<withheld');
+    }
+    await drift('--accept', '--yes');
+    expect(JSON.stringify(saveState.mock.calls)).not.toMatch(/198\.51\.100\./);
+  });
+});
+
 describe('a property an earlier deploy left unsettled', () => {
   it('is compared without the member of the redacted sibling', async () => {
     const topic = 'arn:aws:sns:us-east-1:123456789012:t';

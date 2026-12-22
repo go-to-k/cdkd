@@ -115,16 +115,6 @@ export async function withRefreshedObservedBaseline(
       context: { ...readContext, afterOwnWrite: true },
     }
   );
-  if (inPlace && refresh.otherStacks) {
-    observed = await refresh.otherStacks.withoutOthersSecrets({
-      logicalId: refresh.op.logicalId,
-      record: { ...record, properties: refresh.desiredProps ?? record.properties },
-      readback: observed,
-      previous: record.observedProperties,
-      siblings: () => readContext.siblings,
-      mask: refresh.mask,
-    });
-  }
   // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
   // not.
   if (inPlace) {
@@ -144,18 +134,36 @@ export async function withRefreshedObservedBaseline(
       refresh.op.properties
     );
   }
+  let held = observed;
+  const { otherStacks } = refresh;
+  const settle =
+    inPlace && otherStacks
+      ? async (baseline: Record<string, unknown>): Promise<Record<string, unknown>> => {
+          const kept = await otherStacks.withoutOthersSecrets({
+            logicalId: refresh.op.logicalId,
+            record: { ...record, properties: refresh.desiredProps ?? record.properties },
+            readback: baseline,
+            previous: record.observedProperties,
+            siblings: () => readContext.siblings,
+            mask: refresh.mask,
+          });
+          held = withChangedKeys(held, baseline, kept);
+          return kept;
+        }
+      : undefined;
   const baselineRead = await withUnappliedRevertKeys({
     logicalId: refresh.op.logicalId,
     record,
     proof: restored.observedProperties,
     reverted: inPlace ? [refresh.op.properties, refresh.op.attemptedProperties] : [],
-    read: observed,
+    read: held,
     provider,
     readContext,
+    settle,
     logger: refresh.logger,
   });
   const writtenKeys = undeclaredWrittenKeysOf(
-    observed,
+    held,
     { ...record, provisionedBy: refresh.routedTo ?? record.provisionedBy },
     refresh.recreated === true || isReplacedByRevert(record) ? undefined : refresh.restored
   );
@@ -172,7 +180,7 @@ export async function withRefreshedObservedBaseline(
   if (scrubbed === undefined) return unread(record, refresh);
   const refreshed = withOffTemplateEchoesMasked(
     { ...record, observedProperties: scrubbed },
-    { properties: restored.properties, readback: observed },
+    { properties: restored.properties, readback: held },
     refresh.publicTokens,
     forwardGenerationsOf(record, refresh)
   );
@@ -180,6 +188,19 @@ export async function withRefreshedObservedBaseline(
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   return stamped;
+}
+
+/** `bag` with each key that differs between `before` and `after` as `after` has it. */
+function withChangedKeys(
+  bag: Record<string, unknown>,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): Record<string, unknown> {
+  const changed = Object.keys(before).filter((key) => before[key] !== after[key]);
+  if (changed.length === 0) return bag;
+  const kept = Object.entries(bag).filter(([key]) => !changed.includes(key));
+  const taken = Object.entries(after).filter(([key]) => changed.includes(key));
+  return Object.fromEntries([...kept, ...taken]);
 }
 
 function unread(

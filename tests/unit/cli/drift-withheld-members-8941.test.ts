@@ -3,7 +3,6 @@ import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js
 import type { DriftOutcome, DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import { withheldAcceptRefusal } from '../../../src/cli/commands/drift/withheld-members.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
-import { withoutUnexplainedMembers } from '../../../src/provisioning/sibling-owned-members/unexplained-members.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
 
@@ -15,7 +14,12 @@ import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
 type Bag = Record<string, unknown>;
 const quiet = { info: () => {}, warn: () => {}, debug: () => {} } as never;
 
-async function compare(pair: string, baseline: 'recorded' | 'none', unreadable: string[]) {
+async function compare(
+  pair: string,
+  baseline: 'recorded' | 'none',
+  unreadable: string[],
+  own?: Record<string, ResourceState>
+) {
   const [, parentType, key] = pair.split('|') as [string, string, string];
   const c = CASES[pair]!;
   const secret = c.secret ?? 'SECRET-VALUE';
@@ -27,7 +31,7 @@ async function compare(pair: string, baseline: 'recorded' | 'none', unreadable: 
   const resource = {
     physicalId: c.parentId ?? PARENT,
     resourceType: parentType,
-    properties: { ...c.parentProperties, ...(baseline === 'none' && { Other: 'declared' }) },
+    properties: { ...c.parentProperties, ...(own && !whole && put(key, [c.stranger])), ...(baseline === 'none' && { Other: 'declared' }) },
     ...(baseline === 'recorded' && { observedProperties: { Other: 'recorded', ...before } }),
     attributes: {},
     dependencies: [],
@@ -48,7 +52,7 @@ async function compare(pair: string, baseline: 'recorded' | 'none', unreadable: 
     secrets: new Map(),
     printing: new Map(),
     aws: aws as Bag,
-    readContext: buildReadCurrentStateContext({ resources: { Parent: resource } }, 'Parent'),
+    readContext: buildReadCurrentStateContext({ resources: { Parent: resource, ...own } }, 'Parent'),
     unreadableWriterStacks: unreadable,
   });
   const [outcome] = outcomes as DriftedOutcome[];
@@ -77,12 +81,28 @@ describe('a member no record explains, while a stack is unreadable', () => {
     expect(withheldAcceptRefusal(other[0]!, outcome.withheld)).toBeUndefined();
   });
 
-  it.each(pairs)('is not in the baseline --accept starts: %s', async (pair) => {
-    const { secret, outcome } = await compare(pair, 'none', ['Theirs']);
-    const seed = withoutUnexplainedMembers(outcome.awsProperties, outcome.withheld!.keys);
-    expect(JSON.stringify(outcome.awsProperties)).toContain(secret);
-    expect(JSON.stringify(seed)).not.toContain(secret);
-    expect(seed['Other']).toBe('live');
+  it.each(pairs)('keeps --accept from starting a baseline: %s', async (pair) => {
+    const { outcome, other } = await compare(pair, 'none', ['Theirs']);
+    expect(outcome.withheld!.startsBaseline).toBe(true);
+    const refusal = withheldAcceptRefusal(other[0]!, outcome.withheld);
+    expect(refusal).toContain('has no drift baseline yet');
+    expect(refusal).toContain('Theirs could not be read');
+  });
+
+  // The comparison already leaves out what a redacted record of this app may own.
+  it.each(pairs)('is not claimed for the member of a redacted record of this app: %s', async (pair) => {
+    const c = CASES[pair]!;
+    const child = {
+      resourceType: pair.split('|')[0],
+      physicalId: c.childId ?? 'child-1',
+      properties: c.child('***'),
+    } as unknown as ResourceState;
+    for (const baseline of ['recorded', 'none'] as const) {
+      const { secret, outcome, other } = await compare(pair, baseline, ['Theirs'], { Child: child });
+      expect(JSON.stringify(outcome.changes)).not.toContain(secret);
+      expect(JSON.stringify(outcome.changes)).not.toContain('withheld');
+      expect(withheldAcceptRefusal(other[0]!, outcome.withheld)).toBeUndefined();
+    }
   });
 
   it('is reported on most keys, so the test above compares something', async () => {

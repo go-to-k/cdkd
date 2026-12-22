@@ -101,6 +101,14 @@ describe('state refresh-observed', () => {
     expect(saves.at(-1)!.resources['Topic']!.observedProperties).toEqual({ Subscription: [OWN] });
   });
 
+  it("refreshes beside this app's own redacted record, whatever stack is unreadable", async () => {
+    unreadable = ['Other'];
+    stacks['S'] = stack('S', { Topic: topic(), Sub: subscription });
+    expect(await refresh()).toMatchObject({ failed: 0 });
+    expect(saves.at(-1)!.resources['Topic']!.observedProperties).toEqual({ Subscription: [OWN] });
+    expect(said()).not.toContain('not refreshed');
+  });
+
   it('keeps an earlier baseline that is explained, and does not fail for it', async () => {
     unreadable = ['Other'];
     const baseline = { Subscription: [OWN] };
@@ -163,6 +171,13 @@ describe('import', () => {
     expect(state.resources['Topic']).not.toHaveProperty('observedProperties');
     expect(state.resources['Topic']!.observedCaptureMissed).toBe(true);
     expect(JSON.stringify(state) + said()).not.toContain(SECRET);
+  });
+
+  it("captures beside this app's own redacted record, whatever stack is unreadable", async () => {
+    unreadable = ['Other'];
+    const state = stack('S', { Topic: topic(), Sub: subscription });
+    await capture(target, false, args(state));
+    expect(state.resources['Topic']!.observedProperties).toEqual({ Subscription: [OWN] });
   });
 
   it('captures the baseline once the nested children are recorded', async () => {

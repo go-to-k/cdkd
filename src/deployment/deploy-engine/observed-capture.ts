@@ -218,22 +218,13 @@ export class ObservedCapture {
     for (let i = 0; i < entries.length; i++) {
       const logicalId = entries[i]![0];
       const target = stateResources[logicalId];
-      const raw = resolved[i];
-      const recapturedFrom = raw === undefined ? undefined : this.recapturedBaselines.get(raw);
+      const observed = resolved[i];
+      const recapturedFrom =
+        observed === undefined ? undefined : this.recapturedBaselines.get(observed);
       if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) {
         if (target) delete target.observedCaptureMissed;
         continue;
       }
-      const others = target && this.deps.otherStacks;
-      const observed =
-        raw && others
-          ? await others.withoutOthersSecretsAtDrain(logicalId, raw, stateResources, previous, () =>
-              createUnionSecretMasker([
-                this.deps.printingSecretsFor(logicalId),
-                this.deps.fingerprintNoEchoValues(),
-              ])
-            )
-          : raw;
       const ownRead = ownReads.get(logicalId);
       if (target && ownRead?.task === entries[i]![1] && observed === undefined) {
         settleOwnWriteRead(this.deps.logger, logicalId, target, ownRead.missed.value);
@@ -245,12 +236,36 @@ export class ObservedCapture {
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
-        const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
+        const carried = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         const before = { ...target };
+        const { otherStacks } = this.deps;
+        const settle =
+          otherStacks &&
+          ((baseline: Record<string, unknown>) =>
+            otherStacks.withoutOthersSecretsAtDrain(
+              logicalId,
+              baseline,
+              stateResources,
+              previous,
+              () =>
+                createUnionSecretMasker([
+                  this.deps.printingSecretsFor(logicalId),
+                  this.deps.fingerprintNoEchoValues(),
+                ])
+            ));
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
-          await installExpectedBaseline(this.deps, logicalId, target, read, stateResources, prior);
+          await installExpectedBaseline(
+            this.deps,
+            logicalId,
+            target,
+            carried,
+            stateResources,
+            prior,
+            settle
+          );
         } else {
+          const read = settle ? await settle(carried) : carried;
           target.observedProperties =
             recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         }
@@ -267,7 +282,10 @@ export class ObservedCapture {
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
-          stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
+          stampUndeclaredWrittenKeys(
+            target,
+            undeclaredWrittenKeysOf(target.observedProperties!, target, prior)
+          );
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
         }
       }

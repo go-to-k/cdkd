@@ -55,8 +55,12 @@ export class OtherStackMembers {
   async withoutOthersSecrets(reading: Reading): Promise<Bag> {
     const { logicalId, record, readback, previous, mask } = reading;
     const { resourceType, physicalId, properties } = record;
-    const open = (bag: Bag, siblings: NonNullable<ReturnType<Reading['siblings']>>) =>
-      unexplainedKeys(resourceType, physicalId, bag, properties, siblings, previous);
+    const open = (
+      bag: Bag,
+      siblings: NonNullable<ReturnType<Reading['siblings']>>,
+      certain = false
+    ) =>
+      unexplainedKeys(resourceType, physicalId, bag, properties, siblings, { previous, certain });
     if (open(readback, {}).length === 0) return readback;
     const own = reading.siblings() ?? {};
     if (open(readback, own).length === 0) return readback;
@@ -71,7 +75,7 @@ export class OtherStackMembers {
       siblings,
       { previous, context: { afterOwnWrite: true } }
     );
-    const left = unread === '' ? [] : open(kept, siblings);
+    const left = unread === '' ? [] : open(kept, siblings, true);
     if (left.length > 0) {
       kept = withoutUnexplainedMembers(kept, left, previous);
       this.deps.logger.warn(
@@ -81,21 +85,24 @@ export class OtherStackMembers {
     return kept === readback ? readback : carryRedactionMarks(readback, kept);
   }
 
-  /** A resource this run created holds nothing of another stack yet. */
+  /**
+   * `baseline` is what will be stored: it may already lack a member the readback held. A resource
+   * this run created holds nothing of another stack yet.
+   */
   async withoutOthersSecretsAtDrain(
     logicalId: string,
-    readback: Bag,
+    baseline: Bag,
     resources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
     masker: () => (text: string) => string
   ): Promise<Bag> {
     const record = resources[logicalId]!;
     const before = previous[logicalId];
-    if (before?.physicalId !== record.physicalId) return readback;
+    if (before?.physicalId !== record.physicalId) return baseline;
     return this.withoutOthersSecrets({
       logicalId,
       record,
-      readback,
+      readback: baseline,
       previous: before.observedProperties,
       siblings: () =>
         buildReadCurrentStateContext({ resources: { ...previous, ...resources } }, logicalId)

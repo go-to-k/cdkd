@@ -216,9 +216,9 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   }
   const { changes: shown, withheld } = withholdUnexplained(
     resource,
-    { state: comparisonBaseline, aws },
+    { baseline: comparisonBaseline, aws },
     partitioned.kept,
-    readContext?.siblings,
+    readContext,
     unreadableWriterStacks
   );
   const reported = redactDriftChanges(

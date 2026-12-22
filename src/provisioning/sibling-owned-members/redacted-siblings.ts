@@ -62,6 +62,8 @@ export interface RedactedSiblingSpec {
   emptyMeansAbsent?: boolean;
   /** A whole key the parent may declare too, told apart by statement id. */
   statementId?: string;
+  /** Properties of the parent that make AWS choose the value itself. */
+  chosenByAws?: readonly string[];
 }
 
 type RowKey = `${string}|${string}|${string}`;
@@ -182,6 +184,7 @@ export const REDACTED_SIBLING_SPECS: readonly RedactedSiblingSpec[] = [
     parent: 'AWS::EC2::Subnet',
     key: 'Ipv6CidrBlock',
     parentFields: ['SubnetId'],
+    chosenByAws: ['Ipv6IpamPoolId', 'Ipv6NetmaskLength'],
   },
   {
     child: 'AWS::EC2::VPCEncryptionControl',
