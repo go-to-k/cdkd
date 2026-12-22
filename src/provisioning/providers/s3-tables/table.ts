@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { S3TablesProvider } from '../s3-tables-provider.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 import { definedAttributes } from '../../attribute-map.js';
@@ -280,6 +282,19 @@ export async function deleteTable(
   const { tableBucketARN, namespace, name } = resolved;
 
   try {
+    // A bare ARN id names this very table already.
+    if (physicalId.includes('|')) {
+      await confirmRecordedIdentity({
+        label: 'S3 Tables table',
+        permission: 's3tables:GetTable',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () => this.getClient().send(new GetTableCommand({ tableBucketARN, namespace, name })),
+        identityOf: (live) => live.tableARN,
+      });
+    }
     await this.getClient().send(
       new DeleteTableCommand({
         tableBucketARN,
@@ -288,6 +303,7 @@ export async function deleteTable(
       })
     );
   } catch (error) {
+    if (error instanceof RecordedIdentityError) throw error;
     if (error instanceof NotFoundException) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);

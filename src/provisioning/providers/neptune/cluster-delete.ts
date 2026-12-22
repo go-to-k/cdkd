@@ -1,10 +1,19 @@
+import {
+  confirmBeforeResend,
+  confirmRecordedIdentity,
+  keepFlippedProtectionOff,
+} from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { NeptuneProvider } from '../neptune-provider.js';
 import {
   DeleteDBClusterCommand,
   DescribeDBClusterSnapshotsCommand,
   ModifyDBClusterCommand,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
@@ -89,6 +98,21 @@ export async function deleteDBClusterOnce(
   this.logger.debug(`Deleting Neptune DBCluster ${logicalId}`);
 
   try {
+    const confirmIdentity = () =>
+      confirmRecordedIdentity({
+        label: 'Neptune DBCluster',
+        permission: 'rds:DescribeDBClusters',
+        replacedBy: 'a restore from a snapshot or to a point in time under the same identifier',
+        resourceType,
+        logicalId,
+        physicalId,
+        context,
+        read: () => this.describeDBCluster(physicalId),
+        identityOf: (cluster) => cluster?.DbClusterResourceId,
+      });
+    const identityRead = await confirmIdentity();
+    // A wait before the delete leaves time for another resource to take the name.
+    let waited = false;
     if (context?.removeProtection === true) {
       try {
         await observeThenDisableProtection({
@@ -98,17 +122,20 @@ export async function deleteDBClusterOnce(
           mask: context?.maskSecrets,
           guardName: 'DeletionProtection',
           observe: async () =>
-            (await this.describeDBCluster(physicalId))?.DeletionProtection === true,
+            (identityRead ?? (await this.describeDBCluster(physicalId)))?.DeletionProtection ===
+            true,
           disable: async () => {
+            waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBClusterCommand({
                     DBClusterIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBCluster(physicalId))?.Status,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,
@@ -126,6 +153,7 @@ export async function deleteDBClusterOnce(
           `Disabled DeletionProtection on Neptune DBCluster ${logicalId} before delete`
         );
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
@@ -138,8 +166,10 @@ export async function deleteDBClusterOnce(
 
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     // A final snapshot needs `available`, which the protection flip briefly takes away.
-    const sendDelete = () =>
-      this.getClient().send(
+    const sendDelete = async () => {
+      if (flip.flippedOffByThisRun || waited) await confirmIdentity();
+      throwIfDeadlineExpired();
+      return this.getClient().send(
         new DeleteDBClusterCommand({
           DBClusterIdentifier: physicalId,
           ...(finalSnapshotId
@@ -147,6 +177,7 @@ export async function deleteDBClusterOnce(
             : { SkipFinalSnapshot: true }),
         })
       );
+    };
     // A joined delete counts as accepted only once its wait confirms it, so a wrong join still
     // restores protection.
     let joinedInFlight = false;
@@ -200,6 +231,10 @@ export async function deleteDBClusterOnce(
     await this.waitForClusterDeleted(logicalId, physicalId);
     flip.deleteAccepted = true;
   } catch (error) {
+    if (error instanceof RecordedIdentityError) {
+      keepFlippedProtectionOff(flip, this.logger, 'Neptune DBCluster', logicalId);
+      throw error;
+    }
     if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);

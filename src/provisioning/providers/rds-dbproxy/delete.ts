@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { RDSDBProxyProvider } from '../rds-dbproxy-provider.js';
 import {
   DeleteDBProxyCommand,
@@ -22,8 +24,19 @@ export async function deleteImpl(
   this.logger.debug(mask(`Deleting DBProxy ${physicalId}`));
 
   try {
+    await confirmRecordedIdentity({
+      label: 'RDS DB proxy',
+      permission: 'rds:DescribeDBProxies',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+      read: () => client.send(new DescribeDBProxiesCommand({ DBProxyName: physicalId })),
+      identityOf: (live) => live.DBProxies?.[0]?.DBProxyArn,
+    });
     await client.send(new DeleteDBProxyCommand({ DBProxyName: physicalId }));
   } catch (error) {
+    if (error instanceof RecordedIdentityError) throw error;
     if (error instanceof DBProxyNotFoundFault) {
       const clientRegion = await client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);

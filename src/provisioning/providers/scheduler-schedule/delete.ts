@@ -1,3 +1,5 @@
+import { confirmRecordedIdentity } from '../../recorded-identity-read.js';
+import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { SchedulerScheduleProvider } from '../scheduler-schedule-provider.js';
 import {
   DeleteScheduleCommand,
@@ -209,6 +211,16 @@ export async function deleteImpl(
   );
 
   try {
+    await confirmRecordedIdentity({
+      label: 'Schedule',
+      permission: 'scheduler:GetSchedule',
+      resourceType,
+      logicalId,
+      physicalId,
+      context,
+      read: () => this.readIdentity(physicalId, groupName),
+      identityOf: (live) => live.creation,
+    });
     await this.getClient().send(
       new DeleteScheduleCommand({
         Name: physicalId,
@@ -217,6 +229,7 @@ export async function deleteImpl(
     );
     this.logger.debug(`Deleted Schedule ${logicalId}`);
   } catch (error) {
+    if (error instanceof RecordedIdentityError) throw error;
     if (error instanceof ResourceNotFoundException) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);

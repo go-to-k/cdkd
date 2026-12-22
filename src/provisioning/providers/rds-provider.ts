@@ -3,6 +3,7 @@ import { EC2Client } from '@aws-sdk/client-ec2';
 import { type ConsoleLogger, getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { type DeleteProgress } from '../delete-started.js';
+import type { GlobalClusterDetachOptions } from '../recorded-identity-read.js';
 import { type DeleteContext } from '../region-check.js';
 import type {
   ResourceProvider,
@@ -610,7 +611,7 @@ export class RDSProvider extends RDSProviderBase implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     globalClusterId: string,
-    options: { beforeDelete: boolean; removeProtection: boolean },
+    options: GlobalClusterDetachOptions,
     progress: DeleteProgress,
     mask: (text: string) => string
   ): Promise<boolean> {
