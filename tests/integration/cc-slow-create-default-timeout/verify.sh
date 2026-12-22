@@ -53,6 +53,9 @@ cleanup() {
   case "${INFLUX_ID:-}" in
     ?*) aws timestream-influxdb delete-db-instance --identifier "${INFLUX_ID}" --region "${REGION}" >/dev/null 2>&1 || true ;;
   esac
+  case "${SERVICE_SECRET:-}" in
+    arn:*) aws secretsmanager delete-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}" --force-delete-without-recovery >/dev/null 2>&1 || true ;;
+  esac
   if [ -n "${STATE_BUCKET:-}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" noncurrent || true
   fi
@@ -124,6 +127,7 @@ if ! gone_probe aws secretsmanager describe-secret --secret-id "${SERVICE_SECRET
   assert_gone "the secret ${SERVICE_SECRET} outlived its deletion" aws secretsmanager describe-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}"
 fi
 INFLUX_ID=""
+SERVICE_SECRET=""
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 
