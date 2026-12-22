@@ -53,6 +53,12 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import {
+  continueAfterDeadline,
+  finishCallerSwap,
+  finishSwap,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 const SUBNET_POOL_ASSOCIATION_READS = 10;
 
@@ -349,11 +355,14 @@ export async function createSubnet(
       );
     } catch (innerError) {
       try {
-        await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: subnetId }));
-        retractCreatedResource(logicalId, resourceType, subnetId);
-        this.logger.debug(
-          `Cleaned up partially-created Subnet ${logicalId} (${subnetId}) after wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: subnetId }));
+          retractCreatedResource(logicalId, resourceType, subnetId);
+          this.logger.debug(
+            `Cleaned up partially-created Subnet ${logicalId} (${subnetId}) after wiring failure`
+          );
+        });
       } catch (cleanupError) {
         leftBehindId = subnetId;
         const cleanupHead = `Failed to clean up partially-created Subnet ${logicalId} (${subnetId}): `;
@@ -601,6 +610,9 @@ async function updateSubnetInPlace(
         ? (declaredAaaa as boolean | undefined)
         : coerceCfnBoolean(prepared[attribute]);
     const restore = new Set<SubnetDetachAttribute>();
+    // What this update's own detach turned off and puts back (go-to-k/cdkd#8837).
+    const restoreCleared = new Set<SubnetDetachAttribute>();
+    let swapped = false;
     if (
       !keptIpv6 &&
       (prepared['Ipv6CidrBlock'] !== previousProperties['Ipv6CidrBlock'] ||
@@ -614,10 +626,14 @@ async function updateSubnetInPlace(
         true,
         context?.markUnsettled
       );
+      swapped = true;
       // Restore cleared attributes only if a new block is attached and the template does not say
       // false.
       for (const attribute of cleared) {
-        if (attached && declaredDetachValue(attribute) !== false) restore.add(attribute);
+        if (attached && declaredDetachValue(attribute) !== false) {
+          restore.add(attribute);
+          restoreCleared.add(attribute);
+        }
       }
     }
     for (const attribute of ['EnableDns64', 'AssignIpv6AddressOnCreation'] as const) {
@@ -707,11 +723,43 @@ async function updateSubnetInPlace(
         );
       }
     }
-    if (wantsDns64On && !blockless) await applyDns64(true);
-    if (wantsAssignOn && !blockless) await applyAssignIpv6(true);
-    if (restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa) {
+    const writeAaaaOn = async (): Promise<void> => {
       context?.markUnsettled?.('PrivateDnsNameOptionsOnLaunch');
       await this.writeSubnetAttribute(physicalId, 'EnableResourceNameDnsAAAARecordOnLaunch', true);
+    };
+    const turnOn: Array<[SubnetDetachAttribute, boolean, () => Promise<void>]> = [
+      ['EnableDns64', wantsDns64On && !blockless, () => applyDns64(true)],
+      ['AssignIpv6AddressOnCreation', wantsAssignOn && !blockless, () => applyAssignIpv6(true)],
+      [
+        'EnableResourceNameDnsAAAARecordOnLaunch',
+        restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa,
+        writeAaaaOn,
+      ],
+    ];
+    // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what its own
+    // detach turned off goes back on once the new block is attached, before
+    // any other write (a refusal of one must not strand the others off), every
+    // one of them past the deadline and a Ctrl-C too. The swap is whole then:
+    // Ctrl-C and the deadline stop here, before the other writes below.
+    const what = `Subnet ${logicalId} IPv6 block change`;
+    if (restoreCleared.size > 0) {
+      await finishCallerSwap(what, async () => {
+        let firstError: unknown;
+        for (const [attribute, wanted, write] of turnOn) {
+          if (!wanted || !restoreCleared.has(attribute)) continue;
+          try {
+            await write();
+          } catch (error) {
+            firstError ??= error;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
+      });
+    } else if (swapped) finishSwap(what);
+    for (const [attribute, wanted, write] of turnOn) {
+      if (!wanted || restoreCleared.has(attribute)) continue;
+      throwIfDeadlineExpired();
+      await write();
     }
     await applyPrivateDns('rest', blockless);
 

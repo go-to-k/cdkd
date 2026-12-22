@@ -73,8 +73,10 @@ import {
   applyLifecycleHooksDiff,
   applyTrafficSourcesDiff,
   applyNotificationConfigurationsDiff,
+  type TrafficSourceEntry,
 } from './asg/update-lists.js';
 import type { AttachmentKind, ListKind, ListRead } from './asg/shared.js';
+import { deadlineRetrySleep, deadlineSleep } from '../../deployment/resource-deadline.js';
 export {
   ALL_GROUP_METRICS,
   foldMetricsCollection,
@@ -532,9 +534,18 @@ export class ASGProvider implements ResourceProvider {
   applyLoadBalancerNamesDiff(
     physicalId: string,
     nextNames: string[],
-    prevNames: string[]
+    prevNames: string[],
+    movedIn: TrafficSourceEntry[] = [],
+    maskSecrets?: SecretMasker
   ): Promise<void> {
-    return applyLoadBalancerNamesDiff.call(this, physicalId, nextNames, prevNames);
+    return applyLoadBalancerNamesDiff.call(
+      this,
+      physicalId,
+      nextNames,
+      prevNames,
+      movedIn,
+      maskSecrets
+    );
   }
 
   applyTargetGroupArnsDiff(
@@ -544,7 +555,10 @@ export class ASGProvider implements ResourceProvider {
     maskSecrets?: SecretMasker,
     // Live target groups a secret-derived record hid, which this update leaves
     // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
-    retainedArns: string[] = []
+    retainedArns: string[] = [],
+    movedIn: TrafficSourceEntry[] = [],
+    // Target groups the TrafficSources step owns, either side of the poll.
+    eitherArns: string[] = []
   ): Promise<void> {
     return applyTargetGroupArnsDiff.call(
       this,
@@ -552,7 +566,9 @@ export class ASGProvider implements ResourceProvider {
       nextArns,
       prevArns,
       maskSecrets,
-      retainedArns
+      retainedArns,
+      movedIn,
+      eitherArns
     );
   }
 
@@ -570,7 +586,10 @@ export class ASGProvider implements ResourceProvider {
   async waitForTargetGroupArnsConvergence(
     physicalId: string,
     expected: Set<string>,
-    maskSecrets: SecretMasker = (text) => text
+    maskSecrets: SecretMasker = (text) => text,
+    // Listed or not, both converge (go-to-k/cdkd#8837): target groups the
+    // later TrafficSources step attaches or detaches.
+    either: ReadonlySet<string> = new Set()
   ): Promise<void> {
     // ONE masked sink per level for every line in this method (issue #1997),
     // rather than a `maskSecrets(...)` at each call: a line added later is
@@ -600,14 +619,18 @@ export class ASGProvider implements ResourceProvider {
             describeAwsFailure(err).detail
           }`
         );
-        await new Promise((r) => setTimeout(r, ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS));
+        await deadlineRetrySleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS, err);
         continue;
       }
       lastObserved = new Set(resp.AutoScalingGroups?.[0]?.TargetGroupARNs ?? []);
-      if (lastObserved.size === expected.size && [...expected].every((a) => lastObserved.has(a))) {
+      const seen = lastObserved;
+      if (
+        [...expected].every((a) => seen.has(a)) &&
+        [...seen].every((a) => expected.has(a) || either.has(a))
+      ) {
         return;
       }
-      await new Promise((r) => setTimeout(r, ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS));
+      await deadlineSleep(ASGProvider.TG_CONVERGENCE_POLL_INTERVAL_MS);
     }
     // Timeout — surface as a warning rather than failure so the caller
     // still sees the SDK-side success; drift can re-report if the
@@ -636,8 +659,13 @@ export class ASGProvider implements ResourceProvider {
     return applyLifecycleHooksDiff.call(this, physicalId, next, prev);
   }
 
-  applyTrafficSourcesDiff(physicalId: string, next: unknown[], prev: unknown[]): Promise<void> {
-    return applyTrafficSourcesDiff.call(this, physicalId, next, prev);
+  applyTrafficSourcesDiff(
+    physicalId: string,
+    next: unknown[],
+    prev: unknown[],
+    maskSecrets?: SecretMasker
+  ): Promise<void> {
+    return applyTrafficSourcesDiff.call(this, physicalId, next, prev, maskSecrets);
   }
 
   applyNotificationConfigurationsDiff(

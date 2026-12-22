@@ -19,6 +19,10 @@ import { iamEntityLeftByThisCreate } from '../iam-replay-adopt.js';
 import type { CreateContext, ResourceCreateResult } from '../../../types/resource.js';
 import { roleIdentityToken } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /** Must make no AWS call: a destroy-then-create replacement runs this before deleting the old role. */
 export function createPreflight(
@@ -146,6 +150,7 @@ export async function create(
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AttachRolePolicyCommand({
               RoleName: roleName,
@@ -166,6 +171,7 @@ export async function create(
               ? policy.PolicyDocument
               : JSON.stringify(policy.PolicyDocument);
 
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new PutRolePolicyCommand({
               RoleName: roleName,
@@ -180,14 +186,17 @@ export async function create(
       // Never strip an adopted role: its identity was read once and these calls go by name.
       if (!adopted) {
         try {
-          await this.detachAllManagedPolicies(roleName, log);
-          await this.deleteAllInlinePolicies(roleName, log);
-          await this.iamClient.send(new DeleteRoleCommand({ RoleName: roleName }));
-          retractCreatedResource(logicalId, resourceType, roleName);
-          leftBehind = false;
-          log.debug(
-            `Cleaned up partially-created IAM role ${logicalId} (${v(roleName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllManagedPolicies(roleName, log);
+            await this.deleteAllInlinePolicies(roleName, log);
+            await this.iamClient.send(new DeleteRoleCommand({ RoleName: roleName }));
+            retractCreatedResource(logicalId, resourceType, roleName);
+            leftBehind = false;
+            log.debug(
+              `Cleaned up partially-created IAM role ${logicalId} (${v(roleName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // The name can be a secret: build commands with pasteableAwsCommand and the masker.
           // Quote <arn>/<name>; bare, they are shell redirections.

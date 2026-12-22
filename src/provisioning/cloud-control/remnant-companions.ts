@@ -8,6 +8,7 @@ import {
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * Service-created companions of a failed-CREATE remnant (go-to-k/cdkd#7997).
@@ -105,6 +106,7 @@ async function canaryCompanions(
         marker = page.NextMarker;
       } while (marker);
       for (const version of versions) {
+        throwIfDeadlineExpired();
         try {
           await deps
             .lambda()

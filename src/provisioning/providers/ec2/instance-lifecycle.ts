@@ -13,7 +13,14 @@ import {
   DisassociateIamInstanceProfileCommand,
 } from '@aws-sdk/client-ec2';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineWaiterConfig,
+  enclosingDeadlineRemainingMs,
+  rethrowIfDeadlineStopped,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -179,8 +186,9 @@ export async function waitForVolumeAttachment(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await this.sleep(
-        Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs()))
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs())),
+        (ms) => this.sleep(ms)
       );
     }
   } finally {
@@ -211,8 +219,9 @@ export async function waitForFailedLaunchTerminated(
       }
       if (state === 'terminated' || state === undefined) return 'terminated';
       if (watch.isInterrupted()) return 'interrupted';
-      await this.sleep(
-        Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs()))
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs())),
+        (ms) => this.sleep(ms)
       );
     }
   } finally {
@@ -303,6 +312,7 @@ export async function applyInstanceProfileChange(
   const spec = change.arn !== undefined ? { Arn: change.arn } : { Name: change.name };
   const maxAttempts = 10;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     let sent;
     try {
       sent =
@@ -325,7 +335,7 @@ export async function applyInstanceProfileChange(
         this.logger.debug(
           safeMsg`IAM instance profile not yet propagated for ${logicalId} (${physicalId}) (attempt ${attempt}/${maxAttempts}: ${msg}), retrying in ${attempt}s...`
         );
-        await this.sleep(attempt * 1000);
+        await deadlineRetrySleep(attempt * 1000, error, (ms) => this.sleep(ms));
         continue;
       }
       throw error;
@@ -420,6 +430,7 @@ export async function terminateInstance(
 
   const maxTerminateAttempts = removeProtection ? TERMINATION_PROTECTION_MAX_ATTEMPTS : 1;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [physicalId] }));
       // AWS took the terminate: a later wait failure must not re-enable termination protection.
@@ -436,18 +447,21 @@ export async function terminateInstance(
       }
 
       await waitUntilInstanceTerminated(
-        {
+        deadlineWaiterConfig({
           client: this.ec2Client,
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
           minDelay: 2,
           maxDelay: 5,
-        },
+        }),
         { InstanceIds: [physicalId] }
       );
 
       this.logger.debug(`EC2 Instance ${logicalId} terminated: ${physicalId}`);
       return;
     } catch (error) {
+      // go-to-k/cdkd#8837: a wait the --resource-timeout stopped is no
+      // not-found and no retry.
+      rethrowIfDeadlineStopped(error);
       if (this.isNotFoundError(error)) {
         const clientRegion = await this.ec2Client.config.region();
         assertRegionMatch(
@@ -485,7 +499,7 @@ export async function terminateInstance(
           observedOn,
           this.logger
         );
-        await this.sleep(3000 * attempt);
+        await deadlineRetrySleep(3000 * attempt, error, (ms) => this.sleep(ms));
         continue;
       }
       const cause = error instanceof Error ? error : undefined;

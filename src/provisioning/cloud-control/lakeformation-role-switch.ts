@@ -9,6 +9,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
+import { runSwap } from '../../deployment/resource-deadline.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
@@ -131,45 +132,74 @@ export async function switchLakeFormationOffServiceLinkedRole(
   log.info(
     `${logicalId}: the Lake Formation location moves off the service-linked role, which Lake Formation's UpdateResource refuses; deregistering and registering it with its own role, as CloudFormation does`
   );
-  await runCcOperation(provider, 'DELETE', logicalId, resourceType, () =>
-    provider.cloudControlClient.send(
-      new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
-    )
-  );
-  try {
-    return await createRegistration(provider, logicalId, resourceType, properties);
-  } catch (registerError) {
-    // Deregistered now: restore the service-linked registration so the record still describes AWS.
-    try {
-      await createRegistration(
+  // go-to-k/cdkd#8837: the location is unregistered between the deregister
+  // and the register; once the deregister went out, its wait, the register
+  // and, on a failure, the restore below all run to their end.
+  let event: ProgressEvent | undefined;
+  // Whether the deregister was seen through: an accepted request whose
+  // operation failed (or was lost sight of) may have left it registered.
+  let deregistered = false;
+  await runSwap({
+    what: `Lake Formation location ${logicalId} role switch`,
+    first: async (accepted) => {
+      await runCcOperation(
         provider,
+        'DELETE',
         logicalId,
         resourceType,
-        serviceLinkedRestoreModel(physicalId, live)
+        () =>
+          provider.cloudControlClient.send(
+            new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
+          ),
+        accepted
       );
-    } catch (restoreError) {
-      const after = await readLiveRegistration(provider, resourceType, physicalId, log);
-      const now =
-        after === 'gone'
-          ? "The location is not registered with Lake Formation now: register it again (aws lakeformation register-resource --resource-arn <the location's ARN> --use-service-linked-role), then re-run the deploy."
-          : after === undefined
-            ? "cdkd could not read whether the location is registered now: check it (aws lakeformation describe-resource --resource-arn <the location's ARN>), then re-run the deploy."
-            : `The location is registered with ${isServiceLinkedRoleArn(after['RoleArn']) ? 'the service-linked role' : 'its own role'} now; re-run the deploy.`;
-      throw markNonRetryable(
-        new ProvisioningError(
-          `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, the register failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
-          resourceType,
+      deregistered = true;
+    },
+    second: async () => {
+      event = await createRegistration(provider, logicalId, resourceType, properties);
+    },
+    // Deregistered now: restore the service-linked registration so the record still describes AWS.
+    recover: async (registerError) => {
+      // The deregister failed: put back only a location it did take away;
+      // the deregister's own failure is what propagates.
+      if (
+        !deregistered &&
+        (await readLiveRegistration(provider, resourceType, physicalId, log)) !== 'gone'
+      ) {
+        return;
+      }
+      try {
+        await createRegistration(
+          provider,
           logicalId,
-          physicalId,
-          registerError instanceof Error ? registerError : undefined
-        )
+          resourceType,
+          serviceLinkedRestoreModel(physicalId, live)
+        );
+      } catch (restoreError) {
+        const after = await readLiveRegistration(provider, resourceType, physicalId, log);
+        const now =
+          after === 'gone'
+            ? "The location is not registered with Lake Formation now: register it again (aws lakeformation register-resource --resource-arn <the location's ARN> --use-service-linked-role), then re-run the deploy."
+            : after === undefined
+              ? "cdkd could not read whether the location is registered now: check it (aws lakeformation describe-resource --resource-arn <the location's ARN>), then re-run the deploy."
+              : `The location is registered with ${isServiceLinkedRoleArn(after['RoleArn']) ? 'the service-linked role' : 'its own role'} now; re-run the deploy.`;
+        throw markNonRetryable(
+          new ProvisioningError(
+            `${logicalId}: cdkd deregistered the Lake Formation location to register it with its own role, ${deregistered ? 'the register' : 'the deregister wait'} failed (${failureText(registerError)}), and registering it back with the service-linked role failed too (${failureText(restoreError)}). ${now}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            // The last failure, the one that left the location as it is now.
+            restoreError instanceof Error ? restoreError : undefined
+          )
+        );
+      }
+      log.warn(
+        `${logicalId}: ${deregistered ? 'registering the Lake Formation location with its own role' : 'the deregister'} failed; cdkd registered it back with the service-linked role`
       );
-    }
-    log.warn(
-      `${logicalId}: registering the Lake Formation location with its own role failed; cdkd registered it back with the service-linked role`
-    );
-    throw registerError;
-  }
+    },
+  });
+  return event;
 }
 
 async function runCcOperation(
@@ -177,9 +207,11 @@ async function runCcOperation(
   operation: 'CREATE' | 'DELETE',
   logicalId: string,
   resourceType: string,
-  start: () => Promise<{ ProgressEvent?: ProgressEvent | undefined }>
+  start: () => Promise<{ ProgressEvent?: ProgressEvent | undefined }>,
+  accepted?: () => void
 ): Promise<ProgressEvent> {
   const response = await start();
+  accepted?.();
   const token = response.ProgressEvent?.RequestToken;
   if (token === undefined || token === '') {
     throw new ProvisioningError(

@@ -43,6 +43,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { maskCallerIdentity } from './caller-identity.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export const NETWORK_INTERFACE_TYPE = 'AWS::EC2::NetworkInterface';
 export const SECONDARY_ADDRESS_KEY = 'PrivateIpAddresses';
@@ -324,7 +325,7 @@ export async function applyUnappliedSecondaryAddresses(input: {
       return fresh;
     }
     if (attempt < READBACK_ATTEMPTS) {
-      await new Promise((resolve) => setTimeout(resolve, input.delayMs ?? READBACK_DELAY_MS));
+      await deadlineSleep(input.delayMs ?? READBACK_DELAY_MS);
     }
   }
   throw new ProvisioningError(

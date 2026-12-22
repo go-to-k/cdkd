@@ -28,6 +28,10 @@ import {
 } from './shared.js';
 import { launchTemplateRefusal } from './core.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * `create()`'s pre-flight: every check it makes on the bag before any AWS
@@ -257,6 +261,7 @@ export async function create(
         Granularity: string;
         Metrics?: string[] | null;
       }>) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new EnableMetricsCollectionCommand({
             AutoScalingGroupName: groupName,
@@ -271,6 +276,7 @@ export async function create(
         TopicARN: string;
         NotificationTypes?: string[] | null;
       }>) {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new PutNotificationConfigurationCommand({
             AutoScalingGroupName: groupName,
@@ -286,12 +292,8 @@ export async function create(
         await waitForInService(this, groupName, logicalId, resourceType, maskSecrets, startedAt);
       }
     } catch (wiringError) {
-      survivorNote = await this.retireFailedCreate(
-        groupName,
-        logicalId,
-        properties,
-        maskSecrets,
-        !waitingInService
+      survivorNote = await continueAfterDeadline(() =>
+        this.retireFailedCreate(groupName, logicalId, properties, maskSecrets, !waitingInService)
       );
       if (survivorNote === undefined) retractCreatedResource(logicalId, resourceType, groupName);
       // The group itself was created: an error from its wiring is an

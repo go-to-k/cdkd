@@ -3,11 +3,11 @@ import {
   keepUndeclaredLivePolicies,
   planListenerReattaches,
   prepareClassicElbUpdate,
-  runUpdateSteps,
   type ClassicElbAttachments,
   type ClassicElbDetachInput,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
 import { carriedLivePaths } from '../../../src/provisioning/cc-nested-create-only-patch.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { UpdateLiveModel } from '../../../src/provisioning/cloud-control/update-live-read.js';

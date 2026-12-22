@@ -37,6 +37,7 @@ import {
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
 import { connectionPoolConfigForUpdate } from './pool-config.js';
+import { runSwap } from '../../../deployment/resource-deadline.js';
 
 export async function update(
   this: RDSDBProxyTargetGroupProvider,
@@ -313,7 +314,8 @@ export async function update(
     prev.lists.DBInstanceIdentifiers
   );
 
-  if (clustersToRemove.length > 0 || instancesToRemove.length > 0) {
+  const deregister = async (accepted: () => void): Promise<void> => {
+    if (clustersToRemove.length === 0 && instancesToRemove.length === 0) return;
     this.logger.debug(
       mask(
         `Deregistering targets from ${dbProxyName}/${targetGroupName}: ` +
@@ -330,6 +332,7 @@ export async function update(
           DBInstanceIdentifiers: instancesToRemove.length > 0 ? instancesToRemove : undefined,
         })
       );
+      accepted();
     } catch (error) {
       if (!(error instanceof DBProxyTargetNotFoundFault)) {
         throw this.wrapError(
@@ -342,9 +345,9 @@ export async function update(
         );
       }
     }
-  }
-
-  if (clustersToAdd.length > 0 || instancesToAdd.length > 0) {
+  };
+  const register = async (): Promise<void> => {
+    if (clustersToAdd.length === 0 && instancesToAdd.length === 0) return;
     this.logger.debug(
       mask(
         `Registering targets to ${dbProxyName}/${targetGroupName}: ` +
@@ -364,6 +367,9 @@ export async function update(
     } catch (error) {
       throw this.wrapError(error, 'UPDATE (register)', resourceType, logicalId, physicalId, mask);
     }
+  };
+  const registered = async (): Promise<void> => {
+    if (clustersToAdd.length === 0 && instancesToAdd.length === 0) return;
     await waitForProxyTargetsAvailable(
       client,
       logicalId,
@@ -381,7 +387,17 @@ export async function update(
           mask
         )
     );
-  }
+  };
+  // go-to-k/cdkd#8837: the proxy has no target between the two calls, so
+  // once a deregister went out the register runs to its end (runSwap); an
+  // add alone is ordinary forward work. The wait confirming the register is
+  // the swap's caller's.
+  await runSwap({
+    what: `DBProxyTargetGroup ${logicalId} target change`,
+    first: deregister,
+    second: register,
+  });
+  await registered();
 
   const tagsToRemove = tagPlan.remove;
   const tagsToAdd = [...tagPlan.set].map(([Key, Value]) => ({ Key, Value }));

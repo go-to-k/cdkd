@@ -24,7 +24,13 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isResourcePolicyPrincipalError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { beginDeleteWait } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -132,10 +138,12 @@ export async function waitForKinesisDisableSettled(
       // The engine's deadline does not cancel this update: a wait that
       // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
-      if (delayMs > 0) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())))
-        );
+      // go-to-k/cdkd#8837: a sleep the deadline ended reads nothing more.
+      if (
+        delayMs > 0 &&
+        !(await sleepWithinDeadline(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs()))))
+      ) {
+        break;
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let unsettled: string | undefined;
@@ -204,7 +212,14 @@ export async function sendReplicaSettingOp(
   logicalId: string,
   op: ReplicaSettingOp,
   describe: () => Promise<{ tableArn?: string; streamArn?: string }>,
-  maskSecrets: SecretMasker
+  maskSecrets: SecretMasker,
+  /** Called once AWS took the op's write (a `kinesisDisable` reports it; go-to-k/cdkd#8837). */
+  onSent?: () => void,
+  /**
+   * A Kinesis enable or disable only: its write alone, or its settle wait
+   * alone, so a swap runs each in its own half (go-to-k/cdkd#8837).
+   */
+  stage: 'whole' | 'write' | 'settle' = 'whole'
 ): Promise<void> {
   const scope = `the ${region} replica of ${tableName}`;
   const arnFor = async (which: 'tableArn' | 'streamArn'): Promise<string> => {
@@ -223,6 +238,9 @@ export async function sendReplicaSettingOp(
     return arn;
   };
   const send = (call: () => Promise<unknown>): Promise<void> => {
+    // go-to-k/cdkd#8837: a settle wait of an earlier op returns at the
+    // deadline (its own outcome); the next write is what stops there.
+    throwIfDeadlineExpired();
     // go-to-k/cdkd#5487: every op here changes a replica member.
     markUnsettled('Replicas');
     return this.retrySettlingRefusal(call, `${op.kind} on ${scope}`, maskSecrets);
@@ -270,6 +288,7 @@ export async function sendReplicaSettingOp(
       // that refusal can be one the settling retry would wait out first.
       // A read that fails here falls through to the enable, which decides.
       if (
+        stage !== 'settle' &&
         !(await this.activeKinesisStreamArns(client, tableName).then(
           (arns) => arns.has(op.streamArn),
           () => false
@@ -298,9 +317,21 @@ export async function sendReplicaSettingOp(
       }
       // Every arm, the re-run's too: a destination already there may still
       // be ENABLING.
-      await waitForKinesisEnableActive(client, tableName, op.streamArn, scope, settleWait);
+      if (stage !== 'write') {
+        await waitForKinesisEnableActive(client, tableName, op.streamArn, scope, settleWait);
+      }
       break;
     case 'kinesisDisable':
+      if (stage === 'settle') {
+        await this.waitForKinesisDisableSettled(
+          client,
+          tableName,
+          op.streamArn,
+          scope,
+          maskSecrets
+        );
+        break;
+      }
       try {
         await send(() =>
           client.send(
@@ -310,11 +341,16 @@ export async function sendReplicaSettingOp(
             })
           )
         );
+        onSent?.();
       } catch (error) {
         // Already off (a re-run, or an out-of-band disable) is the goal.
         if (await this.kinesisStreaming(client, tableName, op.streamArn, error)) throw error;
       }
+      if (stage === 'write') break;
       await this.waitForKinesisDisableSettled(client, tableName, op.streamArn, scope, maskSecrets);
+      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
+      // outcome); the operation's next write is what stops there.
+      throwIfDeadlineExpired();
       break;
     case 'kinesisPrecision':
       // A destination a --no-wait deploy left UPDATING refuses the update.
@@ -437,7 +473,10 @@ export async function retrySettlingRefusal(
   const watch = startInterruptWatch(maskSecrets(`DynamoDB ${label}`));
   try {
     let delayMs = SETTLING_RETRY_INITIAL_MS;
+    let lastRefusal: unknown;
     for (let attempt = 1; ; attempt++) {
+      // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await call();
         return;
@@ -452,13 +491,14 @@ export async function retrySettlingRefusal(
           // a principal IAM has not propagated yet.
           isResourcePolicyPrincipalError(detail);
         if (!settling || attempt >= SETTLING_RETRY_ATTEMPTS) throw error;
+        lastRefusal = error;
         this.logger.debug(
           maskSecrets(
             `Transient refusal of ${label} (attempt ${attempt}/${SETTLING_RETRY_ATTEMPTS}): ` +
               `${detail} - retrying in ${delayMs}ms`
           )
         );
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await deadlineRetrySleep(delayMs, error);
         if (watch.isInterrupted()) throw watch.onInterrupted();
         delayMs = Math.min(delayMs * 2, 30000);
       }
@@ -586,7 +626,7 @@ export async function waitForGlobalTableSettled(
         )
           return table;
       }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await deadlineSleep(1000);
     }
   } finally {
     watch.dispose();
@@ -668,7 +708,7 @@ export async function restoreReplicaDeletionProtection(
         restoreError instanceof Error &&
         restoreError.name === 'ThrottlingException'
       ) {
-        await new Promise((resolve) => setTimeout(resolve, DELETION_PROTECTION_REFLIP_MS));
+        await deadlineRetrySleep(DELETION_PROTECTION_REFLIP_MS, restoreError);
         continue;
       }
       try {
@@ -745,7 +785,7 @@ export async function waitForRegionalCopyReleased(
         );
         announced = true;
       }
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_COPY_RELEASE_POLL_MS));
+      await deadlineSleep(REPLICA_COPY_RELEASE_POLL_MS);
     }
     return false;
   } finally {

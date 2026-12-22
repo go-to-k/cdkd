@@ -26,6 +26,7 @@ import { earliestOwnCreationTime, serverClockReading, withServerClock } from '..
 import { withPasteableAwsProfile } from '../../../utils/pasteable-aws-profile.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
 import { VARIANT_CONFIG_KEY, toNumber, toBoolean } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 export interface FSxCreatePreflight {
   tags: CfnTagEntry[];
@@ -205,10 +206,16 @@ export async function create(
     let survivorId: string | undefined;
     if (fileSystemId !== undefined) {
       try {
-        await this.getClient().send(new DeleteFileSystemCommand({ FileSystemId: fileSystemId }));
-        retractCreatedResource(logicalId, resourceType, fileSystemId);
-        this.createTokenFirstSentAt.delete(clientRequestToken);
-        this.logger.warn(`Rolled back partially-created FSx FileSystem ${fileSystemId}`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const fileSystemIdNow = fileSystemId;
+        await continueAfterDeadline(async () => {
+          await this.getClient().send(
+            new DeleteFileSystemCommand({ FileSystemId: fileSystemIdNow })
+          );
+          retractCreatedResource(logicalId, resourceType, fileSystemIdNow);
+          this.createTokenFirstSentAt.delete(clientRequestToken);
+          this.logger.warn(`Rolled back partially-created FSx FileSystem ${fileSystemIdNow}`);
+        });
       } catch (cleanupError) {
         survivorId = fileSystemId;
         const cleanupHead = `Failed to roll back partially-created FSx FileSystem ${fileSystemId}: `;

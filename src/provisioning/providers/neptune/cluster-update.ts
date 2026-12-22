@@ -7,7 +7,10 @@ import {
   type ModifyDBClusterCommandInput,
 } from '@aws-sdk/client-neptune';
 import { DescribeSecurityGroupsCommand } from '@aws-sdk/client-ec2';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -364,6 +367,7 @@ export async function applyClusterRoles(
   for (const role of toRemove) {
     // Mark before the call, unlike an attach: a detach AWS applied can still throw.
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       this.getClient().send(
         new RemoveRoleFromDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })
@@ -371,6 +375,7 @@ export async function applyClusterRoles(
     );
   }
   for (const role of toAdd) {
+    throwIfDeadlineExpired();
     await whenAvailable(() =>
       this.getClient().send(
         new AddRoleToDBClusterCommand({ DBClusterIdentifier: physicalId, ...role })

@@ -66,6 +66,11 @@ import { CC_ROUTED_SDK_SNAPSHOT_TYPES, ccSdkHandOffAccepts } from '../final-snap
 import { ipamPoolCidrReleaseBudgetMs, MAX_IPAM_RECHECKS } from '../ipam-pool-cidr-release.js';
 import { awaitIpamPoolCidrRelease, isCidrHasAllocationsRefusal } from './delete-ipam-release.js';
 import { confirmDeleteNotFound } from './delete-false-not-found.js';
+import {
+  isResourceDeadlineStop,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#7394: types whose Cloud Control identifier is also the SDK
@@ -540,6 +545,9 @@ export async function deleteInIdLogScope(
     registry: this.protectionFlips,
     key: protectionFlipKey(resourceType, physicalId, context?.expectedRegion),
     run: async (flip) => {
+      // go-to-k/cdkd#8837: checked once before the flip; a stop after it
+      // fails the delete, whose compensation re-enables the guard.
+      throwIfDeadlineExpired();
       let protectedEc2: ProtectedEc2Instance | undefined;
       if (ec2Client !== undefined) {
         protectedEc2 = {
@@ -632,6 +640,8 @@ export async function deleteThroughCloudControl(
   protectedEc2: ProtectedEc2Instance | undefined,
   properties: Record<string, unknown> | undefined
 ): Promise<void | ResourceDeleteResult> {
+  // go-to-k/cdkd#8837: no delete starts past --resource-timeout.
+  throwIfDeadlineExpired();
   // Issue #3455: resolved OUTSIDE the `try` below, so a region refusal can
   // never reach its already-deleted arm, which matches message substrings
   // that the interpolated logical id can contain.
@@ -664,7 +674,17 @@ export async function deleteThroughCloudControl(
   let stageDetached = false;
   let unsettledResends = 0;
   let falseNotFoundResends = 0;
+  // go-to-k/cdkd#8837: Cloud Control took this attempt's delete request, so a
+  // wait the deadline then stops leaves a delete that may still be running.
+  let deleteSentThisAttempt = false;
+  let lastAttemptError: unknown;
   for (let attempt = 1; ; attempt++) {
+    deleteSentThisAttempt = false;
+    // go-to-k/cdkd#8837: no new delete once the deadline has fired (a read
+    // or wait since the last check may have crossed it). The refusal the
+    // loop was retrying is what it reports. Outside the `try`, so no arm
+    // below re-handles it.
+    throwIfDeadlineExpired(lastAttemptError);
     try {
       // Issue #3455: an EBS volume is deleted with EC2 `DeleteVolume`, never
       // through the registry handler, which has been seen taking its own
@@ -719,6 +739,7 @@ export async function deleteThroughCloudControl(
 
       // Issue #2204: see this method's JSDoc.
       if (flip !== undefined) priorMayBeDeleting ||= flip.deleteAccepted;
+      throwIfDeadlineExpired();
       // Start resource deletion
       const deleteResponse = await this.cloudControlClient.send(
         new DeleteResourceCommand({
@@ -746,6 +767,7 @@ export async function deleteThroughCloudControl(
       // (even one naming its DELETE_IN_PROGRESS) must not be compensated.
       if (flip !== undefined && unsettledResends === 0) flip.deleteAccepted = false;
 
+      deleteSentThisAttempt = true;
       this.logger.debug(
         `Delete request submitted for ${logicalId}, token: ${deleteResponse.ProgressEvent.RequestToken}`
       );
@@ -762,11 +784,16 @@ export async function deleteThroughCloudControl(
       forgetUnsettledDeleteBudget(resourceType, physicalId);
       return withIndeterminateGuard(undefined, indeterminateGuard);
     } catch (error) {
+      lastAttemptError = error;
       // Issue #2204: a delete that may already be running must not have its
       // guard put back. See this method's JSDoc.
       if (
         flip !== undefined &&
-        ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting)
+        (ccDeleteMayHaveActed(error, protectedEc2 !== undefined, priorMayBeDeleting) ||
+          // go-to-k/cdkd#8837: the deadline stopped the wait on an accepted
+          // delete with no verdict: it may still be deleting, so the guard
+          // stays off. A terminal answer read after the deadline is not that.
+          (deleteSentThisAttempt && isResourceDeadlineStop(error)))
       ) {
         flip.deleteAccepted = true;
       }
@@ -840,7 +867,11 @@ export async function deleteThroughCloudControl(
           this.logger
         );
         // go-to-k/cdkd#8063: a `NotStabilized` re-send is not a race attempt.
-        await this.sleep(3000 * (attempt - unsettledResends - falseNotFoundResends));
+        await deadlineRetrySleep(
+          3000 * (attempt - unsettledResends - falseNotFoundResends),
+          error,
+          (ms) => this.sleep(ms)
+        );
         continue;
       }
       // go-to-k/cdkd#5975: the pool refuses to deprovision this CIDR while a

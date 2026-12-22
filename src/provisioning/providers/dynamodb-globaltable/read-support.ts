@@ -46,6 +46,7 @@ import {
   type TagWrite,
 } from '../../tags-own-write-baseline.js';
 import { warnUnsettledMember } from '../../settle-after-own-write.js';
+import { deadlineSleep, rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read per-replica sub-specifications against the given `DynamoDBClient`
@@ -228,7 +229,7 @@ export async function readReplicaPolicies(
       // change costs no re-reads.
       for (const delayMs of afterOwnWrite ? this.policyRereadDelaysMs : []) {
         if (policyMatchesDeclared(live, container)) break;
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        await deadlineSleep(delayMs);
         live = await read();
       }
       // go-to-k/cdkd#6604: an answer still differing from the declaration is
@@ -242,6 +243,9 @@ export async function readReplicaPolicies(
       }
       return reverseMapPolicyMember(live, container);
     } catch (err) {
+      // go-to-k/cdkd#8837: a deadline stop is never read as an unreadable
+      // member (which would record the declared one or omit it).
+      rethrowIfDeadlineStopped(err);
       // go-to-k/cdkd#5487: an unsettled name is read strictly (`readUnsettled`).
       // A replica region's not-found omits the member, strict or not: the replica
       // is being created or removed, which `unsettledInTransition` reports.

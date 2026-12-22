@@ -54,6 +54,7 @@ import {
   tableDeleteGoneWait,
   tableNameReleaseWait,
 } from './table-helpers.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#5131: `DeleteTable` returns with the table `DELETING`, and
@@ -101,7 +102,7 @@ export async function waitForNameReleased(
       // waiting, and the re-create reports what is wrong.
       if (!isThrottlingError(error) && !isTransientServerError(error)) return;
     }
-    await new Promise((resolve) => setTimeout(resolve, tableNameReleaseWait.intervalMs));
+    await deadlineSleep(tableNameReleaseWait.intervalMs);
   }
   this.logger.debug(
     mask(`DynamoDB table ${logicalId} (${physicalId}) still held its name after the wait`)

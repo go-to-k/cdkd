@@ -40,7 +40,11 @@ import {
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { iamEntityLeftByThisCreate } from './iam-replay-adopt.js';
 import { verifyOwnIdentityBeforeUpdate } from './iam-policy/principal-identity.js';
-import { compareProfileRoleWrites, planProfileRoleChanges } from './iam-instance-profile-roles.js';
+import {
+  compareProfileRoleWrites,
+  planProfileRoleChanges,
+  swapProfileRoles,
+} from './iam-instance-profile-roles.js';
 import { instanceProfileReadbackKeys } from './iam-instance-profile-readback-keys.js';
 import { readPrincipalLists } from '../iam-policy-targets.js';
 import type {
@@ -65,11 +69,11 @@ import {
   stringListMember,
 } from '../settle-own-write-members.js';
 
+import { clearOwnWriteRemovals, takeOwnWriteRemovals } from '../own-write-removals.js';
 import {
-  clearOwnWriteRemovals,
-  recordOwnWriteRemoval,
-  takeOwnWriteRemovals,
-} from '../own-write-removals.js';
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 const INSTANCE_PROFILE_TYPE = 'AWS::IAM::InstanceProfile';
 
@@ -269,6 +273,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       try {
         if (roles && Array.isArray(roles)) {
           for (const roleName of roles) {
+            throwIfDeadlineExpired();
             if (heldRoles.has(roleName.toLowerCase())) continue;
             await this.iamClient.send(
               new AddRoleToInstanceProfileCommand({
@@ -283,26 +288,29 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       } catch (innerError) {
         if (!adopted) {
           try {
-            for (const roleName of attachedRoles) {
-              try {
-                await this.iamClient.send(
-                  new RemoveRoleFromInstanceProfileCommand({
-                    InstanceProfileName: instanceProfileName,
-                    RoleName: roleName,
-                  })
-                );
-              } catch (err) {
-                if (!(err instanceof NoSuchEntityException)) throw err;
+            await continueAfterDeadline(async () => {
+              for (const roleName of attachedRoles) {
+                throwIfDeadlineExpired();
+                try {
+                  await this.iamClient.send(
+                    new RemoveRoleFromInstanceProfileCommand({
+                      InstanceProfileName: instanceProfileName,
+                      RoleName: roleName,
+                    })
+                  );
+                } catch (err) {
+                  if (!(err instanceof NoSuchEntityException)) throw err;
+                }
               }
-            }
-            await this.iamClient.send(
-              new DeleteInstanceProfileCommand({ InstanceProfileName: instanceProfileName })
-            );
-            retractCreatedResource(logicalId, resourceType, instanceProfileName);
-            leftBehind = false;
-            log.debug(
-              `Cleaned up partially-created IAM instance profile ${logicalId} (${v(instanceProfileName)}) after wiring failure`
-            );
+              await this.iamClient.send(
+                new DeleteInstanceProfileCommand({ InstanceProfileName: instanceProfileName })
+              );
+              retractCreatedResource(logicalId, resourceType, instanceProfileName);
+              leftBehind = false;
+              log.debug(
+                `Cleaned up partially-created IAM instance profile ${logicalId} (${v(instanceProfileName)}) after wiring failure`
+              );
+            });
           } catch (cleanupError) {
             // Build commands through the masker: a secret name must be withheld, not printed as
             // `***`. Quote the `<name>` hole: bare, it is two redirections.
@@ -410,45 +418,18 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         removed: roles.removed,
         warn: (message) => log.warn(message),
       });
-      for (const roleName of roles.removed) {
-        if (skipRemoval(roleName)) continue;
-        try {
-          await this.iamClient.send(
-            new RemoveRoleFromInstanceProfileCommand({
-              InstanceProfileName: physicalId,
-              RoleName: roleName,
-            })
-          );
-          log.debug(`Removed role ${v(roleName)} from instance profile ${v(physicalId)}`);
-        } catch (error) {
-          if (!(error instanceof NoSuchEntityException)) {
-            throw error;
-          }
-          log.debug(`Role ${v(roleName)} already removed from instance profile ${v(physicalId)}`);
-        }
-        recordOwnWriteRemoval(INSTANCE_PROFILE_TYPE, physicalId, 'Roles', roleName);
-      }
-
-      for (const roleName of roles.added) {
-        try {
-          await this.iamClient.send(
-            new AddRoleToInstanceProfileCommand({
-              InstanceProfileName: physicalId,
-              RoleName: roleName,
-            })
-          );
-        } catch (error) {
-          // A profile already holding this role is success: IAM refuses a second add with
-          // LimitExceeded.
-          if (!(await this.holdsRole(physicalId, roleName, error))) throw error;
-          log.debug(`Instance profile ${v(physicalId)} already holds role ${v(roleName)}`);
-          continue;
-        }
-        log.debug(`Added role ${v(roleName)} to instance profile ${v(physicalId)}`);
-      }
+      await swapProfileRoles({
+        client: this.iamClient,
+        logicalId,
+        physicalId,
+        roles,
+        skipRemoval,
+        holdsRole: (roleName, error) => this.holdsRole(physicalId, roleName, error),
+        log,
+      });
 
       log.debug(`Successfully updated IAM instance profile ${logicalId}`);
-
+      // Attributes: a role write changes none of them.
       const getResponse =
         ownRead ??
         (await this.iamClient.send(
@@ -555,6 +536,7 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       }
 
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         try {
           await this.iamClient.send(
             new RemoveRoleFromInstanceProfileCommand({

@@ -104,7 +104,7 @@
             deletes on the key's delete path, key-referent-detach.ts --,
             ecs/service-removal-keep.ts#withKeptServiceRemovals -- likewise for an ECS
             service's target group or Cloud Map service, one kept
-            by an earlier deploy, and before the referent's delete,
+            by an earlier deploy (#withoutRemovedReferents), and before the referent's delete,
             service-referent-detach.ts --).
             One value is outside the model: a DynamoDB global table's
             declared PAY_PER_REQUEST, whose removal (and a retry of it) sends

@@ -43,6 +43,11 @@ import {
 import { markDeleteStarted } from '../../delete-started.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 /** Must make no AWS call: a replacement runs it before deleting the old gateway. */
 export function createInternetGatewayPreflight(
@@ -412,27 +417,33 @@ export async function createEip(
     if (created) markAuxiliaryFailure(error, logicalId);
     if (createdId !== undefined && allocatedId !== undefined) {
       try {
-        // NotFound does not prove release: a just-allocated address can read as not found.
-        const releaseId = allocatedId;
-        const watch = startInterruptWatch(`EIP ${logicalId} release`);
-        try {
-          await withRetry(
-            () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
-            logicalId,
-            {
-              maxRetries: 4,
-              initialDelayMs: 500,
-              isRetryable: (_text, releaseError) => isThrottlingError(releaseError),
-              isInterrupted: watch.isInterrupted,
-              onInterrupted: watch.onInterrupted,
-            }
-          );
-        } finally {
-          watch.dispose();
-        }
-        retractCreatedResource(logicalId, resourceType, createdId);
-        createdId = undefined;
-        this.logger.debug(safeMsg`Released partially-created EIP ${logicalId} (${allocatedId})`);
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        const createdIdNow = createdId;
+        await continueAfterDeadline(async () => {
+          // NotFound does not prove release: a just-allocated address can read as not found.
+          const releaseId = allocatedId;
+          const watch = startInterruptWatch(`EIP ${logicalId} release`);
+          try {
+            await withRetry(
+              () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
+              logicalId,
+              // go-to-k/cdkd#8837: runs on past the --resource-timeout: it
+              // releases the failed create's address, which nothing else would.
+              {
+                maxRetries: 4,
+                initialDelayMs: 500,
+                isRetryable: (_text, releaseError) => isThrottlingError(releaseError),
+                isInterrupted: watch.isInterrupted,
+                onInterrupted: watch.onInterrupted,
+              }
+            );
+          } finally {
+            watch.dispose();
+          }
+          retractCreatedResource(logicalId, resourceType, createdIdNow);
+          createdId = undefined;
+          this.logger.debug(safeMsg`Released partially-created EIP ${logicalId} (${allocatedId})`);
+        });
       } catch (cleanupError) {
         const cleanupText = this.warnFailureSentence(
           `Failed to release partially-created EIP ${logicalId} (${allocatedId}): `,
@@ -577,6 +588,8 @@ export async function deleteEip(
       // ReleaseAddress refuses an associated address; disassociate only the association this EIP's
       // own `InstanceId` made.
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
+      // go-to-k/cdkd#8837: no disassociation once the deadline fired.
+      throwIfDeadlineExpired(error);
       const freed = await disassociateOwnAssociation.call(
         this,
         logicalId,
@@ -588,12 +601,13 @@ export async function deleteEip(
         // The disassociation can briefly lag the release, so retry that one refusal.
         for (let attempt = 1; ; attempt++) {
           try {
+            throwIfDeadlineExpired();
             await release();
             break;
           } catch (retryError) {
             if (attempt >= EIP_RELEASE_AFTER_DISASSOCIATE_ATTEMPTS) throw retryError;
             if (!isNamedError(retryError, EIP_IN_USE_NAMES)) throw retryError;
-            await this.sleep(2000);
+            await deadlineRetrySleep(2000, retryError, (ms) => this.sleep(ms));
           }
         }
       } catch (retryError) {
@@ -661,6 +675,8 @@ async function disassociateOwnAssociation(
   this.logger.debug(
     safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
   );
+  // go-to-k/cdkd#8837: no disassociate once the deadline fired during the read.
+  throwIfDeadlineExpired();
   try {
     await this.ec2Client.send(
       new DisassociateAddressCommand({ AssociationId: address.AssociationId })

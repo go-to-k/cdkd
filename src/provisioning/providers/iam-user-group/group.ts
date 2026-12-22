@@ -1,3 +1,4 @@
+import { putRespelledInlinePolicy, type PreparedRespell } from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   CreateGroupCommand,
@@ -8,6 +9,7 @@ import {
   ListAttachedGroupPoliciesCommand,
   PutGroupPolicyCommand,
   DeleteGroupPolicyCommand,
+  GetGroupPolicyCommand,
   ListGroupPoliciesCommand,
   RemoveUserFromGroupCommand,
   NoSuchEntityException,
@@ -47,9 +49,12 @@ import { stateOrphanRecordRemedy } from '../../state-orphan-remedy.js';
 import { heldText, isStackOwnHolder, stackOwnHolders } from '../../stack-own-holders.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import { verifyOwnIdentityBeforeUpdate } from '../iam-policy/principal-identity.js';
-import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.js';
-import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
-import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
+import { planInlinePolicyNames, prepareInlineRespells } from '../iam-role/update.js';
+import {
+  continueAfterDeadline,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Note each removal only after its call succeeds (tolerated "not found" included); the post-write
@@ -121,6 +126,7 @@ export async function createGroup(
       const managedPolicyArns = properties['ManagedPolicyArns'] as string[] | undefined;
       if (managedPolicyArns && Array.isArray(managedPolicyArns)) {
         for (const policyArn of managedPolicyArns) {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new AttachGroupPolicyCommand({
               GroupName: groupName,
@@ -140,6 +146,7 @@ export async function createGroup(
             typeof policy.PolicyDocument === 'string'
               ? policy.PolicyDocument
               : JSON.stringify(policy.PolicyDocument);
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new PutGroupPolicyCommand({
               GroupName: groupName,
@@ -153,14 +160,17 @@ export async function createGroup(
     } catch (innerError) {
       if (!adopted) {
         try {
-          await this.detachAllGroupPolicies(groupName, log);
-          await this.deleteAllGroupInlinePolicies(groupName, log);
-          await this.iamClient.send(new DeleteGroupCommand({ GroupName: groupName }));
-          retractCreatedResource(logicalId, resourceType, groupName);
-          leftBehind = false;
-          log.debug(
-            `Cleaned up partially-created IAM group ${logicalId} (${v(groupName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllGroupPolicies(groupName, log);
+            await this.deleteAllGroupInlinePolicies(groupName, log);
+            await this.iamClient.send(new DeleteGroupCommand({ GroupName: groupName }));
+            retractCreatedResource(logicalId, resourceType, groupName);
+            leftBehind = false;
+            log.debug(
+              `Cleaned up partially-created IAM group ${logicalId} (${v(groupName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // The name can be a secret: build commands with pasteableAwsCommand and the masker.
           const aws = pasteableAwsCommand(log.mask);
@@ -230,6 +240,13 @@ export async function updateGroup(
       read: () => this.iamClient.send(new GetGroupCommand({ GroupName: physicalId, MaxItems: 1 })),
       idOf: (response) => response.Group?.GroupId,
     });
+    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
+    // update before the first write to this group.
+    type Inline = Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined;
+    const newInline = properties['Policies'] as Inline;
+    const oldInline = previousProperties['Policies'] as Inline;
+    const read = readGroupPolicy.call(this, physicalId);
+    const preparedRespells = await prepareInlineRespells(newInline, oldInline, read, v);
     const newPath = pathToSend(
       properties,
       previousProperties,
@@ -254,12 +271,11 @@ export async function updateGroup(
 
     await this.updateGroupInlinePolicies(
       physicalId,
-      properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
-      previousProperties['Policies'] as
-        | Array<{ PolicyName: string; PolicyDocument: unknown }>
-        | undefined,
+      newInline,
+      oldInline,
       log,
-      claimed
+      claimed,
+      preparedRespells
     );
 
     const getGroupResponse =
@@ -414,6 +430,7 @@ export async function deleteGroup(
     }
 
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(new DeleteGroupCommand({ GroupName: physicalId }));
         break;
@@ -501,13 +518,16 @@ async function settledMembers(
   counts: (user: User) => boolean = () => true,
   onRead?: (page: { users: User[]; truncated: boolean }) => void
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
-  let held = { names: memberNames(firstRead.filter(counts)), truncated: firstTruncated };
+  let held = {
+    names: memberNames(firstRead.filter(counts)),
+    truncated: firstTruncated,
+  };
   if (held.names.length === 0) return 'empty';
   const key = (h: { names: string[]; truncated: boolean }) =>
     JSON.stringify([h.names, h.truncated]);
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const read = await this.iamClient.send(new GetGroupCommand({ GroupName: groupName }));
     sameGroup(read);
     onRead?.({ users: read.Users ?? [], truncated: read.IsTruncated === true });
@@ -529,7 +549,10 @@ async function currentMembers(
 ): Promise<{ names: string[]; truncated: boolean } | 'empty'> {
   const read = await this.iamClient.send(new GetGroupCommand({ GroupName: groupName }));
   sameGroup(read);
-  const held = { names: memberNames(read.Users), truncated: read.IsTruncated === true };
+  const held = {
+    names: memberNames(read.Users),
+    truncated: read.IsTruncated === true,
+  };
   if (held.names.length === 0) return 'empty';
   return confirmedMembers.call(this, groupName, held);
 }
@@ -580,6 +603,7 @@ export async function detachAllGroupPolicies(
 
     const policies = response.AttachedPolicies || [];
     for (const policy of policies) {
+      throwIfDeadlineExpired();
       if (policy.PolicyArn) {
         try {
           await this.iamClient.send(
@@ -615,6 +639,7 @@ export async function removeAllUsersFromGroup(
   const { value: v } = log;
   try {
     for (const user of users) {
+      throwIfDeadlineExpired();
       if (user.UserName) {
         try {
           await this.iamClient.send(
@@ -653,6 +678,7 @@ export async function updateGroupManagedPolicies(
 
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachGroupPolicyCommand({
           GroupName: groupName,
@@ -665,6 +691,7 @@ export async function updateGroupManagedPolicies(
 
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DetachGroupPolicyCommand({
           GroupName: groupName,
@@ -691,6 +718,7 @@ export async function deleteAllGroupInlinePolicies(
 
     const policyNames = response.PolicyNames || [];
     for (const policyName of policyNames) {
+      throwIfDeadlineExpired();
       try {
         await this.iamClient.send(
           new DeleteGroupPolicyCommand({
@@ -720,67 +748,56 @@ export async function updateGroupInlinePolicies(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   log: MaskedLogSinks,
-  claimed: InlinePolicyClaimed | undefined
+  claimed: InlinePolicyClaimed | undefined,
+  preparedRespells?: Map<string, PreparedRespell>
 ): Promise<void> {
   const { value: v } = log;
   const newMap = new Map((newPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // Delete the old spelling right before the put so the new one is listed; restore it if the put
-  // fails.
+  // listed (`putRespelledInlinePolicy`).
+  // go-to-k/cdkd#8837: `updateGroup()` prepares them before its first write.
+  const prepared =
+    preparedRespells ??
+    (await prepareInlineRespells(
+      newPolicies,
+      oldPolicies,
+      readGroupPolicy.call(this, groupName),
+      v
+    ));
   for (const [policyName, policyDoc] of newMap) {
+    throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
-    for (const old of respelled) {
-      try {
-        await this.iamClient.send(
-          new DeleteGroupPolicyCommand({ GroupName: groupName, PolicyName: old })
-        );
-      } catch (error) {
-        if (!(error instanceof NoSuchEntityException)) throw error;
-      }
-      log.debug(`Deleted inline policy ${v(old)} before putting it as ${v(policyName)}`);
-    }
-    try {
-      await this.iamClient.send(
-        new PutGroupPolicyCommand({
-          GroupName: groupName,
-          PolicyName: policyName,
-          PolicyDocument: policyDocument,
-        })
-      );
-    } catch (error) {
-      const restoreName = respelled[0];
-      if (restoreName !== undefined) {
-        const oldDoc = oldMap.get(restoreName);
-        let restored = false;
-        if (oldDoc !== undefined && oldDoc !== null && !holdsSecretDerivedEntry(oldDoc)) {
-          try {
-            await this.iamClient.send(
-              new PutGroupPolicyCommand({
-                GroupName: groupName,
-                PolicyName: restoreName,
-                PolicyDocument: typeof oldDoc === 'string' ? oldDoc : JSON.stringify(oldDoc),
-              })
-            );
-            restored = true;
-          } catch {
-            // warned below
-          }
-        }
-        if (!restored) {
-          log.warn(
-            `Could not put inline policy ${v(restoreName)} back after its re-put as ${v(policyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-          );
-        }
-      }
-      throw error;
-    }
+    await putRespelledInlinePolicy({
+      what: `IAM group ${groupName} inline policy ${policyName} respell`,
+      newName: policyName,
+      newDocument: policyDocument,
+      prepared: prepared.get(policyName)!,
+      remove: (name) =>
+        this.iamClient.send(
+          new DeleteGroupPolicyCommand({
+            GroupName: groupName,
+            PolicyName: name,
+          })
+        ),
+      put: (name, document) =>
+        this.iamClient.send(
+          new PutGroupPolicyCommand({
+            GroupName: groupName,
+            PolicyName: name,
+            PolicyDocument: document,
+          })
+        ),
+      debug: (message) => log.debug(message),
+      warn: (message) => log.warn(message),
+      v,
+    });
     log.debug(`Updated inline policy ${v(policyName)} on group ${v(groupName)}`);
   }
 
   for (const policyName of plan.removed) {
+    throwIfDeadlineExpired();
     if (claimed?.('group', groupName, policyName) === true) {
       log.debug(
         `Kept inline policy ${v(policyName)} on group ${v(groupName)}: another resource of this deploy or rollback wrote it`
@@ -788,6 +805,7 @@ export async function updateGroupInlinePolicies(
       continue;
     }
     try {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new DeleteGroupPolicyCommand({
           GroupName: groupName,
@@ -802,4 +820,17 @@ export async function updateGroupInlinePolicies(
     }
     recordOwnWriteRemoval(GROUP_TYPE, groupName, 'Policies', policyName);
   }
+}
+
+/** The live inline policy document of a group (`prepareInlineRespells`). */
+function readGroupPolicy(
+  this: IAMUserGroupProvider,
+  groupName: string
+): (policyName: string) => Promise<string | undefined> {
+  return async (name) =>
+    (
+      await this.iamClient.send(
+        new GetGroupPolicyCommand({ GroupName: groupName, PolicyName: name })
+      )
+    ).PolicyDocument;
 }

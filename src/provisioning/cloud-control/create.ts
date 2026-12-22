@@ -40,6 +40,7 @@ import { recoverFailedCreateIdentifier } from './failed-create-recovery.js';
 import { declaredCreateKey, refuseHeldCreateKey } from './create-held-key.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
 /**
  * Create a resource using Cloud Control API.
@@ -394,12 +395,11 @@ export async function cleanupFailedCreateRemnant(
   try {
     // Reuse the provider's own delete: it polls the async operation to
     // completion and already treats NotFound as idempotent success.
-    const cleanupResult = await deleteRemnantOnceSettled.call(
-      this,
-      logicalId,
-      error.physicalId,
-      resourceType,
-      mask
+    // go-to-k/cdkd#8837: a cleanup that must finish. Stopping it at the
+    // per-resource deadline would leave the remnant behind.
+    const remnantId = error.physicalId;
+    const cleanupResult = await continueAfterDeadline(() =>
+      deleteRemnantOnceSettled.call(this, logicalId, remnantId, resourceType, mask)
     );
     // A skip is unconfirmed even if the provider returned normally. Do
     // not report success, replay the create or sweep its companions.
@@ -412,7 +412,9 @@ export async function cleanupFailedCreateRemnant(
     }
     this.logger.debug(`Removed failed-create remnant ${error.physicalId} for ${logicalId}`);
     if (companions !== undefined) {
-      await sweepRemnantCompanions(companions, error.physicalId, companionDeps, this.logger);
+      await continueAfterDeadline(() =>
+        sweepRemnantCompanions(companions, remnantId, companionDeps, this.logger)
+      );
     }
   } catch (cleanupError) {
     // Deliberately the RAW message, and deliberately NOT the guarded

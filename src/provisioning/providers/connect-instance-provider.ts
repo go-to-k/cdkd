@@ -65,6 +65,12 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import {
+  continueAfterDeadline,
+  deadlineRetrySleep,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 export {
   CONNECT_INSTANCE_ASYNC_DEFAULTS,
@@ -101,13 +107,11 @@ function isTransientRead(error: unknown): boolean {
 
 /**
  * SDK Provider for AWS::Connect::Instance (go-to-k/cdkd#6912).
- *
  * `CreateInstance` / `UpdateInstanceAttribute` / `TagResource` /
  * `UntagResource` / `DeleteInstance`. The physical id is the instance ARN, as
  * Cloud Control's: `Arn` is the schema's primary identifier and what `Ref`
  * returns. `Id`, `Arn`, `ServiceRole`, `CreatedTime` and `InstanceStatus` are
  * the read-only attributes.
- *
  * An SDK provider rather than Cloud Control for `--no-wait`: the Cloud Control
  * handler returns only once the instance is `ACTIVE`, about 60-80 s after
  * `CreateInstance`, while the instance accepts dependent calls (storage
@@ -148,8 +152,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
   instanceWait = {
     pollIntervalMs: 3_000,
     timeoutMs: 900_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
+  private retryWait = (error: unknown): Promise<void> =>
+    deadlineRetrySleep(this.instanceWait.pollIntervalMs, error, (ms) =>
+      this.instanceWait.sleep(ms)
+    );
 
   getClient(): ConnectClient {
     // `CreateInstance` carries an idempotency token (`ClientToken`), so the
@@ -284,7 +292,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
       }
       reportCreatedResource(logicalId, resourceType, arn); // go-to-k/cdkd#5511
       const instanceId = response.Id ?? connectInstanceIdOf(arn);
-
       const deadline = this.deadline();
       const written = [...attributes].filter(([key]) => !CREATE_CALL_ATTRIBUTES.has(key));
       // Only a `false` for one of CONNECT_INSTANCE_ASYNC_DEFAULTS can be
@@ -335,9 +342,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
         }
       }
       createToken.release();
-      // Under --no-wait the status read is the readiness one, which a later
-      // GetAtt would be answered from long after it stopped being true: left
-      // out, so that GetAtt reads the instance live.
+      // Under --no-wait the status read is the readiness one, stale for a later
+      // GetAtt: left out, so that GetAtt reads the instance live.
       return {
         physicalId: arn,
         attributes: { ...attributesOf(instance, noWait), Id: instanceId, Arn: arn },
@@ -392,6 +398,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const watch = startInterruptWatch(`Connect instance ${logicalId} alias release wait`);
     try {
       for (;;) {
+        throwIfDeadlineExpired();
         try {
           return await this.getClient().send(new CreateInstanceCommand(input));
         } catch (error) {
@@ -408,7 +415,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
             mask(`Connect instance ${logicalId}: alias ${alias} still being released, retrying`)
           );
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+          await this.retryWait(error);
         }
       }
     } finally {
@@ -445,18 +452,16 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * `DeleteInstance`, confirmed. An instance in its first seconds answers
-   * `DeleteInstance` with not-found while `DescribeInstance` already finds it
-   * (measured, go-to-k/cdkd#6912: refused for about 20 s after
-   * `CreateInstance`), so a not-found is checked with `DescribeInstance`, and
-   * the delete is retried while the instance is still there. `'gone'` means
-   * the first answer was not-found and the instance is not there either.
+   * `DeleteInstance`, confirmed: for ~20 s after `CreateInstance` it answers not-found while
+   * `DescribeInstance` finds the instance (measured, go-to-k/cdkd#6912), so it is retried while
+   * the instance is there. `'gone'`: the first answer was not-found and the instance is gone.
    */
   private async deleteInstanceConfirmed(instanceId: string): Promise<'deleted' | 'gone'> {
     const deadline = this.deadline();
     const watch = startInterruptWatch(`Connect instance ${instanceId} delete`);
     try {
       for (;;) {
+        throwIfDeadlineExpired();
         try {
           await this.getClient().send(new DeleteInstanceCommand({ InstanceId: instanceId }));
           return 'deleted';
@@ -470,7 +475,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
           }
           if (Date.now() >= deadline) throw error;
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+          await this.retryWait(error);
         }
       }
     } finally {
@@ -503,7 +508,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
     try {
       // Confirmed, since a failure in the instance's first seconds reaches
       // here while DeleteInstance still answers not-found for it.
-      await this.deleteInstanceConfirmed(connectInstanceIdOf(arn));
+      await continueAfterDeadline(() => this.deleteInstanceConfirmed(connectInstanceIdOf(arn)));
       retractCreatedResource(logicalId, resourceType, arn);
       onGone();
       return thrown;
@@ -629,6 +634,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
   ): Promise<void> {
     const attributeType = CONNECT_INSTANCE_ATTRIBUTE_TYPES[key] as InstanceAttributeType;
     for (;;) {
+      throwIfDeadlineExpired();
       try {
         await this.getClient().send(
           new UpdateInstanceAttributeCommand({
@@ -642,7 +648,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         if (!(error instanceof ResourceNotFoundException) && !isTransientRead(error)) throw error;
         if (Date.now() >= deadline) throw error;
         this.logger.debug(mask(`Connect instance ${logicalId}: ${key} not writable yet, retrying`));
-        await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+        await this.retryWait(error);
       }
     }
   }

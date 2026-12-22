@@ -44,6 +44,7 @@ import { reconcileWebhook, applyVisibility, update } from './codebuild/update.js
 import { deleteImpl } from './codebuild/delete.js';
 import { readCurrentState, importImpl, readResourceAbsence } from './codebuild/read-state.js';
 import { canonicalizeDriftPair, canonicalizeDriftProperties } from './codebuild/drift.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const PROJECT_READBACK_KEYS = [
   'Artifacts',
@@ -217,7 +218,7 @@ export class CodeBuildProvider implements ResourceProvider {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return deadlineSleep(ms);
   }
 
   reconcileWebhook(projectName: string, read: TriggersRead, liveWebhook: boolean): Promise<void> {

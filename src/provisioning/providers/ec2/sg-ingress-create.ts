@@ -35,6 +35,10 @@ import {
   stackIngressRuleHolder,
 } from './sg-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import {
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 
 /** Must make no AWS call: a destroy-then-create replacement runs this before deleting the old rule. */
 export function createSecurityGroupIngressPreflight(
@@ -196,6 +200,7 @@ export async function sendAuthorizeIngress(
   input: AuthorizeSecurityGroupIngressCommandInput
 ): Promise<AuthorizeSecurityGroupIngressCommandOutput> {
   for (let resend = 0; ; resend++) {
+    throwIfDeadlineExpired();
     try {
       return await this.ec2AuthorizeClient.send(new AuthorizeSecurityGroupIngressCommand(input));
     } catch (error) {
@@ -213,7 +218,9 @@ export async function sendAuthorizeIngress(
       this.logger.debug(
         safeMsg`SecurityGroupIngress ${logicalId}: Authorize failed on the socket (${describeAwsFailure(error).summary}); re-sending`
       );
-      await this.sleep(AUTHORIZE_SOCKET_RESEND_DELAY_MS * (resend + 1));
+      await deadlineRetrySleep(AUTHORIZE_SOCKET_RESEND_DELAY_MS * (resend + 1), error, (ms) =>
+        this.sleep(ms)
+      );
     }
   }
 }

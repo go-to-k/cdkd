@@ -10,6 +10,7 @@ import { logicalIdShown } from '../../composite-id.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import { VALIDATION_RECORD_TTL } from './shared.js';
 import { throwIfReadinessAborted } from '../../deferred-readiness.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Poll `DescribeCertificate` until status === `ISSUED`. On the FIRST poll
@@ -123,6 +124,7 @@ export async function waitForCertificateIssued(
       // `ResourceRecord`, there is no copy at all, which is why the message
       // below tells them to re-run rather than to look further up.
       if (status === 'PENDING_VALIDATION') {
+        throwIfDeadlineExpired();
         // A record whose domain has a `HostedZoneId` is written here, on the poll
         // that first carries it; only the rest is left for the user to add.
         await this.writeValidationRecords(
@@ -152,7 +154,7 @@ export async function waitForCertificateIssued(
       const sleepEnd = Date.now() + this.pollIntervalMs;
       const tickMs = Math.min(1000, this.pollIntervalMs);
       while (Date.now() < sleepEnd && !interrupted && signal?.aborted !== true) {
-        await new Promise((resolve) => setTimeout(resolve, tickMs));
+        await deadlineSleep(tickMs);
       }
     }
 
@@ -205,6 +207,7 @@ export async function writeValidationRecords(
   resourceType: string
 ): Promise<void> {
   for (const validation of validations) {
+    throwIfDeadlineExpired();
     const zone = validation.DomainName ? zones.get(validation.DomainName) : undefined;
     const record = validation.ResourceRecord;
     if (!zone || !record?.Name || !record.Value) {
@@ -212,6 +215,7 @@ export async function writeValidationRecords(
     }
     if (written.get(zone)?.has(record.Name)) continue;
     try {
+      throwIfDeadlineExpired();
       await getAwsClients().route53.send(
         new ChangeResourceRecordSetsCommand({
           HostedZoneId: zone,

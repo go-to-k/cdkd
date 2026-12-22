@@ -15,6 +15,7 @@ import {
   isTransientFsxError,
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export async function isSameResource(
   this: FSxFileSystemProvider,
@@ -124,7 +125,7 @@ export async function waitForFileSystemAvailable(
     this.logger.debug(
       `FSx FileSystem ${fileSystemId} state: ${lifecycle ?? 'unknown'}, waiting...`
     );
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(
@@ -188,7 +189,7 @@ export async function waitForUpdateActionComplete(
       );
     }
 
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(
@@ -239,7 +240,7 @@ export async function waitForFileSystemDeleted(
 
     if (!fs && sawResponse) return;
     if (!fs) {
-      await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      await deadlineSleep(this.pollIntervalMs);
       continue;
     }
 
@@ -261,7 +262,7 @@ export async function waitForFileSystemDeleted(
     this.logger.debug(
       `FSx FileSystem ${fileSystemId} state: ${fs.Lifecycle ?? 'unknown'}, waiting for deletion...`
     );
-    await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+    await deadlineSleep(this.pollIntervalMs);
   }
 
   throw new ProvisioningError(

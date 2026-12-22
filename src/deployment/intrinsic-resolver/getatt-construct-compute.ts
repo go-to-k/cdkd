@@ -38,6 +38,7 @@ import {
   refuseUnservedAttribute,
 } from './getatt-refusals.js';
 import { healBeforeConstructing, staleRecordRemedy } from './getatt-heal.js';
+import { deadlineSleep } from '../resource-deadline.js';
 
 /**
  * `constructAttribute`'s per-type handlers for AWS::Logs::LogGroup through AWS::RDS::DBProxy, moved
@@ -789,7 +790,7 @@ export async function constructAttributeForComputeTypes(
 export const natGatewayAttributeWait = {
   polls: 60,
   delayMs: 10_000,
-  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number): Promise<void> => deadlineSleep(ms),
 };
 
 /**
@@ -801,7 +802,7 @@ export const natGatewayAttributeWait = {
 export const subnetIpv6AttributeWait = {
   attempts: 15,
   delayMs: 2_000,
-  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number): Promise<void> => deadlineSleep(ms),
 };
 
 /**

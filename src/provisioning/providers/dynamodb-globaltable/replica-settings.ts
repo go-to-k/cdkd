@@ -30,6 +30,7 @@ import {
   SETTING_MEMBER,
   type LiveReplicaSettings,
   type ReplicaSetting,
+  type ReplicaSettingOp,
 } from '../../dynamodb-replica-settings.js';
 import { markUnsettled } from './projection.js';
 import {
@@ -40,6 +41,7 @@ import {
 } from './replica-shape.js';
 import { asRecord } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * DynamoDB changes a replicated table's CMK only via ReplicaUpdates naming EVERY region's key, the
@@ -291,17 +293,46 @@ export async function applyReplicaSettings(
       return arns;
     };
 
-    for (const op of ops) {
-      try {
-        await this.sendReplicaSettingOp(
+    for (const [index, op] of ops.entries()) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+      const send = (
+        one: ReplicaSettingOp,
+        onSent?: () => void,
+        stage?: 'write' | 'settle'
+      ): Promise<void> =>
+        this.sendReplicaSettingOp(
           client,
           tableName,
           region,
           logicalId,
-          op,
+          one,
           describe,
-          maskSecrets
+          maskSecrets,
+          onSent,
+          stage
         );
+      // go-to-k/cdkd#8837: a destination change disables the old stream,
+      // then enables the new one; the replica streams nowhere in between, so
+      // once the disable went out, its settle wait and the enable run as one
+      // swap (the plan puts the enable right after it). The disable's settle
+      // wait runs in the second half, where Ctrl-C is deferred; the wait
+      // confirming the enable runs after the swap.
+      const enable = ops[index + 1];
+      if (op.kind === 'kinesisDisable' && enable?.kind === 'kinesisEnable') {
+        await runSwap({
+          what: `the ${region} replica of ${tableName} Kinesis destination change`,
+          first: (accepted) => send(op, accepted, 'write'),
+          second: async () => {
+            await send(op, undefined, 'settle');
+            await send(enable, undefined, 'write');
+          },
+        });
+        await send(enable, undefined, 'settle');
+        continue;
+      }
+      if (op.kind === 'kinesisEnable' && ops[index - 1]?.kind === 'kinesisDisable') continue;
+      try {
+        await send(op);
       } catch (error) {
         if (!replaying || !fresh || op.kind !== 'putTablePolicy' || isInterruptedWaitError(error)) {
           throw error;
@@ -334,6 +365,7 @@ export async function applyReplicaSettings(
       streamPolicyChanged &&
       (await describe()).streamArn !== previousLocalStreamArn
     ) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.deleteOldStreamPolicy(
         client,
         previousLocalStreamArn,
@@ -358,6 +390,7 @@ export async function applyReplicaSettings(
       this.logger.debug(
         maskSecrets(`Bringing the ${region} replica of ${tableName} to its declared ${member}`)
       );
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       try {
         await this.sendReplicaSettingOp(
           client,
@@ -476,6 +509,7 @@ export async function applyReplicaIndexInsights(
     });
     const describe = (): Promise<{ tableArn?: string; streamArn?: string }> => Promise.resolve({});
     for (const op of ops) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       await this.sendReplicaSettingOp(
         client,
         tableName,
@@ -503,6 +537,7 @@ export async function applyReplicaIndexInsights(
       onlyUnchanged
     );
     for (const op of planReplicaSettingCorrections(onlyUnchanged, live, only)) {
+      throwIfDeadlineExpired(); // go-to-k/cdkd#8837
       try {
         await this.sendReplicaSettingOp(
           client,

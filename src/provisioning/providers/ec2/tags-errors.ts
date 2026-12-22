@@ -29,7 +29,12 @@ import {
 } from './common.js';
 import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-removals.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { sleepWithinDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * A create denied ec2:CreateTags is re-sent once untagged. If that is denied too, surface the
@@ -197,14 +202,18 @@ export async function withDependencyViolationRetry<T>(
 
   let attempt = 0;
   let delay = initialDelayMs;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+  let lastRefusal: unknown;
   // eslint-disable-next-line no-constant-condition
   while (true) {
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await operation();
     } catch (error) {
       if (!this.isDependencyViolationError(error)) {
         throw error;
       }
+      lastRefusal = error;
       const elapsed = Date.now() - startedAt;
       if (elapsed >= totalBudgetMs) {
         throw markNonRetryable(error as Error);
@@ -311,10 +320,13 @@ export async function whileLaunchedInstanceNotVisible<T>(
   instanceId: string,
   call: () => Promise<T>
 ): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired(lastRefusal); // go-to-k/cdkd#8837
     try {
       return await call();
     } catch (error) {
+      lastRefusal = error;
       if (
         attempt >= LAUNCHED_INSTANCE_VISIBILITY_ATTEMPTS ||
         !isNamedError(error, INSTANCE_NOT_FOUND_NAMES)
@@ -324,13 +336,17 @@ export async function whileLaunchedInstanceNotVisible<T>(
       this.logger.debug(
         safeMsg`EC2 Instance ${logicalId} (${instanceId}) is not visible yet after launch (attempt ${String(attempt)}); retrying`
       );
-      await this.sleep(Math.min(1000 * 2 ** (attempt - 1), 8000));
+      // go-to-k/cdkd#8837: past the deadline this reports the NotFound it
+      // was retrying, not a bare stop.
+      await deadlineRetrySleep(Math.min(1000 * 2 ** (attempt - 1), 8000), error, (ms) =>
+        this.sleep(ms)
+      );
     }
   }
 }
 
 export function sleep(this: EC2Provider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 export function isNotFoundError(this: EC2Provider, error: unknown): boolean {

@@ -31,6 +31,7 @@ import {
   requireConfigObject,
   requireConfigString,
 } from '../../config-shape.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function applyIntelligentTieringConfigurations(
   this: S3BucketProvider,
@@ -53,12 +54,14 @@ export async function putIntelligentTieringConfigurations(
   const substituted = new Map<number, Record<string, unknown>>();
   let index = -1;
   for (const config of configs) {
+    throwIfDeadlineExpired();
     index += 1;
     const input = parsedAt(config, index);
     if (input === undefined) {
       skipped.push(index);
       continue;
     }
+    throwIfDeadlineExpired();
     await provider.s3Client.send(
       new PutBucketIntelligentTieringConfigurationCommand({
         Bucket: bucketName,
@@ -157,6 +160,7 @@ export async function putInventoryConfigurations(
   const substituted = new Map<number, Record<string, unknown>>();
   let index = -1;
   for (const config of configs) {
+    throwIfDeadlineExpired();
     index += 1;
     const input = parsedAt(config, index) as
       | Omit<PutBucketInventoryConfigurationCommandInput, 'Bucket'>
@@ -165,6 +169,7 @@ export async function putInventoryConfigurations(
       skipped.push(index);
       continue;
     }
+    throwIfDeadlineExpired();
     await provider.s3Client.send(
       new PutBucketInventoryConfigurationCommand({ Bucket: bucketName, ...input })
     );

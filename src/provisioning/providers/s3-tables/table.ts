@@ -31,6 +31,7 @@ import {
   type TableMaintenanceWrite,
   TABLE_MAINTENANCE,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export function createTablePreflight(
   this: S3TablesProvider,
@@ -177,6 +178,7 @@ export async function createTable(
 
     // CreateTable has no maintenance member, so maintenance needs its own calls after the create.
     for (const write of maintenance) {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         new PutTableMaintenanceConfigurationCommand({ tableBucketARN, namespace, name, ...write })
       );
