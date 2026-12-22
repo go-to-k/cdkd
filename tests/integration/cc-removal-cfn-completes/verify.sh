@@ -182,7 +182,7 @@ eq "phase 1: synchronization rules" "$(sync_rules)" "${DECLARED_RULES}"
 eq "phase 1: connection" "$(connection_read)" '["ACTIVE",true,"cdkd integ","k"]'
 eq "phase 1: archive" "$(archive_read)" "[\"cdkd integ archive\",\"${KEY_A}\"]"
 eq "phase 1: location key" "$(location_key)" "${KEY_A}"
-echo "    OK: all five on Cloud Control with the declared values live"
+echo "    OK: all five on Cloud Control; every value checked here is live (phase 2 checks ApprovalDescription)"
 
 echo "==> Phase 2: set the model package's ApprovalDescription by update"
 deploy 2 --pin-cc-api Archive 2>&1 | mask
