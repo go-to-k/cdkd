@@ -58,10 +58,10 @@ model() { # type, identifier
 cc_delete() { # type, identifier; waits, so that a pool goes after its provider
   local token status
   token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
-    --query ProgressEvent.RequestToken --output text)" || return 0
+    --query ProgressEvent.RequestToken --output text)" || return 1
   for _ in $(seq 1 60); do
     status="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
-      --query ProgressEvent.OperationStatus --output text)"
+      --query ProgressEvent.OperationStatus --output text)" || return 1
     case "${status}" in
       SUCCESS) return 0 ;;
       FAILED | CANCEL_COMPLETE) break ;;
