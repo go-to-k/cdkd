@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const send = vi.hoisted(() => vi.fn());
+const describeType = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     cloudControl: { send, config: { region: () => Promise.resolve('us-east-1') } },
-    // The schema lookup then answers from the bundled snapshot.
-    cloudFormation: { send: () => Promise.reject(new Error('offline')) },
+    cloudFormation: { send: describeType },
   }),
 }));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -26,27 +26,30 @@ import { DELETE_IDENTITY_ATTRIBUTES } from '../../../src/deployment/recorded-ide
 import { isUnexposedRecordedIdentity } from '../../../src/deployment/unexposed-identity-attribute.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../src/deployment/physical-id-classes.js';
 
+const registry = <T>(name: string): Record<string, T> =>
+    (JSON.parse(readFileSync(join(__dirname, `../../fixtures/cfn-registry-${name}.json`), 'utf8')) as { types: Record<string, T> }).types;
+
 const arn = (rest: string): string => `arn:aws:${rest.replace('ACCT', '123456789012')}`;
 /** `mine` is a value in the format AWS returned it. */
-const ROWS: Array<[type: string, id: string, mine: string, other: string]> = [
-  ['AWS::Athena::WorkGroup', 'wg', '1797970666', '1797970803'],
-  ['AWS::CloudFront::KeyValueStore', 'kvs', '934fc20a-9c3d-4b18-9be1-14e6a6894ab2', '484b89e9-7019-46db-af01-19a88608cbdf'],
-  ['AWS::CustomerProfiles::Domain', 'dom', '2026-12-22T20:24:40.978Z', '2026-12-22T20:28:01.112Z'],
-  ['AWS::CustomerProfiles::ObjectType', 'dom|ot', '2026-12-22T20:25:04.644Z', '2026-12-22T20:27:24.711Z'],
-  ['AWS::IoTTwinMaker::Entity', 'ws|en', '2026-12-22T20:20:04.476Z', '2026-12-22T20:23:10.001Z'],
-  ['AWS::IoTTwinMaker::Workspace', 'ws', '2026-12-22T20:18:21.275Z', '2026-12-22T20:23:40.001Z'],
-  ['AWS::KinesisAnalyticsV2::Snapshot', arn('kinesisanalytics:us-east-1:ACCT:application/a/snapshot/s'), '2026-12-22T20:43:17Z', '2026-12-22T20:45:50Z'],
-  ['AWS::Lightsail::DiskSnapshot', 'snap', '2026-12-22T20:17:56.487Z', '2026-12-22T20:20:20.785Z'],
-  ['AWS::Location::GeofenceCollection', 'gc', '2026-12-22T20:17:46.876Z', '2026-12-22T20:19:34.813Z'],
-  ['AWS::Location::Tracker', 'tr', '2026-12-22T20:19:50.312Z', '2026-12-22T20:22:01.500Z'],
-  ['AWS::RDS::ClusterSnapshot', arn('rds:us-east-1:ACCT:cluster-snapshot:s'), '2026-12-22T20:42:02.216Z', '2026-12-22T20:49:34.103Z'],
-  ['AWS::RDS::DBSnapshot', arn('rds:us-east-1:ACCT:snapshot:s'), '2026-12-22T20:35:50.425Z', '2026-12-22T20:41:11.351Z'],
-  ['AWS::RUM::AppMonitor', 'rum', '64801845-0c7b-44db-893b-de0d08a445af', '484b89e9-7019-46db-af01-19a88608cbdf'],
-  ['AWS::Redshift::Snapshot', arn('redshift:us-east-1:ACCT:snapshot:c/s'), '2026-12-22T20:32:54.191Z', '2026-12-22T20:37:54.636Z'],
-  ['AWS::S3Vectors::Index', arn('s3vectors:us-east-1:ACCT:bucket/b/index/i'), '2026-12-22T20:31:13Z', '2026-12-22T20:32:44Z'],
-  ['AWS::SageMaker::FeatureGroup', 'fg', '2026-12-22T20:17:47.002Z', '2026-12-22T20:37:49.300Z'],
-  ['AWS::SageMaker::ModelPackage', arn('sagemaker:us-east-1:ACCT:model-package/g/1'), '2026-12-22T20:32:38.620Z', '2026-12-22T20:35:20.010Z'],
-  ['AWS::SageMaker::ModelPackageGroup', arn('sagemaker:us-east-1:ACCT:model-package-group/g'), '2026-12-22T20:31:06.789Z', '2026-12-22T20:35:01.020Z'],
+const ROWS: Array<[type: string, key: string, id: string, mine: string, other: string]> = [
+  ['AWS::Athena::WorkGroup', 'CreationTime', 'wg', '1797970666', '1797970803'],
+  ['AWS::CloudFront::KeyValueStore', 'Id', 'kvs', '934fc20a-9c3d-4b18-9be1-14e6a6894ab2', '484b89e9-7019-46db-af01-19a88608cbdf'],
+  ['AWS::CustomerProfiles::Domain', 'CreatedAt', 'dom', '2026-12-22T20:24:40.978Z', '2026-12-22T20:28:01.112Z'],
+  ['AWS::CustomerProfiles::ObjectType', 'CreatedAt', 'dom|ot', '2026-12-22T20:25:04.644Z', '2026-12-22T20:27:24.711Z'],
+  ['AWS::IoTTwinMaker::Entity', 'CreationDateTime', 'ws|en', '2026-12-22T20:20:04.476Z', '2026-12-22T20:23:10.001Z'],
+  ['AWS::IoTTwinMaker::Workspace', 'CreationDateTime', 'ws', '2026-12-22T20:18:21.275Z', '2026-12-22T20:23:40.001Z'],
+  ['AWS::KinesisAnalyticsV2::Snapshot', 'SnapshotCreationTimestamp', arn('kinesisanalytics:us-east-1:ACCT:application/a/snapshot/s'), '2026-12-22T20:43:17Z', '2026-12-22T20:45:50Z'],
+  ['AWS::Lightsail::DiskSnapshot', 'CreatedAt', 'snap', '2026-12-22T20:17:56.487Z', '2026-12-22T20:20:20.785Z'],
+  ['AWS::Location::GeofenceCollection', 'CreateTime', 'gc', '2026-12-22T20:17:46.876Z', '2026-12-22T20:19:34.813Z'],
+  ['AWS::Location::Tracker', 'CreateTime', 'tr', '2026-12-22T20:19:50.312Z', '2026-12-22T20:22:01.500Z'],
+  ['AWS::RDS::ClusterSnapshot', 'SnapshotCreateTime', arn('rds:us-east-1:ACCT:cluster-snapshot:s'), '2026-12-22T20:42:02.216Z', '2026-12-22T20:49:34.103Z'],
+  ['AWS::RDS::DBSnapshot', 'SnapshotCreateTime', arn('rds:us-east-1:ACCT:snapshot:s'), '2026-12-22T20:35:50.425Z', '2026-12-22T20:41:11.351Z'],
+  ['AWS::RUM::AppMonitor', 'Id', 'rum', '64801845-0c7b-44db-893b-de0d08a445af', '484b89e9-7019-46db-af01-19a88608cbdf'],
+  ['AWS::Redshift::Snapshot', 'SnapshotCreateTime', arn('redshift:us-east-1:ACCT:snapshot:c/s'), '2026-12-22T20:32:54.191Z', '2026-12-22T20:37:54.636Z'],
+  ['AWS::S3Vectors::Index', 'CreationTime', arn('s3vectors:us-east-1:ACCT:bucket/b/index/i'), '2026-12-22T20:31:13Z', '2026-12-22T20:32:44Z'],
+  ['AWS::SageMaker::FeatureGroup', 'CreationTime', 'fg', '2026-12-22T20:17:47.002Z', '2026-12-22T20:37:49.300Z'],
+  ['AWS::SageMaker::ModelPackage', 'CreationTime', arn('sagemaker:us-east-1:ACCT:model-package/g/1'), '2026-12-22T20:32:38.620Z', '2026-12-22T20:35:20.010Z'],
+  ['AWS::SageMaker::ModelPackageGroup', 'CreationTime', arn('sagemaker:us-east-1:ACCT:model-package-group/g'), '2026-12-22T20:31:06.789Z', '2026-12-22T20:35:01.020Z'],
 ];
 
 const names = (): string[] => send.mock.calls.map(([command]) => (command as object).constructor.name);
@@ -89,8 +92,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe.each(ROWS)('%s', (type, id, mine, other) => {
-  const key = DELETE_IDENTITY_ATTRIBUTES[type]!;
+describe.each(ROWS)('%s compares %s', (type, key, id, mine, other) => {
   const destroy = (recordedAttributes: Record<string, unknown>): Promise<unknown> =>
     settled(
       new CloudControlProvider().delete('Res', id, type, {}, { expectedRegion: 'us-east-1', recordedAttributes })
@@ -99,9 +101,12 @@ describe.each(ROWS)('%s', (type, id, mine, other) => {
   it('a create records the value with the one read it makes already, and a delete takes it back', async () => {
     identifier = id;
     // The status event of each create carries no model.
-    live({ [key]: mine });
+    live({ [key]: mine, NotAnAttribute: 'x' });
+    const readOnlyProperties = registry<string[][]>('read-only-paths')[type]!.map((path) => `/properties/${path.join('/properties/')}`);
+    describeType.mockResolvedValue({ Schema: JSON.stringify({ typeName: type, properties: {}, readOnlyProperties }) });
     const made = await settled(new CloudControlProvider().create('Res', type, {}));
     expect((made as { attributes?: Record<string, unknown> }).attributes?.[key]).toBe(mine);
+    expect((made as { attributes: Record<string, unknown> }).attributes['NotAnAttribute']).toBe('***');
     expect(names().filter((name) => name === 'GetResourceCommand')).toHaveLength(1);
 
     send.mockClear();
@@ -137,21 +142,22 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
       ['not measured: needs a paid subscription', ['AWS::QuickSight::DataSet', 'AWS::QuickSight::KnowledgeBase', 'AWS::QuickSight::Space']],
       ['its Id is the account and the domain name, and the model has no creation time', ['AWS::OpenSearchService::Domain']],
       ['its CacheClusterCreateTime is the cache cluster\'s, and the model has no time of its own', ['AWS::ElastiCache::Snapshot']],
+      ['its model has no top-level id or creation time of its own', ['AWS::Cassandra::Table', 'AWS::CleanRooms::IdMappingTable', 'AWS::CleanRooms::IntermediateTable', 'AWS::CleanRoomsML::TrainingDataset', 'AWS::DataBrew::Dataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Forecast::Dataset', 'AWS::Lightsail::Database', 'AWS::Lightsail::InstanceSnapshot', 'AWS::MemoryDB::Snapshot', 'AWS::OpenSearchServerless::CollectionIndex', 'AWS::Personalize::Dataset', 'AWS::RedshiftServerless::Snapshot', 'AWS::Rekognition::Collection', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::Timestream::Database', 'AWS::Timestream::Table', 'AWS::WorkSpacesWeb::TrustStore']],
       ['holds no data: a place index is a setting for searches of the map data AWS keeps', ['AWS::Location::PlaceIndex']],
     ] as Array<[string, string[]]>
   ).flatMap(([reason, types]) => types.map((type) => [type, reason]))
 );
 
 describe('the data types only Cloud Control handles', () => {
-  const registry = <T>(name: string): Record<string, T> =>
-    (JSON.parse(readFileSync(join(__dirname, `../../fixtures/cfn-registry-${name}.json`), 'utf8')) as { types: Record<string, T> }).types;
   const readOnly = registry<string[][]>('read-only-paths');
   const identifiers = registry<string[]>('primary-identifiers');
   const sdk = new Set(SDK_PHYSICAL_ID_CLASSES.map(([type]) => type));
   const ccRows = Object.keys(DELETE_IDENTITY_ATTRIBUTES).filter((type) => !sdk.has(type));
 
   it('every row has a case above', () => {
-    expect(ccRows.sort()).toEqual(ROWS.map(([type]) => type).sort());
+    expect(Object.fromEntries(ccRows.map((type) => [type, DELETE_IDENTITY_ATTRIBUTES[type]]))).toEqual(
+      Object.fromEntries(ROWS.map(([type, key]) => [type, key]))
+    );
   });
 
   it('every row names a top-level value the schema says AWS sets', () => {
@@ -163,6 +169,7 @@ describe('the data types only Cloud Control handles', () => {
     expect(ccRows.filter((type) => isUnexposedRecordedIdentity(type, DELETE_IDENTITY_ATTRIBUTES[type]!))).toEqual([]);
   });
 
+  // By name only: a workgroup, a domain or a model package holds data too, and no name says so.
   it('a type named like a store of data has a row or a written reason, and never both', () => {
     const undecided: string[] = [];
     for (const [type, paths] of Object.entries(identifiers)) {
@@ -170,7 +177,6 @@ describe('the data types only Cloud Control handles', () => {
       const own = type.split('::')[2]!;
       if (!/(?:Snapshot|Backup|Tape|Table|Database|Data[sS]et|Data[sS]tore|Store|Index|Collection|Cache)$/.test(own)) continue;
       const assigned = (readOnly[type] ?? []).filter((path) => path.length === 1).map((path) => path[0]!);
-      if (!assigned.some((name) => /^(?:Id|Uuid)$|Creat\w*(?:Time|Timestamp|Date|At)$/.test(name))) continue;
       const last = paths.at(-1)!.split('/').pop()!;
       const isArn = /arn$/i.test(last);
       if (assigned.includes(last) && !isArn) continue;

@@ -459,14 +459,14 @@ HAND_RC=0
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${HAND_LOG}" 2>&1 || HAND_RC=$?
 [ "${HAND_RC}" -ne 0 ] || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy succeeded, expected a refusal" >&2; exit 1; }
-grep "its CreationTime differs from the recorded one" "${HAND_LOG}" | grep -q "S3 vector bucket VectorBucket" \
+grep -q "S3 vector bucket VectorBucket: .*its CreationTime differs from the recorded one" "${HAND_LOG}" \
   || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8925]: the destroy failed without naming the CreationTime" >&2; exit 1; }
 aws s3vectors get-vector-bucket --vector-bucket-name "${BUCKET_NAME}" --region "${REGION}" >/dev/null \
   || { echo "FAIL [#8925]: the hand-made bucket ${BUCKET_NAME} did not survive the destroy" >&2; exit 1; }
 [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.VectorBucket.attributes.CreationTime // empty')" = "${RECORDED_TIME}" ] \
   || { echo "FAIL [#8925]: the refused destroy did not keep the VectorBucket record" >&2; exit 1; }
 echo "    OK: the hand-made vector bucket and the record are kept"
-grep "its CreationTime differs from the recorded one" "${HAND_LOG}" | grep -q "AWS::S3Vectors::Index StackIndex" \
+grep -q "AWS::S3Vectors::Index StackIndex: .*its CreationTime differs from the recorded one" "${HAND_LOG}" \
   || { tail -40 "${HAND_LOG}" >&2; echo "FAIL [#8926]: the destroy did not refuse the hand-made index by its CreationTime" >&2; exit 1; }
 aws s3vectors get-index --index-arn "${INDEX_ARN}" --region "${REGION}" >/dev/null \
   || { echo "FAIL [#8926]: the hand-made index did not survive the destroy" >&2; exit 1; }
