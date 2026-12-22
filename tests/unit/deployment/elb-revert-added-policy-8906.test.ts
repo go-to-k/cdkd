@@ -190,6 +190,14 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
       )?.destroy();
     await prepare(true);
     expect(takePreWriteAttachments('us-east-1', PID)).toBeUndefined();
+    // A forward update that ends before its read drops an earlier update's.
+    notePreWriteAttachments('us-east-1', PID, before);
+    client.describe = vi.fn(async () => {
+      throw new Error('Throttling');
+    });
+    await prepare(false).catch(() => undefined);
+    expect(takePreWriteAttachments('us-east-1', PID)).toBeUndefined();
+    client.describe = vi.fn(async () => before);
     await prepare(false);
     expect(takePreWriteAttachments('us-east-1', PID)).toBe(before);
     expect(takePreWriteAttachments('us-east-1', PID)).toBeUndefined();
@@ -250,10 +258,17 @@ const OBSERVED_ST9 = {
   ],
 };
 
+/** ELB's read just before the failed update wrote. */
+function preWrite(policies: string[], listener: [string, string[]][] = [['80', ['st']]]): ClassicElbAttachments {
+  return { ...live(policies.filter((p) => p !== 'pp')), listener: new Map(listener), policies: new Set(policies) };
+}
+const PRE = preWrite(['pp', 'st']);
+const PRE_ST9 = preWrite(['pp', 'st', 'st9']);
+
 describe('ownedForwardSide', () => {
   it('keeps a policy the failed update was first to declare where the pre-deploy read lacked it', () => {
     // A listener attachment is owned per port (attachedOnlyPorts), not through this side.
-    expect(ownedForwardSide(ATTEMPTED, V1, OBSERVED)).toEqual({
+    expect(ownedForwardSide(ATTEMPTED, V1, PRE)).toEqual({
       ...ATTEMPTED,
       Listeners: [{ ...LISTENER, PolicyNames: [] }],
     });
@@ -261,10 +276,12 @@ describe('ownedForwardSide', () => {
 
   it('drops a policy the pre-deploy read listed (out of band), and every listener name the record lacks', () => {
     const forward = { ...ATTEMPTED, Listeners: [{ ...LISTENER, PolicyNames: ['st9', 'st'] }] };
-    expect(ownedForwardSide(forward, V1, OBSERVED_ST9)).toEqual({
+    expect(ownedForwardSide(forward, V1, PRE_ST9)).toEqual({
       Policies: [PP, ST],
       Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
     });
+    // No read just before the write proves no policy the update was first to declare.
+    expect(ownedForwardSide(ATTEMPTED, V1, undefined)['Policies']).toEqual([PP, ST]);
     expect(ownedForwardSide(forward, V1, undefined)['Listeners']).toEqual([
       { ...LISTENER, PolicyNames: ['st'] },
     ]);
@@ -328,7 +345,7 @@ describe('attachment ownership from what ELB attached just before the update wro
 
   it('detaches it and fails the leftover attachment, but never deletes the policy', () => {
     const ports = at('st9', '80');
-    const sides = [ownedForwardSide(ATTACHES_ST9, V1, OBSERVED_ST9)];
+    const sides = [ownedForwardSide(ATTACHES_ST9, V1, PRE_ST9)];
     expect(
       planClassicElbDetaches(V1, V1, attached, { previousPoliciesReadBack: sides, attachedPorts: ports })
     ).toContainEqual(expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] }));
@@ -347,6 +364,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       earlier?: string[];
       observed?: Record<string, unknown> | null;
       manual?: boolean;
+      preWrite?: ClassicElbAttachments | null;
     } = {}
   ) {
     const update = vi.fn().mockResolvedValue({ physicalId: PID, attributes: {} });
@@ -400,6 +418,8 @@ describe('the automatic rollback hands the failed update values to the revert (g
         },
       ],
     ]);
+    takePreWriteAttachments('us-east-1', PID);
+    if (c.preWrite !== null) notePreWriteAttachments('us-east-1', PID, c.preWrite ?? PRE);
     await replayFailedOperations(
       [op],
       { Lb: current },
@@ -407,6 +427,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       ctx,
       c.manual === true ? {} : { previousFromRecord: own }
     );
+    takePreWriteAttachments('us-east-1', PID);
     expect(update).toHaveBeenCalledTimes(1);
     return update.mock.calls[0]![5] as UpdateContext;
   }
@@ -429,10 +450,13 @@ describe('the automatic rollback hands the failed update values to the revert (g
     expect(context.unsettledForwardValues).toEqual({ Policies: ATTEMPTED.Policies });
   });
 
-  it('leaves out a policy the pre-deploy read already held', async () => {
-    const context = await replay(ATTEMPTED, { observed: OBSERVED_ST9 });
+  it('leaves out a policy ELB held just before the write, and every new one with no such read', async () => {
+    const context = await replay(ATTEMPTED, { preWrite: PRE_ST9 });
     expect(context.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
-    const none = await replay(ATTEMPTED, { observed: null });
+    // A stale saved observation that lacks st9 proves nothing.
+    const stale = await replay(ATTEMPTED, { preWrite: PRE_ST9, observed: OBSERVED });
+    expect(stale.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
+    const none = await replay(ATTEMPTED, { preWrite: null });
     expect(none.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
   });
 
@@ -442,27 +466,22 @@ describe('the automatic rollback hands the failed update values to the revert (g
   });
 
   it('passes the attachments the failed update made, from ELB\'s read just before it wrote', async () => {
-    const before: ClassicElbAttachments = { ...live(['st', 'st9']), listener: new Map([['80', ['st']]]) };
-    notePreWriteAttachments('us-east-1', PID, before);
-    const auto = await replay(ATTACHES_ST9, { observed: OBSERVED_ST9 });
+    const before = preWrite(['pp', 'st', 'st9']);
+    const auto = await replay(ATTACHES_ST9, { preWrite: before });
     expect(auto.classicElbAttachedPorts).toEqual(new Map([['st9', new Set(['80'])]]));
-    // Read once: no pre-write read of this process, no attachment ownership.
-    expect(await replay(ATTACHES_ST9, { observed: OBSERVED_ST9 })).not.toHaveProperty('classicElbAttachedPorts');
-    notePreWriteAttachments('us-east-1', PID, before);
-    const manual = await replay(ATTACHES_ST9, { manual: true, observed: OBSERVED_ST9 });
+    expect(await replay(ATTACHES_ST9, { preWrite: null })).not.toHaveProperty('classicElbAttachedPorts');
+    const manual = await replay(ATTACHES_ST9, { manual: true, preWrite: before });
     expect(manual).not.toHaveProperty('classicElbAttachedPorts');
-    notePreWriteAttachments('us-east-1', PID, before);
-    const other = await replay(ATTACHES_ST9, { observed: OBSERVED_ST9, type: 'AWS::OpenSearchService::Domain' });
+    const other = await replay(ATTACHES_ST9, { preWrite: before, type: 'AWS::OpenSearchService::Domain' });
     expect(other).not.toHaveProperty('classicElbAttachedPorts');
-    takePreWriteAttachments('us-east-1', PID);
   });
 
-  it('--revert-failed sends only the policies the failed update owned as its recorded side', async () => {
+  it('--revert-failed, with no read just before the write, keeps only what the record owns', async () => {
     const held = await replay(ATTEMPTED, { manual: true, observed: OBSERVED_ST9 });
     expect(held.unsettledRecordedValues?.['Policies']).toEqual([PP, ST]);
     const added = await replay(ATTEMPTED, { manual: true });
-    expect(added.unsettledRecordedValues?.['Policies']).toEqual([PP, ST, ST9]);
-    const other = await replay(ATTEMPTED, { manual: true, observed: OBSERVED_ST9, type: 'AWS::OpenSearchService::Domain' });
+    expect(added.unsettledRecordedValues?.['Policies']).toEqual([PP, ST]);
+    const other = await replay(ATTEMPTED, { manual: true, type: 'AWS::OpenSearchService::Domain' });
     expect(other.unsettledRecordedValues?.['Policies']).toEqual([PP, ST, ST9]);
   });
 });

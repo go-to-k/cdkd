@@ -63,15 +63,15 @@ export function classicElbListenersShown(
 
 /**
  * A failed update's sent values, less the policies it did not create: a name it is the first to
- * declare counts only where the pre-deploy read lacked it (else an out-of-band policy shares it).
+ * declare counts only where ELB's read just before it wrote lacked it; with no such read, none.
  */
 export function ownedForwardSide(
   forward: Bag,
   recorded: Bag,
-  observedBefore: Bag | undefined
+  preWrite: ClassicElbAttachments | undefined
 ): Bag {
   const before = managedNames(recorded);
-  const heldBefore = observedBefore === undefined ? undefined : managedNames(observedBefore);
+  const heldBefore = preWrite?.policies;
   const owned = (name: unknown): boolean =>
     typeof name === 'string' &&
     (before.has(name) || (heldBefore !== undefined && !heldBefore.has(name)));

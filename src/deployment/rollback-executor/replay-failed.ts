@@ -824,27 +824,15 @@ function classicElbForwardValues(
     [...own.names].filter((name) => !earlier.has(name))
   ).unsettledForwardValues;
   if (sent === undefined) return {};
-  const previous = op.previousState;
-  return {
-    unsettledForwardValues: ownedForwardSide(
-      sent,
-      previous?.properties ?? {},
-      previous?.observedProperties
-    ),
-    ...classicElbAttached(region, op.physicalId, previous, sent),
-  };
-}
-
-function classicElbAttached(
-  region: string,
-  physicalId: string | undefined,
-  previous: ResourceState | undefined,
-  sent: Record<string, unknown>
-): { classicElbAttachedPorts?: Map<string, Set<string>> } {
+  const recorded = op.previousState?.properties ?? {};
+  // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
   const preWrite =
-    physicalId === undefined ? undefined : takePreWriteAttachments(region, physicalId);
-  const ports = attachedOnlyPorts(sent, previous?.properties ?? {}, preWrite);
-  return ports.size > 0 ? { classicElbAttachedPorts: ports } : {};
+    op.physicalId === undefined ? undefined : takePreWriteAttachments(region, op.physicalId);
+  const ports = attachedOnlyPorts(sent, recorded, preWrite);
+  return {
+    unsettledForwardValues: ownedForwardSide(sent, recorded, preWrite),
+    ...(ports.size > 0 && { classicElbAttachedPorts: ports }),
+  };
 }
 
 /** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
@@ -860,5 +848,5 @@ function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
     values === undefined
   )
     return values;
-  return ownedForwardSide(values, previous.properties ?? {}, previous.observedProperties) as T;
+  return ownedForwardSide(values, previous.properties ?? {}, undefined) as T;
 }

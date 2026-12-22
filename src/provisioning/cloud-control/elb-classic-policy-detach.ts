@@ -8,7 +8,11 @@ import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
-import { notePreWriteAttachments } from './elb-classic-pre-write.js';
+import {
+  type ClassicElbAttachments,
+  notePreWriteAttachments,
+  takePreWriteAttachments,
+} from './elb-classic-pre-write.js';
 
 /**
  * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
@@ -16,13 +20,7 @@ import { notePreWriteAttachments } from './elb-classic-pre-write.js';
  */
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
-export interface ClassicElbAttachments {
-  backend: Map<string, string[]>;
-  listener: Map<string, string[]>;
-  stickiness?: Set<string>;
-  /** Each stickiness policy's definition, spelled as `spellingOf` spells a template entry. */
-  stickinessDefinitions?: Map<string, string>;
-}
+export type { ClassicElbAttachments };
 
 const STICKINESS_TYPES = new Set(['LBCookieStickinessPolicyType', 'AppCookieStickinessPolicyType']);
 
@@ -740,7 +738,8 @@ export async function buildClassicElbPolicyClient(
         );
       for (const entry of description.Policies?.AppCookieStickinessPolicies ?? [])
         note(entry.PolicyName, 'AppCookieStickinessPolicyType', 'CookieName', entry.CookieName);
-      return { backend, listener, stickiness, stickinessDefinitions };
+      const policies = new Set([...stickiness, ...(description.Policies?.OtherPolicies ?? [])]);
+      return { backend, listener, stickiness, stickinessDefinitions, policies };
     },
     async setBackend(name, port, policyNames) {
       await client.send(
@@ -833,6 +832,9 @@ export async function prepareClassicElbUpdate(
 ): Promise<ClassicElbUpdateFinish | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
+  // A forward update's rollback must never read an earlier update's pre-write read.
+  if (input.replaying !== true)
+    takePreWriteAttachments(await provider.cloudControlClient.config.region(), physicalId);
   const { patch, live: liveModel } = input;
   const purpose =
     'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';

@@ -1,4 +1,12 @@
-import type { ClassicElbAttachments } from './elb-classic-policy-detach.js';
+export interface ClassicElbAttachments {
+  backend: Map<string, string[]>;
+  listener: Map<string, string[]>;
+  stickiness?: Set<string>;
+  /** Every policy the load balancer holds, attached or not. */
+  policies?: Set<string>;
+  /** Each stickiness policy's definition, spelled as `spellingOf` spells a template entry. */
+  stickinessDefinitions?: Map<string, string>;
+}
 
 /** What ELB attached just before a forward update wrote, for its automatic rollback in this process. */
 const preWriteAttachments = new Map<string, ClassicElbAttachments>();

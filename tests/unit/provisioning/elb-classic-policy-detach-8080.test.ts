@@ -683,6 +683,7 @@ describe('buildClassicElbPolicyClient (go-to-k/cdkd#8080)', () => {
           ['st', 'LBCookieStickinessPolicyType|[["CookieExpirationPeriod","60"]]'],
           ['app', 'AppCookieStickinessPolicyType|[["CookieName","c"]]'],
         ]),
+        policies: new Set(['st', 'app', 'pp']),
       });
       await client.setBackend('my-lb', '80', []);
       await client.setListener('my-lb', '80', ['x']);
