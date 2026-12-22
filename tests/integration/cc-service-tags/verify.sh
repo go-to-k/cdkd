@@ -216,7 +216,10 @@ for id in Environment Endpoint; do
       through="Environment: Cloud Control refused its own read model; updated through the service's API"
       case "${PREFIX}" in
         [0-9]*) grep -qF "${through}" <<<"${out}" || fail "Cloud Control now accepts the prefix ${PREFIX}" ;;
-        *) ! grep -qF "${through}" <<<"${out}" || fail "Cloud Control refused the prefix ${PREFIX}" ;;
+        *)
+          grep -qF 'Update request submitted for Environment, token' <<<"${out}" || fail "the update did not go through Cloud Control"
+          ! grep -qF "${through}" <<<"${out}" || fail "Cloud Control refused the prefix ${PREFIX}"
+          ;;
       esac
     fi
     CDKD_TEST_UPDATE=after deploy

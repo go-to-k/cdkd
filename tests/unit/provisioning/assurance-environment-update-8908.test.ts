@@ -475,6 +475,24 @@ describe('a failed update of both, and its rollback on the same environment (#89
     expect(result.effectiveProperties).toMatchObject({ Description: 'old', Tags: tag('1') });
   });
 
+  it.each<[string, unknown, unknown]>([
+    ['Description', 'Prod', 'prod'],
+    ['IdentityStore', STORE, { InstanceArn: STORE.InstanceArn }],
+  ])('sends %s again while AWS shows another value, and never confirms it', async (name, next, shows) => {
+    stale = undefined;
+    model[name] = next;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    provider.sleep = (ms) => {
+      // The first read-back showed the sent value; an earlier update then lands late, each time.
+      vi.setSystemTime(Date.now() + ms);
+      model[name] = shows;
+      return Promise.resolve();
+    };
+    const context = { replayingState: true, unsettledProperties: new Set([name]) } as Context;
+    await expect(update({ [name]: next }, { [name]: next }, context)).rejects.toThrow('Failed to restore');
+    expect(kinds().length).toBeGreaterThan(1);
+  });
+
   it.each<[string, Bag]>([
     ['the property', { Description: 'new' }],
     ['the cleared key', { KmsKeyArn: KEY }],

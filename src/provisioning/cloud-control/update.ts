@@ -639,7 +639,7 @@ export async function applyUpdateInIdLogScope(
         }).catch(async (error: unknown) => {
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
           if (!segment) throw explainRefusedUpdate(resourceType, error);
-          idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore
+          if (segment.sent) idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore
           sent.splice(0, sent.length, ...(segment.sent ? patchWrittenTopLevelKeys(patch) : []));
           return undefined;
         });

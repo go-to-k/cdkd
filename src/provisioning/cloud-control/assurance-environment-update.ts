@@ -111,7 +111,8 @@ function sameValue(sent: unknown, live: unknown): boolean {
   return sent === live;
 }
 
-function shown(name: string, desired: unknown, live: unknown): boolean {
+/** Assurance returns text exactly as sent, so a value in another case is not the sent one. */
+export function environmentShows(name: string, desired: unknown, live: unknown): boolean {
   if (holdsNothing(live)) return holdsNothing(desired);
   if (desired === undefined || desired === null) {
     return showsMeasuredRemovedShape(ENVIRONMENT_TYPE, name, live);
@@ -169,7 +170,9 @@ export async function applyEnvironmentUpdate(
   if (plan.names.length === 0) {
     return { ...(after && { model: after }), sent: false, ...tagged };
   }
-  const missing = plan.names.filter((name) => !after || !shown(name, desired[name], after[name]));
+  const missing = plan.names.filter(
+    (name) => !after || !environmentShows(name, desired[name], after[name])
+  );
   const unsettled = [...missing, ...(tagged?.unsettled ?? [])];
   if (missing.length > 0) {
     const message = `Assurance did not confirm the environment's new ${missing.join(', ')}. Check the current values and retry the deploy.`;
