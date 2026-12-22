@@ -5,7 +5,7 @@ import {
   type CaptureArgs,
 } from '../../../src/cli/commands/import/capture-with-other-stacks.js';
 import { ObservedBaselineRefusals, captureObservedForImportedResources } from '../../../src/cli/commands/import.js';
-import { createCrossStackWriterLoader } from '../../../src/cli/commands/drift/cross-stack-writers.js';
+import { createCrossStackWriterLoader } from '../../../src/deployment/cross-stack-writers.js';
 import { writeAheadRevertAttestations } from '../../../src/cli/commands/drift/revert-attestation.js';
 import type { StackDriftReport } from '../../../src/cli/commands/drift/outcome.js';
 import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';

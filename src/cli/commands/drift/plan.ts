@@ -7,6 +7,7 @@ import { refusedBaselineRemedy } from '../refused-baseline-remedy.js';
 import { maskSecretsInText } from '../../../deployment/secret-redaction.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { acceptRefusalReason } from './redaction.js';
+import { withheldAcceptRefusal } from './withheld-members.js';
 import {
   findRevertPreservedTagKeys,
   findRevertUnbaselinedAwsKeys,
@@ -175,7 +176,8 @@ export function printAcceptPlan(reports: StackDriftReport[], out: HumanTextSink)
       }
       lines.push(`  ~ ${reportResource(o)}\n`);
       for (const change of o.changes) {
-        const refusal = acceptRefusalReason(change, o.maskedPaths);
+        const refusal =
+          withheldAcceptRefusal(change, o.withheld) ?? acceptRefusalReason(change, o.maskedPaths);
         if (refusal !== undefined) {
           lines.push(`    ${reportPath(displayDriftPath(o, change.path))}: SKIPPED — ${refusal}\n`);
           continue;

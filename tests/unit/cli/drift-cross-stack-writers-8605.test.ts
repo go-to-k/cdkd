@@ -5,7 +5,7 @@ import {
   isWritableParentType,
   writerLabel,
   type WriterRecord,
-} from '../../../src/cli/commands/drift/cross-stack-writers.js';
+} from '../../../src/deployment/cross-stack-writers.js';
 import { injectiveKey } from '../../../src/state/record-keys.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import {

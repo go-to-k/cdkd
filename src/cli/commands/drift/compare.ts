@@ -38,6 +38,8 @@ import {
   partitionUncertifiedBaselineChanges,
   redactDriftChanges,
 } from './redaction.js';
+import { withholdUnexplained } from './withheld-members.js';
+
 interface CompareDriftReadbackArgs {
   region: string;
   resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
@@ -56,6 +58,7 @@ interface CompareDriftReadbackArgs {
   readOnlyPathsLookup?: Promise<readonly string[] | undefined>;
   writeOnlyPathsLookup?: Promise<ReadonlyArray<readonly string[]> | undefined>;
   notComparedPolicyArns?: ReadonlySet<string>;
+  unreadableWriterStacks?: readonly string[];
 }
 
 export async function compareDriftReadback(args: CompareDriftReadbackArgs): Promise<void> {
@@ -77,6 +80,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     readOnlyPathsLookup,
     writeOnlyPathsLookup,
     notComparedPolicyArns,
+    unreadableWriterStacks = [],
   } = args;
   // Walk the union of keys only for an observed baseline; against `properties`, AWS defaults would
   // be false drift.
@@ -210,8 +214,15 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       maskSecretPaths.add(alias);
     }
   }
-  const reported = redactDriftChanges(
+  const { changes: shown, withheld } = withholdUnexplained(
+    resource,
+    { state: comparisonBaseline, aws },
     partitioned.kept,
+    readContext?.siblings,
+    unreadableWriterStacks
+  );
+  const reported = redactDriftChanges(
+    shown,
     secrets,
     secretResolutionFailed ? seededSecretPaths : secretPaths,
     maskSecretPaths,
@@ -254,6 +265,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       logicalId,
       resourceType: resource.resourceType,
       ...reported,
+      ...(withheld && { withheld }),
       awsProperties: aws,
       secrets,
       printingNeedles: unionOfSecretBags([printing, stackSecretNames]),
