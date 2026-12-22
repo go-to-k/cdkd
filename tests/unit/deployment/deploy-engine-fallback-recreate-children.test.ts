@@ -241,6 +241,17 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
     }
   });
 
+  it('names the re-created parent as the reason the child is replaced, never an empty property list', async () => {
+    await makeEngine().deploy(STACK, changedTemplate());
+
+    const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+    const permLine = lines.find((l) => l.startsWith('Replacing Perm '));
+    expect(permLine).toBe(
+      'Replacing Perm (AWS::Lambda::Permission) - stored in Fn, which was re-created under the same id'
+    );
+    expect(lines.filter((l) => /immutable properties changed: *$/.test(l))).toEqual([]);
+  });
+
   it('dispatches nothing extra without --replace (no fallback re-create happened)', async () => {
     await expect(makeEngine({ replace: false }).deploy(STACK, changedTemplate())).rejects.toThrow();
     expect(callsFor(sdk.create, 'Perm')).toHaveLength(0);

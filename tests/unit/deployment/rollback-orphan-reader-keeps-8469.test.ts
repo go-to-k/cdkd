@@ -1,16 +1,3 @@
-/**
- * go-to-k/cdkd#8469 (recurrence of #7736): a resource `cdkd rollback --orphan`
- * leaves at the failed deploy's configuration is a reader no run of the
- * rollback reverts. A copy it still uses -- a resource the failed deploy
- * CREATED, or a replacement's new copy -- is kept, recorded and warned (a
- * settled keep, exit 2), never deleted from under it.
- *
- * Every arm that removes such a copy is driven with an orphaned reader:
- * the CREATE delete (an orphaned UPDATE reader and an orphaned CREATE
- * reader), a renamed reversal's deferred delete of its new copy, and the
- * re-adopt of a retained old copy. Each has a control where the reader is
- * not orphaned, or orphaned but naming nothing the arm removes.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   replayRollback,
@@ -94,7 +81,6 @@ function harness() {
   return { calls, warns, provider, ctx, recordEvent, recording };
 }
 
-/** The issue's shape: Key created, Tbl updated onto it. */
 function createdKeyShape(): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
   return {
     ops: [
@@ -181,7 +167,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(h.warns.join('\n')).toMatch(/keeping created Key .*Tbl2, left at the failed deploy's configuration by --orphan/);
   });
 
-  /** A renamed role replacement with a managed policy on its new copy. */
   function roleShape(retained: boolean): { ops: CompletedOperation[]; state: Record<string, ResourceState> } {
     return {
       ops: [
@@ -239,8 +224,8 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
   it("a split reversal's deferred delete keeps the new copy an orphaned reader uses, as superseded", async () => {
     const h = harness();
     const { ops, state } = roleShape(false);
-    // A second reader that does revert pulls the re-create ahead of it, so the
-    // new copy's delete is deferred to its own step (`delete-new`).
+    // The second, reverting reader pulls the re-create ahead, deferring the new copy's delete to
+    // `delete-new`.
     ops.push({
       logicalId: 'Managed2',
       changeType: 'UPDATE',
@@ -279,8 +264,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(h.warns.join('\n')).toMatch(/keeping its new resource .*Managed, left at the failed deploy's configuration by --orphan/);
   });
 
-  // go-to-k/cdkd#8842: a later run deletes a recorded bucket by its name, so
-  // it is recorded only with the generation that tells it from another owner's.
   for (const [route, retained, split] of [
     ['one-step', false, false],
     ['split', false, true],
@@ -356,8 +339,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(result.failures).toBe(0);
   });
 
-  // Review round 1 (#8472): the arms that cannot keep the copy refuse, and a
-  // reader orphaned in another journal segment still holds it.
   for (const [name, mutate] of [
     ['a new copy no superseded record can hold (a NoEcho mask)', (st: Record<string, ResourceState>) => {
       st['Role'] = { ...st['Role']!, noEchoLeaves: [['Secret']] } as ResourceState;
@@ -395,7 +376,7 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     const h = harness();
     const { ops, state } = createdKeyShape();
     const [keyCreate, tblUpdate] = ops as [CompletedOperation, CompletedOperation];
-    // Read before the newer segment's replay, as `cdkd rollback` does.
+    // Must be read before the newer segment's replay.
     const orphanedReaders = orphanReaders(
       [{ operations: [keyCreate] }, { operations: [tblUpdate] }],
       state,
@@ -443,7 +424,6 @@ describe('a copy an --orphan-ed reader still uses is kept (#8469)', () => {
     expect(why(['B'], [], [])).toBe("left as a later attempt's");
   });
 
-  // Review round 2 (#8472).
   it('the name-collision route never deletes the new copy first under an orphaned reader', async () => {
     const h = harness();
     h.provider.create.mockRejectedValue(awsSdkError("Resource of type 'AWS::S3::Bucket' already exists."));

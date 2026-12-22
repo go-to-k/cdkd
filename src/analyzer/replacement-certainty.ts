@@ -28,3 +28,17 @@ export function updateReplacesForCertain(
   if (recordedType !== undefined && recordedType !== change.resourceType) return true;
   return (change.propertyChanges ?? []).some(isCertainReplacement);
 }
+
+/** By the row's flags alone: its values may still hold a mask, a reference or an intrinsic. */
+export function isPlainTemplateDiffRow(pc: PropertyChange): boolean {
+  return (
+    pc.replacementPropagated !== true &&
+    pc.inPlacePropagated !== true &&
+    pc.noEchoPromoted !== true &&
+    pc.maskedExpressionChanged !== true &&
+    pc.unsettled !== true &&
+    pc.readProvenancePromoted !== true &&
+    pc.updatePolicyReplacement !== true &&
+    pc.newValueKnownAfterDeploy !== true
+  );
+}

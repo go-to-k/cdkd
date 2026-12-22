@@ -1,3 +1,4 @@
+import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -14,7 +15,6 @@ import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-pr
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import {
   acceptedCreateOnlyDropsOf,
-  type PropertyChange,
   type ResourceChange,
   type ResourceState,
 } from '../../../types/state.js';
@@ -566,19 +566,6 @@ export async function compareWithRecord(
     readOnce,
     provenChangedAt,
   };
-}
-
-function isPlainTemplateDiffRow(pc: PropertyChange): boolean {
-  return (
-    pc.replacementPropagated !== true &&
-    pc.inPlacePropagated !== true &&
-    pc.noEchoPromoted !== true &&
-    pc.maskedExpressionChanged !== true &&
-    pc.unsettled !== true &&
-    pc.readProvenancePromoted !== true &&
-    pc.updatePolicyReplacement !== true &&
-    pc.newValueKnownAfterDeploy !== true
-  );
 }
 
 export type ComparedUpdate = Awaited<ReturnType<typeof compareWithRecord>>;

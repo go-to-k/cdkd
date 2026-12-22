@@ -104,51 +104,76 @@ F0=$(streams)
 C0=$(created)
 [ -n "${C0}" ] && [ "${C0}" != "None" ] || { echo "FAIL: no creationTime for ${LOG_GROUP}" >&2; exit 1; }
 STREAM_KEY=$(record_key ChildStream)
+GEN_STREAM_KEY=$(record_key GeneratedChildStream)
+GEN_PARAM_KEY=$(record_key GeneratedNameParam)
 [ -n "${STREAM_KEY}" ] || { echo "FAIL: no AWS::Logs::LogStream record after phase 1" >&2; exit 1; }
 echo "    OK: log group ${LOG_GROUP} with its log stream"
 G0=$(gen_group)
 [ -n "${G0}" ] || { echo "FAIL: no GeneratedLogGroup record after phase 1" >&2; exit 1; }
 printf '%s\n' "${G0}" >>"${GEN_IDS_FILE}"
 V0=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Value --output text)
+PV0=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Version --output text)
 [ "${V0}" = "${G0}" ] || { echo "FAIL: phase 1: ${GEN_PARAM} holds ${V0}, expected ${G0}" >&2; exit 1; }
 echo "    OK: generated-name log group ${G0}, named by ${GEN_PARAM}"
 
-echo "==> Phase 2: THE ARM -- change the class; the update-failure fallback re-creates the log group"
-# The plan must name the log group, or the NO_CHANGE check on the stream passes on an empty diff.
-PLAN=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
+echo "==> Phase 2: THE ARM -- change the class; the planned replacement re-creates the log groups"
+PLAN=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 \
+  | sed $'s/\x1b\\[[0-9;]*m//g') || {
   printf '%s\n' "${PLAN}" >&2
   echo "FAIL: premise: cdkd diff failed" >&2
   exit 1
 }
-grep -q "ParentLogGroup" <<<"${PLAN}" || {
-  printf '%s\n' "${PLAN}" >&2
-  echo "FAIL: premise: the diff does not list ParentLogGroup; the class change is not in the plan" >&2
-  exit 1
-}
-grep -q "${STREAM_KEY}" <<<"${PLAN}" && {
-  printf '%s\n' "${PLAN}" >&2
-  echo "FAIL: premise: the diff lists ${STREAM_KEY}; it must be NO_CHANGE so only the fallback can lose it" >&2
-  exit 1
-}
-grep -q "GeneratedLogGroup" <<<"${PLAN}" || {
-  printf '%s\n' "${PLAN}" >&2
-  echo "FAIL: premise: the diff does not list GeneratedLogGroup; its class change is not in the plan" >&2
-  exit 1
-}
-for reader in GeneratedChildStream GeneratedNameParam; do
-  grep -q "${reader}" <<<"${PLAN}" && {
+# The resource header and the property name are sentinels: a reworded plan fails, never reads as unplanned.
+plan_row() {
+  local block row
+  block=$(awk -v id="$1" '/^ *\[[-+~]\] / { inblk = ($2 == id); if (inblk) print; next } inblk { print }' <<<"${PLAN}")
+  [ -n "${block}" ] || {
     printf '%s\n' "${PLAN}" >&2
-    echo "FAIL: premise: the diff lists ${reader}; it must be NO_CHANGE so only the fallback's replacement can move it (issue #7081)" >&2
-    exit 1
+    echo "FAIL: premise: the diff prints no [~] row for $1 (plan above)" >&2
+    return 1
   }
-done
+  row=$(grep -E "^ +- $2:" <<<"${block}" || true)
+  [ -n "${row}" ] || {
+    printf '%s\n' "${block}" >&2
+    echo "FAIL: premise: the diff lists $1 but no $2 row under it (block above)" >&2
+    return 1
+  }
+  printf '%s\n' "${row}"
+}
+plan_marks() {
+  local id="$1" prop="$2" row m
+  shift 2
+  row=$(plan_row "${id}" "${prop}") || exit 1
+  for m in "$@"; do
+    grep -qF "${m}" <<<"${row}" || {
+      echo "FAIL: premise: the diff's ${prop} row for ${id} lacks ${m}: ${row}" >&2
+      exit 1
+    }
+  done
+}
+plan_marks ParentLogGroup LogGroupClass '[requires replacement]'
+plan_marks "${STREAM_KEY}" LogGroupName '[may require replacement]' '[replacement propagated]'
+plan_marks GeneratedLogGroup LogGroupClass '[requires replacement]'
+plan_marks "${GEN_STREAM_KEY}" LogGroupName '[may require replacement]' '[replacement propagated]'
+plan_marks "${GEN_PARAM_KEY}" Value '[replacement propagated]'
+# --replace: the fixed-name log group cannot be created before the old one is deleted.
 OUT=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
-  --replace --force-stateful-recreation --yes 2>&1) || {
+  --replace --force-stateful-recreation --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g') || {
   printf '%s\n' "${OUT}" >&2
   echo "FAIL: the reclass deploy failed" >&2
   exit 1
 }
 printf '%s\n' "${OUT}"
+for g in ParentLogGroup GeneratedLogGroup; do
+  grep -qF "Replacing ${g} (AWS::Logs::LogGroup) - immutable properties changed: LogGroupClass" <<<"${OUT}" || {
+    echo "FAIL: premise: the deploy did not replace ${g} through LogGroupClass (output above)" >&2
+    exit 1
+  }
+done
+grep -qF "Replacing ${STREAM_KEY} (AWS::Logs::LogStream) - stored in ParentLogGroup, which was re-created under the same id" <<<"${OUT}" || {
+  echo "FAIL: the deploy did not name ParentLogGroup as the reason ${STREAM_KEY} was replaced (output above)" >&2
+  exit 1
+}
 C1=$(created)
 [ -n "${C1}" ] && [ "${C1}" != "None" ] && [ "${C1}" != "${C0}" ] || { echo "FAIL: premise: the log group was not re-created (creationTime ${C0} -> ${C1:-<none>})" >&2; exit 1; }
 CLASS=$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
@@ -162,7 +187,7 @@ echo "    OK: log group re-created under the new class; its log stream is back"
 
 G1=$(gen_group)
 printf '%s\n' "${G1}" >>"${GEN_IDS_FILE}"
-[ -n "${G1}" ] && [ "${G1}" != "${G0}" ] || { echo "FAIL: premise: the generated-name log group kept its name ${G0} across the fallback replacement; the arm needs a new id (issue #7081)" >&2; exit 1; }
+[ -n "${G1}" ] && [ "${G1}" != "${G0}" ] || { echo "FAIL: premise: the generated-name log group kept its name ${G0} across its replacement; the arm needs a new id (issue #7081)" >&2; exit 1; }
 GEN_CLASS=$(aws logs describe-log-groups --log-group-name-prefix "${G1}" --region "${REGION}" \
   --query "logGroups[?logGroupName=='${G1}'].logGroupClass | [0]" --output text)
 [ "${GEN_CLASS}" = "INFREQUENT_ACCESS" ] || { echo "FAIL: premise: the replacement log group ${G1} has class ${GEN_CLASS}" >&2; exit 1; }
@@ -170,7 +195,10 @@ OLD_LEFT=$(aws logs describe-log-groups --log-group-name-prefix "${G0}" --region
   --query "length(logGroups[?logGroupName=='${G0}'])" --output text)
 [ "${OLD_LEFT}" = "0" ] || { echo "FAIL: premise: the replaced log group ${G0} still exists" >&2; exit 1; }
 V1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Value --output text)
-[ "${V1}" = "${G1}" ] || { echo "FAIL: SSM parameter ${GEN_PARAM} holds ${V1} after the fallback replaced the generated-name log group ${G0} -> ${G1}; expected the new name (issue #7081)" >&2; exit 1; }
+PV1=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Parameter.Version --output text)
+# A re-created parameter starts again at version 1.
+[ "${PV1}" -gt "${PV0}" ] || { echo "FAIL: ${GEN_PARAM} is at version ${PV1} after the replacement (was ${PV0}); expected an in-place update to raise it" >&2; exit 1; }
+[ "${V1}" = "${G1}" ] || { echo "FAIL: SSM parameter ${GEN_PARAM} holds ${V1} after the replacement of the generated-name log group ${G0} -> ${G1}; expected the new name (issue #7081)" >&2; exit 1; }
 V1_STATE=$(record_field GeneratedNameParam .properties.Value)
 [ "${V1_STATE}" = "${G1}" ] || { echo "FAIL: state records ${GEN_PARAM}'s value as ${V1_STATE}, expected ${G1} (issue #7081)" >&2; exit 1; }
 GEN_STREAMS=$(aws logs describe-log-streams --log-group-name "${G1}" --log-stream-name-prefix "${STREAM_NAME}" \
@@ -194,4 +222,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — fallback-recreate-children (a fallback re-create's log stream comes back; a new-id replacement's readers follow it)"
+echo "[verify] PASS — fallback-recreate-children (a re-created log group's stream comes back; a new-id replacement's readers follow it)"

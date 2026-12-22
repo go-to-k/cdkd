@@ -18,27 +18,27 @@
                   apply the same Cloud Control patch. The caller chooses
                   the previous/desired pair; replay may read the live
                   model. Cloud Control generates operations from that
-                  pair (cloud-control/update.ts:280).
+                  pair (cloud-control/update.ts:255).
      TextPatch    Before #8325, removes only the paths the previous side
                   names. ClearAliases adds both paths for a removed text
                   field when neither is declared on the desired side
-                  (cc-cognito-removals.ts:136).
+                  (cc-cognito-removals.ts:128).
      VerificationPatch  Before #8326, removes the verification setting
                   when omitted. KeepLastVerification keeps it if the
                   desired side has no remaining MFA factor setting
-                  (cc-top-level-removals.ts:778,
-                  cc-top-level-removals-batch-8.ts:210).
+                  (cc-top-level-removals.ts:622,
+                  cc-top-level-removals-batch-8.ts:202).
      CaptureTags  A tag update observes the live verification setting,
                   including a value set outside the stack.
      AddFactor    After the declaration was removed, adding
                   WebAuthnFactorConfiguration: SINGLE_FACTOR clears the
                   omitted setting when the live value still agrees with
                   the earlier confirmed observation
-                  (cc-cognito-removals.ts:101).
+                  (cc-cognito-removals.ts:93).
      Replay       Restore the saved setting when the live value still
                   matches the effect of the failed update: unset after
                   adding the factor, or the explicitly written value
-                  (cc-cognito-removals.ts:39). A factor added by the
+                  (cc-cognito-removals.ts:38). A factor added by the
                   update remains an addition if replay copied it into
                   the restored bag (replay-revert.ts:839, replay-failed.ts:809).
 

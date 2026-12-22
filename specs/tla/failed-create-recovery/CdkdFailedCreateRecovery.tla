@@ -19,16 +19,16 @@
      Handler  create.ts:141 waitForOperation; its FAILED event with no
               identifier is caught at create.ts:154
               recoverFailedCreateIdentifier (Recover = TRUE)
-     Gate     failed-create-recovery.ts:163 only a code that leaves open
+     Gate     failed-create-recovery.ts:104 only a code that leaves open
               that the handler acted is read
-     Read     failed-create-recovery.ts:227 one DescribeType per poll;
-              :242 a TimeCreated at or after acceptance (less the clock
-              skew, :187) is adopted; :252 an older one is polled like a
+     Read     failed-create-recovery.ts:159 one DescribeType per poll;
+              :174 a TimeCreated at or after acceptance (less the clock
+              skew, :127) is adopted; :182 an older one is polled like a
               miss (PollOnOlder = TRUE)
-     Wait     failed-create-recovery.ts:257 the bound (Budget polls) and
-              :259 one pause between reads; at the bound or on a Ctrl-C the
+     Wait     failed-create-recovery.ts:187 the bound (Budget polls) and
+              :189 one pause between reads; at the bound or on a Ctrl-C the
               type is named as possibly this request's, with the rule to
-              check it by (:278)
+              check it by (:208)
 
    AWS traits (per run):
      acted     the handler's ActivateType succeeded before it failed
@@ -47,7 +47,7 @@
        timestamp rule cannot tell that writer from this request, and the
        successful create's upsert has the same exposure.
      - A code the engine replays (handler Throttling, or an ambiguous code
-       whose text matches a retry pattern; failed-create-recovery.ts:190)
+       whose text matches a retry pattern; failed-create-recovery.ts:128)
        is outside the model: one read, a warning naming the type, and a
        successful replay's upsert records it.
 

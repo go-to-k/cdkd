@@ -1,13 +1,3 @@
-/**
- * go-to-k/cdkd#6120: the rollback twin of go-to-k/cdkd#6117's cleanup. A
- * rollback `update()` whose provider moved the resource to another physical
- * id and left the id it moved off live (`oldPhysicalIdLeftForCleanup`: a
- * custom resource whose handler answered a new `PhysicalResourceId`) leaves
- * that id with the handler. CloudFormation sends it a `Delete` in
- * `UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS`, once the rollback has
- * completed; so does cdkd, from the queue below, which a replay runs after
- * its last op.
- */
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -31,40 +21,22 @@ import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
-/** One id a rollback `update()` moved off, waiting for the end of the replay. */
 interface MovedIdCleanup {
   readonly logicalId: string;
-  /** The record the rollback `update()` was sent to: the id moved off. */
   readonly sent: ResourceState;
   readonly provider: ResourceProvider;
   readonly provisionedBy: 'sdk' | 'cc-api' | undefined;
-  /** Set when the id is kept in `supersededResources` until its delete settles. */
   readonly superseded: SupersededResourceRecord | undefined;
   readonly secrets: RecordedSecretValues;
   readonly mask: MaskerFn;
 }
 
-/**
- * The ids a replay's rollback `update()`s moved off, deleted after its last
- * op. `onSuperseded` / `onSupersededSettled` are the driver's
- * `supersededResources` writers (go-to-k/cdkd#5111), as for a deferred
- * reverse-replacement delete; absent, the id is kept in memory only.
- */
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
-  /** Answers `true` when it forgot an entry, so a caller saves only then. */
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
 }
 
-/**
- * The hooks are optional because a driver whose save does not carry
- * `supersededResources` has none to give; without them the id is kept in
- * memory only, so a run killed between the revert and the delete leaves it
- * untracked (a failed delete is named on a line and an event). The rollback
- * drivers (the automatic rollback, `cdkd rollback`, a nested child's revert)
- * pass them; the journaled-orphan replay does not.
- */
 export function newMovedIdCleanupQueue(hooks: {
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => unknown) | undefined;
@@ -77,20 +49,15 @@ export function newMovedIdCleanupQueue(hooks: {
 }
 
 /**
- * A rollback driver's options for a segment's replays (spread into each):
- * the driver's superseded writers, plus ONE shared queue when the segment has
- * completed ops, so an id a `--revert-failed` update moved off is deleted
- * only after those are reverted too (the rollback's cleanup phase). The
- * failed-op replay runs it itself only when interrupted (nothing is sent).
+ * One queue per segment: an id a --revert-failed update moved off is deleted only after completed
+ * ops revert too.
  */
 export function segmentCleanupOptions(
   shared: boolean,
   host: Pick<StackState, 'supersededResources'>,
   /**
-   * The state the run loaded, whose entries the save carries. A settled
-   * id an earlier deploy already recorded there (stacked segments) leaves it
-   * too, or the save would carry it and the next deploy would send a deleted
-   * id its Delete again.
+   * Settled entries must leave `base` too, or the save carries them and the next deploy re-sends
+   * Delete.
    */
   base?: Pick<StackState, 'supersededResources'>
 ): {
@@ -101,7 +68,6 @@ export function segmentCleanupOptions(
   const hooks = {
     onSuperseded: (entry: SupersededResourceRecord) => addSuperseded(host, entry),
     onSupersededSettled: (entry: SupersededResourceRecord) => {
-      // By the resource, not the entry: an earlier replay or deploy may have recorded it.
       let removed = false;
       for (const list of base === undefined ? [host] : [host, base]) {
         for (const own of supersededResourcesOf(list)) {
@@ -117,18 +83,8 @@ export function segmentCleanupOptions(
 }
 
 /**
- * Called by a rollback UPDATE arm right after it recorded the `update()`'s
- * answer and BEFORE its `afterOp` save: when the provider moved the resource
- * off the id the update was sent to and left that id live, queue its delete.
- *
- * - `UpdateReplacePolicy: Retain` on the record keeps it (no delete, a line
- *   naming it), as CloudFormation retains a replaced resource under it, and
- *   as go-to-k/cdkd#6117's deploy cleanup does. So does `Snapshot` unless
- *   `--skip-final-snapshot`: a custom resource takes no snapshot.
- * - Otherwise the record moved off is reported as superseded first, so a run
- *   killed before the delete leaves it for the next deploy or `cdkd destroy`
- *   (only a record a later run can delete: `canRecordSuperseded`, which
- *   refuses one holding a NoEcho mask).
+ * Retain (and Snapshot without --skip-final-snapshot) keeps the old id; else record it superseded
+ * BEFORE the delete.
  */
 export function queueMovedIdCleanup(
   queue: MovedIdCleanupQueue | undefined,
@@ -136,11 +92,9 @@ export function queueMovedIdCleanup(
     ctx: Pick<RollbackExecutorContext, 'logger' | 'skipFinalSnapshot'>;
     result: Pick<RollbackReplayResult, 'warnings'>;
     mask: MaskerFn;
-    /** The records after the arm recorded the `update()`'s answer. */
     stateResources: Record<string, ResourceState>;
   },
   op: { logicalId: string },
-  /** The record the rollback `update()` was sent to. */
   sent: ResourceState,
   answer: Pick<ResourceUpdateResult, 'oldPhysicalIdLeftForCleanup'> | undefined,
   route: {
@@ -205,15 +159,6 @@ export function queueMovedIdCleanup(
   );
 }
 
-/**
- * Send every queued delete, after the replay's last op. Never throws: a
- * failed or declined delete warns naming the id; a recorded one stays in
- * `supersededResources` for the next deploy, anything else is untracked (a
- * line and a `ROLLBACK_RESOURCE_SUCCEEDED` event name it). Interrupted,
- * nothing is sent: a recorded id is kept for the next deploy, an unrecorded
- * one is named as untracked. An id a record of the stack holds by then is
- * never deleted. A failed state save after a settled entry only warns.
- */
 export async function runMovedIdCleanups(
   queue: MovedIdCleanupQueue,
   scope: {
@@ -266,7 +211,6 @@ export async function runMovedIdCleanups(
       try {
         await afterOp?.(logicalId);
       } catch (saveError) {
-        // The next save writes it; the delete itself is settled.
         logger.warn(
           mask(
             `  Rollback: saving state after settling the physical id ${safe(logicalId)} moved ` +
@@ -294,15 +238,12 @@ export async function runMovedIdCleanups(
     }
     let deleted = false;
     try {
-      // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
-      // under the bags the delete prints under; the record stays as written.
       const sentProperties = await convertDeleteBag(
         sent.resourceType,
         sent.properties,
         [entry.secrets, ctx.logOnlyNeedlesFor?.(logicalId)],
         sent
       );
-      // go-to-k/cdkd#7532: retried as the deploy's delete is.
       const sendOutcome = () =>
         withReplayDeletePrinting(
           {
@@ -321,18 +262,14 @@ export async function runMovedIdCleanups(
               deletionPolicy: replacementDeletePolicy(sent.updateReplacePolicy),
               recordedAttributes: sent.attributes,
               recordedCreateOnlyDrops: sent.acceptedCreateOnlyDrops,
-              // go-to-k/cdkd#4043: a custom resource's delete skips, never
-              // sends, a payload still holding a NoEcho mask.
               recordedNoEchoLeaves: sent.noEchoLeaves,
-              // go-to-k/cdkd#6309: a custom resource's Delete payload types.
               recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
-              recordedCustomResourceStackId: sent.customResourceStackId, // #7400
+              recordedCustomResourceStackId: sent.customResourceStackId,
               maskSecrets: mask,
             })
         );
       const outcome = await deleteWithRollbackRetry(entry.provider, sendOutcome, logicalId, {
         logger,
-        // The queue reads an interrupt once, before it runs (`interrupted`).
         isInterrupted: undefined,
         mask,
       });
@@ -354,7 +291,6 @@ export async function runMovedIdCleanups(
       logger.warn(
         mask(
           `  Rollback: ${shownLogicalId(logicalId)} was restored, but deleting the physical id ` +
-            // go-to-k/cdkd#7635: cdkd's own constant clause.
             `it moved off (${shown}) failed: ${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, sent.physicalId)}. ` +
             (superseded !== undefined
               ? `${supersededKeptRemedy({ error: deleteError, resourceType: sent.resourceType, physicalId: sent.physicalId })}.`

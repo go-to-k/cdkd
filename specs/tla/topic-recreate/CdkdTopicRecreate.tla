@@ -25,15 +25,15 @@
      src/deployment/child-of-recreated-parent.ts
 
    Code map:
-     Sweep        delete.ts:39 (SDK route) and cloud-control/delete.ts:499
+     Sweep        delete.ts:35 (SDK route) and cloud-control/delete.ts:499
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
-                  (unsubscribe-before-delete.ts:137), the listing is read again
-                  (unsubscribe-before-delete.ts:66) and one still listed after
-                  the last pass refuses the delete (unsubscribe-before-delete.ts:70)
-     DeleteTopic  delete.ts:49 / Cloud Control DeleteResource; leaves `live`
+                  (unsubscribe-before-delete.ts:97), the listing is read again
+                  (unsubscribe-before-delete.ts:33) and one still listed after
+                  the last pass refuses the delete (unsubscribe-before-delete.ts:37)
+     DeleteTopic  delete.ts:45 / Cloud Control DeleteResource; leaves `live`
      CreateTopic  the re-create under the same name
-     ReChild      child-of-recreated-parent.ts:162: a new subscription,
+     ReChild      child-of-recreated-parent.ts:51: a new subscription,
                   recorded in place of the old record, the old one never
                   unsubscribed
      Destroy      the subscription's own delete (Unsubscribe of the recorded

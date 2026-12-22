@@ -90,7 +90,7 @@ the model changed so that an invariant that held on main no longer does.
 | `dag/S9` | `FlushRechecks = TRUE` (main: once its segment is written, the flush checks again and adds what settled meanwhile) | NoLostLearnedResource | holds (CI) — #7528 fixed |
 | `dag/S9-prefix` | as S9 with `FlushRechecks = FALSE` (main before #7539) | NoLostLearnedResource | **violated: #7528**, pre-fix witness |
 | `dag/S10` | `SuccessTail = TRUE` (the success path's end step by step: a re-save, the flush's takeOver, a final save that may fail, a force-quit between any two), `GuardStateBehind = TRUE` (main) | NoLostLearnedResource, SaveMonotone | holds (CI) — #7700 fixed |
-| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:448, :458): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
+| `dag/S10w` | as S10 with `Window = TRUE` (awaits between a create's record and `completedOperations.push`, create.ts:347, :357): the MBT dag sample's second config | NoLostLearnedResource, SaveMonotone | holds (CI) |
 | `dag/S10-prefix` | as S10 with `GuardStateBehind = FALSE` (main before #7700: takeOver at once, so a failed final save or a force-quit after it left a record a failed per-resource save dropped recorded nowhere) | NoLostLearnedResource | **violated: #7700**, pre-fix witness |
 | `dag/S7` | `Reports = FALSE` (a provider that breaks the sink contract) | NoLostResource | violated: assumption config — shows the provider contract (A3) is load-bearing |
 | `traits/R` | every trait combination; `RepointReaders = TRUE` (main: the replay re-points readers, #7723); `RbDelBudget = 3` (main: `deleteWithRollbackRetry`); `PreFlight = TRUE` (main: `refuseCreateBeforeDelete` before every destroy-then-create delete); `PreFlightReads = TRUE` (main: `refuseCreateAfterReadsBeforeDelete` after it); `RetryConflict = TRUE` (main: the provider re-sends a delete refused for a sibling's in-flight delete); a call-free refusal only (`RefuseRead = FALSE`) | P1, P2, P3rb, P3destroy, P4, RefusedReplacementKeepsOld, ReaderOnLiveCopy | holds (CI) — #7532, #7619 / #7627, #7653, #7723 fixed |
@@ -528,14 +528,14 @@ AWS tick, and a pre-flight that passes.
     refusal.
   - The sample is drawn from `dag/S10` (`Window = FALSE`) and `dag/S10w`
     (`Window = TRUE`). In S10w, every create's post-create window is the
-    harness's held `establishNoEchoEchoFidelity` (create.ts:454). A step that
+    harness's held `establishNoEchoEchoFidelity` (create.ts:347). A step that
     completes the create releases that window, and a failure after its record
     rejects it.
   - Filters:
     - `same-turn` (code order): a dispatch or save start the code makes in the
       turn that enabled it.
     - `record-at-once` (code order, S10w): a returned create is recorded in
-      the same turn (create.ts:354-450).
+      the same turn (create.ts:274-343).
     - `call-completes-at-once` (MODEL CONFIG, S10 only): completing in the
       call's turn is S10's `Window = FALSE`. The code's awaits there are
       S10w's.
