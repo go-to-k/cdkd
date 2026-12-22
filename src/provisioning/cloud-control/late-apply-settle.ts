@@ -13,9 +13,13 @@ import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
-import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
+import { SEGMENT_TYPE, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES, withListedTags } from './service-tag-types.js';
-import { unprovenTagKeys, unprovenTagsWarning } from './rollback-tag-ownership.js';
+import {
+  serviceTagBaseline,
+  unprovenTagKeys,
+  unprovenTagsWarning,
+} from './rollback-tag-ownership.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
@@ -221,7 +225,7 @@ export async function confirmLateApplyRevert(
     lastLive = live;
     const previous =
       live && serviceTagged
-        ? segmentTagBaseline(input.previous ?? {}, desired, live, context)
+        ? serviceTagBaseline(input.previous ?? {}, desired, live, context)
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
           : undefined;

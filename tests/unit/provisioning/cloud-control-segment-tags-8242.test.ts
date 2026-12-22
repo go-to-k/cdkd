@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { fakeAttempts } from './fake-attempts.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
-import { segmentTagBaseline } from '../../../src/provisioning/cloud-control/segment-tags.js';
+import { serviceTagBaseline } from '../../../src/provisioning/cloud-control/rollback-tag-ownership.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 const cc = vi.fn();
@@ -173,7 +173,7 @@ describe('Customer Profiles tag-only updates (#8242)', () => {
   it('removes no unrecorded tag when the live tags are unreadable (#8876)', () => {
     const previous = { Tags: [oldTag, external] };
     const context = { previousIsAttempted: true as const };
-    const baseline = segmentTagBaseline(previous, { Tags: [oldTag] }, { Tags: [{ Key: 'other' }] }, context);
+    const baseline = serviceTagBaseline(previous, { Tags: [oldTag] }, { Tags: [{ Key: 'other' }] }, context);
     expect(baseline['Tags']).toEqual([oldTag]);
   });
 

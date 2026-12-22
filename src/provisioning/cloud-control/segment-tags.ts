@@ -1,12 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import type { UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { planTagDiff, readTagList } from '../tag-list.js';
-import { withoutUnprovenTags } from './rollback-tag-ownership.js';
 import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
@@ -25,31 +23,6 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
       );
     })
   );
-}
-
-/**
- * A failed update's accepted tag additions can appear after settleUnsettledPrevious reads, so
- * resend just those live keys.
- */
-export function segmentTagBaseline(
-  previous: Model,
-  desired: Model,
-  live: Model,
-  context?: UpdateContext
-): Model {
-  previous = withoutUnprovenTags(previous, desired, context);
-  const attempted = context?.unsettledItems?.get('Tags');
-  const recorded = readTagList(previous['Tags'], 'recorded');
-  const held = readTagList(live['Tags'], 'recorded');
-  if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
-  if (!attempted?.size) return previous;
-  const additions = held.tags.filter(
-    ({ Key }) =>
-      attempted.has(Key) && isUsableAttemptedName(Key) && !recorded.tags.some((t) => t.Key === Key)
-  );
-  return additions.length
-    ? { ...previous, Tags: [...((previous['Tags'] as unknown[]) ?? []), ...additions] }
-    : previous;
 }
 
 export function segmentTagsHeld(previous: unknown, desired: unknown, live: unknown): boolean {
@@ -137,7 +110,6 @@ export async function applySegmentTags(input: {
     resourceType: SEGMENT_TYPE,
     noun: 'segment',
     service: 'Customer Profiles',
-    previous: segmentTagBaseline(input.previous, desired, before, context),
     before,
     open: async () => {
       const { CustomerProfilesClient, TagResourceCommand, UntagResourceCommand } =

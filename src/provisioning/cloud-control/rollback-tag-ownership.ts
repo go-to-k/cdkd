@@ -1,3 +1,4 @@
+import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
@@ -22,6 +23,32 @@ export function unprovenTagKeys(
   if (attempted === undefined || restored === undefined) return [];
   const added = context.unsettledItems?.get('Tags');
   return [...attempted].filter((key) => !restored.has(key) && added?.has(key) !== true);
+}
+
+/**
+ * The tags to diff the template against, for every type whose tags a service step changes.
+ * A failed update's accepted tag additions can appear after settleUnsettledPrevious reads, so
+ * resend just those live keys.
+ */
+export function serviceTagBaseline(
+  previous: Record<string, unknown>,
+  desired: Model,
+  live: Model,
+  context?: UpdateContext
+): Record<string, unknown> {
+  previous = withoutUnprovenTags(previous, desired, context);
+  const attempted = context?.unsettledItems?.get('Tags');
+  const recorded = readTagList(previous['Tags'], 'recorded');
+  const held = readTagList(live['Tags'], 'recorded');
+  if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
+  if (!attempted?.size) return previous;
+  const additions = held.tags.filter(
+    ({ Key }) =>
+      attempted.has(Key) && isUsableAttemptedName(Key) && !recorded.tags.some((t) => t.Key === Key)
+  );
+  return additions.length
+    ? { ...previous, Tags: [...((previous['Tags'] as unknown[]) ?? []), ...additions] }
+    : previous;
 }
 
 export function withoutUnprovenTags(

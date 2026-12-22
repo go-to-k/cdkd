@@ -8,7 +8,6 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
-import { segmentTagBaseline } from './segment-tags.js';
 import {
   applyServiceTags,
   desiredServiceTags,
@@ -297,7 +296,6 @@ export async function applyTypeTags(
       resourceType,
       noun: type.noun,
       service: type.service,
-      previous: segmentTagBaseline(input.previous, input.desired, held ?? before, input.context),
       before: held ?? before,
       open: () => type.open(region, physicalId),
       ...(list && {

@@ -786,7 +786,10 @@ export async function applyUpdateInIdLogScope(
           `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
-        result.leftUnsettled = unappliedTopLevelNames([...unapplied, ...stepUnapplied]);
+        result.leftUnsettled = unappliedTopLevelNames([
+          ...unapplied,
+          ...(result.leftUnsettled ?? []).map((name) => [name]),
+        ]);
       }
       const cleared = await settleClearedSiblings({
         logicalId,

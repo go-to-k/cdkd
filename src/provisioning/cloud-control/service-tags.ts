@@ -13,6 +13,7 @@ import {
   tagPlanWarning,
 } from '../tag-list.js';
 import { neverReachedAws } from '../never-reached-aws.js';
+import { serviceTagBaseline } from './rollback-tag-ownership.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 type Model = Record<string, unknown>;
@@ -116,7 +117,8 @@ export function desiredServiceTags(
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
-  const { previous, before, live, context } = input;
+  const { before, live, context } = input;
+  const previous = serviceTagBaseline(input.previous, input.desired, before, context);
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
