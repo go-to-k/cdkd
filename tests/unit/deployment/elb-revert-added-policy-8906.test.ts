@@ -440,9 +440,11 @@ describe('the automatic rollback hands the failed update values to the revert (g
     });
   });
 
-  it('passes none for another type: only the Classic ELB revert reads them', async () => {
+  it('another type gets the whole attempted bag; only Classic ELB filters it to what it owned', async () => {
     const context = await replay(ATTEMPTED, { type: 'AWS::OpenSearchService::Domain' });
-    expect(context).not.toHaveProperty('unsettledForwardValues');
+    expect(context.unsettledForwardValues).toEqual(ATTEMPTED);
+    const elb = await replay(ATTEMPTED, { preWrite: PRE_ST9 });
+    expect(elb.unsettledForwardValues?.['Policies']).toEqual([PP, ST]);
   });
 
   it('leaves out a key an earlier failed deploy left unsettled, on a late success', async () => {
