@@ -124,7 +124,7 @@ output() { # usage: output <name>
 }
 live() { # one line per object, with the ids AWS mints anew when the object is lost and re-made
   local subscriptions
-  subscriptions="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" --output json </dev/null)"
+  subscriptions="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" --output json </dev/null)" || return 1
   jq -r --arg queue "${QUEUE_ARN}" '"subscription " + ([.Subscriptions[] | select(.Endpoint == $queue) | .SubscriptionArn] | join(","))' <<<"${subscriptions}"
   ec2 describe-addresses --allocation-ids "${ALLOCATION_ID}" --output json |
     jq -r '.Addresses[0] | "address " + (.InstanceId // "none")'
@@ -162,6 +162,7 @@ failing_deploy() { # usage: failing_deploy <phase> [args...]
   shift
   out="$(CDKD_TEST_FAIL=true cdkd "${phase}" deploy --yes "$@" 2>&1)" || rc=$?
   printf '%s\n' "${out}"
+  DEPLOY_OUT="${out}"
   [ "${rc}" != 0 ] || { echo "FAIL: the deploy with the invalid queue succeeded" >&2; exit 1; }
   grep -q 'FailingQueue' <<<"${out}" || { echo "FAIL: the deploy failed for another reason than the invalid queue" >&2; exit 1; }
 }
@@ -204,7 +205,17 @@ expect_present "after the move back"
 expect_records separate "after the move back"
 expect_no_drift separate "after the move back"
 
-echo "==> Phase 6: destroy"
+echo "==> Phase 6: a failed deploy that moves the subnet to another block leaves no undeclared block"
+OLD_BLOCK="$(live | sed -n 's/^block subnet-cidr-assoc-[^ ]* //p')"
+[ -n "${OLD_BLOCK}" ] || { echo "FAIL: could not read the subnet's block" >&2; exit 1; }
+failing_deploy other-block
+grep -q 'Rollback: Restoring Subnet' <<<"${DEPLOY_OUT}" ||
+  { echo "FAIL: the rollback did not restore the subnet: its update was not part of the failed deploy" >&2; exit 1; }
+expect_records separate "after the rollback of the other block"
+# The deploy took the old block off the subnet, and only the old block is declared again.
+expect "the subnet's block after the rollback" "$(live | grep '^block ')" "block "
+
+echo "==> Phase 7: destroy"
 cdkd separate destroy --force
 assert_gone "VPC ${VPC_ID} still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 ec2 wait volume-deleted --volume-ids "${VOLUME_ID}"

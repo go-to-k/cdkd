@@ -33,7 +33,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { definedAttributes } from '../../attribute-map.js';
-import { ANY_MEMBER, leftToInlineChild } from '../../inline-parent-holders.js';
+import { inlineChildHold, leftToInlineChild } from '../../inline-parent-holders.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   SUBNET_CREATE_ONLY_SENT,
@@ -609,20 +609,16 @@ async function updateSubnetInPlace(
     const restore = new Set<SubnetDetachAttribute>();
     const restoreCleared = new Set<SubnetDetachAttribute>();
     let swapped = false;
+    const blockChild = 'AWS::EC2::SubnetCidrBlock';
+    const blockHold =
+      prepared['Ipv6CidrBlock'] === undefined
+        ? inlineChildHold(blockChild, logicalId, physicalId, previousProperties['Ipv6CidrBlock'])
+        : undefined;
     if (
       !keptIpv6 &&
       (prepared['Ipv6CidrBlock'] !== previousProperties['Ipv6CidrBlock'] ||
         context?.unsettledProperties?.has('Ipv6CidrBlock')) &&
-      !(
-        prepared['Ipv6CidrBlock'] === undefined &&
-        leftToInlineChild(
-          'AWS::EC2::SubnetCidrBlock',
-          logicalId,
-          physicalId,
-          ANY_MEMBER,
-          this.logger
-        )
-      )
+      !leftToInlineChild(blockChild, logicalId, blockHold, this.logger)
     ) {
       const cleared = await this.updateSubnetIpv6CidrBlock(
         logicalId,
@@ -630,7 +626,9 @@ async function updateSubnetInPlace(
         resourceType,
         prepared['Ipv6CidrBlock'] as string | undefined,
         true,
-        context?.markUnsettled
+        context?.markUnsettled,
+        undefined,
+        (live) => leftToInlineChild(blockChild, logicalId, blockHold, this.logger, [live])
       );
       swapped = true;
       for (const attribute of cleared) {

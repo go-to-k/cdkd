@@ -193,9 +193,12 @@ describe('identities the record can spell another way', () => {
       inlineParentHold(type, 'Child', child).kind
     );
 
-  it('an address named by its public IP, and one associated through a network interface', () => {
+  it('an address named by its public IP; one associated through a network interface needs a live read', () => {
     expect(hold('AWS::EC2::EIPAssociation', { EIP: '192.0.2.1', InstanceId: 'i-1' }, 'i-1')).toBe('held');
-    expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', NetworkInterfaceId: 'eni-1' }, 'i-1')).toBe('held');
+    expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', NetworkInterfaceId: 'eni-1' }, 'i-1')).toBe('unreadable');
+    expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', InstanceId: 'i-1', NetworkInterfaceId: 'eni-1' }, 'i-1')).toBe('unreadable');
+    expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', InstanceId: 'i-2', NetworkInterfaceId: 'eni-1' }, 'i-1')).toBe('none');
+    expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', NetworkInterfaceId: 'eni-1' }, undefined)).toBe('none');
     expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-2', InstanceId: 'i-1' }, 'i-1')).toBe('none');
   });
   it('a subnet block allocated from a pool, and a volume under another device', () => {
@@ -206,6 +209,34 @@ describe('identities the record can spell another way', () => {
   });
   it('a redacted parent reference matches nothing', () => {
     expect(hold('AWS::SNS::Subscription', { TopicArn: '***', Protocol: 'sqs', Endpoint: Q }, [{ Protocol: 'sqs', Endpoint: Q }])).toBe('none');
+  });
+});
+
+describe('an association through a network interface', () => {
+  const type = 'AWS::EC2::EIPAssociation';
+  const run = (live: () => Promise<unknown>) => {
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeAddressesCommand' ? live() : refuse()()
+    );
+    const child = { AllocationId: 'eipalloc-1', NetworkInterfaceId: 'eni-1' };
+    const records = { Child: record(type, 'eipassoc-1', child), Parent: parentRecord(type, 'i-1') };
+    return withStackRecords(deployView(records, ['Child']), () =>
+      new CloudControlProvider().delete('Child', 'eipassoc-1', type, child).catch(() => undefined)
+    );
+  };
+  it.each([
+    ['is left when the live address is on the instance the parent declares', { InstanceId: 'i-1' }, false],
+    ['is deleted when the live address is on another instance', { InstanceId: 'i-9' }, true],
+    ['is deleted when the live address is on no instance', { NetworkInterfaceId: 'eni-1' }, true],
+  ])('%s', async (_what, address, deleted) => {
+    await run(async () => ({ Addresses: [address] }));
+    expect(names().includes('DeleteResourceCommand')).toBe(deleted);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+  it('is deleted with a warning when the read fails', async () => {
+    await run(refuse('UnauthorizedOperation'));
+    expect(names()).toContain('DeleteResourceCommand');
+    expect(log.warn.mock.calls.flat().join()).toContain('could not tell');
   });
 });
 
@@ -266,36 +297,100 @@ describe("the parent's revert while the separate resource's record still exists"
     expect(names()).toContain('UnsubscribeCommand');
   });
 
-  it('EIP: does not disassociate an address a surviving association names', async () => {
-    const run = (records: typeof none) => {
-      send.mockReset();
-      send.mockResolvedValue({ Addresses: [{ AssociationId: 'eipassoc-1' }] });
-      return withStackRecords(records, () =>
-        new EC2Provider().update('Parent', '192.0.2.1|eipalloc-1', 'AWS::EC2::EIP', {}, { InstanceId: 'i-1' })
-      );
-    };
-    await run(view('AWS::EC2::EIPAssociation'));
-    expect(names()).toEqual([]);
-    await run(view('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', InstanceId: 'i-2' }));
-    expect(names()).toEqual([]);
-    await run(view('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-2', InstanceId: 'i-1' }));
-    expect(names()).toContain('DisassociateAddressCommand');
+  const EIP = '192.0.2.1|eipalloc-1';
+  it.each([
+    // [child, live association, the address is kept, AWS is asked]
+    ['the instance the parent dropped', { InstanceId: 'i-1' }, { AssociationId: 'eipassoc-9' }, true, false],
+    ['another instance', { InstanceId: 'i-2' }, { AssociationId: 'eipassoc-9' }, false, true],
+    ['an interface the address is on', { NetworkInterfaceId: 'eni-1' }, { AssociationId: 'eipassoc-9', NetworkInterfaceId: 'eni-1' }, true, true],
+    ['an interface, under its own association', { NetworkInterfaceId: 'eni-1' }, { AssociationId: 'eipassoc-1' }, true, true],
+    ['an interface the address left', { NetworkInterfaceId: 'eni-1' }, { AssociationId: 'eipassoc-9', NetworkInterfaceId: 'eni-2' }, false, true],
+    ['a redacted instance', { InstanceId: '***' }, { AssociationId: 'eipassoc-9' }, false, true],
+  ])('EIP: a surviving association naming %s', async (_what, target, live, kept, asked) => {
+    send.mockResolvedValue({ Addresses: [live] });
+    await withStackRecords(view('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-1', ...target }), () =>
+      new EC2Provider().update('Parent', EIP, 'AWS::EC2::EIP', {}, { InstanceId: 'i-1' })
+    );
+    expect(names().includes('DisassociateAddressCommand')).toBe(!kept);
+    expect(names().includes('DescribeAddressesCommand')).toBe(asked);
   });
 
-  it('Subnet: does not detach the block a surviving SubnetCidrBlock names, and still changes a declared one', async () => {
+  const A = '2001:db8:0:1::/64';
+  const B = '2001:db8:0:2::/64';
+  const FROM_POOL = { SubnetId: 'subnet-1', Ipv6NetmaskLength: 64 };
+  it.each([
+    ['the block the parent dropped', { SubnetId: 'subnet-1', Ipv6CidrBlock: A }, A, 'subnet-cidr-assoc-9', true],
+    ['another block', { SubnetId: 'subnet-1', Ipv6CidrBlock: A }, B, 'subnet-cidr-assoc-9', false],
+    ['a pool, under its own association', FROM_POOL, B, 'subnet-cidr-assoc-1', true],
+    ['a pool, its association gone', FROM_POOL, B, 'subnet-cidr-assoc-9', false],
+  ])('Subnet: a surviving SubnetCidrBlock naming %s', async (_what, child, dropped, liveId, kept) => {
+    let associated = true;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'DisassociateSubnetCidrBlockCommand') associated = false;
+      return {
+        Subnets: [
+          {
+            SubnetId: 'subnet-1',
+            Ipv6CidrBlockAssociationSet: [
+              { AssociationId: liveId, Ipv6CidrBlock: dropped, Ipv6CidrBlockState: { State: associated ? 'associated' : 'disassociated' } },
+            ],
+          },
+        ],
+      };
+    });
+    await withStackRecords(view('AWS::EC2::SubnetCidrBlock', child), () =>
+      new EC2Provider().update('Parent', 'subnet-1', 'AWS::EC2::Subnet', { VpcId: 'vpc-1' }, { VpcId: 'vpc-1', Ipv6CidrBlock: dropped })
+    );
+    expect(names().includes('DisassociateSubnetCidrBlockCommand')).toBe(!kept);
+  });
+
+  it('Subnet: a block the parent still declares is changed', async () => {
     const provider = new EC2Provider();
-    const detach = vi.spyOn(provider, 'updateSubnetIpv6CidrBlock').mockResolvedValue([] as never);
-    send.mockResolvedValue({ Subnets: [{ SubnetId: 'subnet-1' }] });
-    const update = (records: typeof none, next: Bag) =>
-      withStackRecords(records, () =>
-        provider.update('Parent', 'subnet-1', 'AWS::EC2::Subnet', { VpcId: 'vpc-1', ...next }, { VpcId: 'vpc-1', Ipv6CidrBlock: '2001:db8:0:1::/64' })
+    const change = vi.spyOn(provider, 'updateSubnetIpv6CidrBlock').mockResolvedValue(new Set());
+    await withStackRecords(view('AWS::EC2::SubnetCidrBlock'), () =>
+      provider.update('Parent', 'subnet-1', 'AWS::EC2::Subnet', { VpcId: 'vpc-1', Ipv6CidrBlock: B }, { VpcId: 'vpc-1', Ipv6CidrBlock: A })
+    );
+    expect(change).toHaveBeenCalledTimes(1);
+  });
+
+  describe.each([
+    ['AWS::EC2::EIP', 'AWS::EC2::EIPAssociation', EIP, 'InstanceId', { AllocationId: 'eipalloc-1' }, 'i-1', 'i-2', { NetworkInterfaceId: 'eni-1' }],
+    ['AWS::EC2::Subnet', 'AWS::EC2::SubnetCidrBlock', 'subnet-1', 'Ipv6CidrBlock', { SubnetId: 'subnet-1' }, A, B, { Ipv6NetmaskLength: 64 }],
+  ])('%s through Cloud Control', (parentType, childType, id, key, ref, value, another, unnamed) => {
+    /** The previous side and context the update is planned from. */
+    const planned = async (child: Bag, liveId = 'none', desired: Bag = {}, unsettled = false) => {
+      const provider = new CloudControlProvider();
+      const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: id, wasReplaced: false });
+      vi.spyOn(provider, 'assertRecordedRegionAgainstClient').mockResolvedValue(undefined as never);
+      send.mockResolvedValue({
+        Addresses: [{ AssociationId: liveId }],
+        Subnets: [{ Ipv6CidrBlockAssociationSet: [{ AssociationId: liveId, Ipv6CidrBlockState: { State: 'associated' } }] }],
+      });
+      await withStackRecords(view(childType, { ...ref, ...child }), () =>
+        provider.update('Parent', id, parentType, desired, { [key]: value, Tags: [] }, {
+          unsettledProperties: new Set(unsettled ? [key, 'Tags'] : ['Tags']),
+        } as never)
       );
-    await update(view('AWS::EC2::SubnetCidrBlock'), {});
-    expect(detach).not.toHaveBeenCalled();
-    await update(view('AWS::EC2::SubnetCidrBlock'), { Ipv6CidrBlock: '2001:db8:0:2::/64' });
-    expect(detach).toHaveBeenCalledTimes(1);
-    await update(none, {});
-    expect(detach).toHaveBeenCalledTimes(2);
+      const [, , , , previous, context] = plan.mock.calls[0]!;
+      return { previous, unsettled: [...context!.unsettledProperties!] };
+    };
+    const kept = { previous: { Tags: [] }, unsettled: ['Tags'] };
+    const removed = { previous: { [key]: value, Tags: [] }, unsettled: ['Tags'] };
+
+    it('sends no removal of what the surviving child holds, and reads nothing', async () => {
+      expect(await planned({ [key]: value })).toEqual(kept);
+      expect(await planned({ [key]: value }, 'none', {}, true)).toEqual(kept);
+      expect(names()).toEqual([]);
+    });
+    it('sends the removal when the child names another value, and a change of a declared one', async () => {
+      expect(await planned({ [key]: another })).toEqual(removed);
+      expect(await planned({ [key]: value }, 'none', { [key]: another })).toEqual(removed);
+      expect(names()).toEqual([]);
+    });
+    it('asks AWS when the child names no value', async () => {
+      expect(await planned(unnamed, CASES[childType]!.childId)).toEqual(kept);
+      expect(await planned(unnamed, 'another-association')).toEqual(removed);
+    });
   });
 
   it('Instance: does not detach a volume a surviving attachment holds, unless it re-attaches elsewhere', () => {

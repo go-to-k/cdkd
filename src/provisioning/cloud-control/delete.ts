@@ -31,7 +31,7 @@ import { withIndeterminateGuard } from '../../deployment/delete-outcome.js';
 import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-claims.js';
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { readParentSlot } from './parent-slot.js';
-import { leftToInlineParent } from '../inline-parent-holders.js';
+import { childLeftToInlineParent } from './inline-parent-hold.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -191,7 +191,18 @@ export async function deleteInIdLogScope(
     return;
   }
 
-  if (leftToInlineParent(resourceType, logicalId, properties, context?.recreatedAs, this.logger)) {
+  if (
+    await childLeftToInlineParent(
+      {
+        resourceType,
+        logicalId,
+        ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
+        logger: this.logger,
+      },
+      properties,
+      context?.recreatedAs
+    )
+  ) {
     return;
   }
 

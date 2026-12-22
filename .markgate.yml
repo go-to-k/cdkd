@@ -435,6 +435,7 @@ gates:
       - "src/provisioning/providers/secretsmanager-rotation-schedule-provider.ts"
       - "src/provisioning/providers/secretsmanager-secret-slot.ts"
       - "src/provisioning/inline-parent-holders.ts"
+      - "src/provisioning/cloud-control/inline-parent-hold.ts"
       - "src/provisioning/providers/sns-subscription/inline-topic-holder.ts"
       - "src/provisioning/providers/elbv2-listener-rule-emulator-provider.ts"
       - "src/provisioning/providers/elbv2/listener.ts"

@@ -1,3 +1,4 @@
+import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { canonicalizeIpv6Cidr } from '../utils/ipv6-cidr.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { scalarText } from './comparable-scalars.js';
@@ -13,7 +14,8 @@ export interface InlineParentRule {
   /** The child property naming the parent; the first one set wins. */
   readonly parentRefs: readonly string[];
   readonly parentIds: (physicalId: string) => readonly string[];
-  readonly match: (child: Bag, member: unknown) => Match;
+  /** `dropped`: the parent stopped declaring `member`, instead of declaring it. */
+  readonly match: (child: Bag, member: unknown, dropped: boolean) => Match;
   /** What AWS allows once: a re-create of the child under the same key needs the old one gone. */
   readonly occupies: readonly string[];
 }
@@ -36,10 +38,24 @@ function matchAny(list: unknown, one: (entry: Bag) => Match): Match {
   return verdicts.includes('unreadable') ? 'unreadable' : 'other';
 }
 
-/** An address and a subnet hold one association, so a child naming no value still holds that one. */
-function matchOnlySlot(child: unknown, member: unknown, spelling?: (v: unknown) => unknown): Match {
-  if (isUnset(member)) return 'other';
-  return isUnset(child) ? 'same' : matchValue(child, member, spelling);
+/** `dropped`: an unset value on either side leaves open which object the parent dropped. */
+function matchSlot(
+  child: unknown,
+  member: unknown,
+  dropped: boolean,
+  spelling?: (v: unknown) => unknown
+): Match {
+  if (dropped && (isUnset(child) || isUnset(member))) return 'unreadable';
+  return matchValue(child, member, spelling);
+}
+
+/** An association by network interface does not say which instance the interface is on. */
+function matchAddress(child: Bag, member: unknown, dropped: boolean): Match {
+  if (isUnset(member) && !dropped) return 'other';
+  const verdict = isUnset(child['InstanceId'])
+    ? 'unreadable'
+    : matchSlot(child['InstanceId'], member, dropped);
+  return verdict === 'same' && !isUnset(child['NetworkInterfaceId']) ? 'unreadable' : verdict;
 }
 
 const ipv6Spelling = (value: unknown): unknown =>
@@ -54,8 +70,8 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Subscription',
     parentRefs: ['TopicArn'],
     parentIds: wholeId,
-    match: (child, member) =>
-      matchAny(member, (entry) => {
+    match: (child, member, dropped) =>
+      matchAny(dropped ? [member] : member, (entry) => {
         const protocol = matchValue(child['Protocol'], entry['Protocol']);
         const endpoint = matchValue(child['Endpoint'], entry['Endpoint']);
         if (protocol === 'other' || endpoint === 'other') return 'other';
@@ -68,7 +84,7 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'InstanceId',
     parentRefs: ['AllocationId', 'EIP'],
     parentIds: (physicalId) => physicalId.split('|'),
-    match: (child, member) => matchOnlySlot(child['InstanceId'], member),
+    match: matchAddress,
     occupies: ['AllocationId', 'EIP'],
   },
   'AWS::EC2::SubnetCidrBlock': {
@@ -76,7 +92,11 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Ipv6CidrBlock',
     parentRefs: ['SubnetId'],
     parentIds: wholeId,
-    match: (child, member) => matchOnlySlot(child['Ipv6CidrBlock'], member, ipv6Spelling),
+    // A subnet has one block, so a declared one stands for a child that names none.
+    match: (child, member, dropped) =>
+      !dropped && !isUnset(member) && isUnset(child['Ipv6CidrBlock'])
+        ? 'same'
+        : matchSlot(child['Ipv6CidrBlock'], member, dropped, ipv6Spelling),
     occupies: ['SubnetId'],
   },
   // Device is not compared: an instance holds a volume once, whatever the device name.
@@ -85,13 +105,13 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Volumes',
     parentRefs: ['InstanceId'],
     parentIds: wholeId,
-    match: (child, member) =>
-      matchAny(member, (entry) => matchValue(child['VolumeId'], entry['VolumeId'])),
+    match: (child, member, dropped) =>
+      matchAny(dropped ? [member] : member, (entry) =>
+        matchValue(child['VolumeId'], entry['VolumeId'])
+      ),
     occupies: ['VolumeId'],
   },
 };
-
-export const ANY_MEMBER = Symbol('any member');
 
 function ruleOf(childType: string): InlineParentRule | undefined {
   return Object.hasOwn(INLINE_PARENT_RULES, childType) ? INLINE_PARENT_RULES[childType] : undefined;
@@ -125,7 +145,7 @@ export function inlineParentHold(
   let unreadable: string | undefined;
   for (const [holder, record] of otherSurvivingRecordsOfType(rule.parent, logicalId)) {
     if (!namesParent(rule, properties, record.physicalId)) continue;
-    const verdict = rule.match(properties, record.properties?.[rule.key]);
+    const verdict = rule.match(properties, record.properties?.[rule.key], false);
     if (verdict === 'same') return { kind: 'held', holder };
     if (verdict === 'unreadable') unreadable ??= holder;
   }
@@ -150,7 +170,7 @@ export function leftToInlineParent(
     return true;
   }
   logger.warn(
-    safeMsg`${logicalId} (${childType}) is deleted, but the recorded ${key} of ${hold.holder} (${parent}) is redacted, so cdkd could not tell whether ${hold.holder} holds the same object. If it does, run cdkd drift to see it missing and add it back.`
+    safeMsg`${logicalId} (${childType}) is deleted although cdkd could not tell whether ${hold.holder} (${parent}) holds the same object in its ${key}. If it does, run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see it missing and add it back.`
   );
   return false;
 }
@@ -160,37 +180,52 @@ export function recreatedAsContext(childType: string, properties: Bag): { recrea
   return ruleOf(childType) === undefined ? {} : { recreatedAs: properties };
 }
 
+export interface InlineChildHold {
+  readonly kind: 'held' | 'unreadable';
+  readonly holder: string;
+  /** The live association or interface ids that prove an unreadable child holds the object. */
+  readonly evidence: readonly string[];
+}
+
 /**
- * The surviving child record holding what a parent update drops: `member` is the dropped entry, or
- * `ANY_MEMBER` for a parent with one slot. A rolled-back move into the parent still has that record.
+ * The surviving child record that holds, or may hold, what a parent update drops: `member` is the
+ * dropped value or list entry. A rolled-back move into the parent still has that record.
  */
-export function survivingInlineChildOf(
+export function inlineChildHold(
   childType: string,
   parentLogicalId: string,
   parentPhysicalId: string,
   member: unknown
-): string | undefined {
+): InlineChildHold | undefined {
   const rule = ruleOf(childType);
   if (rule === undefined) return undefined;
-  return otherSurvivingRecordsOfType(childType, parentLogicalId).find(
-    ([, { properties }]) =>
-      isBag(properties) &&
-      namesParent(rule, properties, parentPhysicalId) &&
-      (member === ANY_MEMBER || rule.match(properties, [member]) === 'same')
-  )?.[0];
+  let unreadable: InlineChildHold | undefined;
+  for (const [holder, record] of otherSurvivingRecordsOfType(childType, parentLogicalId)) {
+    const { properties, physicalId } = record;
+    if (!isBag(properties) || !namesParent(rule, properties, parentPhysicalId)) continue;
+    const verdict = rule.match(properties, member, true);
+    if (verdict === 'other') continue;
+    const evidence = [physicalId, properties['NetworkInterfaceId']].filter(
+      (id): id is string => typeof id === 'string' && !isUnset(id)
+    );
+    if (verdict === 'same') return { kind: 'held', holder, evidence };
+    unreadable ??= { kind: 'unreadable', holder, evidence };
+  }
+  return unreadable;
 }
 
+/** `live` is what AWS answered for the parent; without it, only a readable match counts. */
 export function leftToInlineChild(
   childType: string,
   parentLogicalId: string,
-  parentPhysicalId: string,
-  member: unknown,
-  logger: { info(message: string): void }
+  hold: InlineChildHold | undefined,
+  logger: { info(message: string): void },
+  live: readonly (string | undefined)[] = []
 ): boolean {
-  const child = survivingInlineChildOf(childType, parentLogicalId, parentPhysicalId, member);
-  if (child === undefined) return false;
+  if (hold === undefined) return false;
+  if (hold.kind === 'unreadable' && !hold.evidence.some((id) => live.includes(id))) return false;
   logger.info(
-    safeMsg`  ${parentLogicalId}: ${child} of this stack holds what its ${INLINE_PARENT_RULES[childType]!.key} dropped, so it was left in place`
+    safeMsg`  ${parentLogicalId}: ${hold.holder} of this stack holds what its ${INLINE_PARENT_RULES[childType]!.key} dropped, so it was left in place`
   );
   return true;
 }

@@ -78,6 +78,7 @@ import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
+import { withoutWhatInlineChildHolds } from './inline-parent-hold.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
@@ -119,20 +120,41 @@ export async function update(
   physicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
-  context?: UpdateContext
+  recordedPrevious: Record<string, unknown>,
+  recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
-  const mask = maskerOrIdentity(context?.maskSecrets);
+  const mask = maskerOrIdentity(recordedContext?.maskSecrets);
   const idLog = new IdScrubLog(
     this.logger,
     mask,
-    holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(previousProperties, mask)
+    holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(recordedPrevious, mask)
   );
   idLog.addId(physicalId);
-  return inIdLogScope(idLog, () =>
-    confirmedUpdate(
+  return inIdLogScope(idLog, async () => {
+    const { previous: previousProperties, context } = await withoutWhatInlineChildHolds(
+      {
+        resourceType,
+        logicalId,
+        ec2: async () => {
+          await this.assertRecordedRegionAgainstClient(
+            'pre-update',
+            recordedContext?.expectedRegion,
+            resourceType,
+            logicalId,
+            physicalId
+          );
+          return this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
+        },
+        logger: idLog,
+      },
+      physicalId,
+      properties,
+      recordedPrevious,
+      recordedContext
+    );
+    return confirmedUpdate(
       this,
       {
         logicalId,
@@ -145,8 +167,8 @@ export async function update(
       },
       (previous = previousProperties, id = physicalId) =>
         this.updateInIdLogScope(logicalId, id, resourceType, properties, previous, context, idLog)
-    )
-  );
+    );
+  });
 }
 
 export async function applyUpdateInIdLogScope(

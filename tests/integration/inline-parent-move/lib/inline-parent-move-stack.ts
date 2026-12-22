@@ -10,7 +10,8 @@ export const SWEEP_TAG_KEY = 'cdkd-integ-8920';
 /**
  * Four objects a separate resource or a property of its parent can declare.
  *
- * `CDKD_TEST_PHASE`: `separate` (four child resources) or `inline` (four parent properties).
+ * `CDKD_TEST_PHASE`: `separate` (four child resources), `inline` (four parent properties) or
+ * `other-block` (as `separate`, but the subnet declares another IPv6 block inline).
  * `CDKD_TEST_FAIL=true` adds a queue AWS refuses, created after everything else is written.
  *
  * covers: AWS::SNS::Subscription, AWS::EC2::EIPAssociation, AWS::EC2::SubnetCidrBlock,
@@ -19,7 +20,9 @@ export const SWEEP_TAG_KEY = 'cdkd-integ-8920';
 export class InlineParentMoveStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    const inline = process.env.CDKD_TEST_PHASE === 'inline';
+    const phase = process.env.CDKD_TEST_PHASE ?? 'separate';
+    const inline = phase === 'inline';
+    const otherBlock = phase === 'other-block';
     cdk.Tags.of(this).add(SWEEP_TAG_KEY, this.stackName);
 
     const vpc = new ec2.CfnVPC(this, 'Vpc', { cidrBlock: '10.89.0.0/24' });
@@ -27,7 +30,8 @@ export class InlineParentMoveStack extends cdk.Stack {
       vpcId: vpc.ref,
       amazonProvidedIpv6CidrBlock: true,
     });
-    const block = cdk.Fn.select(0, cdk.Fn.cidr(cdk.Fn.select(0, vpc.attrIpv6CidrBlocks), 1, '64'));
+    const blocks = cdk.Fn.cidr(cdk.Fn.select(0, vpc.attrIpv6CidrBlocks), 2, '64');
+    const block = cdk.Fn.select(0, blocks);
     const gateway = new ec2.CfnInternetGateway(this, 'Gateway');
     const attachment = new ec2.CfnVPCGatewayAttachment(this, 'GatewayAttachment', {
       vpcId: vpc.ref,
@@ -39,6 +43,7 @@ export class InlineParentMoveStack extends cdk.Stack {
       cidrBlock: '10.89.0.0/26',
       availabilityZone: zone,
       ...(inline && { ipv6CidrBlock: block }),
+      ...(otherBlock && { ipv6CidrBlock: cdk.Fn.select(1, blocks) }),
     });
     subnet.addDependency(ipv6);
 
@@ -65,13 +70,15 @@ export class InlineParentMoveStack extends cdk.Stack {
 
     const written: cdk.CfnResource[] = [subnet, instance, eip, topic];
     if (!inline) {
-      const subnetBlock = new ec2.CfnSubnetCidrBlock(this, 'SubnetBlock', {
-        subnetId: subnet.ref,
-        ipv6CidrBlock: block,
-      });
-      subnetBlock.addDependency(ipv6);
+      if (!otherBlock) {
+        const subnetBlock = new ec2.CfnSubnetCidrBlock(this, 'SubnetBlock', {
+          subnetId: subnet.ref,
+          ipv6CidrBlock: block,
+        });
+        subnetBlock.addDependency(ipv6);
+        written.push(subnetBlock);
+      }
       written.push(
-        subnetBlock,
         new ec2.CfnVolumeAttachment(this, 'VolumeAttachment', {
           instanceId: instance.ref,
           volumeId: volume.ref,

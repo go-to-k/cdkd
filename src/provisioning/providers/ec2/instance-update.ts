@@ -22,7 +22,7 @@ import {
   requireConfigString,
 } from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { leftToInlineChild } from '../../inline-parent-holders.js';
+import { inlineChildHold, leftToInlineChild } from '../../inline-parent-holders.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -704,7 +704,12 @@ export function planInstanceVolumes(
     (v) =>
       !holdsVolume(desired, v) &&
       (desired.some((d) => d.VolumeId === v.VolumeId) ||
-        !leftToInlineChild('AWS::EC2::VolumeAttachment', logicalId, physicalId, v, this.logger))
+        !leftToInlineChild(
+          'AWS::EC2::VolumeAttachment',
+          logicalId,
+          inlineChildHold('AWS::EC2::VolumeAttachment', logicalId, physicalId, v),
+          this.logger
+        ))
   );
   const attach = desired.filter((v) => !holdsVolume(previous, v));
   if (detach.length > 0 || attach.length > 0) plan.volumes = { detach, attach };

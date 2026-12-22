@@ -1,105 +1,125 @@
 -------------------------- MODULE CdkdInlineParent --------------------------
-(* One AWS object that two kinds of record can declare (go-to-k/cdkd#8920):
-   a separate child resource (`AWS::SNS::Subscription`,
+(* One slot on a parent that two kinds of record can declare
+   (go-to-k/cdkd#8920): a separate child resource (`AWS::SNS::Subscription`,
    `AWS::EC2::EIPAssociation`, `AWS::EC2::SubnetCidrBlock`,
-   `AWS::EC2::VolumeAttachment`) or a property of its parent.  A deploy moves
-   the object between the two, or removes it.  Updates and creates run
-   first, deletes last; a deploy failing in between is rolled back.  Both a
-   child's delete and a parent update dropping the property remove the
-   object, also when the other record still declares it.
+   `AWS::EC2::VolumeAttachment`) or a property of the parent.  The slot holds
+   one value: the instance an address is on, a subnet's IPv6 block.  A deploy
+   moves the declaration between the two, keeping the value or changing it,
+   or removes it.  Updates and creates run first, deletes last; a deploy
+   failing at any point is rolled back.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/inline-parent-holders.ts
+     src/provisioning/cloud-control/inline-parent-hold.ts
      src/provisioning/providers/sns-subscription/inline-topic-holder.ts
 
    Code map:
-     WriteParent   the parent's update; adding the property adds the object
-                   (a no-op when it is there), dropping it removes the object
-                   unless, with FixParent, a surviving child record holds it
-                   (`leftToInlineChild`, the topic's subscription-ARN check)
+     WriteParent   the parent's update.  Declaring a value puts it in the slot
+                   (taking it from another holder); dropping the property
+                   empties the slot, whatever it holds, unless a surviving
+                   child record holds what was dropped (`leftToInlineChild`):
+                   ParentCheck = "same" compares the values, "any" is content
+                   with a child naming this parent, "off" never looks
      CreateChild   the child's create, after the parent's update
-     DeleteChild   the child's delete; removes the object unless, with
-                   FixChild, a surviving parent holds it (`leftToInlineParent`)
+     DeleteChild   the child's delete by its own association id: it empties
+                   the slot only while the slot holds the child's value, and,
+                   with FixChild, not when a surviving parent declares it
+                   (`childLeftToInlineParent`, `leftToInlineTopic`)
      Fail          any failure: the rollback reverts the parent and deletes a
-                   created child, in either order, and re-creates a deleted
-                   child once the parent it refers to is reverted *)
-CONSTANTS FixChild, FixParent
+                   created child, in either order.  A child the deploy deleted
+                   is not re-created (`unrecoverable-delete`)
 
-VARIABLES from, to, parent, child, object, phase
+   Not modelled: a child whose value cannot be read (redacted, or an address
+   associated through a network interface) is decided by the live association;
+   inline-parent-move-8920.test.ts pins those. *)
+CONSTANTS FixChild, ParentCheck
 
-vars == <<from, to, parent, child, object, phase>>
+VARIABLES from, to, parent, child, slot, phase
+
+vars == <<from, to, parent, child, slot, phase>>
+
+\* A declaration: who declares, and which value.
+Places == {[by |-> b, v |-> x] : b \in {"child", "parent"}, x \in {"a", "b"}}
+Nowhere == [by |-> "none", v |-> "none"]
+ValueAt(p, who) == IF p.by = who THEN p.v ELSE "none"
 
 Init ==
-  /\ from \in {"child", "parent"}
-  /\ to \in {"child", "parent", "none"} \ {from}
-  /\ parent = (from = "parent") /\ child = (from = "child")
-  /\ object = TRUE /\ phase = "deploy"
+  /\ from \in {p \in Places : p.v = "a"}
+  /\ to \in {p \in Places : p.by # from.by} \cup {Nowhere}
+  /\ parent = ValueAt(from, "parent") /\ child = ValueAt(from, "child")
+  /\ slot = "a" /\ phase = "deploy"
 
-\* The object after a parent write that makes the property declare it, or not.
-AfterParent(holds) ==
-  IF holds THEN TRUE
-  ELSE IF parent THEN FixParent /\ child /\ object
-  ELSE object
-AfterChildDelete == FixChild /\ parent /\ object
+LeftToChild ==
+  /\ child # "none"
+  /\ \/ ParentCheck = "any"
+     \/ ParentCheck = "same" /\ child = parent
+AfterParent(value) ==
+  IF value # "none" THEN value ELSE IF LeftToChild THEN slot ELSE "none"
+AfterChildDelete ==
+  IF slot # child \/ (FixChild /\ parent = child) THEN slot ELSE "none"
 
 WriteParent ==
-  /\ phase = "deploy" /\ parent # (to = "parent")
-  /\ parent' = (to = "parent") /\ object' = AfterParent(to = "parent")
+  /\ phase = "deploy" /\ parent # ValueAt(to, "parent")
+  /\ parent' = ValueAt(to, "parent") /\ slot' = AfterParent(ValueAt(to, "parent"))
   /\ UNCHANGED <<from, to, child, phase>>
 
 CreateChild ==
-  /\ phase = "deploy" /\ to = "child" /\ ~parent /\ ~child
-  /\ child' = TRUE /\ object' = TRUE
+  /\ phase = "deploy" /\ to.by = "child" /\ parent = "none" /\ child = "none"
+  /\ child' = to.v /\ slot' = to.v
   /\ UNCHANGED <<from, to, parent, phase>>
 
 DeleteChild ==
-  /\ phase = "deploy" /\ to # "child" /\ child /\ parent = (to = "parent")
-  /\ child' = FALSE /\ object' = AfterChildDelete
+  /\ phase = "deploy" /\ to.by # "child" /\ child # "none"
+  /\ parent = ValueAt(to, "parent")
+  /\ child' = "none" /\ slot' = AfterChildDelete
   /\ UNCHANGED <<from, to, parent, phase>>
 
 Finish ==
-  /\ phase = "deploy" /\ parent = (to = "parent") /\ child = (to = "child")
+  /\ phase = "deploy"
+  /\ parent = ValueAt(to, "parent") /\ child = ValueAt(to, "child")
   /\ phase' = "done"
-  /\ UNCHANGED <<from, to, parent, child, object>>
+  /\ UNCHANGED <<from, to, parent, child, slot>>
 
 Fail ==
   /\ phase = "deploy"
   /\ phase' = "rollback"
-  /\ UNCHANGED <<from, to, parent, child, object>>
+  /\ UNCHANGED <<from, to, parent, child, slot>>
 
 RevertParent ==
-  /\ phase = "rollback" /\ parent # (from = "parent")
-  /\ parent' = (from = "parent") /\ object' = AfterParent(from = "parent")
+  /\ phase = "rollback" /\ parent # ValueAt(from, "parent")
+  /\ parent' = ValueAt(from, "parent") /\ slot' = AfterParent(ValueAt(from, "parent"))
   /\ UNCHANGED <<from, to, child, phase>>
 
 DeleteCreatedChild ==
-  /\ phase = "rollback" /\ from = "parent" /\ child
-  /\ child' = FALSE /\ object' = AfterChildDelete
-  /\ UNCHANGED <<from, to, parent, phase>>
-
-RecreateChild ==
-  /\ phase = "rollback" /\ from = "child" /\ ~child /\ ~parent
-  /\ child' = TRUE /\ object' = TRUE
+  /\ phase = "rollback" /\ from.by = "parent" /\ child # "none"
+  /\ child' = "none" /\ slot' = AfterChildDelete
   /\ UNCHANGED <<from, to, parent, phase>>
 
 RolledBack ==
-  /\ phase = "rollback" /\ parent = (from = "parent") /\ child = (from = "child")
+  /\ phase = "rollback"
+  /\ parent = ValueAt(from, "parent") /\ (from.by = "parent" => child = "none")
   /\ phase' = "rolledBack"
-  /\ UNCHANGED <<from, to, parent, child, object>>
+  /\ UNCHANGED <<from, to, parent, child, slot>>
 
 Ended == phase \in {"done", "rolledBack"} /\ UNCHANGED vars
 
 Next ==
   \/ WriteParent \/ CreateChild \/ DeleteChild \/ Finish \/ Fail
-  \/ RevertParent \/ DeleteCreatedChild \/ RecreateChild \/ RolledBack \/ Ended
+  \/ RevertParent \/ DeleteCreatedChild \/ RolledBack \/ Ended
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ from \in {"child", "parent"} /\ to \in {"child", "parent", "none"}
-  /\ parent \in BOOLEAN /\ child \in BOOLEAN /\ object \in BOOLEAN
+  /\ parent \in {"none", "a", "b"} /\ child \in {"none", "a", "b"}
+  /\ slot \in {"none", "a", "b"}
   /\ phase \in {"deploy", "rollback", "done", "rolledBack"}
 
-\* Once the operation ends, the object exists exactly when a record declares it.
-ObjectMatchesRecords == phase \in {"done", "rolledBack"} => object = (parent \/ child)
+Over == phase \in {"done", "rolledBack"}
+\* Once the operation ends, the slot holds nothing that no record declares.
+NothingUndeclared == Over => slot \in {"none", parent, child}
+\* And what a record declares is there.  A move to ANOTHER value takes the slot from the old child
+\* before its record goes, so a rollback leaves the slot empty, as before #8920.
+DeclaredIsThere ==
+  Over /\ (phase = "done" \/ to.v \in {from.v, "none"} \/ from.by = "parent")
+    => \A x \in {parent, child} \ {"none"} : slot = x
 =============================================================================
