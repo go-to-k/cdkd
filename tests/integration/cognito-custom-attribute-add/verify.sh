@@ -1,72 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cognito add-custom-attribute (Schema in-place update) integ.
-#
-# Regression coverage for the bug where adding a custom attribute to an existing
-# Cognito User Pool on redeploy was silently dropped: cdkd's
-# cognito-provider.update() ignored the Schema property entirely, so the deploy
-# reported success while AWS kept the old schema, and the next diff saw the
-# change again with nothing applied. AWS supports adding a custom attribute in
-# place via AddCustomAttributes; the fix wires that into update().
-#
-# Phases:
-#   1. Deploy a pool with custom attributes tenantId + level. Assert AWS reports
-#      exactly those two custom attributes.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (adds custom:region and renames the
-#      pool). Assert AWS now reports all three custom attributes (the added
-#      attribute reached AWS, not just cdkd state), and that the SAME pool id
-#      now carries the new name (issue #5358: update() never sent PoolName).
-#      The same phase also removes the pool's tag, its OPTIONAL software-token
-#      MFA and its ADMIN_ONLY account recovery (issue #1160). Assert, as a
-#      CloudFormation A/B measured: the tag is untagged, MFA is OFF, and the
-#      account recovery setting is kept with a warning naming it.
-#   2b. Re-deploy with CDKD_TEST_USERNAME_CHANGE=true too (adds
-#      UsernameConfiguration, which UpdateUserPool has no member for). Assert
-#      the deploy is REFUSED naming UsernameConfiguration, as CloudFormation
-#      refuses it (issue #5358: the change used to deploy "successfully" and
-#      be dropped; UpdateUserPool cannot carry it, so the live value is not
-#      re-read here — the refusal is the whole assertion).
-#   2c. Re-deploy with CDKD_TEST_MFA=optional (OPTIONAL software-token MFA).
-#   2d. Re-deploy with CDKD_TEST_MFA=off (`mfa: OFF`: EnabledMfas removed,
-#      MfaConfiguration OFF declared). Assert MFA is OFF with the software
-#      token NOT enabled, as CloudFormation ends, and `cdkd drift` is clean
-#      (issue #7128: UpdateUserPool OFF kept the factor enabled). A WebAuthn
-#      relying party set out of band in 2c must survive the reset.
-#   2e. Seed the pre-#7128 leftover out of band (OPTIONAL + software token,
-#      then UpdateUserPool OFF, which keeps the factor) and its baseline
-#      (written into state.json: over 2d's `[]` baseline the leftover is not
-#      drift, which a plain drift asserts, so `--accept` cannot seed it).
-#      Assert `cdkd drift` reports EnabledMfas (issue #7134: it compared
-#      the factor against itself, clean), `drift --revert` clears the factor
-#      and keeps the WebAuthn relying party, and drift is clean afterwards.
-#   2f. Re-deploy with CDKD_TEST_MFA=off-sms (`enableSmsRole: true` under OFF:
-#      an SmsConfiguration, so the pool reads `EnabledMfas: [SMS_MFA]` back).
-#      Flip a declared member (AllowAdminCreateUserOnly) out of band and
-#      assert `drift --revert` reverts it and drift is clean after (issue
-#      #7175: the revert sent SMS_MFA under OFF and the MFA pre-flight refused
-#      every revert of such a pool). Then seed the pre-#7128 leftover beside
-#      SMS (OPTIONAL + SMS + token, then UpdateUserPool OFF) and its baseline
-#      `[SMS_MFA, SOFTWARE_TOKEN_MFA]`; assert drift reports EnabledMfas (issue
-#      #7172: the token was only stripped from a token-only baseline), the
-#      revert clears the token and keeps SMS and the WebAuthn relying party,
-#      and drift is clean afterwards.
-#   3. Destroy + assert the pool is gone and the cdkd state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws first-arg guard matters: a "command not found" error would match the not-found signature
+# and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -87,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -97,13 +33,8 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POOL_NAME="cdkd-cognito-attr-add-test"
 RENAMED_POOL_NAME="cdkd-cognito-attr-add-test-renamed"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Either name: Phase 2 renames the pool, and cleanup / the destroy check must
-# find it under whichever name it holds.
 pool_id() {
   aws cognito-idp list-user-pools --max-results 60 --region "${REGION}" \
     --query "UserPools[?Name=='${POOL_NAME}' || Name=='${RENAMED_POOL_NAME}'].Id | [0]" --output text 2>/dev/null
@@ -162,7 +93,6 @@ has_custom_attr() {
     --query "UserPool.SchemaAttributes[?Name=='custom:${name}'].Name | [0]" --output text
 }
 
-# --- Phase 1: deploy baseline (tenantId + level) ----------------------
 echo "==> Phase 1: deploy pool with custom attributes tenantId + level"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -180,7 +110,7 @@ if [ "${COUNT_P1}" != "2" ]; then
 fi
 echo "    pool has tenantId + level"
 
-# Read once, and checked: an empty --resource-arn would hang the AWS CLI.
+# Check the ARN: an empty --resource-arn would hang the AWS CLI.
 POOL_ARN="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
   --query 'UserPool.Arn' --output text)"
 case "${POOL_ARN}" in
@@ -200,7 +130,6 @@ recovery_names() {
     --query 'UserPool.AccountRecoverySetting.RecoveryMechanisms[].Name' --output text
 }
 
-# Issue #1160 baseline: the three members Phase 2 removes are really there.
 TAG_P1="$(removed_tag_value "${PID}")"
 MFA_P1="$(mfa_state "${PID}")"
 REC_P1="$(recovery_names "${PID}")"
@@ -211,7 +140,6 @@ if [ "${TAG_P1}" != "phase1" ] || [ "$(echo "${MFA_P1}" | awk '{print $1}')" != 
   exit 1
 fi
 
-# --- Phase 2: add custom:region (must actually reach AWS) -------------
 echo "==> Phase 2: re-deploy adding custom:region (AddCustomAttributes)"
 P2_LOG="$(mktemp -t cdkd-cognito-attr-add-p2.XXXXXX)"
 set +e
@@ -225,7 +153,6 @@ if [ "${P2_RC}" -ne 0 ]; then
   exit 1
 fi
 
-# Issue #1160: the removals. Before the fix all three stayed silently.
 TAG_P2="$(removed_tag_value "${PID}")"
 if [ "${TAG_P2}" != "None" ]; then
   echo "FAIL: tag cdkd-1160-removed still on the pool after its removal (issue #1160), got '${TAG_P2}'" >&2
@@ -276,7 +203,6 @@ if [ "${REGION_ATTR}" != "custom:region" ]; then
 fi
 echo "    custom:region added (reached AWS, not just cdkd state)"
 
-# --- Phase 2b: a UsernameConfiguration change must be REFUSED ---------
 echo "==> Phase 2b: re-deploy adding UsernameConfiguration (must be refused, issue #5358)"
 P2B_LOG="$(mktemp -t cdkd-cognito-attr-add-p2b.XXXXXX)"
 set +e
@@ -297,7 +223,6 @@ fi
 echo "    deploy refused (rc=${P2B_RC}) naming UsernameConfiguration"
 rm -f "${P2B_LOG}"
 
-# --- Phase 2c/2d: drop the MFA factor under an explicit OFF (issue #7128) ---
 echo "==> Phase 2c: re-deploy with OPTIONAL software-token MFA"
 CDKD_TEST_UPDATE=true CDKD_TEST_MFA=optional node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -307,10 +232,7 @@ if [ "${MFA_P2C}" != "$(printf 'OPTIONAL\tTrue')" ]; then
   exit 1
 fi
 echo "    MFA OPTIONAL with the software token (${MFA_P2C})"
-# A WebAuthn relying party set out of band (the template declares none): the
-# Phase 2d reset must carry it, since a bare SetUserPoolMfaConfig OFF drops
-# the whole WebAuthnConfiguration (measured for #7128) and CloudFormation
-# keeps it. The call re-sends the deployed TOTP + OPTIONAL so only WebAuthn
+# SetUserPoolMfaConfig is a full replace: re-send the deployed TOTP + OPTIONAL so only WebAuthn
 # changes.
 aws cognito-idp set-user-pool-mfa-config --user-pool-id "${PID}" --region "${REGION}" \
   --mfa-configuration OPTIONAL --software-token-mfa-configuration Enabled=true \
@@ -319,8 +241,6 @@ aws cognito-idp set-user-pool-mfa-config --user-pool-id "${PID}" --region "${REG
 echo "==> Phase 2d: re-deploy with mfa: OFF (EnabledMfas removed, MfaConfiguration OFF)"
 CDKD_TEST_UPDATE=true CDKD_TEST_MFA=off node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# `None` for the absent SoftwareTokenMfaConfiguration CloudFormation leaves;
-# `OFF True` is the pre-fix result (UpdateUserPool OFF keeps the factor).
 MFA_P2D="$(mfa_state "${PID}")"
 if [ "$(echo "${MFA_P2D}" | awk '{print $1}')" != "OFF" ] || [ "$(echo "${MFA_P2D}" | awk '{print $2}')" = "True" ]; then
   echo "FAIL: the software-token factor is still enabled after EnabledMfas was removed under OFF (issue #7128), got '${MFA_P2D}'" >&2
@@ -343,7 +263,7 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: cdkd drift after Phase 2d exited ${DRIFT_RC} (1 = drift, 2 = command error)" >&2
   exit 1
 fi
-# Both phrases: an all-unsupported run also prints "no drift detected".
+# Match both phrases: an all-unsupported run also prints "no drift detected".
 case "${DRIFT_OUT}" in
   *"no drift detected"*) ;;
   *) printf '%s\n' "${DRIFT_OUT}" >&2; echo "FAIL: cdkd drift after Phase 2d did not report 'no drift detected'" >&2; exit 1 ;;
@@ -354,13 +274,9 @@ case "${DRIFT_OUT}" in
 esac
 echo "    cdkd drift clean"
 
-# --- Phase 2e: a pre-#7128 leftover factor is reported and reverted (issue #7134) ---
 echo "==> Phase 2e: seed the pre-#7128 leftover (software token under OFF) and its baseline"
-# The leftover as a pre-fix release left it: OPTIONAL + software token, then
-# `UpdateUserPool` OFF, which keeps the factor (measured for #7128). The MFA
-# call re-sends the WebAuthn relying party (it is a full replace); the
-# UpdateUserPool call re-sends every member the pool describes with, since an
-# omitted one resets to its default (AutoVerifiedAttributes is even refused).
+# Both calls must re-send everything: set-mfa-config is a full replace, UpdateUserPool resets
+# omitted members.
 aws cognito-idp set-user-pool-mfa-config --user-pool-id "${PID}" --region "${REGION}" \
   --mfa-configuration OPTIONAL --software-token-mfa-configuration Enabled=true \
   --web-authn-configuration RelyingPartyId=example.com,UserVerification=required >/dev/null
@@ -382,10 +298,8 @@ if [ "${MFA_P2E}" != "$(printf 'OFF\tTrue')" ]; then
   exit 1
 fi
 echo "    leftover seeded (${MFA_P2E})"
-# Over 2d's baseline (`EnabledMfas: []`, an undeclared key captured empty,
-# which drift skips) the leftover is not drift, so `--accept` cannot seed the
-# legacy baseline. This plain drift must be CLEAN: it also proves the
-# UpdateUserPool re-send above changed nothing else on the pool.
+# This drift must be clean: over the `[]` baseline the leftover is not drift, so `--accept` cannot
+# seed it. It also proves the re-send changed nothing else.
 set +e
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 DRIFT_RC=$?
@@ -395,9 +309,8 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: cdkd drift after the out-of-band seed exited ${DRIFT_RC}, expected 0 (the UpdateUserPool re-send changed another property?)" >&2
   exit 1
 fi
-# The baseline a pre-fix release captured after its OFF update, written into
-# the record the way other fixtures seed legacy records. Assignments, so a
-# failed read or jq aborts under `set -e` instead of uploading an empty file.
+# Keep as assignments: a failed read or jq then aborts under `set -e` instead of uploading an
+# empty file.
 P2E_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 P2E_SEEDED="$(printf '%s' "${P2E_STATE}" | jq '(.resources[] | select(.resourceType == "AWS::Cognito::UserPool") | .observedProperties.EnabledMfas) = ["SOFTWARE_TOKEN_MFA"]')"
 [ -n "${P2E_SEEDED}" ] || { echo "FAIL: Phase 2e: the seeded state is empty -- not uploading it" >&2; exit 1; }
@@ -437,9 +350,8 @@ if [ "${RP_P2E}" != "example.com" ]; then
   exit 1
 fi
 echo "    software token cleared, WebAuthn relying party kept (${MFA_P2E_AFTER})"
-# go-to-k/cdkd#8617: the pool declares no device tracking, so the revert must
-# not send the read-back's empty DeviceConfiguration: AWS stores it as both
-# members false, which turns device remembering ON.
+# Revert must not send the empty DeviceConfiguration: AWS stores it as both false, turning device
+# remembering ON.
 DEVICE_P2E="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
   --query 'UserPool.DeviceConfiguration' --output json)"
 if [ "${DEVICE_P2E}" != "null" ]; then
@@ -458,9 +370,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    cdkd drift clean after the revert"
 
-# go-to-k/cdkd#8617: device remembering turned on outside cdkd is reported and
-# reverted. The revert's desired value is the read-back placeholder, which is
-# left out of UpdateUserPool, and an omitted DeviceConfiguration is off.
 echo "==> Phase 2e': device remembering turned on out of band; --revert turns it off"
 P2E_DEVICE_OOB="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" --output json \
   | jq -c --arg id "${PID}" '.UserPool
@@ -510,12 +419,9 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    device remembering reported, reverted to off, drift clean"
 
-# --- Phase 2f: an SMS-configured pool under OFF (issues #7175 / #7172) ------
 echo "==> Phase 2f: re-deploy with mfa: OFF and an SMS caller role"
 CDKD_TEST_UPDATE=true CDKD_TEST_MFA=off-sms node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# `SmsMfaConfiguration.SmsConfiguration.SnsCallerArn` is present on a pool
-# with an SmsConfiguration even under OFF (measured for #7175).
 SMS_P2F="$(aws cognito-idp get-user-pool-mfa-config --user-pool-id "${PID}" --region "${REGION}" \
   --query 'SmsMfaConfiguration.SmsConfiguration.SnsCallerArn' --output text)"
 case "${SMS_P2F}" in
@@ -523,12 +429,8 @@ case "${SMS_P2F}" in
   *) echo "FAIL: Phase 2f: expected the pool to read an SmsMfaConfiguration back under OFF, got '${SMS_P2F}'" >&2; exit 1 ;;
 esac
 echo "    SMS configuration in place under OFF (${SMS_P2F})"
-# The out-of-band change re-sends the pool in full, as 2e does (an omitted
-# member resets to its default).
-# A non-MFA drift on a member the template DECLARES. (A tag would not do: the
-# template declares none, and an undeclared key captured empty is not
-# compared.) CDK's `selfSignUpEnabled: true` declares
-# AdminCreateUserConfig.AllowAdminCreateUserOnly false; flip it out of band.
+# Drift a member the template declares: an undeclared key captured empty is not compared, so a tag
+# would not do.
 P2F_OOB="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" --output json \
   | jq -c --arg id "${PID}" '.UserPool
       | {Policies, DeletionProtection, LambdaConfig, AutoVerifiedAttributes, SmsVerificationMessage,
@@ -565,8 +467,6 @@ esac
 case "${DRIFT_OUT}" in
   *"EnabledMfas"*) printf '%s\n' "${DRIFT_OUT}" >&2; echo "FAIL: cdkd drift reported EnabledMfas on the SMS pool before any MFA change" >&2; exit 1 ;;
 esac
-# Pre-fix: refused by the MFA pre-flight ("MfaConfiguration is OFF while an
-# MFA factor is configured ... SmsMfaConfiguration"), exit non-zero.
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes
 ADMIN_ONLY_P2F_AFTER="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" \
   --query 'UserPool.AdminCreateUserConfig.AllowAdminCreateUserOnly' --output text)"
@@ -600,7 +500,6 @@ aws cognito-idp set-user-pool-mfa-config --user-pool-id "${PID}" --region "${REG
   --sms-mfa-configuration "SmsConfiguration={SnsCallerArn=${SMS_P2F},ExternalId=${SMS_EXT_P2F}}" \
   --software-token-mfa-configuration Enabled=true \
   --web-authn-configuration RelyingPartyId=example.com,UserVerification=required >/dev/null
-# The same full re-send as 2e (it now carries the SmsConfiguration too).
 P2F_INPUT="$(aws cognito-idp describe-user-pool --user-pool-id "${PID}" --region "${REGION}" --output json \
   | jq -c --arg id "${PID}" '.UserPool
       | {Policies, DeletionProtection, LambdaConfig, AutoVerifiedAttributes, SmsVerificationMessage,
@@ -665,7 +564,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    cdkd drift clean after the revert"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

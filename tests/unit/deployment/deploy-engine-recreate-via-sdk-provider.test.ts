@@ -1,23 +1,3 @@
-/**
- * Unit-level coverage of the `--recreate-via-sdk-provider` engine
- * wire-through (issue [#651]). Mirror of
- * `deploy-engine-recreate-via-cc-api.test.ts` with the routing direction
- * flipped:
- *
- *   - Baseline state has `provisionedBy: 'cc-api'` (the resource landed
- *     on CC because cdkd auto-routed an SDK-unwired property).
- *   - The deploy engine receives the resource via
- *     `recreateTargets.viaSdkProvider` (NOT `.viaCcApi`).
- *   - The destroy uses the recorded `provisionedBy: 'cc-api'` provider.
- *   - The create's `getProviderFor` call receives the synthetic hint
- *     `provisionedBy: 'sdk'` so routing returns the SDK provider.
- *   - The new state record stamps `provisionedBy: 'sdk'` so every
- *     subsequent op stays on SDK.
- *
- * Also covers the failure path: a destroy throw re-throws (does NOT
- * warn-and-continue), same as the forward direction.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { provisionResource as provisionResourceFn } from '../../../src/deployment/deploy-engine/provision.js';
@@ -55,11 +35,6 @@ vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) =
   withResourceDeadline: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 }));
 
-/**
- * The stack the recreate targets are validated against, and the stack the
- * engine is driven with. They must be the SAME string: since issue #2567 the
- * engine honours a target only in the stack the pre-flight validated it in.
- */
 const STACK_NAME = 'MyStack';
 
 describe('DeployEngine — --recreate-via-sdk-provider wire-through (#651)', () => {
@@ -127,11 +102,6 @@ describe('DeployEngine — --recreate-via-sdk-provider wire-through (#651)', () 
           ...(input.provisionedBy !== undefined && { provisionedBy: input.provisionedBy }),
           ...(input.properties !== undefined && { properties: input.properties }),
         });
-        // Reverse direction: when `provisionedBy: 'cc-api'` is passed
-        // (the destroy lookup for the legacy CC-managed copy), return
-        // the CC provider. When `provisionedBy: 'sdk'` is passed (the
-        // create-side hint forced by the recreate flag), return the
-        // SDK provider — this is the assertion target for #651.
         if (input.provisionedBy === 'cc-api') {
           return { provider: ccProvider, provisionedBy: 'cc-api' as const };
         }
@@ -244,29 +214,13 @@ describe('DeployEngine — --recreate-via-sdk-provider wire-through (#651)', () 
   });
 
   it('the destroy-then-create re-create passes a masker-ONLY context, never replayingState (#1463 inverse fence)', async () => {
-    // `CreateContext.replayingState` is the rollback executor's signal that a
-    // create replays a cdkd STATE record, and a provider pre-flight refusal
-    // DOWNGRADES to a warning when it is set. `--recreate-via-*` re-creates
-    // from freshly resolved TEMPLATE properties, so it must never set it —
-    // the refusal has to stand where the user can fix the input.
-    //
-    // Pinned by the context's EXACT key set, not by value: a reviewer injected
-    // `{ replayingState: true }` at each deploy-engine create site and the full
-    // suite stayed green, so nothing pinned this direction. This used to assert
-    // `call.length === 3` — no 4th argument at all — which issue #1932 item 3
-    // made impossible: every create site now carries a `maskSecrets` capability
-    // so a provider warn cannot echo a resolved secret. Asserting the key set is
-    // EXACTLY `['maskSecrets']` keeps the original fence's power (it fails on
-    // `replayingState`, and on any OTHER field a future edit adds) while
-    // admitting the one field that is deliberately universal.
+    // Assert the exact context keys: a template-driven re-create must never set replayingState.
     const engine = makeEngine();
     await invokeProvision(engine, makeUpdateChange(), makeState(), makeTemplate());
     const calls = vi.mocked(sdkProvider.create).mock.calls;
     expect(calls).toHaveLength(1);
     for (const call of calls) {
       expect(call).toHaveLength(4);
-      // Exactly the masker, nothing else. `replayingState` in here would mean a
-      // template-driven replacement had started claiming to be a state replay.
       expect(Object.keys((call[3] ?? {}) as Record<string, unknown>)).toEqual(['maskSecrets']);
     }
   });
@@ -291,26 +245,8 @@ describe('DeployEngine — --recreate-via-sdk-provider wire-through (#651)', () 
   });
 
   it('retries the re-create through the SQS QueueDeletedRecently cooldown (issue #1214)', async () => {
-    // The destroy-then-create order just released the old name, so a
-    // custom-named SQS-like re-create can hit the 60s cooldown.
-    //
-    // The error-CODE form used to be what isolated the OUTER filter: only
-    // `isNameCooldownError` matched it, so the inner generic retry rethrew
-    // immediately and this assertion could only pass through
-    // `isRecreateRetryableError` (the fix under test). Issue
-    // [#2116](https://github.com/go-to-k/cdkd/issues/2116) put every cooldown
-    // spelling into the generic table too -- deliberately, so an ordinary
-    // create in a fresh process rides the window out as well -- and that
-    // falsified the sentence this comment used to carry. MEASURED, not
-    // assumed: with `isRecreateRetryableError` cut back to collision-only,
-    // this suite passed 18/18 (6 of 6 tests in the file's own count) with the
-    // outer filter doing nothing.
-    //
-    // `disableOuterRetry` restores the isolation: it makes
-    // `DeployEngine.withRetry` single-shot, so the ONLY thing that can absorb
-    // the cooldown is the outer `isRecreateRetryableError` loop. Same repair
-    // as the twin case in
-    // `deploy-engine-named-replacement-collision.test.ts`.
+    // The generic retry also matches cooldowns; single-shot leaves only the recreate loop to
+    // absorb it.
     sdkProvider.disableOuterRetry = true;
     let failures = 1;
     sdkProvider.create = vi.fn().mockImplementation(async () => {
@@ -330,8 +266,6 @@ describe('DeployEngine — --recreate-via-sdk-provider wire-through (#651)', () 
   }, 15_000);
 
   it('re-throws when the destroy fails — does NOT warn-and-continue (load-bearing for the destroy-then-create path)', async () => {
-    // Override ccProvider.delete to reject (the legacy CC-managed copy
-    // is destroyed via the CC provider in the reverse direction).
     ccProvider.delete = vi.fn().mockImplementation(async () => {
       throw new Error('CC API: HandlerErrorCode.NotFound (transient)');
     });

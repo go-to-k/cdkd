@@ -1,25 +1,3 @@
-/**
- * Issue go-to-k/cdkd#3202: `runDestroyForStack` reads `resource.resourceType`
- * on every ROW of a readable `resources` map — the template it builds for the
- * dependency graph, the type index behind the implicit delete order, and that
- * order's walk — and none of those reads is guarded. The BAG guard
- * (go-to-k/cdkd#3161, `destroy-runner-malformed-resources.test.ts`) says
- * nothing about a row: `{"resources": {"R": null}}` is a readable map holding
- * one unreadable record.
- *
- * What an unguarded run did with such a row, MEASURED through this file's own
- * cases with the refusal removed (2026-09-25), is recorded in
- * `malformedDestroyResourceEntriesRefusalMessage`'s JSDoc rather than
- * re-asserted here — a probe result written into a test comment is a claim
- * nothing re-checks.
- *
- * REFUSE rather than skip: the map is the list of what to delete, and a row
- * that names no resource type cannot be routed to a provider, so skipping it
- * would end a destroy that reports success with the row's resource still live
- * in AWS and its record gone. The cases are DOMINANCE cases as much as verdict
- * ones: the refusal has to fire before the confirmation prompt, before the
- * lock, and before any provider is chosen.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -124,19 +102,11 @@ const refusal = async (state: StackState, h = makeCtx()): Promise<CdkdError> => 
 describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#3202)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  /**
-   * Every shape `isReadableResourceEntry` rejects, each planted BESIDE a
-   * healthy row so the case cannot pass by the bag being empty, and so the
-   * message's naming can be checked in both directions.
-   */
   const UNREADABLE: Array<[string, unknown]> = [
     ['null', null],
     ['a string', 'abc'],
     ['a number', 5],
     ['a boolean', true],
-    // The FALSY shapes take a route of their own without the guard: the delete
-    // loop's `if (!resource)` warns `not found in state, skipping`, and the run
-    // then removes the record with the row's resource still live (measured).
     ['false', false],
     ['zero', 0],
     ['an empty string', ''],
@@ -152,7 +122,6 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
       expect(err.code).toBe(STATE_RESOURCES_MALFORMED);
       expect(err.message).toContain('Bad');
       expect(err.message, 'the healthy row was named as unreadable').not.toContain('Good');
-      // DOMINANCE: a pre-flight. No lock, no record removed, no provider chosen.
       expect(h.acquireLock).not.toHaveBeenCalled();
       expect(h.deleteState).not.toHaveBeenCalled();
       expect(h.getProviderFor).not.toHaveBeenCalled();
@@ -166,22 +135,13 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
 
   it('names the DESTROY consequence, not the rebuilt-map save', async () => {
     const err = await refusal(stateWith({ Bad: null }));
-    // The row text, not the bag one: the map itself was readable.
     expect(err.message).toContain('cannot be read as resources');
     expect(err.message).not.toContain("no readable 'resources' map");
     expect(err.message).toContain('cdkd destroy');
-    // All three measured arms, by SHORT anchors that survive a rewording of
-    // the sentence around them (review nit): the null row's listing crash, the
-    // falsy row's skip, and the routed row.
     expect(err.message).toContain('bare TypeError');
     expect(err.message).toContain('not found in state');
     expect(err.message).toContain('routed to a provider');
-    // `refuseMalformedResourceEntries`'s text describes saving a REBUILT map
-    // back over the record; a destroy's saves are the snapshots of what is left.
     expect(err.message).not.toContain('saving over the record');
-    // And it ends on the read command, so a line-select paste carries nothing
-    // after it — qualified with the run's bucket, so it reads the record this
-    // run refused rather than the default bucket's (go-to-k/cdkd#3909).
     expect(err.message).toMatch(
       /cdkd state show TestStack --stack-region us-east-1 --json --state-bucket test-bucket$/
     );
@@ -193,12 +153,6 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
     expect(err.message).not.toContain('Good');
   });
 
-  /**
-   * PRECEDENCE with the bag guard. An unreadable BAG has no rows to name, and
-   * `unreadableResourceEntries` returns `[]` for one by design, so the two
-   * cannot both fire — but a reorder that put the row guard first would make
-   * that hold by accident. Pin that the bag text wins.
-   */
   it('names the BAG when the map itself is unreadable, not a row', async () => {
     const err = await refusal(stateWith('abc'));
     expect(err.code).toBe(STATE_RESOURCES_MALFORMED);
@@ -206,14 +160,6 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
     expect(err.message).not.toContain('cannot be read as resources');
   });
 
-  /**
-   * The SECOND record the runner counts: the fast path re-reads under the lock
-   * and acts on THAT object. A row cannot make the re-read count 0, so this
-   * guard does not protect `deleteState` — what it buys is WHICH refusal the
-   * operator gets, exactly as the orphan-row guard at the same site does: without
-   * it the run stops at the "not empty" branch, which says the record holds
-   * resources and nothing about the row it could not read.
-   */
   it('refuses a re-read record that gained an unreadable row under the lock, and releases the lock', async () => {
     const h = makeCtx();
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -228,12 +174,9 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
     expect(h.releaseLock).toHaveBeenCalledWith(STACK, REGION);
   });
 
-  // THE OTHER DIRECTION.
   it('lets a map of readable rows through to the delete path', async () => {
     const h = makeCtx();
     const state = stateWith({ Good: HEALTHY });
-    // The under-lock re-read (#5220) sees the same record this run started
-    // with — nothing changed — so it must not block the delete path.
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
       state,
       etag: 'e',
@@ -243,14 +186,8 @@ describe('runDestroyForStack refuses an unreadable resource ROW (go-to-k/cdkd#32
   });
 
   it('does not refuse a typed row with no physicalId — it is skipped per-resource, in its own terms', async () => {
-    // `isReadableResourceEntry` stops at `resourceType` by a recorded decision,
-    // so the row passes the load; what its missing id costs is reported by the
-    // delete loop as a skip (go-to-k/cdkd#3211,
-    // `destroy-runner-malformed-fields.test.ts`), not as a refusal of the run.
     const h = makeCtx();
     const state = stateWith({ Typed: { resourceType: 'AWS::SSM::Parameter', properties: {} } });
-    // Under-lock re-read (#5220): same record, so the run proceeds to the
-    // per-resource skip this test is actually about.
     (h.ctx.stateBackend.getState as ReturnType<typeof vi.fn>).mockResolvedValue({
       state,
       etag: 'e',

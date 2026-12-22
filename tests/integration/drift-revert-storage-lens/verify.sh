@@ -1,19 +1,7 @@
 #!/usr/bin/env bash
-# `cdkd drift --revert` of an S3 Storage Lens configuration disabled out of
-# band: the revert sends the recorded read model back, which holds an
-# `Include.Regions: []` the template never declares and S3 Control refuses
-# (go-to-k/cdkd#8190). The revert must exit 0 and re-enable the configuration.
 set -euo pipefail
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description passing as "gone" via
+# "command not found".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdDriftRevertStorageLensExample"
@@ -43,7 +30,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
-# lib/drift-revert-storage-lens-stack.ts: LENS_ID_PREFIX + run id.
+# Must match LENS_ID_PREFIX in lib/drift-revert-storage-lens-stack.ts, plus the run id.
 LENS_ID="cdkd-integ-sl-${RUN_ID}"
 CLEANED_UP=0
 ACCOUNT=""
@@ -58,7 +45,7 @@ cleanup() {
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
     fi
     [ -n "${CONFIG_FILE}" ] && rm -f "${CONFIG_FILE}"
-    # A configuration a failed create left out of state (account-wide id).
+    # Also delete a configuration that a failed create left out of state.
     if [ -n "${ACCOUNT}" ]; then
       aws s3control delete-storage-lens-configuration --account-id "${ACCOUNT}" \
         --config-id "${LENS_ID}" --region "${REGION}" 2>/dev/null
@@ -81,7 +68,6 @@ lens_config() {
   aws s3control get-storage-lens-configuration --account-id "${ACCOUNT}" --config-id "${LENS_ID}" \
     --region "${REGION}" --output json | jq -c '.StorageLensConfiguration'
 }
-# `cdkd drift --json` for the stack: "<drifted ids, sorted>|<lens compared clean: 1/0>|<rc>".
 drift_line() {
   local report rc=0
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -114,8 +100,6 @@ LENS=$(state_json | jq -r --arg p "${STACK}/Lens" '.resources | to_entries[] | s
 [ -n "${LENS}" ] || { echo "FAIL: no Lens record in state" >&2; exit 1; }
 [ "$(state_json | jq -r --arg id "${LENS}" '.resources[$id].provisionedBy')" = "cc-api" ] ||
   { echo "FAIL: Lens is not Cloud Control-routed; this fixture measures the Cloud Control revert" >&2; exit 1; }
-# The arm's premise: the recorded read model holds the undeclared empty list
-# the revert sends back. Without it the revert exercises nothing (#8190).
 REGIONS=$(state_json | jq -c --arg id "${LENS}" '.resources[$id].observedProperties.StorageLensConfiguration.Include.Regions')
 [ "${REGIONS}" = "[]" ] ||
   { echo "FAIL: the recorded read model's Include.Regions is '${REGIONS}', not []; the #8190 arm exercises nothing" >&2; exit 1; }
@@ -124,7 +108,7 @@ expect_clean "drift clean after deploy"
 
 echo "==> Disable the configuration out of band: drift reports it, drift --revert re-enables it (#8190)"
 CONFIG_FILE=$(mktemp)
-# An empty Include.Regions is what S3 Control refuses (#8190): never send one.
+# S3 Control refuses an empty Include.Regions; never send one.
 lens_config | jq '.IsEnabled = false | del(.StorageLensArn) | if .Include.Regions == [] then del(.Include.Regions) else . end' >"${CONFIG_FILE}"
 aws s3control put-storage-lens-configuration --account-id "${ACCOUNT}" --config-id "${LENS_ID}" \
   --region "${REGION}" --storage-lens-configuration "file://${CONFIG_FILE}"

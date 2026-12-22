@@ -1,36 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- an in-place rollback restore refreshes the restored drift
-# baseline (go-to-k/cdkd#6526).
-#
-# Phase 1 deploys v1: an S3 bucket whose one lifecycle rule carries no `Id`
-# (S3 generates one on every PutBucketLifecycleConfiguration). Phase 2 deploys
-# v2, which removes the rule and adds a queue that fails AFTER the bucket's
-# update (out-of-range MessageRetentionPeriod, DependsOn the bucket), so the
-# automatic rollback restores the bucket in place and S3 generates a NEW rule
-# id. The fix re-reads the baseline after the restore: the state record must
-# hold the new id and `cdkd drift` must report nothing. Before the fix the
-# record kept v1's id and drift reported `LifecycleConfiguration.Rules`.
-#
-# go-to-k/cdkd#7129: the same stack holds a public hosted zone under a fake,
-# never-delegated domain and a CNAME `www` (TTL 300, which CDK synthesizes as
-# the string "300"). v2 renames it to `www2`, a replacement the Route 53
-# provider runs delete-first, so the rollback RE-CREATES `www`. The re-created
-# record must carry a fresh baseline (TTL the number 300) and drift must stay
-# clean. Phase 3 repeats v2 under `--no-rollback` and reverts it with
-# `cdkd rollback`, which drives the same replay from the command.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The aws-first guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -69,8 +41,8 @@ ACCOUNT="$(aws sts get-caller-identity --query Account --output text)" || {
   exit 1
 }
 BUCKET="cdkd-rb-baseline-${ACCOUNT}-${REGION}"
-# Region-scoped like BUCKET: a public zone name is not unique, and a peer run
-# in another region must not have its zone torn down by this one.
+# Region-scoped: a public zone name is not unique, and a run in another region must not tear this
+# zone down.
 ZONE_NAME="cdkd-rb-baseline-${ACCOUNT}-${REGION}.internal"
 RECORD_ID="CnameCA570E29"
 
@@ -103,8 +75,6 @@ live_cnames() { # the zone's CNAME names, sorted, space-separated
     --query "ResourceRecordSets[?Type=='CNAME'].Name" --output text | tr '\t' '\n' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'
 }
 delete_zone_leftovers() { # direct-API teardown of the zone and its non-apex records
-  # Runs inside cleanup (set +eu): every failure WARNS, naming what may be
-  # left billed, and a zone that fails does not stop the others' teardown.
   local zid zids batch
   if ! zids="$(zone_ids)"; then
     echo "WARNING: could not list hosted zones named ${ZONE_NAME}; a leftover zone may remain" >&2
@@ -129,8 +99,6 @@ assert_record_restored() { # assert_record_restored <phase label>
   expect_eq "$1: live CNAMEs are v1's (www re-created, www2 gone)" "$(live_cnames)" "www.${ZONE_NAME}."
   expect_eq "$1: restored record is v1's template (TTL as CDK spells it)" \
     "$(record_field 'typeof r.properties.TTL + ":" + r.properties.TTL')" "string:300"
-  # go-to-k/cdkd#7129: the assertion only the fix passes. Before it the
-  # re-created record had no baseline at all ("undefined:").
   expect_eq "$1: re-created record has a fresh baseline (TTL as AWS answers it)" \
     "$(record_field 'typeof r.observedProperties?.TTL + ":" + (r.observedProperties?.TTL ?? "")')" "number:300"
 }
@@ -199,9 +167,6 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
 fi
 echo "    OK: v2 deploy failed (rc=${DEPLOY_RC})"
 
-# The rollback restored the bucket IN PLACE: the rule is back, and S3 gave it a
-# NEW id. An unchanged id means the premise was not reproduced and the drift
-# assertion below would pass on any binary.
 RESTORED_ID="$(live_rule_id)"
 if [ -z "${RESTORED_ID}" ] || [ "${RESTORED_ID}" = "None" ]; then
   echo "FAIL: the rollback did not restore the lifecycle rule" >&2; exit 1
@@ -215,9 +180,6 @@ expect_eq "the failing queue left no state record" \
     | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String("FailingQueue" in JSON.parse(s).resources)))')" "false"
 expect_eq "restored record is v1's template" \
   "$(state_field 'r.properties.LifecycleConfiguration.Rules[0].Prefix')" "tmp/"
-# go-to-k/cdkd#6526: the assertion only the fix passes. The recorded id is
-# named against BOTH live ids, so a run tells "never refreshed" (v1's id) from
-# a read that answered something else (any other value).
 RECORDED_ID="$(state_field 'r.observedProperties.LifecycleConfiguration.Rules[0].Id')"
 if [ "${RECORDED_ID}" = "${V1_ID}" ]; then
   echo "FAIL: the restored baseline still holds v1's rule id ${V1_ID} (never refreshed; live is ${RESTORED_ID})" >&2
@@ -229,7 +191,6 @@ if ! gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${R
   exit 1
 fi
 echo "    OK: no failing queue left behind"
-# go-to-k/cdkd#7129 premise: the rollback took the re-create arm for the record.
 if ! grep -Eq "Reversing replacement of ${RECORD_ID} .*re-creating the old" "${LOG_DIR}/deploy-v2.log"; then
   echo "FAIL: premise not reproduced: the rollback did not reverse the record's replacement" >&2; exit 1
 fi

@@ -1,31 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control UPDATE re-sending a write-only key beside an
-# omitted one (go-to-k/cdkd#8085, a recurrence of #6788).
-# Deploys a MemoryDB user and an ElastiCache user, each declaring `AccessString`
-# and a password, then (2) removes their Tags, (3) changes their `AccessString`
-# and (4) changes their password. Before the fix the MemoryDB update failed with
-# "Unknown error" at phase 2: cdkd left the unchanged `AuthenticationMode` out of
-# the patch and re-sent `AccessString`, which the handler refuses without it.
-# Asserts every update lands in place (tags gone, the new access string readable
-# from AWS and kept across the password change), then destroys clean.
-# go-to-k/cdkd#8241 arm: a secret forced onto Cloud Control
-# (--recreate-via-cc-api, then --pin-cc-api) switches GenerateSecretString ->
-# SecretString -> GenerateSecretString. Asserts each switch deploys in place,
-# the literal becomes the secret's value, and switching back generates a new
-# one; before the fix the removal of the property left was refused.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,10 +24,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
-# The users' password is a template literal, so state (and every S3 version of
-# it) holds it: sweep the prefix's versions (.claude/rules/testing.md).
+# State, including every S3 version, holds the users' password: sweep the prefix's versions.
 . ../s3-versions.sh
 
 STACK="CdkdCcWriteOnlyKeptBesideExample"
@@ -57,9 +33,9 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# User names are account-wide: one suffix per run, every phase.
+# User names are account-wide: one suffix per run, shared by every phase.
 WOKB_SUFFIX="r$(date +%s | tail -c 9)"
-# Throwaway password, never printed (cdkd logs patch paths, not values).
+# Throwaway password: never print it.
 WOKB_PASSWORD="$(openssl rand -hex 12)Aa1"
 export WOKB_SUFFIX WOKB_PASSWORD
 SECRET_ID="WokbSecret"
@@ -73,8 +49,8 @@ cleanup() {
   set +eu
   rm -f "${PHASE_LOG:-}"
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Both name families are this fixture's own (`cdkd-wokb-` prefix), including
-  # an earlier interrupted run's suffix.
+  # Deleting by prefix is safe: `cdkd-wokb-` names belong only to this fixture, including
+  # interrupted runs.
   for u in $(aws memorydb describe-users --region "${REGION}" \
     --query "Users[?starts_with(Name, 'cdkd-wokb-mdb-')].Name" --output text 2>/dev/null); do
     aws memorydb delete-user --user-name "${u}" --region "${REGION}" >/dev/null 2>&1
@@ -83,7 +59,6 @@ cleanup() {
     --query "Users[?starts_with(UserId, 'cdkd-wokb-ec-')].UserId" --output text 2>/dev/null); do
     aws elasticache delete-user --user-id "${u}" --region "${REGION}" >/dev/null 2>&1
   done
-  # The secret's name is generated; its description is this fixture's own.
   for a in $(aws secretsmanager list-secrets --region "${REGION}" \
     --filters "Key=description,Values=${SECRET_DESCRIPTION}" \
     --query 'SecretList[].ARN' --output text 2>/dev/null); do
@@ -106,8 +81,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# Deploys phase $1 with any further deploy flags; fails on a non-zero exit,
-# printing the log.
 deploy_phase() {
   local rc phase="$1"
   shift
@@ -136,7 +109,7 @@ ec_arn() {
 secret_record() { # usage: secret_record <jq-expression over the secret's state record>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg k "${SECRET_ID}" ".resources[\$k]$1"
 }
-# The secret's current value, compared, never printed.
+# Compare the secret value; never print it.
 secret_value() {
   aws secretsmanager get-secret-value --secret-id "$1" --region "${REGION}" --query SecretString --output text
 }
@@ -212,7 +185,6 @@ echo "    OK: switched back in place; a new value was generated"
 echo "==> Destroy"
 WOKB_PHASE=3 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Both user deletes are async (`deleting`): wait for gone.
 for probe in "memorydb describe-users --user-name ${MDB_USER}" "elasticache describe-users --user-id ${EC_USER}"; do
   GONE=""
   for _ in $(seq 1 36); do
@@ -236,7 +208,7 @@ fi
 echo "    OK: both users and state gone"
 trap - EXIT INT TERM
 cleanup
-# AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
+# Must run AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-write-only-kept-beside state teardown"
 echo ""

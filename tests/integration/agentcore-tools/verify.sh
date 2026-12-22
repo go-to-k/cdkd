@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Bedrock AgentCore tools integ (issues #1038 / #1039 / #1058 / #1160).
-#
-# Exercises the three AgentCore tool-side SDK Providers:
-#   - AWS::BedrockAgentCore::Browser (adopt-only default singleton)
-#   - AWS::BedrockAgentCore::CodeInterpreter (adopt-only default singleton)
-#   - AWS::BedrockAgentCore::Evaluator (custom code-based evaluator, and an
-#     LLM-as-a-judge one with a multi-dimensional rating scale, #5432)
-#
-# Phases:
-#   1. Deploy; assert the default browser / code interpreter were adopted
-#      (outputs carry their ARNs) and the evaluator exists at TRACE level.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (Description / Level / tags
-#      change). Assert the changes reached AWS in-place: same evaluator id.
-#   3. Re-deploy with CDKD_TEST_REMOVAL=true: Description REMOVED, Level
-#      back to TRACE (#1160). A CloudFormation A/B kept a removed Evaluator
-#      Description, so assert the live one survives, in place; the Level
-#      change proves the redeploy reached UpdateEvaluator.
-#   The judge evaluator's RatingScale.MultiDimensional (#5432) must read back
-#   with its 2 dimensions after Phase 1 and 3 after Phase 2 (in place). Before
-#   the SDK bump cdkd's client dropped the member: the read was empty.
-#   4. Destroy; assert the evaluator is gone, the AWS-managed defaults are
-#      STILL there (no-op delete must not touch them), and state is removed.
-#      Eight evaluators (six siblings, #7653) are deleted in parallel: a
-#      DeleteEvaluator AWS refuses for another evaluator's in-flight delete
-#      must be re-sent, not fail the destroy.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: without a description, the shell's "command not found" would match the
+# not-found signature and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -70,7 +32,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 EVALUATOR_NAME="cdkd_integ_agentcore_evaluator"
 JUDGE_NAME="cdkd_integ_agentcore_judge"
-# go-to-k/cdkd#7653: the stack's parallel-deleted sibling evaluators
 # Keep SIBLING_COUNT equal to SIBLING_EVALUATORS in lib/agentcore-tools-stack.ts.
 SIBLING_COUNT=6
 SIBLING_NAMES=""
@@ -78,15 +39,10 @@ for i in $(seq 0 $((SIBLING_COUNT - 1))); do SIBLING_NAMES="${SIBLING_NAMES} cdk
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolve the fixture evaluator's id by its fixed name prefix (the service
-# appends a random 10-char suffix to EvaluatorName).
 find_evaluator_id() {
   local name="${1:-${EVALUATOR_NAME}}"
-  # Strict: errexit is CLEARED inside $( ) command substitutions (bash without
-  # inherit_errexit), so an intermediate capture failure would NOT abort this
-  # body on its own -- the explicit `|| return 1` propagates the probe error
-  # through the function's exit status to the caller's `set -e` instead of
-  # silently reading as "no evaluator".
+  # errexit is cleared inside `$( )`, so the explicit `\|\| return 1` is what propagates a probe
+  # error instead of reading as "no evaluator".
   local out
   out="$(aws bedrock-agentcore-control list-evaluators --region "${REGION}" \
     --query "evaluators[?starts_with(evaluatorId, '${name}-')].evaluatorId | [0]" \
@@ -103,8 +59,7 @@ cleanup() {
   for name in "${EVALUATOR_NAME}" "${JUDGE_NAME}" ${SIBLING_NAMES}; do
     LEFTOVER_ID="$(find_evaluator_id "${name}")"
     if [ -n "${LEFTOVER_ID}" ]; then
-      # Re-sent: AWS refuses a delete landing during another evaluator's
-      # delete with ConflictException (go-to-k/cdkd#7653).
+      # Retry: AWS refuses a delete made during another evaluator's delete (ConflictException).
       for _try in 1 2 3 4 5; do
         aws bedrock-agentcore-control delete-evaluator --evaluator-id "${LEFTOVER_ID}" \
           --region "${REGION}" >/dev/null 2>&1 && break
@@ -136,8 +91,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# Pre-flight: the judge evaluator names a `us.` cross-region inference
-# profile (lib/agentcore-tools-stack.ts), which only US regions serve.
 case "${REGION}" in
   us-*) ;;
   *)
@@ -146,23 +99,14 @@ case "${REGION}" in
     ;;
 esac
 
-# Pre-flight: AgentCore must be available in this region (the adopt-only
-# providers resolve the AWS-managed defaults live).
 if ! aws bedrock-agentcore-control get-browser --browser-id aws.browser.v1 \
   --region "${REGION}" >/dev/null 2>&1; then
   echo "FAIL: Bedrock AgentCore control plane not reachable in ${REGION} (get-browser aws.browser.v1 failed)" >&2
   exit 1
 fi
 
-# The judge evaluator's dimension names, in order, one line (#5432).
-#
-# Read through the repo's own @aws-sdk/client-bedrock-agentcore-control (the
-# version cdkd ships), NOT the AWS CLI: a CLI whose model predates
-# RatingScale.multiDimensional drops the member from its output, which would
-# read as an empty scale and demand a CLI upgrade of every contributor. With
-# the SDK pinned back to 3.1152.0 this read would drop the member too, but
-# Phase 1 fails before it: the create itself is refused ("RatingScale must
-# contain at least one non-empty scale definition", classified above).
+# Read through the repo's SDK, not the AWS CLI: an older CLI model silently drops
+# RatingScale.multiDimensional.
 REPO_ROOT="$(cd "${PWD}/../../.." && pwd)"
 judge_dimensions() {
   local id out
@@ -197,15 +141,10 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (evaluator at TRACE) ---------------------
 echo "==> Phase 1: deploy AgentCore tools stack"
-# A failed judge-evaluator create is classified. "RatingScale must contain"
-# IS the #5432 symptom: an SDK without the multiDimensional member sends an
-# empty RatingScale, which AWS refuses (measured on 3.1152.0). An
-# access refusal is the account's Bedrock model access, not #5432.
 P1_LOG="$(mktemp)"
-# --verbose: cdkd prints only AWS's exception class without it (#5271), and
-# the classifier below reads AWS's own text.
+# `--verbose` is required: without it cdkd prints only AWS's exception class, and the classifier
+# below reads AWS's text.
 if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose 2>&1 | tee "${P1_LOG}"; then
   if grep -q "Failed to create BedrockAgentCore Evaluator JudgeEvaluator" "${P1_LOG}"; then
@@ -243,7 +182,6 @@ if [ "${JUDGE_P1#* }" != "accuracy tone" ]; then
 fi
 echo "    judge evaluator ${JUDGE_ID_P1} created with dimensions: ${JUDGE_P1#* }"
 
-# The adopted defaults must be surfaced through the stack outputs.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)"
 for expected in "browser/aws.browser.v1" "code-interpreter/aws.codeinterpreter.v1"; do
   if ! grep -q "${expected}" <<<"${STATE_JSON}"; then
@@ -253,7 +191,6 @@ for expected in "browser/aws.browser.v1" "code-interpreter/aws.codeinterpreter.v
 done
 echo "    default browser + code interpreter adopted into state"
 
-# --- Phase 2: in-place UPDATE (Description / Level / tags) -------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (TRACE -> SESSION)"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -271,7 +208,6 @@ if [ "${DESC_P2}" != "cdkd integ evaluator (updated)" ]; then
   echo "FAIL: expected updated description after Phase 2, got '${DESC_P2}'" >&2
   exit 1
 fi
-# In-place update: the evaluator id must not change (no replacement).
 if [ "${EVALUATOR_ID_P1}" != "${EVALUATOR_ID_P2}" ]; then
   echo "FAIL: evaluator was REPLACED (${EVALUATOR_ID_P1} -> ${EVALUATOR_ID_P2})" >&2
   exit 1
@@ -289,7 +225,6 @@ if [ "${JUDGE_P2#* }" != "accuracy tone brevity" ]; then
 fi
 echo "    judge evaluator updated in-place with dimensions: ${JUDGE_P2#* }"
 
-# --- Phase 3: REMOVAL drops Description (issue #1160) ------------------
 echo "==> Phase 3: re-deploy with CDKD_TEST_REMOVAL=true (Description removed, SESSION -> TRACE)"
 env -u CDKD_TEST_UPDATE CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -303,8 +238,6 @@ LEVEL_P3="$(aws bedrock-agentcore-control get-evaluator --evaluator-id "${EVALUA
   --region "${REGION}" --query 'level' --output text)"
 DESC_P3="$(aws bedrock-agentcore-control get-evaluator --evaluator-id "${EVALUATOR_ID_P3}" \
   --region "${REGION}" --query 'description' --output text)"
-# The Level change is the proof the redeploy reached UpdateEvaluator, so a
-# kept Description below is not a skipped update.
 if [ "${LEVEL_P3}" != "TRACE" ]; then
   echo "FAIL: expected level TRACE after Phase 3, got ${LEVEL_P3}" >&2
   exit 1
@@ -315,11 +248,7 @@ if [ "${DESC_P3}" != "cdkd integ evaluator (updated)" ]; then
 fi
 echo "    evaluator updated in-place (level ${LEVEL_P3}); removed Description kept, as CloudFormation does (issue #1160)"
 
-# --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
-# go-to-k/cdkd#7653: eight evaluators are deleted in parallel here, and AWS
-# refuses a DeleteEvaluator that lands during another evaluator's delete. The
-# destroy must re-send it, not fail the row.
 DESTROY_LOG="$(mktemp)"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 | tee "${DESTROY_LOG}"
@@ -354,7 +283,6 @@ for name in ${SIBLING_NAMES}; do
 done
 echo "    evaluators deleted (8, in parallel)"
 
-# The AWS-managed defaults must be untouched by the no-op deletes.
 BROWSER_STATUS="$(aws bedrock-agentcore-control get-browser --browser-id aws.browser.v1 \
   --region "${REGION}" --query 'status' --output text)"
 CI_STATUS="$(aws bedrock-agentcore-control get-code-interpreter \

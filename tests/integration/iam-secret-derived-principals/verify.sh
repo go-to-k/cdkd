@@ -1,58 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh - iam-secret-derived-principals: IAM principal lists whose NAMES come
-# from a Secrets Manager secret (go-to-k/cdkd#3906, go-to-k/cdkd#3888).
-#
-# cdkd persists a secret-derived value REDACTED: state records the
-# `{{resolve:secretsmanager:...}}` expression, never the resolved name. So every
-# later update of such a resource sees a RECORDED principal list it cannot diff
-# from the record. cdkd reads that kind from IAM instead, ADD-only for an
-# AWS::IAM::ManagedPolicy's `Roles` and an AWS::IAM::User's `Groups`: it attaches
-# what the template names and detaches nothing on IAM's evidence.
-#
-# The role and the group are created OUTSIDE the stack, and the secret holds
-# their names, so a name can reach cdkd state only through the secret.
-#
-# LOAD-BEARING assertions:
-#   1. PREMISE: after the first deploy, state records the {{resolve:secretsmanager:
-#      expression and neither name.
-#   2. THE UPDATE (CDKD_TEST_UPDATE=true: an unrelated policy-document change
-#      plus one ADDED principal on each list) SUCCEEDS. This is what
-#      discriminates the fix: without the live read the update either refuses
-#      the secret-derived record or sends a Detach / Remove for the literal
-#      `{{resolve:` name, which IAM rejects.
-#   3. The added principal is attached, the secret-named one still is, AND a
-#      principal attached BY HAND that no template names still is too (ADD-only:
-#      a full live diff would detach it), with the update log carrying both
-#      ADD-only warnings as positive markers of the live-read path; the document
-#      change landed; and neither name appears in the deploy or update log.
-#   3b. go-to-k/cdkd#4064: the inline AWS::IAM::Policy and the
-#      UserToGroupAddition, whose providers have NO live source, update too:
-#      the engine drops the unchanged reference from the recorded side, so the
-#      provider re-applies it.
-#      The added role gets the inline policy, the stack's user joins the
-#      addition group, the secret-named principals keep theirs, and the inline
-#      document change landed.
-#   4. Destroy is clean, and no surviving object version under the stack's
-#      state prefix carries any of the names. go-to-k/cdkd#4150: the destroy
-#      deletes the two #4064 records ITSELF, resolving their secret reference
-#      (it used to skip them): the inline policy is gone from the seeded,
-#      secret-named role (which the stack does not delete), both resolution
-#      warnings are in the destroy log, and that role's name is not.
-#
-# BSD/macOS-portable (no grep -P, no date -d). Real rc captured. Explicit PASS.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description passing as "not found"
+# (command not found).
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -73,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
@@ -85,16 +35,11 @@ PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t iam-secret-derived-principals.XXXXXX)"
 
-# One run's names: unique, so a leftover from a failed run cannot be mistaken
-# for this one's, and grep-able in the plaintext sweep.
 SUFFIX="$(date +%s)-$$"
 EXT_ROLE="cdkd-integ-sdp-role-${SUFFIX}"
 EXT_GROUP="cdkd-integ-sdp-group-${SUFFIX}"
 EXT_USER="cdkd-integ-sdp-user-${SUFFIX}"
 INLINE_POLICY="cdkd-integ-sdp-inline"
-# Attached / joined BY HAND after the first deploy, and named by NO template:
-# what IAM lists beyond the template. A full live diff would detach / remove
-# them; ADD-only must leave them.
 ELSE_ROLE="cdkd-integ-sdp-else-role-${SUFFIX}"
 ELSE_GROUP="cdkd-integ-sdp-else-group-${SUFFIX}"
 export SDP_SECRET_NAME="cdkd-integ-sdp-${SUFFIX}"
@@ -104,19 +49,13 @@ SEEDED_USER=0
 SEEDED_ELSE_ROLE=0
 SEEDED_ELSE_GROUP=0
 SEEDED_SECRET=0
-# Set just before the first deploy: the stack name is fixed, so a run refused by
-# the pre-flight must not destroy (or sweep the state history of) a stack an
-# earlier or concurrent run left behind.
+# Set just before the first deploy, so a run refused by pre-flight never destroys another run's
+# stack.
 DEPLOYED=0
 
-# IAM is eventually consistent right after create; let the CLI back off
-# transparently for the assertion + cleanup calls.
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
 
-# Best-effort teardown of one seeded principal, detaching / emptying it first
-# (a failed destroy can leave the policy or a membership behind). Subshelled
-# with `set +eu`, so a call from `cleanup` never re-arms strict mode.
 delete_seeded_role() { # usage: delete_seeded_role <role-name>
   (
     set +eu
@@ -126,7 +65,6 @@ delete_seeded_role() { # usage: delete_seeded_role <role-name>
       [ "${arn}" = "None" ] && continue
       aws iam detach-role-policy --role-name "$1" --policy-arn "${arn}" >/dev/null 2>&1
     done
-    # The #4064 inline policy, which a skipped delete leaves on the role.
     aws iam delete-role-policy --role-name "$1" --policy-name "${INLINE_POLICY}" >/dev/null 2>&1
     aws iam delete-role --role-name "$1" >/dev/null 2>&1
   )
@@ -153,11 +91,6 @@ delete_seeded_group() { # usage: delete_seeded_group <group-name>
     aws iam delete-group --group-name "$1" >/dev/null 2>&1
   )
 }
-# Redacts the secret-derived names from what this script prints: the run log's
-# tail and expect_eq's FAIL line. NOT covered: the canonical gone_probe /
-# assert_gone block (a fenced verbatim copy) and raw AWS CLI stderr, which can
-# name a seeded principal on a failure; those names are synthetic per-run
-# values, never a real secret.
 redact() {
   sed -e "s|${EXT_ROLE}|<secret-role>|g" -e "s|${EXT_GROUP}|<secret-group>|g" \
     -e "s|${EXT_USER}|<secret-user>|g"
@@ -166,11 +99,8 @@ log_tail() {
   tail -60 "${DEPLOY_LOG}" | redact >&2
 }
 
-# Cleanup order: the STACK first (its deletes detach the policy from the
-# external role and remove the user from the external group), then the
-# external principals (detaching anything left by a failed destroy), then the
-# secret, then the non-current state versions (safe on any path: a live
-# state.json a later `cdkd state destroy` needs survives).
+# Order: stack, external principals, secret, then only noncurrent state versions (live state must
+# survive).
 cleanup() {
   local rc=$?
   echo "==> Cleanup (errors tolerated)"
@@ -178,18 +108,8 @@ cleanup() {
   if [ "${DEPLOYED}" = "1" ] && [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
-    # Should a destroy still skip the SecretInlinePolicy / SecretGroupAddition
-    # records (their secret reference unresolvable: a regression of
-    # go-to-k/cdkd#4150, or no access; or a principal the secret names
-    # lacking the grant, which keeps the record), the stack's state would stay behind
-    # for the next run's pre-flight to refuse. Orphan ONLY those two, one call
-    # each (a path already gone fails alone), so a record left for any OTHER
-    # reason still blocks the next pre-flight rather than hiding a live
-    # resource. Then retry the state teardown. Their AWS side is covered below
-    # and by the destroy: the seeded role and user lose the inline policy and
-    # the membership in delete_seeded_role / delete_seeded_user, and the
-    # stack's own AddedRole, SecretMember and AdditionGroup deletes remove
-    # theirs.
+    # Orphan ONLY these two, so a record left for any other reason still blocks the next
+    # pre-flight.
     for path in SecretInlinePolicy SecretGroupAddition; do
       AWS_REGION="${REGION}" CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" orphan "${STACK}/${path}" \
         --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --yes >/dev/null 2>&1
@@ -243,7 +163,7 @@ aws iam create-group --group-name "${ELSE_GROUP}" >/dev/null
 SEEDED_ELSE_GROUP=1
 aws iam create-user --user-name "${EXT_USER}" >/dev/null
 SEEDED_USER=1
-# From a file, not argv, so the value never shows in the host's process list.
+# From a file, not argv, so the value never shows in the process list.
 SECRET_FILE="$(mktemp -t iam-secret-derived-principals-secret.XXXXXX)"
 printf '{"role":"%s","group":"%s","user":"%s"}' "${EXT_ROLE}" "${EXT_GROUP}" "${EXT_USER}" > "${SECRET_FILE}"
 aws secretsmanager create-secret --region "${REGION}" --name "${SDP_SECRET_NAME}" \
@@ -253,7 +173,6 @@ rm -f "${SECRET_FILE}"
 aws iam wait role-exists --role-name "${EXT_ROLE}"
 aws iam wait role-exists --role-name "${ELSE_ROLE}"
 aws iam wait user-exists --user-name "${EXT_USER}"
-# No group-exists waiter: poll, so the deploy's AddUserToGroup does not race it.
 for group in "${EXT_GROUP}" "${ELSE_GROUP}"; do
   seen=0
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -270,7 +189,6 @@ for group in "${EXT_GROUP}" "${ELSE_GROUP}"; do
 done
 echo "    OK: seeded (names withheld from the log)"
 
-# One IAM name per line, sorted: list readbacks are order-insensitive.
 find_name() { # usage: find_name <list-verb> <collection> <name-field> <logical-id> [extra args...]
   local verb="$1" coll="$2" field="$3" id="$4"
   shift 4
@@ -308,8 +226,6 @@ group_users() { # usage: group_users <group-name> -> its members, sorted
     | tr '\t' '\n' | awk 'NF' | sort | tr '\n' ' '
 }
 expect_eq() { # usage: expect_eq <what> <want> <readback-fn> <arg>
-  # Polls: IAM reads are eventually consistent right after a write. A failed
-  # readback FAILS the run rather than reading as an empty answer.
   local got="" i
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     got=$("$3" "$4") || { echo "FAIL: $1: readback failed" >&2; exit 1; }
@@ -322,12 +238,7 @@ expect_eq() { # usage: expect_eq <what> <want> <readback-fn> <arg>
   fi
   echo "    OK: $1"
 }
-# The current state.json, fetched fresh; never echoed (it is what the premise
-# asserts holds no plaintext).
-# cdkd masks a resolved secret in its own output (issue #2177), so neither name
-# may appear in a deploy or update log. Not checked on destroy: a provider's
-# delete path has no masker by design (issue #2007), and the user's delete logs
-# each group it leaves. Never echoes the needle.
+# Not for destroy logs: provider delete paths do not mask. Never echo the needle.
 log_holds_no_plaintext() { # usage: log_holds_no_plaintext <phase>
   local needle
   for needle in "${EXT_ROLE}" "${EXT_GROUP}" "${EXT_USER}"; do
@@ -344,19 +255,13 @@ state_holds() { # usage: state_holds <literal> -> 0 when the current state.json 
     echo "FAIL: could not read ${STATE_KEY}" >&2
     exit 1
   }
-  # A here-string, not `printf | grep -q`: grep exits at the first match, so a
-  # body larger than the pipe buffer takes SIGPIPE in printf and pipefail turns
-  # a MATCH into "no match" -- a vacuous pass for every absence check.
+  # Here-string, not a pipe: `grep -q` exiting early SIGPIPEs printf, and pipefail turns a match
+  # into no match.
   grep -qF -- "$1" <<< "${body}"
 }
 
-# Every SURVIVING object version under the stack's key space, grepped for a
-# plaintext name. On a VERSIONED bucket `aws s3 rm` writes a delete marker and
-# every byte ever written stays readable, so the current object proves nothing.
-# `Versions[]`, not delete markers: a marker has no body and `get-object` on it
-# answers 405. A here-string keeps `scanned` alive past the loop, and
-# `|| [ -n "${key}" ]` reads the last row `$(...)` left unterminated. The
-# zero-scanned refusal stops a mistyped prefix from certifying nothing.
+# `|| [ -n "${key}" ]` reads the last row, which `$(...)` leaves unterminated. Delete markers have
+# no body.
 assert_no_plaintext_in_versions() { # usage: assert_no_plaintext_in_versions <plaintext> <description>
   local needle="$1" desc="$2" rows key vid body scanned=0
   if ! rows="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
@@ -373,8 +278,6 @@ assert_no_plaintext_in_versions() { # usage: assert_no_plaintext_in_versions <pl
       echo "FAIL: ${desc}: could not read s3://${STATE_BUCKET}/${key} version ${vid} - undetermined" >&2
       exit 1
     fi
-    # -qF so a match is never echoed.
-    # A here-string: see state_holds for why not a pipe.
     if grep -qF -- "${needle}" <<< "${body}"; then
       echo "FAIL: ${desc}: s3://${STATE_BUCKET}/${key} version ${vid} carries the plaintext" >&2
       exit 1
@@ -437,8 +340,6 @@ echo "==> Step 3b: attach the policy and add the user BY HAND to principals no t
 aws iam attach-role-policy --role-name "${ELSE_ROLE}" --policy-arn "${POLICY_ARN}"
 aws iam add-user-to-group --group-name "${ELSE_GROUP}" --user-name "${MEMBER}"
 expect_eq "SecretPolicy on the hand-attached role" "1" policy_on_role "${ELSE_ROLE}"
-# Through the API the update reads (ListEntitiesForPolicy), so its eventual
-# consistency is settled before the update runs.
 WANT_ROLES=$(printf '%s\n%s\n' "${EXT_ROLE}" "${ELSE_ROLE}" | sort | tr '\n' ' ')
 expect_eq "the roles IAM lists for SecretPolicy" "${WANT_ROLES}" policy_roles -
 WANT_BASE=$(printf '%s\n%s\n' "${EXT_GROUP}" "${ELSE_GROUP}" | sort | tr '\n' ' ')
@@ -457,9 +358,6 @@ if [ "${UPDATE_RC}" -ne 0 ]; then
 fi
 echo "    OK: update deploy exited 0"
 log_holds_no_plaintext update
-# The ADD-only path announces what it leaves: IAM lists the hand-attached
-# principals, which the template does not name. The positive marker proves the
-# live-read path ran rather than a record diff.
 for marker in "cdkd detaches none of them" "cdkd removes the user from none of them"; do
   if ! grep -qF "${marker}" "${DEPLOY_LOG}"; then
     echo "FAIL: the update log has no '${marker}' warning; the secret-derived record was not read from IAM ADD-only (or the wording drifted)" >&2
@@ -468,16 +366,6 @@ for marker in "cdkd detaches none of them" "cdkd removes the user from none of t
   fi
 done
 echo "    OK: the update read the secret-derived lists from IAM, ADD-only"
-# The fail-closed half of the ADD-only claim. A readback of "still attached"
-# can be served stale right after a detach, so it alone cannot prove nothing
-# was detached; the update's own --verbose log can. Every list here only GROWS,
-# so ANY detach or removal line in the update log is the regression, whichever
-# principal it names (the secret-derived names are masked there).
-# Positive siblings from the same debug stream first: the ADDED principals'
-# attach / add lines prove debug lines reach this log, so the absence check
-# below cannot pass on a silent log.
-# Each pattern is anchored to ONE arm: ManagedPolicy's attach names an ARN,
-# the inline policy's says "inline policy".
 for sibling in 'Attached arn:.* to role ' 'Attached inline policy .* to role '; do
   if ! grep -qE "${sibling}" "${DEPLOY_LOG}"; then
     echo "FAIL: the update log has no '${sibling}' line; its debug output is missing (or the wording drifted), so the no-detach check below would pass on nothing" >&2
@@ -485,20 +373,13 @@ for sibling in 'Attached arn:.* to role ' 'Attached inline policy .* to role '; 
     exit 1
   fi
 done
-# The User arm and the UserToGroupAddition share one wording, so COUNT: the
-# User arm adds the user to AddedGroup (1), the addition adds the secret-named
-# user and the stack's user to AdditionGroup (2; go-to-k/cdkd#4064 drops the
-# unchanged reference from the recorded side, so it is re-added).
 ADD_LINES=$(grep -cE 'Added user .* to group ' "${DEPLOY_LOG}" || true)
-# At least, not exactly: withRetry re-runs a throttled or propagation-failed
-# update() whole, and the provider re-logs its adds. A lost re-add is caught by
-# Step 5b's group_users readback.
+# At least, not exactly: withRetry re-runs a whole update(), and the provider re-logs its adds.
 if [ "${ADD_LINES}" -lt 3 ]; then
   echo "FAIL: the update log has ${ADD_LINES} 'Added user ... to group' line(s), want at least 3 (User arm 1 + UserToGroupAddition 2)" >&2
   log_tail
   exit 1
 fi
-# Keyed on the line SHAPE, not the ARN, so a masked policy name cannot blunt it.
 for forbidden in 'Detached .* from (role|group|user) ' 'Removed user .* from group ' \
   'Removed inline policy .* from (role|group|user) '; do
   if grep -qE "${forbidden}" "${DEPLOY_LOG}"; then
@@ -508,8 +389,6 @@ for forbidden in 'Detached .* from (role|group|user) ' 'Removed user .* from gro
   fi
 done
 echo "    OK: the update log carries no detach or removal"
-# go-to-k/cdkd#4064's positive marker: the engine dropped the unchanged
-# reference from both no-live-source records (kinds only, never names).
 for marker in "(AWS::IAM::Policy): the recorded Roles holds a secret reference the template still spells the same way" \
   "(AWS::IAM::UserToGroupAddition): the recorded Users holds a secret reference the template still spells the same way"; do
   if ! grep -qF "${marker}" "${DEPLOY_LOG}"; then
@@ -525,8 +404,6 @@ expect_eq "the policy's document change landed" "logs:DescribeLogGroups logs:Get
 expect_eq "SecretPolicy on the ADDED role" "1" policy_on_role "${ADDED_ROLE}"
 expect_eq "SecretPolicy still on the secret-named role" "1" policy_on_role "${EXT_ROLE}"
 expect_eq "SecretPolicy still on the hand-attached role (ADD-only: no template names it)" "1" policy_on_role "${ELSE_ROLE}"
-# ADDITION_GROUP too: the update adds the stack's user through
-# SecretGroupAddition (the go-to-k/cdkd#4064 arm).
 WANT_GROUPS=$(printf '%s\n%s\n%s\n%s\n' "${EXT_GROUP}" "${ELSE_GROUP}" "${ADDED_GROUP}" "${ADDITION_GROUP}" | sort | tr '\n' ' ')
 expect_eq "the user's groups (added and addition ones joined; secret-named and hand-added ones kept, ADD-only)" "${WANT_GROUPS}" user_groups "${MEMBER}"
 for needle in "${EXT_ROLE}" "${EXT_GROUP}" "${EXT_USER}"; do
@@ -538,10 +415,6 @@ done
 echo "    OK: state still holds no name"
 
 echo "==> Step 5b (LOAD-BEARING, go-to-k/cdkd#4064): the no-live-source arms updated by record diff"
-# Before the fix both refused the update over the recorded reference (the
-# update rc above). These prove the update ran with the unchanged reference
-# dropped from the recorded side: the added principal joined and the
-# secret-named one kept it (the forbidden-line check above covers a detach).
 expect_eq "the inline policy's document change landed" "logs:DescribeLogGroups logs:GetLogEvents " inline_document "${EXT_ROLE}"
 expect_eq "the inline policy on the ADDED role" "1" inline_on_role "${ADDED_ROLE}"
 expect_eq "the inline policy still on the secret-named role" "1" inline_on_role "${EXT_ROLE}"
@@ -549,9 +422,6 @@ WANT_ADDITION=$(printf '%s\n%s\n' "${EXT_USER}" "${MEMBER}" | sort | tr '\n' ' '
 expect_eq "the addition group's members (stack user joined, secret-named user kept)" "${WANT_ADDITION}" group_users "${ADDITION_GROUP}"
 
 echo "==> Step 6: destroy"
-# No rotation here: every principal the secret names still holds its grant
-# (asserted just above), so neither #4150 delete meets NoSuchEntity, which
-# would keep the record and exit 2.
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose > "${DEPLOY_LOG}" 2>&1
@@ -563,8 +433,6 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: destroy exited 0"
-# go-to-k/cdkd#4150's positive markers: both records took the resolving
-# delete (kinds only, never names), rather than the skip that exits 2.
 for marker in "the recorded Roles holds a secret reference, resolved to the principals the secret names NOW" \
   "the recorded Users holds a secret reference, resolved to the users the secret names NOW"; do
   if ! grep -qF "${marker}" "${DEPLOY_LOG}"; then
@@ -573,10 +441,7 @@ for marker in "the recorded Roles holds a secret reference, resolved to the prin
     exit 1
   fi
 done
-# The resolved names are masked in the destroy's own lines. Only the
-# secret-named ROLE is checked: nothing else in this stack's destroy names it
-# (the User delete logs the groups it leaves, which include the secret-named
-# group, and the group deletes log members, so those two are out of scope).
+# Check only the role: other destroy lines legitimately name the secret-named group and user.
 if grep -qF "${EXT_ROLE}" "${DEPLOY_LOG}"; then
   echo "FAIL: the destroy log carries the secret-named role in plaintext" >&2
   exit 1
@@ -597,8 +462,6 @@ assert_gone "IAM user ${MEMBER} still exists after destroy" \
 assert_gone "IAM group ${ADDITION_GROUP} still exists after destroy" \
   aws iam get-group --group-name "${ADDITION_GROUP}"
 echo "    OK: 0 orphans (state, policy, added role and group, user, addition group all gone)"
-# LOAD-BEARING for go-to-k/cdkd#4150: the seeded role survives the destroy, so
-# only the SecretInlinePolicy delete can have removed its inline policy.
 expect_eq "the inline policy removed from the secret-named role by cdkd's delete" "0" inline_on_role "${EXT_ROLE}"
 
 echo "==> Step 8 (LOAD-BEARING): no surviving state version carries either name"
@@ -631,8 +494,6 @@ trap - EXIT INT TERM
 rm -f "${DEPLOY_LOG}" 2>/dev/null || true
 
 echo "==> Step 10: sweep every object version under the stack's state prefix"
-# On the SUCCESS path, after the disarm: a sweep living only in `cleanup` never
-# runs here, and `noncurrent` would leave the delete marker behind.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 echo ""

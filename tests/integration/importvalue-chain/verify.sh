@@ -1,57 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — 3-stack Fn::ImportValue CHAIN integ test (failure-seeking).
-#
-# Goes deeper than the existing `cross-stack-references` (1 producer + 1
-# consumer, GetStackOutput + ImportValue side by side) and
-# `import-value-strong-ref` (1 producer + 1 consumer, schema v3->v4 migration)
-# fixtures by exercising a TRANSITIVE chain:
-#
-#   Stack A (CdkdImportChainA): SNS Topic; exports ChainTopicArn.
-#   Stack B (CdkdImportChainB): imports ChainTopicArn (-> SSM Param), DERIVES
-#                               a value from it (Fn::Sub), re-exports it as
-#                               ChainDerivedValue.
-#   Stack C (CdkdImportChainC): imports ChainDerivedValue (-> SSM Param).
-#
-# So C's import value transitively depends on A's export through B. Neither
-# existing fixture has a middle stack that both imports AND re-exports, nor a
-# 2-link chain. Resources are cheap (SNS + SSM only, no VPC).
-#
-# Steps:
-#   1. Deploy A + B + C via `deploy --all` (DAG must order A->B->C); assert
-#      each import resolved to the REAL upstream export value on AWS (read the
-#      SSM Parameter values back), and the exports index carries BOTH exports.
-#   2. Error path: against a FRESH bucket prefix with no A/B state, attempt to
-#      deploy C alone and assert a clear "export not found" error (cdkd does
-#      not silently resolve a dangling token). This step creates no resources
-#      (the import fails during resolution), so it cannot collide with the
-#      main chain's account-global SSM Parameter names. (We deliberately do
-#      NOT re-deploy the whole chain on the fresh prefix — see the Step 2 note
-#      in the body for why that would collide; Step 1 already proves ordering.)
-#   3. Strong-ref CHAIN protection: with all 3 deployed, attempt to destroy B
-#      (a producer that C still imports) -> refusal naming C + ChainDerivedValue;
-#      attempt to destroy A (a producer that B still imports) -> refusal naming
-#      B + ChainTopicArn.
-#   4. Ordered teardown: destroy C, then B, then A — each succeeds once its
-#      consumer is gone. Assert state gone for all 3 and the exports index is
-#      purged of both exports.
-#
-# BSD/macOS-portable (no grep -P, no date -d). Real rc captured per step.
-#
-# Run via: /run-integ importvalue-chain
-#         or: bash tests/integration/importvalue-chain/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe passes only on a not-found error; the `aws` guard stops a shell "command not found"
+# from reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -72,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -84,13 +35,8 @@ STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STACK_A="CdkdImportChainA"
 STACK_B="CdkdImportChainB"
 STACK_C="CdkdImportChainC"
-# The error-path consumer (bin/app.ts, synthesized only under
-# CDKD_IMPORTCHAIN_FRESH_CONSUMER=1): a name no prefix records, see Step 2.
 STACK_C_FRESH="CdkdImportChainCFresh"
 
-# Main run uses the default `cdkd` prefix. The error-path step (Step 2) uses a
-# throwaway prefix so a missing-producer deploy can be attempted in isolation
-# without colliding with the main run's state.
 MAIN_PREFIX="cdkd"
 FRESH_PREFIX="cdkd-importchain-fresh-$$"
 
@@ -99,7 +45,6 @@ B_STATE_KEY="${MAIN_PREFIX}/${STACK_B}/${AWS_REGION}/state.json"
 C_STATE_KEY="${MAIN_PREFIX}/${STACK_C}/${AWS_REGION}/state.json"
 INDEX_KEY="${MAIN_PREFIX}/_index/${AWS_REGION}/exports.json"
 
-# SSM Parameter names declared in the fixture (lib/stack-b.ts / stack-c.ts).
 B_PARAM_NAME="/cdkd-integ/importvalue-chain/b-imported-topic-arn"
 C_PARAM_NAME="/cdkd-integ/importvalue-chain/c-imported-derived"
 
@@ -107,16 +52,13 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
-  # Main prefix: destroy consumer-first (C -> B -> A) so strong-ref never blocks.
   ${CDKD} destroy ${STACK_C} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK_B} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK_A} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
-  # Fresh prefix: tear down anything the error-path step left + drop the prefix.
   CDKD_IMPORTCHAIN_FRESH_CONSUMER=1 ${CDKD} destroy ${STACK_C_FRESH} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK_B} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK_A} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" --force >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${FRESH_PREFIX}/" --recursive >/dev/null 2>&1 || true
-  # Best-effort SSM param sweep in case a state-less orphan remains.
   aws ssm delete-parameter --name "${B_PARAM_NAME}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${C_PARAM_NAME}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
   exit ${rc}
@@ -125,8 +67,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Resolve a single export entry's value from the exports index JSON on stdin.
-# Args: <export-name>. Prints the value or empty string.
 index_export_value() {
   python3 -c '
 import sys, json
@@ -153,19 +93,12 @@ for KEY in "${A_STATE_KEY}" "${B_STATE_KEY}" "${C_STATE_KEY}"; do
     exit 1
   fi
 done
-# The two SSM Parameters are account-GLOBAL (their names are not state-prefix
-# scoped), so a prior crashed run that left one behind would make this run's
-# CREATE collide with "parameter already exists" (the orphan-collision the
-# error-path step historically hit). Sweep them best-effort before deploying so
-# a re-run always starts from a clean slate; the post-run cleanup trap does the
-# same on the way out.
+# The SSM parameter names are account-global: sweep leftovers from a crashed run or CREATE
+# collides.
 aws ssm delete-parameter --name "${B_PARAM_NAME}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
 aws ssm delete-parameter --name "${C_PARAM_NAME}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
-# Drop any stale fresh-prefix state from a crashed prior run before reusing the
-# error path (the prefix carries the PID, but a same-PID re-run can recur).
 aws s3 rm "s3://${STATE_BUCKET}/${FRESH_PREFIX}/" --recursive >/dev/null 2>&1 || true
 
-# ---------------------------------------------------------------------------
 echo ""
 echo "==> Step 1: Deploy A + B + C via deploy --all (DAG must order A->B->C)"
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
@@ -181,15 +114,12 @@ if [[ -z "${B_PARAM_VALUE}" || "${B_PARAM_VALUE}" == "None" ]]; then
   echo "FAIL: Stack B's SSM Parameter ${B_PARAM_NAME} is missing/empty — import did not resolve"
   exit 1
 fi
-# Shape check only (any SNS ARN). The exact-value match below is the real
-# guard; this just catches a grossly-wrong import (e.g. an unresolved token).
 case "${B_PARAM_VALUE}" in
   arn:aws:sns:*) : ;;
   *)
     echo "FAIL: Stack B imported value is not an SNS topic ARN: '${B_PARAM_VALUE}'"
     exit 1 ;;
 esac
-# If we could enumerate the real topic ARN, assert an EXACT match (not just shape).
 if [[ -n "${TOPIC_ARN}" && "${TOPIC_ARN}" != "None" && "${B_PARAM_VALUE}" != "${TOPIC_ARN}" ]]; then
   echo "FAIL: B's imported ARN '${B_PARAM_VALUE}' != A's real topic ARN '${TOPIC_ARN}'"
   exit 1
@@ -204,8 +134,6 @@ if [[ -z "${C_PARAM_VALUE}" || "${C_PARAM_VALUE}" == "None" ]]; then
   echo "FAIL: Stack C's SSM Parameter ${C_PARAM_NAME} is missing/empty — import did not resolve"
   exit 1
 fi
-# The derived value is `derived::<topicArn>::from-b`. Assert the wrapping shape
-# AND that the embedded ARN equals the value B imported (full A->B->C chain).
 EXPECTED_DERIVED="derived::${B_PARAM_VALUE}::from-b"
 if [[ "${C_PARAM_VALUE}" != "${EXPECTED_DERIVED}" ]]; then
   echo "FAIL: C's imported derived value mismatch."
@@ -235,33 +163,16 @@ if [[ -z "${IDX_DERIVED}" ]]; then
   echo "${INDEX_BODY}" | python3 -m json.tool
   exit 1
 fi
-# The index's ChainTopicArn value must equal what B imported.
 if [[ "${IDX_TOPIC}" != "${B_PARAM_VALUE}" ]]; then
   echo "FAIL: exports index ChainTopicArn '${IDX_TOPIC}' != B's imported ARN '${B_PARAM_VALUE}'"
   exit 1
 fi
 echo "    exports index has ChainTopicArn + ChainDerivedValue (✓)"
 
-# ---------------------------------------------------------------------------
 echo ""
 echo "==> Step 2: ERROR PATH — deploy C EXCLUSIVELY on a fresh prefix (no producers)"
-# C imports ChainDerivedValue, which does not exist on the fresh prefix. cdkd
-# must surface a clear "export not found" error rather than silently producing
-# a dangling token / unresolved string. The export DOES exist under `cdkd/`
-# (Step 1), so this also proves it is not resolved across prefixes. The consumer
-# is `CdkdImportChainCFresh`, a second copy of C under a name no prefix records:
-# a first deploy of `CdkdImportChainC` itself here is refused before resolution
-# while `cdkd/` records it (go-to-k/cdkd#4705).
-#
-# `-e` / `--exclusively` is LOAD-BEARING here: like `cdk deploy`, a bare
-# `cdkd deploy <stack>` also deploys the stack's DEPENDENCY CLOSURE, so without
-# `--exclusively` cdkd would deploy A -> B -> C on the fresh prefix (resolving
-# the import by producing it) and B's account-global SSM Parameter would then
-# collide with the main chain's still-live B parameter (`ImportedTopicArnParam
-# ... already exists`) — masking the missing-export path entirely. With
-# `--exclusively` only C is deployed, so its `Fn::ImportValue: ChainDerivedValue`
-# genuinely has no producer on the fresh prefix and fails at resolution BEFORE
-# any resource is created (no collision with the main chain's global names).
+# `--exclusively` keeps producers out: if this stack ever depends on A and B, they would deploy
+# too and collide with the live SSM parameter names.
 set +e
 ERR_OUTPUT=$(CDKD_IMPORTCHAIN_FRESH_CONSUMER=1 ${CDKD} deploy ${STACK_C_FRESH} --exclusively --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" 2>&1)
@@ -272,29 +183,11 @@ if [[ "${ERR_RC}" -eq 0 ]]; then
   echo "${ERR_OUTPUT}"
   exit 1
 fi
-# cdkd surfaces a missing Fn::ImportValue export as a ProvisioningError whose
-# CAUSE is the resolver's own message. The full output (logger.error line +
-# the handleError `Caused by:` line) reads, verbatim from
-# src/deployment/intrinsic-resolver/cross-stack/import-value.ts:
-#
-#   Fn::ImportValue: export 'ChainDerivedValue' not found in any stack.
-#   Searched N state record(s). Make sure the exporting stack has been
-#   deployed and the Output has an Export.Name property.
-#
-# Assert the resolver's distinctive "Fn::ImportValue:" phrase together with
-# the "not found" wording — this is cdkd's actual missing-export contract and
-# is not brittle on the surrounding ProvisioningError envelope. We do NOT also
-# require the literal export NAME: the resolver names it (and the assertion
-# below confirms it WHEN present), but the load-bearing proof of correct
-# behavior is that cdkd refused to silently resolve a dangling import.
 if ! echo "${ERR_OUTPUT}" | grep -Eq "Fn::ImportValue.*not found|not found in any stack"; then
   echo "FAIL: error output does not report a missing Fn::ImportValue export"
   echo "${ERR_OUTPUT}"
   exit 1
 fi
-# Best-effort: when cdkd's message names the export (current behavior), make
-# sure it is the RIGHT one. Skipped automatically if a future cdkd reword
-# drops the name from the message.
 if grep -q "ChainTopicArn" <<<"${ERR_OUTPUT}" && ! grep -q "ChainDerivedValue" <<<"${ERR_OUTPUT}"; then
   echo "FAIL: error names the wrong export (ChainTopicArn, not ChainDerivedValue)"
   echo "${ERR_OUTPUT}"
@@ -302,23 +195,9 @@ if grep -q "ChainTopicArn" <<<"${ERR_OUTPUT}" && ! grep -q "ChainDerivedValue" <
 fi
 echo "    C alone failed with a clear missing-export error (exit ${ERR_RC}) (✓)"
 
-# NOTE: we intentionally do NOT re-deploy the full A->B->C chain on the fresh
-# prefix here. Stack B's and Stack C's SSM Parameters carry EXPLICIT, account-
-# GLOBAL names (`/cdkd-integ/importvalue-chain/b-imported-topic-arn` /
-# `.../c-imported-derived`), so a second chain deployed under a different
-# state-prefix while the main chain (Step 1) is still live would collide with
-# `ParameterAlreadyExists` on B's create (the two deployments share one
-# synthesized cdk.out, hence the same global names). The same shared-name
-# overlap would also let the fresh-prefix teardown delete the main chain's
-# auto-named SNS topic out from under it. The error-path assertion above
-# (deploy C alone -> missing export) does NOT create any resource — the import
-# fails during intrinsic resolution before any create — so it is collision-
-# free. The "deploy --all orders A->B->C" coverage is already provided more
-# strongly by Step 1 (which asserts the RESOLVED chain values, not just that
-# state was written), so re-deploying the whole chain on the fresh prefix added
-# no unique coverage while making the fixture flaky.
+# Do not redeploy the whole chain on the fresh prefix: its global SSM names and SNS topic overlap
+# the live chain.
 
-# ---------------------------------------------------------------------------
 echo ""
 echo "==> Step 3: STRONG-REF CHAIN — destroy a producer that a consumer imports"
 echo "==> Step 3a: Destroy B (C still imports ChainDerivedValue) -> expect refusal"
@@ -376,7 +255,6 @@ if ! grep -q "ChainTopicArn" <<<"${DESTROY_A}"; then
 fi
 echo "    A destroy refused, names ${STACK_B} + ChainTopicArn (exit ${DESTROY_A_RC}) (✓)"
 
-# ---------------------------------------------------------------------------
 echo ""
 echo "==> Step 4: Ordered teardown C -> B -> A (each succeeds once consumer gone)"
 echo "==> Step 4a: Destroy C (tail consumer) -> clean"
@@ -396,8 +274,6 @@ echo ""
 echo "==> Step 4c: Destroy A (head, now no consumer) -> clean"
 ${CDKD} destroy ${STACK_A} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 assert_gone "A state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${A_STATE_KEY}"
-# Assert the SNS topic that Stack A created is gone (state-empty can miss an
-# orphan that carries no stack name; assert the real resource directly).
 LEFTOVER_TOPIC=$(aws sns list-topics --region "${AWS_REGION}" \
   --query "Topics[?contains(TopicArn, ':${STACK_A}-') == \`true\`].TopicArn | [0]" \
   --output text)

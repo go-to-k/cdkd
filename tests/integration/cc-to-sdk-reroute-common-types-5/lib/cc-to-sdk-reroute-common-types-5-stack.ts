@@ -4,10 +4,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 /**
- * The value each routing phase declares on every resource under test.
- * Consecutive deploys must differ: one the differ calls NO_CHANGE never
- * provisions a resource, so it could not flip. verify.sh runs its `cdkd diff`
- * with `pinned`, because `seed` and `flip` declare the same value.
+ * Consecutive deploys must declare different values: a NO_CHANGE resource is never provisioned, so
+ * cannot flip.
  */
 const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   base: 'a',
@@ -17,16 +15,8 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
 };
 
 /**
- * physicalId-parity arm for issue 6454, batch 5: an
- * `AWS::ServiceDiscovery::Service` in a DNS namespace and one in an HTTP
- * namespace, each recorded `provisionedBy: 'cc-api'`, return to the SDK
- * provider without churn.
- *
+ * AWS refuses UpdateService in an HTTP namespace, so that service changes only Tags.
  * covers: AWS::ServiceDiscovery::Service
- *
- * AWS refuses UpdateService for a service in an HTTP (API-only) namespace
- * (go-to-k/cdkd#6484), so that one changes only its Tags; the DNS one changes
- * its Description. Both services are LEAVES, and each logical id is fixed.
  */
 export class CcToSdkRerouteCommonTypes5Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -38,7 +28,6 @@ export class CcToSdkRerouteCommonTypes5Stack extends cdk.Stack {
       resource.overrideLogicalId(logicalId);
     };
 
-    // NOT under test: the two namespaces and the VPC the DNS one sits in.
     const hostVpc = new ec2.CfnVPC(this, 'HostVpc', {
       cidrBlock: '10.46.0.0/24',
       enableDnsHostnames: true,

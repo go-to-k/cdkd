@@ -1,43 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd ECS Service rollback over an added deployment circuit
-# breaker (issue #7278).
-#
-# A deploy that ADDS `circuitBreaker` to a service whose previous template
-# declared none, and then fails, used to leave the breaker enabled after the
-# rollback: UpdateService keeps a breaker it is not sent, and the restored
-# template omits it. CloudFormation's rollback of the same templates turns it
-# back off (measured, us-east-1). The fix sends the breaker AWS reported for
-# the restored record.
-#
-# Phases:
-#   1. Deploy the service without a breaker. Assert the breaker is off.
-#   2. Deploy the update (breaker on, 50/150) with a failing queue ordered
-#      after the service. Assert the deploy fails after updating the service,
-#      and the automatic rollback put back 100/200 AND turned the breaker off.
-#   3. The same deploy under --no-rollback, then `cdkd rollback`. Assert the
-#      breaker was on before the rollback command and off after it.
-#   4. Deploy the update without the failing queue. Assert the breaker is on
-#      (the forward path still applies it).
-#   4b. Deploy the base template again. Assert the breaker stays on (a forward
-#      removal keeps it, as CloudFormation does) and 100/200 is applied.
-#   5. Destroy + assert the service, the cluster and the cdkd state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description reading "command not found"
+# as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -113,7 +78,6 @@ service_arn() {
   aws ecs list-services --cluster "${CLUSTER}" --region "${REGION}" \
     --query 'serviceArns[0]' --output text
 }
-# "<enable>|<rollback>|<minimumHealthyPercent>|<maximumPercent>"
 deployment_config() {
   aws ecs describe-services --cluster "${CLUSTER}" --services "$1" --region "${REGION}" \
     --query 'services[0].deploymentConfiguration.[deploymentCircuitBreaker.enable, deploymentCircuitBreaker.rollback, minimumHealthyPercent, maximumPercent]' \
@@ -132,15 +96,12 @@ deploy_failing() { # usage: deploy_failing <log> [extra deploy flags...]
     echo "FAIL: the failing deploy succeeded, but the failing queue should have failed it" >&2
     exit 1
   fi
-  # Sentinel: the run must have updated the service before the queue failed,
-  # or the rollback arm is not exercised.
   if ! grep -qE 'Svc[0-9A-Za-z]* \(AWS::ECS::Service\).*updated' <<<"$(sed 's/\x1b\[[0-9;]*m//g' "${log}")"; then
     echo "FAIL: the failing deploy never updated the service; the rollback arm was not exercised" >&2
     exit 1
   fi
 }
 
-# --- Phase 1: base ------------------------------------------------------
 echo "==> Phase 1: deploy the service without a circuit breaker"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -157,7 +118,6 @@ if [ "${CFG_P1}" != "False|False|100|200" ]; then
   exit 1
 fi
 
-# --- Phase 2: update + failure -> automatic rollback ---------------------
 echo "==> Phase 2: deploy the update with a failing queue (automatic rollback)"
 P2_LOG="$(mktemp -t cdkd-ecs-cb-rollback-p2.XXXXXX)"
 deploy_failing "${P2_LOG}"
@@ -172,7 +132,6 @@ if grep -qF "the circuit breaker the failed deploy applied stays" <<<"$(sed 's/\
   exit 1
 fi
 
-# --- Phase 3: --no-rollback, then cdkd rollback --------------------------
 echo "==> Phase 3: the same deploy under --no-rollback, then cdkd rollback"
 deploy_failing "${P2_LOG}" --no-rollback
 CFG_P3A="$(deployment_config "${SVC}")"
@@ -190,7 +149,6 @@ if [ "${CFG_P3B}" != "False|False|100|200" ]; then
 fi
 rm -f "${P2_LOG}"
 
-# --- Phase 4: the update without the failure ----------------------------
 echo "==> Phase 4: deploy the update (must reach AWS)"
 env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -201,9 +159,6 @@ if [ "${CFG_P4}" != "True|True|50|150" ]; then
   exit 1
 fi
 
-# --- Phase 4b: a forward deploy that drops the breaker keeps it ---------
-# CloudFormation parity (measured): a forward update omitting the breaker
-# leaves it enabled; only a rollback turns it off.
 echo "==> Phase 4b: deploy the base template again (forward removal keeps the breaker)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -214,7 +169,6 @@ if [ "${CFG_P4B}" != "True|True|100|200" ]; then
   exit 1
 fi
 
-# --- Phase 5: destroy ----------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

@@ -1,36 +1,3 @@
-/**
- * Capture every resource type's UNORDERED array property paths — the arrays its
- * registry schema marks `"insertionOrder": false` — from the public
- * CloudFormation schema bundle into
- * `tests/fixtures/cfn-registry-unordered-paths.json` (go-to-k/cdkd#7271).
- *
- * `scripts/gen-unordered-paths.ts` renders the committed capture into
- * `src/provisioning/unordered-paths-snapshot.generated.ts`, the answer
- * `CloudControlProvider.getDriftUnorderedPaths` gives, so a Cloud Control
- * routed record compares such a list as a set on both drift sides with no
- * `DescribeType` call added to drift. This script is the only part that needs
- * the network; the weekly `cfn-schema-refresh` workflow runs it beside the
- * create-only and secret-path captures.
- *
- * What counts as unordered is the schema's own word, read the way
- * CloudFormation drift detection reads it: an array is unordered only when its
- * schema says `insertionOrder: false`. An array marked `true`, or with no
- * `insertionOrder` at all (the registry default is `true`), stays positional,
- * and so does a path that any one declaration (a `oneOf` branch, a second
- * `$ref`) leaves ordered.
- *
- * Paths are spelled as the drift normalizer
- * (`canonicalizeUnorderedArraysAtPaths`, `src/analyzer/drift-normalize.ts`)
- * reads them: property names, array elements transparent, plus two segment
- * tokens (go-to-k/cdkd#7279): `<key>` for any key of a map
- * (`patternProperties` / an object `additionalProperties`), and `<item>` for
- * the elements of an array of arrays, so each inner list carries its own
- * answer. A property name outside `[A-Za-z0-9_]` cannot be carried and is
- * only counted (`inexpressible`), the list left positional.
- *
- * The download and unzip reuse `refresh-cfn-schemas.mjs` (origin pinned, no
- * redirect, size caps).
- */
 import { renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +6,6 @@ import { FALLBACK_REGIONS } from './refresh-registry-create-only-paths.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-unordered-paths.json');
-/** The positional `uniqueItems` lists (go-to-k/cdkd#7414), captured beside the unordered ones. */
 export const POSITIONAL_SETS_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-positional-set-paths.json'
@@ -47,34 +13,22 @@ export const POSITIONAL_SETS_PATH = resolve(
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
-/** The create-only snapshot's regions, the one list every capture reads (go-to-k/cdkd#8241). */
 export { FALLBACK_REGIONS };
-/** Fewer types than this is a truncated or replaced bundle, never a refresh. */
 const MIN_TYPES = 1500;
-/** Deeper than any registry schema nests a property; a cyclic `$ref` stops here. */
 const MAX_DEPTH = 10;
 
-/** A map key, any of them (`MAP_KEY_SEGMENT` in `src/analyzer/drift-normalize.ts`). */
+/** Must match MAP_KEY_SEGMENT in src/analyzer/drift-normalize.ts. */
 export const MAP_KEY = '<key>';
-/** An element of an array of arrays (`NESTED_ARRAY_SEGMENT` there). */
+/** Must match NESTED_ARRAY_SEGMENT in src/analyzer/drift-normalize.ts. */
 export const NESTED_ARRAY = '<item>';
-/** A plain property name or one of the two tokens: what the drift path spelling can carry. */
 const NAMEABLE_SEGMENT = /^(?:[A-Za-z0-9_]+|<key>|<item>)$/;
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** What one schema yields: the unordered paths, and the counted shapes left positional. */
 export interface UnorderedPathsOfSchema {
-  /** Segment paths after `/properties/`, array elements transparent, sorted. */
   readonly unordered: string[][];
-  /** `insertionOrder: false` arrays the normalizer cannot name (see the header). */
   readonly inexpressible: number;
-  /**
-   * Arrays left positional (some declaration does not say `insertionOrder:
-   * false`) that every declaration marks `uniqueItems: true`: the candidates
-   * a service may return in its own order (go-to-k/cdkd#7414). Same spelling.
-   */
   readonly positionalSets: string[][];
 }
 
@@ -82,21 +36,11 @@ function comparePaths(a: readonly string[], b: readonly string[]): number {
   return a.join('/').localeCompare(b.join('/'));
 }
 
-/**
- * Every array path of `schema` marked `insertionOrder: false`, through `$ref`
- * definitions, objects, array items and `oneOf` / `anyOf` / `allOf` branches.
- */
 export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   const definitions = isObject(schema['definitions']) ? schema['definitions'] : {};
-  /** Path id -> every declaration's `insertionOrder === false` at that path. */
   const declared = new Map<string, { path: string[]; unordered: boolean; unique: boolean }>();
   let inexpressible = 0;
 
-  /**
-   * A node with its `$ref` chain followed to its end. `insertionOrder` is the
-   * first one the chain declares: a property's own keyword wins over the
-   * definition it references.
-   */
   const deref = (
     node: unknown,
     refs: ReadonlySet<string>
@@ -120,7 +64,6 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
     }
   };
   type Resolved = NonNullable<ReturnType<typeof deref>>;
-  /** A node and each combinator branch of it, dereferenced (a branch inherits the node's keyword). */
   const branches = (at: Resolved): Resolved[] => {
     const out = [at];
     for (const combinator of ['oneOf', 'anyOf', 'allOf']) {
@@ -140,22 +83,18 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
   };
   const isArrayNode = (node: Json): boolean => node['type'] === 'array' || 'items' in node;
   const record = (path: string[], unordered: boolean, unique: boolean): void => {
-    // A segment the dotted spelling cannot carry (not a plain property name)
-    // leaves the list positional, counted, rather than failing the render.
     if (!path.every((segment) => NAMEABLE_SEGMENT.test(segment))) {
       if (unordered) inexpressible++;
       return;
     }
     const id = JSON.stringify(path);
     const prior = declared.get(id);
-    // Unordered only when EVERY declaration says so.
     declared.set(id, {
       path,
       unordered: (prior?.unordered ?? true) && unordered,
       unique: (prior?.unique ?? true) && unique,
     });
   };
-  /** The schema at `path`, a property or a map value. */
   const visit = (raw: unknown, path: string[], refs: ReadonlySet<string>): void => {
     const at = deref(raw, refs);
     if (at !== undefined) visitResolved(at, path);
@@ -171,8 +110,6 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
       const items = deref(b.node['items'], b.refs);
       if (items === undefined) continue;
       for (const item of branches(items)) {
-        // An array of arrays: each inner list is an `<item>` with its own
-        // answer. Otherwise elements inherit the array's path.
         if (isArrayNode(item.node)) visitResolved(item, [...path, NESTED_ARRAY]);
         else visitObject({ ...item, insertionOrder: undefined, uniqueItems: undefined }, path);
       }
@@ -184,7 +121,6 @@ export function unorderedArrayPaths(schema: Json): UnorderedPathsOfSchema {
       if (isObject(properties)) {
         for (const [key, raw] of Object.entries(properties)) visit(raw, [...path, key], b.refs);
       }
-      // A map's value sits under the user's key: `<key>` matches any.
       const values = [
         ...(isObject(b.node['patternProperties']) ? Object.values(b.node['patternProperties']) : []),
         ...(isObject(b.node['additionalProperties']) ? [b.node['additionalProperties']] : []),
@@ -209,9 +145,7 @@ export interface RegistryUnorderedPathsSnapshot {
   readonly _comment: readonly string[];
   readonly source: string;
   readonly homeRegions: Readonly<Record<string, string>>;
-  /** `insertionOrder: false` arrays the normalizer cannot name, summed over every type. */
   readonly inexpressible: number;
-  /** Resource type -> its unordered array paths; types with none are left out. */
   readonly types: Readonly<Record<string, readonly (readonly string[])[]>>;
 }
 
@@ -266,16 +200,9 @@ export function buildSnapshot(
 export interface RegistryPositionalSetsSnapshot {
   readonly _comment: readonly string[];
   readonly source: string;
-  /** Resource type -> its positional `uniqueItems` array paths; types with none are left out. */
   readonly types: Readonly<Record<string, readonly (readonly string[])[]>>;
 }
 
-/**
- * Every type's positional `uniqueItems` lists (go-to-k/cdkd#7414), read from
- * the same bundles in the same order as {@link buildSnapshot}.
- * `src/provisioning/positional-list-classification.ts` must classify every
- * one of them on a type it holds a row for.
- */
 export function buildPositionalSetsSnapshot(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
@@ -313,7 +240,6 @@ export function buildPositionalSetsSnapshot(
   };
 }
 
-/** One type per line, so a refresh diffs per type. */
 export function serializePositionalSetsSnapshot(snapshot: RegistryPositionalSetsSnapshot): string {
   const lines = [
     '{',
@@ -329,7 +255,6 @@ export function serializePositionalSetsSnapshot(snapshot: RegistryPositionalSets
   return lines.join('\n');
 }
 
-/** One type per line, so a refresh diffs per type. */
 export function serializeSnapshot(snapshot: RegistryUnorderedPathsSnapshot): string {
   const lines = [
     '{',

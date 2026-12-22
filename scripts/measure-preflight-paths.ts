@@ -1,8 +1,3 @@
-/**
- * Recheck one type's supplemental CREATE change sets (#8310, #8330).
- * Prints the selected field of tests/fixtures/cfn-preflight-paths-measured.json.
- * See docs/schema-refresh-runbook.md. No change set is executed.
- */
 import {
   CloudFormationClient,
   DeleteStackCommand,
@@ -37,7 +32,6 @@ function capture<T>(name: string, type: string): T {
   return rows[type]!;
 }
 
-/** One verdict covers the exact sorted inputs only if every answer agrees. */
 export function fingerprint(inputs: readonly unknown[]): { count: number; digest: string } {
   if (!inputs.length) throw new Error('No supplemental probes');
   return {
@@ -114,9 +108,8 @@ export async function measureCombinators(
     delete properties[PROBE_KEY];
     const { count, required, other, unsupported } = foldEvents(await probe(properties));
     const refused = names.every((name) => required.get(path)?.has(name));
-    // Keep the exact empty-block template. Some types report the omitted
-    // top-level properties even when they name no missing member here.
-    // Ignore only those known root errors, never a partial or truncated list.
+    // Some types report omitted top-level properties even with no missing member; ignore only
+    // those, never a partial or truncated list.
     const rootOnly =
       count < CHUNK_BUDGET &&
       !other.size &&

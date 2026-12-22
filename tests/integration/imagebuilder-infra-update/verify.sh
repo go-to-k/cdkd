@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::ImageBuilder::InfrastructureConfiguration update and
-# drift revert without `ResourceTags` (#6569), and DistributionConfiguration
-# updates with an untagged AMI next to a tagged one (#8219). A disabled
-# image pipeline omits ImageTags on both deploy and drift replay (#8779).
-#
-# The type has no SDK provider, so it goes through Cloud Control, whose read
-# model for a configuration created without `ResourceTags` carries
-# `"ResourceTags": {}`. Cloud Control applies the update patch on top of that
-# model, so every update sent the empty map and UpdateInfrastructureConfiguration
-# refused it (`resourceTags length must satisfy min_items 1`), on `cdkd deploy`
-# and on `cdkd drift --revert` alike. cdkd now adds `remove /ResourceTags`
-# (`src/provisioning/cc-read-back-empty-keys.ts`).
-#
-# Phases:
-#   1. Deploy a role, an instance profile and an infrastructure configuration
-#      with no resourceTags (t3.micro, terminateInstanceOnFailure true, a
-#      description). Assert: state records it on the Cloud Control route, AWS
-#      reports the template's values, and the premise holds: the Cloud Control
-#      read model carries `ResourceTags: {}`.
-#   2. UPDATE (CDKD_TEST_UPDATE=true: t3.small + t3.medium,
-#      terminateInstanceOnFailure false, description removed). Assert all three
-#      reached AWS and the configuration kept its ARN and creation date.
-#   3. Change InstanceTypes out of band (t3.large). Assert `cdkd drift` reports
-#      the configuration drifted, then `cdkd drift --revert` restores
-#      t3.small + t3.medium. Also drop one distribution and check both
-#      regions and their AMI tags after restoring the whole list.
-#      Remove Pipeline.Description on its own and verify the pipeline in place.
-#   4. Destroy. Assert the pipeline, recipe, configurations, profile, role and
-#      the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,10 +22,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
@@ -95,9 +52,8 @@ cleanup() {
     rm -f "${REVERT_DIR}"/revert.*
     rmdir "${REVERT_DIR}" 2>/dev/null
   fi
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` throws when there is no state; anything but a clean not-found counts as
+  # existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -114,10 +70,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves resources nothing
-  # here knows, and every name starts with the stack. The account is shared
-  # and a peer may be running this fixture, so only this run's own teardown
-  # deletes by prefix: before the run, a match is reported and stops it.
+  # Shared account: only this run's teardown may delete by name prefix; before the run, a match
+  # just stops it.
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdImageBuilder?*)
@@ -215,7 +169,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdImageBuilder?*" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} may remain" >&2
   fi
@@ -255,7 +208,6 @@ infra_types() { # the instance types, sorted
   infra_field "join(' ', sort(instanceTypes || \`[]\`))"
 }
 
-# --- Phase 1: deploy without resourceTags -----------------------------------
 echo "==> Phase 1: deploy (an infrastructure configuration without resourceTags)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -288,7 +240,6 @@ PROFILE_NOW="$(infra_field instanceProfileName)"
   { echo "FAIL: instanceProfileName '${PROFILE_NOW}', expected '${PROFILE_NAME}'" >&2; exit 1; }
 echo "    ${INFRA_NAME} created via cc-api (t3.micro, terminate True, described)"
 
-# The premise: without it the update below would pass on a tree without the fix.
 assert_empty_resource_tags_premise() { # $1 = phase label
   local model premise
   model="$(aws cloudcontrol get-resource --type-name AWS::ImageBuilder::InfrastructureConfiguration \
@@ -319,8 +270,6 @@ PIPELINE_CREATED="$(aws imagebuilder get-image-pipeline --image-pipeline-arn "${
 [ -n "${PIPELINE_CREATED}" ] && [ "${PIPELINE_CREATED}" != None ] || exit 1
 assert_pipeline "initial pipeline"
 
-# Check the service independently of the Cloud Control model. Region, not
-# the ordering of the response, identifies each distribution.
 DIST_ARN="$(read_state "s['resources']['Distribution']['physicalId']")"
 [ "$(read_state "s['resources']['Distribution']['provisionedBy']")" = cc-api ]
 assert_distribution() {
@@ -339,7 +288,6 @@ aws cloudcontrol get-resource --type-name AWS::ImageBuilder::DistributionConfigu
   jq -e 'any(.Distributions[]; .Region == "us-east-1" and .AmiDistributionConfiguration.AmiTags == {})' >/dev/null ||
   { echo "FAIL: expected an empty read-back AmiTags before update (#8219)" >&2; exit 1; }
 
-# --- Phase 2: in-place UPDATE through Cloud Control -------------------------
 echo "==> Phase 2: update (t3.small + t3.medium, terminate false, description removed)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -365,10 +313,9 @@ ARN_AFTER="$(read_state "s['resources']['${INFRA_LOGICAL}']['physicalId']")"
   { echo "FAIL: ${INFRA_LOGICAL} state physical id changed across the update ('${INFRA_ARN}' -> '${ARN_AFTER}')" >&2; exit 1; }
 echo "    update reached AWS in place"
 
-# --- Phase 3: out-of-band change, drift, revert -----------------------------
 echo "==> Phase 3: change instanceTypes out of band (t3.large), then drift --revert"
-# UpdateInfrastructureConfiguration replaces the whole configuration, so every
-# value the template sets is sent again as the update phase left it.
+# UpdateInfrastructureConfiguration replaces the whole configuration, so send every templated
+# value again.
 aws imagebuilder update-infrastructure-configuration --region "${REGION}" \
   --infrastructure-configuration-arn "${INFRA_ARN}" \
   --instance-profile-name "${PROFILE_NAME}" \
@@ -384,8 +331,6 @@ aws imagebuilder update-image-pipeline --region "${REGION}" --image-pipeline-arn
   --status DISABLED --description "out of band" >/dev/null
 assert_pipeline "out of band"
 
-# Shorten the list so the revert must restore the untagged region from
-# the saved read model, without forwarding its invalid empty map (#8219).
 aws imagebuilder update-distribution-configuration --region "${REGION}" \
   --distribution-configuration-arn "${DIST_ARN}" \
   --distributions '[{"region":"us-west-2","amiDistributionConfiguration":{"name":"west-{{ imagebuilder:buildDate }}","amiTags":{"Project":"keep"}}}]' >/dev/null
@@ -433,18 +378,14 @@ if [ "${AFTER_RC}" -ne 0 ]; then
   echo "FAIL: drift after revert exited ${AFTER_RC}, expected a clean stack" >&2
   exit 1
 fi
-# Sentinel: the report must have run and named the stack, or the absence above
-# proves nothing.
 grep -qF "${STACK}" "${DRIFT_OUT}" ||
   { cat "${DRIFT_OUT}"; echo "FAIL: the drift after the revert printed no report for ${STACK}" >&2; exit 1; }
 echo "    drift --revert restored t3.small + t3.medium; drift no longer reports ${INFRA_LOGICAL}"
 
-# Reproduce #8779 with no other change to the pipeline.
 echo "==> Remove only Pipeline.Description without declaring ImageTags"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_pipeline ""
 
-# --- Phase 4: destroy -------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

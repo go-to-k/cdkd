@@ -9,27 +9,7 @@ import { describe, it, expect } from 'vite-plus/test';
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const CI_YML = join(REPO_ROOT, '.github', 'workflows', 'ci.yml');
 
-/**
- * The `unit tests` step in CI asserts that vitest actually RAN, not merely that
- * the step exited 0 — a task-runner failure that never reaches vitest exits 0
- * and prints no `Test Files` summary, which reads as a green suite.
- *
- * The guard is three lines of shell inside a YAML string, so nothing type-checks
- * it and nothing runs it outside CI. This suite extracts the predicate FROM
- * `ci.yml` and runs it against captured output, so the guard cannot rot into a
- * pattern that matches everything (or nothing) without failing here.
- *
- * It deliberately does NOT re-implement the grep: a copy would drift from the
- * workflow, and a copy that drifts is exactly what this file exists to prevent.
- */
-/**
- * The `- name: unit tests` step, with commented-out lines dropped.
- *
- * Both halves matter and both were measured: reading the whole file finds a
- * guard that has been moved to a step nobody runs, and keeping `#` lines finds
- * one that has been commented OUT -- with either, this suite reported 5 passed
- * over a workflow that no longer checks anything.
- */
+/** Only this step, minus `#` lines: a guard moved to another step or commented out must fail. */
 function unitTestStep(): string {
   const yml = readFileSync(CI_YML, 'utf8');
   const start = yml.indexOf('- name: unit tests');
@@ -46,6 +26,7 @@ function unitTestStep(): string {
     .join('\n');
 }
 
+// Extract the predicate from `ci.yml` rather than copying the grep, so the two cannot drift.
 function guardPatternFromWorkflow(): string {
   const step = unitTestStep();
   const match = /grep -qE '([^']+)' \/tmp\/unit-test\.log/.exec(step);
@@ -58,7 +39,6 @@ function guardPatternFromWorkflow(): string {
   return (match as RegExpExecArray)[1] as string;
 }
 
-/** Run the extracted predicate over `text`, returning the shell's exit status. */
 function guardStatus(pattern: string, text: string): number {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-ci-guard-'));
   const log = join(dir, 'unit-test.log');
@@ -77,24 +57,19 @@ describe('the CI guard that asserts the unit suite actually ran', () => {
   const pattern = guardPatternFromWorkflow();
 
   it('passes on the summary a real run prints', () => {
-    // The exact bytes vitest emits under a pty, leading space and all.
+    // The exact bytes vitest emits under a pty, leading space included.
     expect(guardStatus(pattern, ' Test Files  843 passed (843)\n')).toBe(0);
   });
 
   it('passes on the ANSI-COLOURED summary CI actually produces', () => {
-    // The first version of this guard anchored on `^[[:space:]]*Test Files` and
-    // failed a green CI run, because under CI vitest colours the summary and
-    // the line begins with an escape sequence rather than a space. The fixture
-    // below is copied from the failing run's log (job 99279629061), which is
-    // the input the local pty fixture above does not represent.
+    // Copied from a CI log: vitest colours the summary there, so the line starts with an escape
+    // sequence, not a space.
     const e = '\u001b';
     const coloured = `${e}[2m Test Files ${e}[22m ${e}[1m${e}[32m845 passed${e}[39m${e}[22m${e}[90m (845)${e}[39m\n`;
     expect(guardStatus(pattern, coloured)).toBe(0);
   });
 
   it('passes on a coloured FAILING summary too', () => {
-    // A red run must still count as "the suite ran" -- this guard is about
-    // whether vitest executed, and the step's own exit code carries the verdict.
     const e = '\u001b';
     expect(
       guardStatus(pattern, `${e}[2m Test Files ${e}[22m ${e}[1m${e}[31m1 failed${e}[39m | 844 passed\n`)
@@ -102,8 +77,6 @@ describe('the CI guard that asserts the unit suite actually ran', () => {
   });
 
   it('FAILS on the silent no-op that motivated it', () => {
-    // Verbatim from the shape observed on this repo's main worktree: the Vite+
-    // cache encoder overflowed, no test ran, and the process exited 0.
     const noop = [
       'VITE+ - The Unified Toolchain for the Web',
       '',
@@ -120,16 +93,10 @@ describe('the CI guard that asserts the unit suite actually ran', () => {
   });
 
   it('does not pass on the words appearing in prose rather than as a summary line', () => {
-    // Guards against the pattern being loosened to a bare substring match: a
-    // failure message that happens to mention the phrase is not a summary.
     expect(guardStatus(pattern, 'error: no Test Files summary was printed\n')).not.toBe(0);
   });
 
   it('the workflow still pipes through tee and sets pipefail', () => {
-    // The predicate above is only reached if the step captured the output and
-    // did not swallow vitest's own exit status. Read from the STEP, not the
-    // file, and with comments dropped -- otherwise a commented-out line, or the
-    // same words in a different job, keeps this green.
     const step = unitTestStep();
     expect(step).toContain('set -o pipefail');
     expect(step).toContain('tee /tmp/unit-test.log');

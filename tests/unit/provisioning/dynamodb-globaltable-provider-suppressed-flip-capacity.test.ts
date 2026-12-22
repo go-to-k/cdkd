@@ -20,9 +20,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-// go-to-k/cdkd#5581: a removed replica's table is read in ITS region, and its
-// leftover scalable targets listed there. Doubles for both, so no case reaches
-// real AWS: the replica's table reads gone, and nothing is left registered.
+// A removed replica's table and scalable targets are read in its own region; mock both so nothing
+// reaches real AWS.
 vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-dynamodb')>();
   const { getAwsClients } = await import('../../../src/utils/aws-clients.js');
@@ -69,17 +68,7 @@ const TABLE_ARN = `arn:aws:dynamodb:us-east-1:0:table/${TABLE_NAME}`;
 const KEY_SCHEMA = [{ AttributeName: 'pk', KeyType: 'HASH' }];
 const PROJECTION = { ProjectionType: 'ALL' };
 
-/**
- * The capacity member keys that can only reach AWS under ONE billing mode, per
- * container level — declared here INDEPENDENTLY of the provider's own two
- * tables, so deleting an entry from either makes a row below fail rather than
- * silently narrowing what is audited.
- *
- * The two legacy SDK spellings (`ProvisionedThroughput` /
- * `ProvisionedThroughputOverride` and their on-demand twins) are in the set for
- * the reason the helper's docstring gives: a pre-#1387 cdkd wrote them into
- * state, and a state replay is exactly that population.
- */
+/** Declared independently of the provider's own key tables, so deleting an entry there fails a row. */
 const PROVISIONED_ONLY_KEYS = {
   table: ['WriteProvisionedThroughputSettings'],
   index: [
@@ -105,7 +94,6 @@ const ON_DEMAND_ONLY_KEYS = {
 type Level = keyof typeof PROVISIONED_ONLY_KEYS;
 const LEVELS: Level[] = ['table', 'index', 'replica', 'replicaIndex'];
 
-/** The member name(s) each capacity block carries, so a block is never empty. */
 const blockFor = (key: string, n: number): Record<string, number> => {
   switch (key) {
     case 'WriteProvisionedThroughputSettings':
@@ -127,7 +115,6 @@ const blockFor = (key: string, n: number): Record<string, number> => {
   }
 };
 
-/** A stable per-(level, key) offset so every value in a bag is distinct. */
 const offsetOf = (level: Level, key: string): number => {
   const provisionedIndex = (PROVISIONED_ONLY_KEYS[level] as readonly string[]).indexOf(key);
   const onDemandIndex = (ON_DEMAND_ONLY_KEYS[level] as readonly string[]).indexOf(key);
@@ -137,7 +124,6 @@ const offsetOf = (level: Level, key: string): number => {
 
 const valueOf = (base: number, level: Level, key: string): number => base + offsetOf(level, key);
 
-/** Every capacity key of BOTH halves, at one container level. */
 const blocksAt = (base: number, level: Level): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const key of [...PROVISIONED_ONLY_KEYS[level], ...ON_DEMAND_ONLY_KEYS[level]]) {
@@ -146,10 +132,6 @@ const blocksAt = (base: number, level: Level): Record<string, unknown> => {
   return out;
 };
 
-/**
- * A bag carrying EVERY capacity member of BOTH halves at all four container
- * levels, plus the non-capacity keys the effective bag must keep intact.
- */
 const bag = (billingMode: unknown, base: number): Record<string, unknown> => ({
   TableName: TABLE_NAME,
   KeySchema: KEY_SCHEMA,
@@ -173,7 +155,6 @@ const bag = (billingMode: unknown, base: number): Record<string, unknown> => ({
   ],
 });
 
-/** Flatten a bag's capacity members into `<level>.<key>` -> block. */
 const readBack = (props: Record<string, unknown> | undefined): Record<string, unknown> => {
   const indexes = (props?.['GlobalSecondaryIndexes'] ?? []) as Array<Record<string, unknown>>;
   const replicas = (props?.['Replicas'] ?? []) as Array<Record<string, unknown>>;
@@ -195,10 +176,6 @@ const readBack = (props: Record<string, unknown> | undefined): Record<string, un
   return out;
 };
 
-/**
- * The map `readBack` must produce when the PROVISIONED half comes from one bag
- * and the ON-DEMAND half from another.
- */
 const expectedSplit = (provisionedBase: number, onDemandBase: number): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
   for (const level of LEVELS) {
@@ -215,29 +192,6 @@ const expectedSplit = (provisionedBase: number, onDemandBase: number): Record<st
 const DESIRED_BASE = 100;
 const PREVIOUS_BASE = 500;
 
-/**
- * The UPDATE-side capacity twin of issue #1726, filed as issue #1738.
- *
- * When an unusable desired `BillingMode` suppresses the flip, the table keeps
- * the mode it already had — and the capacity call belonging to the OTHER mode
- * never fires, because every one of those emissions is gated on the billing
- * mode. The effective bag nevertheless recorded whatever the template declared,
- * so state described capacity AWS never received: a record `readCurrentState`
- * can never match, and one the NEXT update reads as its previous side (the
- * #1552 class).
- *
- * The create-side answer of #1726 does NOT transfer, which is why this arm has
- * its own suite: there the substituted mode is always PAY_PER_REQUEST so the
- * unsendable set is decidable outright, and the resource is NEW so a DROP is
- * right. Here the KEPT mode is resolved at run time and the table already
- * EXISTS, so `.claude/rules/providers.md`'s UPDATE row applies — retain the
- * PREVIOUS value, validated first.
- *
- * Every retain / drop row asserts the WIRE half too, and with a POSITIVE
- * CONTROL: an "and nothing of the other half was sent" assertion holds
- * vacuously over an empty call list, so each row also pins a call that MUST
- * have gone out under the kept mode.
- */
 describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue #1738)', () => {
   let provider: DynamoDBGlobalTableProvider;
 
@@ -248,10 +202,8 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
   });
 
   /**
-   * A live table running `mode`, carrying one ACTIVE index whose live capacity
-   * deliberately differs from every value the fixtures declare — the #1630 skip
-   * compares member by member against this snapshot, so matching values would
-   * suppress the very GSI update the PROVISIONED rows use as their control.
+   * Live capacity must differ from every fixture value, or the unchanged-value skip suppresses the
+   * GSI update used as a control.
    */
   const liveTable = (mode?: string) =>
     mockSend.mockResolvedValue({
@@ -276,14 +228,12 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       .filter((c) => c[0].constructor.name === 'UpdateTableCommand')
       .map((c) => c[0].input as Record<string, unknown>);
 
-  /** Every `GlobalSecondaryIndexUpdates[].Update` this update issued. */
   const gsiUpdateActions = (): Array<Record<string, unknown>> =>
     updateInputs()
       .flatMap((i) => (i['GlobalSecondaryIndexUpdates'] ?? []) as Array<Record<string, unknown>>)
       .map((u) => u['Update'] as Record<string, unknown> | undefined)
       .filter((u): u is Record<string, unknown> => u !== undefined);
 
-  /** Every `ReplicaUpdates[].Update` this update issued. */
   const replicaUpdateActions = (): Array<Record<string, unknown>> =>
     updateInputs()
       .flatMap((i) => (i['ReplicaUpdates'] ?? []) as Array<Record<string, unknown>>)
@@ -300,8 +250,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     gsiUpdateActions().some((u) => u['OnDemandThroughput'] !== undefined) ||
     replicaUpdateActions().some((u) => u['OnDemandThroughputOverride'] !== undefined);
 
-  // ─── KEPT mode PROVISIONED: the ON-DEMAND half is what never went out ───
-
   it('retains the PREVIOUS on-demand half and keeps the DESIRED provisioned half when the kept mode is PROVISIONED', async () => {
     liveTable('PROVISIONED');
 
@@ -314,13 +262,8 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       { replayingState: true }
     );
 
-    // WIRE, positive control: the provisioned half IS delivered under this mode
-    // (step 6's GSI diff), which is what makes the negative assertion below
-    // mean something rather than holding over an empty call list. The value is
-    // the LEGACY `ProvisionedThroughput` block's, not the CFn-shaped one's,
-    // because `mergeExplicitThroughputBlock` merges an explicit SDK-shaped
-    // block OVER the derived members — which is exactly the pre-#1387 state
-    // shape the retain set includes that key for.
+    // The expected value is the legacy `ProvisionedThroughput` block's: an explicit SDK-shaped
+    // block is merged over derived members.
     expect(gsiUpdateActions()).toContainEqual(
       expect.objectContaining({
         IndexName: 'g1',
@@ -329,19 +272,12 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
         }),
       })
     );
-    // WIRE, negative: nothing on-demand left the process. Step 3's table-level
-    // ceiling is gated on `newBilling !== 'PROVISIONED'`, and both translators
-    // drop their on-demand branch under PROVISIONED.
     expect(sentAnyOnDemandCapacity()).toBe(false);
 
-    // RECORD: on-demand from the PREVIOUS record, provisioned from the DESIRED
-    // template — per member, at all four container levels.
     expect(readBack(result.effectiveProperties)).toEqual(
       expectedSplit(DESIRED_BASE, PREVIOUS_BASE)
     );
   });
-
-  // ─── KEPT mode PAY_PER_REQUEST: the PROVISIONED half never went out ─────
 
   it('retains the PREVIOUS provisioned half and keeps the DESIRED on-demand half when the kept mode is PAY_PER_REQUEST', async () => {
     liveTable('PAY_PER_REQUEST');
@@ -355,9 +291,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       { replayingState: true }
     );
 
-    // WIRE, positive control: step 3 sends the table-level ceilings under
-    // exactly this mode — both halves, the write one top-level and the read one
-    // off the LOCAL replica (issue #1436).
     expect(updateInputs()).toContainEqual(
       expect.objectContaining({
         OnDemandThroughput: {
@@ -370,9 +303,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
         },
       })
     );
-    // WIRE, negative: the table-level `ProvisionedThroughput` rides step 4's
-    // flip and nothing else, and both translators drop their provisioned branch
-    // under PAY_PER_REQUEST.
     expect(sentAnyProvisionedCapacity()).toBe(false);
 
     expect(readBack(result.effectiveProperties)).toEqual(
@@ -380,19 +310,12 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     );
   });
 
-  // ─── The two fixes INTERACT: #1733 decides WHICH half #1738 keeps ───────
-
   it.each([
     ['PROVISIONED', DESIRED_BASE, PREVIOUS_BASE],
     ['PAY_PER_REQUEST', PREVIOUS_BASE, DESIRED_BASE],
   ])(
     'seeds the kept mode from the live read on an ABSENT recorded BillingMode (live %s)',
     async (liveMode, provisionedBase, onDemandBase) => {
-      // With no recorded mode, issue #1733 resolves the baseline from
-      // `DescribeTable` (the desired side DECLARES a mode — malformed, but
-      // declared, which is the only way this arm is reached at all). That
-      // decides `newBilling`, which decides which half #1738 retains — so the
-      // two fixes compose rather than sitting side by side.
       liveTable(liveMode);
       const previous: Record<string, unknown> = bag(undefined, PREVIOUS_BASE);
 
@@ -405,9 +328,7 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
         { replayingState: true }
       );
 
-      // The mode itself is DROPPED (the record never carried the key)...
       expect('BillingMode' in (result.effectiveProperties ?? {})).toBe(false);
-      // ...but the capacity split still follows the seeded kept mode.
       expect(readBack(result.effectiveProperties)).toEqual(
         expectedSplit(provisionedBase, onDemandBase)
       );
@@ -415,12 +336,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
   );
 
   it('seeds a live table with NO BillingModeSummary as PROVISIONED', async () => {
-    // DynamoDB omits the summary for a table created without an explicit mode,
-    // and such a table IS provisioned — the reading `liveBillingMode` and the
-    // sibling `AWS::DynamoDB::Table` provider already take. Resolving it to
-    // this provider's create-path default instead (the first cut of #1733) made
-    // the fix inert on its own headline population, since `create()` always
-    // sends an explicit mode and only a non-cdkd table lacks a summary.
     liveTable(undefined);
 
     const result = await provider.update(
@@ -432,14 +347,11 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       { replayingState: true }
     );
 
-    // PROVISIONED kept => the on-demand half is the unsendable one.
     expect(readBack(result.effectiveProperties)).toEqual(
       expectedSplit(DESIRED_BASE, PREVIOUS_BASE)
     );
     expect(sentAnyOnDemandCapacity()).toBe(false);
   });
-
-  // ─── Validating the PREVIOUS side before retaining it (#1653 review) ────
 
   it.each([
     ['a bare string', 'nope'],
@@ -447,11 +359,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     ['an array', [{ MaxWriteRequestUnits: 100 }]],
     ['a number', 7],
   ])('DROPS the key when the previous side is %s', async (_label, previousBlock) => {
-    // `previousProperties` is a cdkd STATE record, so a replay whose record was
-    // written by an older binary can hold any of these. Copying one into
-    // `effectiveProperties` would re-create the phantom drift this arm exists
-    // to remove, sourced from the other side. Validated through `asRecord` —
-    // the SAME predicate every wire read of these blocks applies.
     liveTable('PROVISIONED');
     const previous = {
       ...bag('PROVISIONED', PREVIOUS_BASE),
@@ -469,10 +376,7 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
 
     expect(result.effectiveProperties).toBeDefined();
     expect('WriteOnDemandThroughputSettings' in (result.effectiveProperties ?? {})).toBe(false);
-    // The desired value was not sent either, which is WHY the key goes rather
-    // than staying at a number AWS never received.
     expect(sentAnyOnDemandCapacity()).toBe(false);
-    // ...and the sibling levels still retain, so the drop is scoped to one key.
     expect(readBack(result.effectiveProperties)['index.WriteOnDemandThroughputSettings']).toEqual(
       blockFor(
         'WriteOnDemandThroughputSettings',
@@ -482,11 +386,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
   });
 
   it('ACCEPTS an intrinsic-only previous block, because the wire read does', async () => {
-    // The honest bound the helper's docstring states: `asRecord` refuses
-    // exactly the not-a-plain-object shapes, and a block whose numeric member is
-    // an unresolved intrinsic passes it — correctly, since the wire accepts the
-    // block too and then sends nothing for the member, which is the same "AWS
-    // keeps what it had" outcome the retention records.
     liveTable('PROVISIONED');
     const intrinsic = { MaxWriteRequestUnits: { Ref: 'SomeParam' } };
     const previous = {
@@ -514,9 +413,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     _label,
     previousIndexes
   ) => {
-    // Each shape makes the previous COUNTERPART unfindable, which is the ABSENT
-    // case rather than a separate one: there is nothing to vouch for, so the
-    // key goes.
     liveTable('PROVISIONED');
     const previous = {
       ...bag('PROVISIONED', PREVIOUS_BASE),
@@ -537,7 +433,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     for (const key of ON_DEMAND_ONLY_KEYS.index) {
       expect(key in (indexes[0] ?? {})).toBe(false);
     }
-    // The index itself survives with its non-capacity members intact.
     expect(indexes[0]?.['IndexName']).toBe('g1');
     expect(indexes[0]?.['Projection']).toEqual(PROJECTION);
   });
@@ -556,27 +451,16 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       { replayingState: true }
     );
 
-    // Removed, not set to `undefined` — a present-but-undefined key survives
-    // `structuredClone` and every `Object.keys` walk still sees two key sets.
     expect('WriteOnDemandThroughputSettings' in (result.effectiveProperties ?? {})).toBe(false);
     expect(sentAnyOnDemandCapacity()).toBe(false);
   });
 
   it('PRUNES a per-replica index husk the drop leaves behind', async () => {
-    // A per-replica index block exists ONLY to carry capacity overrides, and
-    // `readCurrentState` attaches `Replicas[].GlobalSecondaryIndexes` only for
-    // entries with more than `IndexName` — so an entry emptied down to
-    // `{IndexName}` by the drop arm would close one never-matchable shape by
-    // opening another. Same husk prune `stripProvisionedCapacityKeys` applies.
     liveTable('PROVISIONED');
     const previous: Record<string, unknown> = { ...bag('PROVISIONED', PREVIOUS_BASE) };
     previous['Replicas'] = [
-      // The replica is present (so its own levels still retain) but its index
-      // entry carries no on-demand block at all.
       { ...blocksAt(PREVIOUS_BASE, 'replica'), Region: 'us-east-1' },
     ];
-    // The DESIRED replica index declares ONLY the on-demand half, so once that
-    // is dropped nothing but `IndexName` is left.
     const desired = bag('', DESIRED_BASE);
     (desired['Replicas'] as Array<Record<string, unknown>>)[0]!['GlobalSecondaryIndexes'] = [
       {
@@ -601,10 +485,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
   });
 
   it('RETAINS a block the template REMOVED, so a later removal stays derivable', async () => {
-    // The direction `.claude/rules/providers.md` calls out for the UPDATE row:
-    // dropping instead would leave a later template that removes the block
-    // deriving no removal, and the live setting would survive forever. Nothing
-    // was sent here (the reset arm is mode-gated too), so AWS still holds it.
     liveTable('PROVISIONED');
     const desired: Record<string, unknown> = { ...bag('', DESIRED_BASE) };
     delete desired['WriteOnDemandThroughputSettings'];
@@ -627,14 +507,7 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     expect(sentAnyOnDemandCapacity()).toBe(false);
   });
 
-  // ─── Identity matching, not position ────────────────────────────────────
-
   it('matches the previous entry by IndexName and by Region rather than by position', async () => {
-    // AWS does not guarantee readback order and a template edit can reorder
-    // either list, so a positional retain would attach one index's — or one
-    // REGION's — ceiling to another. The previous record lists both the indexes
-    // and the replicas in the OTHER order, and carries an extra replica the
-    // desired side does not.
     liveTable('PROVISIONED');
     const gsi = (name: string, n: number) => ({
       IndexName: name,
@@ -664,10 +537,7 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     const previous = {
       ...base,
       BillingMode: 'PROVISIONED',
-      // Reversed relative to the desired side.
       GlobalSecondaryIndexes: [gsi('g2', 22), gsi('g1', 11)],
-      // Reversed AND carrying a region the desired side does not declare, so a
-      // positional read would attach eu-west-1's ceiling to us-east-1.
       Replicas: [replica('eu-west-1', 70), replica('us-east-1', 40)],
     };
 
@@ -688,7 +558,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     expect(replicas).toHaveLength(1);
     expect(replicas[0]?.['Region']).toBe('us-east-1');
     expect(replicas[0]?.['ReadOnDemandThroughputSettings']).toEqual({ MaxReadRequestUnits: 40 });
-    // ...and one level further down, the per-replica index entries too.
     const replicaIndexes = (replicas[0]?.['GlobalSecondaryIndexes'] ?? []) as Array<
       Record<string, unknown>
     >;
@@ -700,12 +569,7 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     ]);
   });
 
-  // ─── Fences ─────────────────────────────────────────────────────────────
-
   it('returns a COMPLETE bag, not only the keys it touched', async () => {
-    // `effectiveProperties` REPLACES the desired bag wholesale, so a version
-    // returning just the retained capacity keys would blank the record. Every
-    // row above reads only capacity members, so nothing else pins this.
     liveTable('PROVISIONED');
     const desired = bag('', DESIRED_BASE);
 
@@ -727,17 +591,12 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
       []) as Array<Record<string, unknown>>;
     expect(indexes[0]?.['KeySchema']).toEqual(KEY_SCHEMA);
     expect(indexes[0]?.['Projection']).toEqual(PROJECTION);
-    // The key SET matches the desired bag's exactly — nothing added, nothing
-    // lost (both halves are declared on both sides in this fixture).
     expect(Object.keys(result.effectiveProperties ?? {}).sort()).toEqual(
       Object.keys(desired).sort()
     );
   });
 
   it('does NOT retain anything when the desired BillingMode is USABLE', async () => {
-    // The whole pass rides the suppression. A usable mode means the capacity
-    // calls were decided normally, so folding the previous side in would
-    // manufacture exactly the phantom drift it exists to remove.
     liveTable('PROVISIONED');
 
     const result = await provider.update(
@@ -752,9 +611,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
   });
 
   it('does NOT mutate the previous record it retains from', async () => {
-    // `rollback-executor.ts` spreads the answer shallowly and the caller still
-    // holds the bag it handed in, so an in-place edit would corrupt a live
-    // state record.
     liveTable('PROVISIONED');
     const previous = bag('PROVISIONED', PREVIOUS_BASE);
     const previousSnapshot = structuredClone(previous);
@@ -769,7 +625,6 @@ describe('DynamoDBGlobalTableProvider suppressed-flip capacity retention (issue 
     );
 
     expect(previous).toEqual(previousSnapshot);
-    // ...and the retained block is a COPY, not an alias into the caller's bag.
     expect(result.effectiveProperties?.['WriteOnDemandThroughputSettings']).not.toBe(
       previous['WriteOnDemandThroughputSettings']
     );

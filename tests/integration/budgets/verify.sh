@@ -1,48 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::Budgets::Budget SDK Provider integ (issue #1041).
-#
-# Exercises the new BudgetsBudgetProvider end to end. The Budgets API is a
-# global, per-account service served from us-east-1 — the provider relies on
-# the SDK endpoint ruleset routing any deploy region to the global endpoint.
-# Budgets are free, so this fixture costs nothing.
-#
-# Phases:
-#   1. Deploy a 1 USD monthly cost budget with one ACTUAL/GREATER_THAN 80%
-#      email notification. Assert the budget, its limit, the notification,
-#      and the subscriber all reached AWS (describe-budget /
-#      describe-notifications-for-budget / describe-subscribers-for-notification).
-#   2. Re-deploy with CDKD_TEST_UPDATE=true: BudgetLimit 1 -> 2 USD
-#      (UpdateBudget in place), notification threshold 80 -> 90 (reconciler
-#      delete-old + create-new), a second email subscriber, and ResourceTags
-#      env=dev, team=platform -> env=prod (team untagged; issue #3989). Assert
-#      all four reached AWS and that the budget was NOT replaced (its
-#      LastUpdatedTime moves but the budget name-addressed entity persists;
-#      replacement would be visible as a delete+create window and a reset
-#      notification set — asserted via the exact expected notification set).
-#   2b. `cdkd drift` compares the unchanged budget through the provider's own
-#       read-back and reports no drift (issue #5183).
-#   2c. Raise the limit out of band (update-budget); drift reports exactly
-#       Budget.BudgetLimit.Amount 2 -> 3 and exits 1 (issue #5183).
-#   2d. `drift --revert` restores the limit, keeps the notification set, and
-#       drift is clean afterwards (issue #5183).
-#   3. Destroy + assert the budget is gone and the cdkd state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../revert-identity.sh
@@ -76,9 +36,6 @@ BUDGET_NAME="cdkd-budgets-integ-budget"
 QUEUE_NAME="cdkd-budgets-drift-sibling"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -129,15 +86,11 @@ echo "==> Pre-run cleanup"
 cleanup
 
 notification_json() {
-  # ALL notifications currently on the budget, in the exact shape
-  # describe-notifications-for-budget returns (callers assert on count +
-  # threshold).
   aws budgets describe-notifications-for-budget \
     --account-id "${ACCOUNT_ID}" --budget-name "${BUDGET_NAME}" \
     --query 'Notifications' --output json
 }
 
-# --- Phase 1: deploy baseline ------------------------------------------
 echo "==> Phase 1: deploy baseline budget (1 USD, threshold 80, one subscriber)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -169,7 +122,6 @@ echo "    subscriber cdkd-integ@example.com present"
 
 BUDGET_ARN="arn:aws:budgets::${ACCOUNT_ID}:budget/${BUDGET_NAME}"
 resource_tags() {
-  # Every tag on the budget as sorted key=value pairs (issue #3989).
   aws budgets list-tags-for-resource --resource-arn "${BUDGET_ARN}" \
     --query 'sort_by(ResourceTags, &Key)[].join(`=`, [Key, Value])' --output json | tr -d ' \n'
 }
@@ -180,7 +132,6 @@ if [ "${TAGS_P1}" != '["env=dev","team=platform"]' ]; then
 fi
 echo "    ResourceTags env=dev, team=platform present"
 
-# --- Phase 2: in-place UPDATE ------------------------------------------
 echo "==> Phase 2: re-deploy with CDKD_TEST_UPDATE=true (limit 2 USD, threshold 90, +1 subscriber)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -217,7 +168,6 @@ if [ "${TAGS_P2}" != '["env=prod"]' ]; then
 fi
 echo "    ResourceTags reconciled: env=prod, team untagged"
 
-# The budget must route via the SDK provider (catch a silent routing flip).
 PROVISIONED_BY="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=j.state.resources;const k=Object.keys(r).find(x=>r[x].resourceType==="AWS::Budgets::Budget");if(!k){process.stdout.write("MISSING");return;}process.stdout.write(r[k].provisionedBy||"sdk")})')"
@@ -227,16 +177,7 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
 fi
 echo "    budget routed via SDK provider (provisionedBy=sdk)"
 
-# --- Phase 2b: drift compares the budget through its own read-back ---------
-# go-to-k/cdkd#5183. The provider reads the budget back (DescribeBudget, the
-# notifications, each notification's subscribers, the tags), so drift COMPARES
-# it: an unchanged budget must be clean even though AWS reorders subscribers,
-# returns the limit as "2.0" and may add the defaulted `ThresholdType`. Before
-# #5183 the type was deny-listed (go-to-k/cdkd#5179) and this row printed
-# `? CostBudget` with "(1 resource checked, 1 unsupported)". The SQS queue
-# beside it is the go-to-k/cdkd#2151 sibling: it must be compared too.
 echo "==> Phase 2b: drift compares the unchanged budget and finds no drift"
-# Removed by `cleanup`: a second `trap ... EXIT` would REPLACE the teardown.
 DRIFT_OUT="$(mktemp)"
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" \
@@ -246,43 +187,30 @@ DRIFT_RC=$?
 set -e
 cat "${DRIFT_OUT}"
 
-# 1. Compared, not reported unsupported (the pre-#5183 outcome).
 if grep -qF '? CostBudget (AWS::Budgets::Budget)' "${DRIFT_OUT}"; then
   echo "FAIL: drift reported CostBudget as drift unknown; the provider's read-back must compare it (go-to-k/cdkd#5183)" >&2
   exit 1
 fi
 echo "    OK: CostBudget was not reported as drift unknown"
 
-# 2. Not drifted: subscriber order, the "2.0" amount and the defaulted
-#    ThresholdType are not drift (go-to-k/cdkd#5179's false drift).
 if grep -qF '~ CostBudget (AWS::Budgets::Budget)' "${DRIFT_OUT}"; then
   echo "FAIL: drift reported false drift on the unchanged CostBudget (go-to-k/cdkd#5183, go-to-k/cdkd#5179)" >&2
   exit 1
 fi
 echo "    OK: CostBudget not reported as drifted"
 
-# 3. Both rows compared. The FULL parenthetical: a bare `2 resources checked`
-#    is a substring of #2154's `0 of 2 resources checked`.
 if ! grep -qF 'no drift detected (2 resources checked, 0 unsupported)' "${DRIFT_OUT}"; then
   echo "FAIL: expected 'no drift detected (2 resources checked, 0 unsupported)' -- the budget and the SQS sibling must both be compared (go-to-k/cdkd#5183, go-to-k/cdkd#2151)" >&2
   exit 1
 fi
 echo "    OK: the budget and the sibling SQS queue were both compared"
 
-# 4. Exit 0 on a clean stack.
 if [ "${DRIFT_RC}" -ne 0 ]; then
   echo "FAIL: drift exited ${DRIFT_RC} on an unchanged stack, expected 0 (go-to-k/cdkd#5183)" >&2
   exit 1
 fi
 echo "    OK: exit 0"
 
-# --- Phase 2c: an out-of-band limit change is drift --------------------------
-# go-to-k/cdkd#5183. Raise the limit 2 -> 3 USD with the Budgets API directly,
-# sending back the budget exactly as DescribeBudget returned it apart from the
-# amount (minus the read-only spend / health members: the same members the
-# provider's read-back, and so `drift --revert` in Phase 2d, sends), so the limit is the
-# only difference. Drift must report it on `Budget.BudgetLimit.Amount` and
-# exit 1. The destroy below does not depend on the budget matching state.
 echo "==> Phase 2c: an out-of-band BudgetLimit change (2 -> 3 USD) is reported as drift"
 OOB_BUDGET="$(mktemp)"
 aws budgets describe-budget --account-id "${ACCOUNT_ID}" --budget-name "${BUDGET_NAME}" \
@@ -316,7 +244,6 @@ if ! grep -qE '^ +\+ Budget\.BudgetLimit\.Amount: 3$' "${DRIFT_OUT}" \
   exit 1
 fi
 echo "    OK: CostBudget drifted on Budget.BudgetLimit.Amount (2 -> 3)"
-# Only the limit: an unchanged member reading as drift is the #5179 class.
 CHANGE_LINES="$(grep -cE '^ {4}[-+] [A-Za-z][A-Za-z0-9.]*: ' "${DRIFT_OUT}" || true)"
 if [ "${CHANGE_LINES}" != "2" ]; then
   echo "FAIL: expected exactly the two BudgetLimit.Amount change lines, got ${CHANGE_LINES} (go-to-k/cdkd#5183)" >&2
@@ -329,11 +256,6 @@ if [ "${DRIFT_RC}" -ne 1 ]; then
 fi
 echo "    OK: exit 1"
 
-# --- Phase 2d: --revert puts the limit back and keeps everything else ------
-# go-to-k/cdkd#5183. `drift --revert` sends the readback for every member that
-# did not drift, so the read-back is what `UpdateBudget` receives: the limit
-# must return to 2 USD, the notification and both subscribers must survive,
-# and the stack must then drift clean.
 echo "==> Phase 2d: drift --revert restores BudgetLimit 2 USD"
 REVERT_WORK="$(mktemp -d)"
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-2d-before" "${STACK}" CostBudget || exit 1
@@ -366,11 +288,9 @@ if [ "${SUBSCRIBERS_REVERT}" != '["cdkd-integ-2@example.com","cdkd-integ@example
   exit 1
 fi
 echo "    notification and both subscribers kept"
-# The fixture's FilterExpression is read back only on ShowFilterExpression; a
-# readback without it would have sent UpdateBudget an unfiltered budget.
 FILTER_REVERT="$(aws budgets describe-budget --account-id "${ACCOUNT_ID}" --budget-name "${BUDGET_NAME}" \
   --show-filter-expression --query 'Budget.FilterExpression.Dimensions.[Key, join(`|`, Values)]' --output text)"
-# Text output, not JSON piped through `tr -d ' '`: the value has spaces in it.
+# Text output, not JSON piped through `tr -d ' '`: the value has spaces.
 if [ "${FILTER_REVERT}" != "$(printf 'SERVICE\tAmazon Simple Queue Service')" ]; then
   echo "FAIL: --revert dropped the budget's FilterExpression, got ${FILTER_REVERT} (go-to-k/cdkd#5183)" >&2
   exit 1
@@ -389,7 +309,6 @@ if [ "${DRIFT_RC}" -ne 0 ] || ! grep -qF 'no drift detected (2 resources checked
 fi
 echo "    OK: drift clean after --revert"
 
-# --- Phase 3: destroy ---------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

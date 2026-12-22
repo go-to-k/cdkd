@@ -7,20 +7,6 @@ import * as eventsTargets from 'aws-cdk-lib/aws-events-targets';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as schedulerTargets from 'aws-cdk-lib/aws-scheduler-targets';
 
-/**
- * ECS Fargate task targets on `AWS::Events::Rule` and
- * `AWS::Scheduler::Schedule` (issues #1381 / #1382).
- *
- * Both providers forward the target blob to APIs whose ECS sub-shapes are
- * camelCase islands in otherwise-PascalCase SDK models
- * (`awsvpcConfiguration`, `PlacementStrategy`, `Tags`, item-level
- * `type`/`field`/`expression`/`capacityProvider`). Before the fix, the SDK
- * serializer dropped the CFn-spelled keys and BOTH creates failed with
- * "Parameter NetworkConfiguration must be specified ... when launch type is
- * FARGATE" — the canonical CDK "scheduled Fargate task" pattern was
- * undeployable. The rules/schedules here never actually fire (rate of 365
- * days); the assertions read the stored target config back.
- */
 export class EcsScheduleTargetsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -41,8 +27,6 @@ export class EcsScheduleTargetsStack extends cdk.Stack {
       command: ['sh', '-c', 'echo hello'],
     });
 
-    // EventBridge Rule -> ECS Fargate task target: synthesizes
-    // Targets[].EcsParameters.NetworkConfiguration.AwsVpcConfiguration + TagList.
     const rule = new events.Rule(this, 'Rule', {
       ruleName: `${this.stackName}-rule`,
       schedule: events.Schedule.rate(cdk.Duration.days(365)),
@@ -57,9 +41,6 @@ export class EcsScheduleTargetsStack extends cdk.Stack {
       })
     );
 
-    // Scheduler Schedule -> ECS Fargate run-task target: synthesizes
-    // Target.EcsParameters.NetworkConfiguration.AwsvpcConfiguration
-    // (note the CFn spelling differs from Events' AwsVpcConfiguration).
     new scheduler.Schedule(this, 'Sched', {
       scheduleName: `${this.stackName}-sched`,
       schedule: scheduler.ScheduleExpression.rate(cdk.Duration.days(365)),

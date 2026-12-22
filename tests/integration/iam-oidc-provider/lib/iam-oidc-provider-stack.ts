@@ -3,31 +3,8 @@ import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * Integ probe for the GitHub Actions OIDC federation pattern — the single
- * most common IAM pattern in CI. `iam.OpenIdConnectProvider` synthesizes
- * `Custom::AWSCDKOpenIdConnectProvider` (a Lambda-backed CDK custom
- * resource), so this exercises cdkd's custom-resource CREATE / UPDATE /
- * DELETE lifecycle on a construct virtually every CDK-on-GitHub-Actions
- * user deploys.
- *
- * Phase 1 (no env): provider with the single `sts.amazonaws.com` clientId
- * plus a deploy role trusting it (WebIdentityPrincipal with aud + sub
- * conditions).
- * Phase 2 (CDKD_TEST_UPDATE=true): a second clientId is added — a custom
- * resource UPDATE with changed properties. The provider must be updated in
- * place (same CreateDate), not recreated.
- *
- * NEVER point `url` at a real provider's issuer (GitHub's
- * token.actions.githubusercontent.com included): an AWS account holds only
- * ONE OIDC provider per issuer URL, so the fixture would collide with the
- * account's real provider, and its cleanup and destroy would delete it. An
- * earlier version used GitHub's URL; an agent deleted the account's real
- * GitHub provider to make room, which broke an unrelated GitHub Actions role
- * for 18 days. The issuer is a fictitious per-run host on example.com
- * (`CDKD_OIDC_HOST`, set by verify.sh), so a run never collides with a killed
- * earlier run's leftover provider either. A fixed dummy thumbprint keeps the
- * CDK handler from fetching the (nonexistent) host's TLS certificate.
- *
+ * Never point `url` at a real issuer: one provider per URL per account, so cleanup/destroy would
+ * delete the real one.
  * covers: AWS::IAM::Role
  * Confirmed CLEAN by a /hunt-bugs sweep (2026-07-17); this fixture is the
  * regression guard.
@@ -41,7 +18,6 @@ export class IamOidcProviderStack extends cdk.Stack {
         ? ['sts.amazonaws.com', 'https://integ.cdkd-example.com']
         : ['sts.amazonaws.com'];
 
-    // Fictitious issuer host, never a real provider's (see the class comment).
     const host = process.env.CDKD_OIDC_HOST ?? 'cdkd-integ-oidc.example.com';
     if (!host.endsWith('.example.com')) {
       throw new Error(`CDKD_OIDC_HOST must be a fictitious *.example.com host, got '${host}'`);

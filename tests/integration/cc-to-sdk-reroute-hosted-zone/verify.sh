@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd sticky-CC -> SDK re-route parity integ for AWS::Route53::HostedZone (issue 5641).
-#
-# Admission evidence for the type's `'sdk-coverage'` sticky exemption. Phases:
-# deploy on the SDK route -> force the zone onto Cloud Control
-# (--recreate-via-cc-api) -> the plan announces the return -> --pin-cc-api
-# declines it -> redeploy with a real change: the id is unchanged, the record
-# flipped to 'sdk', the update reached AWS -> no drift -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -39,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcToSdkRerouteHostedZoneExample"
@@ -48,8 +32,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOGICAL_ID=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The state record for the resource under test. A guessed key would make every
-# assertion below read `null` and pass vacuously, so an empty match hard-fails.
 record() { # usage: record <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -76,7 +58,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -113,8 +94,6 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# `--recreate-via-cc-api` validates its argument against the template's own
-# logical ids, so the id is read from the synth template, never guessed.
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
@@ -137,18 +116,12 @@ env CDKD_TEST_PHASE=seed \
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: after --recreate-via-cc-api the record says provisionedBy=${LAYER1}, expected cc-api. Every assertion below would be vacuous." >&2; exit 1; }
-# IDENTITY WITNESS. The zone id is AWS-minted, so a recreate MUST change it.
-# That is what lets "the id survived" in phase 5 mean "the zone was never
-# replaced": a fixed-name resource could not make the claim from its id alone.
 [ "${P1}" != "${P0}" ] || { echo "FAIL: the recreate kept the zone id (${P0}); it was not recreated, so the id cannot witness phase 5" >&2; exit 1; }
-# The physicalIdForm claim: Cloud Control stores the bare id, as the SDK
-# provider does, not Route 53's own /hostedzone/ spelling.
 case "${P1}" in
   Z*) ;;
   *) echo "FAIL: Cloud Control recorded ${P1}, expected the bare Z... id the SDK provider records" >&2; exit 1 ;;
 esac
 [ "$(live_comment "${P1}")" = "seeded-on-cc" ] || { echo "FAIL: the CC recreate did not reach AWS" >&2; exit 1; }
-# Two zones can share a name, so the new one does not imply the old one left.
 assert_gone "hosted zone ${P0} survived the recreate" \
   aws route53 get-hosted-zone --id "${P0}"
 echo "    OK: pinned to Cloud Control, freshly minted id ${P1}"
@@ -174,7 +147,6 @@ env CDKD_TEST_PHASE=pinned \
 LAYER_PINNED=$(record '.provisionedBy')
 [ "${LAYER_PINNED}" = "cc-api" ] || { echo "FAIL: --pin-cc-api did not hold the zone on Cloud Control (provisionedBy=${LAYER_PINNED})" >&2; exit 1; }
 [ "$(record '.physicalId')" = "${P1}" ] || { echo "FAIL: the pinned deploy changed the zone id" >&2; exit 1; }
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 [ "$(live_comment "${P1}")" = "pinned-on-cc" ] || { echo "FAIL: the pinned deploy did not reach AWS" >&2; exit 1; }
 echo "    OK: still on Cloud Control, update applied via CC"
 
@@ -186,8 +158,6 @@ LAYER2=$(record '.provisionedBy')
 [ "${LAYER2}" = "sdk" ] || { echo "FAIL: the record did not flip back (provisionedBy=${LAYER2}, expected sdk)" >&2; exit 1; }
 [ "${P2}" = "${P1}" ] || { echo "FAIL: PHYSICAL ID CHURN across the flip: ${P1} -> ${P2}. This type must not carry an 'sdk-coverage' exemption." >&2; exit 1; }
 [ "$(live_comment "${P2}")" = "after-reroute" ] || { echo "FAIL: the update did not reach AWS through the SDK provider" >&2; exit 1; }
-# What a Cloud Control record carried must survive the SDK provider's rewrite:
-# a stack reading the zone through Ref / GetAtt sees the same values.
 [ "$(record '.attributes.Id')" = "${P2}" ] || { echo "FAIL: the flipped record's Id attribute is $(record '.attributes.Id'), expected ${P2}" >&2; exit 1; }
 [ "$(output ZoneRef)" = "${P2}" ] || { echo "FAIL: Ref resolved to $(output ZoneRef) after the flip" >&2; exit 1; }
 [ "$(output ZoneGetAttId)" = "${P2}" ] || { echo "FAIL: GetAtt Id resolved to $(output ZoneGetAttId) after the flip" >&2; exit 1; }
@@ -197,8 +167,6 @@ NS_OUTPUT=$(output NameServers | tr ',' '\n' | sort | paste -sd, -)
 echo "    OK: same id ${P2}, record flipped to sdk, update applied in place, Ref / GetAtt intact"
 
 echo "==> Phase 6: no drift on the flipped record"
-# Both: rc 0 alone would also pass a read that missed the resource, so the
-# report must place it in the clean bucket.
 DRIFT_JSON=$(mktemp)
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \

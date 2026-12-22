@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd refuses a CREATE whose key an object OUTSIDE the stack
-# already holds, where CloudFormation does (go-to-k/cdkd#7433).
-#
-# - AWS::ElasticLoadBalancingV2::Listener: CreateListener with identical
-#   settings hands back the listener already on the port, so cdkd recorded
-#   another owner's listener and its destroy deleted it.
-# - AWS::EC2::SubnetNetworkAclAssociation: the create replaced a subnet's
-#   association with another owner's network ACL, and its destroy left the
-#   subnet on the VPC default ACL instead.
-# CloudFormation refuses both ("... already exists", live A/B on the issue).
-#
-# Phase 1: make the other owner's VPC, two subnets, an internal ALB with an
-#          HTTP:80 listener, and a network ACL the first subnet is associated
-#          with, out of band; deploy the stack with neither child.
-# Phase 2: deploy the listener, then the association: each must FAIL with
-#          its refusal, the other owner's object untouched.
-# Phase 3: remove the other owner's listener and association, then deploy
-#          both: each create now succeeds (the negative control).
-# Phase 4: move both to other construct ids: their creates land on the
-#          stack's own holders, and the old ids' deletes keep them.
-# Phase 4b (go-to-k/cdkd#7656): a destroy-then-create replacement
-#          (`--recreate-via-sdk-provider`, seeded onto Cloud Control first)
-#          whose new key another owner holds — the listener moved to port
-#          8080, the association moved to the second subnet — is REFUSED
-#          before the old copy is deleted: the old listener / association
-#          and their records stay. Before #7656 the foreign-holder check ran
-#          only inside create(), after the delete, so the old copy was gone.
-# Phase 5: destroy; the stack's listener is gone and the subnet is back on
-#          the VPC default network ACL.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard matters: a forgotten description makes the shell's "command not found" pass
+# as a gone resource.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdForeignHolderCreatesExample"
@@ -72,14 +34,11 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 TAG="cdkd-integ-foreign-holder-${REGION}"
 LB_NAME="cdkd-integ-fh-${REGION}"
 
-# The other owner's VPC (by its tag), or empty.
 other_vpc() {
   aws ec2 describe-vpcs --filters "Name=tag:Name,Values=${TAG}" --query 'Vpcs[0].VpcId' --output text | sed 's/^None$//'
 }
 
-# Tear down everything the other owner made: listeners, ALB, network ACLs,
-# subnets, VPC. Best effort, in dependency order; the ENIs an ALB leaves
-# release some time after its delete, so the subnet delete retries.
+# An ALB's ENIs release some time after its delete, so the subnet delete retries.
 teardown_other() { (
   set +eu
   local vpc lb
@@ -129,15 +88,12 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The subnet's current network ACL.
 subnet_acl() {
   aws ec2 describe-network-acls --filters "Name=association.subnet-id,Values=${SUBNET_A}" --query 'NetworkAcls[0].NetworkAclId' --output text
 }
-# The ARN of the listener on port 80, or empty.
 port80() {
   aws elbv2 describe-listeners --load-balancer-arn "${LB_ARN}" --query 'Listeners[?Port==`80`].ListenerArn | [0]' --output text | sed 's/^None$//'
 }
-# A refused deploy: its output (`OUT`) holds both `marker` and `sentinel`.
 expect_refused() { # usage: expect_refused <rc> <marker> <sentinel> <label>
   local out="${OUT}" rc="$1"
   printf '%s\n' "${out}" | tail -30
@@ -212,11 +168,11 @@ echo "    OK: both moved creates landed on the stack's own holders, which the ol
 echo "==> Phase 4b: a destroy-then-create replacement onto another owner's key keeps the old copy (#7656)"
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -; }
 record_of() { state_json | jq -r --arg k "$1" '.resources[$k] | "\(.provisionedBy) \(.physicalId)"'; }
-# The association id that holds the first subnet now.
 assoc_a() {
   aws ec2 describe-network-acls --filters "Name=association.subnet-id,Values=${SUBNET_A}" --query "NetworkAcls[0].Associations[?SubnetId=='${SUBNET_A}'].NetworkAclAssociationId | [0]" --output text
 }
-# Seed both on Cloud Control: `--recreate-via-sdk-provider` acts on a cc-api record.
+# `--recreate-via-sdk-provider` acts only on a cc-api record, so seed both onto Cloud Control
+# first.
 CDKD_TEST_UPDATE=listener,nacl,renamed node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --recreate-via-cc-api ListenerMoved --recreate-via-cc-api AssocMoved --yes
 LISTENER_BEFORE="$(port80)"
@@ -228,7 +184,6 @@ ASSOC_RECORD="$(record_of AssocMoved)"
 [ "${ASSOC_RECORD}" = "cc-api ${ASSOC_BEFORE}" ] ||
   { echo "FAIL: #7656 premise: AssocMoved is recorded as '${ASSOC_RECORD}', want 'cc-api ${ASSOC_BEFORE}'" >&2; exit 1; }
 [ "$(subnet_acl)" = "${STACK_ACL}" ] || { echo "FAIL: #7656 premise: the subnet left the stack's network ACL after the seed" >&2; exit 1; }
-# The other owner's objects on the keys the replacements will need.
 FOREIGN_8080=$(aws elbv2 create-listener --load-balancer-arn "${LB_ARN}" --port 8080 --protocol HTTP \
   --default-actions 'Type=fixed-response,FixedResponseConfig={StatusCode=200,ContentType=text/plain,MessageBody=cdkd-integ}' \
   --query 'Listeners[0].ListenerArn' --output text)
@@ -259,7 +214,6 @@ expect_refused "${RC}" "Subnet ${SUBNET_B} is already associated with network AC
 [ "$(record_of AssocMoved)" = "${ASSOC_RECORD}" ] || { echo "FAIL: #7656: AssocMoved's record changed after the refused re-create" >&2; exit 1; }
 [ "$(subnet_b_acl)" = "${FOREIGN_ACL}" ] || { echo "FAIL: #7656: ${SUBNET_B} left the other owner's network ACL" >&2; exit 1; }
 echo "    OK: the association re-create was refused before the delete; the old association and its record stay"
-# The other owner's objects go before the destroy.
 aws elbv2 delete-listener --listener-arn "${FOREIGN_8080}"
 ASSOC_B=$(aws ec2 describe-network-acls --filters "Name=association.subnet-id,Values=${SUBNET_B}" --query "NetworkAcls[0].Associations[?SubnetId=='${SUBNET_B}'].NetworkAclAssociationId | [0]" --output text)
 aws ec2 replace-network-acl-association --association-id "${ASSOC_B}" --network-acl-id "${DEFAULT_ACL}" >/dev/null

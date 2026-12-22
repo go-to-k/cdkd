@@ -1,41 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cognito UserPool rollback over an added custom attribute
-# (issue #6375).
-#
-# CognitoUserPoolProvider.update() sent UpdateUserPool first and refused an
-# immutable Schema change (a removed custom attribute) only after it. A
-# rollback reverting a deploy that ADDED an attribute therefore applied the old
-# password policy, then refused, and reported "Rollback failed": state kept the
-# failed deploy's record (12-character minimum) over a pool holding the old one
-# (8), so the next deploy of the same update diffed NO_CHANGE and the pool kept
-# the weaker policy while cdkd reported success.
-#
-# Phases:
-#   1. Deploy the pool (custom:team, minimum 8). Assert both on AWS.
-#   2. Deploy the update (adds custom:level, minimum 12) with a failing queue
-#      ordered after the pool. Assert the deploy fails, the rollback reverted
-#      the pool to minimum 8 and kept custom:level, state records what AWS
-#      holds, and the rollback did not fail.
-#   3. Deploy the update again without the failing queue. Assert the pool now
-#      has minimum 12 (before the fix: NO_CHANGE, still 8).
-#   4. Destroy + assert the pool and the cdkd state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws first-arg guard matters: a "command not found" error would match the not-found signature
+# and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -65,9 +32,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POOL_NAME="cdkd-cognito-schema-rollback-test"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 pool_id() {
@@ -126,7 +90,6 @@ custom_attrs() {
     --query "join(' ', sort(UserPool.SchemaAttributes[?starts_with(Name, 'custom:')].Name || \`[]\`))" \
     --output text
 }
-# The pool record's recorded minimum and custom attribute names, from state.
 state_pool() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {
@@ -137,7 +100,6 @@ state_pool() {
     });'
 }
 
-# --- Phase 1: base ------------------------------------------------------
 echo "==> Phase 1: deploy the pool (custom:team, minimum 8)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -155,7 +117,6 @@ if [ "${MIN_P1}" != "8" ] || [ "${ATTRS_P1}" != "custom:team" ]; then
   exit 1
 fi
 
-# --- Phase 2: update + failure -> rollback -------------------------------
 echo "==> Phase 2: deploy the update with a failing queue (must roll back)"
 P2_LOG="$(mktemp -t cdkd-cognito-schema-rollback-p2.XXXXXX)"
 set +e
@@ -168,14 +129,11 @@ if [ "${P2_RC}" -eq 0 ]; then
   echo "FAIL: Phase 2 deploy succeeded, but the failing queue should have failed it" >&2
   exit 1
 fi
-# Sentinel: the run must have updated the pool before the queue failed, or
-# this phase tests nothing.
 if ! grep -qE 'Pool[0-9A-F]+ \(AWS::Cognito::UserPool\).*updated' <<<"$(sed 's/\x1b\[[0-9;]*m//g' "${P2_LOG}")"; then
   echo "FAIL: Phase 2 never updated the pool before failing; the rollback arm was not exercised" >&2
   exit 1
 fi
 
-# Correctness first: what AWS holds and what state records.
 MIN_P2="$(min_length "${PID}")"
 ATTRS_P2="$(custom_attrs "${PID}")"
 STATE_P2="$(state_pool)"
@@ -193,10 +151,7 @@ if [ "${STATE_P2}" != "8|level team" ]; then
   echo "FAIL: state does not record what the pool holds (issue #6375): expected '8|level team', got '${STATE_P2}'" >&2
   exit 1
 fi
-# Then the wording.
 P2_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${P2_LOG}")"
-# Sentinel for the negative grep below: the rollback must have run and
-# reached the pool, or "no failure line" proves nothing.
 if ! grep -qE 'Rollback: .*Pool[0-9A-F]+' <<<"${P2_PLAIN}"; then
   echo "FAIL: no rollback line naming the pool; cdkd's rollback wording may have drifted" >&2
   exit 1
@@ -212,7 +167,6 @@ fi
 echo "    rollback reverted the minimum, kept custom:level with a warning, and state matches AWS"
 rm -f "${P2_LOG}"
 
-# --- Phase 3: the update again, without the failure ----------------------
 echo "==> Phase 3: deploy the update again (must reach AWS)"
 env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -223,7 +177,6 @@ if [ "${MIN_P3}" != "12" ]; then
   exit 1
 fi
 
-# --- Phase 4: destroy ----------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

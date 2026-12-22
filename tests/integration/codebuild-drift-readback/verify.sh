@@ -1,35 +1,7 @@
 #!/bin/bash
-# cdkd integration test: `cdkd drift` on an AWS::CodeBuild::Project's webhook
-# (`Triggers`) and `Source.Auth` (go-to-k/cdkd#8510). Both were declared
-# drift-unknown, so neither change below was reported before.
-#
-#   1 deploy                   a GITHUB source on a repository that does not
-#                              exist, authenticated by an in-stack secret; no
-#                              Triggers. Drift is clean.
-#   2 webhook added out of band (`create-webhook --manual-creation`, which
-#                              never calls GitHub): drift reports Triggers.Webhook,
-#                              `drift --revert` deletes the webhook, drift clean.
-#   3 Source.Auth swapped out of band to the stack's second secret: drift
-#                              reports Source.Auth.Resource, `drift --revert`
-#                              restores the first, drift clean.
-#   4 destroy                  project and both secrets gone.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -72,10 +43,8 @@ cleanup() {
       --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
     state_destroy_rc=$?
   fi
-  # The webhook is manual (no hook on GitHub); DeleteProject removes it too.
   aws codebuild delete-webhook --project-name "${PROJECT_NAME}" --region "${REGION}" >/dev/null 2>&1
   aws codebuild delete-project --name "${PROJECT_NAME}" --region "${REGION}" >/dev/null 2>&1
-  # The secrets are swept by the ids this run read from its own state.
   for arn in "${AUTH_SECRET_ARN}" "${OTHER_SECRET_ARN}"; do
     [ -n "${arn}" ] && aws secretsmanager delete-secret --secret-id "${arn}" \
       --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
@@ -115,7 +84,6 @@ project_json() {
     | jq -c '.projects[0] // "FAIL-PROJECT-NOT-FOUND"'
 }
 
-# Sets DRIFT_RC and CB_PATHS (the drifted CodeBuild paths, sorted, comma-joined).
 codebuild_drift() {
   local report
   DRIFT_RC=0
@@ -144,7 +112,6 @@ revert() {
     --revert --yes
 }
 
-# --- Phase 1 -------------------------------------------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -177,9 +144,8 @@ if [ "$(project_json | jq -r '.webhook')" != "null" ]; then
 fi
 assert_codebuild_clean "after the deploy"
 
-# --- Phase 2 -------------------------------------------------------------
 echo "==> Phase 2: a webhook added out of band is drift, and --revert deletes it"
-# The answer carries the webhook's secret: discarded unread.
+# The response carries the webhook's secret, so discard it.
 aws codebuild create-webhook --project-name "${PROJECT_NAME}" --region "${REGION}" \
   --manual-creation >/dev/null
 if [ "$(project_json | jq -r '.webhook.status // ""')" = "" ]; then
@@ -208,7 +174,6 @@ fi
 echo "    ok: --revert deleted the webhook"
 assert_codebuild_clean "after the webhook revert"
 
-# --- Phase 3 -------------------------------------------------------------
 echo "==> Phase 3: Source.Auth swapped out of band is drift, and --revert restores it"
 aws codebuild update-project --name "${PROJECT_NAME}" --region "${REGION}" \
   --source "$(project_json | jq -c --arg arn "${OTHER_SECRET_ARN}" '.source | .auth.resource = $arn')" >/dev/null
@@ -231,7 +196,6 @@ fi
 echo "    ok: --revert restored Source.Auth"
 assert_codebuild_clean "after the Source.Auth revert"
 
-# --- Phase 4 -------------------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 NOT_FOUND_COUNT="$(aws codebuild batch-get-projects --names "${PROJECT_NAME}" \
@@ -240,7 +204,7 @@ if [ "${NOT_FOUND_COUNT}" != "1" ]; then
   echo "FAIL: CodeBuild project ${PROJECT_NAME} survived destroy (projectsNotFound=${NOT_FOUND_COUNT})" >&2
   exit 1
 fi
-# A force-deleted secret can answer describe-secret for a few seconds more.
+# A force-deleted secret can still answer describe-secret for a few seconds.
 for arn in "${AUTH_SECRET_ARN}" "${OTHER_SECRET_ARN}"; do
   gone=0
   for _ in $(seq 1 15); do

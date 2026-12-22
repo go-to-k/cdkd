@@ -1,34 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — SDK-recorded resource moved to Cloud Control keeps working (#6976).
-#
-# AWS::ApiGateway::Deployment is SDK-served; its physical id is the bare
-# deployment id. StageDescription is SDK-unwired and not create-only, so adding
-# it routes the UPDATE to Cloud Control, whose identifier is
-# `<DeploymentId>|<RestApiId>`.
-#
-# Phases:
-#   1. Deploy: Deployment recorded by the SDK provider, bare physicalId.
-#   2. Deploy with CDKD_TEST_UPDATE=true (adds StageDescription): exit 0,
-#      record provisionedBy == cc-api, physicalId == "<deploymentId>|<restApiId>",
-#      live deployment still exists.
-#   3. Destroy: REST API + deployment gone, state removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: else `assert_gone aws ...` with no description hits "command not found", which
+# passes as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -108,8 +82,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# state_field <resource-type> <jq-field>: read one field of the single record
-# of that type from the state file; fails loudly unless exactly one matches.
 state_field() {
   local rtype="$1" field="$2" body count
   body="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
@@ -123,7 +95,6 @@ state_field() {
     ".resources[] | select(.resourceType==\$t) | ${field}"
 }
 
-# --- Phase 1: SDK-created Deployment ----------------------------------------
 echo "==> Phase 1: deploy (Deployment via the SDK provider)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -144,7 +115,6 @@ if [ -z "${API_ID}" ]; then
 fi
 echo "    Deployment recorded by sdk, physicalId=${DEPLOYMENT_ID}, restApiId=${API_ID}"
 
-# --- Phase 2: UPDATE routed to Cloud Control --------------------------------
 echo "==> Phase 2: re-deploy adding StageDescription (SDK-unwired -> Cloud Control)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -163,7 +133,6 @@ aws apigateway get-deployment --region "${REGION}" \
   --rest-api-id "${API_ID}" --deployment-id "${DEPLOYMENT_ID}" >/dev/null
 echo "    provisionedBy=cc-api, physicalId=${PID_P2}, live deployment still exists"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

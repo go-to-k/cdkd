@@ -1,95 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd cross-region Fn::GetStackOutput integ test.
-#
-# Failure-seeking test for cdkd's UNIQUE same-account / CROSS-REGION
-# `Fn::GetStackOutput` intrinsic. A CONSUMER stack deployed in one region
-# reads a PRODUCER stack's output from ANOTHER region. This works because
-# cdkd's state bucket is account-scoped (not region-scoped), so the
-# consumer's resolver reads `cdkd/CdkdGsoProducer/us-west-2/state.json`
-# from the same bucket its own state lives in.
-#
-#   1. Deploy PRODUCER (CdkdGsoProducer) in region X (us-west-2). Writes
-#      an SSM parameter + `cdkd/CdkdGsoProducer/us-west-2/state.json`
-#      with output ProducerArn.
-#   2. Deploy CONSUMER (CdkdGsoConsumer) in region Y (us-east-1). Its SSM
-#      parameter Value is `Fn::GetStackOutput` of the producer's
-#      ProducerArn WITH an explicit `Region: us-west-2` argument.
-#   3. Assert the consumer's SSM parameter on AWS (us-east-1) carries the
-#      producer's REAL ARN value (which itself names us-west-2) — proving
-#      the cross-region read worked AND resolved the correct value.
-#   4. Destroy consumer (us-east-1) then producer (us-west-2); assert
-#      both AWS resources AND both region-prefixed state files are gone.
-#
-# go-to-k/cdkd#4847 arm (state schema v12: a recorded reference is re-resolved
-# in its RECORDED region, at its RECORDED version). Secrets named
-# `cdkd-gso-4847-*` hold a queue name, under the SAME name in both regions with
-# DIFFERENT values; the producer publishes each as a `{{resolve:...}}` output
-# and a us-east-1 queue is named from it through `Fn::GetStackOutput`
-# (`Region: us-west-2`). Its record holds `arn:...:{{resolve:...}}`, and the
-# stack reads another region, so pre-fix a reader of `Queue.Arn` added while
-# the queue is NO_CHANGE was sent the literal reference.
-#   0.  Seed the secrets; deploy the producer and CdkdGsoConsumerPre with the
-#       LAST v11 binary; rotate the `-rot` secret BEFORE the upgrade.
-#   5a. Add the reader of `Queue.Arn`: it holds the us-west-2 queue's ARN.
-#   5b. `cdkd drift`: no region refusal.
-#   5c. A forced failure under --no-rollback, then `cdkd rollback`: the reader
-#       is restored, with the us-west-2 queue's ARN.
-#   5d. `cdkd scrub --dry-run --fail`: no refusal, nothing to scrub.
-#   5e. Rotate the main secret, edit the reader: it still holds the ARN of the
-#       queue AWS has (the version the queue's record holds).
-#   6.  CdkdGsoConsumerPre under v12+: the migration deploy captures the
-#       provenance (region + version; region only for the rotated queue),
-#       then the readers: the unrotated queue's ARN is served; the rotated
-#       one is served as recorded with the generation warning, never from
-#       us-east-1.
-# Pre-fix red line: "deploy failed / value carries {{resolve: / holds the
-# us-east-1 value" (5a, 5e, 6), "drift refused" (5b), "rollback refused" (5c).
-#
-# go-to-k/cdkd#4879 arm (a DESTROY of a secret-derived IAM principal list).
-# `cdkd-gso-4847-iam-*` holds a ROLE name, again different per region; the role
-# the us-west-2 value names is created here, outside any stack.
-# CdkdGsoConsumer4879 (us-east-1) puts an inline policy on it through
-# `Fn::GetStackOutput` (`Region: us-west-2`), so its record holds a region-less
-# `{{resolve:...}}` beside a foreign producer region.
-#   7a. Deploy it; premise: the policy is on the role, the record holds the
-#       reference with recorded region us-west-2.
-#   7b. Destroy it: exit 0, the policy is gone from the role, the state is
-#       gone, and the destroy log never prints the role name.
-# Pre-fix red line: "7b: destroy exited 2" and "7b: the inline policy is still
-# on the role" (the record was skipped as ambiguous).
-#
-# go-to-k/cdkd#4887 arm (the same principal list in a NESTED CHILD destroyed
-# on its own). CdkdGsoNested4887 (us-east-1) passes the us-west-2 role-name
-# output to its child `Child` as a PARAMETER; the child's inline policy names
-# the role through it. The child's own state records no cross-region read, and
-# its record's v12 provenance names us-west-2.
-#   8a. Deploy it; premise: the policy is on the role, the child record holds
-#       the region-less reference with recorded region us-west-2.
-#   8b. `cdkd state destroy 'CdkdGsoNested4887~Child'`: exit 0, the policy is
-#       gone from the role, the child state is gone, no role name printed.
-#   8c. Destroy the parent: exit 0, its state is gone.
-# Pre-fix red line: "8b: the lone destroy of the child exited 2" (the child,
-# destroyed on its own, was given no resolution opt-in and skipped the record).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (account-scoped, e.g. cdkd-state-{accountId})
-#   AWS_REGION   — informational; this test pins explicit per-stack regions
-#                  (producer us-west-2, consumer us-east-1) regardless.
-#
-# The cdkd `/run-integ` skill exports STATE_BUCKET before invoking.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -110,12 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# go-to-k/cdkd#4847: the arm resolves secret dynamic references, so every
-# state version this run wrote is swept and the sweep asserted at the end.
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
 
@@ -131,7 +40,6 @@ CONSUMER_LOCK_KEY="cdkd/${CONSUMER_STACK}/${CONSUMER_REGION}/lock.json"
 PRODUCER_PARAM_NAME="/cdkd/getstackoutput-crossregion/producer"
 CONSUMER_PARAM_NAME="/cdkd/getstackoutput-crossregion/consumer"
 
-# go-to-k/cdkd#4847 arm.
 PRE_STACK="CdkdGsoConsumerPre"
 PRE_STATE_KEY="cdkd/${PRE_STACK}/${CONSUMER_REGION}/state.json"
 PRE_LOCK_KEY="cdkd/${PRE_STACK}/${CONSUMER_REGION}/lock.json"
@@ -142,17 +50,16 @@ CONSUMER_JOURNAL_KEY="cdkd/${CONSUMER_STACK}/${CONSUMER_REGION}/rollback-journal
 READER_PARAM_NAME="/cdkd/getstackoutput-crossregion/reader"
 READER_PRE_PARAM_NAME="/cdkd/getstackoutput-crossregion/reader-pre"
 FAIL_PARAM_NAME="/cdkd/getstackoutput-crossregion/fail-probe"
-# The LAST v11-writing release (the schema-v11-to-v12-migration fixture's).
+# Last release that writes state schema v11.
 V11_CDKD_VERSION="0.298.7"
 V11_TMPDIR=""
 V11_BIN=""
-# Unique per run: a deleted queue's name cannot be reused for 60 s, and a
-# force-deleted secret's name for a few seconds.
+# Unique per run: a deleted queue's name is blocked for 60 s, a force-deleted secret's for a few
+# seconds.
 SUFFIX="$(date +%s)"
 SECRET_MAIN="cdkd-gso-4847-${SUFFIX}"
 SECRET_PRE="cdkd-gso-4847-pre-${SUFFIX}"
 SECRET_ROT="cdkd-gso-4847-rot-${SUFFIX}"
-# go-to-k/cdkd#4879 arm.
 SECRET_IAM="cdkd-gso-4847-iam-${SUFFIX}"
 STACK_4879="CdkdGsoConsumer4879"
 STATE_KEY_4879="cdkd/${STACK_4879}/${CONSUMER_REGION}/state.json"
@@ -161,7 +68,6 @@ STATE_PREFIX_4879="$(s3_stack_prefix "${STACK_4879}" "${CONSUMER_REGION}")"
 ROLE_4879="cdkd-gso-4879-role-${SUFFIX}"
 POLICY_4879="cdkd-gso-4879-inline"
 CREATED_ROLE_4879=0
-# go-to-k/cdkd#4887 arm: the #4879 role and secret, under a second policy.
 STACK_4887="CdkdGsoNested4887"
 CHILD_4887="${STACK_4887}~Child"
 STATE_KEY_4887="cdkd/${STACK_4887}/${CONSUMER_REGION}/state.json"
@@ -174,43 +80,28 @@ POLICY_4887="cdkd-gso-4887-inline"
 CTX=(-c "gso4847Suffix=${SUFFIX}")
 LOGDIR="$(mktemp -d)"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS probes (both regions)"
   set +e
-  # Try the binary's destroy first (cleanest path). Consumer first,
-  # producer last — Fn::GetStackOutput is a weak reference so order
-  # doesn't strictly matter, but mirrors real-world recommended order.
-  # Each stack is destroyed against its OWN region.
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${CONSUMER_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${CONSUMER_REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${PRODUCER_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${PRODUCER_REGION}" --yes >/dev/null 2>&1
   fi
-  # Direct API fallback so a half-deployed AWS resource doesn't leak —
-  # delete the SSM parameter from the region it was created in.
   aws ssm delete-parameter --name "${CONSUMER_PARAM_NAME}" --region "${CONSUMER_REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PRODUCER_PARAM_NAME}" --region "${PRODUCER_REGION}" >/dev/null 2>&1 || true
-  # Drop both region-prefixed state + lock sidecars from the
-  # account-scoped bucket.
   aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER_LOCK_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null 2>&1 || true
-  # go-to-k/cdkd#4847 arm: only THIS run's names (they end in its suffix), so a
-  # concurrent run on the same account keeps its own; an older run's leftovers
-  # are `/cleanup`'s.
+  # Delete only this run's suffixed names, so a concurrent run on the account keeps its own.
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${PRE_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${CONSUMER_REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK_4879}" --state-bucket "${STATE_BUCKET:-}" --region "${CONSUMER_REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK_4887}" --state-bucket "${STATE_BUCKET:-}" --region "${CONSUMER_REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${CHILD_4887}" --state-bucket "${STATE_BUCKET:-}" --region "${CONSUMER_REGION}" --yes >/dev/null 2>&1
   fi
-  # go-to-k/cdkd#4879: the role is this run's (created below, its name carries
-  # the suffix); a skipped destroy leaves the inline policy on it.
   if [ "${CREATED_ROLE_4879}" = 1 ]; then
     aws iam delete-role-policy --role-name "${ROLE_4879}" --policy-name "${POLICY_4879}" >/dev/null 2>&1 || true
     aws iam delete-role-policy --role-name "${ROLE_4879}" --policy-name "${POLICY_4887}" >/dev/null 2>&1 || true
@@ -238,8 +129,7 @@ cleanup() {
   aws s3 rm "s3://${STATE_BUCKET}/${PRE_LOCK_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER_JOURNAL_KEY}" >/dev/null 2>&1 || true
   if [ -n "${V11_TMPDIR}" ] && [ -d "${V11_TMPDIR}" ]; then rm -rf "${V11_TMPDIR}"; fi
-  # Noncurrent only: the current objects are what a failed run is debugged
-  # from; the final teardown below takes every version.
+  # Noncurrent only: a failed run is debugged from the current objects.
   for prefix in "${PRODUCER_STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${PRE_STATE_PREFIX}" "${STATE_PREFIX_4879}" \
     "${STATE_PREFIX_4887}" "${CHILD_STATE_PREFIX_4887}"; do
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${prefix}" noncurrent || true
@@ -288,7 +178,6 @@ param_value() { # <name>
   aws ssm get-parameter --name "$1" --region "${CONSUMER_REGION}" --query 'Parameter.Value' --output text
 }
 
-# --- Phase 0 (go-to-k/cdkd#4847): secrets in BOTH regions, a v11 deploy ----
 echo "==> Phase 0: seed the cdkd-gso-4847 secrets (same names, different values per region)"
 seed_secret "${PRODUCER_REGION}" "${SECRET_MAIN}" "cdkd-gso-4847-west-a-${SUFFIX}"
 seed_secret "${CONSUMER_REGION}" "${SECRET_MAIN}" "cdkd-gso-4847-east-${SUFFIX}"
@@ -296,7 +185,6 @@ seed_secret "${PRODUCER_REGION}" "${SECRET_PRE}" "cdkd-gso-4847-pre-a-${SUFFIX}"
 seed_secret "${CONSUMER_REGION}" "${SECRET_PRE}" "cdkd-gso-4847-pre-east-${SUFFIX}"
 seed_secret "${PRODUCER_REGION}" "${SECRET_ROT}" "cdkd-gso-4847-rot-a-${SUFFIX}"
 seed_secret "${CONSUMER_REGION}" "${SECRET_ROT}" "cdkd-gso-4847-rot-east-${SUFFIX}"
-# go-to-k/cdkd#4879: a role name; only the us-west-2 value names a real role.
 aws secretsmanager create-secret --region "${PRODUCER_REGION}" --name "${SECRET_IAM}" \
   --secret-string "{\"role\":\"${ROLE_4879}\"}" >/dev/null
 aws secretsmanager create-secret --region "${CONSUMER_REGION}" --name "${SECRET_IAM}" \
@@ -321,28 +209,24 @@ PRE_V11_VERSION="$(aws s3 cp "s3://${STATE_BUCKET}/${PRE_STATE_KEY}" - | jq -r '
 aws sqs get-queue-url --queue-name "cdkd-gso-4847-rot-a-${SUFFIX}" --region "${CONSUMER_REGION}" >/dev/null \
   || fail "the v11 deploy did not create the rotated arm's queue cdkd-gso-4847-rot-a-${SUFFIX}"
 echo "    OK: v11 state written; queues named from the us-west-2 values"
-# Rotated BEFORE the upgrade: the queue keeps its name (create-only), so the
-# v12 capture cannot match the current value and records the region only.
+# Must rotate before the upgrade: the queue keeps its create-only name, so the v12 capture records
+# the region only.
 aws secretsmanager put-secret-value --region "${PRODUCER_REGION}" --secret-id "${SECRET_ROT}" \
   --secret-string "{\"queue\":\"cdkd-gso-4847-rot-b-${SUFFIX}\"}" >/dev/null
 echo "    OK: ${SECRET_ROT} rotated in ${PRODUCER_REGION} before the upgrade"
 
-# --- Phase 1: deploy PRODUCER in region X (us-west-2) --------------------
 echo "==> Phase 1: deploy PRODUCER ${PRODUCER_STACK} in ${PRODUCER_REGION}"
 node "${LOCAL_DIST}" deploy "${PRODUCER_STACK}" "${CTX[@]}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${PRODUCER_REGION}" \
   --yes
 
-# The producer state must land under the us-west-2 region prefix.
 if ! aws s3 ls "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" >/dev/null 2>&1; then
   echo "FAIL: producer state file not found at ${PRODUCER_STATE_KEY} after deploy" >&2
   exit 1
 fi
 echo "    OK: producer state written at ${PRODUCER_STATE_KEY}"
 
-# Capture the producer output value recorded in cdkd state so we can
-# assert the consumer's cross-region read resolves to EXACTLY this.
 PRODUCER_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" - 2>/dev/null)
 PRODUCER_OUTPUT_VALUE=$(echo "${PRODUCER_STATE}" | jq -r --arg k "${PRODUCER_OUTPUT_NAME}" '.outputs[$k] // empty')
 if [ -z "${PRODUCER_OUTPUT_VALUE}" ]; then
@@ -352,9 +236,6 @@ if [ -z "${PRODUCER_OUTPUT_VALUE}" ]; then
 fi
 echo "    OK: producer output ${PRODUCER_OUTPUT_NAME} = ${PRODUCER_OUTPUT_VALUE}"
 
-# Sanity: the producer ARN must name us-west-2 (the SSM parameter ARN
-# carries the region segment). If it doesn't, the producer didn't land
-# in region X and the cross-region claim is moot.
 case "${PRODUCER_OUTPUT_VALUE}" in
   *":${PRODUCER_REGION}:"*) : ;;
   *)
@@ -364,7 +245,6 @@ case "${PRODUCER_OUTPUT_VALUE}" in
 esac
 echo "    OK: producer ARN carries the ${PRODUCER_REGION} region segment"
 
-# Cross-check against the real AWS parameter in us-west-2.
 PRODUCER_PARAM_ARN=$(aws ssm get-parameter --name "${PRODUCER_PARAM_NAME}" --region "${PRODUCER_REGION}" --query 'Parameter.ARN' --output text 2>/dev/null)
 if [ -z "${PRODUCER_PARAM_ARN}" ] || [ "${PRODUCER_PARAM_ARN}" = "None" ]; then
   echo "FAIL: producer SSM parameter not found in ${PRODUCER_REGION}" >&2
@@ -372,12 +252,6 @@ if [ -z "${PRODUCER_PARAM_ARN}" ] || [ "${PRODUCER_PARAM_ARN}" = "None" ]; then
 fi
 echo "    OK: producer SSM parameter exists in ${PRODUCER_REGION} (ARN ${PRODUCER_PARAM_ARN})"
 
-# --- Phase 2: deploy CONSUMER in region Y (us-east-1) -------------------
-# The consumer's Fn::GetStackOutput reads the producer's output FROM
-# us-west-2 (cross-region). If cdkd cannot read the producer's
-# region-X state from the account-scoped bucket, this deploy fails at
-# resolve time ("stack not found in region 'us-west-2'") and the test
-# fails here with that error surfaced.
 echo "==> Phase 2: deploy CONSUMER ${CONSUMER_STACK} in ${CONSUMER_REGION} (reads producer output cross-region from ${PRODUCER_REGION})"
 node "${LOCAL_DIST}" deploy "${CONSUMER_STACK}" "${CTX[@]}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -390,11 +264,6 @@ if ! aws s3 ls "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1; the
 fi
 echo "    OK: consumer state written at ${CONSUMER_STATE_KEY}"
 
-# --- Phase 3: assert the cross-region read resolved correctly ----------
-# The consumer's SSM parameter (in us-east-1) must hold the producer's
-# REAL output value (the us-west-2 ARN). This is the load-bearing
-# assertion: it proves the cross-region Fn::GetStackOutput read both
-# WORKED and resolved the CORRECT value (not stale / wrong / empty).
 echo "==> Phase 3: assert consumer (${CONSUMER_REGION}) carries the producer's cross-region output value"
 CONSUMER_PARAM_VALUE=$(aws ssm get-parameter --name "${CONSUMER_PARAM_NAME}" --region "${CONSUMER_REGION}" --query 'Parameter.Value' --output text 2>/dev/null)
 if [ -z "${CONSUMER_PARAM_VALUE}" ] || [ "${CONSUMER_PARAM_VALUE}" = "None" ]; then
@@ -410,10 +279,6 @@ if [ "${CONSUMER_PARAM_VALUE}" != "${PRODUCER_OUTPUT_VALUE}" ]; then
 fi
 echo "    OK: consumer param value == producer cross-region output (${CONSUMER_PARAM_VALUE})"
 
-# Belt-and-suspenders: the resolved value must name the PRODUCER's
-# region, not the consumer's — guards against a resolver that silently
-# fell back to the consumer's own region and happened to find nothing /
-# something else.
 case "${CONSUMER_PARAM_VALUE}" in
   *":${PRODUCER_REGION}:"*) : ;;
   *)
@@ -423,7 +288,6 @@ case "${CONSUMER_PARAM_VALUE}" in
 esac
 echo "    OK: resolved value names producer region ${PRODUCER_REGION} (true cross-region read)"
 
-# --- Phase 5 (go-to-k/cdkd#4847): a reader of a cross-region-named queue ---
 MAIN_QUEUE="cdkd-gso-4847-west-a-${SUFFIX}"
 EXPECTED_ARN="$(queue_arn "${MAIN_QUEUE}")"
 EAST_VALUE="cdkd-gso-4847-east-${SUFFIX}"
@@ -464,8 +328,6 @@ echo "==> Phase 5b: cdkd drift resolves the recorded region (no region refusal)"
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${CONSUMER_STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${CONSUMER_REGION}" --json >"${LOGDIR}/drift.json" 2>"${LOGDIR}/drift.err" || DRIFT_RC=$?
-# Nothing changed since 5a, so exit 0 and both records CLEAN (fully compared).
-# Pre-fix: the region-less reference was refused (exit 2, notCompared).
 if [ "${DRIFT_RC}" -ne 0 ] || grep -qE 'carries no region of its own|refused to resolve' "${LOGDIR}/drift.err"; then
   sed 's/^/  /' "${LOGDIR}/drift.err" "${LOGDIR}/drift.json" >&2
   fail "5b: drift exited ${DRIFT_RC} (pre-fix: it refused the region-less reference, exit 2)"
@@ -489,8 +351,6 @@ node "${LOCAL_DIST}" deploy "${CONSUMER_STACK}" "${CTX[@]}" -c gso4847Reader=2 -
 assert_reader "5c (the failed deploy updated the reader)" "${READER_PARAM_NAME}" "${EXPECTED_ARN}" "reader rev 2"
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_JOURNAL_KEY}" >/dev/null \
   || fail "5c: no rollback journal after the failed --no-rollback deploy"
-# PREMISE: the replay's desired side (the journaled previousState) carries
-# the recorded region; without it the rollback below takes the v11 refusal.
 JOURNAL_REGION="$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_JOURNAL_KEY}" - \
   | jq -r '[.. | objects | select(.logicalId == "QueueArnReader") | .previousState.referenceProvenance? // empty | .[] | .region | select(. != null)] | unique | join(",")')" \
   || fail "5c: could not read the rollback journal"
@@ -507,7 +367,6 @@ assert_reader "5c (restored)" "${READER_PARAM_NAME}" "${EXPECTED_ARN}" "reader r
 
 echo "==> Phase 5d: cdkd scrub --dry-run --fail"
 SCRUB_RC=0
-# Today's template (with the reader), so scrub resolves what the deploy did.
 node "${LOCAL_DIST}" scrub "${CONSUMER_STACK}" "${CTX[@]}" -c gso4847Reader=1 --state-bucket "${STATE_BUCKET}" \
   --region "${CONSUMER_REGION}" --dry-run --fail >"${LOGDIR}/scrub.log" 2>&1 || SCRUB_RC=$?
 if [ "${SCRUB_RC}" -ne 0 ]; then
@@ -522,20 +381,16 @@ aws secretsmanager put-secret-value --region "${PRODUCER_REGION}" --secret-id "$
 node "${LOCAL_DIST}" deploy "${CONSUMER_STACK}" "${CTX[@]}" -c gso4847Reader=3 \
   --state-bucket "${STATE_BUCKET}" --region "${CONSUMER_REGION}" --yes \
   || fail "5e: the reader edit after the rotation failed (pre-fix: the literal reference was sent)"
-# The queue is NO_CHANGE (its name is create-only and the diff compares the
-# reference), so AWS still has the pre-rotation queue: the reader must name it.
 assert_reader "5e" "${READER_PARAM_NAME}" "${EXPECTED_ARN}" "reader rev 3"
 if aws sqs get-queue-url --queue-name "cdkd-gso-4847-west-b-${SUFFIX}" --region "${CONSUMER_REGION}" >/dev/null 2>&1; then
   fail "5e: a queue named from the rotated value exists; the queue was replaced"
 fi
 
-# --- Phase 6 (go-to-k/cdkd#4847): a consumer deployed before the upgrade ----
 echo "==> Phase 6a: the first v12+ deploy of ${PRE_STACK} (the one-time capture)"
 node "${LOCAL_DIST}" deploy "${PRE_STACK}" "${CTX[@]}" \
   --state-bucket "${STATE_BUCKET}" --region "${CONSUMER_REGION}" --yes \
   || fail "6a: the migration deploy of ${PRE_STACK} failed"
 PRE_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${PRE_STATE_KEY}" -)"
-# v12+: the capture this phase checks arrived in v12; a later bump keeps it.
 PRE_VERSION="$(printf '%s' "${PRE_STATE}" | jq -r '.version')"
 case "${PRE_VERSION}" in
   '' | *[!0-9]*) fail "6a: ${PRE_STACK} state has no numeric version ('${PRE_VERSION}')" ;;
@@ -564,9 +419,6 @@ node "${LOCAL_DIST}" deploy "${PRE_STACK}" "${CTX[@]}" -c gso4847PreReaders=1 \
 EAST_VALUE="cdkd-gso-4847-pre-east-${SUFFIX}"
 assert_reader "6b (QueueStill: the region arm and the version arm)" "${READER_PRE_PARAM_NAME}" \
   "$(queue_arn "cdkd-gso-4847-pre-a-${SUFFIX}")" ""
-# The rotated queue: no version was recordable, and the current value is not
-# its name, so the physical-id proof fails in us-west-2 and the value is
-# served as recorded, with the generation warning. Never a us-east-1 value.
 ROTATED_OUT="$(aws s3 cp "s3://${STATE_BUCKET}/${PRE_STATE_KEY}" - | jq -r '.outputs.RotatedArn')"
 case "${ROTATED_OUT}" in
   *"rot-east-${SUFFIX}"* | *"rot-b-${SUFFIX}"*) fail "6b: RotatedArn holds a value that is not the queue's: ${ROTATED_OUT}" ;;
@@ -577,7 +429,6 @@ grep -q 'cannot confirm the secret still holds the value' "${LOGDIR}/pre-readers
   || fail "6b: no generation warning for QueueRotated"
 echo "    OK: QueueRotated served as recorded, with the generation warning"
 
-# --- Phase 7 (go-to-k/cdkd#4879): destroy a cross-region secret principal ----
 echo "==> Phase 7a: deploy ${STACK_4879} (an inline policy on a role named from the us-west-2 secret)"
 node "${LOCAL_DIST}" deploy "${STACK_4879}" "${CTX[@]}" \
   --state-bucket "${STATE_BUCKET}" --region "${CONSUMER_REGION}" --yes \
@@ -617,7 +468,6 @@ if grep -qF "${ROLE_4879}" "${LOGDIR}/destroy-4879.log"; then
 fi
 echo "    OK: destroy exited 0, the policy is gone from the role, no role name printed"
 
-# --- Phase 8 (go-to-k/cdkd#4887): the same, in a nested child destroyed alone ---
 echo "==> Phase 8a: deploy ${STACK_4887} (its nested child puts an inline policy on the role, named through a parameter)"
 node "${LOCAL_DIST}" deploy "${STACK_4887}" "${CTX[@]}" \
   --state-bucket "${STATE_BUCKET}" --region "${CONSUMER_REGION}" --yes \
@@ -670,7 +520,6 @@ assert_gone "8c: ${STACK_4887} state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY_4887}"
 echo "    OK: ${STACK_4887} is gone"
 
-# --- Phase 4: destroy both, assert clean in BOTH regions ---------------
 echo "==> Phase 4a: destroy CONSUMER ${CONSUMER_STACK} (${CONSUMER_REGION})"
 node "${LOCAL_DIST}" destroy "${CONSUMER_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -690,7 +539,7 @@ node "${LOCAL_DIST}" destroy "${PRE_STACK}" \
   --force
 assert_gone "the pre-upgrade reader parameter still exists after destroy" aws ssm get-parameter --name "${READER_PRE_PARAM_NAME}" --region "${CONSUMER_REGION}"
 assert_gone "${PRE_STACK} state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRE_STATE_KEY}"
-# SQS keeps listing a deleted queue for up to 60 s: poll before calling it a leak.
+# SQS keeps listing a deleted queue for up to 60 s.
 LEFT_QUEUES=""
 for _ in $(seq 1 18); do
   LEFT_QUEUES="$(aws sqs list-queues --queue-name-prefix "cdkd-gso-4847" --region "${CONSUMER_REGION}" \
@@ -712,9 +561,7 @@ assert_gone "producer parameter still exists in ${PRODUCER_REGION} after destroy
 assert_gone "producer state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
 echo "    OK: producer is gone (AWS resource in ${PRODUCER_REGION} + state)"
 
-# Every state version this run wrote (go-to-k/cdkd#4847: a secret-resolving
-# arm), after the final cleanup, with the trap disarmed so nothing writes a
-# new marker after the count.
+# Disarm the trap before counting versions, so nothing writes a new delete marker afterwards.
 cleanup final
 trap - EXIT INT TERM
 for prefix in "${PRODUCER_STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${PRE_STATE_PREFIX}" "${STATE_PREFIX_4879}" \
@@ -722,9 +569,8 @@ for prefix in "${PRODUCER_STATE_PREFIX}" "${CONSUMER_STATE_PREFIX}" "${PRE_STATE
   s3_purge_prefix_versions "${STATE_BUCKET}" "${prefix}" all || true
   s3_assert_versions_swept "${STATE_BUCKET}" "${prefix}" "getstackoutput-crossregion ${prefix} teardown"
 done
-# After the sweep, so a failure here still leaves the state history swept.
-# go-to-k/cdkd#4879: the role is created outside any stack under a name no
-# stack-prefix sweep matches, so a failed delete must fail the run here.
+# Assert after the sweep so a failure still leaves history swept. No stack-prefix sweep matches
+# this role.
 if [ "${CREATED_ROLE_4879}" = 1 ]; then
   assert_gone "the #4879 role ${ROLE_4879} leaked after cleanup" aws iam get-role --role-name "${ROLE_4879}"
 fi

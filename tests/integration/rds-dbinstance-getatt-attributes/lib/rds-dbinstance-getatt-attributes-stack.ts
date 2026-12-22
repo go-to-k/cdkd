@@ -5,30 +5,7 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
-/**
- * Issue #6242: `Fn::GetAtt [Db, DbiResourceId]` resolved to the DB instance
- * IDENTIFIER, since the RDS provider never recorded it. CDK's
- * `instanceResourceId` is that attribute, and `grantConnect` builds its
- * `rds-db:connect` ARN from it, so IAM database auth was granted on a
- * resource id that does not exist. `Endpoint.HostedZoneId` and
- * `CertificateDetails.*` fell back the same way.
- *
- * The role's inline policy (via `grantConnect`) and the Outputs are what
- * verify.sh compares with `DescribeDBInstances`.
- *
- * Issue #7006: the update phases change the port (`CDKD_TEST_DB_PORT`) and
- * the CA certificate (`CDKD_TEST_DB_CA`) in place. RDS applies both after
- * ModifyDBInstance returns, so the instance record must take them only once
- * applied; the SSM parameters are the READERS whose values verify.sh reads
- * live after each update.
- *
- * Issue #7015: `CDKD_TEST_NEW_PORT_READERS` (a count) adds port readers AFTER
- * verify.sh hand-seeds a pre-#7006 record (the old `Endpoint.Port`), so each
- * new reader resolves the recorded attribute on a deploy that does not update
- * the instance.
- *
- * covers: AWS::RDS::DBInstance, AWS::SSM::Parameter
- */
+/** covers: AWS::RDS::DBInstance, AWS::SSM::Parameter */
 export class RdsDbinstanceGetattAttributesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -50,13 +27,12 @@ export class RdsDbinstanceGetattAttributesStack extends cdk.Stack {
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
       allocatedStorage: 20,
-      // Declared from the first deploy, so an update phase CHANGES each.
+      // Set from the first deploy so each update phase changes these.
       port,
       caCertificate: rds.CaCertificate.of(ca),
       iamAuthentication: true,
-      // No `deleteAutomatedBackups`: cdkd's SDK provider does not wire it, so
-      // declaring it routes the instance through Cloud Control, which records
-      // every attribute and never reaches the #6242 path.
+      // No deleteAutomatedBackups: it is SDK-unwired and would route the instance to Cloud
+      // Control, bypassing the SDK path under test.
       backupRetention: cdk.Duration.days(0),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
@@ -68,8 +44,8 @@ export class RdsDbinstanceGetattAttributesStack extends cdk.Stack {
     db.grantConnect(role, 'app');
 
     const cfnDb = db.node.defaultChild as rds.CfnDBInstance;
-    // A CA change waits only beside a restart, as CloudFormation counts it
-    // (issue #7006); declared so phase 2's CA reader takes that wait.
+    // A CA change is waited on only beside a restart, as in CloudFormation; phase 2's CA reader
+    // needs that wait.
     cfnDb.addPropertyOverride('CertificateRotationRestart', true);
     new cdk.CfnOutput(this, 'DbiResourceId', { value: db.instanceResourceId });
     new cdk.CfnOutput(this, 'EndpointHostedZoneId', { value: cfnDb.attrEndpointHostedZoneId });
@@ -77,7 +53,6 @@ export class RdsDbinstanceGetattAttributesStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'CertValidTill', { value: cfnDb.attrCertificateDetailsValidTill });
     new cdk.CfnOutput(this, 'EndpointPort', { value: db.dbInstanceEndpointPort });
 
-    // Issue #7006: readers of what an in-place update moves late.
     new ssm.StringParameter(this, 'PortReader', {
       parameterName: `/${id}/db-port`,
       stringValue: db.dbInstanceEndpointPort,

@@ -1,55 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd deep GetAtt-chain resolution integ test.
-#
-# Failure-seeking: a 5-deep chain where each resource's POST-CREATE
-# attribute (an ARN / generated name only known after the AWS create call)
-# feeds the NEXT resource's property. Types are MIXED so some links route
-# through the SDK provider and one through Cloud Control API, and a wrong /
-# late attribute resolution on EITHER path is pinpointed by the failing
-# assertion.
-#
-# Chain topology (each arrow = "left's post-create attribute feeds right"):
-#   A  SNS::Topic                 (SDK)    --TopicArn-->  B.AlarmActions[0]
-#   B  CloudWatch::Alarm          (SDK)    --Name(Ref)-->  C.AlarmRule
-#   C  CloudWatch::CompositeAlarm  (CC-API) --Arn-->       D.Value + E.env
-#   D  SSM::Parameter             (SDK)    --Name(Ref)-->  E.env
-#   E  Lambda::Function           (SDK)    -- terminal multi-attr Fn::Sub consumer
-#
-# Per-link AWS-side assertions (a mismatch = FAIL naming the broken link):
-#   Link A->B : alarm B's AlarmActions on AWS == topic A's real TopicArn.
-#   Link B->C : composite C's AlarmRule on AWS contains alarm B's real name.
-#   Link C->D : SSM param D's Value on AWS == "composite=<C.Arn>;alarm=<B.Arn>"
-#               using C's + B's REAL ARNs read back from AWS (the CC-API link).
-#   Alarm B2  : the metric-math alarm's MetricStat entry on AWS carries
-#               AccountId == this account (go-to-k/cdkd#3723: a dropped
-#               Metrics[].AccountId reads back empty).
-#   Link C/A/D->E : Lambda E's env on AWS resolves UPSTREAM_TOPIC_ARN /
-#               UPSTREAM_COMPOSITE_ARN / UPSTREAM_PARAM_NAME / UPSTREAM_JOINED
-#               to the REAL upstream attributes (terminal multi-attr Fn::Sub).
-#
-# Then destroys and asserts every named resource is gone (by its OWN
-# `cdkd:integ-fixture` tag or state-resolved id — never `aws:cdk:path`).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId}); auto-derived if unset.
-#   AWS_REGION   — defaults to us-east-1.
-#
-# BSD-portable (no `grep -P`, no `date -d`). Real rc capture via PIPESTATUS.
-# Run via: /run-integ deep-getatt-chains
-#      or: bash tests/integration/deep-getatt-chains/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -70,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -89,9 +42,6 @@ FUNCTION_NAME="cdkd-getatt-chain-fn"
 FIXTURE_TAG_KEY="cdkd:integ-fixture"
 FIXTURE_TAG_VALUE="deep-getatt-chains"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 fail() {
@@ -127,9 +77,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --------------------------------------------------------------------
-# Phase 1: deploy. On failure, surface the failing resource + error.
-# --------------------------------------------------------------------
 echo ""
 echo "==> Phase 1: deploy"
 set +e
@@ -150,13 +97,9 @@ if [ -z "${STATE}" ]; then
   fail "no state file at s3://${STATE_BUCKET}/${STATE_KEY} after deploy"
 fi
 
-# --------------------------------------------------------------------
-# Read the REAL upstream attributes back from AWS (ground truth).
-# --------------------------------------------------------------------
 echo ""
 echo "==> Reading real upstream attributes from AWS"
 
-# A: topic ARN (the SNS topic physical id IS its ARN).
 REAL_TOPIC_ARN=$(aws sns list-topics --region "${REGION}" \
   --query "Topics[?ends_with(TopicArn, ':${TOPIC_NAME}')].TopicArn | [0]" \
   --output text)
@@ -164,7 +107,6 @@ REAL_TOPIC_ARN=$(aws sns list-topics --region "${REGION}" \
   || fail "could not resolve real TopicArn for ${TOPIC_NAME}"
 echo "    A SNS TopicArn        = ${REAL_TOPIC_ARN}"
 
-# B: alarm ARN + name.
 REAL_ALARM_ARN=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${ALARM_NAME}" --alarm-types MetricAlarm \
   --query 'MetricAlarms[0].AlarmArn' --output text)
@@ -172,7 +114,6 @@ REAL_ALARM_ARN=$(aws cloudwatch describe-alarms --region "${REGION}" \
   || fail "could not resolve real AlarmArn for ${ALARM_NAME}"
 echo "    B Alarm Arn           = ${REAL_ALARM_ARN}"
 
-# C: composite-alarm ARN (CC-API post-create attribute — the critical link).
 REAL_COMPOSITE_ARN=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${COMPOSITE_ALARM_NAME}" --alarm-types CompositeAlarm \
   --query 'CompositeAlarms[0].AlarmArn' --output text)
@@ -180,9 +121,6 @@ REAL_COMPOSITE_ARN=$(aws cloudwatch describe-alarms --region "${REGION}" \
   || fail "could not resolve real CompositeAlarm Arn for ${COMPOSITE_ALARM_NAME} (CC-API link)"
 echo "    C Composite Arn       = ${REAL_COMPOSITE_ARN}"
 
-# --------------------------------------------------------------------
-# Link A -> B : alarm B's AlarmActions on AWS == topic A's real TopicArn.
-# --------------------------------------------------------------------
 echo ""
 echo "==> Link A->B (SDK->SDK): SNS TopicArn must reach alarm B's AlarmActions"
 B_ACTION=$(aws cloudwatch describe-alarms --region "${REGION}" \
@@ -193,26 +131,18 @@ if [ "${B_ACTION}" != "${REAL_TOPIC_ARN}" ]; then
 fi
 echo "    OK: alarm AlarmActions[0] == real SNS TopicArn"
 
-# --------------------------------------------------------------------
-# Link B -> C : composite C's AlarmRule on AWS references alarm B's name.
-# --------------------------------------------------------------------
 echo ""
 echo "==> Link B->C (SDK->CC-API): alarm B's name must reach composite C's AlarmRule"
 C_RULE=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${COMPOSITE_ALARM_NAME}" --alarm-types CompositeAlarm \
   --query 'CompositeAlarms[0].AlarmRule' --output text)
-# AWS canonicalizes AlarmRule to reference the alarm by ARN; the alarm name
-# is the last path segment of that ARN. Assert the rule names alarm B either
-# by bare name or by its ARN.
+# AWS may rewrite AlarmRule to reference the alarm by ARN, so accept either the name or the ARN.
 case "${C_RULE}" in
   *"${ALARM_NAME}"*) ;;
   *) fail "link B->C broken: composite AlarmRule '${C_RULE}' does not reference alarm '${ALARM_NAME}' (Fn::Sub[Ref ChainAlarm] mis-resolved)" ;;
 esac
 echo "    OK: composite AlarmRule references alarm B's name"
 
-# --------------------------------------------------------------------
-# Alarm B2 : Metrics[].AccountId must reach PutMetricAlarm (go-to-k/cdkd#3723).
-# --------------------------------------------------------------------
 echo ""
 echo "==> Alarm B2 (SDK): the metric-math alarm's Metrics[].AccountId must reach AWS"
 [ -n "${ACCOUNT_ID}" ] && [ "${ACCOUNT_ID}" != "None" ] \
@@ -225,10 +155,6 @@ if [ "${B2_ACCOUNT}" != "${ACCOUNT_ID}" ]; then
 fi
 echo "    OK: math alarm's MetricStat entry carries AccountId == this account"
 
-# --------------------------------------------------------------------
-# Link C -> D : SSM param D's Value on AWS == joined real C.Arn + B.Arn.
-# This is the critical CC-API attribute -> SDK-resource property hop.
-# --------------------------------------------------------------------
 echo ""
 echo "==> Link C->D (CC-API->SDK): composite C.Arn + alarm B.Arn must reach SSM param D's Value"
 EXPECTED_PARAM_VALUE="composite=${REAL_COMPOSITE_ARN};alarm=${REAL_ALARM_ARN}"
@@ -239,10 +165,6 @@ if [ "${REAL_PARAM_VALUE}" != "${EXPECTED_PARAM_VALUE}" ]; then
 fi
 echo "    OK: SSM param Value == joined real composite Arn + alarm Arn"
 
-# --------------------------------------------------------------------
-# Link {A,C,D} -> E : Lambda E's env on AWS resolves to the real upstream
-# attributes (terminal multi-attribute Fn::Sub consumer).
-# --------------------------------------------------------------------
 echo ""
 echo "==> Link {A,C,D}->E (terminal multi-attr): Lambda env must resolve every upstream attr"
 ENV_JSON=$(aws lambda get-function-configuration --region "${REGION}" \
@@ -267,10 +189,6 @@ EXPECTED_JOINED="topic=${REAL_TOPIC_ARN}|composite=${REAL_COMPOSITE_ARN}|param=$
 
 echo "    OK: Lambda env resolves topic + composite + param + joined to real upstream attrs"
 
-# --------------------------------------------------------------------
-# Phase 2: destroy + assert every named resource is gone by OWN tag /
-# state-resolved id (NOT aws:cdk:path).
-# --------------------------------------------------------------------
 echo ""
 echo "==> Phase 2: destroy"
 set +e
@@ -289,15 +207,12 @@ fi
 echo ""
 echo "==> Post-destroy: assert named resources are gone"
 
-# E: Lambda function gone.
 assert_gone "Lambda ${FUNCTION_NAME} still exists after destroy" aws lambda get-function-configuration --region "${REGION}" --function-name "${FUNCTION_NAME}"
 echo "    OK: Lambda E is gone"
 
-# D: SSM parameter gone.
 assert_gone "SSM parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "${PARAM_NAME}"
 echo "    OK: SSM param D is gone"
 
-# C: composite alarm gone (and confirm it carried our OWN fixture tag while alive).
 C_LEFT=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${COMPOSITE_ALARM_NAME}" --alarm-types CompositeAlarm \
   --query 'CompositeAlarms[0].AlarmArn' --output text)
@@ -306,7 +221,6 @@ if [ -n "${C_LEFT}" ] && [ "${C_LEFT}" != "None" ]; then
 fi
 echo "    OK: composite alarm C is gone"
 
-# B: metric alarm gone.
 B_LEFT=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${ALARM_NAME}" --alarm-types MetricAlarm \
   --query 'MetricAlarms[0].AlarmArn' --output text)
@@ -315,7 +229,6 @@ if [ -n "${B_LEFT}" ] && [ "${B_LEFT}" != "None" ]; then
 fi
 echo "    OK: alarm B is gone"
 
-# B2: metric-math alarm gone.
 B2_LEFT=$(aws cloudwatch describe-alarms --region "${REGION}" \
   --alarm-names "${MATH_ALARM_NAME}" --alarm-types MetricAlarm \
   --query 'MetricAlarms[0].AlarmArn' --output text)
@@ -324,7 +237,6 @@ if [ -n "${B2_LEFT}" ] && [ "${B2_LEFT}" != "None" ]; then
 fi
 echo "    OK: math alarm B2 is gone"
 
-# A: SNS topic gone.
 A_LEFT=$(aws sns list-topics --region "${REGION}" \
   --query "Topics[?ends_with(TopicArn, ':${TOPIC_NAME}')].TopicArn | [0]" \
   --output text)
@@ -333,7 +245,6 @@ if [ -n "${A_LEFT}" ] && [ "${A_LEFT}" != "None" ]; then
 fi
 echo "    OK: SNS topic A is gone"
 
-# State file gone.
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
 

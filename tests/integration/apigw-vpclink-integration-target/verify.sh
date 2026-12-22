@@ -1,36 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd API Gateway REST private integration through a VPC link v2
-# (issue #5391).
-#
-# `Integration.IntegrationTarget` names the load balancer a private
-# integration routes to. Before the fix cdkd never sent it to PutIntegration.
-#
-# Phases:
-#   1. Deploy: the method routes to ALB A. Assert `integrationTarget` reads
-#      back as ALB A's ARN and the stage answers with ALB A's fixed body.
-#   2. Redeploy with CDKD_TEST_UPDATE=true: the method routes to ALB B (the
-#      `Uri` is unchanged). Assert `integrationTarget` reads back as ALB B's ARN
-#      and the stage answers with ALB B's body.
-#   3. Rename the VPC link. Its ID and the stage's route to ALB B stay stable.
-#   4. Destroy; assert the REST API, the VPC link, both load balancers, the VPC
-#      and the state and lock files are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -69,12 +39,10 @@ STAGE_NAME="prod"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Ids of the REST APIs named API_NAME, space-separated.
 rest_api_ids() {
   aws apigateway get-rest-apis --region "${REGION}" \
     --query "items[?name=='${API_NAME}'].id" --output text
 }
-# IDs under either VPC link name, including interrupted renames.
 vpc_link_ids() {
   aws apigatewayv2 get-vpc-links --region "${REGION}" \
     --query "Items[?Name=='${VPC_LINK_NAME}' || Name=='${RENAMED_LINK_NAME}'].VpcLinkId" --output text
@@ -84,9 +52,7 @@ cleanup() {
   trap - EXIT INT TERM
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # After a failed destroy, remove the keys only if the state is confirmed gone.
-  # Run the probe in a subshell so an undetermined result still allows the
-  # exact-name resource backstops below.
+  # Probe in a subshell so an undetermined result still lets the backstops below run.
   CLEANUP_DESTROY_OK=1
   if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ] \
     && ! node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 \
@@ -94,7 +60,6 @@ cleanup() {
     CLEANUP_DESTROY_OK=0
     echo "FAIL: cleanup: 'cdkd state destroy ${STACK}' failed; keeping s3://${STATE_BUCKET:-}/${STATE_KEY} -- check the stack's resources by hand" >&2
   fi
-  # Fixed names let the pre-run sweep find resources from an interrupted run.
   for id in $(rest_api_ids 2>/dev/null); do
     [ "${id}" = "None" ] && continue
     aws apigateway delete-rest-api --rest-api-id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -146,16 +111,12 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Prints the state's output whose key starts with $1.
 state_output() { # usage: state_output <key prefix>
   local state
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
   jq -r --arg k "$1" '[.outputs | to_entries[] | select(.key | startswith($k)) | .value] | first // empty' <<<"${state}"
 }
 
-# Asserts the method's integration targets $1 and the stage answers with $2.
-# The stage can take a little while to serve a new deployment, so the body is
-# retried for up to ~2 minutes.
 assert_routes_to() { # usage: assert_routes_to <load balancer ARN> <expected body> <label>
   local target body attempt
   target=$(aws apigateway get-integration --rest-api-id "${API_ID}" \
@@ -199,7 +160,6 @@ assert_vpc_link() { # usage: assert_vpc_link <expected name>
   echo "    OK: ${VPC_LINK_ID} is available as $1 and still attached to the integration"
 }
 
-# --- Phase 1: deploy (target ALB A) -------------------------------------------
 echo "==> Phase 1: deploy (IntegrationTarget = ALB A)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_RENAME_VPC_LINK node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -218,21 +178,18 @@ for v in API_ID ROOT_ID ALB_A ALB_B VPC_ID VPC_LINK_ID; do
 done
 assert_routes_to "${ALB_A}" "from-alb-a" "create"
 
-# --- Phase 2: update (target ALB B) -------------------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (IntegrationTarget = ALB B)"
 env -u CDKD_TEST_RENAME_VPC_LINK CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_routes_to "${ALB_B}" "from-alb-b" "update"
 assert_vpc_link "${VPC_LINK_NAME}"
 
-# --- Phase 3: rename the link -------------------------------------------------
 echo "==> Phase 3: rename VPC link (IntegrationTarget stays on ALB B)"
 CDKD_TEST_UPDATE=true CDKD_TEST_RENAME_VPC_LINK=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_vpc_link "${RENAMED_LINK_NAME}"
 assert_routes_to "${ALB_B}" "from-alb-b" "rename"
 
-# --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy"
 CDKD_TEST_UPDATE=true CDKD_TEST_RENAME_VPC_LINK=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes

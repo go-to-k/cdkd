@@ -1,104 +1,8 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for issue #2598 — on a replacement rollback,
-# `UpdateReplacePolicy: Retain` governs the fate of the replacement's NEW
-# physical copy, and `DeletionPolicy` does NOT.
-#
-# WHY THIS FIXTURE EXISTS
-#
-# Six `rollback-*` fixtures already exercise the replacement-rollback arms, and
-# not one of them declares `UpdateReplacePolicy: Retain` on a REPLACED
-# resource. So every one of them measures the DEFAULT (delete) polarity, and
-# the retain branch that #2598 adds to `readoptDelete` / `deleteNewFirst` /
-# `deleteNewAfterRecreate` has no real-AWS coverage at all: cdkd would delete a
-# physical resource the user explicitly marked to survive, and only the unit
-# suite would notice.
-#
-# GROUND TRUTH (live CloudFormation A/B, us-east-1, 2026-09-05 — a forced
-# `AWS::SSM::Parameter` replacement plus a deterministically failing sibling,
-# rolled back). `UpdateReplacePolicy` decides; `DeletionPolicy` is inert here:
-#
-#   | DeletionPolicy | UpdateReplacePolicy | new copy | decisive CFn event |
-#   | -------------- | ------------------- | -------- | ------------------ |
-#   | (none)         | (none)              | DELETED  | DELETE_COMPLETE    |
-#   | Retain         | (none)              | DELETED  | DELETE_COMPLETE    |
-#   | (none)         | Retain              | SURVIVED | DELETE_SKIPPED     |
-#
-# A retained new copy is ORPHANED OUT of the stack, not kept as a managed
-# resource — the A/B proved it by deleting the whole stack afterwards and
-# finding the retained parameter still alive. cdkd matches that: it leaves NO
-# state record naming the survivor, and instead names it in the DURABLE
-# `ROLLBACK_RESOURCE_SUCCEEDED` event (plus a warn for whoever is watching), so
-# the user is not handed an invisible orphan.
-#
-# WHY THREE SUBJECTS, AND WHY EACH ONE
-#
-#   RetainParam         UpdateReplacePolicy: Retain, no DeletionPolicy.
-#                       THE POLARITY UNDER TEST — its new copy must SURVIVE.
-#   ControlParam        no policies at all. Its new copy must be DELETED.
-#   DeletionPolicyParam DeletionPolicy: Retain, no UpdateReplacePolicy. Its new
-#                       copy must be DELETED TOO.
-#
-# A retain-only fixture cannot tell "the retain branch works" from "cdkd never
-# deletes anything on this path", so `ControlParam` is mandatory.
-# `DeletionPolicyParam` is the sharper control: it is the A/B row that refutes
-# "DeletionPolicy governs it", so an edit that re-pointed
-# `rollbackRetainsNewResource` at `deletionPolicy` would still satisfy
-# `ControlParam` and fails here.
-#
-# WHY `AWS::SSM::Parameter`
-#
-# `Name` is create-only, so flipping it forces a property-driven replacement;
-# the type has an SDK provider; a parameter name is released the instant it is
-# deleted, so a re-create of the OLD name would be deterministic
-# (unlike an SQS queue name, which rides a ~60s cooldown, or a globally unique
-# bucket name); and parameters are free, so the deliberate `Retain` survivor
-# costs nothing while it is alive.
-#
-# WHAT THIS ASSERTS
-#   1. Deploy v1 succeeds; all three parameters are live and state records the
-#      two policies on the two resources that declare them (if CDK ever stopped
-#      emitting them, every later assertion would be vacuous).
-#   2. Deploy v2 renames all three (create-only -> REPLACEMENT) with a failure
-#      wired AFTER them, so every replacement COMPLETES and the rollback
-#      classifies each as a replacement. The deploy exits NON-ZERO.
-#   3. The deploy engine took the RETAIN arm for RetainParam (old copy
-#      orphaned) and the rollback took the readopt arm.
-#   4. THE POINT: the new copy `retain-v2` is STILL ALIVE in AWS after the
-#      rollback, while `control-v2` and `deletion-policy-v2` are GONE.
-#   5. cdkd's state names the OLD copy for every subject and names the retained
-#      new copy NOWHERE.
-#   6. THE DURABLE CHANNEL: the recorded `ROLLBACK_RESOURCE_SUCCEEDED` event
-#      for the retained subject carries the survivor's `physicalId`, a `reason`
-#      naming both ids, and the survivor's routing layer -- and the two control
-#      subjects' rows carry NEITHER field. A rollback runs during an
-#      already-failing deploy, usually non-TTY with the log truncated or
-#      discarded, so the `logger.warn` phase 3 greps is the least likely thing
-#      the user still has; `cdkd events` is what outlives the terminal, and
-#      "alive in AWS + absent from state + named in the event" is the whole
-#      contract. The control rows' ABSENCE is the inverse bug: an unconditional
-#      `physicalId` would point a cleanup pass at a resource just deleted.
-#   7. `cdkd destroy` removes the tracked copies and leaves the untracked
-#      survivor standing (exactly what the warning promises), then the fixture
-#      deletes the two deliberate survivors itself and asserts the whole
-#      parameter path is empty. `Retain` means cdkd will not clean up after
-#      this fixture; the fixture must.
-#
-# BSD/macOS-portable: no grep -P, no date -d. Integ-exit-code-capture pattern
-# (bash ...; rc=$?) so a piped/teed harness can't mask a failure; the script
-# prints an explicit "[verify] PASS" only at the very end.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten description turning "command not found" into a
+# passing "gone" check.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -119,9 +23,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
-# A pager invoked non-interactively is a route to a hang.
 export AWS_PAGER=""
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -129,14 +31,8 @@ export AWS_REGION="${REGION}"
 
 STACK="CdkdRollbackReplacementRetainExample"
 
-# The parameter names. verify.sh owns them outright (the stack reads them from
-# the env) so the template and the assertions cannot drift apart.
-#
-# FIXED, not per-run unique, and that is a decision: `PutParameter` runs with
-# `Overwrite: false`, so a leftover from an aborted run would fail phase 1 with
-# `ParameterAlreadyExists`. The pre-run sweep below deletes everything under
-# PARAM_BASE first, which makes a fixed-name fixture self-healing where a
-# per-run-id one would strand its leftovers under names no later run can find.
+# Fixed names, not per-run: the pre-run sweep must find an aborted run's leftovers, or
+# PutParameter fails on them.
 PARAM_BASE="/cdkd-integ/rollback-replacement-retain"
 RETAIN_V1="${PARAM_BASE}/retain-v1"
 RETAIN_V2="${PARAM_BASE}/retain-v2"
@@ -144,7 +40,6 @@ CONTROL_V1="${PARAM_BASE}/control-v1"
 CONTROL_V2="${PARAM_BASE}/control-v2"
 DP_V1="${PARAM_BASE}/deletion-policy-v1"
 DP_V2="${PARAM_BASE}/deletion-policy-v2"
-# go-to-k/cdkd#5143: the log group subject, under the same fixture-owned path.
 LG_V1="${PARAM_BASE}/lg-v1"
 LG_V2="${PARAM_BASE}/lg-v2"
 
@@ -154,10 +49,6 @@ LOCAL_DIST="${REPO_ROOT}/dist/cli.js"
 CDKD="node ${LOCAL_DIST}"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-# Honor the harness's exported STATE_BUCKET; only fall back to the account
-# default. Overwriting it unconditionally would make every read below target a
-# different bucket than the CLI writes to the moment the harness points
-# somewhere else.
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
@@ -165,19 +56,6 @@ WORK_DIR="$(mktemp -d)"
 
 cd "${TEST_DIR}"
 
-# --------------------------------------------------------------------------
-# sweep_params — delete EVERY parameter under this fixture's own path.
-#
-# Load-bearing rather than belt-and-braces: `UpdateReplacePolicy: Retain` means
-# cdkd DELIBERATELY leaves `retain-v2` behind, and `DeletionPolicy: Retain`
-# means `cdkd destroy` DELIBERATELY leaves `deletion-policy-v1` behind. Without
-# this the fixture leaks two parameters on every single run, pass or fail.
-#
-# Best-effort by construction (`set +eu` in a SUBSHELL, so a caller that is
-# itself running under `set +eu` can never have strict mode re-armed under it).
-# The path is this fixture's alone, so the sweep cannot reach another lane's
-# resources.
-# --------------------------------------------------------------------------
 sweep_params() { (
   set +eu
   names="$(aws ssm get-parameters-by-path --path "${PARAM_BASE}" --recursive \
@@ -188,7 +66,6 @@ sweep_params() { (
     echo "[verify] sweep: deleting parameter ${n}"
     aws ssm delete-parameter --name "${n}" >/dev/null 2>&1
   done
-  # go-to-k/cdkd#5143: the log group subject's survivors, same path.
   groups="$(aws logs describe-log-groups --log-group-name-prefix "${PARAM_BASE}/" \
     --query 'logGroups[].logGroupName' --output text 2>/dev/null)"
   for g in ${groups}; do
@@ -197,34 +74,23 @@ sweep_params() { (
     echo "[verify] sweep: deleting log group ${g}"
     aws logs delete-log-group --log-group-name "${g}" >/dev/null 2>&1
   done
-  # Load-bearing: a subshell exits with its LAST command's status, and the
-  # last one here is a best-effort delete. Without this the pre-run call --
-  # which runs under `set -e` -- aborts the whole run whenever the final
-  # delete returns non-zero.
+  # A subshell exits with its last status; without `true`, a failed delete aborts the pre-run call
+  # under `set -e`.
   true
 ) }
 
-# --------------------------------------------------------------------------
-# Cleanup. This fixture INTENTIONALLY creates a failed deploy AND two
-# intentionally-retained parameters, so the trap must not leak either.
-# --------------------------------------------------------------------------
 cleanup() {
   rc=$?
   set +eu
   echo ""
   echo "[verify] cleanup (rc=${rc})..."
 
-  # The state-driven destroy first, so the ordinary path does the ordinary
-  # work; the path sweep below then catches everything state cannot reach (the
-  # Retain survivors, and anything a failed phase orphaned).
   RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
     DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
     ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --force >/dev/null 2>&1
 
   sweep_params
 
-  # State + the rollback journal + the events sidecar this fixture's failed
-  # run writes. Prefix-scoped, so it reaches all of them.
   aws s3 rm "s3://${STATE_BUCKET:-}/cdkd/${STACK}/" --recursive >/dev/null 2>&1
 
   rm -rf "${WORK_DIR}"
@@ -251,9 +117,6 @@ npm install --silent >/dev/null 2>&1 || npm install >/dev/null
 echo "[verify] pre-run sweep"
 sweep_params
 
-# --------------------------------------------------------------------------
-# Phase 1 — deploy v1 (no failure injected).
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 1: deploy v1"
 RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
@@ -270,12 +133,6 @@ done
 
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/state-v1.json" >/dev/null
 
-# The template attributes must have REACHED STATE. Without this every later
-# assertion is vacuous in the worst direction: a `RetainParam` whose
-# `UpdateReplacePolicy` never made it into the record would take the ordinary
-# delete arm, and the fixture would report a #2598 regression while the fix was
-# working. Read by LOGICAL ID (the physical name is asserted separately) --
-# both are checked so a swapped record cannot satisfy either.
 V1_RETAIN_URP="$(jq -r '.resources.RetainParam.updateReplacePolicy // "ABSENT"' "${WORK_DIR}/state-v1.json")"
 V1_RETAIN_DP="$(jq -r '.resources.RetainParam.deletionPolicy // "ABSENT"' "${WORK_DIR}/state-v1.json")"
 V1_CONTROL_URP="$(jq -r '.resources.ControlParam.updateReplacePolicy // "ABSENT"' "${WORK_DIR}/state-v1.json")"
@@ -312,16 +169,6 @@ for pair in "RetainParam=${RETAIN_V1}" "ControlParam=${CONTROL_V1}" "DeletionPol
 done
 echo "[verify] phase 1: OK (3 parameters live; Retain attributes recorded on the right two)"
 
-# --------------------------------------------------------------------------
-# Phase 2 — deploy v2: rename all three (replacement) + injected failure.
-#
-# `--force-stateful-recreation` is REQUIRED and is not incidental:
-# `AWS::SSM::Parameter` is in `STATEFUL_TYPES`, so a property-driven
-# replacement of ControlParam / DeletionPolicyParam is refused without explicit
-# consent to the data loss. RetainParam needs no consent (a `Retain`
-# UpdateReplacePolicy exempts the stateful guard because the old copy survives)
-# and the flag changes nothing on its arm.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 2: deploy v2 (all three renamed, failure injected) -- expected to FAIL"
 set +e
@@ -338,19 +185,9 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
 fi
 echo "[verify] phase 2: deploy failed as expected (rc=${DEPLOY_RC})"
 
-# --------------------------------------------------------------------------
-# Phase 3 — the run took the arms this fixture is about.
-#
-# Every grep below carries a SENTINEL: a second, independent marker that
-# distinguishes "the condition did not occur" from "the wording drifted and
-# this grep is now blind". A zero match on a log the fixture also produces is
-# otherwise indistinguishable from a passing run of a broken parse.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 3: the deploy engine and the rollback took the expected arms"
 
-# Sentinel for the deploy side: the create-first line every property-driven
-# replacement prints, whatever the policy.
 if ! grep -qF "Creating new RetainParam" "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: RetainParam was never REPLACED -- the create-first line is" >&2
   echo "      absent, so the run never reached the arm under test (or the deploy" >&2
@@ -368,8 +205,6 @@ if ! grep -qF "Retaining old RetainParam (${RETAIN_V1}) - UpdateReplacePolicy: R
   exit 1
 fi
 
-# Sentinel for the rollback side: the readopt arm's own completion line, which
-# is emitted on BOTH polarities of the branch under test.
 if ! grep -qF "Rollback: RetainParam restored to the retained old resource" \
   "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: the rollback did not take the reverse-replacement-readopt" >&2
@@ -377,9 +212,6 @@ if ! grep -qF "Rollback: RetainParam restored to the retained old resource" \
   tail -40 "${WORK_DIR}/deploy-v2.log" >&2
   exit 1
 fi
-# ...and THE warning. The retained copy is untracked from here on, so the
-# physical id in this line is the only thing standing between the user and an
-# invisible orphan -- assert the ID, not just the phrase.
 if ! grep -qF "(${RETAIN_V2}) is RETAINED by this rollback" "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: the rollback never warned that ${RETAIN_V2} was retained." >&2
   echo "      The sentinel line above proves the readopt arm RAN, so this is" >&2
@@ -390,9 +222,6 @@ if ! grep -qF "(${RETAIN_V2}) is RETAINED by this rollback" "${WORK_DIR}/deploy-
   exit 1
 fi
 
-# The controls must have taken the DELETE polarity of the same branch.
-# Issue #6374: the old copy's delete waits for the deploy to succeed, so
-# the rollback re-adopts it instead of re-creating it.
 if ! grep -qF "Rollback: Reversing replacement of ControlParam (AWS::SSM::Parameter) — deleting the new resource and re-adopting the surviving old one (${CONTROL_V1})" \
   "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: ControlParam did not take the reverse-replacement arm" >&2
@@ -400,19 +229,14 @@ if ! grep -qF "Rollback: Reversing replacement of ControlParam (AWS::SSM::Parame
   tail -40 "${WORK_DIR}/deploy-v2.log" >&2
   exit 1
 fi
-# Issue #6374: the old copy's delete waits for the deploy to succeed, so
-# the rollback re-adopts it instead of re-creating it.
 if ! grep -qF "Rollback: Reversing replacement of DeletionPolicyParam (AWS::SSM::Parameter) — deleting the new resource and re-adopting the surviving old one (${DP_V1})" \
   "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: DeletionPolicyParam did not take the reverse-replacement arm." >&2
   tail -40 "${WORK_DIR}/deploy-v2.log" >&2
   exit 1
 fi
-# The control-negatives below are only meaningful if this EXACT substring is
-# one cdkd actually emits. Assert it POSITIVELY for the retain subject first:
-# a reworded leading clause (a renamed type, a dropped " has ") would make the
-# loop match nothing and pass vacuously, silently retiring the discriminator
-# without failing anything.
+# The positive match on this exact phrase keeps the control-negative loop below from passing
+# vacuously after a rewording.
 if ! grep -qF "RetainParam (AWS::SSM::Parameter) has UpdateReplacePolicy: Retain" \
   "${WORK_DIR}/deploy-v2.log"; then
   echo "FAIL: phase 3: the retain warning's exact phrasing was not found for" >&2
@@ -422,9 +246,6 @@ if ! grep -qF "RetainParam (AWS::SSM::Parameter) has UpdateReplacePolicy: Retain
   tail -40 "${WORK_DIR}/deploy-v2.log" >&2
   exit 1
 fi
-# ...and neither control may claim the retention. A cdkd that warned this for
-# every replacement would satisfy the positive grep above while retaining
-# nothing in particular.
 for lid in ControlParam DeletionPolicyParam; do
   if grep -qF "${lid} (AWS::SSM::Parameter) has UpdateReplacePolicy: Retain" \
     "${WORK_DIR}/deploy-v2.log"; then
@@ -436,18 +257,9 @@ for lid in ControlParam DeletionPolicyParam; do
 done
 echo "[verify] phase 3: OK (retain arm + retain warning + both control arms observed)"
 
-# --------------------------------------------------------------------------
-# Phase 4 — THE POINT: what is actually left standing in AWS.
-#
-# Probed against the SSM API by NAME, never inferred from cdkd's own output:
-# the log says what cdkd believes, this says what AWS holds.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 4: post-rollback AWS state"
 
-# Status-consuming capture (`out=$(...)`, then `$?`) rather than a bare strict
-# capture: this is the assertion whose failure message matters most, and under
-# `set -e` a bare capture would abort with a raw AWS error and no context.
 set +e
 RETAIN_V2_PROBE="$(aws ssm get-parameter --name "${RETAIN_V2}" --query 'Parameter.Name' --output text 2>&1)"
 RETAIN_V2_RC=$?
@@ -463,17 +275,11 @@ if [ "${RETAIN_V2_RC}" -ne 0 ] || [ "${RETAIN_V2_PROBE}" != "${RETAIN_V2}" ]; th
   exit 1
 fi
 
-# The controls: the same branch, opposite polarity. If these survive too, the
-# fixture is not measuring a retention -- it is measuring a cdkd that stopped
-# deleting on this path at all.
 assert_gone "phase 4: ${CONTROL_V2} survived the rollback -- a resource with NO UpdateReplacePolicy must be deleted" \
   aws ssm get-parameter --name "${CONTROL_V2}"
 assert_gone "phase 4: ${DP_V2} survived the rollback -- DeletionPolicy: Retain does NOT govern the replacement's new copy (see the A/B table in this file's header)" \
   aws ssm get-parameter --name "${DP_V2}"
 
-# ...and every OLD copy is back, re-adopted: RetainParam's was kept by its
-# policy, the two controls' because their delete waits for the deploy to
-# succeed (issue #6374).
 for p in "${RETAIN_V1}" "${CONTROL_V1}" "${DP_V1}"; do
   GOT="$(aws ssm get-parameter --name "${p}" --query 'Parameter.Name' --output text)"
   if [ "${GOT}" != "${p}" ]; then
@@ -489,11 +295,6 @@ if [ "${LG_V2_ALIVE}" != "${LG_V2}" ]; then
 fi
 echo "[verify] phase 4: OK (retain-v2 + lg-v2 ALIVE; control-v2 + deletion-policy-v2 gone; all three v1 copies restored)"
 
-# --------------------------------------------------------------------------
-# Phase 5 — what cdkd's STATE says. The survivor is orphaned out of the stack,
-# so the record naming it must be GONE, and every subject must point at its
-# old copy.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 5: post-rollback state record"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/state-rolled-back.json" >/dev/null
@@ -507,11 +308,6 @@ for pair in "RetainParam=${RETAIN_V1}" "ControlParam=${CONTROL_V1}" "DeletionPol
   fi
 done
 
-# The retained copy must appear NOWHERE in the record -- not as a physicalId,
-# not in a properties bag, not in cached attributes. A whole-file grep rather
-# than a per-field check: the point is that cdkd tracks it nowhere, and
-# `retain-v1` is not a substring of `retain-v2`, so this cannot false-positive
-# on the record that legitimately survives.
 if grep -qF "${RETAIN_V2}" "${WORK_DIR}/state-rolled-back.json"; then
   echo "FAIL: phase 5: the state record still names the RETAINED new resource" >&2
   echo "      ${RETAIN_V2}. It is orphaned out of the stack (CloudFormation" >&2
@@ -524,32 +320,13 @@ if grep -qF "${RETAIN_V2}" "${WORK_DIR}/state-rolled-back.json"; then
 fi
 echo "[verify] phase 5: OK (all three records point at the old copies; nothing names ${RETAIN_V2})"
 
-# --------------------------------------------------------------------------
-# Phase 6 — THE DURABLE CHANNEL.
-#
-# Phase 3's grep is what an INTERACTIVE user sees, and it is the weakest thing
-# available: a rollback runs during an already-failing deploy, usually non-TTY
-# with the log truncated or discarded. The recorded event is the only channel
-# that outlives the terminal, and the only one a cleanup pass can read, so a
-# survivor named ONLY in a `logger.warn` dies with the terminal -- `cdkd
-# events` would show a clean success, state names only the OLD copy, and a
-# live, billing, untracked resource is left with nothing anywhere pointing at
-# it. `Retain` is exactly the marker users put on data-bearing resources, so
-# that is the worst population to lose the id for.
-#
-# Runs BEFORE the destroy on purpose: a destroy appends a run of its own, and
-# this phase reads the FAILED deploy's stream.
-# --------------------------------------------------------------------------
+# Phase 6 must run before destroy, which appends its own run to the event stream.
 echo ""
 echo "[verify] phase 6: the recorded ROLLBACK_RESOURCE_SUCCEEDED events"
 
 EVENTS_LIST="$(${CDKD} events "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --stack-region "${REGION}" --format json)"
-# Select the failed deploy run by its RESULT, never by position: this stack's
-# history also holds phase 1's successful deploy. `!= SUCCEEDED` rather than
-# `== FAILED` because a run whose terminal event was lost lists as `UNKNOWN`,
-# and a truncated stream is precisely the case this phase exists for; the
-# result is printed either way.
+# `!= SUCCEEDED`, not `== FAILED`: a run whose terminal event was lost lists as `UNKNOWN`.
 FAILED_RUN_ID="$(printf '%s' "${EVENTS_LIST}" | jq -r \
   '[.runs[] | select(.command == "deploy" and .result != "SUCCEEDED")][0].runId // ""')"
 FAILED_RUN_RESULT="$(printf '%s' "${EVENTS_LIST}" | jq -r \
@@ -565,10 +342,6 @@ echo "[verify] phase 6: failed deploy run ${FAILED_RUN_ID} (result=${FAILED_RUN_
 ${CDKD} events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" \
   --run "${FAILED_RUN_ID}" --format json > "${WORK_DIR}/run-events.json"
 
-# Sentinel: the three rollback rows must EXIST before any field of theirs means
-# anything. A jq selection that matches nothing answers "field absent" exactly
-# as a genuinely dropped field does, so without this every assertion below
-# passes on an empty stream.
 ROLLBACK_ROWS="$(jq '[.[] | select(.eventType == "ROLLBACK_RESOURCE_SUCCEEDED")] | length' \
   "${WORK_DIR}/run-events.json")"
 if [ "${ROLLBACK_ROWS}" -lt 3 ]; then
@@ -593,8 +366,6 @@ if [ "${EV_RETAIN_PID}" != "${RETAIN_V2}" ]; then
   jq -r '.[] | select(.eventType == "ROLLBACK_RESOURCE_SUCCEEDED")' "${WORK_DIR}/run-events.json" >&2
   exit 1
 fi
-# The prose half must name BOTH ids -- the survivor to act on, and the old copy
-# state was restored to, so a reader can tell the two apart without the log.
 for want in "${RETAIN_V2}" "${RETAIN_V1}"; do
   if ! grep -qF "${want}" <<<"${EV_RETAIN_REASON}"; then
     echo "FAIL: phase 6: the recorded reason does not name ${want}." >&2
@@ -602,15 +373,6 @@ for want in "${RETAIN_V2}" "${RETAIN_V1}"; do
     exit 1
   fi
 done
-# The layer field is what tells a cleanup pass WHICH API manages the id beside
-# it, so an id shipped next to a wrong layer is only half a remedy. Asserted as
-# a VALUE, and the bound is stated rather than over-claimed: the retain arm
-# reports the SURVIVOR's layer (the state record's) where every other path
-# reports the OP's, and for a single SDK-routed type both are `sdk` -- so this
-# pins that the field is present and correct, NOT that the two sources are told
-# apart. Discriminating them would need the survivor's record to route
-# differently from the journaled op, which one replacement of one type cannot
-# produce.
 if [ "${EV_RETAIN_LAYER}" != "sdk" ]; then
   echo "FAIL: phase 6: the survivor's event reports provisionedBy='${EV_RETAIN_LAYER}'," >&2
   echo "      expected 'sdk' (AWS::SSM::Parameter has an SDK provider). A wrong or" >&2
@@ -619,11 +381,6 @@ if [ "${EV_RETAIN_LAYER}" != "sdk" ]; then
   exit 1
 fi
 
-# The inverse bug, and it is the reason both fields are gated on the retain
-# branch: on every non-retain path through these arms the new copy was DELETED,
-# so a `physicalId` here would name a dead resource and send a cleanup pass
-# after it. Both controls are already in this run, so this costs one assertion
-# over data phase 4 already collected.
 for lid in ControlParam DeletionPolicyParam; do
   pid="$(jq -r --arg id "${lid}" '([.[] | select(.eventType == "ROLLBACK_RESOURCE_SUCCEEDED" and .logicalId == $id)][0] // {}) | if has("physicalId") then .physicalId else "ABSENT" end' "${WORK_DIR}/run-events.json")"
   reason="$(jq -r --arg id "${lid}" '([.[] | select(.eventType == "ROLLBACK_RESOURCE_SUCCEEDED" and .logicalId == $id)][0] // {}) | if has("reason") then .reason else "ABSENT" end' "${WORK_DIR}/run-events.json")"
@@ -643,11 +400,6 @@ for lid in ControlParam DeletionPolicyParam; do
 done
 echo "[verify] phase 6: OK (survivor id + reason + layer recorded for RetainParam; both controls carry neither field)"
 
-# --------------------------------------------------------------------------
-# Phase 6b (go-to-k/cdkd#5143) — ask for the retained copy's name again.
-# Only the log group is renamed; the refusal must say the holder is this
-# stack's own rollback-retained copy, and nothing may be created or deleted.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 6b: re-deploy the log group rename onto its retained copy"
 set +e
@@ -656,8 +408,6 @@ RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
   ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --yes > "${WORK_DIR}/phase6b.log" 2>&1
 P6B_RC=$?
 set -e
-# Sentinel first: the refusal itself, so a missing hint cannot pass as "the
-# deploy failed for another reason".
 if [ "${P6B_RC}" -eq 0 ] || ! grep -q "already holds the name it asks for" "${WORK_DIR}/phase6b.log"; then
   echo "FAIL: phase 6b: expected the name-collision refusal (rc=${P6B_RC}):" >&2
   tail -20 "${WORK_DIR}/phase6b.log" >&2
@@ -676,24 +426,17 @@ if [ "${LG_STILL}" != "${LG_V1} ${LG_V2} " ]; then
 fi
 echo "[verify] phase 6b: OK (refused, naming RetainLogGroup's rollback-retained copy; nothing changed)"
 
-# --------------------------------------------------------------------------
-# Phase 7 — destroy, then account for every parameter this run created.
-# --------------------------------------------------------------------------
 echo ""
 echo "[verify] phase 7: destroy + orphan accounting"
 RETAIN_PARAM_NAME="${RETAIN_V1}" CONTROL_PARAM_NAME="${CONTROL_V1}" \
   DELETION_POLICY_PARAM_NAME="${DP_V1}" RETAIN_LOG_GROUP_NAME="${LG_V1}" \
   ${CDKD} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
 
-# Tracked, no retention policy -> destroyed.
 assert_gone "phase 7: ${RETAIN_V1} survived destroy (it was re-adopted into state and carries no DeletionPolicy)" \
   aws ssm get-parameter --name "${RETAIN_V1}"
 assert_gone "phase 7: ${CONTROL_V1} survived destroy" \
   aws ssm get-parameter --name "${CONTROL_V1}"
 
-# Untracked survivor -> destroy cannot reach it. This is the second half of the
-# warning's promise ("cdkd destroy will not remove it"), and asserting it is
-# what makes the warning's remediation advice true rather than decorative.
 set +e
 RETAIN_V2_AFTER="$(aws ssm get-parameter --name "${RETAIN_V2}" --query 'Parameter.Name' --output text 2>&1)"
 RETAIN_V2_AFTER_RC=$?
@@ -705,7 +448,6 @@ if [ "${RETAIN_V2_AFTER_RC}" -ne 0 ] || [ "${RETAIN_V2_AFTER}" != "${RETAIN_V2}"
   echo "      probe: rc=${RETAIN_V2_AFTER_RC} out='${RETAIN_V2_AFTER}'" >&2
   exit 1
 fi
-# Tracked, DeletionPolicy: Retain -> destroy deliberately keeps it.
 DP_V1_AFTER="$(aws ssm get-parameter --name "${DP_V1}" --query 'Parameter.Name' --output text)"
 if [ "${DP_V1_AFTER}" != "${DP_V1}" ]; then
   echo "FAIL: phase 7: ${DP_V1} was deleted by destroy despite DeletionPolicy: Retain" >&2
@@ -715,12 +457,11 @@ fi
 assert_gone "phase 7: state.json survived destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-# Test artifacts. Both are resources cdkd was CORRECT to leave behind, so the
-# fixture -- not cdkd -- owns their deletion. A real user keeps them.
 echo "[verify] phase 7: deleting the three deliberate survivors (test artifacts)"
 aws ssm delete-parameter --name "${RETAIN_V2}"
 aws ssm delete-parameter --name "${DP_V1}"
 aws logs delete-log-group --log-group-name "${LG_V2}"
+# Names, not `length()`: the AWS CLI applies `--query` per page.
 LG_LEFT="$(aws logs describe-log-groups --log-group-name-prefix "${PARAM_BASE}/" \
   --query 'logGroups[].logGroupName' --output text)"
 if [ -n "${LG_LEFT}" ] && [ "${LG_LEFT}" != "None" ]; then
@@ -732,9 +473,6 @@ assert_gone "phase 7: ${RETAIN_V2} still present after artifact cleanup" \
 assert_gone "phase 7: ${DP_V1} still present after artifact cleanup" \
   aws ssm get-parameter --name "${DP_V1}"
 
-# Zero orphans over the whole fixture path. Names, not a count: the AWS CLI
-# applies --query PER PAGE, so a `length(...)` projection prints one number per
-# page and `[ "$n" -ne 0 ]` would fall through to announce a clean teardown.
 LEFTOVER="$(aws ssm get-parameters-by-path --path "${PARAM_BASE}" --recursive \
   --query 'Parameters[].Name' --output text)"
 if [ -n "${LEFTOVER}" ] && [ "${LEFTOVER}" != "None" ]; then

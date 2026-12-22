@@ -1,34 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda logRetention (Custom::LogRetention) deploy + UPDATE.
-#
-# `logRetention` synthesizes a Custom::LogRetention custom resource that creates
-# the function's log group and sets its retention via a control-plane call. The
-# existing `cache-streaming` fixture sets logRetention but never asserts the
-# value and never exercises the UPDATE path. This test does both:
-#
-# Phases:
-#   1. Deploy baseline (retention = 7 days). Assert the log group exists and its
-#      retentionInDays == 7 (the Custom::LogRetention CR actually applied it).
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (retention -> 14 days). Assert the
-#      retention is now 14 — an in-place control-plane UPDATE, not a replacement.
-#   3. Destroy + assert the function and the cdkd state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first check matters: without it "command not found" matches the not-found signature and
+# a leak check silently passes.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -57,12 +31,8 @@ STACK="CdkdLambdaLogRetentionExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after Phase 1 from the stack output.
 FUNCTION_NAME=""
 LOG_GROUP=""
 
@@ -110,7 +80,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (retention 7) ---------------------------
 echo "==> Phase 1: deploy baseline (retention = 7 days)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -133,7 +102,6 @@ if [ "${RETENTION_P1}" != "7" ]; then
 fi
 echo "    OK: ${LOG_GROUP} retentionInDays == 7 (Custom::LogRetention applied)"
 
-# --- Phase 2: UPDATE retention 7 -> 14 (in-place) ---------------------
 echo "==> Phase 2: re-deploy with retention -> 14 days (in-place UPDATE)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -147,7 +115,6 @@ if [ "${RETENTION_P2}" != "14" ]; then
 fi
 echo "    OK: ${LOG_GROUP} retentionInDays == 14 (in-place control-plane UPDATE)"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -158,8 +125,6 @@ echo "    OK: function is gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: cdkd state removed"
 
-# The Custom::LogRetention CR does NOT delete the log group on stack delete
-# (matches CloudFormation). Sweep it so the run is orphan-zero.
 sweep_log_groups
 echo "    OK: lambda log groups swept"
 

@@ -1,52 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd state schema v16 -> v17 migration integ test
-# (issue #6146: `ResourceState.noEchoValueMacs`, a CONDITIONAL bump).
-#
-# A save writes schema 17 only for a state some record of which carries a
-# NoEcho value MAC, and 16 otherwise. This fixture deploys under the RELEASED
-# binary (schema v16), then upgrades with the LOCAL binary and proves the
-# round trip for both arms: a write with no MAC stays 16, the write that
-# records a MAC persists 17, and the released binary refuses that 17.
-#
-# Every version and value assertion reads S3 or AWS, never a log.
-#
-# Red line (pre-fix): "the no-MAC write stamped 17 / the MAC write stamped 16
-# / the released binary accepted a v17 record".
-# Phase 6 red line (issue #6440): "the local binary refused to read a newer
-# record that names a readable minReaderVersion / a deploy or destroy over it
-# changed AWS or the state".
-#
-# PHASES
-#   0  preflight, pre-run cleanup, the released binary, the region's MAC key
-#      (`cdkd bootstrap --no-assets` with the LOCAL binary; kept: bootstrap
-#      infrastructure).
-#   1  deploy under the released binary: v16 record, no MAC anywhere.
-#   2  the LOCAL binary READS it (`state show --json`): VersionId unchanged.
-#   3  LOCAL deploy changing only the SSM parameter: the state is written
-#      (VersionId moves), still v16, no MAC (the Body is not put: no MAC yet).
-#   4  LOCAL deploy changing the Body's unmasked `info.version`: the Body is
-#      put and its MAC recorded, so the record is v17.
-#   5  the RELEASED binary refuses the v17 record (`state show` and `deploy`),
-#      state.json VersionId unchanged by the attempts.
-#   6  a NEWER cdkd's record (issue #6440): the v17 record hand-planted as
-#      `version: <newest schema the local binary reads> + 1,
-#      minReaderVersion: 17`. The LOCAL binary reads it
-#      read-only: `cdkd diff` exits 3 with the deploy-refusal reason, `state
-#      show` / `state resources` succeed, and `cdkd deploy` / `cdkd destroy`
-#      refuse at the load with "written by a newer cdkd ... Upgrade cdkd",
-#      changing nothing: state.json VersionId and ETag, the parameter's value,
-#      the REST API, and no lock.json left. The original record is restored
-#      (by `cleanup` too, so a failure mid-phase never strands a record the
-#      teardown's destroy would refuse).
-#      The plant is an out-of-band edit on purpose: no released cdkd writes a
-#      newer-but-readable record yet, so it is the only way to reach this
-#      read path against real AWS.
-#   7  LOCAL destroy; REST API, parameter and state gone; every object version
-#      under the stack prefix purged.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
@@ -54,16 +6,8 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# from passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -84,7 +28,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 . ../s3-versions.sh
 
@@ -99,18 +42,12 @@ API_NAME="${STACK}-api"
 RUN_ID="${RUN_ID:-$(date +%s)}"
 export CDKD_TEST_NOECHO_TOKEN="noecho-v16-v17-${RUN_ID}"
 
-# The latest released cdkd (`@cdkd/cli`; the old `@go-to-k/cdkd` name stops
-# at 0.322.x) when this fixture was written: the release users migrate FROM.
-# Phase 0 asserts it writes schema 16, so a later pin that writes a different
-# version fails loudly instead of quietly testing nothing.
 RELEASED_CDKD_PACKAGE="@cdkd/cli"
 RELEASED_CDKD_VERSION="0.348.0"
 RELEASED_TMPDIR=""
 RELEASED_BIN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The readable list's LAST entry in a built dist/ (the
-# `schema-v9-to-v10-migration` derivation).
 schema_version_of_dist() { # <dist dir>
   cat "$1"/*.js 2>/dev/null | awk '
     !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
@@ -142,23 +79,18 @@ if [ "${LOCAL_SCHEMA_VERSION}" -lt 17 ]; then
   echo "FAIL: the local binary reads up to schema ${LOCAL_SCHEMA_VERSION}; this fixture needs a v17+ local binary" >&2
   exit 1
 fi
-# The plant in Phase 6 must be NEWER than every schema this binary reads: a
-# literal goes stale on the next bump (it was 18, which the v18 binary reads; #7201).
+# Derived, not a literal: the Phase 6 plant must be newer than every schema this binary reads.
 NEWER_SCHEMA_VERSION=$((LOCAL_SCHEMA_VERSION + 1))
 
 ASSERTIONS_RUN=0
 STATE_FILE=""
 DEPLOY_LOG=""
 JSON_OUT=""
-# Phase 6: the v17 record as fetched before the plant, and whether a planted
-# record may be in S3 right now (set BEFORE the upload, cleared after the
-# restore).
+# STATE_PLANTED is set BEFORE the planted upload and cleared only after the restore.
 ORIGINAL_STATE_FILE=""
 PLANTED_STATE_FILE=""
 STATE_PLANTED=0
 
-# Put the saved v17 record back. Called by `cleanup` (best-effort, under
-# `set +eu`) and on the success path (strict: the caller checks the status).
 restore_planted_state() {
   [ "${STATE_PLANTED}" = "1" ] || return 0
   [ -s "${ORIGINAL_STATE_FILE}" ] || { echo "WARN: no saved original state to restore" >&2; return 1; }
@@ -167,10 +99,8 @@ restore_planted_state() {
   STATE_PLANTED=0
 }
 
-# A run killed by SIGKILL mid-Phase-6 runs no trap and leaves the planted
-# record current, which the next run's destroy refuses. Undo exactly that
-# plant (Phase 6 asserts it changed only these two fields); leave any other
-# record alone.
+# SIGKILL mid-Phase-6 strands the planted record, which destroy refuses; undo only that exact
+# two-field plant.
 heal_stranded_plant() (
   set +eu
   [ -n "${STATE_BUCKET:-}" ] || exit 0
@@ -197,14 +127,13 @@ cleanup() {
       return
       ;;
   esac
-  # FIRST: the destroy below refuses a planted (newer-schema) record.
+  # Restore FIRST: the destroy below refuses a planted newer-schema record.
   restore_planted_state || echo "WARN: could not restore the planted state.json; the destroy below will refuse it" >&2
   heal_stranded_plant || true
   if [ -f "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
-  # Direct-API sweep of this fixture's own parameter path and topic names.
   case "${PARAM_PATH}" in
     /cdkd-schema-v16-v17/*)
       for p in $(aws ssm get-parameters-by-path --path "${PARAM_PATH}" --recursive \
@@ -233,7 +162,7 @@ cleanup() {
       echo "WARN: teardown sweep refused -- API_NAME='${API_NAME}' is outside this fixture's scope" >&2
       ;;
   esac
-  # NONCURRENT only: a failed run may still need the current state.json.
+  # Purge NONCURRENT versions only: a failed run may still need the current state.json.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
   if [ -n "${RELEASED_TMPDIR}" ] && [ -d "${RELEASED_TMPDIR}" ]; then
     rm -rf "${RELEASED_TMPDIR}"
@@ -270,8 +199,6 @@ JSON_OUT="$(mktemp)"
 ORIGINAL_STATE_FILE="$(mktemp)"
 PLANTED_STATE_FILE="$(mktemp)"
 
-# --- helpers ----------------------------------------------------------------
-
 pass() {
   echo "    OK: $1"
   ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
@@ -301,7 +228,6 @@ assert_version() { # <label> <expected>
   assert_eq "$1: state.version" "$(state_field '.version')" "$2"
 }
 
-# The VersionId of the CURRENT state.json object — strict (a write moves it).
 state_version_id() {
   local out
   out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
@@ -310,7 +236,6 @@ state_version_id() {
   printf '%s' "${out}"
 }
 
-# Run a cdkd command, its output into DEPLOY_LOG.
 run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   local expect="$1" label="$2" bin="$3" rc
   shift 3
@@ -329,7 +254,6 @@ run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   pass "${label}: exited ${rc} (${expect})"
 }
 
-# A `--json` read: stdout alone into JSON_OUT, stderr into DEPLOY_LOG.
 run_cdkd_json() { # <label> <binary> <args...>
   local label="$1" bin="$2" rc
   shift 2
@@ -345,11 +269,6 @@ run_cdkd_json() { # <label> <binary> <args...>
   pass "${label}: exited 0 with a JSON document"
 }
 
-# The refusal wording, with a sentinel: `Unsupported state schema version`
-# (the generic marker, independent of the number) must be present WITH the
-# parsed `Unsupported state schema version 17`; present without it means the
-# wording drifted (or the version differs), a loud failure rather than a
-# silent zero match.
 assert_refusal() { # <label>
   if grep -qF "Unsupported state schema version" "${DEPLOY_LOG}" \
     && ! grep -qF "Unsupported state schema version 17" "${DEPLOY_LOG}"; then
@@ -372,8 +291,6 @@ param_value() { # strict read of the parameter's value
     --query 'Parameter.Value' --output text
 }
 
-# Every NoEcho value MAC anywhere in the fetched state (records, orphans,
-# superseded copies), as one count.
 mac_count() {
   jq '[.. | objects | select(has("noEchoValueMacs"))] | length' "${STATE_FILE}"
 }
@@ -382,9 +299,7 @@ api_body_mac() { # the Body's MAC of Token in the fetched state ('' when none)
   jq -r '.resources.Api.noEchoValueMacs.Body.Token // ""' "${STATE_FILE}"
 }
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 0: the released binary (${RELEASED_CDKD_PACKAGE}@${RELEASED_CDKD_VERSION}) and the MAC key"
-# ---------------------------------------------------------------------------
 RELEASED_TMPDIR="$(mktemp -d)"
 (cd "${RELEASED_TMPDIR}" && npm init -y >/dev/null && npm install --silent "${RELEASED_CDKD_PACKAGE}@${RELEASED_CDKD_VERSION}" >/dev/null)
 RELEASED_BIN="${RELEASED_TMPDIR}/node_modules/${RELEASED_CDKD_PACKAGE}/dist/cli.js"
@@ -404,9 +319,7 @@ assert_eq "premise: the region's MAC key is an enabled HMAC_256 key" \
   "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" \
     --query 'KeyMetadata.[KeySpec,KeyState]' --output text | tr '\t' ' ')" "HMAC_256 Enabled"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 1: deploy under the released binary"
-# ---------------------------------------------------------------------------
 export CDKD_TEST_PARAM_VALUE=one CDKD_TEST_BODY_VERSION=1
 run_cdkd ok "released deploy" "${RELEASED_BIN}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -416,17 +329,13 @@ assert_eq "released deploy: no NoEcho value MAC anywhere" "$(mac_count)" "0"
 assert_eq "released deploy: the parameter holds 'one'" "$(param_value)" "one"
 VID_V16="$(state_version_id)"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 2: the local binary READS the v16 record (no write)"
-# ---------------------------------------------------------------------------
 run_cdkd_json "local state show (v16)" "${LOCAL_DIST}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json
 assert_eq "local state show (v16): the record is version 16" "$(jq -r '.state.version' "${JSON_OUT}")" "16"
 assert_eq "local state show (v16): state.json VersionId is unchanged" "$(state_version_id)" "${VID_V16}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 3: a LOCAL write with no MAC stays version 16"
-# ---------------------------------------------------------------------------
 export CDKD_TEST_PARAM_VALUE=two
 run_cdkd ok "local deploy (parameter only)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -438,9 +347,7 @@ assert_version "local deploy (parameter only)" "16"
 assert_eq "local deploy (parameter only): no NoEcho value MAC anywhere" "$(mac_count)" "0"
 assert_eq "local deploy (parameter only): the parameter holds 'two'" "$(param_value)" "two"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 4: the LOCAL write that records a MAC persists version 17"
-# ---------------------------------------------------------------------------
 export CDKD_TEST_BODY_VERSION=2
 run_cdkd ok "local deploy (Body put)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -455,9 +362,7 @@ if grep -qF -e "${CDKD_TEST_NOECHO_TOKEN}" "${STATE_FILE}"; then fail "state.jso
 pass "local deploy (Body put): state.json holds no NoEcho value"
 VID_V17="$(state_version_id)"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 5: the released binary refuses the v17 record"
-# ---------------------------------------------------------------------------
 run_cdkd fail "released state show over v17" "${RELEASED_BIN}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 assert_refusal "released state show over v17"
@@ -466,10 +371,7 @@ run_cdkd fail "released deploy over v17" "${RELEASED_BIN}" deploy "${STACK}" \
 assert_refusal "released deploy over v17"
 assert_eq "released refusals: state.json VersionId is unchanged" "$(state_version_id)" "${VID_V17}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 6: a newer cdkd's record is read read-only, never written (issue #6440)"
-# ---------------------------------------------------------------------------
-# The current object's ETag — strict, like `state_version_id`.
 state_etag() {
   local out
   out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
@@ -478,10 +380,6 @@ state_etag() {
   printf '%s' "${out}"
 }
 
-# The read-only refusal a writer prints at its load. Sentinel: the
-# number-independent `Upgrade cdkd to a version that supports schema` present
-# WITHOUT the parsed `written by a newer cdkd (state schema version N)` means
-# the wording or the version drifted — a loud failure, not a zero match.
 assert_newer_refusal() { # <label>
   if grep -qF "Upgrade cdkd to a version that supports schema" "${DEPLOY_LOG}" \
     && ! grep -qF "written by a newer cdkd (state schema version ${NEWER_SCHEMA_VERSION})" "${DEPLOY_LOG}"; then
@@ -499,7 +397,6 @@ assert_newer_refusal() { # <label>
   pass "$1: output refuses the newer schema ${NEWER_SCHEMA_VERSION} record and says 'Upgrade cdkd'"
 }
 
-# Nothing changed: the planted object, the parameter, the REST API, no lock.
 assert_nothing_changed() { # <label>
   assert_eq "$1: state.json VersionId is unchanged" "$(state_version_id)" "${VID_PLANTED}"
   assert_eq "$1: state.json ETag is unchanged" "$(state_etag)" "${ETAG_PLANTED}"
@@ -515,8 +412,6 @@ assert_nothing_changed() { # <label>
 
 API_ID="$(jq -r '.resources.Api.physicalId' "${STATE_FILE}")"
 [ -n "${API_ID}" ] && [ "${API_ID}" != "null" ] || fail "no REST API id recorded"
-# Save the v17 record (fetched after Phase 4, unchanged since: Phase 5) and
-# plant the same record as a newer writer's, every other field kept.
 assert_eq "premise: the saved record is the current object" "$(state_version_id)" "${VID_V17}"
 cp "${STATE_FILE}" "${ORIGINAL_STATE_FILE}"
 jq --argjson v "${NEWER_SCHEMA_VERSION}" '.version = $v | .minReaderVersion = 17' "${ORIGINAL_STATE_FILE}" >"${PLANTED_STATE_FILE}"
@@ -532,8 +427,7 @@ assert_eq "plant: state.minReaderVersion" "$(state_field '.minReaderVersion')" "
 VID_PLANTED="$(state_version_id)"
 ETAG_PLANTED="$(state_etag)"
 
-# A template change the deploy WOULD apply, so "nothing changed" is a refusal
-# and not an empty diff.
+# A change the deploy WOULD apply, so "nothing changed" proves a refusal, not an empty diff.
 export CDKD_TEST_PARAM_VALUE=three
 
 set +e
@@ -546,8 +440,6 @@ if [ "${DIFF_RC}" -ne 3 ]; then
   fail "local diff over v${NEWER_SCHEMA_VERSION}: exited ${DIFF_RC}, expected 3 (a deploy refusal)"
 fi
 pass "local diff over v${NEWER_SCHEMA_VERSION}: exited 3"
-# Sentinel: the `Blocking (cdkd deploy will refuse):` header with no newer-
-# record reason under it means the reason's wording drifted.
 grep -qF "Blocking (cdkd deploy will refuse):" "${DEPLOY_LOG}" \
   || { tail -40 "${DEPLOY_LOG}" >&2; fail "local diff over v${NEWER_SCHEMA_VERSION}: no 'Blocking (cdkd deploy will refuse):' section"; }
 grep -qF "The state record was written by a newer cdkd (state schema version ${NEWER_SCHEMA_VERSION})." "${DEPLOY_LOG}" \
@@ -587,9 +479,7 @@ assert_version "restore" "17"
 if jq -e 'has("minReaderVersion")' "${STATE_FILE}" >/dev/null; then fail "restore: state.json still carries minReaderVersion"; fi
 pass "restore: state.json carries no minReaderVersion"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7: cdkd destroy; everything is gone"
-# ---------------------------------------------------------------------------
 API_ID="$(jq -r '.resources.Api.physicalId' "${STATE_FILE}")"
 [ -n "${API_ID}" ] && [ "${API_ID}" != "null" ] || fail "no REST API id recorded"
 run_cdkd ok "local destroy" "${LOCAL_DIST}" destroy "${STACK}" \
@@ -611,9 +501,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
   "schema-v16-to-v17-migration state teardown"
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
-# THE EXECUTED-ASSERTION COUNT, an exact literal maintained by hand: every
-# assertion on the success path runs once, so any other count means a block
-# was skipped (or one was added without updating this line).
+# Exact count maintained by hand: update it when adding or removing an assertion.
 EXPECTED_ASSERTIONS=62
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2

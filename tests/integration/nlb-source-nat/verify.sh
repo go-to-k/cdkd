@@ -1,56 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — NLB flag-OMISSION A/B (issue #1619, split out of #1609 item 2)
-#
-# The two NLB-only flags below have no API of their own; they ride on
-# SetSubnets / SetSecurityGroups. When ONLY the flag is removed cdkd issues no
-# call at all and the live value is retained — settled. This fixture pins the
-# COMBINED case: the flag is dropped in the SAME deploy that changes
-# Subnets / SecurityGroups. What it asserts is that the Set* call FIRED and that
-# AWS kept the live value; that cdkd OMITS the member rather than re-sending it
-# is owned by the unit tests in
-# tests/unit/provisioning/elbv2-lb-targetgroup-props.test.ts — a shell readback
-# cannot see the request payload.
-#
-# Measured us-east-1 2026-08-12: AWS RETAINS the live value on omission for
-# both flags, so cdkd omitting the member is correct. That is a SERVICE
-# behavior, not a cdkd one, which is why it needs a live fixture rather than a
-# mocked test — a unit test agrees with whatever wire assumption the provider
-# happens to hold, which is what left this unverified for so long.
-#
-# Each flag gets its own load balancer so the two probes cannot cross-talk
-# (the issue requires them A/B'd SEPARATELY).
-#
-# The load-bearing subtlety: BOTH flags are templated at their NON-DEFAULT
-# value (`on` for source-NAT, whose absence reads as off; `off` for enforce,
-# which AWS defaults to `on`). A flag templated at its default cannot
-# distinguish "retained" from "reset to default" — the readback is identical
-# either way, and the assertion would pass no matter which way AWS went.
-#
-# Equally load-bearing: each phase-2 assertion pairs the flag readback with a
-# COMPANION-PROPERTY readback proving the Set* call actually fired (3 subnets /
-# 2 security groups). Without that, a cdkd regression that skipped the call
-# entirely would leave the flag untouched and the retain assertion would pass
-# vacuously.
-#
-# Run via: /run-integ nlb-source-nat
-#         or: bash tests/integration/nlb-source-nat/verify.sh
 
 set -euo pipefail
 
-# A pager invoked non-interactively is its own route to a hang; cheap insurance
-# for a new fixture (see the `verify.sh` aws-verb rule in .claude/rules/testing.md).
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a "command not found" error from matching not-found and passing
+# as "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
@@ -92,7 +46,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Resolve a load balancer's ARN out of cdkd state by its logical id.
 lb_arn_by_logical_id() { # usage: lb_arn_by_logical_id "<state json>" <LogicalIdPrefix>
   echo "$1" | python3 -c '
 import sys, json
@@ -158,10 +111,6 @@ if [[ "${EN_SGS_P1}" != "1" ]]; then
 fi
 echo "    EnablePrefixForIpv6SourceNat=on (2 subnets), Enforce...PrivateLinkTraffic=off (1 SG) (✓)"
 
-# go-to-k/cdkd#6756: the drift readback returns a declared `SubnetMappings`.
-# The deploy-time baseline must hold it (one entry per attached subnet, each
-# echoing the declared `SourceNatIpv6Prefix: auto_assigned` while AWS reports
-# a prefix), and a drift run right after the deploy must compare it clean.
 assert_mappings_drift_clean() { # usage: assert_mappings_drift_clean <label> <expected entries> <expected auto_assigned count>
   local state body id drift_json rc=0 bucket
   state=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -197,9 +146,6 @@ CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-
 
 echo ""
 echo "==> Assert the Set* calls actually FIRED (non-vacuity guard)"
-# A retain assertion is worthless if no call was issued at all: the flag would
-# be untouched either way. These two readbacks are what prove the omission arm
-# was really exercised.
 SN_SUBNETS_P2=$(aws elbv2 describe-load-balancers --load-balancer-arns "${SOURCENAT_ARN}" --region "${AWS_REGION}" \
   --query 'length(LoadBalancers[0].AvailabilityZones)' --output text)
 if [[ "${SN_SUBNETS_P2}" != "3" ]]; then
@@ -247,11 +193,6 @@ echo "    both flags RETAINED on omission — cdkd's omit-the-member behavior is
 
 echo ""
 echo "==> Assert the per-subnet SourceNatIpv6Prefixes survived too"
-# The removal phase re-sends SubnetMappings with NO SourceNatIpv6Prefix members.
-# Retaining the FLAG while dropping the per-subnet prefixes would be a partial
-# reset that the flag readback alone cannot see, and the new third subnet has
-# to acquire one for source-NAT to actually work. Sorted so AWS's readback
-# order cannot make this flaky.
 PREFIXES_P2=$(aws elbv2 describe-load-balancers --load-balancer-arns "${SOURCENAT_ARN}" --region "${AWS_REGION}" \
   --query "join(' ', sort(LoadBalancers[0].AvailabilityZones[].SourceNatIpv6Prefixes[0] || \`[]\`))" --output text)
 if [[ "${PREFIXES_P2}" != "auto_assigned auto_assigned auto_assigned" ]]; then
@@ -265,24 +206,17 @@ echo "    all 3 subnets hold auto_assigned, incl. the newly added one (✓)"
 
 echo ""
 echo "==> Assert the removal deploy's SubnetMappings baseline compares clean (go-to-k/cdkd#6756)"
-# Three mappings now, none declaring a prefix, so the readback echoes none
-# even though AWS still reports one per subnet.
+# No mapping declares a prefix now, so the readback echoes none (0) though AWS still reports one
+# per subnet.
 assert_mappings_drift_clean "phase 2" 3 0
 
 echo ""
 echo "==> Phase 3: re-deploy unchanged — must be a clean no-op (phantom-drift guard)"
-# Both flags are now LIVE on AWS but absent from the template forever. That is
-# the shape that has repeatedly produced permanent phantom drift in this repo:
-# if the next diff read the live-but-undeclared value as a change, every later
-# deploy would re-issue a Set* call. Assert the redeploy changes nothing.
 PHASE3_LOG="$(mktemp -t nlb-source-nat-phase3)"
 CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1 \
   | tee "${PHASE3_LOG}"
-# Match only PER-RESOURCE status lines (`<glyph> <id> (AWS::Type) <verb>`, see
-# src/utils/resource-line.ts), never the run summary — which contains the words
-# "created" / "updated" / "deleted" even on a clean no-op and would false-FAIL a
-# bare word grep. ANSI colour codes sit between the type and the verb, so strip
-# them before matching rather than trying to regex across them.
+# Match only per-resource status lines: the run summary says "created/updated/deleted" even on a
+# no-op. Strip ANSI first.
 PHASE3_CHANGES=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${PHASE3_LOG}" \
   | grep -E '\(AWS::[^)]+\)[[:space:]]+(created|updated|replaced|deleted)' || true)
 if [[ -n "${PHASE3_CHANGES}" ]]; then

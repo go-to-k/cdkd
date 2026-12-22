@@ -1,30 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd deploy --replace-resource <logicalId>` plans a resource's
-# update as a replacement (issue #7079).
-#
-# Phases: deploy a generated-name SNS topic with an SSM parameter holding its
-# ARN and an SQS subscription to it -> the flag on a deploy that changes
-# nothing on the topic is REFUSED, and nothing moves -> THE ARM: change only
-# the topic's DisplayName (an in-place update without the flag) and deploy
-# with `--replace-resource Topic`: a NEW topic replaces it (created first,
-# the old one deleted), the parameter's value follows it, and the
-# subscription (create-only TopicArn) is replaced onto it -> destroy.
-#
-# Before the fix the flag did not exist (an unknown option), and without it
-# the DisplayName change updated the topic in place.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe treats only not-found as gone; the `aws` guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdReplaceResourceFlagExample"
@@ -62,8 +40,6 @@ state_json() {
   printf '%s' "${json}"
 }
 
-# Field $2 (a jq path) of the state record with logical id $1 (an L1 at the
-# stack root, so the id is exact); empty when absent.
 record_field() {
   state_json | jq -r --arg k "$1" ".resources[\$k]$2 // empty"
 }
@@ -104,7 +80,6 @@ echo "==> Pre-run cleanup"; cleanup
 param_value() {
   aws ssm get-parameter --name "${PARAM}" --region "${REGION}" --query Parameter.Value --output text
 }
-# The number of subscriptions on topic $1 delivering to queue ARN $2.
 subs_to() {
   aws sns list-subscriptions-by-topic --topic-arn "$1" --region "${REGION}" \
     --query "length(Subscriptions[?Endpoint=='$2'])" --output text
@@ -154,10 +129,6 @@ grep -qF -- "--replace-resource Topic: this deploy changes no property of Topic"
   echo "FAIL: cdkd diff does not print the deploy's unchanged-target refusal (issue #7089)" >&2
   exit 1
 }
-# The deploy refuses with no plan, so the diff shows no replacement either:
-# not of the target, and not of Sub, the reader a replaced Topic would replace.
-# Both spellings: a target's own row says `[requires replacement]`, a promoted
-# reader's `[may require replacement]` / `[replacement propagated]` (render.ts).
 if grep -qE 'require(s)? replacement|replacement propagated' <<<"${DIFF_REFUSED}"; then
   printf '%s\n' "${DIFF_REFUSED}" >&2
   echo "FAIL: the refused cdkd diff --replace-resource still shows a replacement the deploy never plans (issue #7089)" >&2
@@ -166,9 +137,6 @@ fi
 echo "    OK: the diff blocks with the deploy's refusal and shows no replacement"
 
 echo "==> Phase 3: THE ARM -- a DisplayName change, planned as a replacement by --replace-resource"
-# PREMISE: the change alone is an in-place update of Topic, whose readers stay
-# unchanged in the plan (a type name also contains the word, so the readers'
-# absence is the load-bearing half).
 PLAN=$(env CDKD_TEST_PHASE=display node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
   printf '%s\n' "${PLAN}" >&2
   echo "FAIL: premise: cdkd diff failed" >&2
@@ -182,8 +150,6 @@ for reader in TopicArnParam Sub; do
     exit 1
   }
 done
-# go-to-k/cdkd#7089: `cdkd diff --replace-resource` previews the replacement
-# this deploy then makes: the target and its create-only reader replaced.
 set +e
 PREVIEW=$(env CDKD_TEST_PHASE=display node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --replace-resource Topic --fail-on destructive 2>&1)
@@ -195,9 +161,7 @@ grep -qF "Found 2 destructive change(s)" <<<"${PREVIEW}" || {
   echo "FAIL: cdkd diff --replace-resource Topic does not preview Topic and Sub replaced (issue #7089)" >&2
   exit 1
 }
-# By logical id: the destructive line ends `<logicalId> will|may be replaced`,
-# so the type `AWS::SNS::Topic` (which also contains the word) never matches.
-# The target WILL be replaced; its promoted reader MAY (a propagated ceiling).
+# Match by logical id: the type `AWS::SNS::Topic` also contains "Topic".
 for needle in "Topic will be replaced" "Sub (will|may) be replaced"; do
   grep -qE "[[:space:]]${needle}" <<<"${PREVIEW}" || { printf '%s\n' "${PREVIEW}" >&2; echo "FAIL: cdkd diff --replace-resource Topic does not list '${needle}' (issue #7089)" >&2; exit 1; }
 done

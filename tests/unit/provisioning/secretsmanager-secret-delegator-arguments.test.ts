@@ -1,17 +1,6 @@
 /**
- * The `SecretsManagerSecretProvider` class keeps one delegator per method whose
- * body moved into `src/provisioning/providers/secretsmanager-secret/`
- * (go-to-k/cdkd#5835): each is `return f.call(this, <its own parameters>)`. A
- * delegator that swaps two same-typed arguments, drops one, calls a sibling's
- * body, or drops the result still type-checks.
- *
- * Every companion module that holds a moved method is replaced by spies here,
- * so each case observes the hand-off itself: the moved function is called
- * once, on the instance, with every argument in order, and the delegator
- * returns what it returned. The arity in the table is the moved function's own
- * parameter count (minus `this`), not the delegator's, so a delegator that
- * drops its last parameter fails here instead of shrinking the call.
- * (`shared.ts` holds free helpers no delegator reaches, so it stays real.)
+ * Arity is the moved function's own (minus `this`), so a delegator that drops its last parameter
+ * fails.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -20,7 +9,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ secretsManager }),
 }));
 
-/** Every exported function of a companion module, replaced by a spy. */
 async function spyAll(load: () => Promise<Record<string, unknown>>) {
   const actual = await load();
   return Object.fromEntries(
@@ -53,7 +41,6 @@ import * as readState from '../../../src/provisioning/providers/secretsmanager-s
 
 type Module = Record<string, unknown>;
 
-/** [class method, companion module, moved function, the moved function's arity]. */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
   ['refuseCreate', create, 'createPreflight', 4],
@@ -82,9 +69,6 @@ describe('SecretsManagerSecretProvider delegators hand every argument to the mov
   });
 
   it('covers every delegator the class has', () => {
-    // A method whose body is a `.call(this, ...)` hand-off is a delegator; a
-    // new one must be added to the table above. `(f<T>).call(this, ...)` is
-    // the generic `asPersisted` spelling of the same hand-off.
     const own = Object.getOwnPropertyNames(SecretsManagerSecretProvider.prototype).filter(
       (name) =>
         name !== 'constructor' &&
@@ -92,18 +76,14 @@ describe('SecretsManagerSecretProvider delegators hand every argument to the mov
           String((SecretsManagerSecretProvider.prototype as unknown as Module)[name])
         )
     );
-    // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(SecretsManagerSecretProvider.prototype).length).toBe(
-      // constructor, wrapCaughtError, operationSinks, getDriftUnknownPaths
-      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
+      // +6 covers the constructor and the class's own non-delegator methods.
       own.length + 6
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });
 
   it('every moved function the companions export is reached by a delegator', () => {
-    // A companion function no delegator names would be dead code, or a body
-    // reached around the class.
     for (const mod of MODULES) {
       const named = DELEGATORS.filter(([, m]) => m === mod).map(([, , fn]) => fn);
       const exported = Object.keys(mod).filter((k) => vi.isMockFunction(mod[k]));
@@ -112,8 +92,6 @@ describe('SecretsManagerSecretProvider delegators hand every argument to the mov
   });
 
   it('the moved bodies talk to the Secrets Manager client the constructor wired', () => {
-    // The bodies read `this.smClient`, so the field must still be the
-    // aggregated client's Secrets Manager instance, not a copy or a new one.
     expect(new SecretsManagerSecretProvider().smClient).toBe(secretsManager);
   });
 
@@ -133,7 +111,6 @@ describe('SecretsManagerSecretProvider delegators hand every argument to the mov
       expect(target).toHaveBeenCalledTimes(1);
       expect(target.mock.calls[0]).toEqual(args);
       expect(target.mock.contexts[0]).toBe(provider);
-      // No other moved body ran: the delegator reached its own function only.
       for (const spy of allSpies()) if (spy !== target) expect(spy).not.toHaveBeenCalled();
     });
   }

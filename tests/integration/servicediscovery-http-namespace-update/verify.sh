@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- a Cloud Map service in an HTTP namespace keeps deploying when
-# its Description changes (issue 6484).
-#
-# AWS refuses UpdateService for such a service, and CloudFormation reports the
-# update as applied while changing nothing. Phases: deploy -> change only the
-# Description: the deploy succeeds and warns, AWS keeps the old value, and the
-# state record says the old value -> no drift -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard stops a shell "command not found" from matching the not-found signature and
+# passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -39,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdServiceDiscoveryHttpNamespaceUpdate"
@@ -65,7 +49,6 @@ cleanup() {
     destroy_out=$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -102,8 +85,6 @@ UPDATE_RC=$?
 set -e
 printf '%s\n' "${UPDATE_OUT}"
 [ "${UPDATE_RC}" -eq 0 ] || { echo "FAIL: the Description-only deploy exited ${UPDATE_RC}; it must go on as in CloudFormation" >&2; exit 1; }
-# The warning names the service on the same line as cdkd's own wording; the
-# sentinel catches a reworded warning that still names the service.
 WARN_LINE=$(grep -F 'Cloud Map cannot update service HttpService' <<<"${UPDATE_OUT}" || true)
 if ! grep -qF 'HTTP (API-only) namespace' <<<"${WARN_LINE}"; then
   echo "FAIL: the deploy did not warn that the HTTP-namespace service could not be updated" >&2
@@ -157,8 +138,6 @@ echo "==> Phase 4: destroy + gone-probes"
 env CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "service ${SERVICE_ID} survived destroy" \
   aws servicediscovery get-service --id "${SERVICE_ID}" --region "${REGION}"
-# Cloud Map deletes a namespace asynchronously; each poll goes through
-# gone_probe, so a throttle or auth error hard-fails instead of reading as gone.
 NS_GONE=0
 for _ in $(seq 1 24); do
   if gone_probe aws servicediscovery get-namespace --id "${NAMESPACE_ID}" --region "${REGION}"; then

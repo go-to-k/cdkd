@@ -1,44 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control update of a Verified Access endpoint beside an
-# undeclared SseSpecification AWS kept (go-to-k/cdkd#8729).
-#
-# Cloud Control builds an update request from its read model, which still holds
-# the endpoint's SseSpecification after the template dropped it (AWS keeps the
-# key, as under CloudFormation). Removing the endpoint's policy then sent that
-# SseSpecification along, and EC2 failed the update with "An internal error has
-# occurred" (HTTP 500). CloudFormation's template-only request completes it: the
-# policy ends disabled and empty, the key kept. cdkd now re-sends an unnamed
-# refusal once without the undeclared members whose removal
-# CC_TOP_LEVEL_REMOVALS records as kept (#8735).
-#
-# Phases (each endpoint create / delete takes about 20 minutes):
-#   1. Deploy the endpoint with SseSpecification and a policy; assert it is on
-#      the Cloud Control route, encrypted with the key, the policy enabled.
-#   2. CDKD_TEST_STEP=sse-dropped: assert the deploy succeeds in place and AWS
-#      keeps the key.
-#   3. CDKD_TEST_STEP=policy-dropped: assert the deploy succeeds in place (a
-#      pre-fix run fails here with "An internal error has occurred" and the
-#      FAIL line names #8729), the policy is disabled and empty, and AWS keeps
-#      the key.
-#   4. Destroy; assert the endpoint, group, instance, trust provider and the
-#      state file are gone and the key is pending deletion.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description turning "command not found"
+# into a false "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -67,11 +31,10 @@ STACK="CdkdVerifiedAccessEndpointPolicyExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# The tag every Verified Access resource and the VPC carry, and the key's alias
-# (lib/verified-access-endpoint-policy-stack.ts): the fixture's deterministic handles.
+# Must match the tag and KMS alias in lib/verified-access-endpoint-policy-stack.ts.
 TAG_VALUE="verified-access-endpoint-policy"
 KEY_ALIAS="alias/cdkd-integ-va-endpoint-policy"
-# The endpoint create / delete takes about 20 minutes; Cloud Control's wait must outlast it.
+# The endpoint takes about 20 minutes to create or delete; Cloud Control's wait must outlast it.
 TIMEOUTS=(--resource-timeout AWS::EC2::VerifiedAccessEndpoint=60m)
 DEPLOY_LOG="${TMPDIR:-/tmp}/cdkd-8729-va-endpoint.$$.log"
 
@@ -81,7 +44,7 @@ tagged() { # usage: tagged <describe-verb> <list key> <id key> -> ids carrying t
   aws ec2 "$1" --region "${REGION}" --filters "Name=tag:cdkd-integ,Values=${TAG_VALUE}" \
     --query "$2[].$3" --output text
 }
-# A deleted endpoint stays listed for a while (status `deleted`): never counted.
+# A deleted endpoint stays listed for a while with status `deleted`.
 endpoint_ids() {
   aws ec2 describe-verified-access-endpoints --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${TAG_VALUE}" \
@@ -99,12 +62,11 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DEPLOY_LOG}"
-  # Accepting arm first: the tag value is a literal, but the guard keeps an
-  # edit that empties it from sweeping every Verified Access resource.
+  # Keep this guard: an emptied TAG_VALUE must not sweep every Verified Access resource.
   case "${TAG_VALUE}" in
     verified-access-?*)
-      # Re-sent each round: a delete sent while a crashed run's endpoint is
-      # still pending or updating is refused, and would leak everything below.
+      # Re-send the delete each round: it is refused while an endpoint is still pending or
+      # updating.
       for _ in $(seq 1 60); do
         LEFT="$(aws ec2 describe-verified-access-endpoints --region "${REGION}" \
           --filters "Name=tag:cdkd-integ,Values=${TAG_VALUE}" \
@@ -207,7 +169,6 @@ deploy_step() { # usage: deploy_step <step or empty>; exit status of the deploy,
   return "${rc}"
 }
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy the endpoint with SseSpecification and a policy (about 20 minutes)"
 if ! deploy_step ""; then
   echo "FAIL: the initial deploy failed" >&2
@@ -238,7 +199,6 @@ case "${P1_POLICY}" in
 esac
 echo "    endpoint ${ENDPOINT_ID} on the Cloud Control route, encrypted, policy enabled"
 
-# --- Phase 2: drop SseSpecification ------------------------------------------
 echo "==> Phase 2: drop SseSpecification (AWS keeps the key)"
 if ! deploy_step sse-dropped; then
   echo "FAIL: the SseSpecification removal failed" >&2
@@ -254,7 +214,6 @@ if [ "$(sse_of "${ENDPOINT_ID}")" != "${SSE_HELD}" ]; then
 fi
 echo "    SseSpecification removed from the template; AWS keeps the key"
 
-# --- Phase 3: drop the policy (go-to-k/cdkd#8729) ----------------------------
 echo "==> Phase 3: drop PolicyDocument and PolicyEnabled beside the undeclared SseSpecification"
 if ! deploy_step policy-dropped; then
   if grep -q 'An internal error has occurred' "${DEPLOY_LOG}"; then
@@ -282,14 +241,12 @@ if [ "$(sse_of "${ENDPOINT_ID}")" != "${SSE_HELD}" ]; then
   echo "FAIL (issue #8729): SseSpecification is '$(sse_of "${ENDPOINT_ID}")', expected the kept '${SSE_HELD}'" >&2
   exit 1
 fi
-# The arm guards the #8729 re-send only while AWS still refuses the first request.
 if ! grep -q 'whose removal AWS is measured to ignore' "${DEPLOY_LOG}"; then
   echo "FAIL: premise gone: the policy removal succeeded without the #8729 re-send; re-measure the endpoint and retire or re-target this arm" >&2
   exit 1
 fi
 echo "    policy removed in place: disabled and empty; AWS keeps the key, as CloudFormation"
 
-# --- Phase 4: destroy --------------------------------------------------------
 echo "==> Phase 4: destroy (about 20 minutes)"
 GROUP_ID="$(group_ids)"
 INSTANCE_ID="$(instance_ids)"

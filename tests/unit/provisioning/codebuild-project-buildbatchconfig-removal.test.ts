@@ -38,7 +38,6 @@ import { CodeBuildProvider } from '../../../src/provisioning/providers/codebuild
 const PROJECT = 'my-project';
 const TYPE = 'AWS::CodeBuild::Project';
 
-/** The minimum a CodeBuild project template needs to map cleanly. */
 const BASE = {
   ServiceRole: 'arn:aws:iam::0:role/build',
   Artifacts: { Type: 'NO_ARTIFACTS' },
@@ -57,13 +56,8 @@ const BATCH_CONFIG = {
 };
 
 /**
- * The single UpdateProject input of the update.
- *
- * Asserts exactly ONE was sent: a `.find` would silently hide a second
- * UpdateProject, and returning `undefined` when none was sent would make
- * every `toBeUndefined()` assertion below — including the CFn-parity
- * retention pins — pass vacuously against an implementation that stops
- * issuing the call at all.
+ * The length check keeps the `toBeUndefined()` retention pins from passing when no `UpdateProject`
+ * is sent.
  */
 function updateProjectInput(): Record<string, unknown> {
   const calls = mockSend.mock.calls.filter((c) => c[0] instanceof UpdateProjectCommand);
@@ -71,7 +65,6 @@ function updateProjectInput(): Record<string, unknown> {
   return calls[0]![0].input as Record<string, unknown>;
 }
 
-/** The single CreateProject input of the create, or undefined. */
 function createProjectInput(): Record<string, unknown> | undefined {
   const call = mockSend.mock.calls.find((c) => c[0] instanceof CreateProjectCommand);
   return call?.[0].input as Record<string, unknown> | undefined;
@@ -81,14 +74,12 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
   let provider: CodeBuildProvider;
 
   beforeEach(() => {
-    // clearAllMocks (NOT resetAllMocks) — reset would wipe the module-mock
-    // client constructor's implementation and every send would explode.
+    // clearAllMocks, not resetAllMocks: reset wipes the mocked client constructor's
+    // implementation.
     vi.clearAllMocks();
     mockSend.mockResolvedValue({ project: { name: PROJECT, arn: `arn:aws:codebuild:::${PROJECT}` } });
     provider = new CodeBuildProvider();
   });
-
-  // ─── The #1157-pattern trio ──────────────────────────────────────────
 
   it('removed: dropping BuildBatchConfig sends an EMPTY object, the only shape that clears it', async () => {
     const previous = { ...BASE, BuildBatchConfig: BATCH_CONFIG };
@@ -96,15 +87,10 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
 
     await provider.update('P', PROJECT, TYPE, desired, previous);
 
-    // Live CFn A/B 2026-08-10: a real CFn removal update left the project
-    // reporting `buildBatchConfig: null`, and `--build-batch-config '{}'`
-    // is what reproduced that. An OMITTED field is the merge-semantics
-    // no-op this issue tracks, so `{}` — not `undefined` — is required.
+    // CodeBuild merges omitted fields, so only `{}`, not `undefined`, clears `buildBatchConfig`
+    // (what CFn removal does).
     const batch = updateProjectInput()['buildBatchConfig'] as Record<string, unknown> | undefined;
     expect(batch).toBeDefined();
-    // Every member undefined => the SDK serializes the empty object AWS
-    // needs; asserting the members individually pins that nothing from the
-    // previous side leaked back in.
     expect(batch?.['serviceRole']).toBeUndefined();
     expect(batch?.['timeoutInMins']).toBeUndefined();
     expect(batch?.['combineArtifacts']).toBeUndefined();
@@ -121,8 +107,7 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
   });
 
   it('kept: a desired BuildBatchConfig passes through with its members mapped', async () => {
-    // A build-status-reporting source: CodeBuild accepts BatchReportMode only
-    // there (go-to-k/cdkd#7729).
+    // CodeBuild accepts BatchReportMode only on a source that reports build status.
     const source = { Type: 'GITHUB', Location: 'https://github.com/o/r', ReportBuildStatus: true };
     const previous = { ...BASE, Source: source, BuildBatchConfig: BATCH_CONFIG };
     const desired = {
@@ -141,29 +126,14 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
     });
   });
 
-  // ─── The reset must not leak onto CREATE ─────────────────────────────
-
   it('create: an absent BuildBatchConfig stays absent (the reset is update-only)', async () => {
-    // `{}` on create would declare an empty batch config on a project that
-    // never asked for one — the reset exists to mirror a CFn REMOVAL, and
-    // a create has no previous side to have removed anything from.
     await provider.create('P', TYPE, { ...BASE });
 
     expect(createProjectInput()?.['buildBatchConfig']).toBeUndefined();
   });
 
-  // ─── CFn-parity retention pins (live A/B 2026-08-10) ────────────────
-  //
-  // CloudFormation RETAINS the other seven optional fields on removal:
-  // Description / TimeoutInMinutes / QueuedTimeoutInMinutes /
-  // ConcurrentBuildLimit / AutoRetryLimit / Cache / LogsConfig all kept
-  // their customized values through a real CFn removal update, because
-  // CFn's own handler omits them from UpdateProject and CodeBuild merges.
-  // cdkd's pass-through is therefore PARITY, not a bug. These pins make a
-  // future "reset them too" change a conscious decision requiring a fresh
-  // CFn A/B — each of those fields HAS a working clear sentinel (`''`, 60,
-  // 480, -1, 0, `NO_CACHE`, cloudWatchLogs ENABLED), so the reset would be
-  // easy to write and wrong.
+  // CFn retains these seven fields on removal, though each has a working clear value; do not reset
+  // them without a fresh CFn A/B test.
   it('parity: removing the OTHER seven optional fields sends undefined (CFn retains them)', async () => {
     const previous = {
       ...BASE,
@@ -190,10 +160,6 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
   });
 
   it('positive polarity: the seven retained fields DO map through when present', async () => {
-    // The retention pins above are negative-only assertions on string keys,
-    // so a rename or typo in the SDK member name would vacuate them while
-    // still "passing". This asserts the same seven keys carry their values
-    // on the normal update path, which is what makes those pins meaningful.
     const previous = { ...BASE };
     const desired = {
       ...BASE,
@@ -217,24 +183,18 @@ describe('CodeBuildProvider BuildBatchConfig removal reset (issue #1160)', () =>
     expect(input['autoRetryLimit']).toBe(3);
     expect(input['cache']).toMatchObject({ type: 'LOCAL', modes: ['LOCAL_CUSTOM_CACHE'] });
     expect(input['logsConfig']).toMatchObject({ cloudWatchLogs: { status: 'DISABLED' } });
-    // `restrictions` has no other positive write-side test in the repo, so
-    // the removal suite's reference to it would otherwise assert nothing.
     expect(input['buildBatchConfig']).toMatchObject({
       restrictions: { maximumBuildsAllowed: 7 },
     });
   });
 
   it('rollback replay: reverting to a state without the block clears it', async () => {
-    // `rollback-executor.ts` replays with the HISTORICAL bag as the desired
-    // side. A failed deploy that ADDED a batch config must have it cleared
-    // on the way back, not silently kept.
     const historical = { ...BASE };
     const attempted = { ...BASE, BuildBatchConfig: BATCH_CONFIG };
 
     await provider.update('P', PROJECT, TYPE, historical, attempted);
 
-    // `toEqual({})` rather than `toMatchObject({})` — the latter matches ANY
-    // object and would assert nothing beyond the `toBeDefined()` above.
+    // `toEqual({})`, not `toMatchObject({})`, which matches any object.
     expect(updateProjectInput()['buildBatchConfig']).toEqual({});
   });
 

@@ -1,11 +1,4 @@
-/**
- * Renders the body of the weekly "re-measure these CloudFormation verdicts"
- * issue from `cfn-verdicts.ts` (go-to-k/cdkd#8006), for
- * `.github/workflows/cfn-verdict-staleness.yml`.
- *
- * Prints nothing when no row is due, which the workflow reads as "close the
- * issue". `--today YYYY-MM-DD` replaces the clock, for tests.
- */
+/** Prints nothing when no row is due; the workflow reads empty output as "close the issue". */
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CFN_VERDICTS, MAX_AGE_DAYS, ageInDays, staleVerdicts, type CfnVerdict } from './cfn-verdicts.ts';
@@ -18,7 +11,6 @@ function age(row: CfnVerdict, today: string): string {
   return row.measuredOn === null ? 'never dated' : `${row.measuredOn} (${ageInDays(row.measuredOn, today)} days)`;
 }
 
-/** The issue body for `today`, or `''` when nothing is due. */
 export function renderStaleVerdictIssue(rows: readonly CfnVerdict[], today: string): string {
   const stale = staleVerdicts(rows, today);
   if (stale.length === 0) return '';
@@ -43,7 +35,6 @@ export function renderStaleVerdictIssue(rows: readonly CfnVerdict[], today: stri
   return `${lines.join('\n')}\n`;
 }
 
-/** A real calendar day as `YYYY-MM-DD`: `2025-13-40` matches the shape but is no date. */
 export function isCalendarDay(text: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const time = Date.parse(`${text}T00:00:00Z`);
@@ -51,10 +42,8 @@ export function isCalendarDay(text: string): boolean {
 }
 
 /**
- * `import.meta.url === \`file://${argv[1]}\`` misses a symlinked or
- * space-containing path and prints nothing, which the workflow reads as
- * "nothing due" and closes the issue (`check-withretry-interrupt.ts` has the
- * same helper).
+ * Comparing import.meta.url to `file://argv[1]` misses symlinked or spaced paths, printing
+ * nothing, which closes the issue.
  */
 function isMainModule(): boolean {
   const entry = process.argv[1];

@@ -1,68 +1,4 @@
 #!/usr/bin/env node
-/**
- * scripts/build-scenario-coverage-matrix.ts
- *
- * Builds a `(canonical real-AWS scenario tag) -> (integ fixture)`
- * coverage map by reading per-fixture sidecar `.scenarios.json` files
- * and producing a markdown + json report.
- *
- * Mirrors the structural shape of build-integ-coverage-matrix.ts (the
- * provider-coverage Phase 1 tool). Differences:
- *
- *   - Phase 1 (provider-coverage) covers "did anyone exercise THIS AWS
- *     resource type at all?" — axis is the type registry.
- *   - Phase 2B (this script) covers "did anyone exercise THIS real-AWS
- *     regression pattern?" — axis is a curated taxonomy of patterns
- *     cdkd has historically broken (Lambda ENI release, NAT GW cleanup,
- *     cross-stack ImportValue, etc.).
- *
- * The two are complementary: a fixture can register-cover the AWS::Lambda
- * type without exercising the VPC-Lambda-ENI-release pattern, and a
- * pattern can affect multiple resource types at once.
- *
- * Inputs:
- *   - tests/integration/<fixture>/.scenarios.json (optional):
- *       { "scenarios": ["vpc-lambda-eni-release", "nat-gateway-cleanup"] }
- *     Empty `[]` = "intentionally no canonical scenario applies".
- *     Absent file = "not yet annotated"; surfaced as un-annotated.
- *   - KNOWN_SCENARIOS (this file): the canonical taxonomy. Each entry
- *     has a one-line description. A sidecar tag not in this set is
- *     rejected at parse time as a typo.
- *
- * Outputs:
- *   - docs/_generated/scenario-coverage.json: machine-readable matrix.
- *   - docs/scenario-coverage.md:              markdown report.
- *
- * Run from the repo root:
- *   node --experimental-strip-types scripts/build-scenario-coverage-matrix.ts
- *   (or: vp run scenario-coverage)
- *
- * Why a visibility report and not a commit-time gate:
- *   - Many cdkd fixtures legitimately exercise no canonical scenario
- *     (they're per-service smoke tests). Gating commits on "every new
- *     fixture must tag a scenario" would force false annotations or
- *     add per-fixture allowlist friction.
- *   - The intended consumer is the contributor reviewing "does THIS
- *     real-AWS pattern have a backstop?" — a question that benefits
- *     from a periodic regen + read rather than a fail-the-commit gate.
- *
- * CI auto-regen check (mirrors #399 for integ-coverage / #422 for
- * audit-provider-coverage): `vp run scenario-coverage` + `git diff
- * --quiet docs/_generated/scenario-coverage.json docs/scenario-coverage.md`
- * fails CI if a fixture sidecar was added without regenerating the
- * report. Wired in .github/workflows/ci.yml.
- *
- * Adding a new scenario:
- *   1. Add an entry to KNOWN_SCENARIOS with a one-line description.
- *   2. Tag the existing fixtures that exercise it (sidecar JSON or
- *      a new fixture).
- *   3. `vp run scenario-coverage` to regenerate.
- *
- * Removing a scenario (rare):
- *   - Remove from KNOWN_SCENARIOS. Any sidecar still referencing it
- *     will fail the parse-time validator on the next CI / pre-commit
- *     regen, surfacing the cleanup site list.
- */
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
@@ -79,22 +15,7 @@ const OUTPUT_JSON = join(REPO_ROOT, 'docs/_generated/scenario-coverage.json');
 const OUTPUT_MD = join(REPO_ROOT, 'docs/scenario-coverage.md');
 const SIDECAR_NAME = '.scenarios.json';
 
-/**
- * Canonical taxonomy of real-AWS regression patterns cdkd has
- * historically broken or that warrant explicit backstops. Each tag
- * names a CONCRETE failure mode, not a service. Adding a tag should
- * answer the question "what bug would surface if the only fixture
- * carrying this tag stopped exercising it?".
- *
- * Tag naming convention:
- *   - lowercase-hyphenated.
- *   - prefix the affected subsystem when the scope is local (`local-`,
- *     `state-`, `multi-stack-`).
- *   - describe the PATTERN, not the resource type (e.g.
- *     `vpc-lambda-eni-release`, not `lambda-vpc-config`).
- */
 const KNOWN_SCENARIOS: Record<string, string> = {
-  // ---- Real-AWS DAG / eventual-consistency patterns ----
   'vpc-lambda-eni-release':
     'Lambda hyperplane ENI cleanup after DeleteFunction (5-30 min eventually consistent).',
   'nat-gateway-cleanup':
@@ -114,13 +35,11 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'cdk-defensive-vpc-deps-relax':
     'CDK-defensive route DependsOn relaxation for VPC Lambda parallelization.',
 
-  // ---- Intrinsic-function resolution patterns ----
   'intrinsic-hard-arg-shapes':
     'Resolver correctness on the harder / less-common intrinsic arg shapes feeding real resource values: `Fn::Select` over a list-returning intrinsic (`Fn::GetAZs` / `Fn::Split`), `Fn::FindInMap` enhanced 4th-arg `{DefaultValue}` + `Ref`-driven top key, `Fn::GetAtt` with a `Ref`-valued attribute name, the `Fn::Sub` `${!Literal}` escape, `Fn::Base64` of an intrinsic, a triple-nested `Fn::If`-in-`Fn::Sub`-in-`Fn::Join`, and `Fn::Cidr` IPv6. Sibling of `intrinsics-torture` (which found bug #838).',
   'deep-getatt-chain-resolution':
     'Long GetAtt chain where each resource POST-CREATE attribute (ARN / generated name only known after the AWS create call) feeds the next resource property, spanning a SDK + CC-API type mix. A wrong / late attribute resolution on either path (SDK `attributes` write or CC-API stored attributes + `constructAttribute` fallback) is pinpointed by the failing link. Critical hop: an unregistered CC-API type (`AWS::CloudWatch::CompositeAlarm`) whose `Arn` feeds downstream SDK-resource properties (issue: deep-getatt-chains fixture).',
 
-  // ---- Cross-stack reference patterns ----
   'multi-stack-getstackoutput':
     'Cross-stack `Fn::GetStackOutput` weak reference resolution (cdkd-specific, no CFn Export).',
   'getstackoutput-cross-region':
@@ -138,11 +57,9 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'sdk-ccapi-crossref-boundary':
     'Heterogeneous SDK-Provider <-> Cloud Control API routing in ONE stack with `Ref` / `Fn::GetAtt` cross-references crossing the boundary in BOTH directions — an SDK-routed consumer reads a CC-routed producer, AND a CC-routed consumer reads an SDK-routed producer — against two kinds of CC-provisioned resource: a type with no SDK provider (pure Cloud Control fallback, read-only attribute via the CC read-back) and an SDK-registered type moved onto Cloud Control with `--recreate-via-cc-api`. Neither depends on a property the SDK provider leaves unhandled. Also covers the CC delete path bypassing the SDK provider delete().',
 
-  // ---- Dynamic reference patterns ----
   'dynamic-reference-resolution':
     'CloudFormation dynamic references (`{{resolve:secretsmanager:...}}` / `{{resolve:ssm:...}}` / `{{resolve:ssm-secure:...}}`) resolved by cdkd itself (`resolveDynamicReferences`) BEFORE the property reaches the provider — JSON-key (`:SecretString:<key>`), whole-secret, and version-stage forms + plaintext SSM param; the deployed resource carries the RESOLVED value, never the literal token. Secret-bearing references are additionally REDACTED back to their expression in persisted state, decided by the parameter TYPE rather than the spelling: an `ssm:` reference to a SecureString parameter is redacted (issue #1901) while a String parameter beside it stays resolved. `ssm-secure:` is secret by SPELLING (issue #2482): its whole, embedded and `<name>:<version>` forms decrypt to the SecureString value and persist as the expression, with the parameter seeded out of band because CloudFormation cannot create a SecureString.',
 
-  // ---- Custom Resource patterns ----
   'custom-resource-async-poll':
     'Custom Resource backed by Lambda + cfn-response via S3 pre-signed URL polling.',
   'vpc-lambda-cr-race':
@@ -154,7 +71,6 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'deploy-force-quit-rollback':
     'Force-quit (two SIGINTs) and a closed terminal (a killed pseudo-terminal: SIGHUP, then EIO on every write) mid-deploy (#6894) — while a custom resource\'s 90 s update is in flight, the deploy exits after writing an `interrupted` rollback-journal segment (the completed updates, plus the in-flight custom resource as a failed operation); `cdkd force-unlock` + `cdkd rollback --force` put the SSM parameter, the SQS queue\'s visibility timeout and the Lambda environment back to v1.',
 
-  // ---- Migration patterns ----
   'export-to-cfn-handover':
     'cdkd → CloudFormation migration via 2-phase IMPORT changeset + phase-2 UPDATE.',
   'migrate-from-cfn-handover':
@@ -172,7 +88,6 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'cfn-macro-expansion':
     'CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`.',
 
-  // ---- Conditions / intrinsic-function patterns ----
   'conditions-and-if':
     'CloudFormation Conditions section + resource-level `Condition:` key + `Fn::If` / `Fn::Equals` / `Fn::And` / `Fn::Or` / `Fn::Not` evaluated by cdkd itself. Two deploys flip a CDK-context-driven CfnParameter Default so the SAME stack is asserted in both settings: condition-gated resource creation (PRESENT vs ABSENT on AWS), `Fn::If` property + tag branch values reaching AWS, and `Fn::If` -> `AWS::NoValue` genuinely OMITTING a property.',
   'raw-cfn-template-diff-parity':
@@ -180,7 +95,6 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'conditions-update-semantics':
     'Harder CloudFormation-Conditions-on-UPDATE semantics beyond the simple flip in `conditions-and-if` (which surfaced #840). A CDK-context phase flip (-c phase=a|b) redeploys the SAME stack in place and asserts: a resource that MOVES gating conditions (IsPhaseA-gated -> condition-false -> DELETED) and its reverse (IsPhaseB-gated absent -> CREATED); `Fn::If` -> `AWS::NoValue` REMOVING a nested property block (SQS RedrivePolicy) on an in-place UPDATE (same physical id, not a replacement); a condition-gated OUTPUT present vs absent in cdkd state outputs; a `DependsOn` to a condition-EXCLUDED resource being dropped (the depender still deploys); and a `Ref` to a condition-excluded resource living inside another condition-excluded resource (both pruned together, no dangling-ref crash).',
 
-  // ---- Drift / state patterns ----
   'drift-revert-roundtrip':
     'cdkd drift detection + `--revert` round-trip via each provider.update().',
   'warn-arm-effective-properties':
@@ -207,19 +121,8 @@ const KNOWN_SCENARIOS: Record<string, string> = {
     'End-to-end `cdkd import` adoption of a LIVE AWS resource: drop the resource from cdkd state with `cdkd orphan` (AWS untouched), re-adopt it with `cdkd import --resource <logicalId>=<physicalId>`, then destroy THROUGH the re-adopted record. Exercises the provider `import()` + `readCurrentState()` pair (the `observedProperties` baseline seeded post-import) and the selective-mode merge that must preserve unlisted sibling rows. Distinct from `nested-stack-migrate-from-cfn`, which covers the `--migrate-from-cloudformation` path; NO fixture covered the plain adopt mode before (issue #1090).',
   'legacy-bucket-name-fallback':
     'New region-free `cdkd-state-{account}` vs legacy `cdkd-state-{account}-{region}` bucket fallback resolution.',
-  // NOTE: `partial-create-cleanup` (post-`Create*` wiring failure issues
-  // best-effort `Delete*` before re-throwing — PRs #374 / #377 / #378 /
-  // #379 / #380) is INTENTIONALLY NOT a canonical scenario tag. The
-  // behavior is exercised end-to-end at the unit-test level
-  // (`tests/unit/provisioning/*-partial-create-cleanup.test.ts`, ~12
-  // providers covered), and mid-create-wiring failure injection on real
-  // AWS is impractical — there is no AWS-side way to deterministically
-  // reject `applyTags` / `PutIntegrationResponse` / `RegisterScalableTarget`
-  // mid-flight after the parent `Create*Command` already succeeded. Keeping
-  // the tag in the canonical taxonomy would surface as a permanent orphan
-  // on every regen, which dilutes the orphan-as-signal value of the
-  // matrix. The unit-test coverage IS the structural guarantee here; the
-  // matrix is the real-AWS regression layer above it.
+  // `partial-create-cleanup` is deliberately not a tag: real AWS cannot inject that failure, so it
+  // would stay a permanent orphan.
   'deletion-policy-retain':
     'DeletionPolicy: Retain skip on destroy (schema v5 recorded value wins over template).',
   'deletion-policy-snapshot':
@@ -257,17 +160,14 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'stack-level-tag-propagation-multitype':
     'STACK-LEVEL tags (`cdk.Tags.of(app/stack).add(k, v)`) propagate to ALL taggable resources across MANY types on BOTH the SDK-provider path (S3 / SNS / SQS / SSM Parameter / IAM Role / Logs LogGroup / Lambda / DynamoDB) AND the Cloud Control API path (Athena WorkGroup, no SDK provider). Each AWS type accepts tags in a DIFFERENT wire shape ({Key,Value}[] list vs { k: v } map vs the CC-API forwarder) — notably `AWS::SSM::Parameter.Tags` is a CFn MAP (the historical `Tags.map()` deploy-crash type per feedback_ssm_parameter_tags_is_a_map). verify.sh reads live AWS tags per type via that type-specific list/describe API and asserts ALL stack-level tags landed with the right value; a dropped tag FAILs naming the type. Also asserts post-deploy `cdkd drift` is clean (no #802 tag-list-reorder false positive).',
 
-  // ---- Multi-resource / broad-regression set ----
   'cross-cutting-deploy-destroy':
     'Broad real-AWS regression set (39+ resource VPC+NAT+CF+Lambda+SQS or comparable breadth). The run to make when a change is cross-cutting rather than feature-local.',
   'wide-dag-throttle-retry':
     'Wide (~100-resource: 80 SSM Parameters + 10 IAM Roles + 10 SNS Topics, 10-deep SSM Fn::Sub chain) single-stack burst deployed under a HIGH `--concurrency` to stress the concurrency limiter + event-driven DAG executor + throttle/retry classifier: a `TooManyRequests` / `Rate exceeded` / HTTP 429 during the burst must be RETRIED (deploy still succeeds) not fatal, the chained subset proves strict DAG ordering, and the destroy burst absorbs ~100 deletes with 0 orphans.',
 
-  // ---- Intrinsic-function resolution patterns ----
   'intrinsics-torture':
     "Stress-test of cdkd's hand-rolled intrinsic-function resolver (`src/deployment/intrinsic-function-resolver.ts` and `intrinsic-resolver/*.ts`), which resolves EVERY intrinsic itself instead of deferring to CloudFormation. Each harder intrinsic computes an `AWS::SSM::Parameter` Value read back + asserted against an independently-computed expected value: `Fn::Cidr` (carve a /16 into eight /24s), `Fn::FindInMap` (Mappings region/env lookup), `Fn::GetAZs` + `Fn::Select`, `Fn::Base64`, nested `Fn::Split` + `Fn::Select` + `Fn::Join`, deeply-nested two-arg `Fn::Sub` (literal-map var via `Fn::Join` + `${AWS::Region}` + `${Resource.Arn}` GetAtt), and the string pseudo-parameters (AccountId / Region / Partition / StackName / URLSuffix). Goes beyond the `intrinsic-functions` fixture (which covers only Ref / GetAtt / Join / Sub).",
 
-  // ---- Type-family-specific tricky patterns ----
   'globaltable-cross-region-replica':
     'DynamoDB GlobalTable cross-region replica add/remove serialization (AWS rejects multiple ReplicaUpdates per UpdateTable call).',
   'globaltable-billing-flip-with-gsi':
@@ -289,13 +189,11 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'eventsourcemapping-fresh-source-race':
     '`AWS::Lambda::EventSourceMapping` created against a FRESH source (SQS/Kinesis/DynamoDB-stream) + a FRESH execution role in the SAME deploy: the ESM create races source-readiness + role/policy propagation (cdkd dispatches with no level barrier), AND the orphan-ESM-on-redeploy collision class (a killed mid-deploy leaves an out-of-state ESM that collides on the next CREATE). The fixture pre-flight-scans for orphan ESMs by stack name, asserts the ESM reaches Enabled + actually delivers a probe message to the Lambda, and asserts no orphan ESM survives destroy.',
 
-  // ---- Asset-publishing patterns ----
   'docker-image-asset-ecr-publish':
     "cdkd's deploy-time Docker ASSET pipeline (`DockerAssetPublisher`): `docker build` of a local Dockerfile -> ECR auth -> `docker push` to the CDK-managed container-assets repo, then an `AWS::Lambda::Function` with `PackageType=Image` pointing at the pushed image. Distinct from the local-emulation container scenarios (which never touch AWS) — this verifies the real build+push happens during `cdkd deploy`, the image runs (Lambda invoke), and the pushed image is gone after destroy.",
   'multi-asset':
     "Asset-publishing layer under concurrency: MANY assets of TWO kinds publish in ONE `cdkd deploy` — 1 Docker image asset (`DockerAssetPublisher` -> ECR build+push, ARM_64-pinned) + 3 distinct multi-file directory assets (three distinct `FileAssetPublisher` S3 uploads, one per zip Lambda) + 1 generic `s3_assets.Asset` (a 4th S3 upload read back at runtime via cdkd-resolved bucket/key env). Exercises FileAssetPublisher + DockerAssetPublisher concurrency, ECR + S3 in one run, and asset-ref intrinsics. Each Lambda returns a DISTINCT marker so a cross-wired asset (wrong Code ref) fails the test — proving each distinct asset uploaded AND was wired to the correct Lambda. Clean destroy: all 4 Lambdas + OUR pushed ECR image (by tag) gone; the shared bootstrap container-assets repo + asset bucket objects persist by design.",
 
-  // ---- Local-execution patterns ----
   'local-lambda-rie-zip':
     '`cdkd local invoke` ZIP-runtime Lambda against the AWS Lambda Runtime Interface Emulator (RIE) container.',
   'local-lambda-rie-container':
@@ -323,7 +221,6 @@ const KNOWN_SCENARIOS: Record<string, string> = {
   'local-agentcore-from-state':
     '`cdkd local invoke-agentcore --from-state` end-to-end against a real-AWS deployed AgentCore Runtime — verifies the cdkd-port-specific 3-arg `createLocalStateProvider` shim resolves intrinsic-valued env vars (e.g. `Ref: <S3 bucket>`) against cdkd state after a real `cdkd deploy`.',
 
-  // ---- cdkd-owned asset storage / gc patterns ----
   'cdkd-asset-storage':
     'cdkd-owned asset storage lifecycle against real AWS: `cdkd bootstrap` creates the asset bucket + container repo + per-region marker (default or custom `--asset-bucket` / `--container-repo` names), deploy-time asset-mode detection + publish redirection into the marker-named storage, and `cdkd bootstrap --destroy` marker-driven teardown with zero residue (issues #1002 / #1007 / #1010 / #1011).',
   'cdkd-asset-storage-import':
@@ -340,7 +237,6 @@ interface ScenarioCoverageReport {
   knownScenarios: { tag: string; description: string }[];
   fixtures: {
     name: string;
-    /** true when a sidecar file exists, even if scenarios is []. */
     annotated: boolean;
     scenarios: string[];
   }[];
@@ -354,19 +250,6 @@ interface ScenarioCoverageReport {
   invalidTagSites: { fixture: string; tag: string }[];
 }
 
-/**
- * Read a single fixture's sidecar. Returns:
- *   - {kind: 'absent'} when the file does not exist (un-annotated).
- *   - {kind: 'present', scenarios: string[]} when the file parses.
- *   - {kind: 'malformed', reason: string} when the file exists but
- *     fails JSON / shape validation. Triggers a hard error in main()
- *     because a malformed sidecar is a contributor error worth
- *     surfacing loudly.
- *
- * The sidecar shape is `{ "scenarios": ["tag1", "tag2"] }`. Empty
- * `[]` is legal and means "intentionally no canonical scenario
- * applies to this fixture".
- */
 export type SidecarResult =
   | { kind: 'absent' }
   | { kind: 'present'; scenarios: string[] }
@@ -420,8 +303,6 @@ export function listFixtures(integDir: string = INTEG_DIR): string[] {
   if (!existsSync(integDir)) return [];
   return readdirSync(integDir)
     .filter((name) => {
-      // Ignore hidden directories (e.g. `.scratch/`, IDE folders); the
-      // matrix is scoped to real integ fixtures only.
       if (name.startsWith('.')) return false;
       const full = join(integDir, name);
       try {
@@ -468,7 +349,6 @@ export function buildReport(integDir: string = INTEG_DIR): ScenarioCoverageRepor
     );
   }
 
-  // Per-scenario coverage map.
   const perScenario = new Map<string, string[]>();
   for (const tag of knownScenarios) perScenario.set(tag, []);
   for (const f of fixtures) {
@@ -495,13 +375,6 @@ export function buildReport(integDir: string = INTEG_DIR): ScenarioCoverageRepor
     invalidTagSites,
   };
 }
-
-// `escapeCell` moved to `scripts/markdown-table.ts` (issue #2636): five more
-// generators had the same unescaped-prose defect this file's #2545 fix closed,
-// and the escape's contract — which characters it neutralises, and the ones it
-// deliberately leaves alone — is a single decision that copies drift away from
-// one character at a time. The full rationale lives in that module's doc
-// comment; the two call sites below keep the notes specific to THIS matrix.
 
 export function renderMarkdown(report: ScenarioCoverageReport): string {
   const descriptionByTag = new Map(report.knownScenarios.map((k) => [k.tag, k.description]));
@@ -546,7 +419,6 @@ export function renderMarkdown(report: ScenarioCoverageReport): string {
   lines.push('This report is a visibility tool, not a commit-time gate. Many cdkd fixtures legitimately exercise no canonical scenario, and forcing per-commit annotation would add friction without proportional value. Contrast with the provider-coverage matrix ([docs/integ-coverage.md](integ-coverage.md)) which IS gated because the "is every registered SDK Provider exercised?" question has a structural answer.');
   lines.push('');
 
-  // --- Orphan scenarios ---
   if (report.orphanScenarios.length > 0) {
     lines.push(`## Orphan scenarios (${report.orphanScenarios.length})`);
     lines.push('');
@@ -557,14 +429,6 @@ export function renderMarkdown(report: ScenarioCoverageReport): string {
     lines.push('| Scenario | Description |');
     lines.push('|---|---|');
     for (const tag of report.orphanScenarios) {
-      // Resolved from the REPORT, not from the `KNOWN_SCENARIOS` module global
-      // this loop used to read. Both carry the same string for every tag
-      // `buildReport` produces (`orphanScenarios` is a subset of
-      // `knownScenarios`), so the rendered page is unchanged — what changes is
-      // that `renderMarkdown` is now a function of its argument alone, which is
-      // what made this a SEPARATE emit site easy to miss when the sibling table
-      // was fixed. `?? ''` for a tag carried in neither list: it used to
-      // interpolate the literal string `undefined`.
       const desc = descriptionByTag.get(tag) ?? '';
       lines.push(`| \`${escapeCell(tag)}\` | ${escapeCell(desc)} |`);
     }
@@ -576,21 +440,12 @@ export function renderMarkdown(report: ScenarioCoverageReport): string {
     lines.push('');
   }
 
-  // --- Per-scenario coverage table ---
   lines.push(`## Per-scenario coverage (${report.knownScenarios.length} scenarios)`);
   lines.push('');
   lines.push('| Scenario | Description | Integ Fixture(s) |');
   lines.push('|---|---|---|');
   for (const entry of report.perScenarioCoverage) {
-    // Escaped AFTER composition, deliberately. The fixture name reaches the row
-    // TWICE — as the link label and inside the URL — and escaping only the
-    // label leaves a raw `|` in the href, which splits the row exactly the same
-    // way. Row SHAPE is the invariant this function owes its reader, so the
-    // whole cell is escaped and a fixture directory named with a `|` would ship
-    // a broken link rather than a broken table. No such directory exists (these
-    // are real names read off `tests/integration/`), and percent-encoding the
-    // href is the fix if one ever does. The `<br>` join carries no `|`; a join
-    // string that DID would have its own separator escaped here.
+    // Escape the whole cell, not just the link label: a `|` in the href would split the row too.
     const fixtures = entry.fixtures.length === 0
       ? '_(orphan)_'
       : entry.fixtures.map((f) => `[\`${f}\`](${githubTree(`tests/integration/${f}/`)})`).join('<br>');
@@ -600,7 +455,6 @@ export function renderMarkdown(report: ScenarioCoverageReport): string {
   }
   lines.push('');
 
-  // --- Un-annotated fixtures ---
   if (report.unannotatedFixtures.length > 0) {
     lines.push(`## Un-annotated fixtures (${report.unannotatedFixtures.length})`);
     lines.push('');
@@ -622,12 +476,6 @@ export function renderMarkdown(report: ScenarioCoverageReport): string {
   return lines.join('\n');
 }
 
-/**
- * True when the file is executed directly (`node scripts/build-...ts`),
- * false when imported by a test or another script. Mirrors the pattern
- * in scripts/build-integ-coverage-matrix.ts so importing the module
- * surface for unit tests does NOT trigger the matrix regeneration.
- */
 const isMainModule = (): boolean => {
   if (!process.argv[1]) return false;
   return resolve(process.argv[1]) === __filename;
@@ -645,10 +493,6 @@ function main(): void {
     );
   }
   mkdirSync(dirname(OUTPUT_JSON), { recursive: true });
-  // Strip `invalidTagSites` from the on-disk JSON: `main()` throws above
-  // on any non-empty value, so the committed snapshot would only ever
-  // carry `invalidTagSites: []` (dead field). The report shape keeps it
-  // for unit tests that exercise the validator surface directly.
   const { invalidTagSites: _, ...persistable } = report;
   writeFileSync(OUTPUT_JSON, JSON.stringify(persistable, null, 2) + '\n', 'utf8');
   writeFileSync(OUTPUT_MD, renderMarkdown(report), 'utf8');
@@ -670,5 +514,4 @@ if (isMainModule()) {
   }
 }
 
-// Internal exports for unit tests.
 export { KNOWN_SCENARIOS };

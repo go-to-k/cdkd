@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda Web Function revision replacement integ
-# (go-to-k/cdkd#4900).
-#
-# A code change replaces the AWS::Lambda::WebFunctionRevision. cdkd creates the
-# new revision while the endpoint still routes to the old one, which AWS
-# refuses to delete (409 ConflictException). Before #4900 the old revision was
-# left in AWS, untracked. Its delete now waits until the endpoint has moved --
-# the cleanup phase since #6397, or a retry after the DAG for a delete sent
-# inline -- so exactly one revision remains.
-#
-# The code object lives in a versioned bucket this script owns: a new object
-# version changes the revision's create-only BuildConfig.
-#
-# go-to-k/cdkd#4926 adds SDK providers for the revision and the endpoint. The
-# previous release (Cloud Control for both) deploys v1, so the records start
-# pinned to cc-api; this build's v2 deploy must move both to the SDK route
-# (the 'sdk-coverage' sticky exemption), and v3 runs SDK to SDK.
-#
-# go-to-k/cdkd#4978: a PerRegion endpoint's `Fn::GetAtt
-# RegionalEndpoints.<region>.DomainName` feeds an SSM parameter. The SDK
-# provider of 0.300.x did not record it and served the endpoint ARN; this build
-# records it on create / update, and heals a record 0.300.x created without it.
-# go-to-k/cdkd#4992 does the same for a path through an object-valued member
-# (`RegionalEndpoints.<region>.ScalingConfig.MaxEnvironments`, into a second
-# parameter), and records the whole map (`attrRegionalEndpoints`), which is
-# compared with what AWS reports.
-#
-# Both released binaries run before this build's first deploy (phase 1c): this build
-# writes state schema v13 (go-to-k/cdkd#5064), which no earlier release reads.
-# Phases 3 and 3b replace the revision three more times on the SDK route, each
-# leaving exactly one revision behind the same two endpoints.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdLambdaWebFunctionRevisionReplaceExample"
@@ -79,11 +37,10 @@ FN_ARN="arn:aws:lambda:${REGION}:${ACCOUNT}:web-function/${FN_NAME}"
 FN_MODEL="{\"FunctionName\":\"${FN_NAME}\"}"
 WORK="$(mktemp -d)"
 OLD_CDKD_VERSION="${OLD_CDKD_VERSION:-0.299.7}"
-# The last release whose SDK endpoint provider lacks the #4978 attributes.
+# Must stay a release whose SDK endpoint provider lacks the `RegionalEndpoints` attributes.
 PREFIX_CDKD_VERSION="${PREFIX_CDKD_VERSION:-0.300.2}"
 OLD_TMPDIR=""
 PREFIX_TMPDIR=""
-# The PerRegion endpoint's second region; the stack reads the same variable.
 case "${REGION}" in
   us-west-2) SECONDARY_REGION="us-east-2" ;;
   *) SECONDARY_REGION="us-west-2" ;;
@@ -91,16 +48,13 @@ esac
 export SECONDARY_REGION
 PARAM_NAME="/cdkd-integ/webfn-replace/regional-domain"
 MAX_ENVS_PARAM="/cdkd-integ/webfn-replace/regional-max-environments"
-# Phase 3b renames the PerRegion endpoint; the stack reads the same variable.
 export REGIONAL_ENDPOINT_NAME="regional"
 
-# Identifiers of every resource of a type under the web function.
 cc_ids() { # usage: cc_ids <type>
   aws cloudcontrol list-resources --type-name "$1" --resource-model "${FN_MODEL}" \
     --region "${REGION}" --query 'ResourceDescriptions[].Identifier' --output text
 }
 
-# Best-effort Cloud Control delete that waits for the request to settle.
 cc_delete() { ( # usage: cc_delete <type> <identifier>
   set +eu
   token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
@@ -189,7 +143,6 @@ aws s3api put-bucket-policy --bucket "${CODE_BUCKET}" --policy "{
   }]
 }"
 
-# Uploads an app answering <marker> and prints the new object version id.
 upload_code() { # usage: upload_code <marker>
   mkdir -p "${WORK}/$1"
   cat >"${WORK}/$1/index.js" <<EOF
@@ -212,7 +165,6 @@ deploy() { # usage: deploy <version-id> [cli.js]
     node "${2:-${LOCAL_DIST}}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1
 }
 
-# A field of a resource's state record.
 record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
   local json
   json="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
@@ -231,11 +183,6 @@ assert_route() { # usage: assert_route <phase> <provisionedBy>
   echo "    OK: Revision, Endpoint and RegionalEndpoint recorded provisionedBy=$2 after $1"
 }
 
-# A code change: the revision is replaced, and the old one is deleted only once
-# the endpoint has moved off it. Since go-to-k/cdkd#6397 the delete waits for
-# the cleanup phase; a delete still sent inline is refused while the endpoint
-# routes to the old revision and retried after the DAG (#4900). Either way the
-# old revision must not be deleted before the endpoint moved.
 assert_replaced() { # usage: assert_replaced <phase> <deploy-output> <old-revision>
   local out
   # The summary lines carry ANSI colors between the words the checks match.
@@ -248,9 +195,6 @@ assert_replaced() { # usage: assert_replaced <phase> <deploy-output> <old-revisi
     echo "FAIL: $1: the old revision's delete failed for good (#4900)" >&2
     exit 1
   fi
-  # Sentinel: the old revision's delete must have waited -- deferred to the
-  # cleanup phase, or refused inline and retried -- or the fixture passes
-  # without reaching the case where the endpoint still routes to it.
   if ! grep -qF "Old Revision ($3) is deleted after the rest of the deploy succeeds" <<<"${out}" \
     && ! grep -q 'Could not delete old Revision' <<<"${out}"; then
     if grep -qF "Deleting old Revision ($3)" <<<"${out}"; then
@@ -266,7 +210,6 @@ assert_replaced() { # usage: assert_replaced <phase> <deploy-output> <old-revisi
   fi
 }
 
-# The endpoint answers with the marker of the revision it routes to.
 assert_serves() { # usage: assert_serves <marker>
   local endpoint domain body=""
   endpoint="$(record Endpoint '.physicalId')" || return 1
@@ -285,8 +228,6 @@ assert_serves() { # usage: assert_serves <marker>
   echo "    OK: endpoint serves $1"
 }
 
-# The SSM parameter holds what `Fn::GetAtt RegionalEndpoints.<secondary>.DomainName`
-# resolved to; it must be the domain AWS reports for that region (#4978).
 regional_read() { # usage: regional_read <member-path>; prints the secondary region's member AWS reports
   aws lambda-web get-web-function-endpoint --function-name "${FN_NAME}" --endpoint-name "${REGIONAL_ENDPOINT_NAME}" --region "${REGION}" \
     --query "regionalEndpoints.\"${SECONDARY_REGION}\".$1" --output text
@@ -310,7 +251,6 @@ assert_regional_getatt() { # usage: assert_regional_getatt <phase>
     exit 1
   fi
   echo "    OK: $1: RegionalEndpoints.${SECONDARY_REGION}.DomainName resolved to ${got}"
-  # go-to-k/cdkd#4992: a path through an object member, and the whole map.
   local max_want max_got map_domain map_max
   max_want="$(regional_read scalingConfig.maxEnvironments)" || return 1
   case "${max_want}" in
@@ -325,7 +265,6 @@ assert_regional_getatt() { # usage: assert_regional_getatt <phase>
     exit 1
   fi
   echo "    OK: $1: RegionalEndpoints.${SECONDARY_REGION}.ScalingConfig.MaxEnvironments resolved to ${max_got}"
-  # The whole map (attrRegionalEndpoints) is served from the recorded object.
   map_domain="$(record RegionalEndpoint ".attributes.RegionalEndpoints[\"${SECONDARY_REGION}\"].DomainName")" || return 1
   map_max="$(record RegionalEndpoint ".attributes.RegionalEndpoints[\"${SECONDARY_REGION}\"].ScalingConfig.MaxEnvironments")" || return 1
   if [ "${map_domain}" != "${want}" ] || [ "${map_max}" != "${max_want}" ]; then
@@ -347,7 +286,6 @@ assert_one_revision() { # usage: assert_one_revision <phase>
   printf '%s\n' "${revisions}"
 }
 
-# Installs a release into <dir> and checks the binary reports that version.
 install_release() { # usage: install_release <dir> <version>
   local bin reported
   (cd "$1" && npm init -y >/dev/null && npm install --silent "@go-to-k/cdkd@$2" >/dev/null) || return 1
@@ -374,8 +312,7 @@ PREFIX_TMPDIR="$(mktemp -d)"
 install_release "${PREFIX_TMPDIR}" "${PREFIX_CDKD_VERSION}"
 PREFIX_BIN="${PREFIX_TMPDIR}/node_modules/@go-to-k/cdkd/dist/cli.js"
 
-# Every phase that runs a released binary comes FIRST: this build writes state
-# schema v13 (go-to-k/cdkd#5064), which no earlier release reads.
+# Released binaries must run first: this build writes state schema v13, which they cannot read.
 echo "==> Phase 1: deploy v1 with the previous release (Cloud Control)"
 V1="$(upload_code v1)"
 OUT="$(deploy "${V1}" "${OLD_BIN}")" || { echo "${OUT}"; echo "FAIL: phase 1 deploy" >&2; exit 1; }
@@ -388,10 +325,8 @@ assert_serves v1
 assert_regional_getatt 'phase 1'
 
 echo "==> Phase 1b: rename the PerRegion endpoint with ${PREFIX_CDKD_VERSION} (a record created without the #4978 attributes)"
-# A rename replaces the endpoint, so the release before the fix CREATES its
-# record; an update would keep the attributes an earlier deploy recorded. The
-# code is unchanged, so the revision and the other endpoint are not touched
-# and stay on Cloud Control for phase 2's move.
+# A rename replaces the endpoint, so the old release CREATES its record; an update would keep the
+# attributes an earlier deploy recorded.
 export REGIONAL_ENDPOINT_NAME="regional2"
 OUT="$(deploy "${V1}" "${PREFIX_BIN}")" || { echo "${OUT}"; echo "FAIL: phase 1b deploy" >&2; exit 1; }
 echo "${OUT}"
@@ -411,8 +346,6 @@ for id in Revision Endpoint; do
 done
 echo "    OK: Revision and Endpoint still recorded provisionedBy=cc-api"
 echo "    (${PREFIX_CDKD_VERSION} recorded the renamed PerRegion endpoint provisionedBy=$(record RegionalEndpoint '.provisionedBy'))"
-# Sentinel: the release before the fix serves the ARN, or phase 1c would pass
-# without the record lacking the attribute it heals.
 GOT="$(param_value)"
 case "${GOT}" in
   arn:aws:lambda:*) echo "    OK: ${PREFIX_CDKD_VERSION} resolved the GetAtt to the endpoint ARN (the #4978 bug)" ;;
@@ -441,12 +374,10 @@ if [ "${HAS_KEY}" != "false" ]; then
 fi
 
 echo "==> Phase 1c: deploy v1 again with this build, no change (heals the ${PREFIX_CDKD_VERSION} record)"
-# Nothing changes, so no provider rewrites the PerRegion endpoint's record:
-# only the heal can answer the GetAtt. Its first write of this stack (v13).
 OUT="$(deploy "${V1}")" || { echo "${OUT}"; echo "FAIL: phase 1c deploy" >&2; exit 1; }
 echo "${OUT}"
-# Stripped into a variable first: `grep -q` exiting on a match would give the
-# feeding `sed` SIGPIPE, and `pipefail` would turn the match into a miss.
+# Do not pipe `sed` into `grep -q`: its early exit SIGPIPEs `sed`, and `pipefail` turns a match
+# into a miss.
 OUT_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${OUT}")"
 if grep -qE 'RegionalEndpoint \(AWS::Lambda::WebFunctionEndpoint\) (updated|replaced|created)' <<<"${OUT_PLAIN}"; then
   echo "FAIL: phase 1c: the deploy wrote the PerRegion endpoint, so its record no longer needs the heal" >&2
@@ -469,9 +400,6 @@ done
 echo "    OK: Revision and Endpoint still recorded provisionedBy=cc-api"
 assert_serves v1
 
-# The revision replacement every later code change must repeat: replaced, the
-# old one's delete waiting until the endpoint moved, exactly one revision left, the old one
-# gone, the endpoints not recreated. Prints the remaining revision.
 replace_revision() { # usage: replace_revision <phase> <marker> <old-revision>
   local version out t0 rev
   # `|| exit 1` on each capture: `set -e` does not reach inside `$( )`.
@@ -491,7 +419,6 @@ replace_revision() { # usage: replace_revision <phase> <marker> <old-revision>
   printf '%s\n%s\n' "${version}" "${rev}"
 }
 
-# The endpoints keep their ARN (their physical id) across a code change.
 assert_endpoints_kept() { # usage: assert_endpoints_kept <phase>
   local ep rep
   ep="$(record Endpoint '.physicalId')" || return 1
@@ -507,8 +434,6 @@ echo "==> Phase 2: deploy v2 with this build (replaces the revision, leaves Clou
 R="$(replace_revision 'phase 2' v2 "${REV1}")"
 REV2="$(sed -n 2p <<<"${R}")"
 assert_route 'phase 2' sdk
-# The witness that the SDK provider addresses the endpoint Cloud Control
-# created (provisioning-sticky-routing.md): the update kept the AWS-minted ARN.
 assert_endpoints_kept 'phase 2'
 assert_serves v2
 assert_regional_getatt 'phase 2'
@@ -558,9 +483,7 @@ DRIFT_OUT="$(ENDPOINT_NAME=live CODE_BUCKET="${CODE_BUCKET}" CODE_KEY="${CODE_KE
   exit 1
 }
 echo "${DRIFT_OUT}"
-# Exit 0 also covers a resource drift could not compare (unsupported or
-# skipped), so require every resource of the stack to have been compared: the
-# role, the function, the revision, the two endpoints and the two parameters.
+# Drift exit 0 also covers unsupported or skipped resources, so require all 7 to be compared.
 DRIFT_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"${DRIFT_OUT}")"
 if ! grep -qF '(7 resources checked, 0 unsupported)' <<<"${DRIFT_PLAIN}"; then
   echo "FAIL: drift did not compare all 7 resources -- expected '(7 resources checked, 0 unsupported)'" >&2

@@ -1,30 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a bucket policy lost with a FAILED same-id recreate of its
-# bucket is restored by the next deploy (issue #4443).
-#
-# Phases: deploy on the SDK route -> the bucket's policy denies plain HTTP ->
-# THE FAILURE: recreate the fixed-name bucket on Cloud Control while the
-# sibling the policy waits on is refused by SSM, so the deploy fails after the
-# bucket and before the policy -> premise: the bucket really was re-created
-# without a policy -> the policy's state record is gone -> THE ARM: a plain
-# redeploy creates the policy again -> destroy + gone-probes.
-#
-# Before the fix the policy's record survived the failure, the redeploy diffed
-# it unchanged, and the bucket stayed open to plain HTTP while state recorded
-# the deny.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws`-first guard matters: a forgotten assert_gone description would hit "command not found"
+# and read as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdLostChildAfterFailedDeployExample"
@@ -63,8 +41,6 @@ state_json() {
   printf '%s' "${json}"
 }
 
-# The number of Deny statements on aws:SecureTransport=false in the bucket's
-# policy: 0 when the bucket has no policy at all.
 deny_statements() {
   local out
   if ! out=$(aws s3api get-bucket-policy --bucket "${BUCKET}" --region "${REGION}" \
@@ -136,21 +112,17 @@ FAIL_RC=$?
 set -e
 printf '%s\n' "${FAIL_OUT}"
 [ "${FAIL_RC}" -ne 0 ] || { echo "FAIL: premise: the phase 2 deploy succeeded; the sibling was meant to fail it" >&2; exit 1; }
-# cdkd shortens AWS's text to the exception class (#5271), so the class
-# name is what a refused value prints without --verbose.
+# Without --verbose cdkd shortens AWS's error to the exception class, so match the class name too.
 grep -qi 'allowedPattern\|failed to satisfy constraint\|ValidationException\|Sibling: ParameterPatternMismatchException' <<<"${FAIL_OUT}" || {
   echo "FAIL: premise: the phase 2 deploy failed for another reason than the sibling's refused value" >&2
   exit 1
 }
-# PREMISE: the bucket really was destroyed and re-created, and its policy
-# went with it -- witnessed by the policy being GONE (D1 below). CreationDate is
-# supporting evidence only: it is reported, not asserted, since its listing is
-# eventually consistent and a second-resolution clock.
+# CreationDate is only reported, its listing being eventually consistent; the missing policy is
+# the witness.
 CREATED1=$(aws s3api list-buckets --region "${REGION}" --query "Buckets[?Name=='${BUCKET}'].CreationDate" --output text)
 echo "    note: bucket CreationDate ${CREATED0:-<none>} -> ${CREATED1:-<none>}"
 D1=$(deny_statements)
 [ "${D1}" = "0" ] || { echo "FAIL: premise: the re-created bucket still holds ${D1} deny statement(s); the policy was not lost, so this run would not witness issue #4443" >&2; exit 1; }
-# The fix: the record of a policy AWS no longer has is dropped.
 HELD=$(state_json | jq -r --arg k "${POLICY_KEY}" '.resources | has($k)')
 [ "${HELD}" = "false" ] || { echo "FAIL: after the failed deploy state still records ${POLICY_KEY}, which AWS no longer has (issue #4443)" >&2; exit 1; }
 echo "    OK: deploy failed after the recreate; the lost policy's record is dropped"

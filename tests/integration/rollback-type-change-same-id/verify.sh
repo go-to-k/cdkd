@@ -1,31 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd rollback` orders a replacement that changed type and kept
-# its physical id as two resources (issue #8674).
-#
-# Phases: deploy (an IAM role and a managed policy attached to it) -> THE
-# FAILURE: swap the role for a user of the same name under the same construct
-# id (a type change, created first, the role's delete deferred) and move the
-# policy to the user while Breaker is refused by SSM, under --no-rollback ->
-# delete the old role out of band -> THE ARM: one `cdkd rollback` re-creates
-# the role, moves the policy back to it, deletes the user, and exits 0 ->
-# drift is clean -> destroy + gone-probes.
-#
-# Before the fix the rollback reverted the policy onto a role that did not
-# exist yet (exit 2), or kept the user because the restored role "held" its
-# name.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdRollbackTypeChangeSameIdExample"
@@ -116,8 +91,6 @@ grep -q 'Breaker: ParameterPatternMismatchException\|Failed to create SSM parame
   echo "FAIL: premise: the phase 2 deploy failed for another reason than Breaker's refused value" >&2
   exit 1
 }
-# PREMISE: the same logical id is now a user, under the same physical id, and
-# the old role's delete was deferred.
 [ "$(state_json | jq -r --arg k "${KEY}" '.resources[$k].resourceType + " " + .resources[$k].physicalId')" = "AWS::IAM::User ${NAME}" ] ||
   { echo "FAIL: premise: ${KEY} is not recorded as the user ${NAME} after the swap" >&2; exit 1; }
 grep -qF "Old ${KEY} (${NAME}) was not deleted: the deploy failed first" <<<"${FAIL_OUT}" ||
@@ -135,7 +108,6 @@ RB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET
 RB_RC=$?
 set -e
 printf '%s\n' "${RB_OUT}"
-# Sentinel: the replay took the re-create arm, so this run reaches the bug.
 grep -qF "the old resource of ${KEY} (${NAME}) is gone" <<<"${RB_OUT}" ||
   { echo "FAIL: premise: the rollback did not find the old role gone (wording drift?)" >&2; exit 1; }
 [ "${RB_RC}" -eq 0 ] || { echo "FAIL: cdkd rollback exited ${RB_RC}; the policy was reverted before the role was re-created (issue #8674)" >&2; exit 1; }

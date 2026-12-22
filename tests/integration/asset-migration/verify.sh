@@ -1,70 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd asset-migration integ (issue #1002 PR 2).
-#
-# End-to-end verification of the publish redirection + template rewrite that
-# activate once a region is opted into cdkd-owned asset storage:
-#
-#   Phase 1: deploy WITHOUT a bootstrap marker -> legacy mode: assets land in
-#            the CDK bootstrap bucket, state records cdk-hnb659fds-* names.
-#   Phase 2: `cdkd bootstrap`, then `cdkd diff` -> the pending one-time
-#            migration diff shows the cdkd-assets repointing (§7.1).
-#   Phase 3: deploy -> assets publish to the cdkd bucket, every reference
-#            repoints IN PLACE (parent Lambda Code, s3_assets env-var URL via
-#            GetFunctionConfiguration, nested child Lambda Code), and the
-#            function still invokes.
-#   Phase 4: deploy --use-cdk-bootstrap-assets -> properties repoint BACK to
-#            the CDK bucket (per-app opt-out honored); a normal deploy then
-#            repoints to cdkd again (flip-flop is churn, never breakage §9).
-#   Phase 5 (Docker daemon available): deploy the image stack -> the image
-#            pushes to cdkd-container-assets-* and Lambda pulls it from there.
-#   Phase 6 (issue 1652): the IMPORT-driven migration, which is a different
-#            bug class from phases 1-4. A stack is deployed by the UPSTREAM
-#            `cdk deploy` (so AWS holds cdk-<qualifier>-assets-* everywhere),
-#            adopted with `cdkd import --migrate-from-cloudformation` while
-#            the region is in cdkd-assets mode, and then:
-#              - `cdkd diff` MUST report a real UPDATE on the
-#                `AWS::IAM::Policy` that BucketDeployment grants on the asset
-#                bucket. Pre-1652 the import baked the REWRITTEN bucket into
-#                state, both diff sides agreed, the change classified
-#                NO_CHANGE and the live grant was never corrected;
-#              - state MUST carry the pre-rewrite `cdk-*` value;
-#              - `cdkd deploy` MUST leave the LIVE policy document naming the
-#                cdkd asset bucket (read back with `iam get-role-policy`).
-#            The deploy-driven migration in phases 1-4 was never affected by
-#            1652 — state there already held the old names.
-#   Phase 7: destroy everything, sweep log groups, delete marker + storage.
-#
-# SAFETY NOTE (issue #4063): this fixture opts the region into cdkd asset
-# storage and DELETES the default-named storage (marker
-# cdkd-bootstrap/{region}.json, bucket cdkd-assets-{account}-{region}, repo
-# cdkd-container-assets-{account}-{region}) on exit, so it must only run in a
-# region that has none of the three (pick one via AWS_REGION). `cleanup`
-# deletes that storage only while STORAGE_OWNED=1, and the only line setting it sits
-# directly after the ownership guard has PASSED: all three probed absent
-# through the tri-state gone_probe, so a throttled or denied probe refuses the
-# run instead of reading as "absent". Every exit before that point runs no trap at
-# all (the traps are armed after the guard); only the explicit `cleanup
-# prerun` pass runs before it, stack-scoped.
-# The guard cannot see storage another actor creates in the region after it
-# passes, so never run a second copy of this fixture, or a deploy that may
-# auto-create asset storage, in the same region concurrently.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
+# Deletes the region's default asset storage on exit: never run alongside another copy or a deploy
+# that may auto-create it in the same region.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe: 0 = not found, 1 = exists, other errors are fatal. The `aws` first-arg check stops
+# "command not found" passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -85,18 +26,15 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdAssetMigrationStack"
 IMAGE_STACK="CdkdAssetMigrationImageStack"
-# Issue 1652 import leg — deployed by the UPSTREAM cdk CLI, adopted by cdkd.
 IMPORT_STACK="CdkdAssetMigrationImportStack"
 REGION="${AWS_REGION:-us-east-1}"
 MARKER_KEY="cdkd-bootstrap/${REGION}.json"
 
-# Resolved during phase 6; referenced by cleanup, so seed them for `set -u`.
 SITE_BUCKET=""
 IMPORT_ROLE=""
 IMPORT_POLICY=""
@@ -108,40 +46,19 @@ CDK_BUCKET="cdk-hnb659fds-assets-${ACCOUNT_ID}-${REGION}"
 CDKD_BUCKET="cdkd-assets-${ACCOUNT_ID}-${REGION}"
 CDKD_REPO="cdkd-container-assets-${ACCOUNT_ID}-${REGION}"
 
-# 1 only once the ownership guard below has passed (see the SAFETY NOTE).
+# Set to 1 only after the ownership guard passes; cleanup deletes asset storage only then.
 STORAGE_OWNED=0
 
 cleanup() {
-  # The asset-storage deletion runs only when the ownership guard has passed
-  # (STORAGE_OWNED=1) AND this is not the "prerun" pass; every other call
-  # cleans stack-scoped leftovers only.
   echo "==> Cleanup: dropping stacks${1:+ (stack-scoped only)}"
   set +eu
   [ -n "${DIFF_JSON_FILE:-}" ] && rm -f "${DIFF_JSON_FILE}"
-  # Phase 6f rewrites this COMMITTED file to change the asset hash; restore it
-  # unconditionally so a crashed run does not leave the worktree dirty and the
-  # next run starts from the v1 body its own assertion expects.
+  # Phase 6f rewrites this committed file; always restore the v1 body, which the next run asserts.
   printf '%s\n%s\n' \
     '<!doctype html><title>cdkd asset-migration import leg</title>' \
     'cdkd asset-migration import marker v1' > site/index.html 2>/dev/null
-  # EMPTY the destination bucket BEFORE `state destroy` runs, not after. Between
-  # 6c and 7b the SiteBucket holds index.html, and cdkd refuses to delete a
-  # non-empty bucket without the auto-delete opt-in (the issue 1340 data guard)
-  # — so a crash anywhere in phase 6 would abort that destroy and orphan the
-  # handler Lambda, its role, the inline policy and the custom resource. The
-  # `rb --force` further down removes only the bucket, and the CloudFormation
-  # stack is already retired by then, so nothing else would collect them.
-  # `rm --recursive`, not `rb`: the bucket itself must survive for cdkd to
-  # delete, since deleting it is what is being verified.
-  # `SITE_BUCKET` is only assigned in phase 6, so a crash during 6a's minutes-long
-  # `cdk deploy` — and EVERY `cleanup prerun` of a later run — reaches here with it
-  # empty while the bucket exists and holds index.html. Skipping the empty there is
-  # not cosmetic: `state destroy` then fails on the non-empty bucket (state is
-  # preserved on partial failure), and the unconditional `s3 rm cdkd/${IMPORT_STACK}/`
-  # further down wipes the state record anyway — so the handler Lambda, its role, the
-  # inline policy and the custom resource are orphaned with nothing left pointing at
-  # them. Resolve the name first: from cdkd state, else from the CloudFormation stack
-  # (whichever survived), so the empty runs on the recovery paths too.
+  # Empty (not `rb`) before `state destroy`, which refuses a non-empty bucket. SITE_BUCKET may be
+  # unset, so resolve it from state or CFn.
   local site_bucket="${SITE_BUCKET}"
   if [ -z "${site_bucket}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     site_bucket="$(aws s3 cp \
@@ -166,14 +83,8 @@ cleanup() {
         --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
-  # Issue 1652 import leg: the destination bucket and any CloudFormation stack
-  # a crashed run left behind (the happy path retires it via
-  # --migrate-from-cloudformation, so this is a no-op then). `cdk destroy` is
-  # last: `state destroy` above has already removed the AWS resources, and a
-  # CFn stack left holding references to them cannot be dropped any other way.
-  # Same resolved name as the empty above, so the recovery paths (crash in 6a,
-  # or a later run's prerun sweep) drop the bucket too rather than leaving it
-  # for a `cdk destroy` that has nothing left to reference it.
+  # `cdk destroy` must run after `state destroy`: a CFn stack still referencing resources cdkd
+  # removed cannot be dropped any other way.
   if [ -n "${site_bucket}" ]; then
     aws s3 rb "s3://${site_bucket}" --force >/dev/null 2>&1 || true
   fi
@@ -184,7 +95,6 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${IMAGE_STACK}/" --recursive >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${IMPORT_STACK}/" --recursive >/dev/null 2>&1 || true
-    # Nested-child state keys (Parent~ChildLogicalId).
     aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}~" \
       --query 'Contents[].Key' --output text 2>/dev/null | tr '\t' '\n' | while read -r key; do
       [ -n "${key}" ] && aws s3 rm "s3://${STATE_BUCKET}/${key}" >/dev/null 2>&1
@@ -194,12 +104,10 @@ cleanup() {
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${MARKER_KEY}" >/dev/null 2>&1 || true
     fi
-    # Storage created by THIS run — content-addressed, re-publishable.
     aws s3 rb "s3://${CDKD_BUCKET}" --force >/dev/null 2>&1 || true
     aws ecr delete-repository --repository-name "${CDKD_REPO}" \
       --region "${REGION}" --force >/dev/null 2>&1 || true
   fi
-  # Functional invokes create /aws/lambda/* log groups — sweep them.
   aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/CdkdAssetMigration" \
     --region "${REGION}" --query 'logGroups[].logGroupName' --output text 2>/dev/null |
     tr '\t' '\n' | while read -r lg; do
@@ -207,9 +115,6 @@ cleanup() {
     done
   set -eu
 }
-
-# The traps are armed BELOW the ownership guard, not here: nothing is created
-# before it, so an earlier trap would protect nothing (see the SAFETY NOTE).
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
@@ -222,12 +127,8 @@ if [ ! -f "${LOCAL_DIST}" ]; then
 fi
 
 echo "==> Installing fixture deps"
-# Guard on the cdk BIN, not on node_modules (issue 1485): phase 6 shells out
-# to the UPSTREAM cdk CLI, and a node_modules left over from before the
-# `aws-cdk` pin exists but has no cdk in it — so a directory guard would skip
-# the very install that provides it and `npx cdk` would fall through to a
-# possibly stale global CLI whose cloud-assembly schema no longer matches this
-# fixture's aws-cdk-lib.
+# Test for the cdk bin, not node_modules: a stale install without it makes `npx cdk` fall through
+# to a global CLI.
 if [ ! -x "${PWD}/node_modules/.bin/cdk" ]; then
   pnpm install --ignore-workspace --prefer-offline
 fi
@@ -236,11 +137,8 @@ export PATH="${PWD}/node_modules/.bin:${PATH}"
 echo "==> Pre-run cleanup (stack-scoped only)"
 cleanup prerun
 
-# Ownership guard (issues #1052, #4063): this fixture opts the region in and
-# then deletes the default-named asset storage, so any of the three existing
-# already means it belongs to someone else — never proceed over it. Each probe
-# is tri-state: "absent" is only a not-found answer, and any other failure
-# exits here, before STORAGE_OWNED is set and before the traps are armed.
+# Never proceed if any of the three exists; a probe error other than not-found must exit before
+# STORAGE_OWNED=1 and before the traps are armed.
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER_KEY}"; then
   echo "FAIL: region ${REGION} already has a cdkd bootstrap marker (live asset storage)." >&2
   echo "      This fixture bootstraps AND deletes the region's default-named storage;" >&2
@@ -267,10 +165,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Fail-closed pre-flight for phase 6: its upstream `cdk deploy` needs the CDK
-# bootstrap ROLES, not just the asset bucket phases 1-4 rely on. Checked here
-# rather than at phase 6 so a region missing them fails in seconds instead of
-# after the ~30 minutes phases 1-5 take.
 if ! aws cloudformation describe-stacks --region "${REGION}" \
   --stack-name CDKToolkit >/dev/null 2>&1; then
   echo "FAIL: region ${REGION} has no CDKToolkit stack — phase 6 deploys with the" >&2
@@ -281,7 +175,6 @@ fi
 
 GC_NOTICE="may garbage-collect"
 
-# jq helper: unique Code.S3Bucket values of every Lambda in a state file.
 lambda_code_buckets() { # $1 = state key
   aws s3 cp "s3://${STATE_BUCKET}/$1" - 2>/dev/null |
     jq -r '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .properties.Code.S3Bucket] | unique | .[]'
@@ -302,11 +195,9 @@ handler_function_name() {
       | .value.physicalId'
 }
 
-# --- Phase 1: deploy WITHOUT marker (legacy destinations) -------------------
 echo "==> Phase 1: deploy without marker (legacy: CDK bootstrap destinations)"
-# --no-auto-asset-storage: since issue #1007 a --yes deploy into an
-# un-opted-in region AUTO-CREATES the asset storage instead of publishing
-# to the legacy CDK bootstrap destinations this phase asserts.
+# --no-auto-asset-storage: otherwise a --yes deploy auto-creates asset storage instead of using
+# the legacy CDK destinations.
 DEPLOY_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-auto-asset-storage --yes 2>&1)
 echo "${DEPLOY_OUT}" | tail -3
@@ -337,7 +228,6 @@ case "${ENV_URL}" in
 esac
 echo "    OK: legacy deploy — parent+child Code and env-var URL all on ${CDK_BUCKET}"
 
-# --- Phase 2: bootstrap, then diff previews the repointing ------------------
 echo "==> Phase 2: cdkd bootstrap + diff preview"
 node "${LOCAL_DIST}" bootstrap --state-bucket "${STATE_BUCKET}" --region "${REGION}" >/dev/null
 
@@ -350,7 +240,6 @@ if ! grep -qF "${CDKD_BUCKET}" <<<"${DIFF_OUT}"; then
 fi
 echo "    OK: diff shows the pending one-time migration to ${CDKD_BUCKET}"
 
-# --- Phase 3: deploy (redirect + rewrite) ------------------------------------
 echo "==> Phase 3: deploy with marker (publish redirection + template rewrite)"
 DEPLOY_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)
@@ -360,10 +249,7 @@ if grep -qF "${GC_NOTICE}" <<<"${DEPLOY_OUT}"; then
   exit 1
 fi
 
-# `length(Contents || ...)` instead of `KeyCount`: KeyCount rendered as
-# literal "None" through --output text on this CLI, silently no-op-ing the
-# numeric comparison. Guard non-numeric output explicitly so a query
-# regression fails loudly instead of passing vacuously.
+# KeyCount renders as "None" with --output text, so use length(Contents || `[]`).
 OBJECT_COUNT=$(aws s3api list-objects-v2 --bucket "${CDKD_BUCKET}" \
   --query 'length(Contents || `[]`)' --output text)
 case "${OBJECT_COUNT}" in
@@ -394,7 +280,6 @@ INVOKE_OUT=$(aws lambda invoke --function-name "${FN_NAME}" --region "${REGION}"
   { echo "FAIL: post-migration invoke returned ${INVOKE_OUT}" >&2; exit 1; }
 echo "    OK: assets in ${CDKD_BUCKET}; parent+child Code + env-var URL repointed; invoke 200"
 
-# --- Phase 3b: idempotency — a second diff shows no changes ------------------
 echo "==> Phase 3b: diff after migration (expect no changes)"
 DIFF_OUT=$(node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)
@@ -405,7 +290,6 @@ if ! grep -q "No changes detected" <<<"${DIFF_OUT}"; then
 fi
 echo "    OK: post-migration diff is clean"
 
-# --- Phase 4: --use-cdk-bootstrap-assets opt-out ------------------------------
 echo "==> Phase 4: deploy --use-cdk-bootstrap-assets (repoints back to CDK bucket)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -419,9 +303,6 @@ CHILD_BUCKETS=$(lambda_code_buckets "$(child_state_key)")
 echo "    OK: opt-out deploy repointed parent+child back to ${CDK_BUCKET}"
 
 echo "==> Phase 4b: deploy --skip-assets still rewrites (assets already in cdkd storage)"
-# The rewrite must run even when publishing is skipped: assets were published
-# to cdkd storage in Phase 3, so a --skip-assets deploy in cdkd-assets mode
-# has to repoint the templates or it would deploy split-brain references.
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --skip-assets --yes >/dev/null 2>&1
@@ -433,7 +314,6 @@ CHILD_BUCKETS=$(lambda_code_buckets "$(child_state_key)")
   { echo "FAIL: --skip-assets deploy left child Code.S3Bucket at '${CHILD_BUCKETS}', expected '${CDKD_BUCKET}'" >&2; exit 1; }
 echo "    OK: flip-flop churn round-trips cleanly, incl. under --skip-assets (design §9)"
 
-# --- Phase 5: Docker image asset (skipped without a daemon) -------------------
 if docker info >/dev/null 2>&1; then
   echo "==> Phase 5: deploy image stack (ECR redirection)"
   node "${LOCAL_DIST}" deploy "${IMAGE_STACK}" \
@@ -457,18 +337,8 @@ else
   echo "==> Phase 5: SKIPPED (no Docker daemon available)"
 fi
 
-# --- Phase 6: import-driven migration (issue 1652) ----------------------------
-# Phases 1-4 cover the DEPLOY-driven migration, where state legitimately holds
-# the old cdk-* names so the diff always produced a real UPDATE. The
-# import-driven path is the one issue 1652 fixed: the rewrite used to reach
-# `state.properties`, so state and template agreed on the cdkd bucket while
-# AWS still held the CDK bootstrap one, the change classified NO_CHANGE, and
-# the live resource was never corrected.
 echo "==> Phase 6: import an upstream-cdk-deployed stack (issue 1652)"
 
-# NOTE: the CDKToolkit pre-flight for this phase runs at STARTUP, next to the
-# other guards — failing here would cost the ~30 minutes phases 1-5 take first.
-# Pre-flight "already exists" guard (leftover from a crashed earlier run).
 if aws cloudformation describe-stacks --region "${REGION}" \
   --stack-name "${IMPORT_STACK}" >/dev/null 2>&1; then
   echo "FAIL: CloudFormation stack ${IMPORT_STACK} already exists — clean it up" >&2
@@ -491,20 +361,11 @@ cfn_physical_id() { # $1 = resource type -> the stack's single resource of that 
 SITE_BUCKET="$(cfn_physical_id 'AWS::S3::Bucket')"
 IMPORT_ROLE="$(cfn_physical_id 'AWS::IAM::Role')"
 
-# The inline policy is looked up BY ITS IAM NAME, not by CloudFormation's
-# physical id for the AWS::IAM::Policy resource. Those differ: CFn's id is a
-# generated token (`CdkdA-Custo-BdGSXILT1JGK`), while `get-role-policy` wants
-# the PolicyName IAM actually stored. Deriving it from CFn failed mid-run with
-# a bare `NoSuchEntity`, which reads like the resource is missing rather than
-# like the lookup being wrong — so ask IAM for the name instead of inferring it.
+# CFn's physical id for AWS::IAM::Policy is not the IAM PolicyName, so ask IAM for the name.
 IMPORT_POLICY_NAMES="$(aws iam list-role-policies --role-name "${IMPORT_ROLE}" \
   --query 'join(`,`, PolicyNames)' --output text)"
 case "${IMPORT_POLICY_NAMES}" in
   *,*)
-    # More than one inline policy means the grant under test is no longer
-    # uniquely identified, so picking [0] would silently assert against the
-    # wrong document. Fail loudly instead — the fixture's stack is built to
-    # keep exactly one (see its doc comment on omitting autoDeleteObjects).
     echo "FAIL: role ${IMPORT_ROLE} has more than one inline policy" >&2
     echo "      (${IMPORT_POLICY_NAMES}); the asset grant is no longer unique." >&2
     exit 1
@@ -522,9 +383,6 @@ for pair in "SITE_BUCKET=${SITE_BUCKET}" "IMPORT_ROLE=${IMPORT_ROLE}" "IMPORT_PO
 done
 echo "        bucket=${SITE_BUCKET} role=${IMPORT_ROLE} policy=${IMPORT_POLICY}"
 
-# The live inline policy document. `iam get-role-policy` is exactly the read
-# `IAMPolicyProvider.import()` does NOT do — which is why nothing pulled the
-# AWS-side value into state and the bug could hide.
 role_policy_document() {
   aws iam get-role-policy --role-name "${IMPORT_ROLE}" \
     --policy-name "${IMPORT_POLICY}" --query 'PolicyDocument' --output json
@@ -551,8 +409,7 @@ esac
 echo "        OK: live grant is on ${CDK_BUCKET}"
 
 echo "    6c: cdkd import --migrate-from-cloudformation (region is in cdkd-assets mode)"
-# `import` is the one command that does not accept --region (issue #1097), so
-# the region rides on AWS_REGION.
+# `import` does not accept --region; pass it through AWS_REGION.
 AWS_REGION="${REGION}" node "${LOCAL_DIST}" import "${IMPORT_STACK}" \
   --state-bucket "${STATE_BUCKET}" --migrate-from-cloudformation --yes
 
@@ -587,8 +444,6 @@ esac
 echo "        OK: state holds the cdk-bootstrap grant AWS actually has"
 
 echo "    6e: cdkd diff reports a real UPDATE on the IAM policy (the 1652 assertion)"
-# mktemp, not a fixed path: a fixed name collides between concurrent runs in
-# different regions and is never removed. Registered for cleanup below.
 DIFF_JSON_FILE="$(mktemp)"
 AWS_REGION="${REGION}" node "${LOCAL_DIST}" diff "${IMPORT_STACK}" \
   --state-bucket "${STATE_BUCKET}" --json >"${DIFF_JSON_FILE}"
@@ -627,13 +482,8 @@ print(f"        OK: {policy['logicalId']} UPDATE {cdk_bucket} -> {cdkd_bucket}")
 PY
 
 echo "    6f: cdkd deploy corrects the LIVE policy document"
-# Change the asset CONTENT first, so the custom resource genuinely has work to
-# do. Without this the assertion below is vacuous: 6a's upstream `cdk deploy`
-# already synced the v1 body, so re-reading it proves nothing about whether the
-# post-import deploy re-ran the handler at all. Mutating the content changes
-# the asset hash, hence SourceObjectKeys, which is exactly the issue's step 6 —
-# and it is the step whose runtime AccessDenied issue 1652 predicts, because the
-# handler now has to read from the cdkd bucket its grant was just repointed to.
+# Change the content first: the initial `cdk deploy` already synced v1, so checking v1 again would
+# pass vacuously.
 printf '%s\n%s\n' \
   '<!doctype html><title>cdkd asset-migration import leg</title>' \
   'cdkd asset-migration import marker v2' > site/index.html
@@ -657,12 +507,6 @@ case "${LIVE_DOC}" in
 esac
 echo "        OK: live grant is now on ${CDKD_BUCKET} only"
 
-# The custom resource re-ran against the cdkd bucket during that deploy — the
-# runtime AccessDenied issue 1652 predicts would have failed the deploy above,
-# so this asserts the sync actually produced the object rather than no-op'ing.
-# A plain capture, not `$(... || fallback)`: under `set -e` a failed read
-# aborts here with the AWS error, which is what we want. The v2 marker is only
-# in the bucket if the handler re-ran AND could read the cdkd bucket.
 BODY="$(aws s3 cp "s3://${SITE_BUCKET}/index.html" - --region "${REGION}")"
 case "${BODY}" in
   *"cdkd asset-migration import marker v2"*) ;;
@@ -691,7 +535,6 @@ case "${POLICY_PROPS}" in
 esac
 echo "        OK: import leg converged"
 
-# --- Phase 7: destroy ---------------------------------------------------------
 echo "==> Phase 7: destroy (cascades into the nested child)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -705,16 +548,8 @@ fi
 echo "    OK: parent + nested child state gone"
 
 echo "==> Phase 7b: destroy the imported stack"
-# Empty the destination bucket FIRST. `BucketDeployment` put index.html there,
-# the stack deliberately carries no `autoDeleteObjects` (see the stack's doc
-# comment for why), and cdkd matches CloudFormation by REFUSING to delete a
-# non-empty bucket without that opt-in — the issue #1340 data guard in
-# `s3-bucket-provider.ts`. Without this the destroy fails with
-# "bucket ... is not empty" and the run ends red on a teardown detail rather
-# than on anything the fixture is testing.
-#
-# NOT `rb --force`: the bucket must still be there for cdkd to delete, because
-# deleting it is the step being verified.
+# Empty first (not `rb --force`): cdkd refuses to delete a non-empty bucket, and deleting the
+# bucket is what is being verified.
 aws s3 rm "s3://${SITE_BUCKET}" --recursive --region "${REGION}" >/dev/null
 
 node "${LOCAL_DIST}" destroy "${IMPORT_STACK}" \

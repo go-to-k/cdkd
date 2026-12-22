@@ -1,65 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — a provider's partial-create cleanup must not delete a resource
-# that a name-idempotent create HANDED BACK (issue #4403).
-#
-# ELBv2 CreateTargetGroup (identical settings) and SNS CreateTopic answer
-# success with the resource already holding the name, and EventBridge PutRule
-# overwrites it. When a later step of the same create failed, the provider's
-# cleanup deleted whatever the create returned: someone else's resource. The
-# stack names nothing, so cdkd sends its generated `CdkdPcHandback-<id>-<suffix>`,
-# and each mode declares a wiring step AWS rejects.
-#
-# go-to-k/cdkd#5064: the suffix derives from the stack's instance id, minted at
-# its first deploy, so a generated name cannot be known before the stack has a
-# record. Phase L0 therefore runs FIRST and SUCCEEDS (the VPC and subnet every
-# mode keeps), and each mode's generated name is computed from the id in that
-# record (`generated_name`), as cdkd derives it; the H arms below aim their
-# holders at it. A wrong computation cannot pass silently: the H arm's refusal
-# must name the holder.
-#
-# L0 deploys MODE=lbvpc (a VPC and a subnet, MUST succeed). Then per MODE
-# (tg, topic, rule), each adding its resource on top:
-#   H. HOLDER ARM. Create the generated name out of band, then deploy. Since
-#      go-to-k/cdkd#4705 the deploy looks the generated name up first and
-#      REFUSES the create (GENERATED_NAME_HELD: nothing this stack records
-#      names the holder), so the create, its wiring step and the provider's
-#      cleanup never run: the deploy MUST fail with that refusal naming the
-#      holder, the out-of-band resource MUST survive, and no state record may
-#      name it. (Before #4705 the create ran, the wiring failed, and #4403's
-#      cleanup kept the holder with an "already existed before this create"
-#      warning; before #4403 the cleanup deleted it.)
-#   C. CONTROL. Remove the holder and deploy again (--verbose). The deploy
-#      fails the same way and the cleanup DELETES what this create made: the
-#      provider's own "Cleaned up partially-created" line is printed (proof
-#      that the create AND the failing wiring step ran), the name is free
-#      afterwards, and no "existed before" warning is printed.
-# Then the load balancer, whose holder needs the stack's subnet: H/lb creates
-# the holder load balancer in that subnet and deploys MODE=lb, which adds the
-# stack's own; C/lb is the control. Each deleted load balancer's
-# network interfaces must leave the subnet before the state destroy deletes
-# it.
-# Then the stack's state is destroyed; its file, VPC and subnet asserted gone.
-#
-# After a run killed with SIGKILL (no trap runs), delete by hand the target
-# group, topic, rule and load balancer named `CdkdPcHandback-Tg-*` / `-Topic-*`
-# / `-Rule-*` / `-Lb-*`, then the VPC with CIDR 10.89.0.0/24.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws guard stops a shell "command not found" from matching as "gone" and silently passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -80,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -89,24 +31,16 @@ REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
-# The stack registry marker the first deploy claims (go-to-k/cdkd#4705).
 MARKER_KEY="_cdkd-registry/${REGION}/${STACK}.json"
-# The generated names, computed from the stack's instance id after phase L0
-# (go-to-k/cdkd#5064); empty until then, and every reader below skips an empty
-# one (an empty `--names ""` can hang rather than fail).
+# Empty until phase L0; readers must skip empty names, since `--names ""` can hang.
 TG_NAME=""
 TOPIC_NAME=""
 RULE_NAME=""
 LB_NAME=""
 TOPIC_ARN=""
-# The lb phases' VPC and subnet, read from state after phase L0.
 VPC_ID=""
 SUBNET_ID=""
-# The sentinel the skipped cleanup prints (src/provisioning/providers/create-ownership.ts):
-# a control must never print it, and a refused create can no longer reach it.
 HELD_SENTINEL="already existed before this create"
-# The refusal of a create onto a held generated name (src/deployment/deploy-engine/create.ts,
-# go-to-k/cdkd#4705 GENERATED_NAME_HELD).
 REFUSAL_NEEDLE="nothing this stack records names that resource"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -142,10 +76,7 @@ lb_arn() { # usage: lb_arn — the load balancer's ARN, or a hard failure
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# The name cdkd generates for the un-named <logical id> of this stack, from the
-# stack instance id its record carries (go-to-k/cdkd#5064): `{stack}-{logicalId}`
-# cut to maxLength - 13, then `-` and the first 12 hex of sha256(id NUL logicalId).
-# The id is read from the raw record and never printed.
+# Must match cdkd's generated-name derivation. Never print the stack instance id.
 generated_name() { # usage: generated_name <logical id> <maxLength>
   local id
   id="$(state_field '.stackInstanceId // ""')"
@@ -165,8 +96,6 @@ recorded_id() { # usage: recorded_id <logical id> — its recorded physical id, 
   fi
   state_field ".resources.$1.physicalId // \"absent\""
 }
-# The held-name refusal, as #4705 prints it: before the create, naming the
-# holder; and no trace of the create or its cleanup.
 assert_refused_before_create() { # usage: assert_refused_before_create <phase> <log> <logical id> <holder id>
   local phase="$1" log="$2" logical="$3" holder="$4"
   if ! grep -F -- "${REFUSAL_NEEDLE}" "${log}" | grep -qF -- "${holder}"; then
@@ -182,9 +111,8 @@ assert_refused_before_create() { # usage: assert_refused_before_create <phase> <
     exit 1
   fi
 }
-# A network load balancer's interfaces leave its subnet minutes after its
-# delete; until they do, the subnet cannot be deleted. Returns 1 on a failed
-# read or the timeout.
+# NLB network interfaces leave the subnet minutes after delete and block the subnet delete until
+# then.
 wait_lb_enis_released() { # usage: wait_lb_enis_released <timeout seconds>
   local deadline ids
   deadline=$(( $(date +%s) + $1 ))
@@ -208,7 +136,7 @@ probe_for() { # usage: probe_for <mode> — the read-probe argv for that mode's 
     lb) echo "aws elbv2 describe-load-balancers --names ${LB_NAME} --region ${REGION}" ;;
   esac
 }
-# A deleted topic or rule can answer for a moment, so "gone" is polled.
+# A deleted topic or rule can still answer briefly.
 assert_mode_gone() { # usage: assert_mode_gone <mode> <description>
   local deadline
   deadline=$(( $(date +%s) + 300 ))
@@ -222,7 +150,6 @@ assert_mode_gone() { # usage: assert_mode_gone <mode> <description>
   done
 }
 delete_holders_best_effort() {
-  # Before phase L0 no name is known, and no holder can exist yet.
   [ -n "${TG_NAME}" ] || return 0
   (
   set +eu
@@ -246,9 +173,6 @@ delete_holders_best_effort() {
   )
 }
 
-# Remove the stack's registry marker, but only when it names this fixture's
-# prefix (`cdkd`) and the stack has no record left there: a marker naming
-# another prefix, or one whose record survived, is not this run's to drop.
 sweep_marker() {
   local prefix
   ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" ) || return 0
@@ -263,8 +187,8 @@ cleanup() {
   echo "[verify] cleanup (rc=${rc})"
   (
   set +eu
-  # Load balancers first, then their interfaces, so the state destroy can
-  # delete the subnet; a subnet or VPC it still left goes by id.
+  # Load balancers and their interfaces must go first, or the state destroy cannot delete the
+  # subnet.
   delete_holders_best_effort
   wait_lb_enis_released 600 >/dev/null 2>&1
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -288,11 +212,7 @@ cleanup() {
   exit "${rc}"
 }
 
-# A leftover (an interrupted run, or a CONCURRENT one) would turn a control
-# into a holder arm. Checked BEFORE the trap is armed, so a refusal here never
-# sweeps what it refused to touch. A leftover RESOURCE of an earlier run cannot
-# collide (go-to-k/cdkd#5064: its name carries that run's suffix); a concurrent
-# run holds the state file.
+# Check before arming the trap, so a refusal never sweeps a concurrent run's resources.
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   echo "[verify] FAIL: s3://${STATE_BUCKET}/${STATE_KEY} already exists before the run — nothing was touched" >&2
   rm -rf "${LOG_DIR}"
@@ -319,9 +239,6 @@ deploy_expect_failure() { # usage: deploy_expect_failure <mode> <log> [extra fla
   fi
 }
 
-# ---------------------------------------------------------------------------
-# PHASE L0: the VPC and subnet every mode keeps (MODE=lbvpc, MUST SUCCEED)
-# ---------------------------------------------------------------------------
 echo "[verify] phase L0: deploy the VPC and subnet the load balancer phases share"
 env MODE=lbvpc node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes > "${LOG_DIR}/l0.log" 2>&1 \
@@ -352,9 +269,6 @@ for m in tg topic rule; do
     rule) logical="Rule" ;;
   esac
 
-  # -------------------------------------------------------------------------
-  # PHASE H (${m}): the generated name is held out of band
-  # -------------------------------------------------------------------------
   echo "[verify] phase H/${m}: hold the generated name out of band, then deploy (expect the create refused before it is sent, the holder kept)"
   case "${m}" in
     tg)
@@ -389,17 +303,12 @@ for m in tg topic rule; do
   assert_mode_gone "${m}" "phase H/${m}: the out-of-band resource survived its own delete"
   echo "[verify] phase H/${m} ok: the create was refused before it was sent and ${HOLDER_ID} survived"
 
-  # -------------------------------------------------------------------------
-  # PHASE C (${m}): CONTROL — a free name; the cleanup deletes what it made
-  # -------------------------------------------------------------------------
   echo "[verify] phase C/${m}: deploy onto the free name (expect a failure whose cleanup deletes the new resource)"
   deploy_expect_failure "${m}" "${LOG_DIR}/c-${m}.log" --verbose
   if grep -qF -- "${HELD_SENTINEL}" "${LOG_DIR}/c-${m}.log"; then
     echo "[verify] FAIL: phase C/${m}: a free name was read as held" >&2
     exit 1
   fi
-  # Proof that the create AND its failing wiring step ran: only the provider's
-  # cleanup arm prints this, and only after both.
   case "${m}" in
     tg) cleaned="Cleaned up partially-created TargetGroup ${logical}" ;;
     topic) cleaned="Cleaned up partially-created SNS topic ${logical}" ;;
@@ -413,11 +322,8 @@ for m in tg topic rule; do
   echo "[verify] phase C/${m} ok: the cleanup deleted the partially-created resource"
 done
 
-# ---------------------------------------------------------------------------
-# PHASE H/lb: the generated load balancer name is held in the stack's subnet
-# ---------------------------------------------------------------------------
 echo "[verify] phase H/lb: hold ${LB_NAME} out of band, then deploy MODE=lb (expect the create refused before it is sent, the holder kept)"
-# The settings the stack's load balancer sends, so the create hands it back.
+# Settings must match the stack's load balancer, so CreateLoadBalancer would hand this one back.
 LB_HOLDER_ARN="$(aws elbv2 create-load-balancer --name "${LB_NAME}" --type network --scheme internal \
   --subnets "${SUBNET_ID}" --region "${REGION}" --query 'LoadBalancers[0].LoadBalancerArn' --output text)"
 deploy_expect_failure lb "${LOG_DIR}/h-lb.log"
@@ -432,9 +338,6 @@ wait_lb_enis_released 600 \
   || { echo "[verify] FAIL: phase H/lb: the holder's network interfaces are still in the subnet (or unreadable)" >&2; exit 1; }
 echo "[verify] phase H/lb ok: the create was refused before it was sent and ${LB_HOLDER_ARN} survived"
 
-# ---------------------------------------------------------------------------
-# PHASE C/lb: CONTROL — a free name; the cleanup deletes what it made
-# ---------------------------------------------------------------------------
 echo "[verify] phase C/lb: deploy MODE=lb onto the free name (expect a failure whose cleanup deletes the new load balancer)"
 deploy_expect_failure lb "${LOG_DIR}/c-lb.log" --verbose
 if grep -qF -- "${HELD_SENTINEL}" "${LOG_DIR}/c-lb.log"; then
@@ -450,12 +353,7 @@ wait_lb_enis_released 600 \
   || { echo "[verify] FAIL: phase C/lb: the deleted load balancer's network interfaces are still in the subnet (or unreadable)" >&2; exit 1; }
 echo "[verify] phase C/lb ok: the cleanup deleted the partially-created load balancer"
 
-# ---------------------------------------------------------------------------
-# PHASE F: tear the stack's state down
-# ---------------------------------------------------------------------------
 echo "[verify] phase F: destroy ${STACK}'s state"
-# A failed first deploy may or may not leave a state file: destroy one only
-# when it is there, then require it gone.
 FINAL_DESTROY=""
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
@@ -471,10 +369,6 @@ assert_gone "subnet ${SUBNET_ID} still exists after destroy" \
 assert_gone "VPC ${VPC_ID} still exists after destroy" \
   aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
-# The stack registry marker (go-to-k/cdkd#4705), observed BEFORE the sweep:
-# a successful state destroy releases it; with no destroy (no record was ever
-# written -- the H arms refuse before any create), the first deploy's claim is
-# legitimately left, and must name this fixture's prefix.
 MARKER_NOW="absent"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER_KEY}"; then
   MARKER_NOW="$(aws s3 cp "s3://${STATE_BUCKET}/${MARKER_KEY}" - | jq -r '.prefix // "<no prefix>"')"
@@ -492,7 +386,6 @@ elif [ "${MARKER_NOW}" != "absent" ]; then
     exit 1
   fi
 fi
-# Then the cleanup: remove a marker the run legitimately left.
 sweep_marker
 
 rm -rf "${LOG_DIR}"

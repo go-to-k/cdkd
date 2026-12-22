@@ -1,53 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — a custom resource whose RECORDED ServiceToken is the redaction
-# mask (go-to-k/cdkd#3938).
-#
-# A dependent custom resource that reads a `NoEcho` attribute EQUAL to its own
-# ServiceToken persists `ServiceToken: "***"`. Before #3938 the delete path
-# sent that mask to Lambda as a function name: the backing-Lambda pre-check and
-# the Delete invoke failed with an AWS error that said nothing about the mask,
-# and the row reported the generic invoke failure. The fix skips the resource
-# with a NAMED reason before any AWS call.
-#
-# PHASES. Deploy with the dependent -> assert the PREMISE (dependent's
-# ServiceToken is '***', the producer's is still the ARN) -> destroy #1 (exits
-# 2, the masked-token skip reason, record kept, everything else destroyed) ->
-# the remedy the warning names (`cdkd state orphan`) -> the #3976 arm (a
-# dependent whose ServiceToken is a `{{resolve:secretsmanager:...}}` reference
-# is REFUSED pre-flight, nothing provisioned) -> the #3960 arm (deploy a plain
-# stack, SEED a record whose ServiceToken is that expression, destroy: exits 2
-# with the reference skip reason, orphan) -> deploy fresh WITHOUT either
-# dependent -> destroy, CLEAN.
-#
-# WHY DESTROY #2 EXISTS. `/run-integ` flips `integ-destroy` only for a run whose
-# destroy finished with 0 errors and no orphans; destroy #1 skips by design.
-#
-# DISCRIMINATOR. Pre-fix, destroy #1 ALSO exits 2 with the record kept (the
-# invoke fails and the lenient catch skips), so exit code and record alone
-# prove nothing. What only the fix produces is the masked-token REASON on the
-# row, and what only the bug produces is the invoke-failure reason — both are
-# asserted.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
-# BSD-portable (macOS): no `grep -P`, no `date -d`, no GNU-only flags.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a forgotten assert_gone description would make "command not found" read
+# as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,17 +33,10 @@ STACK="CdkdCrMaskedServiceTokenExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Must match `lib/cr-masked-service-token-stack.ts`. A stack-level
-# `cdk.CustomResource` gets its construct id as the logical id verbatim.
 DEPENDENT_ID="MaskedDependent"
 PRODUCER_ID="EchoProducer"
 DEPENDENT_TYPE="Custom::CdkdMaskedTokenDependent"
 SECRET_MASK='***'
-# The #3976 / #3960 arms: a custom resource whose ServiceToken is a Secrets
-# Manager dynamic reference. No secret is ever created -- the deploy is refused
-# before resolution, and the delete arm reads a seeded record -- but the
-# template spells a reference, so the fixture sweeps state versions as every
-# secret-seeding fixture must.
 REFERENCE_ID="ReferenceDependent"
 REFERENCE_TYPE="Custom::CdkdSecretTokenDependent"
 
@@ -96,11 +46,8 @@ SEED_DIR=""
 . ../s3-versions.sh
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# Lambda creates `/aws/lambda/<function>` on first invoke and nothing in the
-# stack owns it (#3885); the handler is named `<stack>-...`.
 . ../cr-log-groups.sh
 
-# Safe to run pre-run: every line targets something a phase re-creates.
 cleanup() {
   echo "==> Cleanup: dropping any leftover stack resources and state"
   set +eu
@@ -109,19 +56,13 @@ cleanup() {
       --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" \
       --yes
-    # The masked record is skipped by every delete, so it survives
-    # `state destroy`; the orphan command is the remedy the skip warning names.
   fi
-  # Drop the state file ONLY when nothing live can be behind it: absent, empty,
-  # or holding just the masked dependent (orphaned first). A record a real
-  # delete failed on points at a live resource, and an UNREADABLE state file
-  # may be one — both are KEPT, with a warning, so the next run's
-  # `state destroy` can still reach them.
+  # Drop the state file only when nothing live can be behind it; keep it if a delete failed or it
+  # is unreadable.
   if [ -n "${STATE_BUCKET:-}" ]; then
     drop_state=0
-    # `gone_probe` in a SUBSHELL, since it exits on an undetermined probe: 0 is
-    # "confirmed absent"; anything else (present, or unknown) goes on to a read,
-    # and a failed read KEEPS the file.
+    # `gone_probe` runs in a subshell because it exits on an undetermined probe; present or
+    # unknown falls through to a read.
     if ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" ) 2>/dev/null; then
       :
     elif left=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
@@ -148,12 +89,10 @@ cleanup() {
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
-    # NONCURRENT only: this also runs pre-run and from the failure traps, where
-    # a kept state.json may be the only record of resources still standing.
+    # `noncurrent` only: this runs pre-run and from failure traps, where a kept state.json may be
+    # the only record of live resources.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent
   fi
-  # An older revision of this fixture created this secret; a run interrupted
-  # there left it behind, so it is swept here too (best-effort).
   aws secretsmanager delete-secret --region "${REGION}" \
     --secret-id "cdkd-integ/${STACK}/service-token" --force-delete-without-recovery >/dev/null 2>&1
   if [ -n "${SEED_DIR}" ]; then
@@ -185,7 +124,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy WITH the dependent -------------------------------------
 echo "==> Phase 1: deploy the producer and the masked dependent"
 CDKD_TEST_UPDATE=masked-dependent node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -207,10 +145,6 @@ if [ -z "${HANDLER_NAME}" ]; then
 fi
 echo "    OK: handler Lambda is ${HANDLER_NAME}"
 
-# --- Assertion: the PREMISE -------------------------------------------------
-# Without a masked ServiceToken the skip phase below would test nothing. If
-# this fails because cdkd stopped masking the dependent's ServiceToken, that is
-# a change to the redaction, not a regression of #3938: update this fixture.
 DEP_TOKEN=$(printf '%s' "${STATE}" \
   | jq -r --arg id "${DEPENDENT_ID}" '.resources[$id].properties.ServiceToken // "<absent>"')
 if [ "${DEP_TOKEN}" != "${SECRET_MASK}" ]; then
@@ -220,7 +154,6 @@ if [ "${DEP_TOKEN}" != "${SECRET_MASK}" ]; then
 fi
 echo "    OK: PREMISE — ${DEPENDENT_ID}'s recorded ServiceToken is the mask"
 
-# Negative control: the producer's OWN record is protected by its excluded set.
 PROD_TOKEN=$(printf '%s' "${STATE}" \
   | jq -r --arg id "${PRODUCER_ID}" '.resources[$id].properties.ServiceToken // "<absent>"')
 case "${PROD_TOKEN}" in
@@ -233,7 +166,6 @@ case "${PROD_TOKEN}" in
     ;;
 esac
 
-# --- Phase 2: destroy — the masked dependent must be SKIPPED, by name -------
 echo "==> Phase 2: destroy (the dependent's ServiceToken is the mask)"
 set +e
 DESTROY_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -251,9 +183,6 @@ if [ "${DESTROY_RC}" -ne 2 ]; then
 fi
 echo "    OK: destroy exited 2"
 
-# Two INDEPENDENT markers: the summary comes from `destroy.ts`, the row from the
-# provider's skip reason via `destroy-runner.ts`. A summary with no matching
-# row means the reason wording moved, not that the fix did not fire.
 SUMMARY_SEEN=0
 if grep -q 'Destroy skipped ' <<<"${DESTROY_TXT}"; then
   SUMMARY_SEEN=1
@@ -290,7 +219,6 @@ if ! grep -q 'is recorded in state as the redaction mask' <<<"${DESTROY_TXT}"; t
 fi
 echo "    OK: the row, the summary and the warning all name the masked ServiceToken"
 
-# --- Assertion: the record is kept, and ONLY it -----------------------------
 STATE_AFTER=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 if [ -z "${STATE_AFTER}" ]; then
   echo "FAIL: state file was deleted by a destroy that skipped a resource" >&2
@@ -314,7 +242,6 @@ assert_gone "handler Lambda ${HANDLER_NAME} still exists after the skipping tear
   aws lambda get-function --region "${REGION}" --function-name "${HANDLER_NAME}"
 echo "    OK: the rest of the stack, including the handler, was destroyed"
 
-# --- Phase 3: the remedy the warning names ----------------------------------
 echo "==> Phase 3: drop the kept record with 'cdkd state orphan'"
 node "${LOCAL_DIST}" state orphan "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -324,13 +251,6 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after sta
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: the record is gone"
 
-# --- Phase R1: the pre-flight refusal (go-to-k/cdkd#3976) ------------------
-# CloudFormation does not support secure dynamic references in custom
-# resources, so a template whose ReferenceDependent takes its ServiceToken from
-# `{{resolve:secretsmanager:...}}` is refused BEFORE anything is resolved or
-# provisioned. The secret is deliberately never created: pre-#3976 the deploy
-# went on to resolve it (and failed there with an unrelated error), so the
-# refusal wording is the discriminator, with the logical-id line as sentinel.
 echo "==> Phase R1: deploy the reference dependent — must be refused pre-flight"
 set +e
 REFUSE_OUT=$(CDKD_TEST_UPDATE=reference-dependent node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -364,18 +284,10 @@ if [ "${HEAD_SEEN}" -eq 0 ] || [ "${LINE_SEEN}" -eq 0 ]; then
 fi
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} exists after a refused pre-flight" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# The handler's physical name is `<stack>-<logicalId>` (untruncated here), so
-# phase 1's name is the one a provisioned-then-rolled-back deploy would have used.
 assert_gone "handler Lambda ${HANDLER_NAME} exists after a refused pre-flight" \
   aws lambda get-function --region "${REGION}" --function-name "${HANDLER_NAME}"
 echo "    OK: refused pre-flight, naming ${REFERENCE_ID}: ServiceToken; nothing was provisioned"
 
-# --- Phase R2: an EXISTING record holding the reference (go-to-k/cdkd#3960) --
-# A record like this now exists only from before #3976 (or a hand-edited
-# state), so it is SEEDED: deploy a plain stack, then add a ReferenceDependent
-# record whose ServiceToken is the reference expression, built from the real
-# producer record (its construct metadata dropped) so its shape is one cdkd
-# writes.
 echo "==> Phase R2: deploy a plain stack and seed a record with a secret-reference ServiceToken"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -487,15 +399,13 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after sta
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: record orphaned"
 
-# --- Phase 4: deploy fresh WITHOUT the dependent ----------------------------
 echo "==> Phase 4: deploy again without the masked dependent"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
-# Re-read the handler's name rather than reusing phase 1's: a gone-probe on a
-# name this deploy did not create would pass vacuously.
+# Re-read the handler name: a gone-probe on a name this deploy did not create passes vacuously.
 STATE2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 HANDLER2_NAME=$(printf '%s' "${STATE2}" \
   | jq -r '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId] | first // ""')
@@ -515,7 +425,6 @@ if printf '%s' "${STATE2}" | jq -e --arg id "${DEPENDENT_ID}" '.resources | has(
 fi
 echo "    OK: fresh stack without ${DEPENDENT_ID}; handler is ${HANDLER2_NAME}"
 
-# --- Phase 5: the CLEAN destroy ---------------------------------------------
 echo "==> Phase 5: clean destroy (this is the run the integ-destroy gate reads)"
 set +e
 DESTROY2_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \

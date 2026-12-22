@@ -1,60 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh - deploy-time asset-storage auto-create integ (issue #1007).
-#
-# Proves the first `cdkd deploy` into an un-opted-in region auto-creates the
-# per-region cdkd asset storage — no `cdkd bootstrap --region <r>` needed:
-#
-#   Guard:   the target region must have neither the CDK bootstrap SSM
-#            parameter nor the CDK bootstrap asset bucket, and none of the
-#            cdkd asset storage (marker, bucket, repo) — see the SAFETY NOTE.
-#   Phase 1: deploy with --yes and NO prior bootstrap -> the auto-create
-#            info line + bucket/repo/marker creation appear in the deploy
-#            output; no legacy `cdk gc` notice; Lambda Code.S3Bucket points
-#            at cdkd-owned storage and the asset object exists there;
-#            destroy cleanly.
-#   Phase 2: full storage cleanup, then deploy with --no-auto-asset-storage
-#            -> stays legacy (gc notice present, no auto-create line, no
-#            marker written). In this cdk-bootstrap-free region the legacy
-#            publish then fails (the CDK bootstrap bucket does not exist) —
-#            the expected outcome; assert the failure is the legacy publish,
-#            not the auto-create path.
-#   Phase 3: deploy with --skip-assets -> auto-create must NOT fire (no
-#            info line, no marker) — it would rewrite already-published
-#            legacy references to a freshly created empty bucket.
-#   Cleanup: stack state/resources + asset storage + marker + log groups.
-#
-# SAFETY NOTE (issue #4063): this fixture creates AND deletes the region's
-# default-named cdkd asset storage (marker cdkd-bootstrap/{region}.json,
-# bucket cdkd-assets-{account}-{region}, repo cdkd-container-assets-{account}-{region}),
-# so it must only run in a region that has none of the three (pick one via
-# CDKD_AUTO_CREATE_REGION). `cleanup` deletes that storage only while
-# STORAGE_OWNED=1, and the only line setting it sits directly after the ownership
-# guard has PASSED: all three probed absent through the tri-state gone_probe,
-# so a throttled or denied probe refuses the run instead of reading as
-# "absent". Every exit before that point — the guard's own refusal, a missing
-# STATE_BUCKET or dist/cli.js, the CDK-bootstrap guard — cleans only
-# stack-scoped leftovers.
-# The guard cannot see storage another actor creates in the region after it
-# passes, so never run a second copy of this fixture, or a deploy that may
-# auto-create asset storage, in the same region concurrently.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-# Optional:
-#   CDKD_AUTO_CREATE_REGION - target region (default ca-central-1)
+# Creates AND deletes the region's default-named asset storage: never run concurrently with
+# anything that may create it in that region.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -75,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -91,13 +39,10 @@ ASSET_BUCKET="cdkd-assets-${ACCOUNT_ID}-${REGION}"
 CONTAINER_REPO="cdkd-container-assets-${ACCOUNT_ID}-${REGION}"
 CDK_SSM_PARAM="/cdk-bootstrap/hnb659fds/version"
 
-# 1 only once the ownership guard below has passed (see the SAFETY NOTE).
+# Set to 1 only after the ownership guard passes: cleanup deletes asset storage only then.
 STORAGE_OWNED=0
 
 cleanup() {
-  # The asset-storage deletion runs only when the ownership guard has passed
-  # (STORAGE_OWNED=1) AND this is not the "prerun" pass; every other call
-  # cleans stack-scoped leftovers only.
   echo "==> Cleanup: dropping stack state/resources${1:+ (stack-scoped only)}"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
@@ -113,8 +58,6 @@ cleanup() {
     if [ -n "${STATE_BUCKET:-}" ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${MARKER_KEY}" >/dev/null 2>&1 || true
     fi
-    # Storage created by THIS run (auto-create) — objects are
-    # content-addressed and re-publishable, so force-remove.
     aws s3 rb "s3://${ASSET_BUCKET}" --force >/dev/null 2>&1 || true
     aws ecr delete-repository --repository-name "${CONTAINER_REPO}" \
       --region "${REGION}" --force >/dev/null 2>&1 || true
@@ -141,7 +84,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# --- Guard: the region must be genuinely cdk-bootstrap-free ----------------
 if aws ssm get-parameter --name "${CDK_SSM_PARAM}" --region "${REGION}" >/dev/null 2>&1; then
   echo "FAIL: ${CDK_SSM_PARAM} exists in ${REGION} — the legacy-failure leg of this test" >&2
   echo "      would be vacuous. Pick another region via CDKD_AUTO_CREATE_REGION." >&2
@@ -153,11 +95,6 @@ if aws s3api head-bucket --bucket "cdk-hnb659fds-assets-${ACCOUNT_ID}-${REGION}"
 fi
 echo "    OK: ${REGION} is cdk-bootstrap-free"
 
-# Ownership guard (issues #1052, #4063): this fixture creates AND deletes the
-# region's default-named asset storage, so any of the three existing already
-# means it belongs to someone else — never proceed over it. Each probe is
-# tri-state: "absent" is only a not-found answer, and any other failure exits
-# here, before STORAGE_OWNED is set.
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER_KEY}"; then
   echo "FAIL: region ${REGION} already has a cdkd bootstrap marker (live asset storage)." >&2
   echo "      Pick a marker-free region via CDKD_AUTO_CREATE_REGION." >&2
@@ -190,7 +127,6 @@ cleanup prerun
 GC_NOTICE="may garbage-collect"
 AUTO_CREATE_LINE="Creating cdkd asset storage for region '${REGION}'"
 
-# --- Phase 1: first deploy auto-creates the asset storage -------------------
 echo "==> Phase 1: deploy with NO prior bootstrap (auto-create expected)"
 if ! DEPLOY_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -243,7 +179,6 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 assert_gone "state file still present after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroy clean"
 
-# --- Phase 2: --no-auto-asset-storage stays legacy ---------------------------
 echo "==> Phase 2: cleanup storage, deploy with --no-auto-asset-storage (legacy expected)"
 cleanup
 
@@ -269,8 +204,6 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER
   echo "FAIL: bootstrap marker was written despite --no-auto-asset-storage" >&2
   exit 1
 fi
-# In a cdk-bootstrap-free region the legacy publish has no bucket to target,
-# so the deploy is EXPECTED to fail — at the publish step, not before.
 if [ "${OPTOUT_RC}" -eq 0 ]; then
   echo "FAIL: legacy deploy unexpectedly succeeded in a cdk-bootstrap-free region" >&2
   exit 1
@@ -282,9 +215,6 @@ if ! grep -q "asset-publish" <<<"${OPTOUT_OUT}"; then
 fi
 echo "    OK: opt-out stayed legacy (gc notice, no marker) and failed only at the legacy publish"
 
-# --- Phase 3: --skip-assets never auto-creates -------------------------------
-# Reviewer catch on PR 1008: auto-create under --skip-assets would rewrite
-# already-published legacy references to a freshly created EMPTY bucket.
 echo "==> Phase 3: deploy with --skip-assets (no auto-create expected)"
 set +e
 SKIP_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}"   --state-bucket "${STATE_BUCKET}"   --region "${REGION}"   --skip-assets   --yes 2>&1)
@@ -300,15 +230,12 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${MARKER
   echo "FAIL: bootstrap marker was written under --skip-assets" >&2
   exit 1
 fi
-# The deploy itself fails downstream (nothing was ever published in this
-# fresh region) — the assertion here is only that auto-create did NOT fire.
 if [ "${SKIP_RC}" -eq 0 ]; then
   echo "FAIL: --skip-assets deploy unexpectedly succeeded with never-published assets" >&2
   exit 1
 fi
 echo "    OK: --skip-assets stayed legacy (no auto-create line, no marker)"
 
-# --- Still no CDK bootstrap anywhere ----------------------------------------
 assert_gone "${CDK_SSM_PARAM} appeared in ${REGION} during the test" aws ssm get-parameter --name "${CDK_SSM_PARAM}" --region "${REGION}"
 
 echo "PASS: asset-storage auto-create + opt-out verified in ${REGION}"

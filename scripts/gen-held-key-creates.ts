@@ -1,61 +1,3 @@
-/**
- * Codegen + CI critic: what every SDK provider's create does on a key another
- * record of the stack already holds (go-to-k/cdkd#7372).
- *
- * THE CLASS THIS GUARDS
- * ---------------------
- * A construct renamed or moved gets a new logical id, created before the old
- * one is deleted. Where the create lands on the object the old record holds
- * (an idempotent create, a `Put*` / `Set*` upsert), both records describe one
- * AWS object, and the delete of either removes what the other describes: the
- * deploy's cleanup of the old id, or a rollback's delete of the new CREATE.
- * #7371 (SNS subscriptions, topic and queue policies) was one instance.
- *
- * THE POPULATION
- * --------------
- * Every type `src/provisioning/register-providers.ts` registers, read
- * statically. Each has a row in `scripts/held-key-creates.ts`.
- *
- * `--check` (CI) FAILS on:
- *   - gap        — a registered type with no row;
- *   - stale      — a row naming no registered type;
- *   - unguarded  — an `adopts-same-id` / `upserts-other-id` row with no guard;
- *   - guard      — a guard that does not hold: a `holder-check` file that
- *                  does not call `src/provisioning/surviving-holders.ts`, a
- *                  `name-refusal` type missing from
- *                  `NAME_ADOPTING_SDK_CREATE_TYPES`, a `recorded` marker its
- *                  file does not contain;
- *   - outside    — an `adopts-same-id` / `upserts-other-id` row with no
- *                  `FOREIGN_HOLDER` entry, an entry for no such row, or a
- *                  `cfn-refuses` entry whose create-side refusal does not
- *                  hold: neither the row's `name-refusal` nor a `guard`
- *                  marker its file contains (go-to-k/cdkd#7433);
- *   - slot       — a Cloud Control type of the parent-slot population (no SDK
- *                  provider, and a composite primary identifier or a create
- *                  handler sending no create-family verb) with no
- *                  `CLOUD_CONTROL_SLOTS` row, a row naming no such type, or an
- *                  `overwrites-slot` row whose type `PARENT_SLOT_TYPES` lacks
- *                  (and the reverse) (go-to-k/cdkd#8076, #8105);
- *   - write      — a Cloud Control type outside the slot population whose create
- *                  ALSO sends an action that may write something existing
- *                  (`CREATE_ACTION_ROLES`), with no `CREATE_WRITE_SLOTS`
- *                  row and no line in `scripts/held-key-creates-unreviewed-baseline.txt`,
- *                  or a row read against other actions than the capture now
- *                  holds (go-to-k/cdkd#8241);
- *   - sends      — an SDK type whose create can send other commands than
- *                  `CREATE_SENDS` pins its verdict to (`scripts/sdk-create-commands.ts`
- *                  reads them from the provider's source, go-to-k/cdkd#8241);
- *   - stale file — `docs/_generated/held-key-creates.{json,md}` is not what
- *                  this script writes.
- *
- * BOUND: a verdict is a hand classification. A new provider is caught as a
- * gap, and a create that starts sending another command as `sends`; a create
- * that sends the same commands with other arguments is not.
- *
- *   node --experimental-strip-types scripts/gen-held-key-creates.ts          # regenerate
- *   node --experimental-strip-types scripts/gen-held-key-creates.ts --check  # critic
- */
-
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +37,6 @@ export const CREATE_ACTIONS_FILE = 'tests/fixtures/cfn-create-handler-actions.js
 export const DELETE_ACTIONS_FILE = 'tests/fixtures/cfn-delete-handler-actions.json';
 export const UNREVIEWED_BASELINE_FILE = 'scripts/held-key-creates-unreviewed-baseline.txt';
 export const PARENT_SLOT_FILE = 'src/provisioning/cloud-control/parent-slot.ts';
-/** What a `holder-check` file must call. */
 export const HOLDER_HELPERS = [
   'otherSurvivingRecordsOfType',
   'survivingHolderOfPhysicalId',
@@ -106,18 +47,15 @@ export const HOLDER_HELPERS = [
 
 export const COVERAGE_FILE = 'docs/_generated/provider-coverage.json';
 
-/** The Tier 3 types of the provider-coverage report: the types Cloud Control never serves. */
 export function coverageTier3(coverageJson: string): string[] {
   const tier3 = (JSON.parse(coverageJson) as { tier3?: unknown }).tier3;
   if (!Array.isArray(tier3) || tier3.length === 0) throw new Error(`${COVERAGE_FILE} lists no tier3`);
   return tier3.filter((t): t is string => typeof t === 'string');
 }
 
-/** Reads a repo file; injectable so the unit test runs on fixtures. */
 export type SourceHost = (repoPath: string) => string;
 const diskHost: SourceHost = (p) => readFileSync(resolve(repoRoot, p), 'utf8');
 
-/** The types `registry.register('<type>', ...)` names, a call split over lines included. */
 export function registeredTypes(source: string): string[] {
   const out = new Set<string>();
   for (const m of source.matchAll(/registry\.register\(\s*['"](AWS::[A-Za-z0-9:]+)['"]/g)) {
@@ -126,14 +64,12 @@ export function registeredTypes(source: string): string[] {
   return [...out].sort();
 }
 
-/** The members of `NAME_ADOPTING_SDK_CREATE_TYPES`; throws when the set is not found. */
 export function nameAdoptingTypes(source: string): Set<string> {
   const m = /NAME_ADOPTING_SDK_CREATE_TYPES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(source);
   if (m === null) throw new Error(`NAME_ADOPTING_SDK_CREATE_TYPES not found in ${NAME_ADOPTING_FILE}`);
   return new Set([...m[1]!.matchAll(/['"](AWS::[A-Za-z0-9:]+)['"]/g)].map((x) => x[1]!));
 }
 
-/** The types `PARENT_SLOT_TYPES` keys; throws when the table is not found. */
 export function parentSlotTypes(source: string): Set<string> {
   const m = /PARENT_SLOT_TYPES[^=]*=\s*\{([^}]*)\}/.exec(source);
   if (m === null) throw new Error(`PARENT_SLOT_TYPES not found in ${PARENT_SLOT_FILE}`);
@@ -142,29 +78,14 @@ export function parentSlotTypes(source: string): Set<string> {
 
 const alnum = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/**
- * Whether a create-handler action's IAM namespace is the type's own service: the same letters
- * (`wafv2` / `WAFv2`) or a `SERVICE_NAMESPACES` entry (`cognito-idp` / `Cognito`,
- * `elasticloadbalancing` / `ElasticLoadBalancingV2`).
- */
 export function isOwnNamespace(type: string, namespace: string): boolean {
   const service = type.split('::')[1] ?? '';
   if (SERVICE_NAMESPACES[service]?.includes(namespace) === true) return true;
-  // The same letters only: a prefix, dashed or not, reads a sibling service as the type's own
-  // (`s3tables:CreateTableBucket` beside `s3:PutStorageLens...`, `ssm-sap` beside `ssm`).
+  // Exact match only: a prefix would read a sibling service as the type's own (`s3tables` vs `s3`,
+  // `ssm-sap` vs `ssm`).
   return alnum(service) !== '' && alnum(namespace) === alnum(service);
 }
 
-/**
- * go-to-k/cdkd#8076, #8105: the Cloud Control types `CLOUD_CONTROL_SLOTS` must classify — every
- * type with no SDK provider whose primary identifier is composite, or whose create handler sends
- * no create-family verb of its OWN service (`iam:CreateServiceLinkedRole` beside `wafv2:Put*`
- * makes nothing of WAF's). A type cdkd never provisions (`NEVER_PROVISIONED`) is left out, and so
- * is a Tier 3 type (`tier3`, {@link coverageTier3}): Cloud Control never creates it, though the
- * capture may hold its handlers (`AWS::LakeFormation::Permissions` refuses every Cloud Control
- * request). A type the capture lacks, or whose actions name no namespace of its
- * service, is taken: fail closed.
- */
 export function parentSlotPopulation(
   primaryIdentifiersJson: string,
   createVerbsJson: string,
@@ -188,7 +109,7 @@ export function parentSlotPopulation(
       .filter((e): e is string => typeof e === 'string' && e.includes(':'))
       .filter((e) => isOwnNamespace(type, e.slice(0, e.indexOf(':'))))
       .map((e) => e.slice(e.indexOf(':') + 1));
-    // No action of its own service (`own` empty) is taken too: `some` of nothing is false.
+    // A type with no action of its own service is included too: `some` on an empty list is false.
     return !own.some((verb) => CREATE_FAMILY_VERBS.has(verb));
   };
   return Object.entries(ids)
@@ -198,39 +119,21 @@ export function parentSlotPopulation(
     .sort();
 }
 
-/** The role key of a create-handler action (`RegisterDefaultPatchBaseline` → `register`); `undefined` for a wildcard. */
 export function createActionVerb(action: string): string | undefined {
   return /^(?:Batch|Admin)?([A-Z]+(?![a-z])|[A-Za-z][a-z]+)/.exec(action)?.[1]?.toLowerCase();
 }
 
-/** Whether a create-handler action (`namespace:Action`) may write something that exists already. */
 export function writesExisting(action: string): boolean {
   const name = action.slice(action.indexOf(':') + 1);
-  // A tagging call writes the type's own tags (`ssm:AddTagsToResource`, `s3:PutBucketTagging`).
+  // Tagging calls write only the type's own tags.
   if (/Tags(?:$|To|From|For|On)|Tagging$/.test(name)) return false;
   const verb = createActionVerb(name);
-  // A bare wildcard (`ssm:*`) may send anything: fail closed.
   if (verb === undefined) return true;
   return (CREATE_ACTION_ROLES[verb] ?? 'write') === 'write';
 }
 
-/** What a type with no create-handler capture (a region-limited type) is pinned to: fail closed. */
 export const UNCAPTURED = '(no create-handler capture)';
 
-/**
- * go-to-k/cdkd#8241: the Cloud Control-routed types (`ccRouted`: every type with no SDK provider,
- * region-limited ones included, plus the SDK types a record can still route through Cloud
- * Control, `readCcRoutedTypes`) that {@link parentSlotPopulation} leaves out, whose create
- * handler ALSO sends an action that writes something that may exist already
- * ({@link writesExisting}: a Put, Set, Associate, Attach, Update, Register, ...). The create
- * verb no longer clears the type: a Create beside an `AssociateX` may land on a slot another
- * record holds. An action of another service counts where the type's delete handler also writes
- * through that service (`s3:PutBucketPolicy` beside a delete's `s3:DeleteBucketPolicy`): only
- * then can the old record's delete undo what the new record wrote; a type the delete capture
- * lacks counts every such action, and a type the create capture lacks is taken as
- * {@link UNCAPTURED}. Maps each type to its actions, sorted: `CREATE_WRITE_SLOTS` pins its verdict
- * to them.
- */
 export function createWritePopulation(
   createActionsJson: string,
   deleteActionsJson: string,
@@ -258,7 +161,6 @@ export function createWritePopulation(
     }
     const del = deletes[type];
     const delWrites = Array.isArray(del) ? del.filter(isAction).filter(writesExisting) : undefined;
-    // A delete that may send anything (`*`) undoes through every service, as a missing capture does.
     const undoes = delWrites === undefined || delWrites.includes('*') ? undefined : new Set(delWrites.map(namespace));
     const writes = list
       .filter(isAction)
@@ -270,7 +172,6 @@ export function createWritePopulation(
   return out;
 }
 
-/** The types of a shrink-only baseline file: one per line, `#` comments and blanks skipped. */
 export function baselineTypes(text: string): string[] {
   return text
     .split('\n')
@@ -314,7 +215,6 @@ function writeProblems(
   return out;
 }
 
-/** go-to-k/cdkd#8241: each `HELD_KEY_CREATES` row's pinned commands against what its create can send now. */
 function sendsProblems(
   current: Readonly<Record<string, readonly string[]>>,
   pinned: Readonly<Record<string, readonly string[]>>
@@ -378,19 +278,14 @@ export interface Findings {
   brokenGuards: string[];
   outside: string[];
   slots: string[];
-  /** go-to-k/cdkd#8241: Cloud Control creates that also write something existing. */
   writes: string[];
-  /** go-to-k/cdkd#8241: SDK creates whose commands moved off their verdict's pin. */
   sends: string[];
 }
 
-/** What `analyze` reads besides files; injectable so the unit test runs on fixtures. */
 export interface AnalyzeInputs {
   readonly writeRows?: Readonly<Record<string, CreateWriteRow>>;
   readonly sends?: Readonly<Record<string, readonly string[]>>;
-  /** The Cloud Control-routed types; the default reads them as `readCcRoutedTypes` does. */
   readonly ccRouted?: readonly string[];
-  /** `type -> commands its create can send`; the default reads the providers' source. */
   readonly commands?: () => Readonly<Record<string, readonly string[]>>;
 }
 
@@ -422,7 +317,6 @@ function guardProblem(type: string, guard: HeldKeyGuard, host: SourceHost, adopt
   }
 }
 
-/** go-to-k/cdkd#7433: what `FOREIGN_HOLDER` owes each adopting row. */
 function outsideProblems(
   rows: Readonly<Record<string, HeldKeyRow>>,
   foreign: Readonly<Record<string, ForeignHolderRow>>,
@@ -522,7 +416,6 @@ export interface Report {
   cloudControl: Array<{ type: string; verdict: HeldKeyVerdict; create: string }>;
   slots: Array<{ type: string; verdict: ParentSlotVerdict; evidence: string }>;
   createWrites: Array<{ type: string; verdict: ParentSlotVerdict; evidence: string; writes: readonly string[] }>;
-  /** Cloud Control creates that also write something existing, not yet classified (shrink-only). */
   unreviewed: string[];
 }
 

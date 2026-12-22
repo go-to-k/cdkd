@@ -1,24 +1,9 @@
-/**
- * The `BudgetsBudgetProvider` class keeps one delegator per method
- * whose body moved into `src/provisioning/providers/budgets-budget/`
- * (go-to-k/cdkd#5835): each is `return f.call(this, <its own parameters>)`. A
- * delegator that swaps two same-typed arguments, drops one, calls a sibling's
- * body, or drops the result still type-checks.
- *
- * Every companion module that holds a moved method is replaced by spies here,
- * so each case observes the hand-off itself: the moved function is called
- * once, on the instance, with every argument in order, and the delegator
- * returns what it returned. The arity in the table is the moved function's own
- * parameter count (minus `this`), not the delegator's, so a delegator that
- * drops its last parameter fails here instead of shrinking the call.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ sts: { send: vi.fn() } }),
 }));
 
-/** Every exported function of a companion module, replaced by a spy. */
 async function spyAll(load: () => Promise<Record<string, unknown>>) {
   const actual = await load();
   return Object.fromEntries(
@@ -47,7 +32,10 @@ import * as readState from '../../../src/provisioning/providers/budgets-budget/r
 
 type Module = Record<string, unknown>;
 
-/** [class method, companion module, moved function, the moved function's arity]. */
+/**
+ * [class method, companion module, moved function, its arity without `this` (not the
+ * delegator's)].
+ */
 const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['create', create, 'create', 4],
   ['refuseCreate', create, 'createPreflight', 4],
@@ -79,8 +67,6 @@ describe('BudgetsBudgetProvider delegators hand every argument to the moved body
   });
 
   it('covers every delegator the class has', () => {
-    // A method whose body is a `.call(this, ...)` hand-off is a delegator; a
-    // new one must be added to the table above.
     const own = Object.getOwnPropertyNames(BudgetsBudgetProvider.prototype).filter(
       (name) =>
         name !== 'constructor' &&
@@ -88,23 +74,14 @@ describe('BudgetsBudgetProvider delegators hand every argument to the moved body
           String((BudgetsBudgetProvider.prototype as unknown as Module)[name])
         )
     );
-    // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(BudgetsBudgetProvider.prototype).length).toBe(
-      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
       own.length + 22
-      // constructor, getClient, wrapBudgetError, wrapMaskedError, getCreateClient,
-      // resolveAccountId, budgetArn, toSdkSpend, toSdkDate, toSdkBudget,
-      // toSdkNotification, toSdkSubscriber, toSdkNotificationsWithSubscribers,
-      // notificationKey, subscriberKey, toSdkResourceTags, getAttribute,
-      // getDriftUnorderedPaths, getDriftUnknownPaths, canonicalizeDriftProperties,
-      // readResourceAbsence (go-to-k/cdkd#7977)
+      // 22 = the constructor and the non-delegator methods that stay in the class.
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });
 
   it('every moved function the companions export is reached by a delegator', () => {
-    // A companion function no delegator names would be dead code, or a body
-    // reached around the class.
     for (const mod of [create, update, del, readState] as Module[]) {
       const named = DELEGATORS.filter(([, m]) => m === mod).map(([, , fn]) => fn);
       const exported = Object.keys(mod).filter((k) => vi.isMockFunction(mod[k]));
@@ -128,7 +105,6 @@ describe('BudgetsBudgetProvider delegators hand every argument to the moved body
       expect(target).toHaveBeenCalledTimes(1);
       expect(target.mock.calls[0]).toEqual(args);
       expect(target.mock.contexts[0]).toBe(provider);
-      // No other moved body ran: the delegator reached its own function only.
       for (const spy of allSpies()) if (spy !== target) expect(spy).not.toHaveBeenCalled();
     });
   }

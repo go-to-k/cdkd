@@ -1,9 +1,3 @@
-/**
- * A sample per (scalable dimension, parent type) a scalable target writes:
- * the parent's physical id (and properties where the path needs them), a
- * `ResourceId` naming it, and one naming another resource. Shared by the
- * #7510 matcher test and the #8605 placement-parity test.
- */
 export const SCALING_TARGET_SAMPLES: Record<string, { physicalId: string; properties?: Record<string, unknown>; resourceId: string; other: string }> = {
   'appstream:fleet:DesiredCapacity|AWS::AppStream::Fleet': { physicalId: 'fl', resourceId: 'fleet/fl', other: 'fleet/fl2' },
   'cassandra:table:ReadCapacityUnits|AWS::Cassandra::Table': { physicalId: 'ks|tb', resourceId: 'keyspace/ks/table/tb', other: 'keyspace/ks/table/tb2' },

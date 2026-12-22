@@ -8,30 +8,14 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cloudwatch_actions from 'aws-cdk-lib/aws-cloudwatch-actions';
 
-/**
- * Scheduled task pattern stack
- *
- * Demonstrates:
- * - EventBridge Rule with schedule expression (rate(1 hour))
- * - Lambda Function (inline Python, logs "scheduled run")
- * - EventBridge Rule targets the Lambda
- * - CloudWatch LogGroup for Lambda with 1 week retention
- * - SNS Topic for error notifications
- * - CloudWatch Alarm on Lambda errors -> SNS action
- * - CfnOutputs for rule name, function name, topic ARN
- *
- * Tests EventBridge Rule + Lambda + CloudWatch + SNS integration.
- */
 export class ScheduledTaskStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // SNS Topic for error notifications
     const errorTopic = new sns.Topic(this, 'ErrorNotificationTopic', {
       displayName: 'Scheduled Task Error Notifications',
     });
 
-    // Lambda Function with inline Python code
     const fn = new lambda.Function(this, 'ScheduledFunction', {
       runtime: lambda.Runtime.PYTHON_3_12,
       handler: 'index.handler',
@@ -53,23 +37,19 @@ def handler(event, context):
       timeout: cdk.Duration.seconds(30),
     });
 
-    // CloudWatch LogGroup for Lambda with 1 week retention
     new logs.LogGroup(this, 'ScheduledFunctionLogGroup', {
       logGroupName: `/aws/lambda/${fn.functionName}`,
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // EventBridge Rule with schedule expression
     const rule = new events.Rule(this, 'ScheduleRule', {
       schedule: events.Schedule.rate(cdk.Duration.hours(1)),
       description: 'Triggers the scheduled Lambda function every hour',
     });
 
-    // Add Lambda function as the rule target
     rule.addTarget(new targets.LambdaFunction(fn));
 
-    // CloudWatch Alarm on Lambda errors -> SNS action
     const errorAlarm = new cloudwatch.Alarm(this, 'LambdaErrorAlarm', {
       alarmDescription: 'Alarm when scheduled Lambda function has errors',
       metric: fn.metricErrors({
@@ -82,10 +62,8 @@ def handler(event, context):
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    // Add SNS action to alarm
     errorAlarm.addAlarmAction(new cloudwatch_actions.SnsAction(errorTopic));
 
-    // Outputs
     new cdk.CfnOutput(this, 'RuleName', {
       value: rule.ruleName,
       description: 'EventBridge schedule rule name',

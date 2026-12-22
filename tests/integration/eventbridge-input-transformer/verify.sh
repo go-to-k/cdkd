@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd EventBridge Rule target InputTransformer integ.
-#
-# `RuleTargetInput.fromObject(...)` synthesizes a Targets[].InputTransformer
-# (InputPathsMap + InputTemplate). The eventbridge-rule-provider has handling
-# code for this shape but no integ fixture exercised it. This verifies the
-# transform actually reaches AWS and rewrites the delivered payload.
-#
-# Phases:
-#   1. Deploy. put a matching event, then read the SQS target and assert the
-#      delivered body is the TRANSFORMED template ({transformed:true, orderId,
-#      src}) — NOT the raw event — and carries no `version` field yet.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (transform gains a `version:2`
-#      field). put another event and assert the delivered body now carries
-#      version=2 (the InputTransformer change reached AWS as an in-place
-#      Rule update).
-#   3. Destroy + assert the rule is gone and the cdkd state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only not-found means gone; the `aws` first-arg guard stops a shell "command not found" matching
+# as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -62,9 +33,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 RULE_NAME="cdkd-eb-transform-rule"
 QUEUE_NAME="cdkd-eb-transform-q"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 queue_url() {
@@ -75,7 +43,6 @@ queue_url() {
   fi
   if ! out="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
       --query 'QueueUrl' --output text 2>&1)"; then
-    # TOCTOU: the queue can vanish between gone_probe and this requery.
     grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" \
       && { echo ""; return 0; } \
       || { echo "FAIL: get-queue-url requery undetermined: ${out}" >&2; exit 1; }
@@ -84,13 +51,10 @@ queue_url() {
 }
 
 delete_rule() {
-  # Best-effort cleanup helper: tolerate probe errors + unset vars. The body
-  # runs in a subshell so `set +eu` dies with it -- a trailing `set -eu` here
-  # would RE-ARM strict mode inside a `set +eu` caller (the cleanup trap) and
-  # abort the rest of its sweep on the next probe error.
+  # Subshell keeps `set +eu` local: a trailing `set -eu` would abort a `set +eu` caller's sweep.
   (
     set +eu
-    # A rule cannot be deleted while it has targets; remove them first.
+    # A rule cannot be deleted while it has targets.
     local ids
     ids="$(aws events list-targets-by-rule --rule "${RULE_NAME}" --region "${REGION}" \
       --query 'Targets[].Id' --output text 2>/dev/null || true)"
@@ -141,18 +105,8 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# put a matching event, poll the queue for the delivered (transformed) body,
-# delete it, and echo it. An optional 2nd arg is a substring the body MUST
-# contain before it is accepted; bodies lacking it are drained as stale and a
-# fresh event is re-put on the next iteration.
-#
-# Why re-put every iteration instead of once: an in-place Rule update does not
-# apply to the target's InputTransformer instantly -- EventBridge takes a few
-# seconds to propagate the new target config. A single event fired immediately
-# after the phase-2 update can be delivered under the OLD transform, and then
-# every poll reads that same stale message (observed as an intermittent P2
-# FAIL). Re-putting each iteration and requiring the expected marker drains the
-# stale delivery and keeps trying until the propagated transform is applied.
+# An InputTransformer update takes seconds to propagate: re-put each try and drain bodies lacking
+# the marker.
 put_and_read() {
   local order_id="$1"
   local want="${2:-}"
@@ -170,8 +124,6 @@ put_and_read() {
     if [ -n "${body}" ]; then
       rh="$(printf '%s' "${msg}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);process.stdout.write(m.Messages[0].ReceiptHandle)})')"
       aws sqs delete-message --queue-url "${url}" --receipt-handle "${rh}" --region "${REGION}" >/dev/null 2>&1 || true
-      # Accept once the required marker (if any) is present; otherwise this is a
-      # stale pre-propagation delivery -- drop it and re-put on the next loop.
       if [ -z "${want}" ] || grep -qF "${want}" <<<"${body}"; then
         printf '%s' "${body}"
         return 0
@@ -181,7 +133,6 @@ put_and_read() {
   return 1
 }
 
-# --- Phase 1: deploy + assert transformed payload ---------------------
 echo "==> Phase 1: deploy + assert InputTransformer rewrites the payload"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -195,7 +146,6 @@ echo "    delivered body (P1): ${BODY1}"
 echo "${BODY1}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const b=JSON.parse(s);if(b.transformed!==true||b.orderId!=="ORD-111"||b.src!=="cdkd.bughunt"){console.error("FAIL: body is not the transformed template:",s);process.exit(1)}if("version"in b){console.error("FAIL: unexpected version field present in Phase 1:",s);process.exit(1)}}) '
 echo "    payload was transformed (not the raw event), no version field yet"
 
-# --- Phase 2: UPDATE the InputTransformer -----------------------------
 echo "==> Phase 2: re-deploy adding version:2 to the transform (in-place Rule update)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -209,7 +159,6 @@ echo "    delivered body (P2): ${BODY2}"
 echo "${BODY2}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const b=JSON.parse(s);if(b.transformed!==true||b.orderId!=="ORD-222"||b.version!==2){console.error("FAIL: updated transform did not reach AWS (expected version:2):",s);process.exit(1)}}) '
 echo "    updated InputTransformer reached AWS (version=2)"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

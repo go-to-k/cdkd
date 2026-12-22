@@ -1,95 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a failed CREATE whose resource outlived the failure is journaled
-# with its physical id and deleted by `cdkd rollback --revert-failed`, while a
-# provider that cleaned up after itself journals nothing to delete
-# (issue #4583).
-#
-# Two stacks, one per arm, each deployed on its own with --no-rollback so the
-# failed deploy's journal survives for the rollback to read. Separate stacks,
-# not one: a failing resource interrupts its in-flight siblings, so one stack
-# holding both would let the first failure decide whether the second create
-# ever ran — the arm that lost the race would test nothing.
-#
-#   PHASE E (ECR, the provider does NOT delete what it made):
-#     E1. Deploy the ECR stack: CreateRepository succeeds, ECR rejects the
-#         lifecycle policy (an unknown `tagStatus`). The deploy fails; the
-#         repository EXISTS with no lifecycle policy (proof the failing call
-#         was PutLifecyclePolicy, after the create returned); state has no
-#         record of it; the journal's failed op carries physicalId = the
-#         repository name and physicalIdRecoveredFromError = true, and
-#         (go-to-k/cdkd#6665) createdResourceIdentity = the repository's
-#         `createdAt` in whole seconds, from CreateRepository's answer.
-#     E2. `cdkd rollback --force --revert-failed`: exit 0. The live
-#         repository's `createdAt` equals the journaled identity, so it is
-#         proven the one the failed CREATE made (go-to-k/cdkd#6665; before,
-#         the ECR provider journaled none and the rollback kept it, #4658):
-#         the rollback DELETES it, and the journal and state.json are gone
-#         (initial-deploy rollback).
-#   PHASE S (SNS, the provider deletes what it made, and the delete succeeds):
-#     S1. Deploy the SNS stack (--verbose): CreateTopic succeeds, SNS rejects
-#         the data protection policy, the provider's catch deletes the topic
-#         ("Cleaned up partially-created SNS topic Topic"). The deploy fails;
-#         the topic is gone; the journal's failed op for Topic carries NO
-#         physical id and NO physicalIdRecoveredFromError.
-#     S2. `cdkd rollback --force --revert-failed`: deletes nothing. The failed
-#         CREATE recorded no physical id, so the rollback skips it with a
-#         warning and exits 2 (a skipped op is a partial rollback). The topic
-#         is still gone, the journal and state.json are gone.
-#   PHASE N (go-to-k/cdkd#4738, a nested child whose only skip is a journaled
-#   orphan):
-#     N1. Deploy the nested stack clean: the parent records `Child`, and the
-#         child `<Parent>~Child` has its own state.
-#     N2. Deploy it again with NESTED_ORPHAN=1 --no-rollback: the child's
-#         update creates the ECR arm's repository and fails at its lifecycle
-#         policy, so the CHILD's journal names the repository.
-#     N2b. The fixture deletes the repository and creates it again under the
-#         same name (2 s later: the identity is whole seconds), so the
-#         journaled identity no longer matches the holder of the name.
-#     N3. `cdkd destroy` the parent: exit 2, the re-created repository is
-#         KEPT (its identity differs from the journaled one), the child's state is
-#         deleted, and -- the fix -- the parent's state is deleted in the SAME
-#         run, with the `Child` row reported as deleted leaving 1 resource in
-#         AWS and no "State preserved" claim. Before the fix the parent kept
-#         its state and needed a second destroy. The fixture then deletes the
-#         repository by hand.
-#   PHASE K (go-to-k/cdkd#5511, the deadline drops the provider's marked error):
-#     K1. Deploy the deadline stack --no-rollback --verbose under a 30s ACM
-#         deadline, with the provider's poll interval at 10 minutes.
-#         RequestCertificate returns at once; the provider's ISSUED wait polls
-#         once right away (PENDING_VALIDATION) and then sleeps, so the deadline
-#         always fires inside that sleep, and the marked error the wait would
-#         throw is dropped. The deploy fails with the timeout; the certificate
-#         EXISTS (proof the create returned); state has no record of it; the
-#         journal's failed op carries physicalId = that ARN and
-#         physicalIdRecoveredFromError = true, from the id the provider
-#         reported to the engine's created-resource sink.
-#     K2. `cdkd rollback --force --revert-failed` exits 0 and deletes the
-#         certificate (describe-certificate answers ResourceNotFoundException),
-#         and the journal and state.json are gone.
-#
-# After a run killed with SIGKILL (no trap runs), delete by hand the ECR
-# repositories `cdkdcreatedbeforefailurerevertecrexample-orphan-repo` and
-# `cdkdcreatedbeforefailurerevertnestedexample-orphan-repo`, the SNS topic
-# `CdkdCreatedBeforeFailureRevertSnsExample-topic` and every ACM certificate
-# for `cdkd-cbfr-deadline.example.test` — the next run's pre-run sweep also
-# removes them.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
+# One stack per arm: a failing resource interrupts in-flight siblings, so a shared stack could
+# leave one arm untested.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -110,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -122,12 +35,10 @@ SNS_STACK="CdkdCreatedBeforeFailureRevertSnsExample"
 NESTED_STACK="CdkdCreatedBeforeFailureRevertNestedExample"
 NESTED_CHILD="${NESTED_STACK}~Child"
 DEADLINE_STACK="CdkdCreatedBeforeFailureRevertDeadlineExample"
-# The names the stacks derive from their own ids (lib/*-stack.ts).
+# Must match the names lib/*-stack.ts derives from the stack ids.
 REPO_NAME="cdkdcreatedbeforefailurerevertecrexample-orphan-repo"
 TOPIC_NAME="${SNS_STACK}-topic"
 NESTED_REPO_NAME="cdkdcreatedbeforefailurerevertnestedexample-orphan-repo"
-# The deadline stack's certificate domain (lib/*-stack.ts): `.test` is a
-# reserved TLD, so nobody can ever validate it.
 CERT_DOMAIN="cdkd-cbfr-deadline.example.test"
 ECR_STATE_KEY="cdkd/${ECR_STACK}/${REGION}/state.json"
 ECR_JOURNAL_KEY="cdkd/${ECR_STACK}/${REGION}/rollback-journal.json"
@@ -166,8 +77,6 @@ TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT_ID}:${TOPIC_NAME}"
 
 echo "[verify] region=${REGION} stacks=${ECR_STACK},${SNS_STACK},${NESTED_STACK},${DEADLINE_STACK} state-bucket=${STATE_BUCKET}"
 
-# The ARNs of every certificate for CERT_DOMAIN, one per line. A failed
-# listing returns non-zero, so a caller never reads it as "none".
 cert_arns() {
   local listed
   listed="$(aws acm list-certificates --region "${REGION}" \
@@ -178,9 +87,6 @@ cert_arns() {
     '.CertificateSummaryList[] | select(.DomainName == $d) | .CertificateArn'
 }
 
-# Every certificate for CERT_DOMAIN is deleted, and then proven gone: the
-# listing is the exact domain this fixture alone uses. Errors are shown, never
-# discarded; returns non-zero, naming the certificate, when one survives.
 sweep_certs() {
   local arns arn out rc=0
   if ! arns="$(cert_arns)"; then
@@ -201,7 +107,6 @@ sweep_certs() {
   return "${rc}"
 }
 
-# gone_probe, polled for up to 60s; returns non-zero instead of exiting.
 wait_gone_quiet() { # usage: wait_gone_quiet aws <service> <read-verb> [args...]
   local deadline
   deadline=$(( $(date +%s) + 60 ))
@@ -212,11 +117,6 @@ wait_gone_quiet() { # usage: wait_gone_quiet aws <service> <read-verb> [args...]
   return 0
 }
 
-# Best-effort removal of everything this fixture can leave: the named
-# resources first (neither is ever in state, so the state destroy cannot reach
-# them), then both stacks' state and their whole state prefixes (journal,
-# lock, events). Every name is a literal of this fixture, so no listing is
-# swept and no scope guard is needed.
 sweep() {
   (
   set +eu
@@ -236,8 +136,6 @@ sweep() {
 
 cleanup() {
   rc=$?
-  # Once only: an INT / TERM trap runs this and then exits, which would fire
-  # the EXIT trap and sweep a second time.
   trap - EXIT INT TERM
   echo "[verify] cleanup (rc=${rc})"
   if ! sweep && [ "${rc}" -eq 0 ]; then
@@ -247,7 +145,6 @@ cleanup() {
   exit "${rc}"
 }
 
-# Deleted resources can answer for a moment, so "gone" is polled.
 wait_gone() { # usage: wait_gone <description> aws <service> <read-verb> [args...]
   local desc="$1" deadline
   shift
@@ -261,20 +158,15 @@ wait_gone() { # usage: wait_gone <description> aws <service> <read-verb> [args..
   done
 }
 
-# The ECR repositories' and SNS topic's read probes.
 repo_probe() { echo "aws ecr describe-repositories --repository-names ${REPO_NAME} --region ${REGION}"; }
 nested_repo_probe() { echo "aws ecr describe-repositories --repository-names ${NESTED_REPO_NAME} --region ${REGION}"; }
 topic_probe() { echo "aws sns get-topic-attributes --topic-arn ${TOPIC_ARN} --region ${REGION}"; }
 
-# cdkd colours its output whatever the terminal, so every grep reads a copy
-# with the ANSI sequences stripped.
+# cdkd colors its output even off a terminal, so every grep reads an ANSI-stripped copy.
 strip_ansi() { # usage: strip_ansi <raw log> <plain log>
   sed $'s/\x1b\\[[0-9;]*m//g' "$1" > "$2"
 }
 
-# A stack's deployments/*.jsonl keys, sorted, one per line (go-to-k/cdkd#2319).
-# A failed listing returns non-zero, so a caller never reads an empty list as
-# "no new events".
 deployment_event_keys() { # usage: deployment_event_keys <stack>
   local listed
   listed="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
@@ -286,10 +178,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# ---------------------------------------------------------------------------
-# PRE-RUN: an interrupted earlier run can leave the repository, the topic or
-# the state behind; any of them would turn a create into a name collision.
-# ---------------------------------------------------------------------------
 echo "[verify] pre-run: sweep leftovers of an earlier run"
 sweep
 # shellcheck disable=SC2046
@@ -330,7 +218,6 @@ deploy_expect_failure() { # usage: deploy_expect_failure <stack> <plain log> [ex
   fi
 }
 
-# Echoes the rollback's exit code; the plain log is written to <plain log>.
 run_rollback() { # usage: run_rollback <stack> <plain log>
   local rc=0
   node "${LOCAL_DIST}" rollback "$1" --state-bucket "${STATE_BUCKET}" --force --revert-failed \
@@ -340,8 +227,6 @@ run_rollback() { # usage: run_rollback <stack> <plain log>
   echo "${rc}"
 }
 
-# The newest journal segment's failed op for a logical id, compact JSON, or
-# empty when there is none. The journal must exist: a failed read aborts.
 journal_failed_op() { # usage: journal_failed_op <journal key> <logical id>
   local body
   body="$(aws s3 cp "s3://${STATE_BUCKET}/$1" -)" || return 1
@@ -353,9 +238,6 @@ state_has_resource() { # usage: state_has_resource <state key> <logical id> — 
   aws s3 cp "s3://${STATE_BUCKET}/$1" - | jq --arg id "$2" '(.resources // {}) | has($id)'
 }
 
-# ---------------------------------------------------------------------------
-# PHASE E: ECR — the created repository is journaled and the rollback deletes it
-# ---------------------------------------------------------------------------
 echo "[verify] phase E1: deploy ${ECR_STACK} --no-rollback (expect FAILURE at PutLifecyclePolicy)"
 if ! deployment_event_keys "${ECR_STACK}" > "${LOG_DIR}/e1-event-keys-before"; then
   echo "[verify] FAIL: phase E1: could not list ${ECR_STACK}'s deployments/ events before the deploy" >&2
@@ -366,8 +248,6 @@ if ! grep -qF "Failed to create ECR Repository OrphanRepo" "${LOG_DIR}/e1.log"; 
   echo "[verify] FAIL: phase E1: the deploy did not fail in the OrphanRepo create (or the wording drifted)" >&2
   exit 1
 fi
-# PREMISE: CreateRepository returned. Without it the failure came before the
-# create and nothing below tests #4583.
 if ! E1_DESCRIBE="$(aws ecr describe-repositories --repository-names "${REPO_NAME}" --region "${REGION}" 2>&1)"; then
   if grep -qF 'RepositoryNotFoundException' <<<"${E1_DESCRIBE}"; then
     echo "[verify] FAIL: phase E1: ${REPO_NAME} does not exist after the failed deploy — the CREATE failed before CreateRepository, so this phase tests nothing" >&2
@@ -376,19 +256,12 @@ if ! E1_DESCRIBE="$(aws ecr describe-repositories --repository-names "${REPO_NAM
   fi
   exit 1
 fi
-# PREMISE: the failing call was PutLifecyclePolicy (the only call between
-# CreateRepository and the repository policy, which this stack does not set).
 assert_gone "phase E1: ${REPO_NAME} carries a lifecycle policy — PutLifecyclePolicy was accepted, so something else failed" \
   aws ecr get-lifecycle-policy --repository-name "${REPO_NAME}" --region "${REGION}"
 if [ "$(state_has_resource "${ECR_STATE_KEY}" OrphanRepo)" != "false" ]; then
   echo "[verify] FAIL: phase E1: state records OrphanRepo (expected no record for a CREATE that threw)" >&2
   exit 1
 fi
-# go-to-k/cdkd#2319: OrphanRepo's persisted RESOURCE_FAILED event names ECR's
-# PutLifecyclePolicy rejection by its class, never AWS's own text:
-# deployments/*.jsonl outlives the run. Only this deploy's new event files are
-# read, so an earlier run's events cannot answer. The copy lives in LOG_DIR,
-# which cleanup removes on every exit.
 if ! E1_NEW_EVENT_KEYS="$(deployment_event_keys "${ECR_STACK}" \
     | LC_ALL=C comm -13 "${LOG_DIR}/e1-event-keys-before" -)"; then
   echo "[verify] FAIL: phase E1: could not list ${ECR_STACK}'s deployments/ events after the deploy" >&2
@@ -401,12 +274,12 @@ while IFS= read -r event_key || [ -n "${event_key}" ]; do
     | jq -c 'select(.eventType == "RESOURCE_FAILED" and .logicalId == "OrphanRepo")' \
       >> "${LOG_DIR}/e1-failed-events.jsonl"
 done <<< "${E1_NEW_EVENT_KEYS}"
-# The LAST event's whole message (`-s` slurps the events), never the last
-# LINE of all of them: a multi-line message would be judged by its tail.
+# `-s` takes the last event's whole message; taking the last line would judge a multi-line message
+# by its tail.
 E1_FAILED_MSG="$(jq -rs 'map(select(.error.message != null)) | last | .error.message // empty' \
   "${LOG_DIR}/e1-failed-events.jsonl")"
-# A FAIL prints only the cdkd-authored prefix and the length: the rest may be
-# AWS's text, naming accounts, roles or sessions.
+# Secrecy: a FAIL prints only the cdkd-authored prefix and length; the rest may be AWS text naming
+# accounts, roles or sessions.
 if [ -z "${E1_FAILED_MSG}" ]; then
   echo "[verify] FAIL: phase E1: the deploy persisted no RESOURCE_FAILED event with an error message for OrphanRepo (the #2319 checks below would pass for free)" >&2
   exit 1
@@ -416,7 +289,6 @@ if ! printf '%s' "${E1_FAILED_MSG}" \
   echo "[verify] FAIL: phase E1: OrphanRepo's RESOURCE_FAILED message is not 'Failed to create ECR Repository OrphanRepo: <ErrorClass>. Re-run with --verbose for AWS's own message.' (#2319); observed prefix: '${E1_FAILED_MSG%%:*}', ${#E1_FAILED_MSG} chars" >&2
   exit 1
 fi
-# Every FAILED event this deploy wrote for OrphanRepo, not only the last.
 if grep -qF "${ACCOUNT_ID}" "${LOG_DIR}/e1-failed-events.jsonl"; then
   echo "[verify] FAIL: phase E1: OrphanRepo's RESOURCE_FAILED message quotes AWS's text, with this account's id (#2319); observed prefix: '${E1_FAILED_MSG%%:*}', ${#E1_FAILED_MSG} chars" >&2
   exit 1
@@ -428,17 +300,12 @@ if [ -z "${ECR_OP}" ]; then
 fi
 ECR_OP_FIELDS="$(printf '%s' "${ECR_OP}" \
   | jq -r '[.changeType // "<absent>", .physicalId // "<absent>", (.physicalIdRecoveredFromError | tostring)] | join(" ")')"
-# Before #4583 the ECR provider never marked the error, so the failed CREATE
-# journaled no physical id and the repository was unreachable for a rollback.
 if [ "${ECR_OP_FIELDS}" != "CREATE ${REPO_NAME} true" ]; then
   echo "[verify] FAIL: phase E1: failed OrphanRepo op journaled changeType/physicalId/physicalIdRecoveredFromError = '${ECR_OP_FIELDS}' (expected 'CREATE ${REPO_NAME} true')" >&2
   echo "${ECR_OP}" | jq . | sed 's/^/  /' >&2
   exit 1
 fi
-# go-to-k/cdkd#6665: the journaled identity is the live repository's
-# createdAt, ISO UTC at whole seconds (what the provider's resourceIdentity
-# answers), taken from CreateRepository's answer. The CLI prints ISO, or
-# epoch seconds under `cli_timestamp_format = none`.
+# The CLI prints createdAt as ISO, or as epoch seconds under `cli_timestamp_format = none`.
 E1_LIVE_CREATED="$(aws ecr describe-repositories --repository-names "${REPO_NAME}" --region "${REGION}" \
   --query 'repositories[0].createdAt' --output text)" || { echo "[verify] FAIL: phase E1: could not read ${REPO_NAME}'s createdAt" >&2; exit 1; }
 E1_LIVE_ID="$(node -e 'const v = process.argv[1]; const d = /^[0-9]+(\.[0-9]+)?$/.test(v) ? new Date(Number(v) * 1000) : new Date(v); if (Number.isNaN(d.getTime())) process.exit(1); d.setUTCMilliseconds(0); console.log(d.toISOString().replace(/\.000Z$/, "Z"))' "${E1_LIVE_CREATED}")" \
@@ -456,8 +323,6 @@ if [ "${E2_RC}" -ne 0 ]; then
   echo "[verify] FAIL: phase E2: the rollback exited ${E2_RC} (expected 0: the repository is proven by its journaled identity and deleted -- output above)" >&2
   exit 1
 fi
-# The symptom go-to-k/cdkd#6665 removes: the ECR provider journaled no
-# identity, so the rollback kept its own repository.
 if grep -q "Skipping failed CREATE of OrphanRepo" "${LOG_DIR}/e2.log"; then
   echo "[verify] FAIL: phase E2: the rollback kept OrphanRepo although its journaled identity proves it (go-to-k/cdkd#6665)" >&2
   exit 1
@@ -474,13 +339,8 @@ assert_gone "phase E2: state.json is still present after the initial-deploy roll
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${ECR_STATE_KEY}"
 echo "[verify] phase E2 ok: the proven repository was deleted (exit 0), journal and state gone"
 
-# ---------------------------------------------------------------------------
-# PHASE S: SNS — the provider deletes its own topic; nothing to journal or delete
-# ---------------------------------------------------------------------------
 echo "[verify] phase S1: deploy ${SNS_STACK} --no-rollback --verbose (expect FAILURE at SetTopicAttributes, topic cleaned up)"
 deploy_expect_failure "${SNS_STACK}" "${LOG_DIR}/s1.log" --verbose
-# Proof that CreateTopic AND the failing wiring call ran, and that the
-# provider's own delete succeeded: only its cleanup arm prints this line.
 if ! grep -qF "Cleaned up partially-created SNS topic Topic" "${LOG_DIR}/s1.log"; then
   echo "[verify] FAIL: phase S1: no 'Cleaned up partially-created SNS topic Topic' line — the create, its wiring step or the cleanup did not run as designed" >&2
   exit 1
@@ -502,8 +362,6 @@ if [ -z "${SNS_OP}" ]; then
 fi
 SNS_OP_FIELDS="$(printf '%s' "${SNS_OP}" \
   | jq -r '[.changeType // "<absent>", .physicalId // "<absent>", (if has("physicalIdRecoveredFromError") then (.physicalIdRecoveredFromError | tostring) else "<absent>" end)] | join(" ")')"
-# A topic the provider deleted must not be journaled as one the rollback should
-# delete: an id here would aim --revert-failed at a name someone may reuse.
 if [ "${SNS_OP_FIELDS}" != "CREATE <absent> <absent>" ]; then
   echo "[verify] FAIL: phase S1: failed Topic op journaled changeType/physicalId/physicalIdRecoveredFromError = '${SNS_OP_FIELDS}' (expected 'CREATE <absent> <absent>')" >&2
   echo "${SNS_OP}" | jq . | sed 's/^/  /' >&2
@@ -513,14 +371,12 @@ echo "[verify] phase S1 ok: topic created, wiring rejected, the provider deleted
 
 echo "[verify] phase S2: cdkd rollback ${SNS_STACK} --force --revert-failed (expect exit 2, nothing deleted)"
 S2_RC="$(run_rollback "${SNS_STACK}" "${LOG_DIR}/s2.log")"
-# Exit 2: the failed CREATE recorded no physical id, so the rollback can only
-# skip it with a warning, and a skipped op makes the rollback partial.
 if [ "${S2_RC}" -ne 2 ]; then
   echo "[verify] FAIL: phase S2: the rollback exited ${S2_RC} (expected 2: the id-less failed CREATE is skipped)" >&2
   exit 1
 fi
-# The positive needle doubles as the sentinel for the negative one below: it
-# proves this log is the rollback's and that it reached the failed Topic op.
+# This positive match also proves the log reached the Topic op, which the negative check below
+# relies on.
 if ! grep -qF "failed CREATE of Topic (AWS::SNS::Topic) recorded no physical id" "${LOG_DIR}/s2.log"; then
   echo "[verify] FAIL: phase S2: no 'failed CREATE of Topic (AWS::SNS::Topic) recorded no physical id' warning (the op was not reached, or the wording drifted)" >&2
   exit 1
@@ -537,9 +393,6 @@ assert_gone "phase S2: state.json is still present after the initial-deploy roll
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SNS_STATE_KEY}"
 echo "[verify] phase S2 ok: nothing deleted, the skip reported, journal and state gone"
 
-# ---------------------------------------------------------------------------
-# PHASE N: a nested child whose only skip is a journaled orphan (go-to-k/cdkd#4738)
-# ---------------------------------------------------------------------------
 echo "[verify] phase N1: deploy ${NESTED_STACK} (clean, so Child exists)"
 N1_RC=0
 node "${LOCAL_DIST}" deploy "${NESTED_STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -584,9 +437,6 @@ if [ "${CHILD_OP_FIELDS}" != "CREATE ${NESTED_REPO_NAME} true" ]; then
 fi
 echo "[verify] phase N2 ok: the child's journal names the repository its failed CREATE made"
 
-# go-to-k/cdkd#6665: the child's journal now proves its own repository, which
-# a destroy would delete; the name is reused outside cdkd instead, so the
-# orphan is kept as another resource's and the #4738 skip below still happens.
 echo "[verify] phase N2b: ${NESTED_REPO_NAME} deleted and created again under the same name"
 aws ecr delete-repository --repository-name "${NESTED_REPO_NAME}" --force --region "${REGION}" >/dev/null
 # shellcheck disable=SC2046
@@ -605,17 +455,14 @@ if [ "${N3_RC}" -ne 2 ]; then
   echo "[verify] FAIL: phase N3: the destroy exited ${N3_RC} (expected 2: the kept repository is a skip)" >&2
   exit 1
 fi
-# PREMISE: the child kept the re-created repository as another resource.
 if ! grep -q "Skipping failed CREATE of OrphanRepo.*its identity differs from the one the failed deploy recorded" "${LOG_DIR}/n3.log"; then
   echo "[verify] FAIL: phase N3: the child destroy did not keep the re-created OrphanRepo as another resource" >&2
   exit 1
 fi
 assert_gone "phase N3: the child's state.json is still present" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
-# The fix: before go-to-k/cdkd#4738 the parent kept its Child row and state.
 assert_gone "phase N3: the parent's state.json is still present -- the parent kept its Child row (go-to-k/cdkd#4738)" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${NESTED_STATE_KEY}"
-# Each state delete sweeps that stack's rollback journal with it.
 assert_gone "phase N3: the child's rollback journal is still present" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_JOURNAL_KEY}"
 assert_gone "phase N3: the parent's rollback journal is still present" \
@@ -641,19 +488,8 @@ aws ecr delete-repository --repository-name "${NESTED_REPO_NAME}" --force --regi
 wait_gone "phase N3: ${NESTED_REPO_NAME} still exists after the fixture deleted it" $(nested_repo_probe)
 echo "[verify] phase N3 ok: one destroy deleted both states, kept the re-created repository (exit 2)"
 
-# ---------------------------------------------------------------------------
-# PHASE K: ACM — the deadline drops the marked error; the sink journals it
-# ---------------------------------------------------------------------------
-# Measured: ACM marks this certificate FAILED about 11s after
-# RequestCertificate (`.test` is no public domain), and the provider's wait
-# polls DescribeCertificate once right away, then every
-# CDKD_ACM_POLL_INTERVAL_MS (10s by default). So at the default the second
-# poll can read FAILED and the provider throws on its own before a 30s
-# deadline. With the interval at 10 minutes, the only poll before the
-# deadline is the first one (about 1s in, PENDING_VALIDATION), and the 30s
-# deadline, which RequestCertificate's answer beats by a wide margin even
-# under load, always fires in the sleep after it. The provider has no
-# deadline margin of its own.
+# The 10-minute poll interval makes the 30s deadline fire mid-sleep; at the 10s default, a poll
+# can read ACM's FAILED (~11s) first.
 echo "[verify] phase K1: deploy ${DEADLINE_STACK} --no-rollback --verbose under a 30s ACM deadline (expect FAILURE in the ISSUED wait)"
 export CDKD_ACM_POLL_INTERVAL_MS=600000
 deploy_expect_failure "${DEADLINE_STACK}" "${LOG_DIR}/k1.log" --verbose \
@@ -664,8 +500,6 @@ if ! grep -qE "DeadlineCert \(AWS::CertificateManager::Certificate\) in ${REGION
   echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): the deploy did not fail on DeadlineCert's 30s deadline (or the wording drifted)" >&2
   exit 1
 fi
-# PREMISE: RequestCertificate returned before the deadline. The provider logs
-# this line right after it reports the certificate, before the ISSUED wait.
 K1_ARN="$(sed -n 's/.*Requested ACM certificate: \(arn:[^[:space:]]*\).*/\1/p' "${LOG_DIR}/k1.log" | head -n 1)"
 if [ -z "${K1_ARN}" ]; then
   echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): no 'Requested ACM certificate: <arn>' line, so RequestCertificate had not returned when the deadline fired" >&2
@@ -676,8 +510,6 @@ if ! K1_STATUS="$(aws acm describe-certificate --certificate-arn "${K1_ARN}" --r
   echo "[verify] FAIL: phase K1: PREMISE NOT MET (not a regression): describe-certificate for the requested certificate failed: ${K1_STATUS}" >&2
   exit 1
 fi
-# FAILED is expected too: ACM fails this domain about 11s in, after the
-# provider's only poll. Either way the certificate exists and needs deleting.
 case "${K1_STATUS}" in
   PENDING_VALIDATION | FAILED) ;;
   *)
@@ -696,9 +528,6 @@ if [ -z "${DEADLINE_OP}" ]; then
 fi
 DEADLINE_OP_FIELDS="$(printf '%s' "${DEADLINE_OP}" \
   | jq -r '[.changeType // "<absent>", .physicalId // "<absent>", (.physicalIdRecoveredFromError | tostring)] | join(" ")')"
-# Before #5511 the deadline dropped the provider's marked error, so the failed
-# CREATE journaled no physical id and the certificate was an orphan nothing
-# recorded.
 if [ "${DEADLINE_OP_FIELDS}" != "CREATE ${K1_ARN} true" ]; then
   echo "[verify] FAIL: phase K1: failed DeadlineCert op journaled changeType/physicalId/physicalIdRecoveredFromError = '${DEADLINE_OP_FIELDS}' (expected 'CREATE ${K1_ARN} true')" >&2
   echo "${DEADLINE_OP}" | jq . | sed 's/^/  /' >&2
@@ -724,9 +553,6 @@ assert_gone "phase K2: state.json is still present after the initial-deploy roll
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${DEADLINE_STATE_KEY}"
 echo "[verify] phase K2 ok: the rollback deleted the journaled certificate (exit 0), journal and state gone"
 
-# ---------------------------------------------------------------------------
-# FINAL: nothing left
-# ---------------------------------------------------------------------------
 # shellcheck disable=SC2046
 assert_gone "${REPO_NAME} still exists at the end of the run" $(repo_probe)
 # shellcheck disable=SC2046

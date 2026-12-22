@@ -1,35 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd in-place upstream-attribute propagation integ.
-#
-# `Derived`'s value embeds `Fn::GetAtt[Base, Value]`. When `Base` is updated IN
-# PLACE (its Value changes, same physical id), CloudFormation re-evaluates and
-# updates `Derived`. cdkd previously resolved the GetAtt against the CURRENT state
-# at diff time, so `Derived` compared equal (NO_CHANGE) and never re-provisioned
-# -> it kept the STALE upstream value. This test proves cdkd now propagates the
-# change to the dependent in the SAME deploy.
-#
-# Phases:
-#   1. Deploy Base=world; assert Derived = "hello-world".
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (Base=world2). Assert Derived becomes
-#      "hello-world2" (a pre-fix run leaves it "hello-world").
-#   3. Destroy; assert both params are gone and the state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe passes only on a not-found error; the `aws` guard stops a shell "command not found"
+# from reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -60,9 +33,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BASE="/${STACK}/base"
 DERIVED="/${STACK}/derived"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 param() {
@@ -101,7 +71,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy Base=world ---------------------------------------
 echo "==> Phase 1: deploy Base=world"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -112,7 +81,6 @@ if [ "${D1}" != "hello-world" ]; then
 fi
 echo "    Derived = ${D1}"
 
-# --- Phase 2: in-place Base change -> Derived must propagate ----------
 echo "==> Phase 2: re-deploy Base=world2 (Derived must propagate to hello-world2)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -128,7 +96,6 @@ if [ "${D2}" != "hello-world2" ]; then
 fi
 echo "    Base = ${B2}, Derived = ${D2} (propagation confirmed)"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

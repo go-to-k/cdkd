@@ -1,68 +1,4 @@
 #!/usr/bin/env node
-/**
- * scripts/build-integ-coverage-matrix.ts
- *
- * Builds a `(SDK Provider resource type) -> (integ fixture)` coverage
- * map by:
- *   1. Parsing src/provisioning/register-providers.ts for the set of
- *      registered AWS::Service::Type resource types.
- *   2. Scanning every tests/integration/<fixture>/lib/*.ts and
- *      tests/integration/<fixture>/bin/*.ts file for usages of those
- *      types via three signals:
- *        - L1 form:        new <ns>.Cfn<TypeName>(...)
- *        - Literal string: 'AWS::Service::Type' anywhere in the file
- *        - L2 form:        new <ns>.<Construct>(...) against a curated
- *                          L2 -> L1 lookup table (CDK_L2_TO_L1).
- *
- * The L2 table is intentionally a curated lower bound: a missed L2
- * construct produces a false-negative ("type appears uncovered when it
- * is") which surfaces in the docs/integ-coverage.md report and can be
- * patched here. Building the matrix from `cdk synth` per fixture would
- * be more accurate but is too slow for a pre-commit / CI gate.
- *
- * Outputs:
- *   - docs/_generated/integ-coverage.json: machine-readable matrix.
- *   - docs/integ-coverage.md:               markdown report.
- *
- * Run from the repo root:
- *   node --experimental-strip-types scripts/build-integ-coverage-matrix.ts
- *   (or: vp run integ-coverage)
- *
- * Used by:
- *   - CI, which regenerates the matrix and fails on a stale committed copy.
- *   - Manual invocation when adding a new provider / integ fixture.
- *
- * Known limitations (decisions made during PR #404 review — review the
- * docs/_generated/integ-coverage.json output if any of these become
- * load-bearing for a particular type):
- *
- *   1. `CDK_L2_TO_L1` omits direct `new ec2.Subnet(...)` / `new
- *      ec2.RouteTable(...)` / `new ec2.Route(...)` etc. constructors
- *      that some fixtures could in principle use bare. The map covers
- *      `ec2.Vpc` (which wraps all of them via the L2 expansion) and
- *      that catches the practical-100% case. If a fixture surfaces
- *      that uses bare `ec2.Subnet`, either add the entry here or add
- *      a `// covers: AWS::EC2::Subnet` documentation comment to the
- *      fixture.
- *
- *   2. `scanLiteralTypes` matches any quoted-OR-bare `AWS::Service::Type`
- *      token anywhere in a fixture file — including in code comments
- *      like `// TODO: also handle AWS::Foo::Bar later`. This is by
- *      design ("contributor-asserted coverage" contract): a documentation
- *      comment claiming a fixture covers a type counts. A false claim
- *      is a documentation lie, not a hidden orphan; the matrix does
- *      not verify the claim and never will.
- *
- *   3. `ec2.Vpc` in `CDK_L2_TO_L1` unconditionally expands to include
- *      `AWS::EC2::NatGateway` — but CDK's L2 only creates a NAT GW when
- *      `natGateways` is omitted / non-zero. A fixture that passes
- *      `{natGateways: 0}` over-claims NatGateway coverage. The same
- *      `ec2.Vpc` expansion is widely covered (~19 fixtures), so the
- *      practical impact is nil; the matrix's NatGateway "covered" count
- *      is a slight upper bound. If the over-claim becomes load-bearing
- *      (a real NatGateway regression reaches main because cdkd thought
- *      it had coverage), tighten the expansion table here.
- */
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
@@ -80,19 +16,6 @@ const INTEG_DIR = join(REPO_ROOT, 'tests/integration');
 const OUTPUT_JSON = join(REPO_ROOT, 'docs/_generated/integ-coverage.json');
 const OUTPUT_MD = join(REPO_ROOT, 'docs/integ-coverage.md');
 
-/**
- * Mapping from CDK module alias (the lowercase name in the import
- * line `import * as <alias> from 'aws-cdk-lib/aws-<service>'`) to the
- * AWS service segment in the CFn type id (`AWS::<Service>::<Type>`).
- *
- * Most CDK modules align to a single AWS service via a predictable
- * casing rule (`logs` -> `Logs`, `dynamodb` -> `DynamoDB`), but enough
- * exceptions exist that a static table is the only sane source of
- * truth (`elbv2` -> `ElasticLoadBalancingV2`, `sfn` -> `StepFunctions`).
- *
- * Only modules referenced by registered providers need entries here;
- * unknown aliases are silently skipped during scanning.
- */
 const CDK_MODULE_TO_AWS_SERVICE: Record<string, string> = {
   s3: 'S3',
   s3express: 'S3Express',
@@ -157,28 +80,11 @@ const CDK_MODULE_TO_AWS_SERVICE: Record<string, string> = {
   codebuild: 'CodeBuild',
 };
 
-/**
- * Curated L2 / L3 construct -> L1 CFn type mapping.
- *
- * Key form: `<module-alias>.<ConstructName>` (matches what shows up in
- * `new s3.Bucket(...)` or `new lambda.Function(...)` calls).
- *
- * Value: an array of CFn types the construct synthesizes. Most are
- * 1:1; complex L2s like RDS DatabaseCluster expand to several
- * (DBCluster + DBInstance + DBSubnetGroup).
- *
- * This is INTENTIONALLY conservative — only constructs that produce
- * a registered SDK provider's type are listed. A new entry only needs
- * adding when a contributor's integ uses an L2 wrapper that the
- * matrix can't see through.
- */
 const CDK_L2_TO_L1: Record<string, string[]> = {
-  // S3
   's3.Bucket': ['AWS::S3::Bucket'],
   's3.BucketPolicy': ['AWS::S3::BucketPolicy'],
   's3express.DirectoryBucket': ['AWS::S3Express::DirectoryBucket'],
 
-  // Lambda
   'lambda.Function': ['AWS::Lambda::Function'],
   'lambda.DockerImageFunction': ['AWS::Lambda::Function'],
   'lambda_nodejs.NodejsFunction': ['AWS::Lambda::Function'],
@@ -188,29 +94,24 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
   'lambda.EventSourceMapping': ['AWS::Lambda::EventSourceMapping'],
   'lambda.Permission': ['AWS::Lambda::Permission'],
 
-  // DynamoDB
   'dynamodb.Table': ['AWS::DynamoDB::Table'],
   'dynamodb.TableV2': ['AWS::DynamoDB::GlobalTable'],
 
-  // IAM
   'iam.Role': ['AWS::IAM::Role'],
   'iam.User': ['AWS::IAM::User'],
   'iam.Group': ['AWS::IAM::Group'],
   'iam.Policy': ['AWS::IAM::Policy'],
   'iam.InstanceProfile': ['AWS::IAM::InstanceProfile'],
 
-  // SQS / SNS
   'sqs.Queue': ['AWS::SQS::Queue'],
   'sqs.QueuePolicy': ['AWS::SQS::QueuePolicy'],
   'sns.Topic': ['AWS::SNS::Topic'],
   'sns.Subscription': ['AWS::SNS::Subscription'],
   'sns.TopicPolicy': ['AWS::SNS::TopicPolicy'],
 
-  // KMS
   'kms.Key': ['AWS::KMS::Key'],
   'kms.Alias': ['AWS::KMS::Alias'],
 
-  // EC2
   'ec2.Vpc': [
     'AWS::EC2::VPC',
     'AWS::EC2::Subnet',
@@ -219,14 +120,12 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
     'AWS::EC2::RouteTable',
     'AWS::EC2::Route',
     'AWS::EC2::SubnetRouteTableAssociation',
-    // NAT GW only when natGateways > 0; we assume default (1).
     'AWS::EC2::NatGateway',
   ],
   'ec2.SecurityGroup': ['AWS::EC2::SecurityGroup'],
   'ec2.Instance': ['AWS::EC2::Instance'],
   'ec2.NetworkAcl': ['AWS::EC2::NetworkAcl'],
 
-  // ECS
   'ecs.Cluster': ['AWS::ECS::Cluster'],
   'ecs.FargateService': ['AWS::ECS::Service'],
   'ecs.Ec2Service': ['AWS::ECS::Service'],
@@ -242,22 +141,18 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
     'AWS::ElasticLoadBalancingV2::TargetGroup',
   ],
 
-  // EFS / ECR
   'efs.FileSystem': ['AWS::EFS::FileSystem', 'AWS::EFS::MountTarget'],
   'efs.AccessPoint': ['AWS::EFS::AccessPoint'],
   'ecr.Repository': ['AWS::ECR::Repository'],
   'ecr_assets.DockerImageAsset': ['AWS::ECR::Repository'],
 
-  // CloudFront
   'cloudfront.Distribution': ['AWS::CloudFront::Distribution'],
   'cloudfront.CloudFrontWebDistribution': ['AWS::CloudFront::Distribution'],
   'cloudfront.OriginAccessIdentity': ['AWS::CloudFront::CloudFrontOriginAccessIdentity'],
 
-  // EventBridge
   'events.Rule': ['AWS::Events::Rule'],
   'events.EventBus': ['AWS::Events::EventBus'],
 
-  // API Gateway v1
   'apigateway.Method': ['AWS::ApiGateway::Method'],
   'apigateway.Resource': ['AWS::ApiGateway::Resource'],
   'apigateway.Stage': ['AWS::ApiGateway::Stage'],
@@ -265,9 +160,7 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
   'apigateway.RequestAuthorizer': ['AWS::ApiGateway::Authorizer'],
   'apigateway.TokenAuthorizer': ['AWS::ApiGateway::Authorizer'],
   'apigateway.Deployment': ['AWS::ApiGateway::Deployment'],
-  // RestApi pulls in many sub-resources; covered by Method/Stage/Deployment when explicit.
 
-  // API Gateway v2 (HTTP API)
   'apigatewayv2.HttpApi': [
     'AWS::ApiGatewayV2::Api',
     'AWS::ApiGatewayV2::Stage',
@@ -278,17 +171,12 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
   'apigatewayv2.HttpStage': ['AWS::ApiGatewayV2::Stage'],
   'apigatewayv2.WebSocketStage': ['AWS::ApiGatewayV2::Stage'],
 
-  // Cognito
   'cognito.UserPool': ['AWS::Cognito::UserPool'],
 
-  // ACM (Certificate Manager). The L2 key is the resolved module name
-  // (`certificatemanager`), not the import alias (`acm`) — see
-  // parseImportAliases (which strips `aws-` and normalizes hyphens to
-  // underscores from the package path).
+  // L2 keys use the resolved module name (`certificatemanager`), not the import alias (`acm`).
   'certificatemanager.Certificate': ['AWS::CertificateManager::Certificate'],
   'certificatemanager.DnsValidatedCertificate': ['AWS::CertificateManager::Certificate'],
 
-  // Route 53
   'route53.HostedZone': ['AWS::Route53::HostedZone'],
   'route53.PrivateHostedZone': ['AWS::Route53::HostedZone'],
   'route53.PublicHostedZone': ['AWS::Route53::HostedZone'],
@@ -298,30 +186,23 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
   'route53.RecordSet': ['AWS::Route53::RecordSet'],
   'route53.TxtRecord': ['AWS::Route53::RecordSet'],
 
-  // SecretsManager / SSM / Logs
   'secretsmanager.Secret': ['AWS::SecretsManager::Secret'],
   'ssm.StringParameter': ['AWS::SSM::Parameter'],
   'ssm.StringListParameter': ['AWS::SSM::Parameter'],
   'logs.LogGroup': ['AWS::Logs::LogGroup'],
 
-  // CloudWatch
   'cloudwatch.Alarm': ['AWS::CloudWatch::Alarm'],
   'cloudwatch.MathExpression': [],
 
-  // AppSync
   'appsync.GraphqlApi': ['AWS::AppSync::GraphQLApi'],
 
-  // Kinesis / Firehose
   'kinesis.Stream': ['AWS::Kinesis::Stream'],
 
-  // CloudTrail
   'cloudtrail.Trail': ['AWS::CloudTrail::Trail'],
 
-  // CodeBuild
   'codebuild.Project': ['AWS::CodeBuild::Project'],
   'codebuild.PipelineProject': ['AWS::CodeBuild::Project'],
 
-  // RDS / DocDB / Neptune
   'rds.DatabaseCluster': [
     'AWS::RDS::DBCluster',
     'AWS::RDS::DBInstance',
@@ -344,11 +225,9 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
     'AWS::Neptune::DBSubnetGroup',
   ],
 
-  // ElastiCache
   'elasticache.CfnSubnetGroup': ['AWS::ElastiCache::SubnetGroup'],
   'elasticache.CfnCacheCluster': ['AWS::ElastiCache::CacheCluster'],
 
-  // ELBv2
   'elbv2.ApplicationLoadBalancer': ['AWS::ElasticLoadBalancingV2::LoadBalancer'],
   'elbv2.NetworkLoadBalancer': ['AWS::ElasticLoadBalancingV2::LoadBalancer'],
   'elbv2.ApplicationListener': ['AWS::ElasticLoadBalancingV2::Listener'],
@@ -357,15 +236,12 @@ const CDK_L2_TO_L1: Record<string, string[]> = {
   'elbv2.NetworkTargetGroup': ['AWS::ElasticLoadBalancingV2::TargetGroup'],
   'elasticloadbalancingv2.ApplicationLoadBalancer': ['AWS::ElasticLoadBalancingV2::LoadBalancer'],
 
-  // Step Functions
   'stepfunctions.StateMachine': ['AWS::StepFunctions::StateMachine'],
   'sfn.StateMachine': ['AWS::StepFunctions::StateMachine'],
 
-  // Service Discovery
   'servicediscovery.PrivateDnsNamespace': ['AWS::ServiceDiscovery::PrivateDnsNamespace'],
   'servicediscovery.Service': ['AWS::ServiceDiscovery::Service'],
 
-  // AutoScaling
   'autoscaling.AutoScalingGroup': ['AWS::AutoScaling::AutoScalingGroup'],
 };
 
@@ -381,10 +257,7 @@ interface AllowListEntry {
 }
 
 interface CoverageReport {
-  // No `generatedAt` field on purpose — including a timestamp would
-  // make every regeneration produce a diff (even when the underlying
-  // coverage is unchanged), which trips the planned CI auto-regen
-  // check (issue #399) and noisens PR review on every rebase.
+  // No timestamp field: it would make every regeneration differ and fail CI's stale-copy check.
   registeredTypes: string[];
   covered: CoverageEntry[];
   orphans: string[];
@@ -402,28 +275,7 @@ export function parseRegisteredTypes(content: string): string[] {
   return Array.from(types).sort();
 }
 
-/**
- * Read the allow-no-integ allow-list from
- * `.claude/integ-coverage-allowlist.json`. Each non-`$`-prefixed key is
- * an `AWS::Service::Type`, mapped to a non-empty rationale string.
- *
- * Why a sidecar (and not inline `// allow-no-integ:` comments on the
- * `registry.register(...)` lines): `src/provisioning/register-providers.ts`
- * is cross-cutting provider-registration code, and a reviewer reads a diff
- * to it as a routing change. The sidecar keeps a pure allow-list edit out of
- * that file, so it is reviewed as the metadata change it is.
- *
- * Mirrors the hook's parsing rule: rationale must be a non-empty
- * string (whitespace-only does NOT exempt the type, so the matrix and
- * the hook agree on what counts as allow-listed). Keys starting with
- * `$` are documentation metadata (`$schema-doc`, `$why-sidecar`) and
- * are skipped.
- */
-/**
- * Pure-functional parser for the allow-list sidecar JSON content. Split
- * from the file-reading wrapper for unit testability — tests pass JSON
- * strings directly without touching the filesystem.
- */
+/** A whitespace-only rationale does not exempt a type; this parsing rule must match the hook's. */
 export function parseAllowNoIntegRationalesContent(jsonStr: string): Map<string, string> {
   const out = new Map<string, string>();
   let parsed: unknown;
@@ -461,8 +313,6 @@ export function listFixtures(integDir: string = INTEG_DIR): string[] {
   if (!existsSync(integDir)) return [];
   return readdirSync(integDir)
     .filter((name) => {
-      // Ignore hidden directories (e.g. `.scratch/`, IDE folders); the
-      // matrix is scoped to real integ fixtures only.
       if (name.startsWith('.')) return false;
       const full = join(integDir, name);
       try {
@@ -493,25 +343,13 @@ export interface ImportAlias {
   module: string;
 }
 
-/**
- * Extract `import * as <alias> from 'aws-cdk-lib/aws-<module>'` and
- * `import <alias> = require('aws-cdk-lib/aws-<module>')` lines from a
- * source file. Used to resolve `<alias>.Cfn<XYZ>` calls back to the
- * AWS service segment.
- */
 export function parseImportAliases(content: string): ImportAlias[] {
   const out: ImportAlias[] = [];
-  // `aws-cdk-lib/aws-<svc>` paths may contain hyphens (e.g.
-  // `aws-stepfunctions-tasks`, `aws-events-targets`). Capture the
-  // hyphenated tail, then normalize to underscores so the captured
-  // module matches the underscore-keyed `CDK_MODULE_TO_AWS_SERVICE`
-  // and `CDK_L2_TO_L1` tables.
   const re1 = /import\s+\*\s+as\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+from\s+['"]aws-cdk-lib\/aws-([a-zA-Z0-9_-]+)['"]/g;
   let m: RegExpExecArray | null;
   while ((m = re1.exec(content)) !== null) {
     out.push({ alias: m[1], module: m[2].replace(/-/g, '_') });
   }
-  // Named-imports form (e.g. `import { aws_s3 as s3 } from 'aws-cdk-lib'`).
   const re2 = /aws_([a-zA-Z0-9_]+)\s+as\s+([a-zA-Z_][a-zA-Z0-9_]*)/g;
   while ((m = re2.exec(content)) !== null) {
     out.push({ alias: m[2], module: m[1] });
@@ -519,13 +357,6 @@ export function parseImportAliases(content: string): ImportAlias[] {
   return out;
 }
 
-/**
- * Detect L1 `Cfn*` constructs in the form `new <alias>.Cfn<TypeName>(`
- * and resolve to the matching `AWS::<Service>::<TypeName>` id via the
- * import aliases and `CDK_MODULE_TO_AWS_SERVICE` lookup.
- *
- * Returns the SET of types seen plus the per-type signal kind.
- */
 export function scanL1Types(
   content: string,
   aliases: ImportAlias[]
@@ -553,13 +384,6 @@ export function scanL1Types(
   return out;
 }
 
-/**
- * Detect L2 / L3 constructs via the curated `CDK_L2_TO_L1` map.
- *
- * Each `new <alias>.<Construct>(` site is checked against
- * `<resolved-module>.<Construct>` (where `resolved-module` is the
- * import's module, e.g. `s3` for `import * as s3 from 'aws-cdk-lib/aws-s3'`).
- */
 export function scanL2Types(
   content: string,
   aliases: ImportAlias[]
@@ -582,22 +406,13 @@ export function scanL2Types(
     const types = CDK_L2_TO_L1[key];
     if (!types) continue;
     for (const t of types) {
-      // L1 hits already win (they're more specific); L2 only fills gaps.
       if (!out.has(t)) out.set(t, 'l2');
     }
   }
   return out;
 }
 
-/**
- * Detect `AWS::Service::Type` references anywhere in the file. Both
- * quoted forms (`'AWS::S3::Bucket'` for `CfnResource` / property
- * overrides) and bare forms (`// covers: AWS::S3::Bucket` documentation
- * comments) are accepted — in either case the contributor is asserting
- * the fixture exercises that type. A bare-comment claim that turns out
- * to be wrong is a documentation lie, not a hidden orphan; the matrix
- * doesn't try to verify the claim, just record it.
- */
+/** Matches comments on purpose: a `// covers: AWS::X::Y` comment counts as coverage. */
 export function scanLiteralTypes(content: string): Map<string, 'literal'> {
   const out = new Map<string, 'literal'>();
   const re = /\bAWS::([A-Za-z0-9]+)::([A-Za-z0-9]+)\b/g;
@@ -618,13 +433,8 @@ function buildReport(): CoverageReport {
   const registeredSet = new Set(registeredTypes);
   const allowList = parseAllowNoIntegRationales();
 
-  // Map: resourceType -> { integ -> Set<signal> }
   const matrix = new Map<string, Map<string, Set<'l1' | 'l2' | 'literal'>>>();
   for (const t of registeredTypes) matrix.set(t, new Map());
-  // Resource types referenced by integs that are NOT in the registered
-  // set (often L1 types with no SDK provider, like AWS::CDK::Metadata).
-  // Surfaced separately in the report so contributors can decide
-  // whether to register them.
   const unknownTypes = new Set<string>();
 
   for (const fixture of listFixtures()) {
@@ -665,9 +475,6 @@ function buildReport(): CoverageReport {
   for (const type of registeredTypes) {
     const perFixture = matrix.get(type)!;
     if (perFixture.size === 0) {
-      // Allow-list takes precedence over orphan classification — the
-      // type was deliberately registered without an integ and the
-      // contributor wrote down why.
       const rationale = allowList.get(type);
       if (rationale !== undefined) {
         allowListed.push({ resourceType: type, rationale });
@@ -808,12 +615,6 @@ function renderMarkdown(report: CoverageReport): string {
   return lines.join('\n');
 }
 
-/**
- * True when the file is executed directly (`node scripts/build-...ts`),
- * false when imported by a test or another script. Mirrors the pattern
- * in `scripts/audit-provider-coverage.ts` so importing the module
- * surface for unit tests does NOT trigger the matrix regeneration.
- */
 const isMainModule = (): boolean => {
   if (!process.argv[1]) return false;
   return resolve(process.argv[1]) === __filename;
@@ -837,10 +638,6 @@ if (isMainModule()) {
   try {
     main();
   } catch (err) {
-    // Surface a one-line context message so a missing / unreadable
-    // register-providers.ts or a broken sidecar JSON produces an
-    // actionable error rather than a raw stack trace. Internal tool;
-    // exit 1 is appropriate.
     process.stderr.write(
       `integ-coverage: failed — ${(err as Error).message}\n`
     );

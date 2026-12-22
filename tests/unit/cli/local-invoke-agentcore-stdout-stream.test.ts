@@ -2,44 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
 /**
- * Issue [#2410](https://github.com/go-to-k/cdkd/issues/2410), the fourth site:
- * `cdkd local invoke-agentcore` writes the AGENT'S RESPONSE to stdout with no
- * flag involved. It has more payload writers than any other command in the
- * issue — three terminal emitters (`emitResult` / `emitMcpResult` /
- * `emitA2aResult`) plus the SSE and WebSocket chunk sinks that write a body
- * incrementally as frames arrive — and interleaving is worse here than on a
- * buffered payload, because a status line can land BETWEEN two frames of one
- * document.
- *
- * THE LOGGER IS DELIBERATELY NOT MOCKED, for the reason
- * `tests/unit/cli/list-json-stream.test.ts` documents: the defect is which
- * `console` method `ConsoleLogger.emit` picks, so the real logger runs and the
- * console methods are spied into ONE ordered fd-1 / fd-2 transcript.
- *
- * Two levels are driven, and the split is deliberate:
- *  - the COMMAND cases run `localInvokeAgentCoreCommand` for real, with
- *    everything below its own logic mocked at the module boundary (Docker,
- *    the AgentCore HTTP / WS clients, synthesis, the STS hop). The ENTRY case
- *    proves the reservation is in effect before the synth whose chatter
- *    `app-executor.ts` re-emits at INFO — it runs through a synth that fails
- *    right after emitting, since the POSITION of the call is the whole fix.
- *    The HAPPY-PATH cases then prove the other half, which the entry case
- *    cannot: that a PAYLOAD lands on stdout while reserved (its own stdout
- *    assertion is `toBe('')`, so on its own no case here would show that).
- *    They drive the real payload sinks — the buffered `emitResult` write, the
- *    SSE `onChunk` closure, the `--ws` `onMessage` closure — and the real
- *    prose of `applyRoleArnIfSet`, which runs AFTER the reservation and
- *    before the synth.
- *  - the EMITTER cases exercise the four exported payload writers directly
- *    while the reservation is active, which is the over-tightening control:
- *    they must keep writing to stdout, byte-exact, while `emitResult`'s own
- *    HTTP >= 400 `logger.warn` goes to stderr exactly once.
- *
- * The CONTAINER's own stdout, which `followContainerLogs` (`src/local/docker-runner.ts`)
- * pipes into ours, is a raw child-process pipe the logger cannot route; since
- * [#2419](https://github.com/go-to-k/cdkd/issues/2419) it follows the
- * reservation instead. Its cases drive the REAL `followContainerLogs` against a fake
- * `docker` binary (`tests/unit/_fake-docker-logs.ts`).
+ * The logger must stay unmocked: these cases depend on which console method ConsoleLogger.emit
+ * picks.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -62,8 +26,6 @@ const mocks = vi.hoisted(() => ({
   softReloadAgentContainer: vi.fn(),
 }));
 
-// The `platform` each image step received (issue #7857): the image arm stays
-// REAL, the wrapper only records the argument the boot passed it.
 const imagePlatforms = vi.hoisted(() => ({ seen: [] as string[] }));
 vi.mock('../../../src/cli/commands/local-invoke-agentcore/image.js', async (importOriginal) => {
   const actual =
@@ -77,7 +39,7 @@ vi.mock('../../../src/cli/commands/local-invoke-agentcore/image.js', async (impo
   };
 });
 
-// Lets one test stand in for the target resolution (calls are 1-based).
+// Lets a test stand in for target resolution; calls are 1-based.
 const resolveHook = vi.hoisted(() => ({
   fn: undefined as ((call: number) => unknown | undefined) | undefined,
   calls: 0,
@@ -103,8 +65,6 @@ vi.mock('../../../src/local/agentcore-resolver.js', async (importOriginal) => {
   };
 });
 
-// Counts the state-provider construction (a pass-through), which the failed
-// lookup refusal must precede.
 const stateProviderCalls = vi.hoisted(() => ({ n: 0 }));
 vi.mock('../../../src/cli/commands/local-state-source.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/cli/commands/local-state-source.js')>();
@@ -160,14 +120,6 @@ vi.mock('../../../src/local/agentcore-ws-client.js', async (importOriginal) => {
   return { ...actual, invokeAgentCoreWs: mocks.invokeAgentCoreWs };
 });
 
-// Only the LOOP is stubbed. `--watch` wraps the same `/ws` dispatch in a
-// reload-driven loop, and the closure the loop calls back
-// (`invokeOnce`) is a SECOND, independent call site of the two gates under
-// test — it builds its own `frameSource` and passes its own
-// `wrapWsOnMessage(..., promptOnStdout)`. Driving the real loop would stand up
-// a chokidar watcher and a classifier for no gain; stubbing it to run exactly
-// one iteration puts the command's own `invokeOnce` closure under test while
-// `softReloadAgentContainer` and the rest of the module stay real.
 vi.mock('../../../src/local/invoke-agentcore-watch-loop.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/local/invoke-agentcore-watch-loop.js')>();
@@ -178,10 +130,6 @@ vi.mock('../../../src/local/invoke-agentcore-watch-loop.js', async (importOrigin
   };
 });
 
-// Only the CLIENT is stubbed; `AssumeRoleCommand` and friends stay REAL, so a
-// factory that forgot an export cannot surface as an `undefined()` call inside
-// the command (the `feedback_mock_factory_missing_export_fails_as_undefined_call`
-// shape). `applyRoleArnIfSet` is the only STS caller these cases reach.
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-sts')>();
   return {
@@ -214,10 +162,9 @@ import {
 } from '../_fake-docker-logs.js';
 
 const CHATTER = 'Bundling asset AgentStack/EchoAgent/Code/Stage...';
-/** A non-ECR image tag, so `resolveAgentCoreImage` takes the plain `pullImage` arm. */
+/** A non-ECR image tag, so resolveAgentCoreImage takes the plain pullImage arm. */
 const AGENT_IMAGE = 'lane2410-agent:local';
 const AGENT_PAYLOAD = '{"result":"lane2410-agentcore-response"}';
-/** The container id a `--watch` rebuild boots, distinct from the first one. */
 const REBUILT_ID = 'cdkd-agentcore-rebuilt-4480';
 const ROLE_ARN = 'arn:aws:iam::111122223333:role/cdkd-agentcore-stream-reader';
 const ASSUMED_LINE = `Assumed role ${ROLE_ARN}`;
@@ -241,13 +188,8 @@ function makeStack(): StackInfo {
 }
 
 /**
- * A stack carrying a REAL `AWS::BedrockAgentCore::Runtime` in the shape
- * cdk-local's resolver reads: a literal `ContainerUri` (so the image step is a
- * plain `pullImage`, not an ECR login or an asset build) and no
- * `AuthorizerConfiguration` (so no inbound-JWT verification runs). The
- * resolver is NOT mocked — `resolveAgentCoreTarget` runs for real against this
- * template, which is what makes the `Target: ...` status line the command
- * prints production prose rather than a literal invented here.
+ * Keep ContainerUri literal (plain pullImage) and omit AuthorizerConfiguration (no inbound-JWT
+ * check).
  */
 function makeAgentStack(protocol?: 'MCP' | 'A2A'): StackInfo {
   return {
@@ -272,20 +214,12 @@ function makeAgentStack(protocol?: 'MCP' | 'A2A'): StackInfo {
   } as unknown as StackInfo;
 }
 
-/** The in-flight capture's two buffers, for a mock that must wait on delivery. */
 let live: { out: string[]; err: string[]; seq: string[] } | undefined;
-/** The ordered transcript of the last finished capture. */
 let lastSeq: string[] = [];
 
-/**
- * Capture fd-1 / fd-2 into one ordered transcript while `body` runs. Shared by
- * the command case and the emitter cases so both measure the same way.
- */
 async function capture(body: () => Promise<void> | void): Promise<Streams> {
   const out: string[] = [];
   const err: string[] = [];
-  // One ordered transcript across both fds, `out:` / `err:`-prefixed, plus a
-  // `flush` / `flush-out` entry for `flushStdio`'s zero-length writes.
   const seq: string[] = [];
   live = { out, err, seq };
   const origOut = process.stdout.write.bind(process.stdout);
@@ -331,7 +265,6 @@ async function capture(body: () => Promise<void> | void): Promise<Streams> {
   return { stdout: out.join(''), stderr: err.join(''), error };
 }
 
-/** Drive the real `invoke-agentcore` subcommand end to end under {@link capture}. */
 async function runAgentCore(args: string[]): Promise<Streams> {
   return capture(async () => {
     const cmd = createLocalInvokeAgentCoreCommand();
@@ -358,14 +291,7 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     mocks.resolveApp.mockReturnValue('node app.js');
     mocks.ensureDockerAvailable.mockResolvedValue(undefined);
 
-    // The happy-path scaffolding: everything below the command's own logic is
-    // mocked at the module boundary (Docker, the AgentCore HTTP / WS clients,
-    // synthesis) so the whole flow from command entry to the payload write
-    // runs for real, in-process, with no container involved.
     mocks.synthesize.mockImplementation(async () => {
-      // Models `app-executor.ts:165`'s `this.logger.info(line)` re-emission of
-      // the CDK app's stderr — same logger, same level, same path through
-      // `ConsoleLogger.emit`.
       getLogger().child('AppExecutor').info(CHATTER);
       return { stacks: [makeAgentStack()], assemblyDir: 'cdk.out' };
     });
@@ -379,8 +305,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     mocks.killAndDrainContainerLogs.mockResolvedValue(undefined);
     mocks.removeContainer.mockResolvedValue(undefined);
     mocks.waitForAgentCorePing.mockResolvedValue(undefined);
-    // Shape matches the REAL `AgentCoreInvokeResult` (cdk-local's
-    // `agentcore-client`): `{ status, contentType, raw, streamed }`.
     mocks.invokeAgentCore.mockResolvedValue({
       status: 200,
       contentType: 'application/json',
@@ -388,8 +312,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       streamed: false,
     });
     mocks.invokeAgentCoreWs.mockResolvedValue({ frames: 0 });
-    // One iteration, then return — the shape a `--watch` session takes when
-    // the agent closes with no reload pending.
     mocks.runAgentCoreWatchLoop.mockImplementation(
       async (args: {
         hostPort: number;
@@ -417,9 +339,8 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
   });
 
   afterEach(() => {
-    // This file drives the REAL `applyRoleArnIfSet`, which publishes the
-    // assumed credentials process-wide. Without this, they persist into every
-    // later case in the file and decide which identity its clients resolve.
+    // The real applyRoleArnIfSet publishes credentials process-wide; reset them or later cases
+    // inherit them.
     resetAwsClientDefaults();
     process.exitCode = exitCodeBefore;
     for (const [k, v] of Object.entries(envBefore)) {
@@ -434,11 +355,7 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
   it('claims stdout at command ENTRY, so synth chatter never reaches it', async () => {
     mocks.synthesize.mockImplementation(async () => {
-      // Models `app-executor.ts:165`'s re-emission of the CDK app's stderr.
       getLogger().child('AppExecutor').info(CHATTER);
-      // The stack carries no AgentCore runtime, so target resolution fails
-      // right after. What is under test is that the reservation was already
-      // in effect when the line above was emitted.
       return { stacks: [makeStack()], assemblyDir: 'cdk.out' };
     });
 
@@ -448,9 +365,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       await cmd.parseAsync(['AgentStack/EchoAgent'], { from: 'user' });
     });
 
-    // The run does not complete. `withErrorHandling` catches the resolution
-    // failure and `handleError` prints it at ERROR, so nothing is thrown out
-    // of `parseAsync` — the diagnostic on stderr is what says it failed.
     expect(error).toBeUndefined();
     expect(stderr).toContain(
       "AgentCoreResolutionError: Target 'AgentStack/EchoAgent' not found."
@@ -461,40 +375,17 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     expect(stderr).toContain('Synthesizing CDK app...');
     expect(stdout).not.toContain('Synthesizing CDK app...');
 
-    // Nothing at all should have reached stdout: no payload was produced.
     expect(stdout).toBe('');
   });
 
-  /**
-   * The COMMAND HAPPY PATH, and the case that makes the other command cases
-   * mean something. The entry case above proves the reservation is in effect
-   * before the synth, but its only stdout assertion is `toBe('')` — so with
-   * that case alone, deleting `reserveStdoutForPayload()` from
-   * `localInvokeAgentCoreCommand` reds exactly ONE case and NO case shows the
-   * command putting a PAYLOAD on stdout while reserved. This one runs the
-   * whole flow from command entry to `emitResult`, with everything below the
-   * command's own logic mocked at the module boundary, and asserts both
-   * halves of the contract at once: the agent response byte-exact on stdout,
-   * and every real status line the command prints on stderr instead.
-   *
-   * The prose asserted on is production output — `local-invoke-agentcore.ts`'s
-   * own `logger.info` calls plus the `AppExecutor` child-logger re-emission —
-   * never a literal invented here.
-   */
   it('puts the agent response on stdout and every status line on stderr', async () => {
     const { stdout, stderr, error } = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
 
     expect(error).toBeUndefined();
 
-    // Byte-exact, and it parses. `toContain` would pass with a status line
-    // glued to the front, which is the whole defect.
     expect(stdout).toBe(`${AGENT_PAYLOAD}\n`);
     expect(JSON.parse(stdout)).toEqual({ result: 'lane2410-agentcore-response' });
 
-    // MOVED, not dropped. `Target: ...` is the line that proves the
-    // reservation still holds AFTER target resolution, and `Starting agent
-    // container` that it holds through the Docker phase — a reservation
-    // narrowed to just the synth would leave those two on stdout.
     for (const line of [
       CHATTER,
       'Synthesizing CDK app...',
@@ -506,13 +397,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     }
   });
 
-  /**
-   * Issue #2419. An agent container's stdout is piped into ours by
-   * `followContainerLogs` — a raw write the logger never sees. The REAL `followContainerLogs`
-   * runs against a fake `docker` binary, and the agent call waits until the
-   * fake container's output has been DELIVERED (to either stream) before
-   * answering, so the assertion is about routing, not timing.
-   */
   it.skipIf(process.platform === 'win32')(
     "moves the agent container's own stdout to stderr, response alone on stdout",
     async () => {
@@ -544,13 +428,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     20_000
   );
 
-  /**
-   * Issue #4480: the agent container's last log lines can reach `docker logs
-   * -f` only after the response returned. The fake relays
-   * {@link CONTAINER_LATE_TOKEN} only once `docker kill` stopped the
-   * container; the teardown must kill, drain, and only then write the result
-   * and remove the container.
-   */
   it.skipIf(process.platform === 'win32')(
     "relays the agent container's late log line before the response and before docker rm",
     async () => {
@@ -593,16 +470,7 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     20_000
   );
 
-  /**
-   * Issue #4480, every other arm that ends the container: each path that
-   * serves ONE request drains before it writes the result (so the late line
-   * precedes it on the terminal), and every path drains before `docker rm -f`
-   * — a `--watch` session at its teardown, and on a rebuild before it removes
-   * the OLD container.
-   */
   describe.each([
-    // A `/ws` frame streams to stdout as it arrives; what follows the drain
-    // is `emitWsResult`'s terminator, the LAST stdout write.
     { arm: '--ws', args: ['--ws'], protocol: undefined, beforePayload: undefined, lastOut: true },
     { arm: 'MCP', args: [], protocol: 'MCP' as const, beforePayload: 'lane4480-mcp' },
     { arm: 'A2A', args: [], protocol: 'A2A' as const, beforePayload: 'lane4480-a2a' },
@@ -657,8 +525,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
           return { status: 200, contentType: 'application/json', raw: AGENT_PAYLOAD, streamed: false };
         });
         if (rebuild) {
-          // The rebuilt container gets its OWN id, so its late line is told
-          // apart from the old one's.
           mocks.runDetached
             .mockResolvedValueOnce('cdkd-agentcore-lane2410')
             .mockResolvedValueOnce(REBUILT_ID);
@@ -696,13 +562,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
           const outs = seq.flatMap((e, i) => (e.startsWith('out:') ? [i] : []));
           expect(outs[outs.length - 1]).toBeGreaterThan(late);
         }
-        // The FIRST removal (on a rebuild, the old container's) already has it.
         const oldLate = `${CONTAINER_LATE_TOKEN}:cdkd-agentcore-lane2410`;
         expect(removals.length).toBeGreaterThan(0);
         expect(removals[0]!.some((e) => e.includes(oldLate))).toBe(true);
         if (rebuild) {
-          // ...and the rebuilt container is followed, then drained before ITS
-          // removal at teardown.
           const newLate = `${CONTAINER_LATE_TOKEN}:${REBUILT_ID}`;
           expect(removals[0]!.some((e) => e.includes(newLate))).toBe(false);
           expect(removals.length).toBe(2);
@@ -713,11 +576,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     );
   });
 
-  /**
-   * Issue #4480, the ^C arm: drain, then flush stderr, then `process.exit(130)`.
-   * go-to-k/cdkd#6285: SIGTERM runs the same teardown and exits 143; before,
-   * nothing listened for it and `kill` left the agent container running.
-   */
   it.skipIf(process.platform === 'win32').each([
     { signal: 'SIGINT', code: 130 },
     { signal: 'SIGTERM', code: 143 },
@@ -763,27 +621,18 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         exitSpy.mockRestore();
       }
 
-      // `mockRestore` clears the spy's calls, so the exit is read from the
-      // transcript it appended to.
+      // mockRestore clears the spy's calls, so the exit is read from the transcript.
       const seq = seqAtExit ?? [];
       const late = seq.findIndex((e) => e.startsWith('err:') && e.includes(CONTAINER_LATE_TOKEN));
       const flush = seq.lastIndexOf('flush');
       expect(late).toBeGreaterThanOrEqual(0);
       expect(flush).toBeGreaterThan(late);
       expect(seq[seq.length - 1]).toBe(`exit:${code}`);
-      // The ^C teardown drains BEFORE it removes the container, too.
       expect(seqAtRemove?.some((e) => e.includes(CONTAINER_LATE_TOKEN))).toBe(true);
     },
     20_000
   );
 
-  /**
-   * Issue #4480 on the FAILED-invoke exit: the error unwinds through the
-   * `finally`, whose cleanup drains the late line, and `handleError` then
-   * calls `process.exit(1)` — which drops writes still queued on a pipe, so
-   * the cleanup flushes first. The SIGINT handler also stays installed while
-   * that teardown runs, so a ^C there awaits it instead of Node's default exit.
-   */
   it.skipIf(process.platform === 'win32')(
     'on a failed invoke, relays the late line and flushes stdio before exit(1), handler kept',
     async () => {
@@ -827,19 +676,12 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       expect(seq[seq.length - 1]).toBe('exit:1');
       expect(sigintAtRemove).toBe(sigintBefore + 1);
       expect(process.listeners('SIGINT').length).toBe(sigintBefore);
-      // go-to-k/cdkd#6285: the SIGTERM twin is armed across the teardown too,
-      // and removed with it.
       expect(sigtermAtRemove).toBe(sigtermBefore + 1);
       expect(process.listeners('SIGTERM').length).toBe(sigtermBefore);
     },
     20_000
   );
 
-  /**
-   * A ^C during a `--watch` rebuild's drain runs `cleanup()` and exits once it
-   * is done; a rebuild that went on to boot the next container in that window
-   * would orphan it, so the rebuild stops before `docker run`.
-   */
   it('a ^C during a --watch rebuild starts no new container', async () => {
     const onSpy = vi.spyOn(process, 'on');
     let exited!: () => void;
@@ -872,21 +714,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     }
 
     expect(String(rebuildError)).toContain('Interrupted during the --watch rebuild');
-    // The teardown stops the rebuild itself: it neither re-synthesizes nor
-    // reaches the later guard before `docker run`.
     expect(mocks.synthesize).toHaveBeenCalledTimes(1);
-    // Only the first boot ran `docker run`.
     expect(mocks.runDetached).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * Issue #4488: the teardown above is not the last window. A ^C landing
-   * AFTER it — while the rebuild re-synthesizes, or while its `docker run` is
-   * in flight — reaches a cleanup that knows no container id, which exits.
-   * Each case drives the rebuild through the command's own callback and fires
-   * the command's own SIGINT handler from a later macrotask, as a signal
-   * arrives.
-   */
   describe('a ^C after a --watch rebuild tore the old container down (issue #4488)', () => {
     const FIRST_ID = 'cdkd-agentcore-lane2410';
     let events: string[];
@@ -896,11 +727,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     let exitCalled: Promise<void>;
     let exited: () => void;
     let inRebuild: boolean;
-    /** Whether `cleanup()` had reached its closing stdio flush when it exited. */
     let flushedBeforeExit: boolean | undefined;
 
-    // Runs from a timer, where a failed `expect` would surface only as a
-    // timeout: a missing handler is recorded and asserted afterwards instead.
+    // Runs from a timer, where a failed expect only shows as a timeout: record a missing handler,
+    // assert later.
     const fireSigint = (): void => {
       const call = onSpy.mock.calls.find((args: unknown[]) => args[0] === 'SIGINT');
       if (!call) {
@@ -951,7 +781,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       mocks.synthesize.mockImplementation(async () => {
         if (inRebuild) {
           setTimeout(fireSigint, 0);
-          // The synth outlasts the ^C: cleanup has run by the time it returns.
           await exitCalled;
         }
         return { stacks: [makeAgentStack()], assemblyDir: 'cdk.out' };
@@ -962,7 +791,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       expect(events).not.toContain('no-sigint-handler');
       expect(mocks.synthesize).toHaveBeenCalledTimes(2);
       expect(String(rebuildError)).toContain('Interrupted during the --watch rebuild; not starting a new container');
-      // Only the first boot ran `docker run`.
       expect(mocks.runDetached).toHaveBeenCalledTimes(1);
     });
 
@@ -970,7 +798,7 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       mocks.runDetached.mockImplementation(async () => {
         if (!inRebuild) return FIRST_ID;
         setTimeout(fireSigint, 0);
-        // The `docker run` returns only after the ^C's cleanup has begun.
+        // The delay makes `docker run` return only after the ^C cleanup has begun.
         await new Promise((r) => setTimeout(r, 20));
         return REBUILT_ID;
       });
@@ -980,14 +808,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
       expect(events).not.toContain('no-sigint-handler');
       expect(mocks.runDetached).toHaveBeenCalledTimes(2);
       expect(String(rebuildError)).toContain('Interrupted during the --watch rebuild; removed the container it had just started');
-      // The teardown removed the first container; the ^C's removed the
-      // rebuilt one, and did so BEFORE `process.exit` ended the process.
       expect(events).toContain(`rm:${FIRST_ID}`);
       const removed = events.indexOf(`rm:${REBUILT_ID}`);
       expect(removed).toBeGreaterThanOrEqual(0);
       expect(removed).toBeLessThan(events.indexOf('exit:130'));
-      // The interrupted start rejects; the cleanup still ran to its end (it
-      // disposes the credentials file and flushes stdio) before exiting.
       expect(flushedBeforeExit).toBe(true);
       expect(stderr).toContain('Waiting for the in-flight docker run');
     });
@@ -1000,10 +824,8 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         if (!inRebuild) return FIRST_ID;
         rebuildName = opts.name;
         setTimeout(fireSigint, 0);
-        // A hung daemon: `docker run` never returns.
         return new Promise<string>(() => undefined);
       });
-      // The loop cannot wait for a rebuild that never settles.
       mocks.runAgentCoreWatchLoop.mockImplementation(
         async (loop: { rebuild: () => Promise<unknown> }) => {
           inRebuild = true;
@@ -1021,13 +843,11 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
       expect(events).not.toContain('no-sigint-handler');
       expect(rebuildName).toMatch(new RegExp(`-agentcore-${process.pid}-`));
-      // The ^C still exits, after removing the hung start's container by name.
       const removed = events.indexOf(`rm:${rebuildName}`);
       expect(removed).toBeGreaterThanOrEqual(0);
       expect(removed).toBeLessThan(events.indexOf('exit:130'));
       expect(flushedBeforeExit).toBe(true);
       expect(stderr).toContain('did not finish within');
-      // Names the container, and does not claim it is gone: a late docker run can still start it.
       expect(stderr).toContain(`run 'docker rm -f ${rebuildName}' if it appears`);
     });
 
@@ -1048,20 +868,10 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
       expect(error).toBeUndefined();
       expect(events).toEqual([`rm:${FIRST_ID}`, `rm:${REBUILT_ID}`]);
-      // The settled start no longer counts as in flight.
       expect(stderr).not.toContain('Waiting for the in-flight docker run');
     });
   });
 
-  /**
-   * The REAL chunk sink. `onChunk` is a `process.stdout.write(text)` closure
-   * built inside `localInvokeAgentCoreCommand`, so it is reachable only by
-   * driving the command: the emitter case below writes its frames itself and
-   * therefore never enters it. Here the mocked `invokeAgentCore` calls the
-   * closure the command actually passed it, which is what makes "streamed
-   * frames are stdout payload" — asserted by this suite's header and by
-   * `docs/cli-reference.md` — a tested claim rather than an asserted one.
-   */
   it('streams SSE chunks through the command\'s own sink to stdout, prose on stderr', async () => {
     const frame1 = '{"token":"lane2410-sse-1"}';
     const frame2 = '{"token":"lane2410-sse-2"}';
@@ -1076,24 +886,11 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     const { stdout, stderr, error } = await runAgentCore(['AgentStack:EchoAgent', '--no-pull']);
 
     expect(error).toBeUndefined();
-    // Both frames in order, then `emitResult({streamed:true})`'s lone
-    // terminator — and nothing between them, which is the interleaving this
-    // command is worst-affected by.
     expect(stdout).toBe(`${frame1}${frame2}\n`);
     expect(stderr).toContain('Target: AgentStack/EchoAgent');
     expect(stdout).not.toContain('Target: AgentStack/EchoAgent');
   });
 
-  /**
-   * `--role-arn` drives REAL production prose end to end: `applyRoleArnIfSet`
-   * (`src/utils/role-arn.ts`) emits `Assumed role ...` at INFO with only STS
-   * mocked. It runs from a DIFFERENT module than the command, and — the point
-   * of the case — from a call site AFTER `reserveStdoutForPayload()` but
-   * before the synth. Without it, a regression that moved the reservation
-   * down to just-before-synth would leave this line on stdout with every
-   * other case in this file green; `cdkd list` and `cdkd synth` each carry
-   * the same case for the same reason.
-   */
   it('--role-arn moves the real role-assumption notice to stderr, payload untouched', async () => {
     const { stdout, stderr, error } = await runAgentCore([
       'AgentStack:EchoAgent',
@@ -1127,33 +924,12 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     expect(stderr).toBe('');
   });
 
-  /**
-   * The FOURTH exported emitter, plus the ORDERING around it. `--ws` and SSE
-   * write the body incrementally and then call `emitWsResult` /
-   * `emitResult({ streamed: true })`, each of which writes ONLY the
-   * terminating newline — a shape no other case here reaches, since the
-   * `raw`-writing arm of `emitResult` is what the HTTP cases exercise.
-   *
-   * What this case fences is exactly two things: that both terminator-only
-   * emitters keep writing to stdout while reserved, and that frames ALREADY
-   * on stdout stay byte-exact and in order with the terminators appended
-   * after them. It does NOT reach the real chunk sinks: the frames below are
-   * written by the test body, so `local-invoke-agentcore/command.ts`'s own `onChunk`
-   * / `onMessage` closures are never entered and routing THEM to stderr would
-   * red nothing here. Those are covered by the COMMAND cases instead: the SSE
-   * case ABOVE drives the real `onChunk` through a mocked `invokeAgentCore`,
-   * and the four `--ws` cases BELOW drive the real `onMessage` through a
-   * mocked `invokeAgentCoreWs`.
-   */
   it('the streamed shapes write their frames and terminator to stdout', async () => {
     const frame1 = '{"token":"lane2410-frame-1"}';
     const frame2 = '{"token":"lane2410-frame-2"}';
 
     const { stdout, stderr, error } = await capture(() => {
       reserveStdoutForPayload();
-      // Written HERE, not by the command: this case is about what the
-      // terminator-only emitters do to bytes already on stdout. The command's
-      // own sinks are driven for real by the SSE / `--ws` cases above.
       process.stdout.write(frame1);
       process.stdout.write(frame2);
       emitWsResult({ frames: 2 } as Parameters<typeof emitWsResult>[0]);
@@ -1161,57 +937,15 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     });
 
     expect(error).toBeUndefined();
-    // Both frames, in order, plus one terminator newline per emitter.
     expect(stdout).toBe(`${frame1}${frame2}\n\n`);
     expect(stderr).toBe('');
   });
 
-  /**
-   * The `--ws` gate table. Issue #2410 SPLIT one boolean into two, and this
-   * table exists to hold both halves apart, at both of the command's `--ws`
-   * call sites.
-   *
-   * WHAT WAS SPLIT. `interactive` (`process.stdin.isTTY`) used to answer two
-   * different questions. Reading follow-up frames from stdin is a STDIN
-   * concern and still uses it; appending `\n` plus the `> ` REPL prompt is a
-   * STDOUT concern, and stdout is this command's PAYLOAD stream, so it moved
-   * to `promptOnStdout` = stdin a TTY AND stdout a TTY. Gated on stdin alone,
-   * `cdkd local invoke-agentcore Agent --ws > frames.txt` FROM A TERMINAL
-   * appended `\n> ` after every frame, so the `| tail -1` this command's own
-   * docs prescribe returned `> ` instead of the last frame: the documented
-   * workaround, broken by the thing it works around.
-   *
-   * SO EACH CASE ASSERTS BOTH HALVES, and they disagree in exactly one of the
-   * four TTY combinations — a terminal stdin with a redirected stdout, where
-   * the frame source must still be wired and the prompt must not be written.
-   * A table asserting only the prompt is satisfied by collapsing the split the
-   * OTHER way (`frameSource = promptOnStdout ? ... : undefined`), which is the
-   * over-tightening this command must not ship: it would silently drop the
-   * REPL for a terminal user redirecting the payload to a file.
-   *
-   * AND EACH IS DRIVEN AT BOTH CALL SITES. `--watch` wraps the same dispatch
-   * in a reload loop whose `invokeOnce` closure builds its OWN `frameSource`
-   * and passes its OWN `wrapWsOnMessage(..., promptOnStdout)`; the two sites
-   * are separate expressions that can drift apart, and with only the plain
-   * site driven, reverting the watch site's `promptOnStdout` to `interactive`
-   * reds nothing. `runAgentCoreWatchLoop` is stubbed to run one iteration
-   * (see its `vi.mock` above), so the `--watch` rows enter the loop's callback
-   * for real.
-   *
-   * All of it runs through the COMMAND rather than through `wrapWsOnMessage`
-   * directly (which `tests/unit/cli/local-invoke-agentcore-pure-helpers.test.ts`
-   * already covers as a boolean): the gate expressions live in the command, so
-   * passing the booleans in by hand would mirror them rather than fence them.
-   * `invokeAgentCoreWs` is mocked at the module boundary and calls back the
-   * `onMessage` the command actually handed it.
-   */
   describe.each([
     { watch: false, stdinTty: true, stdoutTty: true, prompt: true },
-    // The regression: a terminal stdin with a REDIRECTED stdout.
     { watch: false, stdinTty: true, stdoutTty: false, prompt: false },
     { watch: false, stdinTty: false, stdoutTty: true, prompt: false },
     { watch: false, stdinTty: false, stdoutTty: false, prompt: false },
-    // The same four through the `--watch` loop's `invokeOnce` closure.
     { watch: true, stdinTty: true, stdoutTty: true, prompt: true },
     { watch: true, stdinTty: true, stdoutTty: false, prompt: false },
     { watch: true, stdinTty: false, stdoutTty: true, prompt: false },
@@ -1250,31 +984,18 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         ]);
 
         expect(error).toBeUndefined();
-        // `emitWsResult` writes the lone stream terminator after the frames in
-        // both shapes; only the `\n> ` in between is the prompt.
         expect(stdout).toBe(prompt ? `${FRAME}\n${WS_REPL_PROMPT}\n` : `${FRAME}\n`);
-        // Whatever the prompt does, the payload contract holds: the frame is on
-        // stdout and the command's prose is not.
         expect(stderr).toContain('Target: AgentStack/EchoAgent');
         expect(stdout).not.toContain('Target: AgentStack/EchoAgent');
 
-        // The STDIN half of the split, which the prompt assertion above cannot
-        // see. `frameSource` is spread in conditionally, so its presence IS
-        // the decision: absent means no REPL, and it must track stdin ALONE.
-        // Asserted defined first, so a `--watch` wiring that never reached the
-        // WS client could not satisfy the `in` check vacuously.
+        // frameSource is spread in conditionally, so its presence is the REPL decision and must
+        // track stdin alone.
         expect(wsOptions).toBeDefined();
         expect('frameSource' in (wsOptions as object)).toBe(stdinTty);
       });
     }
   );
 
-  /**
-   * The OVER-TIGHTENING control: `emitResult`'s own HTTP >= 400 `logger.warn`
-   * must land on stderr exactly once while the payload stays on stdout
-   * byte-exact. A fix that routed the payload away, or that duplicated the
-   * warn onto stdout, reds here.
-   */
   it('an HTTP-error warn goes to stderr exactly once, payload still on stdout', async () => {
     const raw = '{"error":"lane2410-agent-refused"}';
 
@@ -1292,13 +1013,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     expect(stdout).not.toContain(warnNeedle);
   });
 
-  /**
-   * Issue [#3361](https://github.com/go-to-k/cdkd/issues/3361): the teardown's
-   * handlers rendered the failure with `err instanceof Error ? err.message :
-   * String(err)`, and `String()` THROWS for a null-prototype object. The
-   * rendering throw replaced the failure being reported, so the degradation
-   * the handler exists for died with it.
-   */
   describe('a failure String() cannot convert does not stop the teardown (issue #3361)', () => {
     const PLACEHOLDER = 'a value that could not be converted to text';
 
@@ -1318,9 +1032,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     }
 
     it('a log drain rejecting with one still removes the container and writes the response', async () => {
-      // `drainLogs`'s `.catch` threw on this value, so the drain REJECTED: the
-      // response was never written, and `cleanup()` stopped at its own `await
-      // drainLogs()`, before `docker rm -f`.
       mocks.killAndDrainContainerLogs.mockRejectedValue(Object.create(null));
 
       const { stdout, stderr, error, exitCodes } = await runAgentCoreNoExit([
@@ -1337,10 +1048,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     });
 
     it('a docker rm rejecting with one is reported, and the rest of the cleanup still runs', async () => {
-      // The `removeContainer` catch threw on this value, which aborted
-      // `cleanup()` before the credentials dispose and the stdio flush, and
-      // surfaced only as a `cleanup failed:` line naming the converter's own
-      // `TypeError`.
       mocks.removeContainer.mockRejectedValue(Object.create(null));
 
       const { stdout, stderr, error, exitCodes } = await runAgentCoreNoExit([
@@ -1360,7 +1067,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
     });
   });
 
-  // go-to-k/cdkd#5807: a failed context lookup blocks only the stack the runtime is in.
   describe('a failed context lookup (go-to-k/cdkd#5807)', () => {
     const annotation = [{ level: 'error', path: '/OtherStack', message: 'AccessDenied' }];
 
@@ -1442,7 +1148,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         }) as StackInfo;
       const failedLookups = [{ key: 'ssm:k', error: 'AccessDenied' }];
 
-      /** The first synthesis is clean; every later one fails the lookup. */
       function synthThen(later: StackInfo[]): void {
         let n = 0;
         mocks.synthesize.mockImplementation(async () => {
@@ -1513,17 +1218,14 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
 
         expect(String((rebuildError as Error).message)).toContain('Context lookup failed');
         expect(mocks.runDetached).toHaveBeenCalledTimes(1);
-        // Refused before the target was resolved again. The first run resolved
-        // once, in two resolver calls: the runtime with its image held out, then
-        // the image alone (go-to-k/cdkd#8440).
+        // One resolution makes two resolver calls: the runtime with its image held out, then the
+        // image alone.
         expect(resolveHook.calls).toBe(2);
       });
 
     });
   });
 
-  // Issue #7857: `--platform` had a commander default of linux/arm64, so an
-  // X86_64 runtime ran as arm64 unless the flag was passed by hand.
   describe('the image build and docker run --platform follow the runtime CpuConfigurations (issue #7857)', () => {
     beforeEach(() => {
       imagePlatforms.seen = [];
@@ -1537,7 +1239,6 @@ describe('local invoke-agentcore keeps stdout to the agent response (issue #2410
         return { stacks: [stack], assemblyDir: 'cdk.out' };
       });
     };
-    // The run's platform, after checking the image step got the SAME one.
     const runPlatform = (): unknown => {
       const run = (mocks.runDetached.mock.calls[0]?.[0] as { platform?: string } | undefined)
         ?.platform;

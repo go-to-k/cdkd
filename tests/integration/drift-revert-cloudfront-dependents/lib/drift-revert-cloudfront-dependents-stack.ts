@@ -4,23 +4,10 @@ import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 
-/**
- * Integ probe for go-to-k/cdkd#7211: `cdkd drift --revert` reverts a stack's
- * resources concurrently, and updating a cache policy, origin request policy or
- * function a distribution uses changes the distribution's ETag at once. A
- * dependent's revert landing between the distribution's GetDistributionConfig
- * and its UpdateDistribution made CloudFront refuse the update with
- * PreconditionFailed (exit 2).
- *
- * One distribution uses a cache policy, an origin request policy and a viewer
- * request function; the verify script drifts all four out of band so their
- * reverts race.
- */
 export class DriftRevertCloudFrontDependentsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Never written to, so a DESTROY removal deletes it without autoDeleteObjects.
     const bucket = new s3.Bucket(this, 'Origin', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });

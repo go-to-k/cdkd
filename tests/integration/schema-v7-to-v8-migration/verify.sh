@@ -1,41 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd state schema v7 -> v8 migration round-trip integ test
-# (issue #668).
-#
-# Proves that v7 -> v8 is transparently auto-migrated by the new binary
-# AND that Fn::GetStackOutput resolutions populate the new outputReads
-# field on the consumer's state:
-#   1. Deploy Producer + Consumer under the latest v7 binary
-#      (@go-to-k/cdkd@0.167.1) so AWS has real resources AND cdkd S3
-#      state for both stacks is written as `version: 7`. The Consumer
-#      has NO `outputReads` field (v7 doesn't know about it).
-#   2. Read the Consumer state with the local v8 binary — must succeed
-#      against the v7 blob without any user-side migration action.
-#   3. Re-deploy the Consumer with the local v8 binary. The v8 writer
-#      must auto-migrate the on-disk state to `version: 8` AND populate
-#      the new `outputReads[]` field with one entry pointing at
-#      (Producer, region, ProducerArn).
-#   4. Destroy Consumer then Producer with the v8 binary. State + AWS
-#      resources both gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
-# The cdkd `/run-integ` skill exports both before invoking verify.sh.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The `aws` guard stops a shell "command not found" passing as
+# one.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,11 +24,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
-# The NEW binary writes the LOWEST schema version a record's shape needs, not
-# its newest one (state-schema-version.sh, #7178, #7201).
 . ../state-schema-version.sh
 
 PRODUCER_STACK="CdkdSchemaV7ToV8MigrationProducer"
@@ -71,29 +36,17 @@ CONSUMER_STATE_KEY="cdkd/${CONSUMER_STACK}/${REGION}/state.json"
 PRODUCER_PARAM_NAME="/cdkd/schema-v7-to-v8-migration/producer"
 CONSUMER_PARAM_NAME="/cdkd/schema-v7-to-v8-migration/consumer"
 
-# The LATEST v7-shipped cdkd version on npm at the time this integ was
-# written. The integ uses this as the "pre-PR binary" — deploys under
-# it produce real `version: 7` state files. When v9 lands, this integ
-# will be renamed `schema-v8-to-v9-migration` and the version below
-# bumps to whatever v8 actually shipped as.
 V7_CDKD_VERSION="0.167.1"
 V7_TMPDIR=""
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS probes"
   set +e
-  # Try the v8 binary's destroy first (cleanest path). Consumer first,
-  # producer last — Fn::GetStackOutput is a weak reference so order
-  # doesn't strictly matter, but mirrors real-world recommended order.
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${CONSUMER_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${PRODUCER_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Direct API fallback so a half-deployed AWS resource doesn't leak.
   aws ssm delete-parameter --name "${CONSUMER_PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PRODUCER_PARAM_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 || true
@@ -120,11 +73,7 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# The schema version the LOCAL binary writes. It was 8 when this fixture was
-# written; a later bump moves it, so the local-binary phases assert "the
-# current version", not a literal (go-to-k/cdkd#5733). Read from the BUILT
-# binary (the `schema-v9-to-v10-migration` fixture's derivation, verbatim):
-# the readable list's LAST entry is the version a binary writes.
+# Read from the built binary: the readable list's last entry is the newest version it knows.
 LOCAL_SCHEMA_VERSION="$(cat ../../../dist/*.js 2>/dev/null | awk '
   !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
     inside = 1
@@ -162,7 +111,6 @@ fi
 echo "==> Pre-run cleanup (drop any stranded state / probes from a prior failed integ)"
 cleanup
 
-# --- Phase 1: deploy Producer + Consumer under the v7 binary -------------
 V7_TMPDIR=$(mktemp -d)
 echo "==> Installing @go-to-k/cdkd@${V7_CDKD_VERSION} into ${V7_TMPDIR} (the pre-PR v7 binary)"
 ( cd "${V7_TMPDIR}" && npm init -y >/dev/null && npm install --no-audit --no-fund "@go-to-k/cdkd@${V7_CDKD_VERSION}" >/dev/null )
@@ -202,10 +150,6 @@ if [ "${CONSUMER_V7_VERSION}" != "7" ]; then
 fi
 echo "    OK: consumer state.version == 7 after v7 deploy"
 
-# The v7 binary must NOT have written `outputReads` on the consumer's
-# state. v7 doesn't know about the field; if it leaked there, the integ
-# tells us that the chosen V7_CDKD_VERSION is actually v8+ and we
-# picked the wrong pre-PR pin.
 CONSUMER_V7_HAS_OUTPUT_READS=$(echo "${CONSUMER_V7_STATE}" | jq -r 'has("outputReads")')
 if [ "${CONSUMER_V7_HAS_OUTPUT_READS}" = "true" ]; then
   echo "FAIL: v7 binary wrote outputReads on consumer state (= wrong V7_CDKD_VERSION pin)" >&2
@@ -214,14 +158,12 @@ if [ "${CONSUMER_V7_HAS_OUTPUT_READS}" = "true" ]; then
 fi
 echo "    OK: v7 binary left outputReads unset on consumer (correct)"
 
-# --- Phase 2: read v7 consumer state with v8 binary (transparent auto-migration) --
 echo "==> Phase 2: read v7 consumer state with v8 binary (transparent auto-migration on read)"
 node "${LOCAL_DIST}" state show "${CONSUMER_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --stack-region "${REGION}" >/dev/null
 echo "    OK: v8 binary read v7 consumer state cleanly"
 
-# Confirm the v7 state on S3 is still version: 7 (read alone must not flip it).
 CONSUMER_V7_AFTER_READ=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - 2>/dev/null)
 CONSUMER_V7_VERSION_AFTER_READ=$(echo "${CONSUMER_V7_AFTER_READ}" | jq -r '.version')
 if [ "${CONSUMER_V7_VERSION_AFTER_READ}" != "7" ]; then
@@ -230,7 +172,6 @@ if [ "${CONSUMER_V7_VERSION_AFTER_READ}" != "7" ]; then
 fi
 echo "    OK: read alone left consumer state.version at 7 (no spurious write)"
 
-# --- Phase 3: re-deploy consumer with v8 binary -> writes version: 8 + outputReads --
 echo "==> Phase 3: re-deploy consumer with v8 binary -> upgrades to version: 8 + populates outputReads silently"
 CDKD_TEST_SCHEMA_PHASE=v8 node "${LOCAL_DIST}" deploy "${CONSUMER_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -239,7 +180,7 @@ CDKD_TEST_SCHEMA_PHASE=v8 node "${LOCAL_DIST}" deploy "${CONSUMER_STACK}" \
 
 CONSUMER_V8_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" - 2>/dev/null)
 CONSUMER_V8_VERSION=$(echo "${CONSUMER_V8_STATE}" | jq -r '.version')
-# The local binary writes the version the record's shape needs, not its newest (#7201).
+# The binary writes the version the record's shape needs, not its newest.
 CONSUMER_V8_EXPECTED=$(printf '%s\n' "${CONSUMER_V8_STATE}" | expected_state_schema_version -)
 if [ -z "${CONSUMER_V8_EXPECTED}" ]; then
   echo "FAIL: could not derive the expected schema version from the consumer's state.json" >&2
@@ -252,11 +193,6 @@ if [ "${CONSUMER_V8_VERSION}" != "${CONSUMER_V8_EXPECTED}" ]; then
 fi
 echo "    OK: consumer state.version == ${CONSUMER_V8_EXPECTED} after v8 deploy (transparent upgrade, the version its records' shape needs)"
 
-# The v8 binary must have populated outputReads with one entry that
-# names the producer + region + output. This is the load-bearing
-# assertion of #668 — the new binary explicitly records every
-# Fn::GetStackOutput resolution so findDownstreamConsumers can name
-# the GetStackOutput-side consumers in the recreate warn block.
 OUTPUT_READS_COUNT=$(echo "${CONSUMER_V8_STATE}" | jq -r '(.outputReads // []) | length')
 if [ "${OUTPUT_READS_COUNT}" -ne 1 ]; then
   echo "FAIL: expected 1 outputReads entry on consumer state, got ${OUTPUT_READS_COUNT}" >&2
@@ -282,10 +218,6 @@ if [ "${OUTPUT_READS_OUTPUT_NAME}" != "ProducerArn" ]; then
 fi
 echo "    OK: consumer state.outputReads[0] = (${OUTPUT_READS_SOURCE_STACK}, ${OUTPUT_READS_SOURCE_REGION}, ${OUTPUT_READS_OUTPUT_NAME})"
 
-# Producer state should still be version: 7 (we only re-deployed the
-# consumer in Phase 3 — the producer's state hasn't been touched).
-# This is the test that v8 readers correctly tolerate v7 state files
-# (= reads degrade gracefully, no spurious writes).
 PRODUCER_AFTER_PHASE_3=$(aws s3 cp "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" - 2>/dev/null)
 PRODUCER_VERSION_AFTER_PHASE_3=$(echo "${PRODUCER_AFTER_PHASE_3}" | jq -r '.version')
 if [ "${PRODUCER_VERSION_AFTER_PHASE_3}" != "7" ]; then
@@ -294,8 +226,6 @@ if [ "${PRODUCER_VERSION_AFTER_PHASE_3}" != "7" ]; then
 fi
 echo "    OK: producer state.version still 7 after consumer-only Phase 3 deploy"
 
-# The consumer's SSM parameter must hold the producer's ARN value
-# (Fn::GetStackOutput resolved correctly under the v8 binary).
 CONSUMER_PARAM_VALUE=$(aws ssm get-parameter --name "${CONSUMER_PARAM_NAME}" --region "${REGION}" --query 'Parameter.Value' --output text 2>/dev/null)
 PRODUCER_PARAM_ARN=$(aws ssm get-parameter --name "${PRODUCER_PARAM_NAME}" --region "${REGION}" --query 'Parameter.ARN' --output text 2>/dev/null)
 if [ "${CONSUMER_PARAM_VALUE}" != "${PRODUCER_PARAM_ARN}" ]; then
@@ -304,7 +234,6 @@ if [ "${CONSUMER_PARAM_VALUE}" != "${PRODUCER_PARAM_ARN}" ]; then
 fi
 echo "    OK: consumer parameter value resolved to producer ARN via Fn::GetStackOutput"
 
-# --- Phase 4: destroy under v8 binary -> clean ---------------------------
 echo "==> Phase 4a: destroy Consumer with v8 binary"
 node "${LOCAL_DIST}" destroy "${CONSUMER_STACK}" \
   --state-bucket "${STATE_BUCKET}" \

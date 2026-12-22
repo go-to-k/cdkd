@@ -1,31 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- an un-named resource gets the same generated name on the SDK
-# provider and Cloud Control routes (issue #5095).
-#
-# `AWS::CodeCommit::Repository` requires `RepositoryName` in its CloudFormation
-# schema, and before #5095 only its SDK provider generated one: a Cloud Control
-# create of the un-named repository failed. Phases:
-#   1. deploy on the SDK provider: the repository is named
-#      `{stack}-Repo-{suffix}` from state's stackInstanceId and the record's
-#      nameGeneration;
-#   2. `--recreate-via-cc-api Repo` (with --force-stateful-recreation, a
-#      repository is stateful): the Cloud Control create succeeds and the
-#      repository it creates carries the same formula's name, read again from
-#      state; on a pre-fix tree this phase FAILS (the create has no name);
-#   3. destroy: no repository of this stack is left.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws`-first guard stops a shell "command not found"
+# matching.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,22 +24,18 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcRequiredNameGenerationExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOGICAL="Repo"
-# CreateRepository: 1-100 characters.
 MAX_LENGTH=100
 REPO_PREFIX="${STACK}-${LOGICAL}-"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Every repository of this stack's un-named Repo, by its generated-name prefix.
 stack_repos() { # usage: stack_repos -- names, one per line, or a hard failure
-  # The prefix EXACTLY: it ends at the `-` before the suffix, and an empty or
-  # other value would widen the sweep below.
+  # Match the prefix exactly: an empty or other value would widen the sweep below.
   case "${REPO_PREFIX}" in
     CdkdCcRequiredNameGenerationExample-Repo-) ;;
     *) echo "WARN: teardown sweep refused: unexpected prefix '${REPO_PREFIX}'" >&2; return 1 ;;
@@ -99,10 +73,7 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# The name cdkd generates for the un-named Repo (go-to-k/cdkd#5064): the
-# `{stack}-{logicalId}` part cut to maxLength - 13, then `-` and the first 12
-# hex of sha256(id NUL logicalId), with NUL and the generation appended for a
-# generation past 0. The id is read from the raw record and never printed.
+# Mirrors cdkd's generated-name formula; never print the stack instance id.
 expected_name() { # usage: expected_name -- from state's id and the record's generation
   local id generation
   id="$(state_field '.stackInstanceId // ""')" || return 1
@@ -153,8 +124,6 @@ CC_NAME="$(expected_name)"
 [ -n "${CC_NAME}" ] || { echo "FAIL: phase 2: empty expected name" >&2; exit 1; }
 CC_PHYSICAL="$(state_field ".resources.${LOGICAL}.physicalId // \"\"")"
 [ -n "${CC_PHYSICAL}" ] || { echo "FAIL: phase 2: no recorded physical id" >&2; exit 1; }
-# Cloud Control records the repository id; the repository under the formula's
-# name must be that one.
 CC_REPO_ID="$(repo_id "${CC_NAME}")" || {
   echo "FAIL: phase 2: no repository named '${CC_NAME}' (the SDK provider's formula) after the Cloud Control create" >&2
   stack_repos >&2
@@ -164,7 +133,6 @@ CC_REPO_ID="$(repo_id "${CC_NAME}")" || {
   echo "FAIL: phase 2: state records repository id '${CC_PHYSICAL}', but '${CC_NAME}' is '${CC_REPO_ID}'" >&2
   exit 1
 }
-# A NEW repository: phase 1's surviving under an unchanged name would match too.
 [ "${CC_REPO_ID}" != "${SDK_REPO_ID}" ] || {
   echo "FAIL: phase 2: '${CC_NAME}' is still phase 1's repository (${SDK_REPO_ID}); Cloud Control created nothing" >&2
   exit 1

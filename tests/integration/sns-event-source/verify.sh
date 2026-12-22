@@ -1,33 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd SNS -> Lambda (SnsEventSource) functional integ.
-#
-# `fn.addEventSource(new SnsEventSource(topic))` synthesizes an
-# AWS::SNS::Subscription (Protocol=lambda) + an AWS::Lambda::Permission. The only
-# prior SNS->Lambda coverage (event-driven) uses topic.addSubscription and has no
-# verify.sh, so delivery was never proven. This test publishes a message and
-# asserts the handler ran by checking it recorded the SNS MessageId in DynamoDB.
-#
-# Phases:
-#   1. Deploy. Assert the topic has a confirmed lambda subscription.
-#   2. Functional: publish a message, poll DynamoDB until the MessageId appears.
-#   3. Destroy + assert the topic, table and state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe must hard-fail on errors other than not-found; its `aws` guard stops "command not
+# found" from reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -58,9 +33,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TABLE_NAME="cdkd-sns-evt-msgs"
 TOPIC_NAME="cdkd-sns-evt-topic"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 TOPIC_ARN=""
@@ -115,7 +87,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -134,7 +105,6 @@ if [ "${SUB_COUNT}" = "0" ] || [ "${SUB_COUNT}" = "None" ]; then
 fi
 echo "    OK: topic has a lambda subscription"
 
-# --- Phase 2: functional — publish, prove the Lambda fired ------------
 echo "==> Phase 2: publish a message and assert delivery"
 MSG_ID="$(aws sns publish --topic-arn "${TOPIC_ARN}" --message "cdkd sns-event-source probe" \
   --region "${REGION}" --query MessageId --output text)"
@@ -154,7 +124,6 @@ if [ "${RECORDED}" != "${MSG_ID}" ]; then
 fi
 echo "    OK: SNS delivered — Lambda recorded MessageId in DynamoDB"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -174,7 +143,7 @@ if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region 
   TBL_STATUS="GONE"
 elif ! TBL_STATUS="$(aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" \
     --query 'Table.TableStatus' --output text 2>&1)"; then
-  # TOCTOU: the table can vanish between gone_probe and this requery.
+  # The table can vanish between gone_probe and this requery.
   grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${TBL_STATUS}" \
     && TBL_STATUS="GONE" \
     || { echo "FAIL: describe-table requery undetermined: ${TBL_STATUS}" >&2; exit 1; }

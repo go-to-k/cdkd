@@ -2,19 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import type { Construct } from 'constructs';
 
-/**
- * A public hosted zone with the record shapes `cdkd drift` and `cdkd import`
- * read by name + type + SetIdentifier:
- *
- * - `Gone`: a simple A record verify.sh deletes out of band (#6660).
- * - `Wildcard`: a simple A record on `*`, switched to an alias out of band
- *   and reverted (#6661); `Target` is the alias target.
- * - `WeightedA` / `WeightedB`: one name + type told apart by SetIdentifier.
- * - `Group`: a RecordSetGroup verify.sh deletes one member of (#6660).
- *
- * Every record names the zone by `Ref`, so `cdkd import` resolves each one
- * against the zone it imported in the same run (#6662).
- */
 export class Route53DriftImportStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

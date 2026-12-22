@@ -1,37 +1,3 @@
-/**
- * Codegen: ship every registry type's top-level `required` list into the
- * runtime (issues #7571, #8082).
- *
- * Reads:
- * - tests/fixtures/cfn-registry-top-level-required.json — every type of the
- *   public registry schema bundle with its top-level `required` list, written
- *   by `scripts/refresh-registry-create-only-paths.ts` (#8082). Until #8082
- *   the list came from the 154 schema fixtures, so every other type (the
- *   Cloud Control population included) was never checked.
- * - tests/fixtures/cfn-top-level-required-measured.json — per type, the
- *   required properties a CREATE change set of `Properties: {}` named as
- *   missing (`scripts/measure-top-level-required.ts`, #8082).
- * - tests/fixtures/cfn-registry-top-level-properties.json — every registry
- *   type's top-level property names (#7573; registry-wide since #8099, read
- *   from the 154 schema fixtures before).
- * - tests/fixtures/cfn-undeclared-measured.json — per type, whether a CREATE
- *   change set refused an undeclared top-level key
- *   (`scripts/measure-undeclared-and-nested-required.ts`, #8099).
- * - tests/fixtures/cfn-registry-top-level-defaults.json — every registry
- *   type's top-level schema `default`s (#8171).
- *
- * Writes: src/provisioning/top-level-required.generated.ts
- *
- * The deploy pre-flight (`ProviderRegistry.validateResourceProperties` ->
- * `src/provisioning/top-level-required.ts`) refuses a resource that lacks a
- * property its schema lists as top-level `required` — only for the types that
- * module lists as measured to be enforced by CloudFormation. The table carries
- * every captured type; the filter lives beside the refusal, as in
- * `gen-nested-required.ts`.
- *
- * Usage: node --experimental-strip-types scripts/gen-top-level-required.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,21 +11,10 @@ const PROPERTIES_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-l
 const UNDECLARED_MEASURED = resolve(repoRoot, 'tests/fixtures/cfn-undeclared-measured.json');
 const DEFAULTS_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-level-defaults.json');
 
-/**
- * Collect `[type, every top-level property the schema declares]` from the
- * registry snapshot (`types`: type -> one-segment paths), types and members
- * sorted (#7573, #8099): the undeclared-property pre-flight in
- * `src/provisioning/undeclared-properties.ts` reads it. A type listing no
- * property is left out (never checked), never written as empty.
- */
 export function collectTopLevelProperties(snapshot: { types?: unknown }): Array<[string, string[]]> {
   return collectOneSegmentLists(snapshot);
 }
 
-/**
- * Collect `[type, {property: schema default}]` from the defaults capture
- * (#8171), types and properties sorted; a type with no default is left out.
- */
 export function collectTopLevelDefaults(snapshot: {
   types?: unknown;
 }): Array<[string, Record<string, unknown>]> {
@@ -76,10 +31,6 @@ export function collectTopLevelDefaults(snapshot: {
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/**
- * The types whose CREATE change set refused an undeclared top-level key
- * (`refused: true` in the measurement, #8099), sorted.
- */
 export function collectRefusedUndeclaredTypes(measured: { types?: unknown }): string[] {
   const types = (measured.types ?? {}) as Record<string, { refused?: unknown }>;
   return Object.entries(types)
@@ -88,18 +39,12 @@ export function collectRefusedUndeclaredTypes(measured: { types?: unknown }): st
     .sort((a, b) => a.localeCompare(b));
 }
 
-/**
- * Collect `[type, required top-level properties]` from the registry snapshot
- * (`types`: type -> one-segment paths), types and members sorted; a type
- * listing nothing is left out (#8082).
- */
 export function collectRegistryTopLevelRequired(snapshot: {
   types?: unknown;
 }): Array<[string, string[]]> {
   return collectOneSegmentLists(snapshot);
 }
 
-/** A registry capture of one-segment paths as `[type, names]`, sorted; empty types left out. */
 function collectOneSegmentLists(snapshot: { types?: unknown }): Array<[string, string[]]> {
   const out: Array<[string, string[]]> = [];
   const types = (snapshot.types ?? {}) as Record<string, unknown>;
@@ -114,11 +59,6 @@ function collectOneSegmentLists(snapshot: { types?: unknown }): Array<[string, s
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/**
- * Collect `[type, required properties a change set refused missing]` from the
- * measurement, kept only where the property is still in the type's current
- * `required` list (#8082). A type with no refusal is left out.
- */
 export function collectRefusedTopLevelRequired(
   measured: { types?: unknown },
   required: ReadonlyMap<string, readonly string[]>
@@ -140,8 +80,6 @@ function main(): void {
   const table = collectRegistryTopLevelRequired(
     JSON.parse(readFileSync(REGISTRY_SNAPSHOT, 'utf8')) as { types?: unknown }
   );
-  // A floor, so a truncated or emptied snapshot fails here instead of
-  // silently disabling the check (1,702 types listed a requirement, 2026-12).
   if (table.length < 1500) {
     throw new Error(
       `${REGISTRY_SNAPSHOT} lists a top-level required property for ${table.length} types ` +
@@ -168,7 +106,6 @@ function main(): void {
   const defaults = collectTopLevelDefaults(
     JSON.parse(readFileSync(DEFAULTS_SNAPSHOT, 'utf8')) as { types?: unknown }
   );
-  // A floor, as above: 100 types declared a top-level default, 2026-12.
   if (defaults.length < 80) {
     throw new Error(
       `${DEFAULTS_SNAPSHOT} lists a top-level default for ${defaults.length} types (floor 80). ` +

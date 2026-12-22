@@ -1,42 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — go-to-k/cdkd#7367: a create AWS refused for a taken name made
-# nothing, so no advice tells the operator to delete what was "partially
-# created" (the stack's own table, after a construct rename).
-#
-# Phases:
-#   1. Deploy the table as `TableA` (explicit tableName) and put one item.
-#   2. Deploy again with CDKD_TEST_RENAME=1 (construct id `TableB`, same
-#      tableName). Expect FAILURE: DynamoDB refuses the create of TableB, the
-#      automatic rollback has nothing to undo, and its settle line for TableB
-#      says nothing was created and names TableA as the holder not to delete.
-#      The old "if it was partially created in AWS, delete it manually" advice
-#      is absent. The journaled failed op carries nameTakenAtCreate and
-#      nameHeldBy.
-#   3. `cdkd rollback` with no --force on a non-TTY stdin prints the plan and
-#      refuses (nothing changes): TableB's left-as-is line carries the same
-#      advice and no "pass --revert-failed" suggestion.
-#   4. `cdkd rollback --force --revert-failed`: exit 0 (TableA holds the name,
-#      so nothing was created and nothing is a skipped op); the plan's skip row
-#      and the replay's line carry the advice, the old wording is absent.
-#   5. The table and its item survived every phase, and state still records
-#      TableA.
-#   6. Destroy (TableA app); the table and the state are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
-# Expected runtime: ~3 min (two table creates + one delete).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found pattern
+# and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -116,17 +82,12 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# delete-table returns while the table is DELETING: wait for it to go.
 aws dynamodb wait table-not-exists --table-name "${TABLE_NAME}" --region "${REGION}"
 
-# The plain line of <log> that starts with "<logical id> (AWS::DynamoDB::Table)",
-# or empty. The prefix is the SENTINEL: it proves the settle reached TableB
-# whatever the advice after it says.
 settle_line() { # usage: settle_line <plain log> <logical id>
   grep -F -- "$2 (AWS::DynamoDB::Table):" "$1" || true
 }
 
-# --- Phase 1: deploy TableA + put an item -----------------------------
 echo "==> Phase 1: deploy the table as TableA"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -140,7 +101,6 @@ case "${TABLE_A_ID}" in
 esac
 echo "    ${TABLE_A_ID} deployed, item ${ITEM_PK} written"
 
-# --- Phase 2: rename the construct; the create of TableB must fail ----
 echo "==> Phase 2: deploy with CDKD_TEST_RENAME=1 (expect FAILURE: the name is TableA's)"
 P2_RC=0
 CDKD_TEST_RENAME=1 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -184,7 +144,6 @@ if grep -qF -- "${OLD_ADVICE}" "${LOG_DIR}/p2.log"; then
 fi
 echo "    ${TABLE_B_ID} refused; the settle names ${TABLE_A_ID} as the holder, no manual-delete advice"
 
-# --- Phase 3: `cdkd rollback` plan (non-TTY, no --force: refuses) -----
 echo "==> Phase 3: cdkd rollback without --force (prints the plan, then refuses on a non-TTY)"
 P3_RC=0
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -195,8 +154,6 @@ if [ "${P3_RC}" -eq 0 ]; then
   echo "FAIL: phase 3: the rollback without --force exited 0 on a non-TTY stdin (expected the confirmation refusal)" >&2
   exit 1
 fi
-# The refusal, not some other failure, ended it: the plan above was printed
-# and nothing was rolled back.
 if ! grep -qF -- "cannot run in a non-interactive environment" "${LOG_DIR}/p3.log"; then
   echo "FAIL: phase 3: the rollback failed without the non-TTY confirmation refusal (or its wording drifted)" >&2
   exit 1
@@ -212,7 +169,6 @@ if ! grep -qF -- "${NEW_ADVICE}" <<<"${P3_LINE}" || grep -qF -- "pass --revert-f
 fi
 echo "    the plan leaves ${TABLE_B_ID} as-is with the name-taken advice"
 
-# --- Phase 4: `cdkd rollback --force --revert-failed` -----------------
 echo "==> Phase 4: cdkd rollback --force --revert-failed (expect exit 0: nothing was created, nothing to skip)"
 P4_RC=0
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --revert-failed \
@@ -241,7 +197,6 @@ if grep -qF -- "partially created" "${LOG_DIR}/p4.log"; then
 fi
 echo "    the revert skips ${TABLE_B_ID} with the name-taken advice"
 
-# --- Phase 5: the table and its item survived ------------------------
 echo "==> Phase 5: the table, its item and TableA's record survived"
 ITEM="$(aws dynamodb get-item --table-name "${TABLE_NAME}" --region "${REGION}" \
   --key "{\"pk\":{\"S\":\"${ITEM_PK}\"}}" --query 'Item.pk.S' --output text)"
@@ -256,7 +211,6 @@ if [ "${HAS_A}" != "true" ]; then
 fi
 echo "    table, item and ${TABLE_A_ID}'s record intact"
 
-# --- Phase 6: destroy --------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

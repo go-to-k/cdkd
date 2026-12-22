@@ -9,22 +9,8 @@ import type { Construct } from 'constructs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * An Elastic Beanstalk environment created through Cloud Control
- * (go-to-k/cdkd#8173).
- *
- * Phase 1 (default): the environment's operations role holds only
- * AWSElasticBeanstalkService + AWSElasticBeanstalkManagedUpdatesCustomerRolePolicy,
- * which lack ec2:CreateTags, so Elastic Beanstalk's own stack
- * (awseb-<EnvironmentId>-stack) ends CREATE_FAILED on its security group while
- * the Cloud Control handler reports SUCCESS. CloudFormation fails that create;
- * cdkd must too, and remove the environment.
- *
- * Phase 2 (CDKD_TEST_HEALTHY=true): the operations role also holds
- * AdministratorAccess-AWSElasticBeanstalk; the create succeeds and the
- * environment is Ready on a CREATE_COMPLETE stack.
- *
- * Single instance, t3.micro.
- *
+ * Phase 1's operations role lacks ec2:CreateTags on purpose: EB's own stack fails while Cloud
+ * Control reports SUCCESS.
  * covers: AWS::ElasticBeanstalk::Application
  * covers: AWS::ElasticBeanstalk::ApplicationVersion
  * covers: AWS::ElasticBeanstalk::Environment
@@ -70,7 +56,7 @@ export class ElasticBeanstalkEnvironmentStackFailureStack extends cdk.Stack {
     new elasticbeanstalk.CfnEnvironment(this, 'Env', {
       environmentName: 'cdkd-eb8173-env',
       applicationName: application.ref,
-      // verify.sh passes the newest Node.js platform: a pinned version is retired by AWS.
+      // AWS retires pinned platform versions, so verify.sh passes the newest Node.js one.
       solutionStackName:
         process.env.CDKD_EB_SOLUTION_STACK ?? '64bit Amazon Linux 2023 v6.12.7 running Node.js 22',
       versionLabel: version.ref,

@@ -1,42 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a replaced resource's old copy that uses a removed resource is
-# deleted before it (issue #6977).
-#
-# Renaming a Lambda function that has a `currentVersion` and an alias replaces
-# the alias and removes the old version (its logical id hashes the function
-# name). The old alias is deleted in the cleanup phase; cdkd used to delete
-# the removed version first, which Lambda refuses while an alias references
-# it: the deploy waited ~5 minutes, kept the version's record and exited 2.
-# CloudFormation's cleanup phase deletes the old alias, then the old version,
-# then the old function.
-#
-# Phases:
-#   1. Deploy `<stack>-fn-v1` + currentVersion + alias `live`. Assert the
-#      alias record depends on the version record (the precondition).
-#   2. Re-deploy CDKD_TEST_UPDATE=true (function renamed `-fn-v2`): assert
-#      rc 0 (a pre-fix run exits 2), no stall (a refused version delete waits
-#      ~5 minutes), the old alias deleted before the removed version in the
-#      one cleanup pass (issue #7209), the old function gone, the new alias
-#      live, and no record of the old version or of a superseded resource
-#      left in state.
-#   3. Destroy: assert the new function and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe treats only not-found as gone; the `aws` guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -103,7 +69,6 @@ SCRATCH="$(mktemp -d)"
 fetch_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${SCRATCH}/state.json" --quiet
 }
-# The logical id of the record whose id starts with $1 (CDK appends a hash).
 logical_id() {
   node -e 'const s=require(process.argv[1]); const k=Object.keys(s.resources).filter((id)=>id.startsWith(process.argv[2])); if(k.length!==1){process.exit(1)} console.log(k[0])' \
     "${SCRATCH}/state.json" "$1"
@@ -121,7 +86,6 @@ superseded_count() {
     "${SCRATCH}/state.json"
 }
 
-# --- Phase 1 -----------------------------------------------------------------
 echo "==> Phase 1: deploy ${FN_V1} + currentVersion + alias live"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -136,7 +100,6 @@ fi
 aws lambda get-alias --function-name "${FN_V1}" --name live --region "${REGION}" >/dev/null
 echo "    ${ALIAS_ID} depends on ${VERSION_ID}; alias live on ${FN_V1}"
 
-# --- Phase 2 -----------------------------------------------------------------
 echo "==> Phase 2: rename the function (alias replaced, old version removed)"
 PHASE2_START=${SECONDS}
 set +e
@@ -149,13 +112,11 @@ sed 's/\x1b\[[0-9;]*m//g' "${SCRATCH}/phase2.log" > "${SCRATCH}/phase2.plain"
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: Phase 2 deploy exited ${RC}, expected 0 (issue #6977: the removed version was deleted before the old alias)" >&2; exit 1
 fi
-# A refused version delete is retried for ~5 minutes before it is kept; the
-# whole deploy takes well under a minute when the order is right.
+# A refused version delete retries for ~5 minutes; a correctly ordered deploy takes well under a
+# minute.
 if [ "${PHASE2_SECONDS}" -gt 200 ]; then
   echo "FAIL: Phase 2 took ${PHASE2_SECONDS}s: the removed version's delete stalled on the old alias" >&2; exit 1
 fi
-# Sentinel: the old alias's own delete line is printed whatever the order, so
-# its presence without the cleanup's marker means the marker's wording drifted.
 if ! grep -qF "Deleting the old resource of " "${SCRATCH}/phase2.plain"; then
   if grep -qF "Old ${ALIAS_ID} (" "${SCRATCH}/phase2.plain"; then
     echo "FAIL: Phase 2 deleted ${ALIAS_ID}'s old copy without the cleanup line this fixture parses — update the marker" >&2; exit 1
@@ -170,14 +131,10 @@ fi
 if [ "${ALIAS_LINE}" -ge "${VERSION_LINE}" ]; then
   echo "FAIL: Phase 2 deleted ${VERSION_ID} before ${ALIAS_ID}'s old copy" >&2; exit 1
 fi
-# Nothing refused the version's delete, so nothing retried it (go-to-k/cdkd#7209):
-# the cleanup pass sent it once, after the old alias was gone.
 VERSION_LINES="$(grep -F "${VERSION_ID}" "${SCRATCH}/phase2.plain" || true)"
 if grep -qF "Retrying ${VERSION_ID} in " <<<"${VERSION_LINES}"; then
   echo "FAIL: Phase 2 retried ${VERSION_ID}'s delete: Lambda refused it while the old alias still used it" >&2; exit 1
 fi
-# Sentinel: a refusal named on a line without the retry marker means that
-# marker's wording drifted.
 if grep -qiE "ResourceConflict|still referenc|in use" <<<"${VERSION_LINES}"; then
   echo "FAIL: Phase 2 shows a refused delete of ${VERSION_ID} without the retry line this fixture parses — update the marker" >&2; exit 1
 fi
@@ -199,7 +156,6 @@ if [ "$(superseded_count)" != "0" ]; then
 fi
 echo "    rc 0 in ${PHASE2_SECONDS}s, old alias deleted before the removed version, ${FN_V1} gone, alias live on ${FN_V2}"
 
-# --- Phase 3 -----------------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "function ${FN_V2} still exists after destroy" aws lambda get-function --function-name "${FN_V2}" --region "${REGION}"

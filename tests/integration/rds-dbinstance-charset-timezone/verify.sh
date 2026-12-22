@@ -1,42 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DBInstance CharacterSetName / NcharCharacterSetName /
-# Timezone on the SDK route (go-to-k/cdkd#5640).
-#
-# Before #5640 any of the three routed the whole instance to Cloud Control;
-# the provisionedBy=sdk assertion is what a pre-fix cdkd fails. All three are
-# create-only, and CloudFormation's create translation sends each as declared
-# (`Translator.createDbInstanceRequest`); its read handler reads each back.
-#
-# Phases:
-#   1. create an Oracle SE2 instance (CharacterSetName WE8ISO8859P1,
-#      NcharCharacterSetName UTF8; defaults AL32UTF8 / AL16UTF16) and a SQL
-#      Server Express instance (Timezone "Tokyo Standard Time"; default UTC):
-#      both route via the SDK provider, RDS reports each declared value, and
-#      `cdkd drift` reports both clean.
-#   2. a changed Timezone is a create-only change of a stateful resource: the
-#      deploy refuses it before any call (no --force-stateful-recreation), and
-#      the SQL Server instance keeps its time zone and identity.
-#   3. destroy: both instances and the state file are gone.
-#
-# Budget: the two creates run in parallel (Oracle ~25-40 min, SQL Server
-# Express ~20 min), phase 2 makes no AWS change, the deletes ~10 min.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error proves a resource is gone; the aws-first guard stops a shell "command not
+# found" from passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,14 +24,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsDbInstanceCharsetTimezoneExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The stack file's ORACLE_INSTANCE_ID / SQLSERVER_INSTANCE_ID.
+# Must match ORACLE_INSTANCE_ID and SQLSERVER_INSTANCE_ID in the stack file.
 ORACLE_ID="cdkd-rds-charset-integ"
 SQLSERVER_ID="cdkd-rds-timezone-integ"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -79,9 +45,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
-  # The instances by their fixed names FIRST, and waited out: a run aborted
-  # before a create returned has no record naming it, and while one lives its
-  # subnet group, security group and VPC cannot be deleted by `state destroy`.
+  # Delete by fixed name first and wait: an aborted create has no state record, and a live
+  # instance blocks VPC deletion.
   for id in "${ORACLE_ID}" "${SQLSERVER_ID}"; do
     aws rds delete-db-instance \
       --db-instance-identifier "${id}" \
@@ -160,7 +125,6 @@ assert_sdk_route() { # usage: assert_sdk_route <phase label>
   echo "    OK ($1): both DB instances provisionedBy sdk"
 }
 
-# --- Phase 1: create -----------------------------------------------------------
 echo "==> Phase 1: create the Oracle and SQL Server instances"
 env -u CDKD_TEST_TIMEZONE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -190,7 +154,6 @@ if [ "${DRIFT_CLEAN}" != "2" ] || [ "${DRIFT_DRIFTED}" != "0" ]; then
 fi
 echo "    OK (phase 1): cdkd drift reports both DB instances clean"
 
-# --- Phase 2: a changed Timezone is refused ---------------------------------------
 echo "==> Phase 2: a changed Timezone (create-only, stateful) is refused"
 P2_RC=0
 P2_OUT="$(CDKD_TEST_TIMEZONE=changed node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -200,13 +163,11 @@ if [ "${P2_RC}" = "0" ]; then
   echo "FAIL (phase 2): the deploy changing Timezone exited 0; a create-only change of a stateful DB instance must be refused without --force-stateful-recreation" >&2
   exit 1
 fi
-# ONE line, not the whole output: the logical id and the property name also
-# appear in ordinary plan output.
+# Match one line only: the logical id and property name also appear in ordinary plan output.
 GUARD_LINE="$(printf '%s\n' "${P2_OUT}" \
   | grep -m1 'requires replacement (immutable property changed:' || true)"
 if [ -z "${GUARD_LINE}" ]; then
   printf '%s\n' "${P2_OUT}" >&2
-  # Sentinel: a stateful refusal in other words means the needle drifted.
   if grep -q 'but it is a stateful resource' <<<"${P2_OUT}"; then
     echo "FAIL (phase 2): a stateful refusal fired, but not in the property-driven wording this fixture parses — update the needle" >&2
   else
@@ -231,7 +192,6 @@ if [ "$(instance_field "${SQLSERVER_ID}" 'DbiResourceId')" != "${SQLSERVER_RESOU
 fi
 assert_sdk_route "phase 2"
 
-# --- Phase 3: destroy ---------------------------------------------------------
 echo "==> Phase 3: destroy"
 env -u CDKD_TEST_TIMEZONE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -243,7 +203,6 @@ for id in "${ORACLE_ID}" "${SQLSERVER_ID}"; do
     STATUS="gone"
   elif ! STATUS="$(aws rds describe-db-instances --db-instance-identifier "${id}" \
       --region "${REGION}" --query 'DBInstances[0].DBInstanceStatus' --output text 2>&1)"; then
-    # The instance can vanish between the probe and this requery.
     grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${STATUS}" \
       && STATUS="gone" \
       || { echo "FAIL: describe-db-instances requery undetermined: ${STATUS}" >&2; exit 1; }

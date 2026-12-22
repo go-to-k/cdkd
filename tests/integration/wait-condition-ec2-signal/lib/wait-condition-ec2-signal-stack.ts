@@ -3,17 +3,6 @@ import { Construct } from 'constructs';
 import * as cloudformation from 'aws-cdk-lib/aws-cloudformation';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
-/**
- * Issue #6694: the classic user-data signalling pattern. An EC2 instance's
- * user data signals a `WaitConditionHandle` twice — once with `cfn-signal`
- * (from `aws-cfn-bootstrap`) and once with a bare `curl -X PUT` — and a
- * `WaitCondition` with `Count: 2` waits for both. Under cdkd the handle's
- * `Ref` is a pre-signed URL into the state bucket; the two PUTs land as two
- * object versions of one key, which is what lets `Count: 2` see both.
- *
- * The VPC is one public subnet with no NAT gateway: the instance reaches S3
- * (and the package repository) through the internet gateway.
- */
 export class WaitConditionEc2SignalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -34,9 +23,8 @@ export class WaitConditionEc2SignalStack extends cdk.Stack {
       `curl -sSf -X PUT -H 'Content-Type:' --data-binary '{"Status":"SUCCESS","UniqueId":"app","Data":"ready","Reason":"app up"}' '${handle.ref}'`
     );
 
-    // CDKD_TEST_NEW_INSTANCE=true (issue #6704, verify.sh Phase 2): a new
-    // construct id, so the instance is re-created and runs its user data
-    // again against the re-issued handle URL.
+    // A new construct id re-creates the instance, so its user data runs again against the
+    // re-issued handle URL.
     const instanceId = process.env.CDKD_TEST_NEW_INSTANCE === 'true' ? 'Instance2' : 'Instance';
     const instance = new ec2.Instance(this, instanceId, {
       vpc,
@@ -47,10 +35,8 @@ export class WaitConditionEc2SignalStack extends cdk.Stack {
       requireImdsv2: true,
     });
 
-    // Deliberately NO `wait.node.addDependency(instance)` (issue #6704):
-    // verify.sh deploys with `--concurrency 1`, so only cdkd's implicit
-    // signaller edge keeps the wait from taking the one slot before the
-    // instance that signals it exists.
+    // Deliberately no addDependency(instance): with `--concurrency 1`, only cdkd's implicit
+    // signaller edge orders the instance first.
     const wait = new cloudformation.CfnWaitCondition(this, 'Wait', {
       handle: handle.ref,
       timeout: '900',

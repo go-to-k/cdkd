@@ -4,14 +4,6 @@ import * as ecs from 'aws-cdk-lib/aws-ecs';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#7378 / #8320: CDKD_TEST_UPDATE=true replaces the security
- * group (a new description), the target group (a new name) and the ECS task
- * definition (a new revision), then fails on a resource that depends on all
- * three, so the rollback reverses the replacements and re-adopts the old
- * resources. Their physical ids are AWS-minted, so the rollback must not warn
- * that it could not prove they are the stack's.
- */
 export class RollbackMintedIdSurvivorStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -34,9 +26,6 @@ export class RollbackMintedIdSurvivorStack extends cdk.Stack {
       targetType: elbv2.TargetType.IP,
     });
 
-    // go-to-k/cdkd#8320: a task definition outside #7378's prefix list. Any
-    // change registers a new revision (a replacement); the ARN carries the
-    // revision AWS assigns and never reuses.
     const td = new ecs.FargateTaskDefinition(this, 'Td', {
       family: 'cdkd-rmis-td',
       cpu: 256,
@@ -48,8 +37,6 @@ export class RollbackMintedIdSurvivorStack extends cdk.Stack {
     });
 
     if (update) {
-      // An SSM parameter name with spaces: AWS refuses it, after all three
-      // replacements completed.
       const fail = new cdk.CfnResource(this, 'Fail', {
         type: 'AWS::SSM::Parameter',
         properties: { Type: 'String', Value: 'x', Name: 'cdkd rmis invalid name' },

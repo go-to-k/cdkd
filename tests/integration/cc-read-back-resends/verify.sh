@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found
+# signature and passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -31,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdCcReadBackResendsExample"
@@ -66,15 +57,15 @@ cleanup() { (
       CdkdCcReadBackResendsExample-?*) ;;
       *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
     esac
-    # Any recorded resource (a first deploy can fail with only the bucket or
-    # role recorded) is destroyed from state.
+    # A first deploy can fail with only the bucket or role recorded, so destroy if state records
+    # any resource.
     if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
       jq -e '(.resources // {}) | length > 0' >/dev/null; then
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
         --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
-    # A failed creation can leave an unrecorded stream or pool: sweep both by
-    # the exact per-run name.
+    # A failed create can leave an unrecorded stream or pool: sweep both by the exact per-run
+    # name.
     aws firehose delete-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" >/dev/null 2>&1
     aws appsync list-graphql-apis --region "${REGION}" --output json |
       jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
@@ -97,7 +88,7 @@ cleanup() { (
     done
   fi
 ) }
-# EXIT owns teardown even on interruption. The signal handler only reports it.
+# EXIT owns teardown, even on interruption; the signal handler only reports it.
 interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
 trap cleanup EXIT
 trap '(exit 130); interrupted; exit 130' INT

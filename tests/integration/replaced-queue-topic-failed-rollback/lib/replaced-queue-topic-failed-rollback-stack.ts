@@ -6,19 +6,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
- * Integ fixture for issue #6712: a deploy that replaces an SQS queue and an
- * SNS topic, then FAILS later, must leave the old queue and topic whole.
- *
- * `SqsSubscription` adds an `AWS::SQS::QueuePolicy`, which cdkd records under
- * the queue URL, so the old queue's id is held by another record; the topic's
- * `AWS::SNS::TopicPolicy` is recorded under the topic ARN. With
- * `CDKD_TEST_PHASE=fail` both names change (a create-first replacement) and
- * `Breaker`, an SSM parameter whose value does not match its own
- * `AllowedPattern`, is created after the queue: AWS refuses it, so the deploy
- * fails after both replacements. Before the fix the old queue and topic were
- * deleted right after the new ones were created, and the rollback re-created
- * them empty: the queue's messages and the topic's subscriptions were gone.
- *
  * covers: AWS::SQS::Queue
  * covers: AWS::SQS::QueuePolicy
  * covers: AWS::SNS::Topic

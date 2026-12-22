@@ -1,41 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Secrets Manager RotationSchedule (CC-API) integ.
-#
-# A Secrets Manager secret with an automatic rotation schedule backed by a
-# rotation Lambda. AWS::SecretsManager::RotationSchedule has no dedicated cdkd
-# SDK provider, so it routes through the Cloud Control API fallback. Regression
-# coverage for the CC-API create/destroy of a RotationSchedule that references
-# both the Secret and the Lambda.
-#
-# CREATE + DESTROY only (no UPDATE phase) — see the stack docstring: CDK does
-# not emit RotateImmediatelyOnUpdate (AWS defaults it true), so the no-op
-# rotation Lambda leaves the auto-triggered initial rotation incomplete and any
-# rule UPDATE is rejected by AWS ("A previous rotation isn't complete") exactly
-# as CloudFormation would. Testing a rule UPDATE would need a real 4-step
-# rotation Lambda + polling; out of scope.
-#
-# Phases:
-#   1. Deploy; assert rotation is enabled on the secret, the RotationLambdaARN
-#      points at the stack's rotation function, and the schedule is 30 days.
-#   2. Destroy; assert the secret is gone (or scheduled for deletion) and the
-#      state file is removed; sweep the rotation Lambda's log group.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
+# No UPDATE phase: the no-op rotation never completes, so AWS rejects RotationRules updates ("A
+# previous rotation isn't complete").
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard stops a shell "command not found" from matching the not-found signature and
+# passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -56,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../state-physical-id.sh
@@ -66,9 +35,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SECRET_NAME="${STACK}-secret"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 sweep_log_groups() {
@@ -117,7 +83,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy + assert rotation configured ---------------------
 echo "==> Phase 1: deploy secret + rotation schedule"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -147,11 +112,9 @@ if [ "${ROTATION_DAYS}" != "30" ]; then
 fi
 echo "    rotation enabled, lambda=${LAMBDA_ARN}, interval=30 days"
 
-# --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# The secret must be gone (ResourceNotFound) or scheduled for deletion.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
   DELETED_DATE="GONE"
 elif ! DELETED_DATE="$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \

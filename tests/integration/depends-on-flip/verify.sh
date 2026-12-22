@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd reversed explicit dependency (issue #6308), and a nested
-# child's unchanged records whose dependencies change (issue #6314).
-#
-# Baseline: SSM parameter A depends on B. Update: B depends on A and B's value
-# changes, so B is an UPDATE and A, whose only change is its DependsOn, is
-# NO_CHANGE. Before the fix A's state record kept `dependencies: [B]` beside
-# B's new `[A]`, and `cdkd destroy` refused with "Circular dependency
-# detected". Phases:
-#   1. deploy the baseline; A's record lists B. In the nested child (state
-#      `<Stack>~Nested`), NC lists NB and NA lists nothing.
-#   1b. (#6314) deploy a child template where NC no longer depends on NB, with
-#      a parent queue AWS rejects that depends on the nested row: the child's
-#      success trims NC's list, the parent fails and its rollback reverts the
-#      child, which must put NC's edge to NB back.
-#   2. deploy the flip (change path); A's record no longer lists B, B's lists A,
-#      and B's new value reached AWS. (#6314) The child's NA, otherwise
-#      unchanged, now depends on NB: the root's success records it.
-#   3. write the pre-fix shape back into state (A lists B again), redeploy the
-#      same template (no-change path); A's record is healed.
-#   4. destroy succeeds; every parameter and both state files are gone.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdDependsOnFlipExample"
@@ -95,7 +66,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
-# After the pre-run cleanup, which removes it.
+# Must come after the pre-run cleanup, which removes it.
 LOG_DIR="$(mktemp -d)"
 
 read_state() {
@@ -106,10 +77,6 @@ read_child_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" - --region "${REGION}"
 }
 
-# The parameter NAMES the record holding parameter $1 depends on, sorted and
-# space-joined. Records are found by physical id (the parameter name), so the
-# check does not hard-code CDK's logical-id hashes. Exits non-zero when the
-# record is missing.
 deps_of() { # usage: deps_of <state json> <parameter name>
   node -e '
     const state = JSON.parse(process.argv[1]);
@@ -152,8 +119,6 @@ if env -u CDKD_TEST_UPDATE CDKD_TEST_FAIL_NESTED=true node "${LOCAL_DIST}" deplo
   exit 1
 fi
 cat "${LOG_DIR}/deploy1b.log"
-# Premise: the child's deploy completed and the parent's rollback reverted it;
-# without that the restored edge below proves nothing.
 grep -q 'Rollback: Nested restored' "${LOG_DIR}/deploy1b.log" \
   || { echo "FAIL: premise: the automatic rollback did not report restoring the Nested row" >&2; exit 1; }
 NC_DEPS_1B="$(deps_of "$(read_child_state)" "${PARAM_NC}")"
@@ -168,15 +133,12 @@ B_VALUE="$(aws ssm get-parameter --name "${PARAM_B}" --region "${REGION}" --quer
 STATE_2="$(read_state)"
 A_DEPS_2="$(deps_of "${STATE_2}" "${PARAM_A}")"
 B_DEPS_2="$(deps_of "${STATE_2}" "${PARAM_B}")"
-# The #6308 assertion: the unchanged record drops the edge the flip reversed.
 [ -z "${A_DEPS_2}" ] || { echo "FAIL: after the flip A's record still lists '${A_DEPS_2}' (stale dependencies, #6308)" >&2; exit 1; }
 [ "${B_DEPS_2}" = "${PARAM_A}" ] || { echo "FAIL: after the flip B dependencies are '${B_DEPS_2}', expected '${PARAM_A}'" >&2; exit 1; }
 echo "    OK: B's value is b2, A lists nothing, B lists A"
 CHILD_2="$(read_child_state)"
 NA_DEPS_2="$(deps_of "${CHILD_2}" "${PARAM_NA}")"
 NC_DEPS_2="$(deps_of "${CHILD_2}" "${PARAM_NC}")"
-# The #6314 assertion: an edge added to an unchanged nested record is recorded
-# once the root deploy succeeds.
 [ "${NA_DEPS_2}" = "${PARAM_NB}" ] \
   || { echo "FAIL: after the flip nested NA lists '${NA_DEPS_2}', expected '${PARAM_NB}' (added dependency not recorded, #6314)" >&2; exit 1; }
 [ "${NC_DEPS_2}" = "${PARAM_NB}" ] || { echo "FAIL: after the flip nested NC lists '${NC_DEPS_2}', expected '${PARAM_NB}'" >&2; exit 1; }
@@ -197,7 +159,6 @@ STALE_DEPS="$(deps_of "$(read_state)" "${PARAM_A}")"
 DEPLOY_3="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" \
   || { echo "${DEPLOY_3}"; echo "FAIL: the no-change redeploy failed" >&2; exit 1; }
 echo "${DEPLOY_3}"
-# The arm is about the no-change save path: a run that found a change proves nothing here.
 grep -q 'No changes detected' <<<"${DEPLOY_3}" \
   || { echo "FAIL: the redeploy did not take the no-change path ('No changes detected' missing)" >&2; exit 1; }
 A_DEPS_3="$(deps_of "$(read_state)" "${PARAM_A}")"

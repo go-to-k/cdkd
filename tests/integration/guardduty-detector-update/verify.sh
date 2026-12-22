@@ -1,52 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd GuardDuty detector Cloud Control update integ (go-to-k/cdkd#4910).
-#
-# AWS::GuardDuty::Detector has no SDK provider, so cdkd updates it through
-# Cloud Control, which applies the patch on top of its read model. That model
-# carries DataSources and the full Features list. Before the fix a scalar-only
-# update failed (the read-back Features holds both runtime features), and so
-# did a Features update (the read-back DataSources rode along).
-#
-# Phases:
-#   1. Deploy a detector declaring only RDS_LOGIN_EVENTS. Require RDS_DATA_RISK
-#      ENABLED (GuardDuty's default, so a reset to DISABLED is visible) and
-#      record the status and additional configurations of every feature the
-#      template omits.
-#   2. Re-deploy with CDKD_TEST_UPDATE=scalar (FindingPublishingFrequency only).
-#      Assert ONE_HOUR reached AWS, the id is unchanged, RDS_DATA_RISK is still
-#      ENABLED, the omitted features are unchanged, and `cdkd drift` is clean.
-#   3. Re-deploy with CDKD_TEST_UPDATE=scalar,features (adds EKS_AUDIT_LOGS:
-#      DISABLED). Same assertions, plus EKS_AUDIT_LOGS is DISABLED.
-#   3b. Drift FindingPublishingFrequency through the GuardDuty API, then
-#      `cdkd drift --revert` (go-to-k/cdkd#4921). Assert ONE_HOUR is back, with
-#      the same in-place checks as Phase 3. Then drift EKS_AUDIT_LOGS to
-#      ENABLED and revert it: DISABLED is back.
-#   4. Destroy; assert the detector and the state file are gone.
-#   5. CDKD_TEST_SHAPE=datasources (DataSources only, S3Logs disabled): deploy,
-#      scalar update, destroy. Assert ONE_HOUR, the same id, S3Logs still
-#      DISABLED, every feature but RDS_LOGIN_EVENTS unchanged and a clean drift.
-#   6. CDKD_TEST_SHAPE=bare (neither key declared): the same cycle.
-#
-# GuardDuty allows ONE detector per region. The run refuses (exit 1) when the
-# region already holds a detector without this fixture's `cdkd-integ` tag, and
-# cleanup only ever deletes a detector carrying that tag.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1; must hold no foreign detector
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and silently pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,14 +24,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
-# Phases 1-4 deploy the default (Features) shape; 5 and 6 set it per command.
 unset CDKD_TEST_SHAPE
 
 STACK="CdkdGuarddutyDetectorUpdateExample"
@@ -82,13 +36,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TAG_VALUE="guardduty-detector-update"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Print every detector id in the region, one per line (strict: a failed list
-# aborts the run rather than reading as "no detector").
 detector_ids() {
   local out
   out="$(aws guardduty list-detectors --region "${REGION}" --query 'DetectorIds' --output text)" || return 1
@@ -96,7 +45,6 @@ detector_ids() {
   printf '%s\n' ${out}
 }
 
-# Print the cdkd-integ tag value on detector $1 (empty when untagged).
 detector_tag() {
   local account arn out
   account="$(aws sts get-caller-identity --query Account --output text)" || return 1
@@ -108,11 +56,6 @@ detector_tag() {
 }
 aws_partition() { case "${REGION}" in cn-*) echo aws-cn ;; us-gov-*) echo aws-us-gov ;; *) echo aws ;; esac; }
 
-# "Name=Status;<additional configurations>" of every feature on detector $1
-# except RDS_LOGIN_EVENTS and the names in $2 (a JMESPath condition suffix, e.g.
-# " && Name!='EKS_AUDIT_LOGS'"), sorted, tab-separated on one line. The
-# additional configurations are "Name:Status" pairs, sorted, comma-separated,
-# so a reset of e.g. EKS_ADDON_MANAGEMENT shows too.
 omitted_features() {
   aws guardduty get-detector --detector-id "$1" --region "${REGION}" \
     --query "sort_by(Features[?Name!='RDS_LOGIN_EVENTS'${2:-}], &Name)[].join('=', [Name, join(';', [Status, join(',', sort_by(AdditionalConfiguration || \`[]\`, &Name)[].join(':', [Name, Status]))])])" \
@@ -120,7 +63,6 @@ omitted_features() {
 }
 NOT_EKS_AUDIT=" && Name!='EKS_AUDIT_LOGS'"
 
-# get-detector field ($2 is a JMESPath query) on detector $1.
 detector_field() {
   aws guardduty get-detector --detector-id "$1" --region "${REGION}" --query "$2" --output text
 }
@@ -131,8 +73,7 @@ cleanup() {
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Delete ONLY a detector carrying this fixture's tag: the region may hold
-  # the account's own detector, which this run must never touch.
+  # Delete ONLY a detector carrying this fixture's tag: the region may hold the account's own.
   for id in $(aws guardduty list-detectors --region "${REGION}" --query 'DetectorIds' --output text 2>/dev/null); do
     [ "${id}" = "None" ] && continue
     if [ "$(detector_tag "${id}" 2>/dev/null)" = "${TAG_VALUE}" ]; then
@@ -154,8 +95,7 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2; exit 1
 fi
 
-# Refuse BEFORE arming cleanup: a foreign detector means this region cannot
-# host the fixture, and nothing of ours exists yet to tear down.
+# Refuse BEFORE arming cleanup: nothing of ours exists yet, and the detector found is foreign.
 PRE_IDS="$(detector_ids)"
 for id in ${PRE_IDS}; do
   TAG="$(detector_tag "${id}")"
@@ -175,10 +115,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Assert the in-place invariants every update phase shares.
-#   $1 phase label
-#   $2 the omitted-feature baseline to compare against
-#   $3 the omitted_features exclusion matching that baseline
 assert_updated_in_place() {
   local ids rds omitted
   ids="$(detector_ids)"
@@ -198,7 +134,6 @@ assert_updated_in_place() {
   fi
 }
 
-# --- Phase 1: deploy ---------------------------------------------------
 echo "==> Phase 1: deploy (Features: RDS_LOGIN_EVENTS)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -215,17 +150,11 @@ RDS_DATA_RISK_STATUS="$(detector_field "${DETECTOR_ID}" "Features[?Name=='RDS_LO
 if [ "${RDS_DATA_RISK_STATUS}" != "ENABLED" ]; then
   echo "FAIL: premise: expected GuardDuty to enable RDS_DATA_RISK on create, got '${RDS_DATA_RISK_STATUS}'" >&2; exit 1
 fi
-# Phase 2 omits every feature but RDS_LOGIN_EVENTS; Phase 3 also declares
-# EKS_AUDIT_LOGS, so its baseline leaves that one out.
 OMITTED_P2="$(omitted_features "${DETECTOR_ID}")"
 OMITTED_P3="$(omitted_features "${DETECTOR_ID}" "${NOT_EKS_AUDIT}")"
-# The additional-configuration half of the comparison is vacuous unless some
-# omitted feature carries one ("Name:Status" after the ';').
 if [[ "${OMITTED_P2}" != *';'*':'* ]]; then
   echo "FAIL: premise: no omitted feature carries an additional configuration, got '${OMITTED_P2}'" >&2; exit 1
 fi
-# Both runtime features must be in the read model: that pair is what
-# UpdateDetector refuses on a scalar-only patch.
 if [[ $'\t'"${OMITTED_P2}"$'\t' != *$'\t'EKS_RUNTIME_MONITORING=* ]] \
   || [[ $'\t'"${OMITTED_P2}"$'\t' != *$'\t'RUNTIME_MONITORING=* ]]; then
   echo "FAIL: premise: expected both EKS_RUNTIME_MONITORING and RUNTIME_MONITORING in the read model, got '${OMITTED_P2}'" >&2; exit 1
@@ -240,7 +169,6 @@ if [ "${EKS}" != "ENABLED" ]; then
 fi
 echo "    detector created; RDS_DATA_RISK=${RDS_DATA_RISK_STATUS}; omitted: ${OMITTED_P2}"
 
-# --- Phase 2: scalar-only update -----------------------------------------
 echo "==> Phase 2: re-deploy with FindingPublishingFrequency: ONE_HOUR"
 CDKD_TEST_UPDATE=scalar node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -252,7 +180,6 @@ fi
 assert_updated_in_place "Phase 2" "${OMITTED_P2}" ""
 echo "    scalar update applied in place"
 
-# --- Phase 3: Features update --------------------------------------------
 echo "==> Phase 3: re-deploy adding EKS_AUDIT_LOGS: DISABLED"
 CDKD_TEST_UPDATE=scalar,features node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -268,7 +195,6 @@ fi
 assert_updated_in_place "Phase 3" "${OMITTED_P3}" "${NOT_EKS_AUDIT}"
 echo "    Features update applied in place"
 
-# --- Phase 3b: drift --revert -------------------------------------------
 echo "==> Phase 3b: drift FindingPublishingFrequency live, then cdkd drift --revert"
 aws guardduty update-detector --detector-id "${DETECTOR_ID}" --region "${REGION}" \
   --finding-publishing-frequency FIFTEEN_MINUTES
@@ -276,8 +202,7 @@ F="$(detector_field "${DETECTOR_ID}" FindingPublishingFrequency)"
 if [ "${F}" != "FIFTEEN_MINUTES" ]; then
   echo "FAIL: Phase 3b: premise: the live drift did not land, FindingPublishingFrequency is '${F}'" >&2; exit 1
 fi
-# Exit 1 is "drift found"; 0 (clean) and 2 (comparison incomplete) both mean
-# the revert below would not be exercised on a detected drift.
+# drift exit codes: 1 = drift found, 0 = clean, 2 = comparison incomplete.
 DRIFT_RC=0
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || DRIFT_RC=$?
 if [ "${DRIFT_RC}" != "1" ]; then
@@ -296,10 +221,6 @@ if [ "${F}" != "ONE_HOUR" ]; then
 fi
 assert_updated_in_place "Phase 3b" "${OMITTED_P3}" "${NOT_EKS_AUDIT}"
 
-# A drifted FEATURE: the revert's baseline Features list is read back too
-# (both runtime features), so this is the arm that narrows the op. Premise:
-# the RECORDED baseline the revert overlays (observedProperties in state, not
-# GetDetector) holds both runtime features.
 BASELINE_FEATURES="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
   | python3 -I -c 'import json,sys; r=json.load(sys.stdin)["resources"]["Detector"]; print(" ".join(sorted(f["Name"] for f in (r.get("observedProperties") or {}).get("Features",[]))))')"
 if [[ " ${BASELINE_FEATURES} " != *" EKS_RUNTIME_MONITORING "* ]] \
@@ -312,8 +233,6 @@ EKS="$(detector_field "${DETECTOR_ID}" "Features[?Name=='EKS_AUDIT_LOGS'] | [0].
 if [ "${EKS}" != "ENABLED" ]; then
   echo "FAIL: Phase 3b: premise: the live feature drift did not land, EKS_AUDIT_LOGS is '${EKS}'" >&2; exit 1
 fi
-# Premise: the toggle drifts BOTH keys (EKS audit logs has a DataSources
-# counterpart), the case where the revert must leave DataSources out.
 DRIFT_RC=0
 DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
 if [ "${DRIFT_RC}" != "1" ]; then
@@ -337,7 +256,6 @@ fi
 assert_updated_in_place "Phase 3b (feature)" "${OMITTED_P3}" "${NOT_EKS_AUDIT}"
 echo "    drift reverted in place"
 
-# --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -350,8 +268,6 @@ echo "    detector deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-# --- Phases 5-6: the other template shapes ------------------------------
-# $1 phase label, $2 CDKD_TEST_SHAPE value
 shape_cycle() {
   local id f s3 ids left tag omitted after
   echo "==> $1: deploy CDKD_TEST_SHAPE=$2"
@@ -375,8 +291,6 @@ shape_cycle() {
       echo "FAIL: $1: premise: expected the declared S3Logs DISABLED, got '${s3}'" >&2; exit 1
     fi
   fi
-  # This shape declares no Features, so every feature but RDS_LOGIN_EVENTS is
-  # compared, and the runtime pair must be in the read model (as in Phase 1).
   omitted="$(omitted_features "${id}")"
   if [[ $'\t'"${omitted}"$'\t' != *$'\t'EKS_RUNTIME_MONITORING=* ]] \
     || [[ $'\t'"${omitted}"$'\t' != *$'\t'RUNTIME_MONITORING=* ]]; then

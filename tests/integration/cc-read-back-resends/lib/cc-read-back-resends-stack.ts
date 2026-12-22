@@ -9,20 +9,6 @@ import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
 import type { Construct } from 'constructs';
 
 /**
- * Cloud Control applies an update patch to the resource's read model, which
- * holds a key the template never wrote (#8644, #8645):
- *
- * - a stream declaring the legacy `S3DestinationConfiguration` reads back as
- *   `ExtendedS3DestinationConfiguration`, and the re-added write-only key sent
- *   both;
- * - every user pool reads back a default `AcrConfiguration`, which a `LITE`
- *   pool refuses as step-up authentication;
- * - a resolver whose code is an S3 asset reads back as the inline `Code`,
- *   and the re-added `CodeS3Location` sent both (the #8644 class sweep).
- *
- * `CDKD_TEST_UPDATE=after` changes each resource's tag, the stream's prefix
- * and the resolver's code.
- *
  * covers: AWS::Cognito::UserPool
  * covers: AWS::KinesisFirehose::DeliveryStream
  * covers: AWS::AppSync::Resolver
@@ -80,9 +66,8 @@ export class CcReadBackResendsStack extends cdk.Stack {
       name: 'none',
       type: 'NONE',
     });
-    // `*.js` is not committed under tests/integration: the code is written at
-    // synth time into the (gitignored) cloud assembly dir, and its content
-    // (and so the asset hash) moves with the phase.
+    // `*.js` is not committed under tests/integration, so the code is written at synth time into
+    // the gitignored cdk.out.
     const codeDir = join(
       process.env.CDK_OUTDIR ?? fileURLToPath(new URL('../cdk.out', import.meta.url)),
       'resolver-code'

@@ -5,47 +5,6 @@ import {
   PutBucketVersioningCommand,
 } from '@aws-sdk/client-s3';
 
-/**
- * Issue #1612: the warn-and-skip replay paths #1579 / #1581 / #1595 / #1605
- * shipped announce the skip and let the deploy SUCCEED — so the engine records
- * the DESIRED bag, malformed value and all, for a Put that never reached AWS.
- * `readCurrentState` can then never match it, every later `cdkd drift`
- * re-reports the same difference, and `drift --revert` re-issues the same
- * skipped call: the permanent phantom drift `.claude/rules/providers.md`
- * records for the EC2 Route warn arm (#1591), reached through a SKIP rather
- * than a narrowing.
- *
- * The remedy is `effectiveProperties`, and what to record differs per path —
- * neither answer generalizes, which is why each is pinned separately here:
- *
- * - **UPDATE**: retain the PREVIOUS value. The Put never ran, so AWS still
- *   holds the previously-applied configuration. Dropping the key instead is
- *   wrong in the other direction — a later template that REMOVES the block
- *   would derive no removal and the live configuration would survive forever,
- *   which is what the `drops the key` mutation row below fences.
- * - **replay-CREATE**: DROP the key. The bucket is brand new and nothing was
- *   applied, so there is no previous value to keep.
- * - **per-item appliers**: the skip unit is one configuration ITEM, so the
- *   effective array substitutes the previous item of the same `Id` IN PLACE,
- *   or drops it when the skipped item was an ADD.
- *
- * Three rows exist because the obvious version of this test passes under a
- * wrong implementation:
- *
- * 1. **The DESIRED order is asserted with the skipped item FIRST.**
- *    `DiffCalculator` compares arrays positionally, so an implementation that
- *    appends the retained items instead of substituting them in place removes
- *    this phantom drift and manufactures a fresh one. With the skipped item
- *    last, `[kept, retained]` and `[retained, kept]` are the same array.
- * 2. **The no-skip row asserts `effectiveProperties` is ABSENT, not equal to
- *    the desired bag.** An implementation that always returns the bag is
- *    indistinguishable by value, and it would rewrite the record on every
- *    ordinary deploy — the engine gates on `??`, so absent is the contract.
- * 3. **The retained value is asserted to be the PREVIOUS one specifically**,
- *    not merely "different from desired". A skip that dropped the key also
- *    differs from desired.
- */
-
 const { mockSend, childLogger } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   childLogger: {
@@ -57,8 +16,6 @@ const { mockSend, childLogger } = vi.hoisted(() => ({
   },
 }));
 
-// CreateBucket goes through its own S3Client (issue #4639); forward it to the
-// shared double below.
 vi.mock('@aws-sdk/client-s3', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-s3')>()),
   ...(await import('./s3-create-client-forward.js')).forwardedS3Client(),
@@ -86,10 +43,8 @@ import { NoSuchBucket } from '@aws-sdk/client-s3';
 import { S3BucketProvider } from '../../../src/provisioning/providers/s3-bucket-provider.js';
 
 /**
- * Every send answers `{}`, except the us-east-1 create pre-flight's
- * `GetBucketLocation`, which finds no bucket: a bucket the pre-flight finds
- * under an explicit `BucketName` is refused as already held
- * (go-to-k/cdkd#4684).
+ * The us-east-1 pre-flight must find no bucket: an existing one under an explicit BucketName is
+ * refused.
  */
 function sendAnsweringNoBucket(cmd: unknown): Promise<unknown> {
   if ((cmd as { constructor: { name: string } }).constructor.name === 'GetBucketLocationCommand') {
@@ -104,10 +59,8 @@ function sendAnsweringNoBucket(cmd: unknown): Promise<unknown> {
 }
 
 /**
- * A bucket that really holds Object Lock: `GetObjectLockConfiguration` answers
- * `Enabled`. The top-level `ObjectLockEnabled` alone no longer proves a lock to
- * the versioning-suspend guard (go-to-k/cdkd#5395: a flag added to an existing
- * bucket is never applied), so it reads the bucket back.
+ * Object Lock is proven only by the GetObjectLockConfiguration read-back, not by the
+ * ObjectLockEnabled property.
  */
 function sendAnsweringLocked(cmd: unknown): Promise<unknown> {
   if (
@@ -138,7 +91,6 @@ function sentCommands<T>(
   return mockSend.mock.calls.map((c) => c[0]).filter((c) => c instanceof commandType) as T[];
 }
 
-/** The malformed shapes a state record written by an older binary can carry. */
 const MALFORMED = ['   ', null, 1, ['Enabled'], { 'Fn::If': ['C', 'Enabled', 'Disabled'] }];
 
 const TIERINGS = [{ AccessTier: 'ARCHIVE_ACCESS', Days: 90 }];
@@ -148,10 +100,6 @@ const malformedLifecycle = (value: unknown) => ({
   Rules: [{ Id: 'r1', Status: value, ExpirationInDays: 30 }],
 });
 
-// The flag the rollback revert arms set. The warn-and-skip arms below are the
-// state-borne callers' only since issue #3740 (a template-path update refuses
-// the same malformed value before any call), so the UPDATE rows that drive one
-// pass it.
 const STATE_REPLAY = { replayingState: true } as const;
 
 describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
@@ -169,26 +117,13 @@ describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
         STATE_REPLAY
       );
 
-      // The Put really was skipped — otherwise there is nothing to record.
       expect(sentCommands(PutBucketLifecycleConfigurationCommand)).toHaveLength(0);
-      // ...and the record describes what AWS still holds, not what it was
-      // handed. Asserted against the PREVIOUS value specifically: a
-      // key-dropping implementation is also "not the desired value".
       expect(result.effectiveProperties?.['LifecycleConfiguration']).toEqual(liveLifecycle);
-      // Every other key rides through untouched — `effectiveProperties`
-      // REPLACES the desired bag wholesale, so it has to be complete.
       expect(result.effectiveProperties?.['BucketName']).toBe(BUCKET);
     });
   }
 
   it('lifecycle: an UNRESOLVED INTRINSIC Filter retains the previous configuration', async () => {
-    // Issue #3032. The rows above drive the rule's `Status` FIELD; this drives
-    // the `Filter` CONTAINER, which is a different guard and newly refuses an
-    // intrinsic. It matters here because `lifecycleRuleRefused` -- the fold
-    // that decides what gets RECORDED -- runs the applier's own predicate, so
-    // a change to that predicate silently changes the recorded bag. Pre-guard
-    // the intrinsic was accepted, the rule kept no scope, and a bucket-wide
-    // expiration was both SENT and recorded as the template's own value.
     const properties = {
       BucketName: BUCKET,
       LifecycleConfiguration: {
@@ -223,9 +158,8 @@ describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
     );
 
     expect(result.effectiveProperties).toBeDefined();
-    // `in`, not a value compare: an explicit `undefined` survives a value
-    // assertion but is dropped by `JSON.stringify` on one side of the next
-    // diff and not the other.
+    // `in`, not a value compare: an explicit `undefined` passes a value assertion, but
+    // JSON.stringify drops the key.
     expect('LifecycleConfiguration' in result.effectiveProperties!).toBe(false);
   });
 
@@ -236,7 +170,6 @@ describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
       VersioningConfiguration: { Status: 'Enabled' },
     };
 
-    // State-borne: a template-path update refuses this value (issue #3728).
     const result = await provider.update(
       'B',
       BUCKET,
@@ -252,8 +185,6 @@ describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
 
   it('versioning: Object Lock blocking a suspend records the still-Enabled previous block', async () => {
     mockSend.mockImplementation(sendAnsweringLocked);
-    // A warn-and-skip arm reached by a structural AWS constraint rather than a
-    // malformed value — same state consequence, so the same remedy.
     const previousProperties = {
       BucketName: BUCKET,
       ObjectLockEnabled: true,
@@ -276,10 +207,8 @@ describe('UPDATE: a skipped WHOLE-Put records the PREVIOUS value', () => {
 
 describe('UPDATE: a skipped PER-ITEM Put substitutes that item IN PLACE', () => {
   it('intelligent tiering: keeps the previous item, in the DESIRED position', async () => {
-    // The skipped item is FIRST and the previous array holds it LAST, so an
-    // implementation that appends retained items instead of substituting them
-    // produces `[good, previousBad]` and fails here. With the skipped item
-    // last, both orders coincide and the mutation is invisible.
+    // Skipped item first in desired, last in previous: otherwise appending instead of substituting
+    // in place would also pass.
     const previousBad = { Id: 'bad', Status: 'Disabled', Tierings: TIERINGS };
     const properties = {
       BucketName: BUCKET,
@@ -305,8 +234,6 @@ describe('UPDATE: a skipped PER-ITEM Put substitutes that item IN PLACE', () => 
       STATE_REPLAY
     );
 
-    // The valid sibling DID apply — the Put is per-Id, so only the malformed
-    // item is skipped.
     const sent = sentCommands(PutBucketIntelligentTieringConfigurationCommand);
     expect(sent).toHaveLength(1);
     expect(sent[0]!.input['Id']).toBe('good');
@@ -406,11 +333,8 @@ describe('nothing skipped: `effectiveProperties` stays ABSENT', () => {
   it('update: an ordinary configuration change records the desired bag unchanged', async () => {
     const properties = {
       BucketName: BUCKET,
-      // A top-level `Prefix` keeps this rule in the deprecated V1 form, which is
-      // what the wire sends VERBATIM — so it stays the "ordinary CFn-spelled
-      // template" this row is about. A SCOPE-LESS rule is no longer one: the
-      // applier sends it the empty-prefix `Filter` and issue #1755 records that,
-      // which `s3-bucket-provider-never-emitted-spellings.test.ts` fences.
+      // Top-level `Prefix` keeps the rule in V1 form, sent verbatim; a scope-less rule gets a
+      // folded `Filter` recorded.
       LifecycleConfiguration: {
         Rules: [{ Id: 'r1', Status: 'Enabled', Prefix: 'logs/', ExpirationInDays: 10 }],
       },
@@ -422,9 +346,6 @@ describe('nothing skipped: `effectiveProperties` stays ABSENT', () => {
     });
 
     expect(sentCommands(PutBucketLifecycleConfigurationCommand)).toHaveLength(1);
-    // Absent, NOT "equal to properties": the engine gates on `??`, so an
-    // implementation that always answers is a rewrite of the record on every
-    // deploy and a value compare cannot see it.
     expect(result.effectiveProperties).toBeUndefined();
   });
 
@@ -441,31 +362,11 @@ describe('nothing skipped: `effectiveProperties` stays ABSENT', () => {
   });
 });
 
-/**
- * The per-APPLIER wiring fence (test review on PR #1660, HIGH).
- *
- * The rows above exercise three appliers. The other five are wired by
- * copy-paste — `retainPrevious('<Key>')` / `retainPreviousItems('<Key>',
- * skipped<X>Ids)` — and that is the highest-probability defect in the change:
- * a wrong key or a wrong skip-set pasted at any of the 22 wiring sites leaves
- * every assertion above GREEN, while silently recording a value AWS never
- * received (whole-Put case) or clobbering an unrelated property (wrong-key
- * case).
- *
- * Each row therefore asserts BOTH halves, which is what makes a mis-paste
- * visible: the target key must hold the PREVIOUS value, AND a sibling property
- * that was NOT skipped must survive untouched. Asserting only the first would
- * miss `retainPrevious` pointed at the wrong key; asserting only the second
- * would miss the skip going unrecorded.
- */
 interface WiringSite {
   readonly name: string;
   readonly key: string;
-  /** A valid, previously-applied value for `key`. */
   readonly previous: unknown;
-  /** The same block with ONE field malformed, so the applier skips. */
   readonly desired: unknown;
-  /** What the effective bag must carry — the previous value, or a rebuilt array. */
   readonly expected: unknown;
 }
 
@@ -480,10 +381,6 @@ const WIRING_SITES: WiringSite[] = [
     expected: { DestinationBucketName: 'live-logs', LogFilePrefix: 'p/' },
   },
   {
-    // Issue #1759's whole-Put skip, which was in NEITHER fence: without this row
-    // a regression that records the FOLD on a skipped notification Put — state
-    // claiming a configuration AWS never received — passes the whole suite. The
-    // eventbridge file covers only the create-path THROW (PR review).
     name: 'notification (whole Put, EventBridgeEnabled refusal)',
     key: 'NotificationConfiguration',
     previous: {
@@ -500,12 +397,6 @@ const WIRING_SITES: WiringSite[] = [
     },
   },
   {
-    // PR #3002's whole-Put skip. `PutObjectLockConfiguration` replaces the
-    // entire rule, so a malformed `DefaultEventHold` cannot be dropped while
-    // the retention is applied -- that would send a WEAKER configuration than
-    // the template declared. Without this row, `retainPrevious` pointed at the
-    // wrong key (or omitted) leaves state claiming an Object Lock rule AWS
-    // never received -- a WORM setting, so the wrong direction to guess in.
     name: 'object lock (whole Put, DefaultEventHold refusal)',
     key: 'ObjectLockConfiguration',
     previous: {
@@ -588,12 +479,7 @@ const WIRING_SITES: WiringSite[] = [
   },
 ];
 
-// A sibling the run never skips. Its survival is what catches a `retainPrevious`
-// / `retainPreviousItems` call pointed at the WRONG key: a mis-paste overwrites
-// this with the previous bag's value instead of the target property.
-// The top-level `Prefix` is load-bearing: it keeps the rule in the V1 form the
-// wire sends verbatim, so no #1755 scope fold applies and this stays a pure
-// WIRING control rather than doubling as coverage for a fold.
+// Top-level `Prefix` keeps the sibling in V1 form, so no scope fold changes it.
 const UNSKIPPED_SIBLING = {
   Rules: [{ Id: 'keep', Status: 'Enabled', Prefix: 'keep/', ExpirationInDays: 5 }],
 };
@@ -612,10 +498,6 @@ describe('UPDATE: every applier records under ITS OWN key (wiring fence)', () =>
         LifecycleConfiguration: UNSKIPPED_SIBLING,
       };
 
-      // Every row's warn-and-skip is a state-borne caller's arm — the
-      // versioning / logging rows since issue #3728, the per-config appliers
-      // since issue #3740 (a template-path update refuses those values up
-      // front) — so each runs as a rollback revert replaying a record.
       const result = await provider.update(
         'B',
         BUCKET,
@@ -647,8 +529,6 @@ describe('replay-CREATE: every applier drops ITS OWN key (wiring fence)', () => 
       });
 
       expect(result.effectiveProperties).toBeDefined();
-      // Nothing was applied on a fresh bucket, so the key is DROPPED — or, for a
-      // per-item applier, reduced to the items that DID apply (none here).
       expect(result.effectiveProperties?.[site.key]).toBeUndefined();
       expect(result.effectiveProperties?.['LifecycleConfiguration']).toEqual(UNSKIPPED_SIBLING);
     });
@@ -657,13 +537,6 @@ describe('replay-CREATE: every applier drops ITS OWN key (wiring fence)', () => 
 
 describe('the create-path object-lock skip records what SURVIVES, not nothing', () => {
   it('keeps ObjectLockEnabled when the bucket was created object-lock-enabled', async () => {
-    // The row in WIRING_SITES above declares no TOP-LEVEL `ObjectLockEnabled`,
-    // so it takes the other branch and cannot see this one. The replay-CREATE
-    // "DROP the key" answer is scoped to a skip whose declared value AWS
-    // cannot report (issue #1718); the bucket-level flag is set by
-    // `CreateBucket`, independently of the skipped Put, and `readObjectLock`
-    // always emits it -- so dropping the whole block would make state silent
-    // about a member AWS holds.
     const properties = {
       BucketName: BUCKET,
       ObjectLockEnabled: true,
@@ -687,10 +560,6 @@ describe('the create-path object-lock skip records what SURVIVES, not nothing', 
 
 describe('the create-path logging GATE is its own arm', () => {
   it('drops LoggingConfiguration when the GATE refuses, before the applier runs', async () => {
-    // Structurally distinct from every other create override: this one is set
-    // from a refusal in `applyAllSubConfigsForCreate` that never calls
-    // `applyLoggingConfiguration` at all. Deleting the `overrides.set` there
-    // leaves the else-branch unreachable, so no other row can see it.
     const properties = {
       BucketName: BUCKET,
       LoggingConfiguration: { DestinationBucketName: 1 },
@@ -710,12 +579,6 @@ describe('the create-path logging GATE is its own arm', () => {
 
 describe('a NUMERIC Id still records its skip (code review on PR #1660)', () => {
   it('substitutes the previous item when the Id is an unquoted-YAML number', async () => {
-    // `diffArrayConfigById` accepts an `Id` under a TRUTHINESS test, so an
-    // unquoted-YAML `Id: 1` is a NUMBER that reaches the Put and lands in the
-    // skipped-id set as a number. A `typeof id === 'string'` predicate on the
-    // other side read that item as NOT skipped and recorded the never-applied
-    // desired value — the phantom drift this suite exists to fence, surviving
-    // for exactly this shape.
     const previousItem = { Id: 1, Status: 'Disabled', Tierings: TIERINGS };
     const properties = {
       BucketName: BUCKET,

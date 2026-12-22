@@ -1,32 +1,6 @@
 /**
- * The properties `@aws-cdk/aws-service-spec` calls a replacement
- * (`causesReplacement: yes` or `maybe`) while the type's registry schema
- * leaves them mutable (go-to-k/cdkd#7070).
- *
- * cdkd decides replacement from the registry schema's create-only paths plus
- * its hand rules, so a property AWS refuses to update but the schema leaves
- * mutable is sent as an in-place update that fails (a ResolverRule
- * `DomainName`, #7070; an EC2 Volume's `AvailabilityZone`, #1356). The spec
- * reads the CloudFormation reference, which names such properties, but it is
- * NOT an oracle: measured on #7070 and #7038, most of these rows update in
- * place. So each candidate needs a VERDICT before it can matter: a
- * `replace` / `update` row in `REPLACEMENT_EVIDENCE`, or a line in the
- * unmeasured baseline (`evidence-baseline.ts`), which keeps today's in-place
- * update. Only `replace` rows reach the deploy path, through
- * `spec-replacement-properties.generated.ts`.
- *
- * The spec keeps only the reference's "Replacement" / "Some interruptions"
- * categories, so a property the reference documents as "Updates are not
- * supported" is a candidate too, read from the committed docs capture
- * (`spec: 'not-supported'`, go-to-k/cdkd#8047): an
- * `AWS::CloudFront::KeyValueStore`'s `ImportSource` was such a property,
- * which CloudFormation replaces on and cdkd sent as an update.
- *
- * Shared by `gen-spec-replacement-properties.ts` and
- * `tests/unit/analyzer/replacement-evidence.test.ts`, so the table and the
- * audit read ONE population. Offline: the registry side is the committed
- * `tests/fixtures/cfn-registry-create-only-paths.json`, the docs side
- * `tests/fixtures/cfn-docs-updates-not-supported.json`.
+ * The spec's replacement flag is not authoritative (many such rows update in place), so each
+ * candidate needs a verdict.
  */
 
 import { readFileSync } from 'node:fs';
@@ -38,10 +12,8 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-create-only-paths.json');
 const DOCS_SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-docs-updates-not-supported.json');
 
-/** Struct members deeper than this are not walked (no spec row is this deep). */
 const MAX_DEPTH = 6;
 
-/** Why a spec type has no row in the registry snapshot. */
 export const SKIP_REASONS = {
   'sam-transform':
     'an AWS::Serverless type: the SAM transform expands it before any deploy, so cdkd never sees it',
@@ -50,11 +22,6 @@ export const SKIP_REASONS = {
     'a retired service, or one the bundles do not publish',
 } as const;
 
-/**
- * The spec types the snapshot lacks, so they yield no candidate. Exact: the
- * evidence test fails when the skip set changes, so a type that drops out of
- * the bundles (a truncated snapshot) or gains a schema is noticed.
- */
 export const SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA: ReadonlyMap<string, keyof typeof SKIP_REASONS> =
   new Map([
   ['AWS::Serverless::Api', 'sam-transform'],
@@ -86,24 +53,12 @@ export const SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA: ReadonlyMap<string, keyof typeo
 
 export interface SpecReplacementCandidate {
   readonly type: string;
-  /** Segments after `/properties/`, walked through object (`ref`) members only. */
   readonly path: readonly string[];
-  /**
-   * The spec's `causesReplacement`, or `not-supported` for a property only
-   * the reference's "Updates are not supported" names (go-to-k/cdkd#8047).
-   */
   readonly spec: 'yes' | 'maybe' | 'not-supported';
 }
 
-/**
- * Whether the reference documents `property` of the struct named `struct`
- * (`undefined` for the type's own properties) of `type` as "Updates are not
- * supported". Pages are keyed by slug, as `refresh-cfn-docs-updates-not-supported.ts`
- * writes them.
- */
 export type DocsNotSupported = (type: string, struct: string | undefined, property: string) => boolean;
 
-/** The reference page slug of `type`'s own properties, or of its struct `struct`. */
 export function docsPageSlug(type: string, struct: string | undefined): string {
   const [, service, resource] = type.split('::');
   const base = `${service}-${resource}`.toLowerCase();
@@ -116,7 +71,6 @@ export function readDocsNotSupportedSnapshot(): ReadonlyMap<string, ReadonlySet<
   const parsed = JSON.parse(readFileSync(DOCS_SNAPSHOT, 'utf8')) as {
     pages?: Record<string, string[]>;
   };
-  // Fail closed: an empty capture would drop every docs-only candidate.
   if (!parsed.pages || Object.keys(parsed.pages).length === 0) {
     throw new Error(`${DOCS_SNAPSHOT}: no pages`);
   }
@@ -129,7 +83,6 @@ export function docsNotSupportedFrom(
   return (type, struct, property) => pages.get(docsPageSlug(type, struct))?.has(property) ?? false;
 }
 
-/** `<Type>#<Prop>` for a top-level path, `<Type>#<A>.<B>` for a nested one. */
 export function candidateKey(type: string, path: readonly string[]): string {
   return `${type}#${path.join('.')}`;
 }
@@ -159,7 +112,6 @@ interface SpecProperty {
   type?: SpecType;
 }
 
-/** The struct a property's type names, directly or as an array / map element. */
 function memberRef(type: SpecType | undefined): { ref: unknown; through: boolean } {
   if (type?.type === 'ref') return { ref: type.reference?.$ref, through: false };
   if ((type?.type === 'array' || type?.type === 'map') && type.element?.type === 'ref') {
@@ -168,14 +120,6 @@ function memberRef(type: SpecType | undefined): { ref: unknown; through: boolean
   return { ref: undefined, through: false };
 }
 
-/**
- * Derive the candidates. A type the snapshot lacks yields none: it is one of
- * {@link SPEC_TYPES_WITHOUT_REGISTRY_SCHEMA}, which the evidence test holds
- * equal to the actual skip set. Members under a path
- * that is itself a candidate `yes`, or create-only, are not walked: the
- * whole property already decides. Array and map members are walked under a
- * `*` segment.
- */
 export function deriveCandidates(
   resources: Iterable<SpecResource>,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>,
@@ -205,8 +149,6 @@ export function deriveCandidates(
         const path = [...prefix, name];
         if (covered(path)) continue;
         const causes = property.causesReplacement;
-        // The spec's own verdict wins: a property it calls a replacement is
-        // already a candidate, whatever the reference adds.
         const spec =
           causes === 'yes' || causes === 'maybe'
             ? causes
@@ -214,12 +156,8 @@ export function deriveCandidates(
               ? 'not-supported'
               : undefined;
         if (spec !== undefined) out.push({ type, path, spec });
-        // A reference-only candidate's members are still walked, like a
-        // `maybe`'s: it is unmeasured, so its members keep their own verdicts.
         if (spec === 'yes' || path.length >= MAX_DEPTH) continue;
-        // An array or map member is walked under a `*` segment, the schema's
-        // own spelling, so its rows need a verdict too. Such a row cannot be
-        // compared per element, so it may never be `replace`.
+        // Array and map rows cannot be compared per element, so they may never be `replace`.
         const { ref, through } = memberRef(property.type);
         const definition: SpecTypeDefinitionNamed | undefined =
           typeof ref === 'string' ? typeDefinitions.get(ref) : undefined;
@@ -239,13 +177,6 @@ export function deriveCandidates(
   );
 }
 
-/**
- * Every reference page slug the spec's types and the structs of their
- * PROPERTIES map to: the pages the derivation can consult. A captured page
- * outside it (a struct the reference names differently) would drop its
- * candidates silently, so the capture test holds the difference to an exact
- * list of attribute-only (read-only) structs.
- */
 export function docsPageSlugsOfSpec(
   resources: Iterable<SpecResource>,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>
@@ -272,11 +203,9 @@ export function docsPageSlugsOfSpec(
   return out;
 }
 
-/** The candidates of the pinned spec against the committed snapshot. */
 export function loadSpecReplacementCandidates(): {
   candidates: SpecReplacementCandidate[];
   specVersion: string;
-  /** Spec types the snapshot lacks, so they yield no candidate. */
   typesWithoutSchema: string[];
 } {
   const { resources, typeDefinitions, version } = loadSpec();

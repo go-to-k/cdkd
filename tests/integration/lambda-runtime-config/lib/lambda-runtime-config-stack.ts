@@ -2,24 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
-/**
- * `AWS::Lambda::Function` `RuntimeConfig` on the SDK route (issue #6352).
- *
- *   covers: AWS::Lambda::Function
- *
- * The customer-managed runtime it names has no CloudFormation type, so
- * verify.sh creates it (runtime, version `v1` from an ECR image, aliases `a`
- * and `b`) before the first deploy and passes its ARN in. aws-cdk-lib's
- * `CfnFunction` does not model the property yet, hence the override.
- *
- * - default: Runtime `custom`, RuntimeConfig alias `a`.
- * - `CDKD_TEST_UPDATE=alias`: alias `b`, an in-place change.
- * - `CDKD_TEST_UPDATE=alias,drop-config`: Runtime `custom` with no
- *   RuntimeConfig. CloudFormation keeps the live config on this removal
- *   (go-to-k/cdkd#7538, real A/B), so cdkd keeps it with a warning.
- * - `CDKD_TEST_REMOVAL=true`: Runtime `nodejs22.x` and no RuntimeConfig, the
- *   removal that clears it on AWS.
- */
+/**   covers: AWS::Lambda::Function */
 export interface LambdaRuntimeConfigStackProps extends cdk.StackProps {
   readonly runtimeArn: string;
 }

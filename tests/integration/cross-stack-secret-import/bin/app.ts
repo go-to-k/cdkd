@@ -21,34 +21,18 @@ const consumer = new ConsumerStack(app, 'CdkdCrossStackSecretConsumer', {
   env: { region },
 });
 
-// Explicit cross-stack dependency: `cdk.Fn.importValue` is a synth-time string
-// token and does NOT propagate a stack dependency to the containing stack (no
-// CDK Resource reference flows between the two stacks). cdkd's `deploy --all`
-// DAG ordering follows CDK's stack manifest, which would otherwise report no
-// dependency and deploy both in parallel, racing the consumer's
-// `Fn::ImportValue` resolve against a producer whose state / exports index has
-// not been written yet. Same rationale as the `import-value-strong-ref` and
-// `outputs-only-export` fixtures.
+// `Fn.importValue` creates no stack dependency; without this, `deploy --all` can race consumer and
+// producer.
 consumer.addDependency(producer);
 
-// The THIRD link (issue #2146): it imports the CONSUMER's re-export, so the
-// secret reaches it two hops from the stack that declares the
-// `{{resolve:secretsmanager:...}}` expression. Scrubbing THIS stack alone is
-// what the issue is about — its recorded producer is the consumer, whose
-// template carries no literal expression at all.
 const chainConsumer = new ChainConsumerStack(app, 'CdkdCrossStackSecretChainConsumer', {
   description:
     'Chain consumer for issue 2146 integ test - imports the consumer stack re-export, two hops from the secret',
   env: { region },
 });
 
-// Same rationale as the edge above, one link further along: `cdk.Fn.importValue`
-// is a synth-time token that propagates no stack dependency, so without this the
-// DAG would let this stack race the consumer whose export it reads.
 chainConsumer.addDependency(consumer);
 
-// go-to-k/cdkd#7097's own pair: built only for verify.sh's #7097 step, so the
-// `deploy --all` of every other step never sees it.
 if (process.env.CDKD_TEST_7097 === '1') {
   const exportName = process.env.CDKD_7097_EXPORT_NAME ?? 'cdkd-7097-piece';
   const producer7097 = new Producer7097Stack(app, 'CdkdCrossStackSecret7097Producer', {

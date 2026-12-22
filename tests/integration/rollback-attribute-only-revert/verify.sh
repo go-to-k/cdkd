@@ -1,38 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — go-to-k/cdkd#6101 against real AWS: a deploy whose only change
-# to a resource is its DeletionPolicy / UpdateReplacePolicy, and which then
-# fails on another resource, must roll those policies back in state, as
-# CloudFormation's rollback restores the previous template. Before the fix the
-# rollback kept the failed deploy's policies and still reported the pre-deploy
-# state restored, so a later destroy deleted a resource the last successful
-# template retained.
-#
-# Phases:
-#   1. Deploy generation 1: `Kept` is Retain, `Dropped` is Delete.
-#   2. Deploy generation 2 (CDKD_TEST_UPDATE=true): the policies swap and a
-#      queue whose create AWS rejects is added. The deploy fails, the automatic
-#      rollback runs, and state.json holds the generation-1 policies again.
-#   3. The same deploy with --no-rollback leaves the generation-2 policies in
-#      state; `cdkd rollback --force` replays the journal and restores them.
-#   4. Destroy (generation 1): `Kept` survives (Retain), `Dropped` is gone,
-#      state is gone; then `Kept` is deleted by hand.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and silently pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -66,7 +36,6 @@ DROPPED_NAME="/${STACK}/dropped"
 QUEUE_NAME="${STACK}-failing"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The recorded `<policy>` of the state record whose physical id is $2.
 recorded_policy() { # usage: recorded_policy <deletionPolicy|updateReplacePolicy> <physical-id>
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
@@ -75,8 +44,6 @@ recorded_policy() { # usage: recorded_policy <deletionPolicy|updateReplacePolicy
     <<<"${state}"
 }
 
-# FAILs unless state records the given DeletionPolicy for both parameters and
-# the given UpdateReplacePolicy for `Kept`.
 assert_policies() { # usage: assert_policies <phase> <kept> <kept-urp> <dropped>
   local kept kept_urp dropped
   kept="$(recorded_policy deletionPolicy "${KEPT_NAME}")" \
@@ -92,7 +59,6 @@ assert_policies() { # usage: assert_policies <phase> <kept> <kept-urp> <dropped>
   echo "    [$1] state: Kept ${kept} / ${kept_urp}, Dropped ${dropped}"
 }
 
-# FAILs unless the failing queue is absent from state and from AWS.
 assert_no_queue() { # usage: assert_no_queue <phase>
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
@@ -104,8 +70,6 @@ assert_no_queue() { # usage: assert_no_queue <phase>
     aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 }
 
-# Deploys generation 2 and FAILs unless it exits non-zero after running the
-# metadata-only arm on both parameters. Prints the output.
 deploy_failing() { # usage: deploy_failing <phase> [extra deploy flags...]
   local phase="$1"
   shift
@@ -121,15 +85,11 @@ deploy_failing() { # usage: deploy_failing <phase> [extra deploy flags...]
     echo "FAIL [${phase}]: the generation-2 deploy exited 0; the queue create must fail" >&2
     exit 1
   fi
-  # Sentinel: the policies changed through the metadata-only arm, or the
-  # policy assertions below would not test #6101's path.
   if ! grep -q 'Kept.* attribute update: DeletionPolicy: Retain → Delete' <<<"${out}" ||
      ! grep -q 'Dropped.* attribute update: DeletionPolicy: Delete → Retain' <<<"${out}"; then
     echo "FAIL [${phase}]: the deploy did not apply both policy flips as metadata-only updates" >&2
     exit 1
   fi
-  # cdkd's own failure line, copied from a live run ("Failed to create
-  # FailingQueue: Failed to create SQS queue FailingQueue: InvalidAttributeValue").
   if ! grep -q 'Failed to create FailingQueue' <<<"${out}"; then
     echo "FAIL [${phase}]: the deploy output does not name the failing queue" >&2
     exit 1
@@ -178,7 +138,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: generation 1 ---------------------------------------------------
 echo "==> Phase 1: deploy generation 1 (Kept Retain, Dropped Delete)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -186,17 +145,13 @@ assert_policies "phase 1" Retain Retain Delete
 aws ssm get-parameter --name "${KEPT_NAME}" --region "${REGION}" >/dev/null
 aws ssm get-parameter --name "${DROPPED_NAME}" --region "${REGION}" >/dev/null
 
-# --- Phase 2: failed deploy, automatic rollback ------------------------------
 echo "==> Phase 2: generation 2 fails; the automatic rollback restores the policies"
 deploy_failing "phase 2"
 assert_policies "phase 2" Retain Retain Delete
 assert_no_queue "phase 2"
 
-# --- Phase 3: --no-rollback, then cdkd rollback ------------------------------
 echo "==> Phase 3: generation 2 with --no-rollback, then cdkd rollback"
 deploy_failing "phase 3" --no-rollback
-# Sentinel: without a rollback the failed deploy's policies are in state, so
-# the restore below is the replay's work.
 assert_policies "phase 3, before cdkd rollback" Delete Delete Retain
 set +e
 ROLLBACK_OUT="$(node "${LOCAL_DIST}" rollback "${STACK}" \
@@ -208,7 +163,6 @@ if [ "${ROLLBACK_RC}" -ne 0 ]; then
   echo "FAIL [phase 3]: cdkd rollback exited ${ROLLBACK_RC}" >&2
   exit 1
 fi
-# The plan row this fix adds (src/cli/commands/rollback/render.ts).
 if ! grep -qF "[DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]" <<<"${ROLLBACK_OUT}"; then
   echo "FAIL [phase 3]: the cdkd rollback plan does not list the policy-only restore" >&2
   exit 1
@@ -218,7 +172,6 @@ assert_no_queue "phase 3"
 assert_gone "[phase 3] the rollback journal is still present after cdkd rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 
-# --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy; the Retain parameter survives"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

@@ -1,30 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — removing AvailabilityZones replaces an Aurora DB cluster, as
-# CloudFormation does (go-to-k/cdkd#8709 sibling, measured in the #8040 batch
-# 11 run: CloudFormation replaced the cluster on two pairs; Cloud Control
-# refused the in-place update as "Resource is immutable").
-#
-# Pre-fix cdkd planned the removal in place on the Cloud Control route and the
-# deploy failed. Step 2 asserts the removal is planned as a replacement
-# (refused without --force-stateful-recreation, the cluster untouched); step 3
-# replaces it with the flag: a new cluster id, the old cluster deleted, no
-# snapshot taken (DeletionPolicy / UpdateReplacePolicy: Delete).
-#
-# BSD/macOS-portable. A cluster with no instances is created in about a
-# minute; deleting one takes several.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard is required: a shell "command not found" would match the not-found
+# signature and pass as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsClusterAzRemoval"
@@ -130,7 +108,6 @@ fi
 OLD_CLUSTER="$(record_field '.physicalId')"
 [ -n "${OLD_CLUSTER}" ] || { echo "FAIL: no cluster recorded for ${LOGICAL_ID}" >&2; exit 1; }
 CLUSTERS_SEEN="${OLD_CLUSTER}"
-# Premise: the record is on the Cloud Control route, where the update failed.
 [ "$(record_field '.provisionedBy')" = "cc-api" ] || {
   echo "FAIL: the cluster record is provisionedBy='$(record_field '.provisionedBy')', expected cc-api" >&2
   exit 1

@@ -40,22 +40,6 @@ import { canonicalizeIndexWarmThroughput } from '../../../src/provisioning/provi
 
 const RESOURCE_TYPE = 'AWS::DynamoDB::GlobalTable';
 
-/**
- * Both PERMANENT phantom drifts issue #1742 measured on an UNTOUCHED table
- * (us-east-1, 2026-08-13, `tests/integration/rollback-replay-effective-props`):
- * the `AttributeDefinitions` ORDERING half (shipped by PR #1773, declared in
- * `getDriftUnorderedPaths`) and the AWS-computed per-index `WarmThroughput`
- * half, which needed the #1784 `canonicalizeDriftProperties` seam because the
- * member sits inside an ARRAY ELEMENT and no ignore-path can name one.
- *
- * It is reachable whenever the drift baseline is `properties` rather than
- * `observedProperties` — i.e. after any reverse-replacement rollback, which
- * `rollback-executor.ts` strips `observedProperties` on. That is also why
- * neither had been seen: on the ordinary path both comparison sides come from
- * the same `readCurrentState` call, so they already agree.
- */
-
-/** A readCurrentState result that must be a read (or `undefined`), never the gone sentinel. */
 function bagOf(
   r: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined
 ): Record<string, unknown> | undefined {
@@ -70,27 +54,18 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     provider = new DynamoDBGlobalTableProvider();
   });
 
-  // ─── defect 1: AttributeDefinitions is an unordered SET ────────────────
-
   describe('AttributeDefinitions ordering', () => {
     it('declares AttributeDefinitions as an unordered path', () => {
       expect(provider.getDriftUnorderedPaths(RESOURCE_TYPE)).toContain('AttributeDefinitions');
     });
 
     it('does NOT declare KeySchema, which is order-SIGNIFICANT', () => {
-      // HASH must precede RANGE, so sorting it would silently hide a real key
-      // change — the failure direction the provider rules call the worse one.
       const paths = provider.getDriftUnorderedPaths(RESOURCE_TYPE);
       expect(paths).not.toContain('KeySchema');
       expect(paths.some((p) => p.includes('KeySchema'))).toBe(false);
     });
 
     it('collapses the measured readback reordering through the normalizer', () => {
-      // The end-to-end proof: run the declared path through the SAME helper
-      // `drift-calculator.ts` applies, using the exact two orders the live run
-      // produced. Asserting only the declaration would pass even if the path
-      // string were inert (a path that crosses an array is meaningful here but
-      // NOT as an ignore-path, so the two lists are not interchangeable).
       const declared = [
         { AttributeName: 'pk', AttributeType: 'S' },
         { AttributeName: 'gsipk', AttributeType: 'S' },
@@ -107,8 +82,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('still reports a REAL AttributeDefinitions change after canonicalization', () => {
-      // The sort must not make the pass vacuous: a retyped attribute is a
-      // genuine difference and has to survive it.
       const paths = provider.getDriftUnorderedPaths(RESOURCE_TYPE);
       const before = canonicalizeUnorderedArraysAtPaths(
         { AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }] },
@@ -122,26 +95,7 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
   });
 
-  // ─── defect 2: the AWS-computed per-index WarmThroughput ───────────────
-
-  /**
-   * The half #1773 left open. With no recorded template to decide with
-   * (`properties` absent) every index's member is stripped, which is what
-   * these cases pin; #6854's declaration gate is in
-   * `dynamodb-globaltable-gsi-warm-declared-6854.test.ts`.
-   *
-   * The two candidate answers the issue proposed are both unusable and each is
-   * pinned by a case below: declaring the path in `getDriftUnknownPaths` cannot
-   * express a member of an ARRAY ELEMENT (the only suppression an ignore-path
-   * can spell is the WHOLE index list), and gating the readback emission on the
-   * desired side — the sibling `AWS::DynamoDB::Table` answer under #1760 —
-   * trades this population's phantom drift for the far larger
-   * `observedProperties` one. Stripping the member from BOTH comparison sides
-   * converges them at once, which is what the transition case asserts.
-   */
   describe('computed per-index WarmThroughput', () => {
-    // AWS reports this for every index whether or not the template asked for
-    // one — measured us-east-1, 2026-08-13.
     const AWS_COMPUTED_WARM = {
       ReadUnitsPerSecond: 12000,
       WriteUnitsPerSecond: 4000,
@@ -159,11 +113,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('converges a STALE observedProperties baseline with a post-fix readback', () => {
-      // The load-bearing case, and the one the reverted attempt failed: a bag
-      // written by an EARLIER binary still carries the computed member (with
-      // the SDK-only `Status`), while today's `readCurrentState` emits the CFn
-      // shape and the canonicalizer removes it from both. Compared through the
-      // real comparator, not by eyeballing the two bags.
       const staleObserved = {
         GlobalSecondaryIndexes: [
           { IndexName: 'gsi1', Projection: { ProjectionType: 'ALL' }, WarmThroughput: AWS_COMPUTED_WARM },
@@ -188,8 +137,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('reports that same pair as drift WITHOUT the canonicalizer', () => {
-      // Negative control: proves the clean result above comes from the hook and
-      // not from the two bags already agreeing.
       const changes = calculateResourceDrift(
         {
           GlobalSecondaryIndexes: [{ IndexName: 'gsi1', WarmThroughput: AWS_COMPUTED_WARM }],
@@ -209,9 +156,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('converges a template-only baseline, which never carried the member at all', () => {
-      // The shape the issue was MEASURED on: a `properties`-only baseline (what
-      // a reverse-replacement rollback leaves behind) against a readback AWS
-      // always populates. One-sided, and permanent before this.
       const changes = calculateResourceDrift(
         { GlobalSecondaryIndexes: [{ IndexName: 'gsi1' }] },
         {
@@ -242,8 +186,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('keeps a REAL index change visible through canonicalization', () => {
-      // The trade the whole mechanism exists to avoid — suppressing the array.
-      // AWS also dropped an index here, which must still report.
       const changes = calculateResourceDrift(
         canonicalizeIndexWarmThroughput({
           GlobalSecondaryIndexes: [
@@ -261,7 +203,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('returns the input by IDENTITY when no index declares the member', () => {
-      // The common case pays nothing: same object back, not a rebuilt copy.
       const bag = {
         GlobalSecondaryIndexes: [{ IndexName: 'gsi1', Projection: { ProjectionType: 'ALL' } }],
       };
@@ -269,13 +210,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('strips a member declared as an explicit undefined, not just a present value', () => {
-      // `member in entry` rather than a `!== undefined` / truthiness test, and
-      // the difference is observable: `structuredClone` PRESERVES a
-      // present-but-`undefined` key and the drift walk enumerates
-      // `Object.keys`, so an entry carrying `WarmThroughput: undefined` and one
-      // carrying no such key must come out with the SAME key set — otherwise
-      // the two sides differ on a key neither of them has a value for (the
-      // #1686 lesson, one member over).
       const withExplicitUndefined = {
         GlobalSecondaryIndexes: [{ IndexName: 'gsi1', WarmThroughput: undefined }],
       };
@@ -283,8 +217,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
       ) as { GlobalSecondaryIndexes: Array<Record<string, unknown>> };
 
       expect(Object.keys(result.GlobalSecondaryIndexes[0]!)).toEqual(['IndexName']);
-      // And it is a REBUILT bag, not the input by identity — the member was
-      // present, so the strip genuinely applied.
       expect(result).not.toBe(withExplicitUndefined);
     });
 
@@ -294,11 +226,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('shape-guards a NON-ARRAY index list and a non-object element', () => {
-      // A state record can carry a malformed `GlobalSecondaryIndexes` — that is
-      // the whole premise of the #1544 replay downgrade — and an unresolved
-      // intrinsic is an ordinary element shape. Neither may throw, and neither
-      // is rewritten: the comparator can still report it, which is the honest
-      // answer for a value cdkd could not read.
       const malformed = { GlobalSecondaryIndexes: 'not-an-array' };
       expect(canonicalizeIndexWarmThroughput(malformed)).toBe(malformed);
 
@@ -318,8 +245,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('does NOT mutate the bag it is handed, at either level', () => {
-      // The bag is the caller's state record / readback — `drift.ts` keeps the
-      // raw AWS bag for `--revert` to diff against.
       const bag = {
         GlobalSecondaryIndexes: [{ IndexName: 'gsi1', WarmThroughput: { ...AWS_COMPUTED_WARM } }],
       };
@@ -331,33 +256,17 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('does NOT declare the index list as an unknown path (that would blind the whole array)', () => {
-      // The rejected cheaper answer, pinned: an ignore-path never crosses an
-      // array, so declaring it would switch drift off for every index add /
-      // remove / capacity change.
       const paths = provider.getDriftUnknownPaths(RESOURCE_TYPE);
       expect(paths).not.toContain('GlobalSecondaryIndexes');
-      // The per-index member stays comparable; only the table-level block is
-      // unknown, and only while no usable one is declared (go-to-k/cdkd#2762).
-      // A `*` path names one member of every index (go-to-k/cdkd#8428: the
-      // write-only `SeedCapacity`), never the list.
       expect(paths.some((p) => p.includes('GlobalSecondaryIndexes') && !p.endsWith('.SeedCapacity'))).toBe(false);
     });
   });
 
-  // ─── the readback half: CFn-shaped WarmThroughput ──────────────────────
-
   describe('readCurrentState WarmThroughput reverse map', () => {
     beforeEach(() => {
-      // This describe is the file's only `mockSend` user; each case installs
-      // its own dispatching implementation.
       mockSend.mockReset();
     });
 
-    /**
-     * Command-name dispatch rather than a `*Once` queue: `readCurrentState`
-     * issues six calls in an order the test does not care about, and a queue
-     * that drifts from it silently answers the wrong call.
-     */
     function stubDescribeTable(gsi: Record<string, unknown>): void {
       mockSend.mockImplementation((command: { constructor: { name: string } }) => {
         switch (command.constructor.name) {
@@ -410,8 +319,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('omits the key entirely when AWS reports no warm throughput for the index', async () => {
-      // The other polarity: an emit-when-present guard, not an always-emit
-      // placeholder — a `{}` here would be a fresh one-sided difference.
       stubDescribeTable({
         IndexName: 'gsi1',
         KeySchema: [{ AttributeName: 'gsipk', KeyType: 'HASH' }],
@@ -425,11 +332,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('omits the key when AWS reports ONLY the managed Status, rather than emitting {}', async () => {
-      // The emit-when-present guard is keyed on the SURVIVING members, not on
-      // whether AWS sent a block at all. A transitioning index reports
-      // `{Status: 'CREATING'}` with no units, and dropping `Status` empties the
-      // object — emitting `{}` there would be the same one-sided difference the
-      // absent case above avoids, just reached through a different AWS state.
       stubDescribeTable({
         IndexName: 'gsi1',
         KeySchema: [{ AttributeName: 'gsipk', KeyType: 'HASH' }],
@@ -444,9 +346,6 @@ describe('DynamoDBGlobalTableProvider drift phantoms (issue #1742)', () => {
     });
 
     it('keeps a PARTIAL unit pair rather than dropping the half AWS did report', async () => {
-      // The guard drops an EMPTY block, not an incomplete one: a block carrying
-      // one unit is real data, and omitting it would lose a value the CFn type
-      // can express.
       stubDescribeTable({
         IndexName: 'gsi1',
         KeySchema: [{ AttributeName: 'gsipk', KeyType: 'HASH' }],

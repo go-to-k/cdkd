@@ -1,58 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DBInstance automated backup replication on the SDK
-# route (go-to-k/cdkd#5640).
-#
-# Before #5640 AutomaticBackupReplicationRegion / -RetentionPeriod routed the
-# whole instance to Cloud Control; the provisionedBy=sdk assertion in every
-# phase is what a pre-fix cdkd fails.
-#
-# CloudFormation's handler starts the replication once the instance is
-# available, with a call to the DESTINATION region naming the instance's ARN;
-# a changed retention stops it and starts it again; a removed region stops it
-# (`ResourceModelHelper.shouldStart/StopAutomaticBackupReplication`).
-#
-# Phases (`CDKD_TEST_BR`; the destination is DEST_REGION, never the stack's):
-#   1. create with retention 2: the instance lists a replication to
-#      DEST_REGION, whose automated backup there reads retention 2; the
-#      instance routes via the SDK provider; `cdkd drift` reports it clean.
-#   2. retention: 3: the same instance replicates to DEST_REGION with
-#      retention 3; `cdkd drift` reports it clean.
-#   2b. keyless (go-to-k/cdkd#7538): the template drops only
-#      AutomaticBackupReplicationKmsKeyId. The instance is storage-encrypted,
-#      so RDS refuses a keyless restart; CloudFormation fails the update with
-#      the replication unchanged. cdkd must refuse it before the stop: the
-#      deploy fails naming the key, and the instance still lists the SAME
-#      replication (same automated-backup ARN, retention 3). A pre-fix cdkd
-#      stops it first, and the refused restart leaves none.
-#   3. removed: the instance lists no replication; `cdkd drift` reports it
-#      clean.
-#   3b. the managed master password turned off out of band: `cdkd drift`
-#      reports ManageMasterUserPassword (before go-to-k/cdkd#8535 only
-#      MasterUserSecret), `drift --revert` turns it back on, drift clean.
-#   4. destroy: the instance and the state file are gone. The replicated
-#      automated backups this instance left in DEST_REGION are then counted
-#      (a NOTE: CloudFormation's delete makes no replication call either) and
-#      swept, by this instance's identifier only.
-#
-# Budget: create ~8 min, each replication start or stop a few minutes, the
-# delete ~5 min.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; other probe failures must fail. The aws guard stops "command
+# not found" from reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -73,39 +24,28 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsDbInstanceBackupReplicationExample"
 REGION="${AWS_REGION:-us-east-1}"
-# Any region other than the stack's that takes the replication.
 if [ "${REGION}" = "us-west-2" ]; then
   DEST_REGION="us-east-1"
 else
   DEST_REGION="us-west-2"
 fi
 export CDKD_TEST_BR_DEST="${DEST_REGION}"
-# The instance is storage-encrypted, so each start needs a KMS key in
-# DEST_REGION: that region's AWS managed RDS key (no key is created here).
-# Resolved after the cleanup helpers are defined (see "Pre-run cleanup").
 CDKD_TEST_BR_KMS=""
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The stack file's INSTANCE_ID.
+# Must match INSTANCE_ID in the stack file.
 INSTANCE_ID="cdkd-rds-bkrepl-integ"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DRIFT_JSON="${TMPDIR:-/tmp}/cdkd-5640-bkrepl-drift.$$.json"
 
-# The replicated automated backups' ARNs `assert_replicating` read off the
-# instance this run, space-separated.
 SEEN_BACKUP_ARNS=""
 
-# The replicated automated backups of THIS fixture's instance in DEST_REGION,
-# one ARN per line; empty when RDS lists none (it answers not-found then).
-# Scoped by the fixed DBInstanceIdentifier only, never a broader listing, and
-# to backups whose Region is not DEST_REGION: a replicated backup reports its
-# source's region, so a same-named instance's own retained backups there (a
-# run of this fixture in DEST_REGION) are left alone.
+# Deletion safety: scope to this id and to backups whose Region is not DEST_REGION (replicas
+# report the source's), sparing local ones.
 replicated_backups() {
   local out
   if ! out="$(aws rds describe-db-instance-automated-backups \
@@ -117,8 +57,6 @@ replicated_backups() {
     return 1
   fi
   [ "${out}" = "None" ] || printf '%s\n' ${out}
-  # Every replicated backup this run SAW listed on the instance, whether or not
-  # the identifier listing above reaches it in DEST_REGION.
   local arn
   for arn in ${SEEN_BACKUP_ARNS}; do
     if ! out="$(aws rds describe-db-instance-automated-backups \
@@ -132,9 +70,6 @@ replicated_backups() {
   done
 }
 
-# Deletes each replicated backup `replicated_backups` lists, until it lists
-# none (one still settling can refuse the delete for a while); idempotent.
-# Returns 1 when some remain after ~5 min or the listing fails.
 sweep_replicated_backups() {
   local arns arn
   for _ in $(seq 1 30); do
@@ -148,7 +83,6 @@ sweep_replicated_backups() {
           continue
           ;;
       esac
-      # Best effort; the listing above is what decides.
       aws rds delete-db-instance-automated-backup \
         --db-instance-automated-backups-arn "${arn}" --region "${DEST_REGION}" >/dev/null 2>&1 || true
     done
@@ -166,19 +100,14 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
-  # Phase 3b's out-of-band password file, if an abort left it.
   [ -n "${OOB_INPUT:-}" ] && rm -f "${OOB_INPUT}"
-  # The replication first, by the instance's own ARN, then the instance by its
-  # fixed name, waited out: a run aborted before the create returned has no
-  # record naming it, and while it lives its subnet group, security group and
-  # VPC cannot be deleted by `state destroy` below.
+  # Replication first, then the instance, waited out: an aborted run may have no record, and the
+  # instance blocks VPC deletion.
   local arn
   arn="$(aws rds describe-db-instances --db-instance-identifier "${INSTANCE_ID}" \
     --region "${REGION}" --query 'DBInstances[0].DBInstanceArn' --output text 2>/dev/null)"
   case "${arn}" in
     arn:aws*:rds:*:db:"${INSTANCE_ID}")
-      # A leftover instance's replicated backup joins the sweep below, whether
-      # or not the identifier listing reaches it.
       local leftover
       leftover="$(aws rds describe-db-instances --db-instance-identifier "${INSTANCE_ID}" \
         --region "${REGION}" \
@@ -262,8 +191,7 @@ instance_field() { # usage: instance_field <JMESPath under DBInstances[0]>
     --query "DBInstances[0].$1" --output text || return 1
 }
 
-# The ARN of the instance's replicated automated backup ("None" when it lists
-# no replication).
+# "None" when the instance lists no replication.
 replication_arn() {
   instance_field 'DBInstanceAutomatedBackupsReplications[0].DBInstanceAutomatedBackupsArn' || return 1
 }
@@ -324,7 +252,6 @@ assert_drift_clean() { # usage: assert_drift_clean <phase label>
   echo "    OK ($1): cdkd drift reports the DB instance clean"
 }
 
-# --- Phase 1: create with a replication ---------------------------------------
 echo "==> Phase 1: create the instance replicating to ${DEST_REGION}, retention 2"
 deploy_phase ""
 assert_sdk_route "phase 1"
@@ -345,7 +272,6 @@ assert_same_instance() { # usage: assert_same_instance <phase label>
   fi
 }
 
-# --- Phase 2: a changed retention restarts it ---------------------------------
 echo "==> Phase 2: retention 3"
 deploy_phase retention
 assert_sdk_route "phase 2"
@@ -353,7 +279,6 @@ assert_same_instance "phase 2"
 assert_replicating 3 "phase 2: the replication restarted with the new retention"
 assert_drift_clean "phase 2"
 
-# --- Phase 2b: dropping only the KMS key is refused (go-to-k/cdkd#7538) --------
 echo "==> Phase 2b: drop only the replication's KMS key (refused, replication kept)"
 P2_ARN="$(replication_arn)"
 P2B_LOG="${TMPDIR:-/tmp}/cdkd-7538-bkrepl-keyless.$$.log"
@@ -379,7 +304,6 @@ if [ "${P2B_ARN}" != "${P2_ARN}" ]; then
 fi
 assert_replicating 3 "phase 2b: the replication is unchanged"
 
-# --- Phase 3: removal stops it --------------------------------------------------
 echo "==> Phase 3: drop the replication"
 deploy_phase removed
 assert_sdk_route "phase 3"
@@ -392,7 +316,6 @@ fi
 echo "    OK (phase 3): the instance lists no replication"
 assert_drift_clean "phase 3"
 
-# --- Phase 3b: the managed master password turned off out of band (go-to-k/cdkd#8535) ---
 echo "==> Phase 3b: turn the managed master password off out of band"
 # The password goes through a private file, never argv.
 OOB_SUFFIX="$(openssl rand -hex 16)"
@@ -433,10 +356,8 @@ case "${SECRET}" in
 esac
 assert_drift_clean "phase 3b"
 
-# --- Phase 3c: replicate again, so the destroy has a copy to leave (go-to-k/cdkd#8546) ---
-# Phase 3 stopped the replication (which removes the replicated backups), so
-# without this the destroy below would have nothing in DEST_REGION to leave
-# and the #8546 arm would pass vacuously.
+# Phase 3 removed the replicated backups; replicate again or the destroy's leftover-backup check
+# is vacuous.
 echo "==> Phase 3c: replicate again (retention 3) and wait for the replicated backup"
 deploy_phase retention
 assert_sdk_route "phase 3c"
@@ -461,7 +382,6 @@ if [ "${P3C_STATUS}" != "replicating" ]; then
 fi
 echo "    OK (phase 3c): a replicated backup is replicating in ${DEST_REGION} after $(( $(date +%s) - P3C_START ))s"
 
-# --- Phase 4: destroy ---------------------------------------------------------
 echo "==> Phase 4: destroy"
 DESTROY_LOG="$(mktemp)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -486,9 +406,6 @@ echo "    OK: ${INSTANCE_ID} is ${STATUS}"
 
 LEFT="$(replicated_backups | sort -u)"
 echo "NOTE: replicated automated backups of ${INSTANCE_ID} left in ${DEST_REGION} after destroy: $(printf '%s' "${LEFT}" | grep -c . || true)"
-# go-to-k/cdkd#8546: RDS keeps the replicated backups (retained) when the
-# instance is deleted; the destroy must name them with their delete command.
-# Phase 3c made one, so none left is a broken premise, never a pass.
 if [ -z "${LEFT}" ]; then
   echo "FAIL [#8546] premise: the destroy left no replicated automated backup in ${DEST_REGION} (phase 3c saw one replicating)" >&2
   rm -f "${DESTROY_LOG}"

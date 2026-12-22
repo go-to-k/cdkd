@@ -1,25 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — CreationPolicy + cfn-init through cdkd's signal receiver (issue #6705).
-# Phases: deploy (the receiver stack is created, AWS::StackId resolves to it,
-# the instance's cfn-init reads its metadata from it and cfn-signal reports
-# SUCCESS) -> no-change redeploy (the receiver is reused, untouched) ->
-# replacement (a new AMI replaces the instance; the replacement waits for its
-# own signal) -> FAILURE (a second instance's init fails, cfn-signal sends
-# FAILURE, the deploy fails and rolls that instance back) -> destroy (the
-# receiver goes with the stack).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -40,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCreationPolicyCfnInit"
@@ -56,7 +37,6 @@ state_field() { # usage: state_field <node expression over s>
     process.stdin.on("end", () => { const s = JSON.parse(d); process.stdout.write(String(('"$1"') ?? "")); });'
 }
 
-# The receiver exists, carries cdkd's tag, and is the one state records.
 assert_receiver_recorded() {
   local live recorded tag
   live=$(aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
@@ -91,7 +71,6 @@ cleanup() {
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # A receiver an interrupted run left (tagged by cdkd; never a stack it did not make).
   TAG=$(aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
     --query "Stacks[0].Tags[?Key=='cdkd:signal-receiver'].Value | [0]" --output text 2>/dev/null)
   [ "${TAG}" = "true" ] && aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" >/dev/null 2>&1
@@ -113,7 +92,6 @@ grep -q 'Created the CloudFormation signal receiver stack' "${DEPLOY_LOG}" \
   || { echo "FAIL: the deploy did not create a signal receiver" >&2; exit 1; }
 grep -qE '(^|[^d])Instance[0-9A-Fa-f]+: received its CreationPolicy signal' "${DEPLOY_LOG}" \
   || { echo "FAIL: the deploy did not wait for the instance's signal" >&2; exit 1; }
-# Sentinel: the fallback warning's other half without "not honored" is a reword.
 if grep -q 'cfn-signal success signals' "${DEPLOY_LOG}" && ! grep -q 'CreationPolicy is not honored' "${DEPLOY_LOG}"; then
   echo "FAIL: the fallback warning was reworded; update this check" >&2
   exit 1
@@ -122,21 +100,18 @@ if grep -qE '(^|[^d])Instance[0-9A-Fa-f]+: CreationPolicy is not honored' "${DEP
   echo "FAIL: the deploy fell back to not waiting for the signed Instance" >&2
   exit 1
 fi
-# UnsignedInstance (CDK's default, no --role): warned and created without a wait.
 grep -qE 'UnsignedInstance[0-9A-Fa-f]+: CreationPolicy is not honored; its user data calls cfn-init / cfn-signal without credentials' "${DEPLOY_LOG}" \
   || { echo "FAIL: UnsignedInstance was not warned as an unsigned bootstrap" >&2; exit 1; }
 if grep -qE 'UnsignedInstance[0-9A-Fa-f]+: waiting for' "${DEPLOY_LOG}"; then
   echo "FAIL: the deploy waited for UnsignedInstance" >&2
   exit 1
 fi
-# Phase 2 asserts the ABSENCE of these two lines; prove here they still read so.
 grep -q 'waiting for CreationPolicy signals from' "${DEPLOY_LOG}" \
   || { echo "FAIL: the arming line was reworded; update Phase 2's check" >&2; exit 1; }
 rm -f "${DEPLOY_LOG}"
 echo "    OK: the instance's cfn-init + cfn-signal reached the receiver"
 RECEIVER_ID=$(assert_receiver_recorded)
 echo "    OK: the receiver ${RECEIVER_ID} is recorded in state"
-# AWS::StackId resolves to the receiver: CDK's instance-role grant names it.
 POLICY_ARNS=$(state_field 'JSON.stringify(Object.values(s.resources).filter((r) => r.resourceType === "AWS::IAM::Policy").map((r) => r.properties))')
 grep -qF "${RECEIVER_ID}" <<<"${POLICY_ARNS}" \
   || { echo "FAIL: no instance-role policy names the receiver's ARN" >&2; exit 1; }

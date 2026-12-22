@@ -3,21 +3,7 @@ import * as apigw from 'aws-cdk-lib/aws-apigateway';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import type { Construct } from 'constructs';
 
-/**
- * An API Gateway stage moved to a replaced API (go-to-k/cdkd#7072).
- *
- * A stage's physical id is its bare stage name, scoped by an API the id does
- * not carry, so the new stage of a replaced API has the old stage's id. cdkd
- * read that as "the create returned the existing stage" and refused the
- * deploy; CloudFormation replaces the stage.
- *
- * `CDKD_TEST_UPDATE=v2` swaps both APIs for new ones (new logical ids): an
- * HTTP API with its `$default` stage, and a REST API (a MOCK `GET /`, a
- * deployment and a `prod` stage). The stages keep their logical ids, so they
- * are replaced onto the new APIs.
- *
- * covers: AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Stage, AWS::ApiGateway::RestApi, AWS::ApiGateway::Method, AWS::ApiGateway::Deployment, AWS::ApiGateway::Stage
- */
+/** covers: AWS::ApiGatewayV2::Api, AWS::ApiGatewayV2::Stage, AWS::ApiGateway::RestApi, AWS::ApiGateway::Method, AWS::ApiGateway::Deployment, AWS::ApiGateway::Stage */
 export class ApigwStageApiReplacementStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

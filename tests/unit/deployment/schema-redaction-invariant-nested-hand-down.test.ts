@@ -1,55 +1,3 @@
-/**
- * go-to-k/cdkd#7291: the #7061 schema redaction invariant
- * (`schema-redaction-invariant-7061.test.ts`) over a provenance it never
- * seeds — a secret a PARENT stack hands down through nested-stack parameters
- * — and, from the issue's comment (go-to-k/cdkd#7303), a template LITERAL that
- * merely contains a secret's plaintext.
- *
- * The population is the #7061 one (`schema-redaction-cases.ts`: every
- * write-only, secret-named and map-value path of every registry type), bounded
- * by the same floor and cap.
- *
- * Nested hand-down. The secret takes three forms at the root row: WHOLE (a
- * `secretsmanager` reference), EMBEDDED in text (`pre:<ref>:post`), and SHORT
- * (a 2-character secret framed as `p:<ref>`, under the scan's
- * `MIN_NEEDLE_LENGTH`, so only the `sub-floor` evidence carries it). It goes
- * down through 1, 2 and 3 parameter hops; each hop passes it through
- * (`{ Ref }`) or re-wraps it with a prefix (`Fn::Join` or `Fn::Sub`). The leaf
- * stack reads it at the case's path by `{ Ref }`, by `Fn::Select` of
- * `Fn::Split` (the piece that IS the secret), and embedded by `Fn::Join` /
- * `Fn::Sub`. Everything runs the REAL path: the resolver, the row carry
- * (`recordNestedStackParameterExpressions`), the child bag
- * (`inheritNestedStackParameterAssociations`, `inheritedSecrets`, the
- * `sub-floor` mark) and the persist walk, through the #7289 harness
- * (`nested-hand-down-harness.ts`).
- *
- * Asserted at every depth: no plaintext in any row's record, nor in the leaf's
- * record after either save walk (both walks persist the same record); and an
- * unchanged redeploy plans no change: the diff side's leaf, resolved with its
- * parameter bound as the deploy diff binds it (`redactParametersForDiff`'s
- * `redactInheritedParameterValue`, references left unresolved), equals the
- * persisted one. A leaf persisted as `***` is the exception the deploy diff
- * settles by the record's masked-key fingerprints (#4451 / #7288), so it is
- * held to the plaintext property alone, and counted.
- *
- * Sampling rule. The hop spellings are a cross product (3 + 9 + 27 chains per
- * form), so each path takes ONE chain per form and depth, rotated by the
- * path's index, read all four ways; the whole cross product (every form,
- * chain and read) runs at the first path of each shape. The redaction reads
- * values and provenance, never a property's path, so the path dimension
- * guards against path-specific logic landing later.
- *
- * Literal containing a secret. Per path, the leaf is a template literal
- * holding a recorded secret's plaintext as a prefix, a suffix and in the
- * middle, beside a sibling that reads the secret. Through the writer choke
- * point (`scrubResourceRecord`) under both writer claims, and in a child stack
- * whose parent handed the secret down: the persisted leaf is the literal, in
- * `properties` and the readback, nothing else holds the plaintext, and an
- * unchanged redeploy plans no change. The `secret-substring-literal` integ
- * failure (#7303) is not a walk's answer: a deploy healed a legacy spelling in
- * memory and its no-change plan never saved it, which
- * `deploy-engine-template-literal-legacy-repair-6303.test.ts` pins.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   recordResolvedPair,
@@ -102,7 +50,6 @@ beforeEach(() => {
   resetAccountInfoCache();
 });
 
-/** A literal floor and cap the generator does not read, as #7061's. */
 const MIN_CASES = 2000;
 const MAX_CASES = 6000;
 
@@ -116,25 +63,18 @@ const FORM: Record<Form, { root: string; plaintext: string; framed: boolean }> =
   short: { root: `p:${tokenOf(SHORT_ID)}`, plaintext: SHORT, framed: true },
 };
 
-/** How one hop spells the value it hands down. */
 type Hop = 'ref' | 'join' | 'sub';
 const HOPS: readonly Hop[] = ['ref', 'join', 'sub'];
 const DEPTHS = [1, 2, 3] as const;
 
-/** How the leaf reads the parameter. */
 type Read = 'ref' | 'select' | 'join' | 'sub';
 const READS: readonly Read[] = ['ref', 'select', 'join', 'sub'];
 
-/** Every hop spelling of `depth` hops, in a fixed order. */
 function chainsOf(depth: number): Hop[][] {
   if (depth === 0) return [[]];
   return chainsOf(depth - 1).flatMap((rest) => HOPS.map((hop) => [...rest, hop]));
 }
 
-/**
- * The row's spelling of `P` for one hop: the root row's own value, or a read
- * of the parent's `P`, passed through or re-wrapped with the prefix `h<n>:`.
- */
 function hopSpelling(hop: Hop, n: number, rootValue: string | undefined): unknown {
   const inner = rootValue ?? { Ref: 'P' };
   if (hop === 'ref') return inner;
@@ -148,7 +88,6 @@ interface Row {
   record: unknown;
 }
 
-/** The rows of a chain, root first, built once per (form, chain prefix). */
 const rowMemo = new Map<string, Promise<Row[]>>();
 function rowsOf(form: Form, chain: readonly Hop[]): Promise<Row[]> {
   const key = `${form} ${chain.join(',')}`;
@@ -168,7 +107,6 @@ function rowsOf(form: Form, chain: readonly Hop[]): Promise<Row[]> {
   return built;
 }
 
-/** The leaf's template node for `read`; the `Fn::Select` index is where the secret's piece sits. */
 function leafNode(read: Read, form: Form, chain: readonly Hop[]): unknown {
   if (read === 'ref') return { Ref: 'P' };
   if (read === 'join') return { 'Fn::Join': ['', ['gc-', { Ref: 'P' }]] };
@@ -177,7 +115,6 @@ function leafNode(read: Read, form: Form, chain: readonly Hop[]): unknown {
   return { 'Fn::Select': [index, { 'Fn::Split': [':', { Ref: 'P' }] }] };
 }
 
-/** The diff side's leaf: the template resolved with `P` bound as the deploy diff binds it. */
 async function desiredOf(row: Row, source: Record<string, unknown>): Promise<unknown> {
   const bound = redactInheritedParameterValue(row.bag, 'P', row.value);
   if (typeof bound !== 'string') return undefined;
@@ -200,7 +137,6 @@ async function handDownCase(c: Case, form: Form, chain: readonly Hop[], read: Re
   const rows = await rowsOf(form, chain);
   const leafRow = rows[rows.length - 1]!;
   const problems: string[] = [];
-  // Premise: the value handed to the leaf carries the secret.
   if (!leafRow.value.includes(plaintext)) problems.push('premise: the leaf value lacks the secret');
   rows.forEach((row, i) => {
     if (JSON.stringify(row.record).includes(plaintext)) problems.push(`plaintext in the depth-${i + 1} row record`);
@@ -218,7 +154,6 @@ async function handDownCase(c: Case, form: Form, chain: readonly Hop[], read: Re
     const leaf = at(persisted, c.path);
     if (leaf === '***') {
       out.masked++;
-      // Only a secret under the scan's floor has no spelling to persist.
       if (form !== 'short') problems.push('a secret above the needle floor masked whole');
     } else {
       const desired = await desiredOf(leafRow, source);
@@ -230,13 +165,11 @@ async function handDownCase(c: Case, form: Form, chain: readonly Hop[], read: Re
   if (problems.length > 0) out.failures.push(`${key}: ${problems.join(', ')}`);
 }
 
-/** The first case of each shape: where the whole cross product runs. */
 function representatives(cases: readonly Case[]): Case[] {
   const shapes: Shape[] = ['top-level', 'nested', 'array-item', 'map-value', 'create-only'];
   return shapes.map((shape) => cases.find((c) => c.shapes.includes(shape))!).filter(Boolean);
 }
 
-/** Literals holding the secret's plaintext as a prefix, a suffix and in the middle. */
 const literalsOf = (plaintext: string): Array<[string, string]> => [
   ['prefix', `${plaintext}-tail-literal`],
   ['suffix', `head-literal-${plaintext}`],
@@ -244,7 +177,6 @@ const literalsOf = (plaintext: string): Array<[string, string]> => [
 ];
 const HOLDER = 'SecretHolder7291';
 
-/** `bag` without the leaf at `path` (the literal, which holds the plaintext by design). */
 function withoutLeaf(bag: unknown, path: readonly string[]): unknown {
   const copy = structuredClone(bag) as Record<string, unknown>;
   let cursor: unknown = copy;
@@ -270,7 +202,6 @@ describe('schema redaction invariant, nested hand-down (go-to-k/cdkd#7291)', { t
     expect(representatives(cases)).toHaveLength(5);
     expect(SHORT.length).toBeLessThan(MIN_NEEDLE_LENGTH);
     expect(LONG.length).toBeGreaterThanOrEqual(MIN_NEEDLE_LENGTH);
-    // The short secret's text occurs in no path, token or frame, so a hit is a leak.
     const text = JSON.stringify([cases.map((c) => c.path), FORMS.map((f) => FORM[f].root), tokenOf(LONG_ID), tokenOf(SHORT_ID), 'gc-', 'h1:h2:h3:', HOLDER]);
     expect(text.includes(SHORT)).toBe(false);
     expect(text.includes(LONG)).toBe(false);
@@ -289,7 +220,6 @@ describe('schema redaction invariant, nested hand-down (go-to-k/cdkd#7291)', { t
     }
     expect(out.ran).toBe(cases.length * FORMS.length * DEPTHS.length * READS.length);
     expect(out.failures.slice(0, 40)).toEqual([]);
-    // The masked arm is exercised, and only by the short form's reads.
     expect(out.masked).toBeGreaterThan(0);
   });
 
@@ -307,7 +237,6 @@ describe('schema redaction invariant, nested hand-down (go-to-k/cdkd#7291)', { t
   });
 
   it('probe: a leaf persisted as resolved fails on every case', async () => {
-    // The plaintext check sees what a writer that skips the walk would store.
     const rows = await rowsOf('whole', ['ref']);
     const leafRow = rows[0]!;
     const resolver = new IntrinsicFunctionResolver('us-east-1');

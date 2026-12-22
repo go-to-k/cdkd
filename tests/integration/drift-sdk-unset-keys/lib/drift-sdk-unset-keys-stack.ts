@@ -11,29 +11,9 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * go-to-k/cdkd#8234: three SDK provider families, none declaring the property
- * `verify.sh` sets out of band (each measured omitted by its read while unset
- * and returned once set):
- *
- * - `Queue` (`AWS::SQS::Queue`): `RedriveAllowPolicy`.
- * - `Sub` (`AWS::SNS::Subscription`, SQS protocol): `FilterPolicy`.
- * - `Fn` (`AWS::Lambda::Function`): `ReservedConcurrentExecutions`.
- * - `User` (`AWS::IAM::User`, go-to-k/cdkd#8283): `Tags`, which the capture
- *   right after cdkd's own write used to drop when the template declared none.
- * - go-to-k/cdkd#8448, schema write-only keys each read reports whenever set:
- *   `Cluster` (`AWS::ECS::Cluster`) `ServiceConnectDefaults`, `Key`
- *   (`AWS::KMS::Key`) `RotationPeriodInDays`, `WsRoute`
- *   (`AWS::ApiGatewayV2::Route`) `RequestParameters`, `Dest`
- *   (`AWS::Logs::DeliveryDestination`) `DeliveryDestinationPolicy`.
- * - go-to-k/cdkd#8568, keys each read recorded EMPTY rather than leaving out:
- *   `Bucket` (`AWS::S3::Bucket`) `WebsiteConfiguration` and `Tags`, `Dlq`
- *   `Tags` and `RedrivePolicy` (to `Queue`), `Fn` and `Key` `Tags`.
- */
 export class DriftSdkUnsetKeysStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    // Restoring Statistic displaces an out-of-band ExtendedStatistic (#8266).
     new cloudwatch.CfnAlarm(this, 'Alarm', {
       namespace: 'Cdkd/Drift',
       metricName: 'Latency',
@@ -44,8 +24,7 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
       statistic: 'Average',
     });
     const queue = new sqs.CfnQueue(this, 'Queue', {});
-    // The queue `verify.sh` attaches `Queue` to as a dead-letter queue out of
-    // band (#8568); no subscription targets it, so no sibling may write it.
+    // No subscription may target Dlq, so no sibling can write it.
     new sqs.CfnQueue(this, 'Dlq', {});
     const bucket = new s3.CfnBucket(this, 'Bucket', {});
     bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -63,8 +42,6 @@ export class DriftSdkUnsetKeysStack extends cdk.Stack {
         ],
       },
     });
-    // `verify.sh` sets CDKD_INTEG_USER_PATH for a deploy that writes the user
-    // while it holds an out-of-band tag (the capture must keep it, #8283).
     const userPath = process.env['CDKD_INTEG_USER_PATH'];
     new iam.CfnUser(this, 'User', userPath ? { path: userPath } : {});
     new lambda.CfnFunction(this, 'Fn', {

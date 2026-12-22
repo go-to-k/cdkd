@@ -1,98 +1,3 @@
-/**
- * Codegen + CI critic: CC-API enrichment-coverage completeness matrix.
- *
- * THE GAP THIS CLOSES
- * -------------------
- * `CloudControlProvider.enrichResourceAttributes` (a hand-maintained switch in
- * `src/provisioning/cloud-control/enrich.ts`) overlays computed `Fn::GetAtt`
- * attributes onto the flat-key attribute shape cdkd's intrinsic resolver
- * expects, for resources that route through the Cloud Control API. A CC-routed
- * type with a computed `readOnly` attribute that is NOT enriched silently falls
- * through the resolver's `constructAttribute` to the physicalId — the bug class
- * fixed in #844 / #864 / #865 / #866. Nothing prevented that gap from regrowing
- * when a new CC-routed type (or a new readOnly attribute on an existing type)
- * landed. This generator classifies every CC-routable type whose CFn schema is
- * cached, and a `--check` mode fails CI when a type lands in the latent-gap
- * bucket without an explicit allow-list entry + rationale.
- *
- * WHICH TYPES ARE "CC-ROUTABLE"
- * -----------------------------
- * Two ways a type reaches the CC-API path (and thus `enrichResourceAttributes`):
- *   1. It has NO SDK provider — every operation routes through Cloud Control
- *      (pure Tier 2, e.g. `AWS::ElastiCache::ReplicationGroup`).
- *   2. It HAS an SDK provider but its template sets an SDK-unwired top-level
- *      property — the #614 routing rule then sends the ENTIRE resource through
- *      Cloud Control, bypassing the SDK provider's `create()` and the typed
- *      attribute writes it would have done (e.g. `AWS::RDS::DBInstance`,
- *      `AWS::S3::Bucket`). For these the SDK-provider attributes never get set,
- *      so enrichment is the ONLY thing that populates the computed `Fn::GetAtt`
- *      attributes on the CC path.
- *
- * So enrichment is relevant to any type with a computed readOnly attribute that
- * CAN route through CC-API — which is every type with a cached CFn schema (the
- * fixtures are refreshed for every registered SDK-provider type, and those are
- * exactly the #614-routable Tier 1 types; the cached set is the offline-
- * classifiable universe).
- *
- * OFFLINE-ONLY (NO AWS)
- * ---------------------
- * Reads:
- *   - tests/fixtures/cfn-schemas/*.json  — per-type `readOnlyProperties` (the
- *     GetAtt-able computed attributes), refreshed by
- *     `node scripts/refresh-cfn-schemas.mjs`.
- *   - src/provisioning/cloud-control-provider.ts and its companion files under
- *     src/provisioning/cloud-control/ — the `enrichResourceAttributes` switch
- *     (in cloud-control/enrich.ts since #5835), parsed via the TypeScript Compiler API (like
- *     scripts/gen-property-coverage.ts) to extract, per `case` label, the set of
- *     attribute keys the case assigns (`enriched['Attr'] = ...`).
- *
- * Writes: docs/_generated/enrichment-coverage.{json,md}.
- *
- * CLASSIFICATION (per CC-routable type with a cached schema)
- * ----------------------------------------------------------
- * For each `readOnly` property:
- *   - enriched           — the switch case for the type assigns that attribute
- *                          (matched against the flat-key prefix too: a case that
- *                          writes `Endpoint.Address` enriches the `Endpoint`
- *                          readOnly prop).
- *   - allow-listed       — explicitly carved out with a rationale in
- *                          ENRICHMENT_ALLOW_LIST (the prop is the primary
- *                          identifier == physicalId, or otherwise not-a-bug).
- *   - gap                — a computed readOnly attribute that is neither
- *                          enriched nor allow-listed.
- *
- * SEVERITY OF A GAP DEPENDS ON THE TIER
- * -------------------------------------
- * The cached fixtures cover only types that have an SDK provider (the refresh
- * script fetches the registered Tier 1 set). For those, the SDK provider's
- * `create()` populates the typed attributes on the PRIMARY path; enrichment is
- * only the #614 SDK-unwired FALLBACK. So a gap on an SDK-backed type is
- * `sdk-fallback-gap` (informational — only the rare CC-fallback path is
- * exposed, and only when the template trips SDK-unwired routing). A gap on a
- * type with NO SDK provider (pure Tier 2) is `unenriched-computed` — the REAL
- * bug class (#844 / #864 / #865 / #866), because the CC-API path is the ONLY
- * path and the computed attribute would always fall through to the physicalId.
- * The `--check` critic hard-fails ONLY on `unenriched-computed` (pure-CC) gaps;
- * `sdk-fallback-gap` types are reported in the matrix but do not block CI.
- *
- * Because no pure-CC type has a cached schema yet, the critic currently passes
- * with 0 hard gaps — by design. It becomes load-bearing the moment a pure-CC
- * type's schema is cached (e.g. ElastiCache::ReplicationGroup, Redshift::
- * Cluster, OpenSearchService::Domain — the very types the recent enrichment
- * PRs added cases for): a NEW pure-CC readOnly attribute then fails the build
- * unless it is enriched or allow-listed.
- *
- * A type whose every readOnly prop is enriched / allow-listed is `enriched`;
- * a type with no readOnly props at all is `no-computed-attr`.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-enrichment-coverage.ts          # write the matrix
- *   node --experimental-strip-types scripts/gen-enrichment-coverage.ts --check  # fail on a latent gap
- *
- * CI runs the writer then `git diff --quiet` on the output AND the `--check`
- * critic (see ci.yml) — a stale matrix OR a new un-allow-listed gap fails the
- * build, mirroring the gen-property-coverage / gen-unsupported-types guards.
- */
 import {
   existsSync,
   mkdirSync,
@@ -103,8 +8,6 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6 — see the note in
-// gen-property-coverage.ts (TS7 no longer ships the stable JS compiler API).
 import ts from 'typescript-v6';
 import { companionFiles } from './provider-companion-files.ts';
 
@@ -117,11 +20,6 @@ const OUT_JSON = resolve(repoRoot, 'docs/_generated/enrichment-coverage.json');
 const OUT_MD = resolve(repoRoot, 'docs/_generated/enrichment-coverage.md');
 const PROVIDER_COVERAGE_JSON = resolve(repoRoot, 'docs/_generated/provider-coverage.json');
 
-/**
- * Load the set of types that have an SDK provider (Tier 1) from the cached
- * provider-coverage audit. A type in this set populates its attributes on the
- * primary SDK path, so a missing enrichment is only the #614 CC-fallback gap.
- */
 export function loadSdkBackedTypes(
   coverageJsonPath: string = PROVIDER_COVERAGE_JSON
 ): Set<string> {
@@ -130,22 +28,8 @@ export function loadSdkBackedTypes(
   return new Set(parsed.tier1 ?? []);
 }
 
-/**
- * Seed allow-list of CC-routable types / attributes that are NOT a gap even
- * though they appear in `readOnlyProperties` without a matching enrichment
- * case. Each entry carries a one-line rationale (mirrors the
- * `unhandledByDesign` carve-out pattern). The `--check` critic treats a
- * readOnly prop as allow-listed when its name is listed for the type here.
- *
- * The canonical not-a-bug shape is "the readOnly attribute IS the resource's
- * primary identifier, which equals the CC-API physicalId and resolves
- * correctly through the resolver's constructAttribute fallback" — for those
- * the physicalId fallback is the RIGHT answer, so no enrichment is needed.
- */
 export interface AllowListEntry {
-  /** readOnly attribute names that are not-a-gap for this type. */
   readonly attributes: readonly string[];
-  /** One-line rationale, surfaced in the generated matrix. */
   readonly rationale: string;
 }
 
@@ -156,10 +40,6 @@ export const ENRICHMENT_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new Ma
   [
     'AWS::MSK::Cluster',
     {
-      // The audit's original "MSK BootstrapBrokers" gap prediction was a
-      // mis-read: BootstrapBrokers is not even a GetAtt, and the cluster Arn
-      // IS the primaryIdentifier == physicalId, so the constructAttribute
-      // fallback resolves it correctly. See 00-INDEX.md "MSK = NOT-A-BUG".
       attributes: ['Arn'],
       rationale: 'Arn is the primaryIdentifier == physicalId; resolves via constructAttribute',
     },
@@ -167,9 +47,6 @@ export const ENRICHMENT_ALLOW_LIST: ReadonlyMap<string, AllowListEntry> = new Ma
   [
     'AWS::Elasticsearch::Domain',
     {
-      // Tier-3 NON_PROVISIONABLE: cdkd rejects it at pre-flight, so it never
-      // reaches enrichResourceAttributes. (The modern type is
-      // AWS::OpenSearchService::Domain, which IS enriched.)
       attributes: ['Arn', 'DomainArn', 'DomainEndpoint', 'Id'],
       rationale: 'Tier-3 non-provisionable; rejected at pre-flight, never reaches CC enrichment',
     },
@@ -182,28 +59,17 @@ interface SchemaFixture {
   properties: string[];
   readOnlyProperties: string[];
   createOnlyProperties?: string[];
-  /**
-   * Primary-identifier property names (added to the fixture shape by the
-   * extended scripts/refresh-cfn-schemas.mjs). A readOnly attribute that IS the
-   * primaryIdentifier == physicalId is auto-classified not-a-gap (the resolver's
-   * physicalId fallback resolves it). Absent on fixtures generated before the
-   * refresh-script extension — those fall back to the hand-written allow-list.
-   */
   primaryIdentifier?: string[];
 }
 
 const sanitizeFixtureName = (type: string): string => type.replace(/::/g, '-');
 
-/**
- * Load every cached CFn schema fixture (one per CC-routable type). Skips the
- * `_todo-backfill.json` placeholder and any file without a `resourceType`.
- */
 export function loadAllFixtures(fixtureDir: string = FIXTURE_DIR): SchemaFixture[] {
   if (!existsSync(fixtureDir)) return [];
   const out: SchemaFixture[] = [];
   for (const file of readdirSync(fixtureDir)) {
     if (!file.endsWith('.json')) continue;
-    if (file.startsWith('_')) continue; // _todo-backfill.json etc.
+    if (file.startsWith('_')) continue;
     const parsed = JSON.parse(readFileSync(join(fixtureDir, file), 'utf8')) as Partial<SchemaFixture>;
     if (typeof parsed.resourceType !== 'string') continue;
     out.push({
@@ -224,20 +90,12 @@ export function loadAllFixtures(fixtureDir: string = FIXTURE_DIR): SchemaFixture
   return out.sort((a, b) => a.resourceType.localeCompare(b.resourceType));
 }
 
-/**
- * The first `switch` inside the first `enrichResourceAttributes` declaration
- * of `source` that has one: a class METHOD, or a top-level `this:`-typed
- * FUNCTION of that name in a companion file (the CC provider's body lives in
- * `src/provisioning/cloud-control/enrich.ts`, #5835). A declaration with no
- * switch, such as the class's `return enrichResourceAttributes.call(...)`
- * delegator, is passed over.
- */
 function findEnrichmentSwitch(source: string, fileName: string): ts.SwitchStatement | undefined {
   const sf = ts.createSourceFile(
     fileName,
     source,
     ts.ScriptTarget.ESNext,
-    /* setParentNodes */ true,
+ true,
     ts.ScriptKind.TS
   );
 
@@ -246,7 +104,6 @@ function findEnrichmentSwitch(source: string, fileName: string): ts.SwitchStatem
     if (ts.isSwitchStatement(node) && !switchStmt) switchStmt = node;
     if (!switchStmt) ts.forEachChild(node, findSwitch);
   };
-  // Find the enrichResourceAttributes method or function, then its switch.
   const findMethod = (node: ts.Node): void => {
     if (
       (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) &&
@@ -263,14 +120,6 @@ function findEnrichmentSwitch(source: string, fileName: string): ts.SwitchStatem
   return switchStmt;
 }
 
-/**
- * The CC provider's enrichment switch, read from the provider file AND its
- * companion files (`scripts/provider-companion-files.ts`): the class keeps only
- * a delegator, and the switch lives in a companion. EXACTLY ONE file of the
- * family must hold it. None, or two, throws, rather than handing the matrix an
- * empty map, which would turn every pure-CC computed attribute into a gap and
- * point the critic's message at the wrong file. `file` is the holder, as given.
- */
 export function readEnrichmentSwitch(
   files: readonly { readonly path: string; readonly source: string }[]
 ): { readonly file: string; readonly byType: Map<string, Set<string>> } {
@@ -290,16 +139,6 @@ export function readEnrichmentSwitch(
   };
 }
 
-/**
- * go-to-k/cdkd#6242: the keys a helper `name` imported by `source` records —
- * the top-level keys of every object literal passed to `definedAttributes(...)`
- * in that exported function. An enrichment case that writes
- * `Object.assign(enriched, dbInstanceAttributes(inst, ...))` records what the
- * SDK provider records, from the one helper both use; reading only
- * `enriched['X'] = ...` assignments reported every such key a gap.
- * `undefined` when `name` is not a relative import or the function holds no
- * such literal, which {@link parseEnrichmentSwitch} refuses.
- */
 export function importedHelperKeys(
   source: string,
   fileName: string,
@@ -346,16 +185,6 @@ export function importedHelperKeys(
   return keys.size > 0 ? keys : undefined;
 }
 
-/**
- * Parse the `enrichResourceAttributes` switch in `source` and
- * return, per `case '<Type>':` label, the set of attribute keys the case body
- * assigns via `enriched['<Attr>'] = ...`. The TS Compiler API walk is robust to
- * the assorted case-body shapes (plain assignment, inside try/catch, inside if).
- *
- * A `case` whose body contains NO `enriched[...]` assignment (only `break`)
- * yields an empty set — surfaced so the matrix shows the case exists but
- * enriches nothing (a likely bug, treated as no-enrichment).
- */
 export function parseEnrichmentSwitch(
   source: string,
   fileName = 'cloud-control-provider.ts',
@@ -365,7 +194,6 @@ export function parseEnrichmentSwitch(
   const switchStmt = findEnrichmentSwitch(source, fileName);
   if (!switchStmt) return byType;
 
-  // Collect every `enriched['Attr'] = ...` assignment key inside a node.
   const collectAssignedKeys = (node: ts.Node, out: Set<string>): void => {
     if (
       ts.isElementAccessExpression(node) &&
@@ -377,9 +205,6 @@ export function parseEnrichmentSwitch(
         out.add(arg.text);
       }
     }
-    // `Object.assign(enriched, helper(...))` (go-to-k/cdkd#6242): the helper's
-    // recorded keys. A helper whose keys cannot be read fails loudly rather
-    // than reading as a gap or as covered.
     if (
       ts.isCallExpression(node) &&
       ts.isPropertyAccessExpression(node.expression) &&
@@ -407,9 +232,6 @@ export function parseEnrichmentSwitch(
     ts.forEachChild(node, (c) => collectAssignedKeys(c, out));
   };
 
-  // Fall-through cases (`case 'A': case 'B': <body>`) share one body — the
-  // earlier clause has no statements. Accumulate labels until a clause with a
-  // body is reached, then assign that body's keys to every accumulated label.
   let pendingLabels: string[] = [];
   for (const clause of switchStmt.caseBlock.clauses) {
     if (ts.isDefaultClause(clause)) {
@@ -422,7 +244,7 @@ export function parseEnrichmentSwitch(
         ? label.text
         : undefined;
     if (labelText) pendingLabels.push(labelText);
-    if (clause.statements.length === 0) continue; // fall-through to next clause
+    if (clause.statements.length === 0) continue;
 
     const keys = new Set<string>();
     for (const stmt of clause.statements) collectAssignedKeys(stmt, keys);
@@ -440,40 +262,25 @@ export function parseEnrichmentSwitch(
 export type Bucket =
   | 'enriched'
   | 'no-computed-attr'
-  /** Gap on a pure-CC type (no SDK provider) — the real bug class; `--check` fails. */
   | 'unenriched-computed'
-  /** Gap on an SDK-backed type — informational; only the #614 CC-fallback path is exposed. */
   | 'sdk-fallback-gap';
 
 export interface AttributeClassification {
   readonly name: string;
-  /** enriched | allow-listed | gap */
   readonly status: 'enriched' | 'allow-listed' | 'gap';
-  /** allow-list rationale (only for allow-listed). */
   readonly rationale?: string;
 }
 
 export interface TypeClassification {
   readonly resourceType: string;
   readonly bucket: Bucket;
-  /** True when cdkd has an SDK provider for this type (a #614-fallback type). */
   readonly sdkBacked: boolean;
-  /** All readOnly (computed, GetAtt-able) attribute names from the CFn schema. */
   readonly readOnlyProperties: readonly string[];
-  /** The attribute keys the enrichment switch case assigns (flat-keys included). */
   readonly enrichedKeys: readonly string[];
   readonly attributes: readonly AttributeClassification[];
-  /** Subset of readOnlyProperties classified as a latent gap. */
   readonly gaps: readonly string[];
 }
 
-/**
- * Classify one type's readOnly props against its enrichment-case keys + the
- * allow-list. The matching rule for "enriched": the readOnly prop name is
- * assigned directly, OR a flat-key whose dotted prefix equals the prop is
- * assigned (so a case writing `Endpoint.Address` enriches the `Endpoint`
- * readOnly prop, which the resolver walks via nested-path resolution).
- */
 const PRIMARY_IDENTIFIER_RATIONALE =
   'primaryIdentifier == physicalId; resolves via the resolver physicalId fallback';
 
@@ -489,8 +296,6 @@ export function classifyType(
   const allowedAttrs = new Set(allow?.attributes ?? []);
   const primaryIds = new Set(primaryIdentifier);
 
-  // Top-level prefixes of every enriched flat-key (e.g. 'Endpoint' from
-  // 'Endpoint.Address') PLUS the full key, so both exact and nested matches hit.
   const enrichedTopLevel = new Set<string>();
   for (const key of enrichedKeys) {
     enrichedTopLevel.add(key);
@@ -504,8 +309,6 @@ export function classifyType(
     if (enrichedTopLevel.has(prop)) {
       attributes.push({ name: prop, status: 'enriched' });
     } else if (primaryIds.has(prop)) {
-      // The resolver resolves a GetAtt against the primaryIdentifier via the
-      // physicalId fallback, so this is not-a-gap with no hand-written entry.
       attributes.push({
         name: prop,
         status: 'allow-listed',
@@ -523,9 +326,6 @@ export function classifyType(
   if (readOnlyProperties.length === 0) {
     bucket = 'no-computed-attr';
   } else if (gaps.length > 0) {
-    // A gap on an SDK-backed type is only exposed on the #614 CC-fallback path
-    // (the SDK provider populates the attr on the primary path); a gap on a
-    // pure-CC type is the real bug class the critic blocks on.
     bucket = sdkBacked ? 'sdk-fallback-gap' : 'unenriched-computed';
   } else {
     bucket = 'enriched';
@@ -548,21 +348,14 @@ export interface EnrichmentCoverageReport {
     readonly classifiedCount: number;
     readonly enriched: number;
     readonly noComputedAttr: number;
-    /** Pure-CC latent gaps — the real bug class; `--check` fails on any. */
     readonly unenrichedGap: number;
-    /** SDK-backed types with a gap only on the #614 CC-fallback path (informational). */
     readonly sdkFallbackGap: number;
     readonly allowListedTypes: number;
   };
   readonly types: readonly TypeClassification[];
-  /** Types that route through the enrichment switch but have no cached schema. */
   readonly enrichedWithoutCachedSchema: readonly string[];
 }
 
-/**
- * Build the full report from the cached fixtures + the parsed enrichment switch.
- * Pure (no fs writes) so unit tests can drive it with synthetic inputs.
- */
 export function buildReport(
   fixtures: readonly SchemaFixture[],
   enrichmentByType: ReadonlyMap<string, Set<string>>,
@@ -581,8 +374,6 @@ export function buildReport(
     )
   );
 
-  // Switch cases that enrich a type we have no cached schema for — informational
-  // (we can't verify their readOnly coverage offline; they need a fixture).
   const enrichedWithoutCachedSchema = [...enrichmentByType.keys()]
     .filter((t) => !fixtureTypes.has(t))
     .sort((a, b) => a.localeCompare(b));
@@ -742,7 +533,6 @@ function loadReport(): EnrichmentCoverageReport {
   return buildReport(fixtures, enrichmentByType, sdkBacked);
 }
 
-/** {@link readEnrichmentSwitch} over the real CC provider family, `file` repo-relative. */
 export function loadEnrichmentSwitch(): {
   readonly file: string;
   readonly byType: Map<string, Set<string>>;
@@ -754,11 +544,6 @@ export function loadEnrichmentSwitch(): {
   return { file: relative(repoRoot, file).split(sep).join('/'), byType };
 }
 
-/**
- * The `--check` critic's FAIL header. It names the file that holds the switch,
- * as {@link loadEnrichmentSwitch} found it, so the pointer follows the code if
- * it moves again.
- */
 export function latentGapMessage(switchFile: string): string {
   return (
     'enrichment-coverage: FAIL — pure-CC latent enrichment gap(s) detected.\n' +
@@ -773,12 +558,6 @@ export function latentGapMessage(switchFile: string): string {
   );
 }
 
-/**
- * The `--check` critic's gate: the pure-CC latent gaps that must fail CI.
- * Extracted so a unit test can pin the exact bucket the critic keys off — a
- * regression that flipped this filter (or dropped the bucket) would otherwise
- * pass every classifier test while making the critic silently never fire.
- */
 export function findLatentGaps(
   report: EnrichmentCoverageReport
 ): readonly TypeClassification[] {

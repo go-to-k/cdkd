@@ -1,78 +1,4 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for `cdkd drift` + `cdkd drift --revert`
-# against TAG-heavy and ARRAY-heavy resource types — the issue #802
-# canonicalization path (`src/analyzer/drift-normalize.ts`).
-#
-# What this fixture proves that drift-revert / drift-revert-vpc do NOT:
-#   - NO-FALSE-POSITIVE on a benign tag-list reorder: AWS returning a tag
-#     set in a different order than the deploy-time snapshot must NOT show
-#     as drift (canonicalizeTagListsDeep). Proven two ways: (a) a clean
-#     deploy is drift-free even though several resources carry tag lists +
-#     ARN arrays that AWS reorders on readback, and (b) an INDUCED reorder
-#     (re-PUT the same S3 tags reversed) is still drift-free.
-#   - TRUE-DRIFT still detected: a changed tag VALUE, an added managed-
-#     policy Action, an added SG ingress rule, and an added ELBv2
-#     TargetGroup target all surface as drift and are reverted.
-#   - UNORDERED OBJECT ARRAYS (issue #1620): `TargetGroup.Targets` is an
-#     array of `{Id, Port}` objects that AWS returns in no guaranteed
-#     order, so it is declared in `getDriftUnorderedPaths` and sorted on
-#     BOTH comparison sides. Two consecutive clean drift runs prove the
-#     canonicalization; an out-of-band RegisterTargets proves a real added
-#     member is still detected rather than absorbed.
-#   - AWS-RENAMED PROPERTY VALUES (issue #1643): EC2 stores `IpProtocol: 6`
-#     as `tcp`, so the recorded and read-back sides are two spellings of ONE
-#     protocol — the VALUE-mapping sibling of the ORDER canonicalization
-#     above. BOTH affected shapes are covered, because they break at
-#     DIFFERENT layers and one fix does not imply the other:
-#       * INLINE (`ArraysSecurityGroup`, 5th rule injected at the L1 since
-#         the L2 `addIngressRule` can only emit a name) — asserted by
-#         step 6b, NOT by the clean-deploy runs. A fresh deploy captures
-#         `observedProperties` from the same readCurrentState the drift run
-#         uses, so both sides already hold AWS's `tcp` and the comparator
-#         pass is a NO-OP; step 6b strips observedProperties to reproduce
-#         the template-baseline population it is actually for.
-#       * STANDALONE (`NumericProtocolIngress`, on its OWN group) — breaks
-#         one layer LOWER. Its physicalId carries the protocol cdkd SENT
-#         (`sg-…|6|…`), so the rule lookup in
-#         `readSecurityGroupIngressCurrentState` matched no AWS rule at all
-#         and drift reported it as "drift unknown" forever; `sgProtocolKey`
-#         canonicalizes the identity so the AWS-side bag exists to compare.
-#         The exit code keys ONLY on `drifted`, so that bucket is invisible
-#         to it — step 3a greps the report for the resource name instead.
-#     The standalone rule deliberately gets its own security group: on the
-#     shared one it would materialize a member into the parent's live
-#     `IpPermissions` that the parent's template does not declare, which is
-#     REAL drift on the parent (the #1498 sibling-materialization class).
-#
-# Steps:
-#   1. install + build cdkd (root) + install fixture deps
-#   2. cdkd deploy CdkdDriftArraysExample
-#   3a. cdkd drift -> assert exit 0 (clean immediately after deploy)
-#   3a2. cdkd drift AGAIN -> assert exit 0 + the templated TargetGroup
-#       target set is intact (two consecutive runs disagreeing is the
-#       unordered-readback signature; issue #1620 / #1515)
-#   3b. inject benign tag reorder; cdkd drift -> assert exit 0 (no false
-#       positive on reorder)
-#   4. inject REAL drift (tag value + policy action + SG ingress rule +
-#       an untemplated TargetGroup target); cdkd drift -> assert exit 1
-#       (detected) and the fourth target is live
-#   5. cdkd drift --revert -y -> assert exit 0
-#   6. cdkd drift -> assert exit 0 (clean) + the untemplated target is
-#       deregistered and the three templated ones RETAINED
-#   6a. reverse the recorded EventBridge Rule `Targets` in state, then cdkd
-#       drift -> assert exit 0 (#7274: a schema `insertionOrder: false` list
-#       on an SDK-routed type compares as a set)
-#   6b. strip observedProperties from the SGs that template ingress rules,
-#       then cdkd drift -> assert exit 0. This is the ONLY step that fences
-#       the inline numeric-IpProtocol arm: with the deploy-time observed
-#       baseline both sides already hold AWS's spelling. Runs last so the
-#       mutated state cannot affect any step above.
-#   7. cdkd destroy --force
-#
-# Auto-resolves AWS account ID + state bucket. Run from anywhere.
-# BSD/macOS-portable (no `grep -P`, no `date -d`); real rc captured and an
-# explicit `[verify] PASS` printed only on full success.
 set -euo pipefail
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -97,15 +23,10 @@ if [ ! -d node_modules ]; then
   vp install
 fi
 
-# Lambda creates `/aws/lambda/<stack>-CustomS3AutoDeleteObjects...` when the S3
-# auto-delete custom resource runs, and nothing in the stack owns it, so destroy
-# leaves it behind (#3885).
 . ../cr-log-groups.sh
 . ../revert-identity.sh
 REVERT_WORK=""
 
-# The state logical id of the one resource of <type> whose id starts with <prefix>
-# (an L2 gets a hash suffix; the revert-identity snapshots name exact ids).
 lid_of() { # usage: lid_of <type> <logical-id prefix>
   ${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
     | node -e 'let b="";process.stdin.on("data",c=>b+=c).on("end",()=>{const r=(JSON.parse(b).state??JSON.parse(b)).resources;const ids=Object.keys(r).filter(k=>k.startsWith(process.argv[2])&&r[k].resourceType===process.argv[1]);if(ids.length!==1)throw new Error(`expected one ${process.argv[1]} ${process.argv[2]}, found ${ids.length}`);process.stdout.write(ids[0]);})' "$1" "$2"
@@ -113,8 +34,7 @@ lid_of() { # usage: lid_of <type> <logical-id prefix>
 
 cleanup() {
   rc=$?
-  # `:-` is required on STATE_TMP: it is created late (step 6b) while `set -u`
-  # is active, so cleanup can fire before it exists.
+  # `:-` is required: cleanup can run under `set -u` before STATE_TMP is created (step 6b).
   rm -f "${DRIFT_OUT}" "${STATE_TMP:-}"
   if [ -n "${REVERT_WORK:-}" ]; then
     rm -f "${REVERT_WORK}/revert-ids-5-before" "${REVERT_WORK}/revert-ids-5-after"
@@ -143,10 +63,8 @@ if [ "${rc}" -ne 0 ]; then
   echo "[verify] FAIL: a clean deploy reported drift (exit ${rc}); tag-list / ARN-array reorder canonicalization regressed"
   exit 1
 fi
-# Issue #1643, standalone arm. The exit code keys ONLY on `drifted`, so a
-# resource whose readCurrentState returns undefined lands in the `unsupported`
-# ("drift unknown") bucket and still exits 0 — i.e. the defect this arm exists
-# for is INVISIBLE to the exit code. Assert the resource is actually COMPARED.
+# The exit code keys only on `drifted`; a "drift unknown" resource still exits 0, so grep the
+# report.
 if grep -q 'NumericProtocolIngress' "${DRIFT_OUT}"; then
   echo "[verify] FAIL: NumericProtocolIngress appears in the drift report — a clean run must not mention it at all."
   echo "[verify]       A 'drift unknown' row here means the numeric-protocol physicalId (sg-...|6|...) matched no"
@@ -156,16 +74,11 @@ if grep -q 'NumericProtocolIngress' "${DRIFT_OUT}"; then
 fi
 echo "[verify] step 3a ok: clean deploy is drift-free, and the standalone numeric-protocol rule is compared"
 
-# The TargetGroup arm needs its ARN for the direct readback assertions below.
 TARGET_GROUP_ARN="$(${CLI} state show "${STACK}" --state-bucket "${STATE_BUCKET}" --json \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const o=JSON.parse(s).state?.outputs??{};if(!o.TargetGroupArn)throw new Error("no TargetGroupArn output");process.stdout.write(o.TargetGroupArn)})')"
 export TARGET_GROUP_ARN
 echo "[verify] target group: ${TARGET_GROUP_ARN}"
 
-# Registered target IPs, sorted so the assertion is order-insensitive (AWS
-# gives no readback-order guarantee — the very reason #1620 exists). A
-# `draining` target is excluded here for the same reason the provider
-# excludes it: it is being removed, not registered.
 registered_target_ips() {
   local out
   out="$(aws elbv2 describe-target-health \
@@ -176,9 +89,7 @@ registered_target_ips() {
 }
 
 echo "[verify] step 3a2: a SECOND back-to-back cdkd drift (expect exit 0)"
-# Two consecutive runs disagreeing with no code change in between is the
-# signature the unordered-array class produces (issue #1515) — one run is not
-# enough to prove the object-array pass (#1620) actually canonicalizes.
+# Run drift twice on purpose: an unordered readback can pass once and differ on the next run.
 set +e
 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 rc=$?
@@ -217,9 +128,7 @@ if [ "${rc}" -ne 1 ]; then
   echo "[verify] FAIL: expected real drift exit 1, got ${rc}"
   exit 1
 fi
-# BINDING assertion for #1620: exit 1 alone is satisfied by the S3 / IAM / SG
-# drifts, so it would pass identically with `Targets` back in
-# getDriftUnknownPaths (never compared). The report must NAME the Targets path.
+# Exit 1 alone is also met by the S3/IAM/SG drifts, so the report must name `Targets`.
 if ! grep -q 'Targets' "${DRIFT_OUT}"; then
   echo "[verify] FAIL: the drift report does not mention 'Targets' — the TargetGroup target list is not being compared at all (#1620 regressed to getDriftUnknownPaths?)"
   exit 1
@@ -265,12 +174,6 @@ if [ "${REVERTED_TARGETS}" != "10.0.0.10 10.0.0.11 10.0.0.12" ]; then
 fi
 echo "[verify] step 6 ok: AWS reverted to template, drift clean; targets = ${REVERTED_TARGETS}"
 
-# go-to-k/cdkd#7274: an SDK-routed list the registry schema marks
-# `insertionOrder: false` compares as a set. `ArraysRule`'s provider declares
-# no unordered path, and its readback keeps `ListTargetsByRule`'s order, so the
-# arm REVERSES the recorded `Targets` (what a later read in another order looks
-# like from the baseline's side). Before the fix the comparator compared the
-# two-target list positionally and drift exited 1 here.
 echo "[verify] step 6a: the recorded EventBridge targets reversed (expect exit 0, #7274)"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LID_RULE="$(lid_of AWS::Events::Rule ArraysRule)" || exit 1
@@ -300,15 +203,8 @@ if [ "${rc}" -ne 0 ]; then
 fi
 echo "[verify] step 6a ok: reordered targets are not drift"
 
-# Issue #1643, inline arm. Everything above runs against the deploy-time
-# `observedProperties` baseline, which is captured from the SAME readCurrentState
-# the drift run uses — so both sides already hold AWS's `tcp` and
-# drift-protocol-normalize.ts is a NO-OP there. The population that pass exists
-# for is the one whose baseline is the user's TEMPLATE: state written before
-# observed-capture existed, or a provider that captures none. Reproduce it by
-# stripping observedProperties from the two security groups, which makes the
-# comparator fall back to `properties` — where state holds the templated '6' and
-# AWS reports 'tcp'. Run LAST so a mutated state cannot affect any step above.
+# Strip observedProperties so the template '6' is the baseline (else both sides hold `tcp`). Keep
+# this step last.
 echo "[verify] step 6b: properties-fallback baseline for the inline numeric rule (expect exit 0)"
 STATE_TMP="$(mktemp -t cdkd-state-arrays)"  # removed by cleanup on any failure path
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_TMP}" --region "${REGION}" >/dev/null

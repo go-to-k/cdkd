@@ -1,44 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh -- `cdkd rollback --orphan <reader>` keeps a resource the failed
-# deploy CREATED while the orphaned reader still uses it (issue #8469, a
-# recurrence of #7736), instead of deleting it from under the reader.
-#
-# Phases (stack CdkdRollbackOrphanReaderKeepExample: queue `Reader`):
-#   1. Baseline deploy: Reader has no redrive policy.
-#   2. `CDKD_TEST_UPDATE=fail deploy --no-rollback`: creates queue `Dlq`,
-#      updates Reader in place onto it (RedrivePolicy -> Dlq's ARN), then the
-#      `Failing` role's create fails (a missing permissions boundary). The
-#      journal is kept.
-#   3. `cdkd rollback --force --orphan Reader`: Reader is left at the failed
-#      deploy's configuration (its redrive policy still names Dlq), and Dlq is
-#      KEPT: live, still recorded, the keep warned naming `--orphan`, exit 2
-#      (a skipped/unrecoverable operation). Before #8469 Dlq was deleted
-#      (`Dlq deleted successfully`, exit 0) and Reader redrove to a queue
-#      that no longer existed.
-#   4. Destroy; both queues, the state and the journal are gone.
-#
-# Region: AWS_REGION (default us-east-1).
-# SAFETY NOTE: every delete is scoped to this fixture's stack name; the queue
-# sweep lists by the stack-name prefix only after the scope guard below.
-# Runs `cdkd rollback`, which reads the rollback journal: give it its own
-# state bucket.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (its own)
-#   AWS_REGION   -- defaults to us-east-1
+# Needs its own state bucket: `cdkd rollback` reads the rollback journal.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The aws-first guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -85,7 +50,6 @@ cleanup() {
   echo "[verify] cleanup (rc=${rc})"
   (
   set +eu
-  # The queue sweep lists by this fixture's stack name: anything else refuses.
   case "${STACK}" in
     CdkdRollbackOrphanReaderKeep?*) ;;
     *)
@@ -131,7 +95,6 @@ state_field() { # usage: state_field <jq path under .resources>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r ".resources$1"
 }
 
-# The dead-letter target Reader's live redrive policy names ("none" without one).
 redrive_target() { # usage: redrive_target <queue url>
   local policy
   policy="$(aws sqs get-queue-attributes --queue-url "$1" --attribute-names RedrivePolicy \
@@ -143,9 +106,6 @@ redrive_target() { # usage: redrive_target <queue url>
   fi
 }
 
-# ---------------------------------------------------------------------------
-# PHASE 1: baseline
-# ---------------------------------------------------------------------------
 echo "[verify] phase 1: baseline deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes </dev/null
@@ -153,9 +113,6 @@ R="$(state_field .Reader.physicalId)"
 expect_eq "baseline: Reader's redrive target" "$(redrive_target "${R}")" "none"
 echo "[verify] phase 1 ok: Reader=${R}"
 
-# ---------------------------------------------------------------------------
-# PHASE 2: a failing --no-rollback deploy creates Dlq and moves Reader onto it
-# ---------------------------------------------------------------------------
 echo "[verify] phase 2: CDKD_TEST_UPDATE=fail deploy --no-rollback (expected to fail)"
 set +e
 d_out=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -182,9 +139,6 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/nu
   || { echo "[verify] FAIL: the --no-rollback deploy kept no journal" >&2; exit 1; }
 echo "[verify] phase 2 ok: Dlq=${D}"
 
-# ---------------------------------------------------------------------------
-# PHASE 3: cdkd rollback --orphan Reader keeps Dlq (#8469)
-# ---------------------------------------------------------------------------
 echo "[verify] phase 3: cdkd rollback --force --orphan Reader"
 set +e
 rb_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -193,7 +147,6 @@ rb_rc=$?
 set -e
 rb_plain="$(printf '%s' "${rb_out}" | sed 's/\x1b\[[0-9;]*m//g')"
 echo "${rb_plain}" | sed 's/^/  /'
-# Sentinel: the orphan itself ran (an independent marker of the same run).
 grep -qF "Leaving Reader at its new state (--orphan)" <<<"${rb_plain}" \
   || { echo "[verify] FAIL: the rollback did not orphan Reader (wording drift?)" >&2; exit 1; }
 if grep -qF "Dlq deleted successfully" <<<"${rb_plain}"; then
@@ -212,9 +165,6 @@ assert_gone "the rollback left its journal behind" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "[verify] phase 3 ok"
 
-# ---------------------------------------------------------------------------
-# PHASE 4: destroy
-# ---------------------------------------------------------------------------
 echo "[verify] phase 4: destroy ${STACK}"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force </dev/null

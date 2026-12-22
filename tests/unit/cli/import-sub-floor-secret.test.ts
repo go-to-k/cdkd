@@ -1,32 +1,3 @@
-/**
- * `cdkd import` persists a 1-3 character secret embedded in a resolved leaf as
- * its `{{resolve:...}}` expression (issue
- * [#2745](https://github.com/go-to-k/cdkd/issues/2745), third site).
- *
- * Such a plaintext sits below the value scan's needle floor, and the span arms
- * in `secret-redaction.ts` write it as its token only on a bag whose
- * provenance is proven by `markSameGenerationBag`. Import's
- * `resolveImportedProperties` resolves the imported template with its own
- * resolver, which records the pairs — the same evidence the deploy engine's
- * create arm has — but the bag it handed to the redaction was never marked, so
- * an imported template whose leaf embeds `port:` + a 2-character reference
- * persisted `port:q7`.
- *
- * THE REAL RESOLVER, not a fake, for the reason
- * `import-attributes-redaction.test.ts` gives: what populates
- * `recordedSecretValues` and its pairs is the resolver's own decrypt, so a
- * fake that handed over a pre-built map would be asserting the fixture rather
- * than the code. Of the AWS clients only Secrets Manager is mocked, and it
- * RECORDS what it was asked for; the logger and the Cloud Control type check
- * are stubbed exactly as the sibling test stubs them.
- *
- * WHY EVERY CASE ALSO ASSERTS THE RESOLVE SUCCEEDED. For the literal shape the
- * expected persisted leaf is byte-identical to the template's, and
- * `resolveImportedProperties` keeps the raw bag when the resolve THROWS — so
- * "the leaf holds the expression" alone is satisfied by a lookup that never
- * happened. Each case therefore also asserts the resource was not refused, no
- * failure was warned, and the secret was actually fetched.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -34,10 +5,9 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
 const SECRET_NAME = 'cdkd-2745-import-pin';
 const SECRET_ARN = `arn:aws:secretsmanager:us-east-1:111111111111:secret:${SECRET_NAME}-AbCdEf`;
-/** TWO characters: below `MIN_NEEDLE_LENGTH`, where the value scan is silent. */
+/** Two characters on purpose: below `MIN_NEEDLE_LENGTH`, so the value scan cannot catch it. */
 const PIN = 'q7';
 
-/** Every `SecretId` the fake client was asked for, in order. */
 const askedSecretIds: string[] = [];
 
 const warn = vi.fn();
@@ -81,13 +51,10 @@ const { resolveImportedProperties } = await import('../../../src/cli/commands/im
 const { getLogger } = await import('../../../src/utils/logger.js');
 const { isSameGenerationBag } = await import('../../../src/deployment/secret-redaction.js');
 
-/** The literal leaf: the name-form token embedded in surrounding text. */
 const LITERAL_LEAF = `port:{{resolve:secretsmanager:${SECRET_NAME}:SecretString:pin}}`;
-/** The L2 shape: the ARN `Ref` INSIDE the token, prefix fused into the opening part. */
 const L2_JOIN = {
   'Fn::Join': ['', ['port:{{resolve:secretsmanager:', { Ref: 'Sec' }, ':SecretString:pin::}}']],
 };
-/** What the resolver assembles for `L2_JOIN`, and what state must hold. */
 const L2_EXPRESSION = `port:{{resolve:secretsmanager:${SECRET_ARN}:SecretString:pin::}}`;
 
 function stateWith(properties: Record<string, unknown>): StackState {
@@ -145,13 +112,6 @@ function expectResolved(
   expect(run.refused.has('Param')).toBe(false);
   expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('Failed to resolve intrinsics'));
   expect(asked).toContain(fetchedAs);
-  // The mark goes on the redaction INPUT; the record holds the redacted COPY,
-  // unmarked. A refactor assigning the marked resolved bag to `properties`
-  // would hand every later reader an object that claims same-generation
-  // provenance it no longer has (maintainer review of PR 3052). The mutation
-  // THIS line isolates is `markSameGenerationBag(redactSecretsForState(...))`
-  // — redaction kept, output marked — which reds here alone; dropping the
-  // redaction is caught first by each case's `toEqual` on the value.
   expect(isSameGenerationBag(run.properties)).toBe(false);
 }
 
@@ -171,8 +131,6 @@ describe('cdkd import persists a sub-floor embedded secret as its expression (is
   });
 
   it('keeps the resolved bag as is when the resolver recorded nothing', async () => {
-    // No reference anywhere: nothing to redact, and the literal that merely
-    // LOOKS like the plaintext is the user's own value.
     const run = await runImport({ Type: 'String', Value: `port:${PIN}` });
 
     expect(run.properties).toEqual({ Type: 'String', Value: `port:${PIN}` });

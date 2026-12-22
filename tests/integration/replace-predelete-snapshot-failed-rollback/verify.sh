@@ -1,57 +1,8 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#6463: a create-first replacement of a type cdkd snapshots
-# BEFORE its delete (here an EBS volume), under `UpdateReplacePolicy:
-# Snapshot`, waits for the deploy's cleanup phase to delete the old copy, and
-# the pre-delete snapshot moves into that deferred delete. A deploy that fails
-# after the replacement never reaches the cleanup phase: its rollback
-# re-adopts the old volume whole, and no snapshot of it is taken.
-#
-# Phases:
-#   1. Baseline deploy: `Vol` = a 1 GiB gp3 volume in the first AZ. Asserted:
-#      it is available, state names it, and no snapshot of it exists.
-#   2. `VOL_AZ=b BREAK=true` deploys with `--force-stateful-recreation` and
-#      the automatic rollback: a new volume is created in the second AZ, the
-#      old volume's delete waits for the cleanup phase, and `BadQueue` fails
-#      the deploy. Asserted, AWS first: the step-1 volume (same VolumeId) is
-#      still available, the new volume (read from the state versions this run
-#      wrote) is gone, no snapshot of either volume exists -- the old one's is
-#      owed by the cleanup phase this deploy never reached, and the rollback
-#      deletes a pre-delete-snapshot type's NEW copy with a plain delete
-#      (`rollbackFinalSnapshotId` returns no identifier for it,
-#      src/deployment/rollback-executor/messages.ts; Cloud Control's volume
-#      delete is EC2 `DeleteVolume`, src/provisioning/ec2-volume-delete.ts);
-#      the deploy said the old volume's delete waits for the rest of the
-#      deploy, never deleted it inline, took no snapshot, and the rollback
-#      re-adopted it; state names it with no superseded entry, and the journal
-#      keeps only the failed `BadQueue`.
-#   3. Positive control, `VOL_AZ=b` without `BREAK`: the deploy succeeds, and
-#      its cleanup phase snapshots the old volume, then deletes it. Asserted:
-#      the old volume is gone, exactly one snapshot of it exists, completed and
-#      tagged by cdkd, started after the new volume was created; the deploy's
-#      log shows the snapshot inside the cleanup pass, before the delete;
-#      state names the new volume with no superseded entry. The snapshot is
-#      then deleted.
-#   4. `cdkd destroy` (`DeletionPolicy: Delete`): the volume, the state file
-#      and the journal are gone, no snapshot of any of the run's volumes is
-#      left, and the state prefix's object versions are swept.
-#
-# Cost: two 1 GiB gp3 volumes at most, for a few minutes, plus one empty
-# 1 GiB snapshot deleted in step 3. On any failure, cleanup deletes every
-# volume carrying this fixture's tag and every snapshot of a volume this run
-# recorded, then destroys the stack.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe treats only not-found as gone; the `aws` guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -72,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -82,7 +32,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/replace-predelete-snapshot-failed-rollback"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096).
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -91,21 +40,18 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The tag the stack puts on its volume (lib/replace-predelete-snapshot-failed-rollback-stack.ts).
+# Must match the volume tag set by the fixture stack.
 FIXTURE_TAG="replace-predelete-snapshot-failed-rollback"
-# The tag cdkd puts on its EBS final snapshot (src/provisioning/final-snapshot/shared.ts).
+# Must match cdkd's EBS final-snapshot tag key.
 SNAPSHOT_TAG_KEY="cdkd:final-snapshot-of"
 
-# Set once the preconditions below pass: before that, the volumes or the
-# stack may belong to a concurrent or earlier run.
+# Armed only after preconditions pass, so cleanup never deletes another run's volumes or stack.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
-# Every volume id this run saw, for the failure cleanup's snapshot sweep.
 RUN_VOLUMES=()
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The live (not deleted) volumes carrying this fixture's tag, one id per line.
 fixture_volumes() { # (fails on a failed listing)
   local out
   out="$(aws ec2 describe-volumes \
@@ -114,7 +60,6 @@ fixture_volumes() { # (fails on a failed listing)
     --query 'Volumes[].VolumeId' --output text)" || return 1
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v '^None$' | grep -v '^$' || true
 }
-# Every snapshot (any status) of volume "$1", one id per line.
 snapshots_of() { # usage: snapshots_of <volume-id>  (fails on a failed listing)
   local out
   out="$(aws ec2 describe-snapshots --owner-ids self \
@@ -122,8 +67,6 @@ snapshots_of() { # usage: snapshots_of <volume-id>  (fails on a failed listing)
     --query 'Snapshots[].SnapshotId' --output text)" || return 1
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v '^None$' | grep -v '^$' || true
 }
-# The volume's state, or `gone` when EC2 reports it not found; fails on any
-# other read failure.
 volume_state() { # usage: volume_state <volume-id>
   local out
   if out="$(aws ec2 describe-volumes --volume-ids "$1" \
@@ -138,7 +81,6 @@ volume_state() { # usage: volume_state <volume-id>
   echo "[verify] FAIL: could not read EBS volume $1: ${out}" >&2
   return 1
 }
-# Wait (up to ~10 min) until volume "$1" reads gone (`deleted` counts).
 wait_volume_gone() { # usage: wait_volume_gone <volume-id>  (0 = gone)
   local state
   for _ in $(seq 1 60); do
@@ -148,7 +90,6 @@ wait_volume_gone() { # usage: wait_volume_gone <volume-id>  (0 = gone)
   done
   return 1
 }
-# Wait (up to ~5 min) until snapshot "$1" reads gone.
 wait_snapshot_gone() { # usage: wait_snapshot_gone <snapshot-id>  (0 = gone)
   for _ in $(seq 1 30); do
     if gone_probe aws ec2 describe-snapshots --snapshot-ids "$1"; then return 0; fi
@@ -156,9 +97,7 @@ wait_snapshot_gone() { # usage: wait_snapshot_gone <snapshot-id>  (0 = gone)
   done
   return 1
 }
-# The distinct `Vol` physical ids every version of the state file recorded,
-# one per line: the step-2 row save names the new volume before the rollback
-# moved state back.
+# Read from all state versions: the new volume's id is gone from state after the rollback.
 state_version_volumes() { # (fails on a failed read)
   local versions tmp v
   versions="$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${STATE_KEY}" \
@@ -188,8 +127,6 @@ cleanup() {
   set +eu
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # Every volume of this run: the tagged ones still live, plus every id the
-    # state versions recorded (a deleted one may still have a snapshot).
     for v in $(fixture_volumes 2>/dev/null) $(state_version_volumes 2>/dev/null); do
       RUN_VOLUMES+=("${v}")
     done
@@ -208,16 +145,14 @@ cleanup() {
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
   rm -rf "${LOG_DIR}"
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # NONCURRENT only: after a failure a live state.json may be the only record of what still
+  # stands.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the cleanup a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -229,8 +164,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record, journal, state version or volume left by an earlier, interrupted
-# run would be blamed on the steps below.
 for key in "${STATE_KEY}" "${JOURNAL_KEY}"; do
   assert_gone "precondition: ${key} already exists (left by an earlier run); destroy the stack first" \
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
@@ -278,20 +211,12 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 DEPLOY_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy.log" | tr '\n' ' ' | tr -s ' ')"
-# The premise: the replacement ran, then BadQueue failed the deploy. Both on
-# ONE line of the log. Captured first: a `grep | grep -q` pipe can SIGPIPE
-# under pipefail.
+# Capture first: a `grep | grep -q` pipe can SIGPIPE under pipefail.
 FAIL_LINES="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy.log" | grep -F "Failed to create" || true)"
 if ! grep -qF "BadQueue" <<<"${FAIL_LINES}"; then
   echo "[verify] FAIL: precondition -- the deploy did not fail on BadQueue's create (output above)" >&2
   exit 1
 fi
-# The symptom first, before anything this run's new volume id is read from:
-# pre-#6463 the deploy snapshotted and deleted the old volume inline, and the
-# rollback re-created it under ANOTHER id, which would also trip the
-# one-new-volume precondition below. AWS first: the old volume was never sent
-# its delete (the same VolumeId, so re-adopted, not re-created), and no
-# snapshot of it was taken.
 STATE_V2="$(volume_state "${VOL_1}")"
 if [ "${STATE_V2}" != "available" ]; then
   echo "[verify] FAIL: ${VOL_1} is '${STATE_V2}' after step 2 (expected available, re-adopted under the same VolumeId) -- go-to-k/cdkd#6463: under UpdateReplacePolicy: Snapshot the old volume's delete must wait for the cleanup phase, which a failed deploy never reaches, so the rollback re-adopts it instead of re-creating it empty (output above)" >&2
@@ -306,7 +231,6 @@ if [ -n "${LEFT_SNAPS_1}" ]; then
   echo "[verify] FAIL: a snapshot of ${VOL_1} was taken although the rollback re-adopted it -- go-to-k/cdkd#6463: no snapshot may be taken before the create, and the cleanup phase never ran: ${LEFT_SNAPS_1}" >&2
   exit 1
 fi
-# The new volume: the one other id the state versions of this run recorded.
 VERSION_VOLS="$(state_version_volumes)"
 VOL_NEW="$(printf '%s\n' "${VERSION_VOLS}" | grep -vxF "${VOL_1}" || true)"
 if [ "$(printf '%s\n' "${VOL_NEW}" | grep -c .)" != "1" ]; then
@@ -318,18 +242,11 @@ if ! wait_volume_gone "${VOL_NEW}"; then
   echo "[verify] FAIL: the replacement ${VOL_NEW} still exists after the rollback re-adopted ${VOL_1}" >&2
   exit 1
 fi
-# The rollback deletes the NEW copy with a plain delete: rollbackFinalSnapshotId
-# (src/deployment/rollback-executor/messages.ts) returns no identifier for a
-# pre-delete-snapshot type, and nothing on the rollback path takes a
-# pre-delete snapshot of it.
 LEFT_SNAPS_NEW="$(snapshots_of "${VOL_NEW}")"
 if [ -n "${LEFT_SNAPS_NEW}" ]; then
   echo "[verify] FAIL: a snapshot of the rolled-back ${VOL_NEW} exists (the rollback deletes a pre-delete-snapshot type's new copy plainly): ${LEFT_SNAPS_NEW}" >&2
   exit 1
 fi
-# The route. Sentinel: the EBS snapshot helper's line names the snapshot it
-# creates or resumes (`Creating final snapshot snap-... for Vol (vol-...)`,
-# final-snapshot/ebs.ts), so it names the regression outright.
 if grep -qF "final snapshot snap-" <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: the failed deploy logged a final snapshot -- go-to-k/cdkd#6463: the old volume's snapshot belongs to the cleanup phase, and the rollback takes none (output above)" >&2
   exit 1
@@ -359,10 +276,6 @@ if [ "$(printf '%s' "${STATE_2}" | jq '.resources | has("BadQueue")')" != "false
   echo "[verify] FAIL: state records BadQueue after the rollback" >&2
   exit 1
 fi
-# The clean rollback keeps a failed-only segment for the failed CREATE
-# (settleJournalAfterCleanRollback, src/deployment/deploy-engine/rollback/
-# settle.ts, kept for `cdkd rollback --revert-failed`): no completed operation
-# is left to replay, and the failed one is BadQueue.
 JOURNAL_LEFT="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)" \
   || { echo "[verify] FAIL: could not read the journal ${JOURNAL_KEY} after the rollback" >&2; exit 1; }
 JOURNAL_SHAPE="$(printf '%s' "${JOURNAL_LEFT}" | jq -c '[([.segments[]?.operations[]?] | length), [.segments[]?.failedOperations[]?.logicalId]]')"
@@ -413,14 +326,11 @@ if [ "${SNAP_TAG}" != "${VOL_1}" ]; then
   echo "[verify] FAIL: the snapshot ${SNAPS_3} carries ${SNAPSHOT_TAG_KEY}='${SNAP_TAG}' (expected ${VOL_1}: the snapshot cdkd takes)" >&2
   exit 1
 fi
-# AWS's own clock: the snapshot was started after the new volume existed, so
-# none was taken before the create.
 VOL_3_CREATED="$(aws ec2 describe-volumes --volume-ids "${VOL_3}" --query 'Volumes[0].CreateTime' --output text)"
 if [ -z "${SNAP_START}" ] || [ -z "${VOL_3_CREATED}" ] || ! [[ "${SNAP_START}" > "${VOL_3_CREATED}" ]]; then
   echo "[verify] FAIL: the snapshot ${SNAPS_3} started at '${SNAP_START}', not after the new volume ${VOL_3} was created at '${VOL_3_CREATED}' -- go-to-k/cdkd#6463: the snapshot belongs to the deferred delete" >&2
   exit 1
 fi
-# The log's order: the deferral, the cleanup pass, the snapshot, the delete.
 line_of() { # usage: line_of <fixed text>  (first matching line number, or empty)
   grep -nF "$1" <<<"${OK_PLAIN}" | head -1 | cut -d: -f1 || true
 }

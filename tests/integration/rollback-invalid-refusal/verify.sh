@@ -1,56 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh -- a rollback whose revert AWS refuses as an invalid request names
-# the ways out (`cdkd deploy`, `--orphan`) instead of only "re-run the
-# rollback" (issue #8470, a recurrence of #7747).
-#
-# Phases (stack CdkdRollbackInvalidRefusalExample: keyspace `Ks`, table `Tbl`):
-#   1. Baseline deploy: Tbl has regular columns `name` and `score`.
-#   2. `CDKD_TEST_UPDATE=fail deploy --no-rollback`: creates KMS key `Key`,
-#      updates Tbl in place (adds column `tags`, encryption with Key), then the
-#      `Failing` queue's create fails. The journal is kept.
-#   3. `cdkd rollback --force`: Keyspaces refuses Tbl's revert ("Drop column is
-#      not supported"), so Key is kept for Tbl. Exit 2, the journal kept, and
-#      the messages name `cdkd deploy` and `--orphan Tbl`; neither says that a
-#      re-run reverts Tbl or retries the rollback. Before #8470 both did.
-#   4. `cdkd rollback --force --orphan Tbl`: Tbl is left with column `tags`,
-#      Key is kept for it (#8469), exit 2, the journal gone.
-#   5. Destroy; the keyspace is gone and Key is pending deletion.
-#
-# Then the same refusal inside a nested stack (issue #8488; stack
-# CdkdRollbackInvalidRefusalNested, nested row `Child` holding keyspace `Ks`
-# and table `Tbl`):
-#   6. Baseline deploy.
-#   7. `CDKD_TEST_UPDATE=fail deploy --no-rollback`: the child's Tbl gets column
-#      `tags`, then the parent's `Failing` queue's create fails.
-#   8. `cdkd rollback --force`: Keyspaces refuses the child's column drop, the
-#      nested row fails, exit 2, and the tail names the child's refusal and a
-#      deploy of the top-level stack, never "re-run the rollback to retry".
-#   9. The named way out, `CDKD_TEST_UPDATE=forward deploy`, succeeds and
-#      settles the journal.
-#  10. Destroy; the keyspace is gone.
-#
-# Region: AWS_REGION (default us-east-1).
-# SAFETY NOTE: every delete is scoped to this fixture's stack name, its fixed
-# keyspace name, and the key id its own state recorded.
-# Runs `cdkd rollback`, which reads the rollback journal: give it its own
-# state bucket.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (its own)
-#   AWS_REGION   -- defaults to us-east-1
+# Needs its own state bucket: `cdkd rollback` reads the rollback journal.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The aws-first guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -165,7 +118,6 @@ state_field() { # usage: state_field <jq path under .resources>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r ".resources$1"
 }
 
-# Tbl's live regular and key columns, sorted, space-separated.
 table_columns() {
   aws keyspaces get-table --keyspace-name "${KEYSPACE}" --table-name items \
     --query "join(' ', sort(schemaDefinition.allColumns[].name || \`[]\`))" --output text
@@ -185,18 +137,12 @@ expect_no_line() { # usage: expect_no_line <what> <fixed string> <text>
   fi
 }
 
-# ---------------------------------------------------------------------------
-# PHASE 1: baseline
-# ---------------------------------------------------------------------------
 echo "[verify] phase 1: baseline deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes </dev/null
 expect_eq "baseline: Tbl's columns" "$(table_columns)" "id name score"
 echo "[verify] phase 1 ok"
 
-# ---------------------------------------------------------------------------
-# PHASE 2: a failing --no-rollback deploy adds a column and moves Tbl onto Key
-# ---------------------------------------------------------------------------
 echo "[verify] phase 2: CDKD_TEST_UPDATE=fail deploy --no-rollback (expected to fail)"
 set +e
 d_out=$(CDKD_TEST_UPDATE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -220,9 +166,6 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/nu
   || { echo "[verify] FAIL: the --no-rollback deploy kept no journal" >&2; exit 1; }
 echo "[verify] phase 2 ok: Key=${KEY_ID}"
 
-# ---------------------------------------------------------------------------
-# PHASE 3: cdkd rollback: Keyspaces refuses for good; the ways out are named
-# ---------------------------------------------------------------------------
 echo "[verify] phase 3: cdkd rollback --force (Tbl's revert refused for good)"
 set +e
 rb_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -231,7 +174,6 @@ rb_rc=$?
 set -e
 rb_plain="$(printf '%s' "${rb_out}" | sed 's/\x1b\[[0-9;]*m//g')"
 echo "${rb_plain}" | sed 's/^/  /'
-# Sentinels: the failure summary and AWS's own refusal (independent markers).
 expect_line "no failure summary (wording drift?)" "Rollback completed with [0-9]+ failed operation" "${rb_plain}"
 expect_line "Keyspaces did not refuse the column drop" "Drop column is not supported" "${rb_plain}"
 expect_line "the kept Key's line does not name the refusal" \
@@ -248,9 +190,6 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" >/dev/nu
   || { echo "[verify] FAIL: the failed rollback dropped its journal" >&2; exit 1; }
 echo "[verify] phase 3 ok"
 
-# ---------------------------------------------------------------------------
-# PHASE 4: the named way out: --orphan Tbl keeps Key for it
-# ---------------------------------------------------------------------------
 echo "[verify] phase 4: cdkd rollback --force --orphan Tbl"
 set +e
 ob_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -268,9 +207,6 @@ assert_gone "the --orphan rollback left its journal behind" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 echo "[verify] phase 4 ok"
 
-# ---------------------------------------------------------------------------
-# PHASE 5: destroy
-# ---------------------------------------------------------------------------
 echo "[verify] phase 5: destroy ${STACK}"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --force </dev/null
@@ -288,9 +224,6 @@ assert_gone "journal ${JOURNAL_KEY} still exists after destroy" \
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
 echo "[verify] phase 5 ok"
 
-# ---------------------------------------------------------------------------
-# PHASES 6-10: the same refusal inside a nested stack (#8488)
-# ---------------------------------------------------------------------------
 NJOURNAL_KEY="cdkd/${NSTACK}/${REGION}/rollback-journal.json"
 NSTATE_KEY="cdkd/${NSTACK}/${REGION}/state.json"
 nested_columns() {
@@ -328,7 +261,6 @@ nr_rc=$?
 set -e
 nr_plain="$(printf '%s' "${nr_out}" | sed 's/\x1b\[[0-9;]*m//g')"
 echo "${nr_plain}" | sed 's/^/  /'
-# Sentinels: the failure summary and AWS's own refusal (independent markers).
 expect_line "no nested failure summary (wording drift?)" "Rollback completed with [0-9]+ failed operation" "${nr_plain}"
 expect_line "Keyspaces did not refuse the child's column drop" "Drop column is not supported" "${nr_plain}"
 expect_line "the tail does not name the child's refusal" \

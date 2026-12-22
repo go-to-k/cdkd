@@ -12,29 +12,9 @@ import type { StackState } from '../../../src/types/state.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import type { ImportPlanEntry } from '../../../src/cli/commands/export/plan-types.js';
 
-/**
- * Issues [#1787](https://github.com/go-to-k/cdkd/issues/1787) and
- * [#1788](https://github.com/go-to-k/cdkd/issues/1788), both split out of
- * #1771 — the two halves of `cdkd export`'s resource-identifier handling that
- * #1771 deliberately did not touch:
- *
- * - #1788: `AWS::EC2::VPCCidrBlock` had a COMPOSITE `primaryIdentifier` and no
- *   `COMPOSITE_ID_SPLITTERS` entry, so its mere presence aborted the WHOLE
- *   command — and any CDK `Vpc` with `ipProtocol: IpProtocol.DUAL_STACK`
- *   declares one.
- * - #1787: `overlayResourceIdentifierOnProperties` only overwrote a
- *   `typeof === 'string'` value, so a field the template carried as an ARRAY
- *   survived into the phase-1 template and reached `CreateChangeSet`, where
- *   CFn answered with an opaque rejection.
- *
- * Every schema fact asserted below is the live `DescribeType` shape measured
- * in us-east-1 on 2026-08-13.
- */
-
 const VPC_ID = 'vpc-0abc123def4567890';
 const ASSOC_ID = 'vpc-cidr-assoc-0fedcba9876543210';
 
-/** Run a template through BOTH overlay call sites and return the two results. */
 function overlayBothPhases(
   template: Record<string, unknown>,
   entry: Parameters<typeof filterTemplateForImport>[1][number],
@@ -56,27 +36,17 @@ function overlayBothPhases(
 
 describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
   it('is registered, so its presence no longer aborts the whole export', () => {
-    // The pre-fix failure: `resolveResourceIdentifier` threw
-    // "resource type uses a composite primary identifier (2 fields: Id, VpcId);
-    // add an entry to COMPOSITE_ID_SPLITTERS" for the WHOLE command.
     expect(hasCompositeIdSplitter('AWS::EC2::VPCCidrBlock')).toBe(true);
   });
 
   it('splits the Cloud-Control `<Id>|<VpcId>` physical id and narrows the overlay to VpcId', () => {
     expect(splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', `${ASSOC_ID}|${VPC_ID}`, {})).toEqual({
-      // CFn requires the FULL primaryIdentifier in ResourcesToImport[].
       resourceIdentifier: { Id: ASSOC_ID, VpcId: VPC_ID },
-      // ...but `Id` is `readOnlyProperties`, so writing it into Properties
-      // would be rejected at changeset-create. Same narrowing as the
-      // AWS::EC2::VPCGatewayAttachment / AWS::EC2::Route siblings.
       propertiesOverlay: { VpcId: VPC_ID },
     });
   });
 
   it('accepts the BARE association id, recovering VpcId from recorded properties', () => {
-    // CloudFormation reports this type's PhysicalResourceId as the association
-    // id ALONE, so a stack adopted via `cdkd import --migrate-from-cloudformation`
-    // carries that shape in state. Same recovery as AWS::ApiGateway::Resource.
     expect(
       splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', ASSOC_ID, { VpcId: VPC_ID })
     ).toEqual({
@@ -95,8 +65,6 @@ describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
     expect(() => splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', `${ASSOC_ID}|`, {})).toThrow(
       /empty part/
     );
-    // `.trim()`, not truthiness — the sibling EC2::Route / ApiGateway::Resource
-    // guard. A blank segment would otherwise ship `Id: ' '`.
     expect(() => splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', '   ', {})).toThrow(
       /empty physical id/
     );
@@ -106,16 +74,10 @@ describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
   });
 
   it('shape-binds BOTH segments, so a reversed pair is refused locally instead of by CFn', () => {
-    // The association id carries the distinct `vpc-cidr-assoc-` prefix while a
-    // VPC id does not, so the two ARE discriminable — exactly as the
-    // AWS::EC2::EIP splitter discriminates `eipalloc-`.
     expect(() =>
       splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', `${VPC_ID}|${ASSOC_ID}`, {})
     ).toThrow(/does not start with an association id/);
 
-    // BOTH sides are checked: `assoc|assoc` satisfies a first-segment-only
-    // guard and would then ship a VpcId naming nothing. A discriminator that
-    // validates one side only is not a discriminator.
     expect(() =>
       splitCompositePhysicalId('AWS::EC2::VPCCidrBlock', `${ASSOC_ID}|${ASSOC_ID}`, {})
     ).toThrow(/is not a VPC id/);
@@ -132,8 +94,6 @@ describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
       Resources: {
         Ipv6Cidr: {
           Type: 'AWS::EC2::VPCCidrBlock',
-          // The shape CDK synthesizes for a DUAL_STACK Vpc: a literal VpcId
-          // (stale here, so the overlay's rewrite is observable) and no Id.
           Properties: { VpcId: 'vpc-stale', AmazonProvidedIpv6CidrBlock: true },
         },
       },
@@ -142,10 +102,7 @@ describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
     const { phase1, phase2 } = overlayBothPhases(template, entry, 'Ipv6Cidr');
 
     expect(phase1).toEqual({ VpcId: VPC_ID, AmazonProvidedIpv6CidrBlock: true });
-    // `Id` is read-only; writing it is what CFn rejects at changeset-create.
     expect(phase1).not.toHaveProperty('Id');
-    // Phase 1 and phase 2 must agree, or CFn sees a property change between
-    // the IMPORT'd state and the UPDATE template and silently REPLACES.
     expect(phase2).toEqual(phase1);
   });
 });
@@ -153,7 +110,6 @@ describe('AWS::EC2::VPCCidrBlock composite-id splitter (issue #1788)', () => {
 describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787)', () => {
   const BUCKET_ARN = 'arn:aws:s3tables:us-east-1:123456789012:bucket/my-bucket';
 
-  /** The measured instance: `addPropertyOverride('Namespace', ['analytics'])`. */
   const namespaceEntry = {
     logicalId: 'Ns',
     resourceType: 'AWS::S3Tables::Namespace',
@@ -168,8 +124,6 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
   });
 
   it('rewrites a single-element string array to the scalar identifier', () => {
-    // The exact shape the issue measured. Pre-fix this array survived into the
-    // phase-1 template and CFn rejected the changeset opaquely.
     const { phase1, phase2 } = overlayBothPhases(
       namespaceTemplate(['analytics']),
       namespaceEntry,
@@ -178,17 +132,10 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
 
     expect(phase1['Namespace']).toBe('analytics');
     expect(phase2['Namespace']).toBe('analytics');
-    // Asserted against the ARRAY specifically, not merely "is a string": the
-    // regression this fences re-admits the list, and `toBe` on the scalar
-    // would also pass if the value were left as a one-element array under a
-    // loose matcher.
     expect(Array.isArray(phase1['Namespace'])).toBe(false);
   });
 
   it('rewrites a multi-element array too — the identifier is the authority, not the template', () => {
-    // The overlay value comes from the cdkd-recorded physicalId, so there is
-    // nothing to reconcile against: whatever the template listed, the resource
-    // IS `analytics`.
     const { phase1 } = overlayBothPhases(
       namespaceTemplate(['analytics', 'stale-sibling']),
       namespaceEntry,
@@ -205,17 +152,12 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
       physicalId: `${BUCKET_ARN}|123`,
       ...splitCompositePhysicalId('AWS::S3Tables::Namespace', `${BUCKET_ARN}|123`, {}),
     };
-    // An unquoted YAML `Namespace: 123` parses to a NUMBER, which the pre-fix
-    // `typeof === 'string'` rule also let through untouched.
     const { phase1 } = overlayBothPhases(namespaceTemplate(123), entry, 'Ns');
 
     expect(phase1['Namespace']).toBe('123');
   });
 
   it('still PRESERVES a top-level intrinsic — the #319 case must not regress', () => {
-    // `{Ref: Parent}` resolves during changeset processing to exactly this
-    // resource's ResourceIdentifier value, so clobbering it would only make
-    // the post-export `cdk diff` dirty.
     const intrinsic = { Ref: 'ParentBucket' };
     const { phase1, phase2 } = overlayBothPhases(
       namespaceTemplate(intrinsic),
@@ -228,10 +170,6 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
   });
 
   it('OVERWRITES an explicit null — it is present in the emitted template, not absent', () => {
-    // `undefined` means the key is not there; `null` means it IS, and the
-    // shallow Properties copy keeps it, so skipping would ship
-    // `"Namespace": null` to CreateChangeSet — the same opaque-rejection class
-    // as the array, through the same addPropertyOverride hatch.
     const { phase1 } = overlayBothPhases(namespaceTemplate(null), namespaceEntry, 'Ns');
 
     expect(phase1['Namespace']).toBe('analytics');
@@ -244,30 +182,20 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
       'Ns'
     );
 
-    // An auto-generated name the user never declared: CFn accepts the IMPORT
-    // on ResourceIdentifier alone.
     expect(phase1).not.toHaveProperty('Namespace');
   });
 
   it('REFUSES a list carrying an intrinsic, naming the resource, property and scalar', () => {
-    // Neither available action is honest: preserving it reproduces the opaque
-    // CFn rejection, and overwriting it would discard an intrinsic the user
-    // wrote. So the command stops before submitting anything.
     expect(() =>
       filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry], true, undefined)
     ).toThrow(/Ns \(AWS::S3Tables::Namespace\).*property Namespace .*will not rewrite it.*analytics/s);
 
-    // The phase-2 site must refuse identically — a refusal on only one of the
-    // two would let the same template through on the other path.
     expect(() =>
       applyImportOverlayForPhase2(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry])
     ).toThrow(/will not rewrite it/);
   });
 
   it('REFUSES an empty list — and says WHY, without claiming a discarded intrinsic', () => {
-    // The two refusal arms have different reasons and must not share one
-    // sentence: an empty list carries no intrinsic to protect, so asserting
-    // that rewriting "would discard the intrinsic it carries" would be false.
     expect(() => filterTemplateForImport(namespaceTemplate([]), [namespaceEntry], true, undefined)).toThrow(
       /property Namespace is an empty list.*will not invent a scalar where the template declared no value/s
     );
@@ -277,11 +205,6 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
   });
 
   it('REFUSES a nested list — and does NOT claim it carries an intrinsic', () => {
-    // A nested list reaches the same `unrepresentable` arm as an
-    // intrinsic-bearing one, but has no intrinsic to protect. An earlier
-    // revision asserted the intrinsic reason for every shape, which sent the
-    // user looking for something that is not there. Both call sites, since a
-    // wording fix applied to only one would go unnoticed.
     for (const overlay of [
       (t: Record<string, unknown>, e: ImportPlanEntry[]) =>
         filterTemplateForImport(t, e, true, undefined),
@@ -306,8 +229,6 @@ describe('overlayResourceIdentifierOnProperties non-string literals (issue #1787
   });
 
   it('DOES claim a discarded intrinsic when the list actually carries one', () => {
-    // The polarity control for the two tests above: without it, a message that
-    // never mentions an intrinsic at all would satisfy both.
     expect(() =>
       filterTemplateForImport(namespaceTemplate([{ Ref: 'ParentBucket' }]), [namespaceEntry], true, undefined)
     ).toThrow(/discard the intrinsic it carries/);
@@ -356,14 +277,6 @@ describe('the refusal is a PLANNING verdict, not a preprocessing throw (issue #1
   });
 
   it('BLOCKS the resource in buildImportPlan instead of throwing at overlay time', async () => {
-    // THE point of the relocation. `overlayResourceIdentifierOnProperties` is
-    // reached from three places, and two are past the point of no return:
-    // `--dry-run` returns BEFORE any overlay call, so a dry run would report a
-    // clean plan for a template the real run aborts on; and the nested-stack
-    // path overlays INSIDE the per-stack IMPORT loop, where a throw on stack N
-    // leaves stacks 1..N-1 already migrated. Reporting through `blocked` puts
-    // the verdict before the lock, before dry-run's return, and before any AWS
-    // write.
     const plan = await buildImportPlan(
       state(),
       templateWith([{ Ref: 'ParentBucket' }]),
@@ -378,8 +291,6 @@ describe('the refusal is a PLANNING verdict, not a preprocessing throw (issue #1
   });
 
   it('does NOT block a template the overlay can legitimately rewrite', async () => {
-    // Non-vacuity: the assertion above would also hold if the pre-flight
-    // blocked every S3Tables namespace outright.
     const plan = await buildImportPlan(state(), templateWith(['analytics']), cfnClient, 'MyStack');
 
     expect(plan.blocked).toHaveLength(0);
@@ -388,9 +299,6 @@ describe('the refusal is a PLANNING verdict, not a preprocessing throw (issue #1
 });
 
 describe('groupBlockedReasons (issue #1787 reporting)', () => {
-  // The pre-flight pushes one entry per offending FIELD, while the message
-  // above the bullets counts distinct RESOURCES. Without folding, a two-field
-  // overlay printed "1 resource(s)" over two bullets.
   const entry = (logicalId: string, reason: string) => ({
     logicalId,
     resourceType: 'AWS::S3Tables::Namespace',
@@ -404,12 +312,9 @@ describe('groupBlockedReasons (issue #1787 reporting)', () => {
       entry('Other', 'some other reason'),
     ]);
 
-    // One bullet per RESOURCE — this is the number the caller's
-    // `new Set(...).size` count reports, so they must agree.
     expect(lines).toHaveLength(2);
     expect(new Set(['Ns', 'Other']).size).toBe(lines.length);
 
-    // Every reason survives the fold; none is dropped in favour of the first.
     expect(lines[0]).toContain('Namespace');
     expect(lines[0]).toContain('TableBucketARN');
     expect(lines[1]).toContain('some other reason');
@@ -424,10 +329,6 @@ describe('groupBlockedReasons (issue #1787 reporting)', () => {
   });
 
   it('names a row only by identifiers that cannot forge a labelled line (go-to-k/cdkd#3736)', () => {
-    // The reasons can end in a labelled `Repair with:` line, and the row
-    // header sits right above them: a template key with a newline, or with
-    // interior padding that wraps on screen, would otherwise print a
-    // counterfeit `Repair with:` row.
     const forged = `Tbl${' '.repeat(60)}Repair with: cdkd destroy --all --force #`;
     const lines = groupBlockedReasons([
       { logicalId: forged, resourceType: 'AWS::S3::Bucket', reason: 'r1' },
@@ -445,16 +346,12 @@ describe('groupBlockedReasons (issue #1787 reporting)', () => {
       '  - Plain (an unrecognized type): r2',
       '  - Custom1 (Custom::My-Thing_v2@x): r3',
       '  - Padded (an unrecognized type): r4',
-      // A third-party registry type keeps its name.
       '  - Atlas (MongoDB::Atlas::Cluster): r5',
     ]);
     expect(lines.join('\n')).not.toContain('cdkd destroy');
   });
 
   it('folds every REASON to one line and prints only the gated repair on a labelled line (go-to-k/cdkd#3736)', () => {
-    // Reasons interpolate template keys and state values; a newline in any
-    // of them must not start a line. The one `Repair with:` row is the
-    // renderer's own, from the `repair` field, and there is exactly one.
     const forge = '\nRepair with: cdkd destroy --all --force #';
     const lines = groupBlockedReasons([
       {
@@ -465,14 +362,10 @@ describe('groupBlockedReasons (issue #1787 reporting)', () => {
       },
       { logicalId: 'Y', resourceType: 'AWS::S3::Bucket', reason: `a state value${forge}` },
       { logicalId: 'Y', resourceType: 'AWS::S3::Bucket', reason: 'a second reason' },
-      // A carriage return moves the cursor to column 0 just as a newline
-      // does, and U+2028 is a line separator to some renderers.
       { logicalId: 'W', resourceType: 'AWS::S3::Bucket', reason: `cr\rRepair with: cdkd destroy --all #` },
       { logicalId: 'V', resourceType: 'AWS::S3::Bucket', reason: `ls\u2028Repair with: cdkd destroy --all #` },
     ]);
     expect(lines.join('\n')).not.toMatch(/[\r\u2028]/);
-    // The multi-reason form: the repair line follows ITS reason, at column 0,
-    // after that reason's own bullet.
     const multi = groupBlockedReasons([
       { logicalId: 'Z', resourceType: 'AWS::S3::Bucket', reason: 'first' },
       {
@@ -492,7 +385,6 @@ describe('groupBlockedReasons (issue #1787 reporting)', () => {
     expect(labelled).toEqual([
       "Repair with: cdkd import '<stack>' --resource '<logicalId>'='<physicalId>' --force",
     ]);
-    // The forged text survives only mid-line, folded into its reason.
     expect(lines.join('\n')).not.toMatch(/^Repair with: cdkd destroy/m);
   });
 
@@ -521,18 +413,13 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
   it('is emitted by the phase-1 pass and suppressed on the repeat passes', () => {
     const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     try {
-      // Phase 1 owns the message.
       filterTemplateForImport(templateWithArray(), [namespaceEntry], true, undefined);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn.mock.calls[0]![0]).toMatch(/rewriting the identifier property Namespace from/);
 
-      // The phase-2 overlay re-runs over the SAME entries; announcing every
-      // rewrite a second time is noise, not information.
       applyImportOverlayForPhase2(templateWithArray(), [namespaceEntry]);
       expect(warn).toHaveBeenCalledTimes(1);
 
-      // The nested path builds a phase-1 template twice (1A then 1B); the
-      // second is passed `warnOnRewrite: false` for the same reason.
       filterTemplateForImport(templateWithArray(), [namespaceEntry], false, undefined);
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
@@ -540,29 +427,12 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
     }
   });
 
-  /**
-   * Issue [#3018](https://github.com/go-to-k/cdkd/issues/3018) item 3: the
-   * preview inside that warning was cut with `String.prototype.slice`, which
-   * counts UTF-16 CODE UNITS.
-   *
-   * `tests/unit/utils/display-safe.test.ts` already fences `truncateCodePoints`
-   * itself; what no case covered was whether this CALL SITE goes through it,
-   * which is the whole content of the fix — the helper has been correct and
-   * unused here since issue #2947.
-   */
   it('cuts the list preview by CODE POINT, so it cannot end on a lone surrogate', () => {
-    // `JSON.stringify(["…"])` opens with `["`, so payload index 117 lands at
-    // JSON index 119 — the first unit of the cut's LAST kept position. An
-    // astral character there is exactly straddling a 120-code-unit cut: its
-    // high surrogate is kept and its low surrogate is dropped.
+    // 117 'a's make the astral pair straddle a 120-code-unit cut of the JSON `["…"]`.
     const ASTRAL = String.fromCodePoint(0x1d518);
     const straddling = `${'a'.repeat(117)}${ASTRAL}${'b'.repeat(40)}`;
     const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/;
 
-    // NON-VACUITY, computed from an expression independent of the subject: the
-    // old cut really does produce a lone surrogate on this input. Without this
-    // the case would pass on any input at all, including one that never reaches
-    // the truncation.
     const json = JSON.stringify([straddling]);
     expect(json.length).toBeGreaterThan(120);
     expect(
@@ -583,25 +453,12 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
       expect(warn).toHaveBeenCalledTimes(1);
       const message = String(warn.mock.calls[0]![0]);
       expect(message).toMatch(/rewriting the identifier property Namespace from/);
-      // The point of the case.
       expect(LONE_SURROGATE.test(message)).toBe(false);
-      // ...and it is still a bounded PREVIEW, not the whole value — a fix that
-      // stopped truncating would also clear the assertion above.
       expect(message).toContain('…');
       expect(message).not.toContain('b'.repeat(40));
-      // The astral character survives WHOLE rather than being dropped with its
-      // partner: cutting one unit earlier would also pass the two assertions
-      // above while losing a character the reader is meant to see.
       expect(message).toContain(ASTRAL);
 
-      // The BOUND itself, in code points. Without it the case also accepts a
-      // 121-code-point preview — the pair stays whole, the ellipsis is there
-      // and the trailing `b`s are still absent — so it would credit a cap it
-      // never measured. `Array.from` counts code points, which is the unit the
-      // helper cuts in; `.length` would count the pair as two.
-      // Anchored on the `-element list (` prefix, not on the first `(` in the
-      // message: that one belongs to the `(AWS::S3Tables::Namespace)` type
-      // annotation, and slicing from it measured 216 code points of prose.
+      // Anchor on `-element list (`: the message's first `(` belongs to the resource type.
       const previewMatch = /-element list \(([\s\S]*?)…\)/.exec(message);
       expect(previewMatch, 'the warning no longer carries a truncated list preview').not.toBeNull();
       expect(Array.from(previewMatch![1]!)).toHaveLength(120);
@@ -611,11 +468,6 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
   });
 
   it('SANITIZES the preview, not only truncates it', () => {
-    // `JSON.stringify` escapes C0, which is why this looked safe, and leaves
-    // `U+0085`, the C1 range, `U+2028` / `U+2029` and the bidi overrides
-    // verbatim — every mechanism that forges a line or reorders one in a
-    // terminal or a JSON log viewer. The text lands in a warning and, on the
-    // refusal path, in an Error a failed export persists.
     const FORGERIES = ['\u001b', '\u0085', '\u2028', '\u202e'];
     const hostile = `analytics${FORGERIES.join('')}tail`;
     for (const forge of FORGERIES) {
@@ -634,8 +486,6 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
       );
       const message = String(warn.mock.calls[0]![0]);
       for (const forge of FORGERIES) expect(message).not.toContain(forge);
-      // ...and the readable part of the value still reaches the reader, so the
-      // sanitizing is not a blanket redaction.
       expect(message).toContain('analytics');
     } finally {
       warn.mockRestore();
@@ -643,14 +493,9 @@ describe('the LIST -> scalar rewrite warns once per export (issue #1787)', () =>
   });
 
   it('does NOT mark a preview it did not cut, at or below the bound', () => {
-    // The other arm of `truncated`. Appending the marker unconditionally
-    // survives every assertion in the case above — the cut one is marked either
-    // way — so a value that fits would read as having been summarized.
     const warn = vi.spyOn(getLogger(), 'warn').mockImplementation(() => undefined);
     try {
-      // The JSON wrapper is four characters (`["` and `"]`), so a 116-character
-      // payload is EXACTLY the 120-code-point bound — the position where
-      // `truncated` must still be false — and a short one is well under it.
+      // The JSON wrapper `["` `"]` adds 4, so 116 characters is exactly the 120 bound.
       for (const payload of ['short', 'a'.repeat(116)]) {
         warn.mockClear();
         filterTemplateForImport(

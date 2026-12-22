@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#8798: an Omics workflow and workflow version whose WDL input has
-# no description update in place (Description, Tags, a kept Description removal)
-# on the Cloud Control route, where every Cloud Control patch is refused over the
-# read model's ParameterTemplate. Before the fix, phase 2's deploy failed.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and pass as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -35,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -51,14 +38,12 @@ assert_gone "refusing to reuse existing state" aws s3api head-object --bucket "$
 assert_gone "stack is locked" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 
 WF=""
-# The workflow name carries this run's token, so the sweep below deletes only this run's workflow.
 export CDKD_RUN_TOKEN="r$(date +%s)$$"
 cleanup() {
   if [ "${CLEANED_UP:-0}" = 1 ]; then return 0; fi
   CLEANED_UP=1
   echo "==> Cleaning up test stack"
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes || echo "WARN: check remaining stack resources" >&2
-  # This run's workflow, if state no longer tracks it (a failed create).
   local id
   for id in $(aws omics list-workflows --name "${STACK}-wf-${CDKD_RUN_TOKEN}" --output json 2>/dev/null |
     jq -r --arg n "${STACK}-wf-${CDKD_RUN_TOKEN}" '.items[]? | select(.name == $n) | .id'); do
@@ -100,7 +85,6 @@ WFV_ARN="$(jq -er '.outputs.VersionArn' <<<"${STATE_1}")"
 for id in Wf WfV; do
   expect "${id} provisionedBy" "$(jq -r --arg l "${id}" '.resources[$l].provisionedBy // "<absent>"' <<<"${STATE_1}")" cc-api
 done
-# The premise: the read model holds the empty parameter description Cloud Control's schema refuses.
 for pair in "AWS::Omics::Workflow ${WF}" "AWS::Omics::WorkflowVersion ${WFV_ARN}"; do
   set -- ${pair}
   MODEL="$(aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --query ResourceDescription.Properties --output text)" ||
@@ -127,7 +111,6 @@ deploy 3
 for read in wf wfv; do
   expect "phase 3 ${read} description" "$(${read} | jq -r .description)" d2
 done
-# The record follows the template: Description is gone from both, though AWS keeps it.
 for id in Wf WfV; do
   expect "phase 3 ${id} recorded Description" "$(state | jq -r --arg l "${id}" '.resources[$l].properties | if type != "object" then "no properties" elif has("Description") then "present" else "absent" end')" absent
 done

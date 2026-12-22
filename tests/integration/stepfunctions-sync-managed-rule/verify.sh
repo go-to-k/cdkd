@@ -1,38 +1,10 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS test for issue #6081: the FIRST deploy of a Step
-# Functions `.sync` (RUN_JOB) integration in an account and region, where the
-# integration's EventBridge managed rule does not exist yet. CreateStateMachine
-# then checks that the role may create the rule, and the grant cdkd created
-# ~0.2s earlier has not propagated: AWS answers "is not authorized to create
-# managed-rule" for ~10s. Before the fix cdkd failed and rolled back.
-#
-# Steps:
-#   1. install + build cdkd (root) + install fixture deps
-#   2. delete the Batch `.sync` managed rule so the deploy is a FIRST deploy
-#      (no other fixture uses Batch `.sync`). Integ-account only: a Batch
-#      `.sync` execution running elsewhere in the account and region while
-#      the rule is absent would stop receiving its job-completion events.
-#      Step Functions creates the rule at CreateStateMachine (step 3)
-#   3. cdkd deploy --verbose; report whether the managed-rule window was hit
-#   4. assert the state machine exists on AWS
-#   5. cdkd destroy --force; assert the state machine, its role and the cdkd
-#      state are gone
-#   6. delete the managed rule the deploy created, restoring step 2's state
-#
-# Auto-resolves AWS account ID + state bucket. Run from anywhere.
+# Integ account only: deleting the Batch `.sync` managed rule stops job events for running
+# executions.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: without it a forgotten description runs `lambda ...`, and "command not found"
+# passes as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -80,8 +51,6 @@ if [ ! -d node_modules ]; then
   pnpm install --ignore-workspace
 fi
 
-# Removes the Batch `.sync` managed rule (its targets first). Best-effort: a
-# rule that is already absent is the goal state.
 delete_managed_rule() { (
   set +eu
   local ids
@@ -118,7 +87,6 @@ echo "[verify]   ✓ ${MANAGED_RULE} absent"
 
 echo "[verify] step 3: cdkd deploy ${STACK}"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose 2>&1 | tee "${DEPLOY_LOG}"
-# The window is IAM propagation, so a run can miss it; report which happened.
 if grep -F "is not authorized to create managed-rule" "${DEPLOY_LOG}" > /dev/null; then
   echo "[verify]   ✓ CreateStateMachine hit the managed-rule window and cdkd retried through it (#6081 path)"
 else
@@ -140,8 +108,6 @@ echo "[verify]   ✓ state machine ${SM_ARN} (role ${ROLE_NAME})"
 
 echo "[verify] step 5: cdkd destroy"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
-# DeleteStateMachine is asynchronous: describe answers status DELETING for a
-# while before StateMachineDoesNotExist.
 for _ in $(seq 1 30); do
   if gone_probe aws stepfunctions describe-state-machine --state-machine-arn "${SM_ARN}" --region "${REGION}"; then
     break

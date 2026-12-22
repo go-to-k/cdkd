@@ -1,29 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Cloud Control route for nested members the SDK route
-# cannot send (issue 6690) on AWS::Route53::HostedZone, and the SDK route for
-# CloudFront OriginHttpVersion once the SDK models it (issue 6932).
-#
-# Phases: deploy plain on the SDK route -> add the members: the deploy says why
-# the zone routes, it moves to Cloud Control on the SAME id; the distribution
-# stays on the SDK provider, which sends and reads back OriginHttpVersion ->
-# drift clean -> recreate the distribution on Cloud Control (the record an
-# older cdkd left) -> its next change returns it to the SDK provider, same id,
-# member kept -> remove the members: the zone stays on Cloud Control, which
-# clears it; the SDK provider clears the distribution's -> a plain change
-# returns the zone to the SDK provider, same id -> destroy + gone-probes.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: else `assert_gone aws ...` with no description hits "command not found", which
+# passes as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -44,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSdkUnmodelledNestedRouteExample"
@@ -62,7 +41,6 @@ load_state() {
   [ -n "${STATE_JSON}" ] || { echo "FAIL: state.json unreadable at ${STATE_KEY}" >&2; exit 1; }
 }
 
-# A missing record would make every assertion read `null` and pass vacuously.
 record() { # usage: record <logicalId> <jq-expression-over-the-resource-object>
   printf '%s' "${STATE_JSON}" | jq -e --arg k "$1" '.resources[$k]' >/dev/null || {
     echo "FAIL: no state resource $1" >&2
@@ -83,7 +61,7 @@ assert_id() { # usage: assert_id <phase-label> <logicalId> <expected-physical-id
   [ "${pid}" = "$3" ] || { echo "FAIL: $1: $2 PHYSICAL ID CHANGED: $3 -> ${pid} (the route move replaced it)" >&2; exit 1; }
 }
 
-# The AWS CLI's models lag these members too, so Cloud Control reads them.
+# Read through Cloud Control: the AWS CLI's models lag these members.
 cc_props() { # usage: cc_props <type> <identifier>
   aws cloudcontrol get-resource --region "${REGION}" --type-name "$1" --identifier "$2" \
     --query ResourceDescription.Properties --output text
@@ -102,9 +80,6 @@ live_origin_http() { # usage: live_origin_http <distribution-id>
   printf '%s' "${props}" | jq -r '.DistributionConfig.Origins[0].CustomOriginConfig.OriginHttpVersion // "absent"'
 }
 
-# What the provider's own read-back (the snapshot drift compares against)
-# recorded for the member. A record without the snapshot fails rather than
-# reading "absent".
 assert_observed_origin_http() { # usage: assert_observed_origin_http <phase-label> <http1.1|absent>
   local got
   [ "$(record "${DIST}" '.observedProperties | type')" = "object" ] ||
@@ -113,8 +88,6 @@ assert_observed_origin_http() { # usage: assert_observed_origin_http <phase-labe
   [ "${got}" = "$2" ] || { echo "FAIL: $1: ${DIST}'s read-back holds OriginHttpVersion '${got}', expected '$2'" >&2; exit 1; }
 }
 
-# The authorizer's first audience, read through Cloud Control (the AWS CLI's
-# model may predate jwtConfiguration).
 live_jwt_audience() { # usage: live_jwt_audience <rest-api-id> <authorizer-id>
   local props
   props=$(cc_props AWS::ApiGateway::Authorizer "$1|$2") || return 1
@@ -150,7 +123,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -207,15 +179,11 @@ assert_jwt "phase 1 (JWT authorizer created on the SDK route)" a
 GR=$(live_guardrail "${ZID}") || { echo "FAIL: phase 1: cannot read zone ${ZID} through Cloud Control" >&2; exit 1; }
 [ "${GR}" = "DISABLED" ] || { echo "FAIL: phase 1: zone ${ZID} starts with NS_OCCLUSION_CHECK ${GR}, not DISABLED" >&2; exit 1; }
 HV=$(live_origin_http "${DID}") || { echo "FAIL: phase 1: cannot read distribution ${DID} through Cloud Control" >&2; exit 1; }
-# The witness: an origin that never set it reads it ABSENT, so http1.1 later
-# can only be the value cdkd sent.
 [ "${HV}" = "absent" ] || { echo "FAIL: phase 1: distribution ${DID} starts with OriginHttpVersion '${HV}', so http1.1 could not witness the send" >&2; exit 1; }
 echo "    OK: all on the SDK route (zone ${ZID}, distribution ${DID}, JWT authorizer ${AID})"
 
 echo "==> Phase 2: add the members -- the zone moves to Cloud Control; the distribution stays on the SDK provider"
 deploy route "${LOG_DIR}/route.log"
-# The user is told why. Sentinel: the route line must also carry the reason,
-# so a reworded reason fails here instead of passing on the route line alone.
 line=$(grep -F "${ZONE} (" "${LOG_DIR}/route.log" | grep -F 'routing via Cloud Control API' || true)
 [ -n "${line}" ] || { echo "FAIL: phase 2: the deploy never said ${ZONE} routes via Cloud Control" >&2; exit 1; }
 reason="ChangeGuardrails is not sent by cdkd's SDK provider"
@@ -257,14 +225,11 @@ done
 echo "    OK: zone, distribution and JWT authorizer clean (rc=0)"
 
 echo "==> Phase 4: recreate the distribution on Cloud Control -- the record a cdkd before issue 6932 left"
-# CloudFront::Distribution is in STATEFUL_TYPES, so cdkd refuses to recreate it
-# without --force-stateful-recreation. It holds no data here.
 SDK_DID="${DID}"
 env CDKD_TEST_PHASE=route \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     --recreate-via-cc-api "${DIST}" --force-stateful-recreation --yes 2>&1 | tee "${LOG_DIR}/recreate.log"
 load_state
-# Without this every assertion of phase 5 would be vacuous.
 assert_layer "phase 4" "${DIST}" cc-api
 DID=$(record "${DIST}" '.physicalId')
 [ "${DID}" != "${SDK_DID}" ] || { echo "FAIL: phase 4: the recreate kept ${DIST}'s id ${SDK_DID}" >&2; exit 1; }
@@ -283,8 +248,6 @@ grep -F "${DIST} (" "${LOG_DIR}/return.log" | grep -qF 'returning to the SDK pro
 load_state
 assert_layer "phase 5" "${DIST}" sdk
 assert_id "phase 5" "${DIST}" "${DID}"
-# Still declaring ChangeGuardrails, the zone stays on Cloud Control for its
-# comment change.
 assert_layer "phase 5" "${ZONE}" cc-api
 assert_id "phase 5" "${ZONE}" "${ZID}"
 assert_comments "phase 5" c
@@ -296,8 +259,6 @@ echo "    OK: distribution back on the SDK route, same id, OriginHttpVersion htt
 echo "==> Phase 6: remove the members -- the zone's Cloud Control and the distribution's SDK provider clear them"
 deploy removal "${LOG_DIR}/removal.log"
 load_state
-# The SDK provider cannot unset what it cannot send: the zone's removal
-# deploy is Cloud Control's.
 assert_layer "phase 6" "${ZONE}" cc-api
 assert_layer "phase 6" "${DIST}" sdk
 assert_id "phase 6" "${ZONE}" "${ZID}"

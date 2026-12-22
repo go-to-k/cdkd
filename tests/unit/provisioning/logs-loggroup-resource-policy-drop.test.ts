@@ -1,24 +1,3 @@
-/**
- * `AWS::Logs::LogGroup.ResourcePolicyDocument` declaration guard
- * (issue [#1412](https://github.com/go-to-k/cdkd/issues/1412)).
- *
- * The property used to sit in `LogsLogGroupProvider.handledProperties` purely
- * to keep the log group off the Cloud Control fallback path — the `create()`
- * site said so outright — while nothing wired it. A template setting it
- * therefore deployed with the policy silently discarded.
- *
- * It has no `CreateLogGroup` / `PutRetentionPolicy` counterpart: the value maps
- * to the separate `AWS::Logs::ResourcePolicy` type, whose `PutResourcePolicy`
- * API is ACCOUNT-wide rather than per-log-group, so owning it from this
- * provider would require inventing an ownership/lifecycle answer (which policy
- * name to claim, what to do on delete, how to reconcile two log groups with
- * conflicting documents). Managing the sibling resource is a separate feature.
- *
- * The fix declares the drop instead, which turns the invisible loss into the
- * #614 routing signal: a log group whose template sets it is provisioned
- * through Cloud Control API, where AWS's own resource handler applies the
- * policy. Each test below fails against the pre-fix declaration.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 
 const mockSend = vi.fn();
@@ -65,7 +44,6 @@ describe('AWS::Logs::LogGroup ResourcePolicyDocument (issue #1412)', () => {
     const handled = provider.handledProperties.get(RESOURCE_TYPE);
     expect(handled, 'LogsLogGroupProvider must declare handled properties').toBeDefined();
     expect([...handled!]).not.toContain(PROPERTY);
-    // Everything this provider genuinely wires stays declared.
     expect([...handled!]).toEqual(
       expect.arrayContaining([
         'LogGroupName',
@@ -122,13 +100,7 @@ describe('AWS::Logs::LogGroup ResourcePolicyDocument (issue #1412)', () => {
   });
 
   it('does not opt out of the Cloud Control fallback, so no template is hard-rejected', () => {
-    // The #614 viability guard throws pre-flight when an SDK-unwired type cannot
-    // be CC-routed. Declaring the drop is only the honest answer while that
-    // route stays available — pin it so a later `disableCcApiFallback` addition
-    // cannot silently convert this into a hard reject.
-    // Indexed through a record view on purpose: the provider class does not
-    // DECLARE `disableCcApiFallback` at all (that absence is the thing being
-    // pinned), so a direct property access does not type-check.
+    // Accessed through a record view because the class does not declare `disableCcApiFallback`.
     const provider = new LogsLogGroupProvider() as unknown as Record<string, unknown>;
     expect(provider['disableCcApiFallback']).toBeUndefined();
   });

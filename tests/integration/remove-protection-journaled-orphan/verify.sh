@@ -1,65 +1,11 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#4678: `cdkd destroy --remove-protection` clears a
-# deletion-protected resource that only the rollback journal records.
-#
-#   1. Deploy the network stack (VPC, two subnets, a security group).
-#   2. `--no-rollback` deploy of the orphan stack: OrphanLb's CREATE fails after
-#      CreateLoadBalancer with deletion protection already on, its cleanup is
-#      refused, and the journal holds the ARN as a proven orphan.
-#   3. `cdkd destroy` WITHOUT the flag: the orphan's delete is refused, the
-#      destroy exits non-zero, and the journal, the load balancer and its
-#      protection are all still there.
-#   4. `cdkd destroy --remove-protection`: exits 0, the load balancer is gone,
-#      and so are the journal and the state. Before #4678 the sweep dropped the
-#      flag and this step failed exactly like step 3.
-#   5. Inject the same orphan again (step 2's deploy).
-#   6. `cdkd rollback` WITHOUT the flag: non-zero, the orphan and its journal
-#      entry are kept.
-#   7. `cdkd rollback --remove-protection`: exits 0, the load balancer and the
-#      journal are gone.
-#   8. `--no-rollback` deploy with COMPLETED_LB=1: CompletedLb's CREATE
-#      COMPLETES with deletion protection on, then FailLater fails, so state
-#      records the load balancer and the journal holds its completed CREATE.
-#   9. `cdkd rollback` WITHOUT the flag: non-zero, the load balancer, its
-#      protection, its state record and the journal are kept.
-#  10. `cdkd rollback --remove-protection`: exits 0, the load balancer, its
-#      state record and the journal are gone. Before the completed-CREATE half
-#      of #4678 the rollback's delete of a completed CREATE dropped the flag and
-#      this step failed exactly like step 9.
-#  11. Deploy the nested parent: its existing `Child` nested stack holds only
-#      ChildAnchor.
-#  12. `--no-rollback` deploy with NESTED_LB=1: the child's update creates
-#      NestedLb with deletion protection on and completes, then the parent's
-#      FailLater fails, so the parent's journal holds the Child row's completed
-#      UPDATE and the child's journal NestedLb's completed CREATE.
-#  13. `cdkd rollback <parent>` WITHOUT the flag: non-zero, the load balancer,
-#      its protection, the child's record of it and both journals are kept.
-#  14. `cdkd rollback <parent> --remove-protection`: exits 0, the load balancer,
-#      the child's record of it and both journals are gone. Before #4703 the
-#      child's revert dropped the flag and this step failed exactly like 13.
-#  15. Destroy the nested parent (and its child), then the network stack.
-#
-# The run lives under its OWN state prefix (STATE_PREFIX, unique per run): the
-# foreign-holder scan `--remove-protection` asks before stripping reads every
-# record under the prefix, and an unreadable one (a peer's newer state schema,
-# a legacy key) keeps the protection on. Here it sees only this run's stacks.
-# The trap deletes this prefix's objects, never anything under `cdkd/`.
-#
-# Run via: /run-integ remove-protection-journaled-orphan
-#         or: bash tests/integration/remove-protection-journaled-orphan/verify.sh
+# Needs its own STATE_PREFIX: an unreadable record under the prefix makes --remove-protection keep
+# protection on.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found pattern
+# and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -80,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 REGION="${AWS_REGION:-us-east-1}"
@@ -111,20 +56,15 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# Set only from what THIS run's AWS calls returned; the trap acts on nothing else.
+# Set only from what THIS run's AWS calls returned; the trap deletes nothing else.
 ORPHAN_LB_ARN=""
-# CompletedLb's ARN as this run's state recorded it (step 8).
 COMPLETED_LB_ARN=""
-# NestedLb's ARN as this run's child state or child journal recorded it (step 12).
 NESTED_LB_ARN=""
-# What the journal records for OrphanLb: the trap deletes it too, so cleanup
-# does not hang on the warning cdkd printed (the code under test) alone.
 JOURNALED_ARN=""
 ORPHAN_SUBNETS=""
 ORPHAN_SECURITY_GROUP=""
 RUN_LOG=""
-# Set just before this run's own deploy of each stack: a pre-flight FAIL (a
-# peer's run holding these keys) must leave the peer's stacks alone.
+# Set just before this run's own deploy, so a pre-flight FAIL leaves a peer run's stacks alone.
 DEPLOYED_NET=""
 DEPLOYED_ORPHAN=""
 DEPLOYED_NESTED=""
@@ -134,16 +74,12 @@ lb_protection() { # usage: lb_protection <arn>
     --query "Attributes[?Key=='deletion_protection.enabled'].Value | [0]" --output text
 }
 
-# A failed --remove-protection run whose foreign-holder scan met an unreadable
-# record is environmental, not a regression: say so beside the FAIL. Under this
-# run's own prefix the scan should see only its own stacks.
 explain_unreadable_scan() {
   if grep -q "leaves open whether another stack holds it" "${RUN_LOG}"; then
     echo "      environmental: an unreadable record under s3://${STATE_BUCKET}/${STATE_PREFIX}/ kept the protection on (see the 'leaves open whether another stack holds it' warning above); this run's prefix should hold only its own stacks, so check what else wrote there" >&2
   fi
 }
 
-# The journaled OrphanLb op, compact JSON, or empty when the journal holds none.
 journaled_orphan_op() {
   local body
   body="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)" || return 1
@@ -151,11 +87,8 @@ journaled_orphan_op() {
     '[.segments[]?.failedOperations[]? | select(.logicalId == "OrphanLb")] | last // empty'
 }
 
-# Delete this run's own prefix (its events, exports index, any leftover
-# object), only once neither stack's record NOR the rollback journal is left: a
-# record or journal that survived a failed teardown is the one way back to its
-# resources. Only the default per-run shape is swept (an override naming
-# another run's prefix, or one carrying a `/`, is refused). Never under `cdkd/`.
+# Sweep the run prefix only once no state record or journal is left (they are the way back to
+# resources); never under `cdkd/`.
 sweep_run_prefix() {
   case "${STATE_PREFIX:-}" in
     */*)
@@ -186,9 +119,8 @@ cleanup() {
   echo ""
   echo "==> Cleanup (errors tolerated)"
   rm -f "${RUN_LOG:-}"
-  # Only the ARNs THIS run captured, never one found by name: clear the
-  # protection and delete each BEFORE the network stack, whose subnets and
-  # security group it holds.
+  # Delete only ARNs THIS run captured, and BEFORE the network stack, whose subnets and security
+  # group they hold.
   for arn in "${ORPHAN_LB_ARN:-}" "${JOURNALED_ARN:-}" "${COMPLETED_LB_ARN:-}" "${NESTED_LB_ARN:-}"; do
     case "${arn}" in
       arn:*:loadbalancer/app/*)
@@ -199,15 +131,12 @@ cleanup() {
         ;;
     esac
   done
-  # A record the run already destroyed is not there to destroy again; a journal
-  # left without its state record still needs the destroy's journal sweep.
+  # A journal left without its state record still needs the destroy's journal sweep.
   if [ "${DEPLOYED_ORPHAN:-}" = "1" ] && { ! ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" ) ||
     ! ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" ); }; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" \
       --remove-protection --yes >/dev/null 2>&1
   fi
-  # The nested parent's destroy cascades into its child; a journal either left
-  # still needs the destroy's journal sweep.
   if [ "${DEPLOYED_NESTED:-}" = "1" ]; then
     for key in "${NESTED_STATE_KEY}" "${NESTED_JOURNAL_KEY}" "${NESTED_CHILD_STATE_KEY}" "${NESTED_CHILD_JOURNAL_KEY}"; do
       if ! ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" ); then
@@ -245,9 +174,8 @@ for key in "${STATE_KEY}" "${JOURNAL_KEY}" "${NET_STATE_KEY}" "${NESTED_STATE_KE
     exit 1
   fi
 done
-# A load balancer of this name from an earlier run would be handed back by
-# CreateLoadBalancer (same name and settings) or collide with it. Never
-# deleted by name here: it is not this run's.
+# CreateLoadBalancer can hand back a same-named leftover LB; never delete it by name, it is not
+# this run's.
 for name in "${LB_NAME}" "${COMPLETED_LB_NAME}" "${NESTED_LB_NAME}"; do
   if ! gone_probe aws elbv2 describe-load-balancers --names "${name}" --region "${REGION}"; then
     echo "FAIL: a load balancer named ${name} already exists -- delete it by hand first" >&2
@@ -274,8 +202,6 @@ ORPHAN_SUBNETS="${SUBNET_A},${SUBNET_B}"
 export ORPHAN_SUBNETS ORPHAN_SECURITY_GROUP
 echo "    OK: subnets ${ORPHAN_SUBNETS}, security group ${ORPHAN_SECURITY_GROUP}"
 
-# Steps 2 and 5: a `--no-rollback` deploy whose OrphanLb CREATE fails after
-# CreateLoadBalancer, journaling a deletion-protected load balancer.
 inject_orphan() { # usage: inject_orphan <step label>
 echo ""
 echo "==> Step $1: --no-rollback deploy of ${STACK} (OrphanLb fails after CreateLoadBalancer)"
@@ -288,20 +214,14 @@ node "${LOCAL_DIST}" deploy "${STACK}" --region "${REGION}" --state-bucket "${ST
 DEPLOY_RC=$?
 set -e
 sed 's/^/  /' "${RUN_LOG}"
-# Captured BEFORE any FAIL below, so the trap can clear the protection on and
-# delete a load balancer no later check reached.
+# Capture the ARN BEFORE any FAIL, so the trap can unprotect and delete the load balancer.
 ORPHAN_LB_ARN="$(sed -n 's/.*Failed to clean up partially-created LoadBalancer OrphanLb (\(arn:[^)]*\)).*/\1/p' "${RUN_LOG}" | head -1)"
 if [ "${DEPLOY_RC}" -eq 0 ]; then
-  # Then state holds a protected OrphanLb: hand its ARN to the trap first.
   ORPHAN_LB_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.OrphanLb.physicalId // ""' || true)"
   echo "FAIL: the OrphanLb deploy unexpectedly SUCCEEDED (SetSecurityGroups should reject the malformed enforce flag)" >&2
   exit 1
 fi
-# The injection's mechanism: the cleanup's DeleteLoadBalancer was refused, so
-# the create marked the ARN for the journal. Any other failure journals no
-# orphan and exercises nothing below.
 if ! grep -q "Failed to clean up partially-created LoadBalancer OrphanLb" "${RUN_LOG}"; then
-  # A reworded warning still journals the ARN: hand that to the trap.
   JOURNALED_ARN="$( (journaled_orphan_op || true) | jq -r '.physicalId // ""' 2>/dev/null || true)"
   echo "FAIL: the OrphanLb deploy failed, but not by a cleanup that could not delete the load balancer (output above)" >&2
   exit 1
@@ -310,7 +230,6 @@ if ! ORPHAN_OP="$(journaled_orphan_op)"; then
   echo "FAIL: no rollback journal after the --no-rollback deploy" >&2
   exit 1
 fi
-# Before any FAIL below: the trap deletes what the journal names too.
 JOURNALED_ARN="$(printf '%s' "${ORPHAN_OP}" | jq -r '.physicalId // ""' 2>/dev/null || true)"
 if [ -z "${ORPHAN_OP}" ] || [ "$(printf '%s' "${ORPHAN_OP}" | jq -r '.physicalIdRecoveredFromError // "<absent>"')" != "true" ]; then
   echo "FAIL: the journal does not carry OrphanLb as a proven orphan (op: ${ORPHAN_OP:-<none>})" >&2
@@ -437,7 +356,6 @@ assert_gone "${ORPHAN_LB_ARN} still exists after cdkd rollback --remove-protecti
   aws elbv2 describe-load-balancers --load-balancer-arns "${ORPHAN_LB_ARN}" --region "${REGION}"
 assert_gone "rollback journal ${JOURNAL_KEY} still exists after the rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
-# The rollback also undid Anchor's CREATE; a state record it left (empty) goes too.
 node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1 || true
 assert_gone "state ${STATE_KEY} still exists after the rollback and its record cleanup" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -451,11 +369,9 @@ COMPLETED_LB=1 node "${LOCAL_DIST}" deploy "${STACK}" --region "${REGION}" --sta
 DEPLOY_RC=$?
 set -e
 sed 's/^/  /' "${RUN_LOG}"
-# Captured BEFORE any FAIL below, so the trap can clear the protection on and
-# delete the load balancer no later check reached.
 COMPLETED_LB_ARN="$( (aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - || true) | jq -r '.resources.CompletedLb.physicalId // ""' 2>/dev/null || true)"
-# A state save that failed after the deploy still leaves the journal's
-# completed CREATE: fall back to it so the trap can always reach the LB.
+# A failed state save still leaves the journal's completed CREATE; fall back to it so the trap can
+# reach the LB.
 if [ -z "${COMPLETED_LB_ARN}" ]; then
   COMPLETED_LB_ARN="$( (aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - || true) | jq -r '[.segments[]?.operations[]? | select(.logicalId == "CompletedLb")] | last | .physicalId // ""' 2>/dev/null || true)"
 fi
@@ -470,8 +386,6 @@ case "${COMPLETED_LB_ARN}" in
     exit 1
     ;;
 esac
-# The failure point: FailLater is the journal's failed CREATE and state has no
-# record of it, so the deploy stopped after CompletedLb completed.
 if [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.FailLater.physicalId // "<absent>"')" != "<absent>" ] ||
   [ "$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq -r \
     '[.segments[]?.failedOperations[]? | select(.logicalId == "FailLater" and .changeType == "CREATE")] | length')" = "0" ]; then
@@ -552,7 +466,6 @@ assert_gone "state ${STATE_KEY} still exists after the rollback and its record c
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: the completed load balancer, its state record and the journal are gone"
 
-# NestedLb's record in the child's state, or "" when there is none.
 nested_lb_recorded() {
   (aws s3 cp "s3://${STATE_BUCKET}/${NESTED_CHILD_STATE_KEY}" - 2>/dev/null || true) |
     jq -r '.resources.NestedLb.physicalId // ""' 2>/dev/null || true
@@ -576,8 +489,6 @@ NESTED_LB=1 node "${LOCAL_DIST}" deploy "${NESTED_STACK}" --region "${REGION}" -
 DEPLOY_RC=$?
 set -e
 sed 's/^/  /' "${RUN_LOG}"
-# Captured BEFORE any FAIL below, so the trap can clear the protection on and
-# delete the load balancer no later check reached.
 NESTED_LB_ARN="$(nested_lb_recorded)"
 if [ -z "${NESTED_LB_ARN}" ]; then
   NESTED_LB_ARN="$( (aws s3 cp "s3://${STATE_BUCKET}/${NESTED_CHILD_JOURNAL_KEY}" - || true) | jq -r '[.segments[]?.operations[]? | select(.logicalId == "NestedLb")] | last | .physicalId // ""' 2>/dev/null || true)"
@@ -599,8 +510,6 @@ if [ "$(aws s3 cp "s3://${STATE_BUCKET}/${NESTED_STATE_KEY}" - | jq -r '.resourc
   echo "FAIL: the deploy failed, but not at FailLater's CREATE (output above)" >&2
   exit 1
 fi
-# The premise of the fix: the parent reverts the Child row (a completed
-# UPDATE) by replaying the child's journal, which holds NestedLb's CREATE.
 if [ "$(aws s3 cp "s3://${STATE_BUCKET}/${NESTED_JOURNAL_KEY}" - | jq -r \
   '[.segments[]?.operations[]? | select(.logicalId == "Child" and .changeType == "UPDATE")] | length')" = "0" ]; then
   echo "FAIL: the parent's journal holds no completed UPDATE of the Child row (the nested stack was not an existing one updated by this deploy)" >&2

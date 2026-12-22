@@ -1,33 +1,6 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd diff --fail-on=destructive` and
-# `cdkd deploy --require-approval=destructive` against real AWS (issue #4429).
-#
-# Three SSM parameters (see lib/diff-fail-on-destructive-stack.ts):
-#   1. baseline deploy;
-#   2. an in-place value change: `--fail-on=destructive` passes while
-#      `--fail-on=any-change` / `--fail` fail, and a non-interactive
-#      `--require-approval=destructive` deploy goes through without asking;
-#   3. a create-only `Name` change (replacement) plus a RETAIN parameter leaving
-#      the template (orphaning): `--fail-on=destructive` fails and lists both,
-#      `--json` classifies both, and a non-interactive
-#      `--require-approval=destructive` deploy refuses with AWS untouched;
-#      allowing both changes still requires explicit consent to stateful
-#      replacement, and the two together let the deploy proceed;
-#   4. three queues exercise a permitted update, a refused mixed deploy,
-#      partial and full destructive allowances and a permitted deletion (#8311);
-#   5. destroy, and the orphaned parameter is swept by name.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -99,7 +71,6 @@ cleanup() {
     done
   fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # By name: the orphaned RETAIN parameter is in no state record once orphaned.
   for p in "${P_INPLACE}" "${P_RENAMED_A}" "${P_RENAMED_B}" "${P_KEPT}"; do
     aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
   done
@@ -119,8 +90,6 @@ param_value() {
   aws ssm get-parameter --name "$1" --region "${REGION}" --query 'Parameter.Value' --output text
 }
 
-# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
-# into RC and its combined output into ${LOG}.
 run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -165,7 +134,6 @@ CDKD_TEST_UPDATE=inplace run_cdkd diff "${STACK}" --fail-on=any-change
 expect_rc 1 "diff --fail-on=any-change over an in-place update"
 CDKD_TEST_UPDATE=inplace run_cdkd diff "${STACK}" --fail
 expect_rc 1 "diff --fail over an in-place update"
-# No terminal and no --yes: deploys only because nothing is destructive.
 CDKD_TEST_UPDATE=inplace run_cdkd deploy "${STACK}" --require-approval=destructive
 expect_rc 0 "deploy --require-approval=destructive over an in-place update"
 expect_no_log "requires approval"
@@ -176,8 +144,6 @@ CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive
 expect_rc 1 "diff --fail-on=destructive over a replacement + orphaning"
 expect_log "Found 2 destructive change(s) (--fail-on=destructive):"
 expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Renamed Renamed9CF9602B will be replaced"
-# The template no longer declares it: the path comes from the state record
-# the baseline deploy stamped (#4607).
 expect_log "${STACK}: AWS::SSM::Parameter ${STACK}/Kept Kept118DB03B will be orphaned"
 CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
   --allow-change 'AWS::SSM::Parameter#Name'
@@ -188,7 +154,6 @@ CDKD_TEST_UPDATE=destructive run_cdkd diff "${STACK}" --fail-on=destructive \
   --allow-change 'AWS::SSM::Parameter#Name' --allow-change "destructive=${STACK}/Kept"
 expect_rc 0 "both destructive changes explicitly allowed"
 expect_log '2 change(s) allowed by --allow-change'
-# stdout alone is the --json payload; the error block goes to stderr.
 RC=0
 CDKD_TEST_UPDATE=destructive node "${LOCAL_DIST}" diff "${STACK}" --fail-on=destructive --json \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >"${LOG}" 2>/dev/null || RC=$?
@@ -201,8 +166,6 @@ if [ "${IMPACTS}" != "WILL_ORPHAN,WILL_REPLACE" ]; then
   echo "FAIL: --json destructiveChanges impacts: '${IMPACTS}'" >&2
   exit 1
 fi
-# The stateful guard runs before approval. Even allowing both changes
-# cannot grant that separate consent.
 CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
   --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept"
 expect_rc 1 "allowing the plan does not bypass stateful replacement protection"
@@ -213,14 +176,11 @@ CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destr
 expect_rc 1 "deploy --require-approval=destructive without a terminal"
 expect_log "requires approval (--require-approval=destructive), but stdin is not interactive"
 expect_log "Destructive changes:"
-# Refused before any change: both old parameters remain, the new one is absent.
 param_value "${P_RENAMED_A}" >/dev/null
 param_value "${P_KEPT}" >/dev/null
 assert_gone "replacement ${P_RENAMED_B} was created by a refused deploy" \
   aws ssm get-parameter --name "${P_RENAMED_B}" --region "${REGION}"
 
-# cdkd's stateful-resource guard covers SSM parameters, so the replacement also
-# needs its own consent; --require-approval does not stand in for it.
 CDKD_TEST_UPDATE=destructive run_cdkd deploy "${STACK}" --require-approval=destructive \
   --allow-change 'AWS::SSM::Parameter#Name' --allow-change "${STACK}/Kept" \
   --force-stateful-recreation
@@ -229,7 +189,6 @@ expect_log '2 change(s) allowed by --allow-change'
 param_value "${P_RENAMED_B}" >/dev/null
 assert_gone "replaced ${P_RENAMED_A} survived the replacement" \
   aws ssm get-parameter --name "${P_RENAMED_A}" --region "${REGION}"
-# Orphaned, not deleted.
 [ "$(param_value "${P_KEPT}")" = "kept" ] || { echo "FAIL: RETAIN parameter was not kept" >&2; exit 1; }
 
 echo "==> Phase 4: --allow-change on SQS updates, replacements and deletions"
@@ -328,7 +287,6 @@ for p in "${P_INPLACE}" "${P_RENAMED_B}"; do
 done
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-# The orphan is the run's own leftover by design: sweep it and prove it gone.
 aws ssm delete-parameter --name "${P_KEPT}" --region "${REGION}" >/dev/null
 assert_gone "orphaned ${P_KEPT} still exists after the sweep" \
   aws ssm get-parameter --name "${P_KEPT}" --region "${REGION}"

@@ -1,23 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #7428: resource policies naming a role created in the same
-# deploy. Secrets Manager, ECR, Backup, EFS and EventBridge each refuse a
-# principal IAM has not propagated yet; before the fix the first deploy rolled
-# back (deleting the role) and every re-run failed the same way. Asserts the
-# deploy succeeds on a FRESH stack, every policy names the role on AWS, and the
-# destroy leaves nothing behind.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -38,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdResourcePolicyFreshPrincipal"
@@ -67,13 +50,12 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The race needs a role this deploy CREATES: a leftover role would already be
-# propagated and the run would pass without the fix.
+# The role must be created by this deploy: a leftover, already-propagated role would make the run
+# pass vacuously.
 echo "==> Deploy (fresh stack: the role and every policy in one deploy)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
-# The physical id of the ONE record of a type (fails when there is not exactly one).
 phys() {
   local ids
   ids="$(jq -r --arg t "$1" '[.resources[] | select(.resourceType == $t) | .physicalId]' <<<"${STATE}")" || return 1
@@ -88,7 +70,6 @@ FS_ID="$(phys AWS::EFS::FileSystem)"
 BUS_NAME="$(phys AWS::Events::EventBus)"
 ROLE_ARN="$(aws iam get-role --role-name "${ROLE_NAME}" --query Role.Arn --output text)"
 
-# Each policy's principal list, as AWS holds it, must name the role.
 assert_names_role() { # usage: assert_names_role <label> <policy JSON>
   local principals
   principals="$(jq -c '[.Statement[].Principal.AWS] | flatten' <<<"$2")" || { echo "FAIL: $1 policy unreadable: $2" >&2; exit 1; }
@@ -114,15 +95,13 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 
 assert_gone "role ${ROLE_NAME} remains" aws iam get-role --role-name "${ROLE_NAME}"
 assert_gone "repository ${REPO_NAME} remains" aws ecr describe-repositories --repository-names "${REPO_NAME}" --region "${REGION}"
-# Backup answers DescribeBackupVault on a deleted vault with AccessDenied, not a
-# not-found, so the vault is looked for in the list (a failed list fails here).
+# DescribeBackupVault answers AccessDenied for a deleted vault, so look for it in the list.
 VAULT_LEFT="$(aws backup list-backup-vaults --region "${REGION}" \
   --query "BackupVaultList[?BackupVaultName=='${VAULT_NAME}'].BackupVaultName" --output text)"
 [ -z "${VAULT_LEFT}" ] || { echo "FAIL: vault ${VAULT_NAME} remains" >&2; exit 1; }
 assert_gone "event bus ${BUS_NAME} remains" aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}"
-# A deleted secret stays readable as scheduled for deletion for a while, then
-# reads as not found ("can't find the specified secret"): ONE read decides,
-# since the two states can swap between two reads.
+# A deleted secret reads as scheduled for deletion, then not found. Use ONE read: the state can
+# change between two.
 if SECRET_OUT="$(aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}" \
   --query DeletedDate --output text 2>&1)"; then
   [ "${SECRET_OUT}" != "None" ] || { echo "FAIL: secret ${SECRET_ARN} remains" >&2; exit 1; }
@@ -130,7 +109,6 @@ elif ! grep -qiE "ResourceNotFoundException" <<<"${SECRET_OUT}"; then
   echo "FAIL: secret gone-probe undetermined: ${SECRET_OUT}" >&2
   exit 1
 fi
-# EFS deletes asynchronously.
 GONE=""
 for _ in $(seq 1 24); do
   if gone_probe aws efs describe-file-systems --file-system-id "${FS_ID}" --region "${REGION}"; then GONE=1; break; fi

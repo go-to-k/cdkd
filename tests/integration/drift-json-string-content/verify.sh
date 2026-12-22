@@ -1,19 +1,5 @@
 #!/usr/bin/env bash
-# An ECR repository creation template's LifecyclePolicy (a JSON string) saved
-# out of band with other whitespace and key order reads clean in `cdkd drift`,
-# while a changed value is reported and `drift --revert` puts it back
-# (go-to-k/cdkd#7496).
 set -euo pipefail
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +20,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdDriftJsonStringContentExample"
@@ -65,7 +50,6 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# The template's live LifecyclePolicy string; an empty listing prints nothing.
 live_policy() {
   aws ecr describe-repository-creation-templates --region "${REGION}" --prefixes "${PREFIX}" \
     --output json | jq -r '.repositoryCreationTemplates[] | .lifecyclePolicy'
@@ -81,7 +65,6 @@ set_policy() { # policy text
 count_number() { # policy text
   jq -r '.rules[0].selection.countNumber' <<<"$1"
 }
-# cdkd drift --json: "<drifted logical ids, sorted>|<notCompared count>".
 drifted_ids() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true

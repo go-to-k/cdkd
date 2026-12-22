@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd EventBridge Pipes (SQS->SNS, SDK provider) integ.
-# Asserts the pipe reaches AWS (RUNNING) with the SQS source, then destroys
-# clean. Confirmed-clean /hunt-bugs pattern; regression guard.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only not-found means gone; the `aws` first-arg guard stops a shell "command not found" matching
+# as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -35,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdEventbridgePipesExample"
@@ -44,20 +32,14 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PIPE="${STACK}-pipe"
 SRC="${STACK}-src"
 TGT="${STACK}-tgt"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The late-grant phase's stack (go-to-k/cdkd#7652).
 LSTACK="CdkdEventbridgePipesLateGrant"
 LSTATE_KEY="cdkd/${LSTACK}/${REGION}/state.json"
 LPIPE="${LSTACK}-pipe"
 LROLE="${LSTACK}-pipe-role"
 LGRANT="cdkd-7652-late-grant"
 
-# The late-grant role carries an inline policy cdkd never wrote: remove it
-# (and, after a failed run, the role itself) so nothing outlives the fixture.
 cleanup_late_role() {
   local pol
   aws iam delete-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}" >/dev/null 2>&1 || true
@@ -77,7 +59,6 @@ cleanup_stack() { # usage: cleanup_stack <stack> <state key> [extra pipe names..
     aws pipes delete-pipe --name "${p}" --region "${REGION}" >/dev/null 2>&1 || true
   done
   for q in "${stack}-src" "${stack}-src2"; do
-    # Best-effort: a failed lookup means nothing to delete here.
     if qurl=$(aws sqs get-queue-url --queue-name "${q}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null); then
       [ -n "${qurl}" ] && [ "${qurl}" != "None" ] && aws sqs delete-queue --queue-url "${qurl}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
@@ -95,8 +76,7 @@ LATE_PID=""
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  # A late-grant deploy still running in the background would race the
-  # cleanup (its lock, its pipe): stop it first, as Ctrl-C would.
+  # Stop a background late-grant deploy first, or it races the cleanup for its lock and pipe.
   if [ -n "${LATE_PID}" ] && kill -0 "${LATE_PID}" 2>/dev/null; then
     kill -INT "${LATE_PID}" 2>/dev/null
     wait "${LATE_PID}" 2>/dev/null
@@ -119,32 +99,23 @@ echo "==> Deploy (base: BatchSize 1)"
 BASE_LOG="$(mktemp)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   | tee "${BASE_LOG}"
-# go-to-k/cdkd#7652: the pipe refers only to its role, so it ran beside the
-# role's DefaultPolicy (DAG: 2 levels: role/queues/topic, then policy + pipe)
-# and could be created before its grant. The implicit edge puts it after the
-# policy: role/queues/topic, policy, pipe.
 grep -q "(DAG: 3 levels" "${BASE_LOG}" \
   || { echo "FAIL: the base deploy's DAG is not 3 levels: the pipe is not ordered after its role's policy (go-to-k/cdkd#7652): $(grep -o '(DAG: [^)]*)' "${BASE_LOG}")" >&2; exit 1; }
 echo "    OK: the pipe waits for its role's policy (DAG: 3 levels)"
 
-# The SDK provider's create waits for the pipe to settle (#4423), so the pipe
-# is RUNNING the moment cdkd returns: one read, no poll.
+# One read, no poll: cdkd's create must not return before the pipe is RUNNING.
 read -r CREATED_STATE BASE_MODIFIED <<<"$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
   --query '[CurrentState, LastModifiedTime]' --output text)"
 [ "${CREATED_STATE}" = "RUNNING" ] || { echo "FAIL: pipe is '${CREATED_STATE}' right after the base deploy, expected RUNNING (the create did not wait to settle)" >&2; exit 1; }
 [ -n "${BASE_MODIFIED}" ] && [ "${BASE_MODIFIED}" != "None" ] || { echo "FAIL: describe-pipe returned no LastModifiedTime after the base deploy" >&2; exit 1; }
 
-# Assert the SQS source arn was wired (the RUNNING check above already ran).
 STATE=""; SRCARN=""
 for _ in $(seq 1 24); do
-  # The pipe can 404 briefly right after create (read-after-create lag);
-  # gone_probe treats that as "not yet" and hard-FAILs on any other error.
+  # The pipe can 404 briefly right after create.
   if gone_probe aws pipes describe-pipe --name "${PIPE}" --region "${REGION}"; then
     STATE=""; SRCARN=""
   elif ! PIPE_DESC=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
       --query '[CurrentState, Source]' --output text 2>&1); then
-    # TOCTOU: the pipe can 404 again between gone_probe and this requery --
-    # a canonical not-found is still "not yet" (retry); anything else fails.
     grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${PIPE_DESC}" \
       && { STATE=""; SRCARN=""; } \
       || { echo "FAIL: describe-pipe requery undetermined: ${PIPE_DESC}" >&2; exit 1; }
@@ -165,13 +136,6 @@ case "${SRCARN}" in
 esac
 echo "    OK: pipe reached AWS (CurrentState=${STATE}, Source=${SRCARN})"
 
-# --- An UpdatePipe the deadline cut short (go-to-k/cdkd#5487) ---------------
-# UpdatePipe is accepted at once and the pipe reads UPDATING until it settles,
-# so a 5s per-type deadline fails the update after the call. Before the fix the
-# record kept BatchSize 1, so the redeploy of the base template below diffed
-# empty and the pipe stayed at 2. Now the record names SourceParameters
-# unsettled, and the redeploy compares it with the live pipe (read back since
-# go-to-k/cdkd#8448) and puts BatchSize 1 back.
 pipe_unsettled() { # the pipe record's unsettledProperties, comma-joined
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r '[.resources[] | select(.resourceType == "AWS::Pipes::Pipe")
@@ -189,11 +153,6 @@ case ",${CUT_UNSETTLED}," in
   *,SourceParameters,*) : ;;
   *) echo "FAIL: pipe record's unsettledProperties after the cut-short UPDATE is '${CUT_UNSETTLED}', expected it to name SourceParameters (go-to-k/cdkd#5487)" >&2; exit 1 ;;
 esac
-# Same-template RETRY at once, while the pipe may still be UPDATING
-# (go-to-k/cdkd#5487): a moving value is never diffed, so the deploy refuses
-# before any call and the name stays. If the pipe already settled, the retry
-# converges instead (BatchSize 2, name cleared) and the arm below has nothing
-# left to prove, so it stops there.
 RETRY_LOG="$(mktemp)"
 set +e
 env -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
@@ -243,22 +202,12 @@ fi
 BS=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
   --query 'SourceParameters.SqsQueueParameters.BatchSize' --output text)
 [ "${BS}" = "2" ] || { echo "FAIL: BatchSize after update is '${BS}', expected 2" >&2; exit 1; }
-# The update waits for the RUNNING pipe to settle AGAIN (#4423): a pre-update
-# RUNNING read must not end the wait, so the pipe has a newer LastModifiedTime
-# and is RUNNING when cdkd returns. Both ISO stamps come from the same API in
-# the same format, so they compare as strings.
 read -r UPDATED_STATE UPDATED_MODIFIED <<<"$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" \
   --query '[CurrentState, LastModifiedTime]' --output text)"
 [ "${UPDATED_STATE}" = "RUNNING" ] || { echo "FAIL: pipe is '${UPDATED_STATE}' right after the UPDATE, expected RUNNING (the update did not wait to settle)" >&2; exit 1; }
 [[ "${UPDATED_MODIFIED}" > "${BASE_MODIFIED}" ]] || { echo "FAIL: LastModifiedTime did not advance across the UPDATE (${BASE_MODIFIED} -> ${UPDATED_MODIFIED})" >&2; exit 1; }
 echo "    OK: in-place UPDATE reached AWS (BatchSize=${BS}, RUNNING, LastModifiedTime ${BASE_MODIFIED} -> ${UPDATED_MODIFIED})"
 
-# --- Drift on the parameter blocks (go-to-k/cdkd#8448) ----------------------
-# DescribePipe returns SourceParameters and TargetParameters (AWS defaults
-# filled), so drift compares them: clean right after the deploy, an
-# out-of-band BatchSize / InputTemplate change reported at its member path,
-# and `--revert` putting both back. Before #8448 both were declared unknown
-# and the change was never reported.
 pipe_drift_paths() { # the drifted member paths of the pipe, sorted, comma-joined
   local report rc=0
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -295,10 +244,8 @@ read -r REV_BS REV_INPUT <<<"$(aws pipes describe-pipe --name "${PIPE}" --region
   --query '[SourceParameters.SqsQueueParameters.BatchSize, TargetParameters.InputTemplate]' --output text)"
 [ "${REV_BS}" = "2" ] || { echo "FAIL: BatchSize after drift --revert is '${REV_BS}', expected 2" >&2; exit 1; }
 [ "${REV_INPUT}" = "${TEMPLATE_INPUT}" ] || { echo "FAIL: InputTemplate after drift --revert is '${REV_INPUT}', expected '${TEMPLATE_INPUT}'" >&2; exit 1; }
-# go-to-k/cdkd#8616: the revert re-sends the read-back's empty
-# LogConfiguration placeholder, which UpdatePipe can only spell as Level OFF,
-# and AWS stores it. Read after the pipe settles: right after the update
-# DescribePipe can still answer without it, which hid this from the check.
+# Revert stores an empty LogConfiguration as Level OFF; DescribePipe may omit it until the pipe
+# settles.
 wait_pipe_settled
 REV_LOG_LEVEL=$(aws pipes describe-pipe --name "${PIPE}" --region "${REGION}" --query 'LogConfiguration.Level' --output text)
 [ "${REV_LOG_LEVEL}" = "OFF" ] || { echo "FAIL: LogConfiguration.Level after drift --revert is '${REV_LOG_LEVEL}', expected OFF (the placeholder the revert sends; go-to-k/cdkd#8616)" >&2; exit 1; }
@@ -336,7 +283,6 @@ echo "    OK: delete-first replacement succeeded under the SAME pipe name (Sourc
 echo "==> Destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Pipe delete is async (DELETING -> gone).
 PGONE=""
 for _ in $(seq 1 24); do
   if gone_probe aws pipes describe-pipe --name "${PIPE}" --region "${REGION}"; then PGONE=1; break; fi
@@ -347,13 +293,6 @@ echo "    OK: pipe gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 
-# --- LATE GRANT (go-to-k/cdkd#7652) ------------------------------------------
-# The late-grant stack's role has no source grant in the template. Once the
-# first CreatePipe has gone CREATE_FAILED ("The provided customer role does not
-# have permissions to call ReceiveMessage on SQS"), this script writes the
-# grant out of band, as a grant from outside the template would arrive. Before
-# the fix that failure was final and the deploy failed; now cdkd deletes the
-# pipe and creates it again, and the grant has propagated by then.
 echo "==> Late-grant deploy (the source grant arrives out of band after the first create failed) — must re-create and succeed"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 [ -n "${ACCOUNT}" ] || { echo "FAIL: could not read the account id" >&2; exit 1; }
@@ -361,9 +300,7 @@ LATE_LOG="$(mktemp)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
   node "${LOCAL_DIST}" deploy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LATE_LOG}" 2>&1 &
 LATE_PID=$!
-# Wait for the first create to fail: AWS reads CREATE_FAILED, then cdkd deletes
-# the pipe (DELETING; a CREATE_FAILED pipe measured NotFound 0.9 s after
-# DeletePipe, where a RUNNING one takes about 10 s).
+# A CREATE_FAILED pipe can be gone within about 1 s of DeletePipe.
 FIRST_FAILED=""
 SEEN_PIPE=""
 for _ in $(seq 1 180); do
@@ -389,9 +326,8 @@ aws iam put-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}" --polic
   --arg q "arn:aws:sqs:${REGION}:${ACCOUNT}:${LSTACK}-src" \
   '{Version: "2012-10-17", Statement: [{Effect: "Allow", Resource: $q,
     Action: ["sqs:ReceiveMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueUrl", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]}]}')"
-# How many re-creates had already started when the grant went in: more than
-# zero means the poll missed the first failure's window, which leaves the last
-# re-create little time and reads as a fixture flake, not a product failure.
+# Above zero means the poll missed the first failure's window: a fixture flake, not a product
+# failure.
 GRANT_AFTER="$(grep -c "re-creating the pipe" "${LATE_LOG}" || true)"
 LATE_RC=0
 wait "${LATE_PID}" || LATE_RC=$?
@@ -417,7 +353,7 @@ esac
 echo "    OK: the pipe was re-created after its grant propagated (RUNNING, Source=${LATE_SRC})"
 
 echo "==> Destroy the late-grant stack"
-# The out-of-band policy is not cdkd's: remove it first, as its author would.
+# Remove the out-of-band policy before destroy: it is not cdkd's.
 aws iam delete-role-policy --role-name "${LROLE}" --policy-name "${LGRANT}"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_SOURCE_SWITCH CDKD_TEST_LATE_GRANT=true \
   node "${LOCAL_DIST}" destroy "${LSTACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

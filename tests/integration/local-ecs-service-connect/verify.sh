@@ -1,49 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-service Service Connect + Cloud Map integ
-# test (Issue #460, no AWS deploy).
-#
-# Boots two ECS Services in a single `cdkd local start-service` call,
-# each at `desiredCount: 2` (#579 item (1), unblocked by the #585
-# multi-replica host-port-skip fix):
-#   1. `orders` (desiredCount: 2) — busybox netcat echo on port 80.
-#      Both replicas register in the in-process Cloud Map registry:
-#        - Service Connect ClientAlias `orders`.
-#        - Cloud Map `orders-discovery` (#579 item (2)) via the
-#          ServiceRegistries[] branch of `publishReplicaToCloudMap`.
-#      OrdersTask publishes an EXPLICIT hostPort: 8081, so this proves
-#      the #585 fix skips the `-p` host-port publish for a multi-replica
-#      service even with an explicit host port — pre-fix the 2nd replica
-#      collided on host port 8081.
-#   2. `frontend` consumer at desiredCount: 2 — frontend's portMappings
-#      OMIT `hostPort` (cdkd would otherwise default it to
-#      `containerPort` 8080 and collide on the 2nd replica). Both
-#      replicas reach `orders` via the docker `--add-host` overlay
-#      populated from cdkd's shared registry.
-#
-# Asserts:
-#   - The boot banner reports both services running.
-#   - Exactly 2 `orders-*` containers AND 2 `frontend-*` containers
-#     are visible in `docker ps` (proves the #585 multi-replica
-#     host-port-skip fix — pre-fix the 2nd replica failed to boot with
-#     "port is already allocated"; #579 item (1)).
-#   - EACH frontend container has `orders.cdkd-sc.local` AND the bare
-#     `orders` alias mapped in its `/etc/hosts` (proves the Service
-#     Connect branch of `--add-host` flowed through to every consumer
-#     replica).
-#   - EACH frontend container ALSO has `orders-discovery.cdkd-sc.local`
-#     mapped to an orders-container IP (proves the ServiceRegistries[]
-#     branch is wired end-to-end; #579 item (2)).
-#   - First-replica-wins alias resolution: BOTH frontend replicas
-#     resolve `orders` / `orders.cdkd-sc.local` /
-#     `orders-discovery.cdkd-sc.local` to the SAME orders replica IP
-#     (the first-registered one), since both consumers inherit the same
-#     shared Cloud Map registry snapshot (#579 item (1)).
-#   - `wget http://orders/` from inside a frontend container returns
-#     the orders server's `HELLO_ORDERS` payload (proves end-to-end
-#     networking).
-#   - SIGTERM tears down every container + network.
-#
-#     bash tests/integration/local-ecs-service-connect/verify.sh
 
 set -euo pipefail
 
@@ -128,11 +83,6 @@ if [[ "${BOOTED}" -ne 1 ]]; then
   exit 1
 fi
 
-# #579 item (1): assert the expected container count. orders + frontend
-# both run desiredCount: 2 (unblocked by the #585 host-port-skip fix).
-# Pre-fix the 2nd replica of each service failed to boot with "port is
-# already allocated"; seeing 2 of each proves the fix. We wait for the
-# count to settle since boot is sequential per service.
 echo "==> Asserting container count — exactly 2 orders + 2 frontend containers"
 ORDERS_COUNT=0
 FRONTEND_COUNT=0
@@ -152,11 +102,6 @@ if [[ "${ORDERS_COUNT}" -ne 2 || "${FRONTEND_COUNT}" -ne 2 ]]; then
 fi
 echo "    OK: 2 orders + 2 frontend replicas running (multi-replica host-port skip verified)"
 
-# Collect BOTH frontend container IDs. The Service Connect / Cloud Map
-# alias resolution must be identical across both replicas (both inherit
-# the same shared registry snapshot — first-replica-wins), which the
-# per-replica /etc/hosts assertions below verify. The first ID also
-# drives the single-container wget connectivity check.
 echo "==> Locating the frontend containers"
 FRONTEND_IDS=""
 for i in $(seq 1 30); do
@@ -175,11 +120,6 @@ if [[ -z "${FRONTEND_ID}" ]]; then
 fi
 echo "    frontend containers: $(tr '\n' ' ' <<<"${FRONTEND_IDS}")"
 
-# Collect the orders container's docker network IP so the
-# `orders-discovery.cdkd-sc.local` resolution can be cross-checked
-# against it. The loop is N-agnostic (works for 1 or N>=2 containers)
-# so a future producer-side-multi-replica follow-up to #579 won't
-# need to rewrite this block.
 echo "==> Collecting orders container IPs (shared svc network)"
 SHARED_NET=$(docker network ls --filter "name=cdkd-local-svc-" --format '{{.Name}}' | head -1)
 if [[ -z "${SHARED_NET}" ]]; then
@@ -201,11 +141,6 @@ if [[ -z "${ORDERS_IPS}" ]]; then
   exit 1
 fi
 
-# Per-replica /etc/hosts assertions across BOTH frontend replicas. Each
-# consumer must carry the Service Connect alias (`orders` short-form +
-# `orders.cdkd-sc.local` fqdn) AND the Cloud Map ServiceRegistries[]
-# alias (`orders-discovery.cdkd-sc.local`, #579 item (2)) — proving the
-# `--add-host` overlay flowed to EVERY consumer replica, not just one.
 echo "==> Asserting --add-host overlay in EACH frontend replica + first-replica-wins"
 ORDERS_ALIAS_IPS=""
 DISCOVERY_ALIAS_IPS=""
@@ -237,11 +172,6 @@ for fid in ${FRONTEND_IDS}; do
 done
 echo "    OK: every frontend replica carries orders / orders.cdkd-sc.local / orders-discovery.cdkd-sc.local"
 
-# First-replica-wins: both consumers inherit the same shared Cloud Map
-# registry snapshot, so every frontend replica must resolve `orders`
-# AND `orders-discovery.cdkd-sc.local` to the SAME (first-registered)
-# orders replica IP. Collapsing the collected IPs with `sort -u` must
-# yield exactly one IP per alias.
 UNIQ_ORDERS_IPS=$(tr ' ' '\n' <<<"${ORDERS_ALIAS_IPS}" | grep -v '^$' | sort -u)
 UNIQ_DISCOVERY_IPS=$(tr ' ' '\n' <<<"${DISCOVERY_ALIAS_IPS}" | grep -v '^$' | sort -u)
 if [[ "$(wc -l <<<"${UNIQ_ORDERS_IPS}" | tr -d ' ')" -ne 1 ]]; then
@@ -252,8 +182,6 @@ if [[ "$(wc -l <<<"${UNIQ_DISCOVERY_IPS}" | tr -d ' ')" -ne 1 ]]; then
   echo "FAIL: frontend replicas disagree on the 'orders-discovery.cdkd-sc.local' alias IP: ${DISCOVERY_ALIAS_IPS}"
   exit 1
 fi
-# The winning alias IP must be a REAL orders container IP, and both
-# aliases (Service Connect + Cloud Map) must point at the same replica.
 WIN_IP="${UNIQ_ORDERS_IPS}"
 MATCHED=0
 for ip in ${ORDERS_IPS}; do

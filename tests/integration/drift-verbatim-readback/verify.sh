@@ -1,42 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- template-only drift baseline for resource policies and IAM
-# principals (go-to-k/cdkd#6624 / #6627).
-#
-# Deploys object-form resource policies (S3, SQS, SNS, KMS, Secrets Manager,
-# the Cloud Control-routed IAM inline policies) and IAM principals, records
-# each resource's deploy-time readback (`cdkd state show --json`, summarized by
-# summarize-readback.ts) into an artifact directory printed at the end, then:
-#   1. drift on the observed baseline is clean;
-#   2. with every observed baseline stripped (strip-all-observed.ts: the
-#      template-only baseline a capture-off deploy leaves), drift is clean;
-#   3. a Condition added out of band to every document is drift, named by
-#      path; `drift --revert` removes it from AWS, replacing nothing (every
-#      resource's physical id and AWS-side identity unchanged); drift is
-#      clean again.
-# go-to-k/cdkd#6755, on the observed baseline after step 1: a console login
-# profile created out of band for BareUser (whose template declares none) is
-# drift; `drift --revert` deletes it, keeping the user; drift is clean again.
-# go-to-k/cdkd#6627, on the observed baseline (before step 2) and on the
-# template-only one (after step 3): a managed policy, an inline policy, a
-# permissions boundary and a group membership granted out of band to IAM
-# principals whose template declares none are drift, each by its key;
-# `drift --revert` removes exactly those members, keeps every member a
-# sibling record of the stack writes, and replaces nothing. Then `--accept`
-# adopts a grant (and a removed accepted boundary is put back), and the grant
-# phase runs once more with every principal routed through Cloud Control.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten description from running a missing command whose
+# "not found" would read as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdDriftVerbatimReadbackExample"
@@ -81,8 +47,6 @@ MP_NAME="cdkd-dvr-managed-policy"
 KEY_ALIAS="alias/cdkd-dvr-key"
 KEY_ID=""
 
-# Strip every inline and attached policy from a principal, then delete it.
-# $1 = role | user | group, $2 = name.
 delete_principal() {
   local kind="$1" name="$2" flag p
   case "${kind}" in
@@ -100,8 +64,7 @@ delete_principal() {
   if [ "${kind}" = "role" ]; then
     aws iam delete-role-permissions-boundary --role-name "${name}" >/dev/null 2>&1 || true
   fi
-  # go-to-k/cdkd#6627's phases add memberships and a user boundary out of band,
-  # go-to-k/cdkd#6755's a login profile (IAM refuses DeleteUser while one exists).
+  # IAM refuses DeleteUser while a login profile exists.
   if [ "${kind}" = "user" ]; then
     aws iam delete-user-permissions-boundary --user-name "${name}" >/dev/null 2>&1 || true
     aws iam delete-login-profile --user-name "${name}" >/dev/null 2>&1 || true
@@ -120,7 +83,6 @@ delete_principal() {
 cleanup() {
   echo "==> Cleanup"
   set +eu
-  # go-to-k/cdkd#6755: the login-profile input file, on a run that died mid-call.
   [ -n "${LP_DIR:-}" ] && rm -rf "${LP_DIR}"
   [ -f "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   if [ -n "${ACCOUNT:-}" ]; then
@@ -131,15 +93,15 @@ cleanup() {
   q_url=$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null) &&
     aws sqs delete-queue --queue-url "${q_url}" --region "${REGION}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
-  # A run that died with no state record leaves the key: find it by alias as
-  # well as by the id state recorded (the two can differ), and schedule both.
+  # Find the key by alias too: a run can die with no state record, and the alias and state ids can
+  # differ.
   alias_key=$(aws kms describe-key --key-id "${KEY_ALIAS}" --region "${REGION}" --query KeyMetadata.KeyId --output text 2>/dev/null)
   aws kms delete-alias --alias-name "${KEY_ALIAS}" --region "${REGION}" >/dev/null 2>&1 || true
   for k in "${KEY_ID}" "${alias_key}"; do
     [ -n "${k}" ] || continue
     aws kms schedule-key-deletion --key-id "${k}" --pending-window-in-days 7 --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # The managed policy is detached here before its own delete below can run.
+  # Detaches the managed policy, so this must run before its delete below.
   for r in "${SIB_ROLE}" "${BARE_ROLE}"; do delete_principal role "${r}"; done
   for u in "${SIB_USER}" "${BARE_USER}"; do delete_principal user "${u}"; done
   for g in "${SIB_GROUP}" "${BARE_GROUP}"; do delete_principal group "${g}"; done
@@ -164,22 +126,14 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 PARTITION=$(aws sts get-caller-identity --query Arn --output text | cut -d: -f2)
 echo "==> Pre-run cleanup"; cleanup
 
-# Deploy WITH the observed capture (the default), so state records each
-# resource's deploy-time `readCurrentState` output to read back below.
 echo "==> Deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes \
   2>&1 | tee "${ARTIFACT_DIR}/deploy.log"
-# go-to-k/cdkd#6634: the documents below omit `Version`, and the services fill
-# in `2008-10-17` (asserted after the readback). The post-write settle takes
-# that as the declared document, so no member settle (ProbeKey's KeyPolicy,
-# the bucket policy, the roles' trust policies) warns that the read never
-# showed what the write left.
 unsettled=$(grep -F 'the read right after the write never showed' "${ARTIFACT_DIR}/deploy.log" || true)
 [ -z "${unsettled}" ] || { echo "FAIL: #6634: the deploy warned of an unsettled post-write read:" >&2; echo "${unsettled}" >&2; exit 1; }
 echo "    OK: #6634: no post-write settle warning on the deploy"
 
-# `drift` exits 0 clean, 1 drifted, 2 incomplete; any of the three is a result
-# to record here, anything else is a failure of the run.
+# `drift` exits 0 clean, 1 drifted, 2 incomplete; any other code fails the run.
 run_drift() { # $1 = output file
   local rc=0
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --json >"$1" || rc=$?
@@ -189,10 +143,6 @@ run_drift() { # $1 = output file
     *) echo "FAIL: cdkd drift exited ${rc}" >&2; exit 1 ;;
   esac
 }
-# A clean run of THIS stack exits 0 with every row compared: the
-# `ProbeUserToGroupAddition` row reads back since go-to-k/cdkd#6769 (before, it
-# was drift unknown and the run exited 2, #6696). Clean = exit 0, nothing
-# deleted, not compared or drift unknown. The caller checks `drifted` itself.
 drift_clean_report() { # $1 = the run_drift output file
   [ "${DRIFT_RC}" = 0 ] || return 1
   node -e '
@@ -216,8 +166,6 @@ KEY_ID=$(node -e '
   process.stdout.write(id ? String(s[id].physicalId) : "");
 ' "${ARTIFACT_DIR}/state-show-deploy.json")
 [ -n "${KEY_ID}" ] || { echo "FAIL: no AWS::KMS::Key physical id in state" >&2; exit 1; }
-# Every resource records one, the UserToGroupAddition included since
-# go-to-k/cdkd#6769 (its membership is read per recorded user).
 missing=$(node -e '
   const s = require(process.argv[1]);
   process.stdout.write(Object.keys(s).filter((k) => !s[k].hasObserved).join(" "));
@@ -225,10 +173,8 @@ missing=$(node -e '
 [ -z "${missing}" ] || { echo "FAIL: no deploy-time readback for: ${missing}" >&2; exit 1; }
 echo "    OK: every resource recorded a deploy-time readback"
 
-# go-to-k/cdkd#6624: what the drift comparator relies on. These services write
-# `Version: 2008-10-17` (what an omitted Version means) into a document the
-# template submitted without one; the Cloud Control IAM inline types and
-# AWS::IAM::Policy write none. A change on AWS's side fails here, by name.
+# S3, SQS, SNS, KMS, Secrets Manager and IAM role trust documents gain `Version: 2008-10-17` when
+# sent without one; IAM inline policies gain none.
 node -e '
   const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).state.resources;
   const filled = {
@@ -251,7 +197,6 @@ node -e '
 ' "${ARTIFACT_DIR}/state-show-deploy.json"
 echo "    OK: 7 documents read back with Version 2008-10-17, 4 with none"
 
-# Drift JSON -> one "<logicalId> <path>" line per change, sorted.
 drift_paths() { # $1 = drift --json file
   node -e '
     const [r] = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -265,14 +210,9 @@ TOPIC_ARN="arn:${PARTITION}:sns:${REGION}:${ACCOUNT}:${TOPIC}"
 QUEUE_URL=$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text)
 QUEUE_ARN="arn:${PARTITION}:sqs:${REGION}:${ACCOUNT}:${QUEUE}"
 
-# --- The revert must update in place: no resource replaced ------------------
-# tests/integration/revert-identity.sh snapshots every state resource's
-# physical id and an AWS-side identity (its per-type probe) before a revert and
-# proves both unchanged right after it, before any assertion on the revert.
-# The count is a literal, so an emptied or partial snapshot cannot pass.
+# The count is a literal so an emptied or partial snapshot cannot pass.
 . ../revert-identity.sh
 REVERT_IDS=22
-# The stack's logical ids, read from state; the count must be the stack's 22.
 revert_ids_before() { # usage: revert_ids_before <tag>
   local st="${ARTIFACT_DIR}/state-identity.json" lids
   show_state "${st}"
@@ -283,22 +223,16 @@ revert_ids_before() { # usage: revert_ids_before <tag>
   [ "${#lids[@]}" = "${REVERT_IDS}" ] || { echo "FAIL: the state holds ${#lids[@]} resources, expected the stack's ${REVERT_IDS}" >&2; exit 1; }
   revert_identity_snapshot "${ARTIFACT_DIR}/revert-ids-$1-before" "${STACK}" "${lids[@]}" || exit 1
 }
-# The identities right after the revert (rc captured first, before any
-# assertion on it). A Cloud Control patch's own `"op":"replace"` (the --verbose
-# line listing it) is a JSON Patch verb, not a resource replacement.
+# A Cloud Control patch's `"op":"replace"` is a JSON Patch verb, not a resource replacement.
 revert_ids_after() { # usage: revert_ids_after <tag> <revert log>
   revert_identity_verify "${ARTIFACT_DIR}/revert-ids-$1-before" "${ARTIFACT_DIR}/revert-ids-$1-after" "${REVERT_IDS}" "$2" \
     'ignore="op":"replace"' || exit 1
 }
 
-# --- go-to-k/cdkd#6627: grants out of band on principals declaring none ------
-# AWSDenyAll is the out-of-band managed policy and boundary: an AWS-managed
-# policy, so nothing to create or delete, and granting it widens nothing.
+# AWSDenyAll is AWS-managed: nothing to create or delete, and granting it widens nothing.
 OOB_POLICY_ARN="arn:${PARTITION}:iam::aws:policy/AWSDenyAll"
 OOB_INLINE="cdkd-dvr-oob-inline"
 MP_ARN="arn:${PARTITION}:iam::${ACCOUNT}:policy/${MP_NAME}"
-# The template of every Bare* and Sibling* principal declares none of
-# ManagedPolicyArns / Policies / PermissionsBoundary / Groups.
 GRANT_DRIFT=$(printf '%s\n' \
   "BareGroup ManagedPolicyArns" "BareGroup Policies" \
   "BareRole ManagedPolicyArns" "BareRole PermissionsBoundary" "BareRole Policies" \
@@ -307,8 +241,6 @@ GRANT_DRIFT=$(printf '%s\n' \
   "SiblingRole ManagedPolicyArns" "SiblingRole Policies" \
   "SiblingUser Groups" "SiblingUser ManagedPolicyArns" "SiblingUser Policies" | LC_ALL=C sort)
 
-# One line per principal: its attached policies, inline policies, boundary
-# and (a user) groups, each sorted.
 live_principal() { # $1 = role | user | group, $2 = name
   local kind="$1" name="$2" flag m i b="" g=""
   case "${kind}" in
@@ -336,8 +268,6 @@ grant_phase() { # $1 = baseline label (observed | template-only)
   echo "==> #6627 (${label} baseline): the principals before any grant"
   before=$(live_principals) || { echo "FAIL: could not read the principals" >&2; exit 1; }
   echo "${before}" >"${ARTIFACT_DIR}/principals-${label}-before.txt"
-  # Vacuity guard: the siblings' members are live, so the revert below has
-  # something it must keep.
   for want in "role ${SIB_ROLE} managed=[${MP_ARN}] inline=[cdkd-dvr-policy cdkd-dvr-role-policy]" \
     "user ${SIB_USER} managed=[${MP_ARN}] inline=[cdkd-dvr-policy cdkd-dvr-user-policy] boundary=None groups=[${SIB_GROUP}]" \
     "group ${SIB_GROUP} managed=[${MP_ARN}] inline=[cdkd-dvr-group-policy cdkd-dvr-policy]" \
@@ -356,7 +286,6 @@ grant_phase() { # $1 = baseline label (observed | template-only)
   aws iam put-role-policy --role-name "${BARE_ROLE}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
   aws iam put-user-policy --user-name "${BARE_USER}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
   aws iam put-group-policy --group-name "${BARE_GROUP}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
-  # Beside the siblings' inline policies on the same list.
   aws iam put-role-policy --role-name "${SIB_ROLE}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
   aws iam put-user-policy --user-name "${SIB_USER}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
   aws iam put-group-policy --group-name "${SIB_GROUP}" --policy-name "${OOB_INLINE}" --policy-document "${deny}"
@@ -378,8 +307,6 @@ grant_phase() { # $1 = baseline label (observed | template-only)
 
   revert_ids_before "grants-${label}"
   echo "==> #6627 (${label}): drift --revert"
-  # On the Cloud Control route, --verbose so the log proves each principal's
-  # update went through Cloud Control (its `Update request submitted` line).
   local verbose=()
   [ "${label}" = cc-api ] && verbose=(--verbose)
   local rc=0
@@ -396,7 +323,6 @@ grant_phase() { # $1 = baseline label (observed | template-only)
     echo "    OK: every principal reverted through Cloud Control"
   fi
   sleep 15
-  # The plan names each member it removes, and only those.
   local count line
   for line in "6|- detaches managed policy ${OOB_POLICY_ARN}" "6|- deletes inline policy ${OOB_INLINE}" \
     "2|- deletes permissions boundary ${OOB_POLICY_ARN}" "1|- removes the user from group ${SIB_GROUP}" \
@@ -404,8 +330,8 @@ grant_phase() { # $1 = baseline label (observed | template-only)
     count=$(grep -cF -- "${line#*|}" "${ARTIFACT_DIR}/revert-grants-${label}.log" || true)
     [ "${count}" = "${line%%|*}" ] || { echo "FAIL: #6627 (${label}): the revert plan names '${line#*|}' ${count} time(s), expected ${line%%|*}" >&2; exit 1; }
   done
-  # Captured, never `| grep -q`: under pipefail an early-exiting reader
-  # SIGPIPEs the writer and the pipeline reads as "no match".
+  # Capture, never `| grep -q`: under pipefail an early-exiting reader SIGPIPEs the writer and
+  # reads as "no match".
   local hits
   hits=$(grep -E '^ +- ' "${ARTIFACT_DIR}/revert-grants-${label}.log" | grep -E "${MP_NAME}|cdkd-dvr-(role|user|group)-policy|cdkd-dvr-policy" || true)
   if [ -n "${hits}" ]; then
@@ -413,8 +339,8 @@ grant_phase() { # $1 = baseline label (observed | template-only)
     echo "${hits}" >&2
     exit 1
   fi
-  # A Cloud Control patch's own `"op":"replace"` (the verbose debug line
-  # listing it) is a JSON Patch verb, not a resource replacement.
+  # The verbose patch-operations line holds `"op":"replace"`, a JSON Patch verb, not a resource
+  # replacement.
   hits=$(grep -iE 'replac|re-?creat' "${ARTIFACT_DIR}/revert-grants-${label}.log" | grep -vF 'patch operations for' || true)
   if [ -n "${hits}" ]; then
     echo "FAIL: #6627 (${label}): drift --revert output names a replacement:" >&2
@@ -439,11 +365,6 @@ grant_phase() { # $1 = baseline label (observed | template-only)
   echo "    OK: clean"
 }
 
-# go-to-k/cdkd#6627: `drift --accept` adopts an out-of-band grant, after which
-# drift is clean and a revert removes nothing; a recorded boundary removed out
-# of band is drift and `--revert` puts it back. On BareRole, from the
-# template-only baseline. Leaves BareRole with no member and no boundary, and
-# its accepted baseline recording neither.
 accept_phase() {
   local got
   echo "==> #6627 accept: grant a managed policy and a boundary to ${BARE_ROLE}, then accept"
@@ -510,13 +431,6 @@ got=$(drift_paths "${ARTIFACT_DIR}/drift-observed.json")
 [ -z "${got}" ] && drift_clean_report "${ARTIFACT_DIR}/drift-observed.json" || { echo "FAIL: observed-baseline drift on a clean stack:" >&2; echo "${got}" >&2; exit 1; }
 echo "    OK: observed baseline clean"
 
-# --- go-to-k/cdkd#6755: a console login added to a user declaring none -------
-# BareUser's template declares no LoginProfile. The deploy-time readback
-# records `LoginProfile: null` (no profile), which drift compares although
-# undeclared and empty, so a login profile created out of band is drift and
-# `--revert` deletes it (one DeleteLoginProfile), keeping the user. The
-# password is generated here, held in a variable, never printed, and must not
-# surface in any cdkd output or in state.
 echo "==> #6755: the deploy-time baseline records ${BARE_USER} without a login profile"
 node -e '
   const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).state.resources;
@@ -531,12 +445,8 @@ echo "    OK: LoginProfile null"
 
 echo "==> #6755: create a login profile for ${BARE_USER} out of band"
 LP_PW=$(node -e 'process.stdout.write(require("crypto").randomBytes(24).toString("base64url") + "Aa1!")')
-# Through a 0600 input file, not argv (an argument is visible to `ps` while
-# the call runs) and not `file:///dev/stdin`, which this CLI reads as empty
-# ("Invalid JSON received"). The file lives outside ARTIFACT_DIR and is removed
-# right after the call, and by cleanup on a failed run. `printf` is a shell
-# builtin, so the password is in no process's argv. The generated password is
-# base64url plus `Aa1!`, so it needs no JSON escape.
+# 0600 input file: argv shows in `ps`, and this CLI reads `file:///dev/stdin` as empty. The
+# password needs no JSON escaping.
 LP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/cdkd-dvr-lp.XXXXXX")
 (umask 077 && printf '{"UserName":"%s","Password":"%s","PasswordResetRequired":false}' \
   "${BARE_USER}" "${LP_PW}" >"${LP_DIR}/in.json")
@@ -568,9 +478,7 @@ got=$(drift_paths "${ARTIFACT_DIR}/drift-login-profile-after.json")
 [ -z "${got}" ] && drift_clean_report "${ARTIFACT_DIR}/drift-login-profile-after.json" ||
   { echo "FAIL: #6755: drift after --revert:" >&2; echo "${got}" >&2; exit 1; }
 show_state "${ARTIFACT_DIR}/state-show-login-profile.json"
-# -F: the password is a literal, read from a pattern file on stdin, not argv.
-# -l: a hit prints the file name, never the line. Exit 1 is "no hit"; any
-# other failure fails the run.
+# The pattern comes on stdin to keep the password off argv; -l never prints the matching line.
 hits_rc=0
 hits=$(printf '%s\n' "${LP_PW}" | grep -rlF -f - "${ARTIFACT_DIR}") || hits_rc=$?
 [ "${hits_rc}" -le 1 ] || { echo "FAIL: #6755: grep for the password exited ${hits_rc}" >&2; exit 1; }
@@ -580,20 +488,15 @@ echo "    OK: clean, and the password appears in no output or state"
 
 grant_phase observed
 
-# The template-only baseline: a deploy with capture off, or a failed capture.
 echo "==> Strip every observed baseline"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET:-}" AWS_REGION="${REGION}" node strip-all-observed.ts
 
-# go-to-k/cdkd#6624: before the fix, the object-form Statement each of S3,
-# SQS, SNS, KMS, Secrets Manager and the role trust policy returns as a
-# one-element list was drift here on a stack nobody touched.
 echo "==> Drift on the template-only baseline: clean"
 run_drift "${ARTIFACT_DIR}/drift-template-only.json"
 got=$(drift_paths "${ARTIFACT_DIR}/drift-template-only.json")
 [ -z "${got}" ] && drift_clean_report "${ARTIFACT_DIR}/drift-template-only.json" || { echo "FAIL: template-only drift on a clean stack:" >&2; echo "${got}" >&2; exit 1; }
 echo "    OK: template-only baseline clean"
 
-# --- go-to-k/cdkd#6624: a Condition added out of band to each document ------
 COND="{\"StringEquals\":{\"aws:PrincipalAccount\":\"${ACCOUNT}\"}}"
 ROOT="{\"AWS\":\"arn:${PARTITION}:iam::${ACCOUNT}:root\"}"
 stmt() { # $1 = Effect, $2 = Principal JSON or "", $3 = Action, $4 = Resource or ""
@@ -628,9 +531,6 @@ aws iam update-assume-role-policy --role-name "${BARE_ROLE}" \
 # IAM is eventually consistent; let every read see the write.
 sleep 15
 
-# A one-element-list readback compares as a list, so the drift names the
-# Statement; an object readback (the Cloud Control IAM inline types) names
-# the added key.
 EXPECTED_DRIFT=$(printf '%s\n' \
   "BareRole AssumeRolePolicyDocument.Statement" \
   "ProbeBucketPolicy PolicyDocument.Statement" \
@@ -662,7 +562,6 @@ revert_ids_after main "${ARTIFACT_DIR}/revert.log"
 [ "${RC}" -eq 0 ] || { echo "FAIL: drift --revert exited ${RC}" >&2; exit 1; }
 sleep 15
 
-# A revert updates in place; its output must not describe a replacement.
 if grep -qiE 'replac|re-?creat' "${ARTIFACT_DIR}/revert.log"; then
   echo "FAIL: drift --revert output names a replacement:" >&2
   grep -iE 'replac|re-?creat' "${ARTIFACT_DIR}/revert.log" >&2
@@ -698,12 +597,8 @@ echo "    OK: clean after the revert"
 grant_phase template-only
 
 accept_phase
-# Back to the template-only baseline (the accept above recorded one for BareRole).
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET:-}" AWS_REGION="${REGION}" node strip-all-observed.ts
 
-# go-to-k/cdkd#6627 on the Cloud Control route: its read is not filtered by
-# sibling ownership, so the Sibling* principals' lists hold the siblings'
-# members and the revert must keep them while removing the out-of-band ones.
 echo "==> Route every principal through Cloud Control"
 STACK="${STACK}" STATE_BUCKET="${STATE_BUCKET:-}" AWS_REGION="${REGION}" node route-cc-api.ts \
   BareRole BareUser BareGroup SiblingRole SiblingUser SiblingGroup
@@ -742,8 +637,8 @@ for probe in queue secret; do
 done
 assert_gone "alias ${KEY_ALIAS} still exists after destroy" \
   aws kms describe-key --key-id "${KEY_ALIAS}" --region "${REGION}"
-# A deleted KMS key stays readable through its pending window; 7 days is the
-# AWS minimum, so PendingDeletion is the terminal state of a deleted key.
+# A deleted KMS key stays readable through its pending window (7 days minimum), so PendingDeletion
+# is terminal.
 key_state=$(aws kms describe-key --key-id "${KEY_ID}" --region "${REGION}" --query 'KeyMetadata.KeyState' --output text)
 [ "${key_state}" = "PendingDeletion" ] || { echo "FAIL: key ${KEY_ID} is ${key_state} after destroy, expected PendingDeletion" >&2; exit 1; }
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

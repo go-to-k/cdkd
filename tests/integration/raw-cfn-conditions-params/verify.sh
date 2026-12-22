@@ -1,42 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — raw-CFn-template (CfnInclude) diff-vs-deploy parity (issues #1027 / #1028).
-#
-# A raw CloudFormation template ingested via CfnInclude carries Parameters
-# (with defaults), Mappings, and Conditions — notations CDK-synthesized
-# templates rarely emit. Pre-fix, `cdkd diff` did not bind parameters or
-# evaluate conditions (deploy did), so a no-op diff reported a phantom
-# `[requires replacement]` on QueueName, a phantom `to create` for the
-# condition-false resource, and spurious value changes; and every deploy
-# warned `Failed to resolve output` for the condition-false output.
-#
-# Phases:
-#   1. Deploy baseline (RetentionSeconds=120 via template Default). Assert:
-#      queue retention 120, EnvParam resolved (`dev:...`), prod-only resource
-#      + output ABSENT, and NO "Failed to resolve output" warn (#1028).
-#   2. No-op `cdkd diff --fail` must exit 0 (#1027 — pre-fix it reported
-#      1 to create + 2 to update on a freshly deployed stack).
-#   3. UPDATE (CDKD_TEST_UPDATE=true inlines RetentionSeconds=600 and Env=dev). The diff
-#      must show ONLY the real in-place update (no create, no replacement);
-#      the deploy must update in place (same QueueUrl) to retention 600.
-#   4. Post-update no-op diff --fail exits 0 again.
-#   5. Check deploy and selective import dependencies, then destroy and assert gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws guard stops a shell "command not found" from matching as "gone" and silently passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -111,7 +76,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (retention 120 via parameter Default) ----
 echo "==> Phase 1: deploy baseline (RetentionSeconds default = 120)"
 DEPLOY_LOG="$(mktemp)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -123,8 +87,6 @@ if grep -q "Failed to resolve output" "${DEPLOY_LOG}"; then
 fi
 echo "    OK: no condition-false output warn (#1028)"
 
-# The value check below proves the attribute was actually resolved. A missing
-# target warning for either the attribute or the pruned parameter is spurious.
 if grep -E 'WorkQueue\.QueueName|ProdOnlyParam' "${DEPLOY_LOG}"; then
   echo "FAIL: deploy reported a missing reference (#8225, #8226)" >&2
   exit 1
@@ -157,7 +119,6 @@ if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | jq -e '.outputs
 fi
 echo "    OK: condition-false output not persisted to state"
 
-# --- Phase 2: no-op diff must be clean (#1027) --------------------------
 echo "==> Phase 2: no-op diff --fail (must exit 0 with no changes)"
 DIFF_LOG="$(mktemp)"
 if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" \
@@ -168,7 +129,6 @@ if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" \
 fi
 echo "    OK: no-op diff is clean"
 
-# --- Phase 3: UPDATE (retention 120 -> 600, in place) -------------------
 echo "==> Phase 3: diff + deploy with RetentionSeconds=600"
 UPDATE_DIFF_LOG="$(mktemp)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
@@ -202,7 +162,6 @@ if [ "${RETENTION_P3}" != "600" ]; then
 fi
 echo "    OK: in-place UPDATE applied (retention 600, same queue)"
 
-# --- Phase 4: post-update no-op diff ------------------------------------
 echo "==> Phase 4: post-update no-op diff --fail (must exit 0)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail >/dev/null 2>&1; then
@@ -211,7 +170,6 @@ if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
 fi
 echo "    OK: post-update no-op diff is clean"
 
-# --- Phase 5: selective import and destroy --------------------------------
 assert_dependencies() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -e '
     .resources.EnvParam.dependencies == ["WorkQueue"] and

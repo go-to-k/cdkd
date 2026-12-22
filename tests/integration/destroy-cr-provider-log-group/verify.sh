@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# go-to-k/cdkd#7272: `cdkd destroy` of a CDK `cr.Provider` custom resource
-# must not leave the framework's or the user handler's log group behind.
-#
-# The destroy's Delete invokes the framework function, which invokes the user
-# `onEvent` handler; both functions log to a log group declared by name and
-# are deleted, with their log groups, seconds later. Lambda delivers those
-# invocations' logs a few seconds after they return and creates a deleted
-# group again (measured: 3 of 4 deletes 1-3 s after an invoke came back), so
-# without the fix a group can come back after a destroy that reported
-# success. The race is not deterministic: a PASS without the fix is possible,
-# a FAIL with it is a regression.
-#
-#   1. Deploy. Both log groups exist and the handler's Create logged into its
-#      group (the premise: the handler writes there).
-#   2. Destroy, 0 errors. Both functions and both log groups are gone, and
-#      stay gone for 60 s (12 polls), past the late delivery.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -77,8 +48,7 @@ fi
 
 export AWS_PAGER="" AWS_CLI_AUTO_PROMPT=off
 
-# How many log groups carry exactly this name (0 or 1). A failed listing fails
-# the run: it must never read as "gone".
+# A failed listing must fail the run, never read as "gone".
 log_group_count() { # usage: log_group_count <name>
   aws logs describe-log-groups --region "${REGION}" --log-group-name-prefix "$1" \
     --query "length(logGroups[?logGroupName=='$1'])" --output text
@@ -95,8 +65,6 @@ cleanup() {
   for fn in "${USER_FN}" "${FRAMEWORK_FN}"; do
     aws lambda delete-function --region "${REGION}" --function-name "${fn}" >/dev/null 2>&1
   done
-  # The log groups of this stack's functions only: the guard dominates the
-  # sweep, accepting arm first, and refuses a widened (empty) scope.
   case "${STACK:-}" in
     CdkdDestroyCrProviderLogGroup?*)
       for group in $(aws logs describe-log-groups --region "${REGION}" \
@@ -129,8 +97,6 @@ for group in "${USER_LOGS}" "${FRAMEWORK_LOGS}"; do
     exit 1
   fi
 done
-# The premise: the handler ran (the Create) and wrote into its declared group.
-# Delivery lags the invoke, so poll.
 LOGGED=""
 for _ in $(seq 1 12); do
   EVENTS="$(aws logs filter-log-events --region "${REGION}" --log-group-name "${USER_LOGS}" \
@@ -158,7 +124,7 @@ done
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
-# The load-bearing arm: past Lambda's late delivery, neither group came back.
+# Poll the full 60 s: Lambda's late log delivery can re-create a group after destroy.
 for i in $(seq 1 12); do
   for group in "${USER_LOGS}" "${FRAMEWORK_LOGS}"; do
     if [ "$(log_group_count "${group}")" != "0" ]; then

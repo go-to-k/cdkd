@@ -1,64 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — replacing a VPC gateway attachment and a subnet route table
-# association (go-to-k/cdkd#6958).
-#
-# AWS allows one internet gateway per VPC and one route table association per
-# subnet, so a create-first replacement is refused with
-# `Resource.AlreadyAssociated`. cdkd replaces both delete-first, as
-# CloudFormation does.
-#
-# Phases:
-#   1. Deploy: the gateway Igw is attached to VpcA, the subnet is associated
-#      with RtA, and the L2 VPC Net (10.62.0.0/16) has its gateway attached and
-#      an active default route.
-#   2. `cdkd diff --fail-on=destructive` with CDKD_TEST_UPDATE=move names Att
-#      and RtAssoc as replacements whose old copy is deleted before the new one
-#      is created.
-#   3. Deploy CDKD_TEST_UPDATE=move: Igw is attached to VpcB (and only VpcB),
-#      the subnet is associated with RtB, and both records got new ids.
-#   4. Deploy CDKD_TEST_UPDATE=move,cidr: Net is replaced (10.63.0.0/16), its
-#      gateway is attached to the new VPC with an active default route, and
-#      the old VPC is gone.
-#   4b. CDKD_TEST_UPDATE=move,cidr,eip gives the instance in VpcC another AMI,
-#      which replaces it under the same logical id (create-first, the old one
-#      deleted in the cleanup phase), so its Elastic IP association EipAssoc
-#      is replaced (go-to-k/cdkd#6990): the
-#      diff names it a delete-first replacement, the deploy succeeds, and the
-#      Elastic IP is associated with the new instance. Every later phase keeps
-#      the eip token.
-#   5. Deploy CDKD_TEST_UPDATE=move,cidr,eip,failatt (Att -> VpcC, which already
-#      holds IgwC): cdkd deletes the old attachment first, AWS refuses the new
-#      one, the deploy fails, and the automatic rollback re-creates the old
-#      attachment (issue #6958): Igw is attached to VpcB again, IgwC to VpcC,
-#      and state's Att names that attachment.
-#   6. Deploy CDKD_TEST_UPDATE=move,cidr,eip,failassoc (RtAssoc -> RtC, a route
-#      table of another VPC): the same, for the association: the subnet is
-#      associated with RtB again and state's RtAssoc names that association.
-#   6b. The same failassoc deploy under --no-rollback, then a plain
-#      `cdkd rollback` (go-to-k/cdkd#7339): its plan re-creates RtAssoc
-#      instead of leaving it as-is, the subnet is associated with RtB again,
-#      and state's RtAssoc names that association.
-#   7. `cdkd diff --fail` of move,cidr,eip reports no changes, and `cdkd drift`
-#      reports none of Att, RtAssoc and EipAssoc drifted.
-#   8. Destroy: every VPC, every gateway, the Elastic IP and the state file are
-#      gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: without a description, "command not found" would match the not-found pattern
+# and pass the check.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -79,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -169,7 +113,7 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# Two AMIs, resolved once so a new AMI release mid-run replaces nothing.
+# AMIs are resolved once so an AMI release mid-run replaces nothing.
 CDKD_TEST_AMI_A="$(aws ssm get-parameter --region "${REGION}" \
   --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 \
   --query Parameter.Value --output text)"
@@ -193,7 +137,6 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -229,7 +172,6 @@ expect_eq "Net's CIDR" "$(vpc_cidr "${NET_VPC_OLD}")" "10.62.0.0/16"
 expect_eq "Net's default route" "$(default_route_state "${NET_SUBNET_OLD}")" "active"
 echo "    Igw on ${VPC_A}, subnet on ${RT_A}, Net ${NET_VPC_OLD} routed through ${NET_IGW}"
 
-# --- Phase 2: the plan names the delete-first order ---------------------------
 echo "==> Phase 2: cdkd diff --fail-on=destructive (CDKD_TEST_UPDATE=move)"
 set +e
 diff_out=$(CDKD_TEST_UPDATE=move node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -238,7 +180,6 @@ diff_rc=$?
 set -e
 diff_txt=$(printf '%s' "${diff_out}" | sed $'s/\033\[[0-9;]*m//g')
 for id in Att RtAssoc; do
-  # Sentinel: the replacement line itself, independent of the note.
   if ! grep -q "${id} will be replaced" <<<"${diff_txt}"; then
     echo "FAIL: cdkd diff --fail-on=destructive listed no replacement of ${id}" >&2
     echo "${diff_txt}" >&2
@@ -257,7 +198,6 @@ if [ "${diff_rc}" -ne 1 ]; then
 fi
 echo "    Att and RtAssoc are listed as delete-first replacements"
 
-# --- Phase 3: move the attachment and the association -------------------------
 echo "==> Phase 3: deploy CDKD_TEST_UPDATE=move"
 CDKD_TEST_UPDATE=move node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -275,7 +215,6 @@ if [ -z "${ASSOC_ID_2}" ] || [ "${ASSOC_ID_2}" = "${ASSOC_ID_1}" ]; then
 fi
 echo "    Igw moved to ${VPC_B}, subnet moved to ${RT_B}"
 
-# --- Phase 4: replace the L2 VPC ---------------------------------------------
 echo "==> Phase 4: deploy CDKD_TEST_UPDATE=move,cidr (Net's CIDR changes)"
 CDKD_TEST_UPDATE=move,cidr node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -295,11 +234,9 @@ expect_eq "Net's gateway's attached VPCs after the change" "$(igw_vpcs "${NET_IG
 expect_eq "Net's default route after the change" "$(default_route_state "${NET_SUBNET_NEW}")" "active"
 assert_gone "Net's old VPC ${NET_VPC_OLD} still exists after its replacement" \
   aws ec2 describe-vpcs --vpc-ids "${NET_VPC_OLD}" --region "${REGION}"
-# The L1 arm is untouched by this deploy.
 expect_eq "Igw's attached VPCs after the CIDR change" "$(igw_vpcs "${IGW}")" "${VPC_B}"
 echo "    Net replaced (${NET_VPC_OLD} -> ${NET_VPC_NEW}), ${NET_IGW} re-attached, old VPC gone"
 
-# --- Phase 4b: replace the instance holding the Elastic IP -------------------
 echo "==> Phase 4b: cdkd diff + deploy CDKD_TEST_UPDATE=move,cidr,eip (the instance is replaced)"
 set +e
 diff_out=$(CDKD_TEST_UPDATE=move,cidr,eip node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -307,8 +244,7 @@ diff_out=$(CDKD_TEST_UPDATE=move,cidr,eip node "${LOCAL_DIST}" diff "${STACK}" -
 diff_rc=$?
 set -e
 diff_txt=$(printf '%s' "${diff_out}" | sed $'s/\033\[[0-9;]*m//g')
-# Sentinel: the replacement line itself, independent of the note. The
-# association follows its replaced instance, so it MAY be replaced.
+# "may be replaced" is valid too: the association follows its replaced instance.
 if ! grep -qE "EipAssoc (will|may) be replaced" <<<"${diff_txt}"; then
   echo "FAIL: cdkd diff --fail-on=destructive listed no replacement of EipAssoc" >&2
   echo "${diff_txt}" >&2
@@ -353,7 +289,6 @@ case "${old_state}" in
 esac
 echo "    the instance was replaced (${INST_OLD} -> ${INST_NEW}) and the Elastic IP followed it"
 
-# --- Phase 5: a refused re-attach is rolled back ------------------------------
 echo "==> Phase 5: deploy CDKD_TEST_UPDATE=move,cidr,eip,failatt (expected to fail and roll back)"
 set +e
 fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failatt node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -365,8 +300,6 @@ if [ "${fail_rc}" -eq 0 ]; then
   echo "${fail_out}" >&2
   exit 1
 fi
-# Sentinel: the forward deleted the old attachment first; without that line
-# the assertions below would pass on a deploy that never touched it.
 if ! grep -q "allows one link at a time — deleting old Att" <<<"${fail_out}"; then
   echo "FAIL: the failatt deploy did not replace Att delete-first" >&2
   echo "${fail_out}" >&2
@@ -377,7 +310,6 @@ expect_eq "IgwC's attached VPCs after the failatt deploy" "$(igw_vpcs "${IGW_C}"
 expect_eq "state's Att record after the rollback" "$(physical_id Att)" "${ATT_ID_2}"
 echo "    the refused attach was rolled back: Igw is attached to ${VPC_B} again"
 
-# --- Phase 6: a refused re-association is rolled back -------------------------
 echo "==> Phase 6: deploy CDKD_TEST_UPDATE=move,cidr,eip,failassoc (expected to fail and roll back)"
 set +e
 fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failassoc node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -403,7 +335,6 @@ if [ "${ASSOC_ID_3}" = "${ASSOC_ID_2}" ]; then
 fi
 echo "    the refused association was rolled back: the subnet is on ${RT_B} again (${ASSOC_ID_3})"
 
-# --- Phase 6b: a plain `cdkd rollback` re-creates it too ---------------------
 echo "==> Phase 6b: deploy failassoc --no-rollback, then cdkd rollback (go-to-k/cdkd#7339)"
 set +e
 fail_out=$(CDKD_TEST_UPDATE=move,cidr,eip,failassoc node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -420,7 +351,6 @@ if ! grep -q "allows one link at a time — deleting old RtAssoc" <<<"${fail_out
   echo "${fail_out}" >&2
   exit 1
 fi
-# The premise: with no rollback, the old association is gone.
 expect_eq "the subnet's route table after the --no-rollback deploy" "$(subnet_route_table "${SUBNET}")" ""
 set +e
 rb_out=$(node "${LOCAL_DIST}" rollback "${STACK}" \
@@ -433,7 +363,6 @@ if [ "${rb_rc}" -ne 0 ]; then
   echo "${rb_out}" >&2
   exit 1
 fi
-# Two markers: the plan's recreate line, and no `(left as-is)` line for it.
 if ! grep -q -- "- recreate RtAssoc" <<<"${rb_plain}" || grep -q -- "(left as-is) RtAssoc" <<<"${rb_plain}"; then
   echo "FAIL: cdkd rollback did not plan to re-create RtAssoc (go-to-k/cdkd#7339)" >&2
   echo "${rb_out}" >&2
@@ -444,7 +373,6 @@ ASSOC_ID_4="$(physical_id RtAssoc)"
 expect_eq "state's RtAssoc record after cdkd rollback" "${ASSOC_ID_4}" "$(subnet_association_id "${SUBNET}")"
 echo "    cdkd rollback re-created the association: the subnet is on ${RT_B} again (${ASSOC_ID_4})"
 
-# --- Phase 7: state matches the last good version ------------------------------
 echo "==> Phase 7: cdkd diff --fail and cdkd drift after the rollbacks"
 set +e
 diff_out=$(CDKD_TEST_UPDATE=move,cidr,eip node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -468,7 +396,6 @@ drifted=$(jq '[.[].drifted[] | select(.logicalId == "Att" or .logicalId == "RtAs
 expect_eq "drifted Att / RtAssoc / EipAssoc after the rollbacks" "${drifted}" "0"
 echo "    no changes, no drift"
 
-# --- Phase 8: destroy --------------------------------------------------------
 echo "==> Phase 8: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 for vpc in "${VPC_A}" "${VPC_B}" "${VPC_C}" "${NET_VPC_NEW}"; do

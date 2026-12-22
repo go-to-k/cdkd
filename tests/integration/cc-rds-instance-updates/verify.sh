@@ -1,31 +1,8 @@
 #!/usr/bin/env bash
-# Cloud Control updates of an RDS read replica and a SQL Server volume removal
-# (#8748, #8749).
-#
-# Phases (one run-scoped stack):
-#   1. create: a MySQL source (SDK route, password from the Seed secret), its read replica and a SQL Server SE
-#      instance with rdsdbdata2 (both on Cloud Control through ApplyImmediately).
-#   2. CDKD_TEST_REMOVAL=true: the replica's tag changes and the SQL Server
-#      instance's AdditionalStorageVolumes is removed. The deploy succeeds; both
-#      instances update in place (same DbiResourceId); the replica still reads
-#      its source; the volume is gone; RDS reported no master-credential reset
-#      on the SQL Server instance (the unchanged password is not re-sent).
-#   3. destroy: every resource, the state and its S3 versions are gone.
-#
-# Budget: the SQL Server create ~25 min (in parallel with the replica), the
-# removal ~10 min, the delete ~10 min.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found
+# signature and passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -109,7 +85,7 @@ deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
-# Identifiers and routes only: the state also holds the password reference.
+# Print identifiers and routes only: the state also holds the password reference.
 inspect() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
     jq -ce '.resources as $r |
@@ -145,7 +121,6 @@ trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 STACK_PHASE=active
 
-# --- Phase 1: create ---------------------------------------------------------
 echo "==> Phase 1: create the source, the replica and the SQL Server instance"
 deploy
 IDS="$(inspect)"
@@ -159,11 +134,10 @@ jq -e --arg src "${SRC}" '.source == $src and .tags == ["initial"]' <<<"${REPLIC
 jq -e '.volumes == ["rdsdbdata2"]' <<<"${SQL_BEFORE}"
 SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# --- Phase 2: replica tag change, volume removal ----------------------------
 echo "==> Phase 2: change the replica's tag and remove the SQL Server volume"
 CDKD_TEST_REMOVAL=true deploy
 test "$(inspect)" = "${IDS}"
-# A backup RDS starts after the deploy returned is not cdkd's to wait out.
+# RDS may start a backup after the deploy returns, so wait for both instances to be available.
 aws rds wait db-instance-available --region "${REGION}" --db-instance-identifier "${REPLICA}"
 aws rds wait db-instance-available --region "${REGION}" --db-instance-identifier "${SQL}"
 REPLICA_AFTER="$(instance "${REPLICA}")"
@@ -183,7 +157,6 @@ for id in "${SQL}" "${SRC}"; do
 done
 echo "    OK: both instances updated in place; the volume is gone; no credential reset"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed

@@ -1,67 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh - a BARE cdkd invocation (no --region, no AWS_REGION) takes the
-# AWS profile's region, and still finds a stack the old us-east-1 default
-# wrote (go-to-k/cdkd#2100).
-#
-# Before #2100, a bare command keyed state by a `us-east-1` literal whatever
-# the profile said. The fix resolves the profile's region, and HOLDS an
-# env-agnostic stack on us-east-1 while it has state there and none in the
-# profile region, so an upgrade never re-creates a live stack.
-#
-# The profile is simulated in isolation: the caller's credentials are exported
-# into the environment (`aws configure export-credentials`, which works for SSO
-# and assumed-role profiles too), and `AWS_CONFIG_FILE` points at a temp file
-# whose `[default]` profile carries only `region = ${PROFILE_REGION}`.
-#
-# Phases:
-#   1. Pre-upgrade stack: deploy with AWS_REGION=us-east-1 (exactly what a bare
-#      deploy did before #2100). State lands under .../us-east-1/state.json and
-#      the SSM parameter in us-east-1 holds 'us-east-1'.
-#   2. Bare deploy under the profile region: it must say it is holding the
-#      stack on us-east-1, report no changes, and create NOTHING in the profile
-#      region (no state key there, no parameter there).
-#   2b. Bare deploy of an UPDATE (-c paramDescription=v2) while held: the
-#      us-east-1 parameter is updated in place (same region, new description),
-#      and still nothing exists in the profile region - so the held run's
-#      CLIENTS, not only its state key, are in us-east-1.
-#   3. Bare diff: the same hold, and no differences.
-#   4. Bare destroy: destroys the us-east-1 stack; parameter and state gone.
-#   5. Fresh bare deploy: no state anywhere, so the stack goes to the PROFILE
-#      region - state key, parameter and its AWS::Region value all say so, and
-#      nothing is written under us-east-1.
-#   6. Bare destroy: gone from the profile region.
-#   7. Bare deploy with AWS_DEFAULT_REGION set to a THIRD region (the SDK never
-#      reads that variable): state, parameter and AWS::Region are all in it,
-#      and nothing is in the profile region.
-#   8. Bare destroy with the same AWS_DEFAULT_REGION deletes it there.
-# Exports index: with a profile-region index present (seeded when absent) AND
-# the us-east-1 one, the held stack's export goes to the us-east-1 file only,
-# and after the destroy neither index names it.
-# Not reached here (unit-tested only): an app of several stacks, the
-# legacy-bucket fallback, a named `[profile X]`, `cdkd import`, and an app
-# that reads AWS_REGION into `env.region` (cdkd keeps its own AWS_REGION copy
-# of an AWS_DEFAULT_REGION answer out of the app's environment).
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket
-# Optional:
-#   CDKD_PROFILE_REGION - the simulated profile region (default us-west-2;
-#                         must not be us-east-1, or the run proves nothing)
-#   CDKD_DEFAULT_ENV_REGION - the AWS_DEFAULT_REGION region of phases 7-8
-#                         (default us-east-2; must differ from both)
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws guard stops a shell "command not found" from matching as "gone" and silently passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -82,15 +23,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdProfileRegionDefaultExample"
 LEGACY_REGION="us-east-1"
 PROFILE_REGION="${CDKD_PROFILE_REGION:-us-west-2}"
-# A THIRD region, reached only through AWS_DEFAULT_REGION (phase 7): the AWS
-# SDK for JavaScript never reads that variable, so cdkd must carry it to its
-# clients itself.
+# The AWS SDK for JavaScript never reads AWS_DEFAULT_REGION.
 DEFAULT_ENV_REGION="${CDKD_DEFAULT_ENV_REGION:-us-east-2}"
 DEFAULT_ENV_STATE_KEY="cdkd/${STACK}/${DEFAULT_ENV_REGION}/state.json"
 EXPORT_NAME="CdkdProfileRegionDefaultParamName"
@@ -111,19 +49,14 @@ cleanup() {
       && AWS_REGION="${r}" node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${r}" --yes >/dev/null 2>&1
     aws ssm delete-parameter --name "${PARAM}" --region "${r}" >/dev/null 2>&1 || true
     if [ -n "${STATE_BUCKET:-}" ]; then
-      # Every record under the stack's prefix in that region (state, lock,
-      # journal, registry tail) except the deployment-event history.
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${r}/" --recursive --exclude 'deployments/*' \
         >/dev/null 2>&1 || true
     fi
-    # Best-effort teardown, but never a SILENT one: name what survived it.
-    # (The seeded index is handled after the loop.)
     ( gone_probe aws ssm get-parameter --name "${PARAM}" --region "${r}" ) >/dev/null 2>&1 \
       || echo "LEAK: SSM parameter ${PARAM} still exists in ${r} (or could not be probed) after cleanup" >&2
   done
   if [ "${SEEDED_INDEX:-0}" = 1 ] && [ -n "${STATE_BUCKET:-}" ]; then
-    # The index is SHARED: every write is conditional on the ETag just read,
-    # so a concurrent writer's entries are never overwritten or deleted.
+    # The exports index is shared: every write must be conditional on the ETag just read.
     seeded_key="cdkd/_index/${PROFILE_REGION}/exports.json"
     seeded_json="${WORK_DIR}/seeded-current.json"
     if ! seeded_etag="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${seeded_key}" \
@@ -134,7 +67,6 @@ cleanup() {
         --if-match "${seeded_etag}" >/dev/null 2>&1 \
         || echo "NOTE: left the empty seeded ${seeded_key} in place (it changed, or a conditional delete is not supported)" >&2
     elif jq -e --arg n "${EXPORT_NAME}" '.exports | has($n)' "${seeded_json}" >/dev/null 2>&1; then
-      # Other entries arrived meanwhile: drop only this run's own entry.
       jq --arg n "${EXPORT_NAME}" 'del(.exports[$n])' "${seeded_json}" >"${WORK_DIR}/seed-index.json" \
         && aws s3api put-object --bucket "${STATE_BUCKET}" --key "${seeded_key}" \
           --body "${WORK_DIR}/seed-index.json" --content-type application/json \
@@ -169,12 +101,8 @@ esac
 command -v jq >/dev/null || { echo "FAIL: jq is required (the exports-index checks and cleanup)" >&2; exit 1; }
 [ -d node_modules ] || npm install
 
-# Credentials into the environment, so the temp config only has to carry the
-# region. `export-credentials` resolves whatever the caller's chain resolves.
-# From here on EVERY command in this script runs under the simulated profile:
-# a bare `node "${LOCAL_DIST}" ...` names no region, so only that profile can
-# answer, and a command that must name one says `AWS_REGION=<r>` inline. Every
-# `aws` probe below passes `--region` explicitly.
+# From here the simulated profile supplies the region: a cdkd call needing another sets AWS_REGION
+# inline, and every aws probe passes --region.
 CREDS_ENV="$(aws configure export-credentials --format env)"
 eval "${CREDS_ENV}"
 printf '[default]\nregion = %s\n' "${PROFILE_REGION}" >"${PROFILE_CONFIG}"
@@ -183,7 +111,6 @@ unset AWS_REGION AWS_DEFAULT_REGION AWS_PROFILE
 export AWS_CONFIG_FILE="${PROFILE_CONFIG}"
 export AWS_SHARED_CREDENTIALS_FILE="${WORK_DIR}/no-credentials"
 
-# Guard: the simulation really resolves the profile region with no named one.
 SIM_REGION="$(aws configure get region)"
 [ "${SIM_REGION}" = "${PROFILE_REGION}" ] || {
   echo "FAIL: simulated profile resolves '${SIM_REGION}', expected '${PROFILE_REGION}'" >&2
@@ -192,13 +119,7 @@ SIM_REGION="$(aws configure get region)"
 
 echo "==> Pre-run cleanup"; cleanup
 
-# The exports index. A command uses ONE index file for every stack: under an
-# inferred region, the us-east-1 file whenever it exists (phase 1 writes it),
-# else the profile region's. A profile-region file MUST exist before phase 2,
-# or the run could not tell that rule from "use the profile file when there is
-# one". In a shared account another stack's file may already be there;
-# otherwise this run seeds an empty one (only if still absent, If-None-Match),
-# and at the end removes it, or just this run's entry if others arrived.
+# A profile-region exports index must exist before phase 2, or the index choice is not tested.
 index_key() { echo "cdkd/_index/$1/exports.json"; }
 SEEDED_INDEX=0
 if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(index_key "${PROFILE_REGION}")"; then
@@ -217,7 +138,6 @@ if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(index_ke
 else
   echo "    $(index_key "${PROFILE_REGION}") already exists; using it"
 fi
-# usage: index_has_export <region> -> 0 when that region's index names the export
 index_has_export() {
   local body
   if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "$(index_key "$1")"; then
@@ -289,8 +209,6 @@ if index_has_export "${PROFILE_REGION}"; then
   echo "FAIL: the held stack's export was written to the ${PROFILE_REGION} exports index, though the us-east-1 one exists (the command's one index file)" >&2
   exit 1
 fi
-# Not discriminating on its own (phase 1 wrote this entry); kept as a sanity
-# check that the index the command uses is the one that holds it.
 index_has_export "${LEGACY_REGION}" || {
   echo "FAIL: the ${LEGACY_REGION} exports index does not name ${EXPORT_NAME} for the held stack" >&2
   exit 1

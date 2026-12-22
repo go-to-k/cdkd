@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd s3-asset-deploy integ.
-#
-# Exercises cdkd's asset-publishing layer (FileAssetPublisher) during a real
-# `cdkd deploy`:
-#   - A Lambda whose code comes from a LOCAL multi-file directory asset is
-#     zipped + uploaded to the CDK bootstrap asset bucket; the function's
-#     Code S3 ref is wired to the uploaded object.
-#   - A generic s3_assets.Asset is uploaded to the same bucket and read back
-#     by the Lambda at runtime via cdkd-resolved CONFIG_BUCKET/CONFIG_KEY env.
-#
-# Asserts:
-#   1. deploy creates the Lambda from the uploaded asset (CodeSize > 0, i.e.
-#      NOT inline) and the function runs.
-#   2. invoking the Lambda returns the handler marker (proving the uploaded
-#      ZIP is the running code) AND the generic asset was downloaded
-#      (configBytes > 0, proving the s3_assets.Asset upload reached AWS and
-#      the bucket/key env vars were wired correctly).
-#   3. approve a code-only update and invoke the new handler, then refuse a
-#      masked sibling rotation under a rule for a visible environment variable.
-#   4. destroy removes the Lambda + state file with 0 errors. Bootstrap-bucket
-#      asset OBJECTS persist by design (CDK bootstrap bucket is shared infra
-#      cdkd never deletes) — the script does NOT fail on residual objects.
-#
-# BSD/macOS-portable (no `grep -P`, no `date -d`). Captures the real rc and
-# prints an explicit `[verify] PASS` only on success.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a forgotten description would hit "command not found", match
+# as not-found and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -69,9 +31,6 @@ STACK="CdkdS3AssetDeployExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -115,7 +74,6 @@ echo "==> Pre-run cleanup"
 cleanup
 
 unset CDKD_TEST_UPDATE
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -128,7 +86,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# --- Resolve the AssetHandler function name from state (CDK auto-names it) --
 FN_NAME=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function") | select(.key | startswith("AssetHandler")) | .value.physicalId] | first')
 if [ -z "${FN_NAME}" ] || [ "${FN_NAME}" = "null" ]; then
   echo "FAIL: could not resolve AssetHandler Lambda function name from state" >&2
@@ -137,10 +94,6 @@ if [ -z "${FN_NAME}" ] || [ "${FN_NAME}" = "null" ]; then
 fi
 echo "    resolved AssetHandler function name: ${FN_NAME}"
 
-# --- Assertion: the function code came from the uploaded ZIP (NOT inline) ---
-# An asset-backed function has a non-trivial CodeSize and a CodeSha256; an
-# inline single-liner would be only a few dozen bytes. We assert CodeSize is
-# comfortably above an inline threshold.
 CODE_SIZE=$(aws lambda get-function-configuration \
   --function-name "${FN_NAME}" --region "${REGION}" \
   --query 'CodeSize' --output text 2>/dev/null)
@@ -148,15 +101,12 @@ if [ -z "${CODE_SIZE}" ] || [ "${CODE_SIZE}" = "None" ]; then
   echo "FAIL: could not read CodeSize for ${FN_NAME}" >&2
   exit 1
 fi
-# 500 bytes is well above any inline one-liner but below our multi-file ZIP.
 if [ "${CODE_SIZE}" -le 500 ]; then
   echo "FAIL: Lambda CodeSize is ${CODE_SIZE} bytes (<=500) - expected an uploaded multi-file asset ZIP, not inline code" >&2
   exit 1
 fi
 echo "    OK: Lambda CodeSize == ${CODE_SIZE} bytes (uploaded asset ZIP, not inline)"
 
-# --- Assertion: invoke the Lambda - the uploaded ZIP is the running code,
-#     and the generic s3_assets.Asset was downloaded at runtime ---------------
 OUT_FILE="$(mktemp)"
 trap 'rm -f "${OUT_FILE}"; cleanup' EXIT
 trap 'rm -f "${OUT_FILE}"; (exit 130); cleanup; exit 130' INT
@@ -167,8 +117,6 @@ aws lambda invoke \
   --payload '{"ping":"cdkd"}' \
   "${OUT_FILE}" >/dev/null 2>&1
 
-# The function returns an API-Gateway-style envelope: { statusCode, body }
-# where body is a JSON string. Parse the body and assert the marker + config.
 BODY=$(jq -r '.body // empty' "${OUT_FILE}")
 if [ -z "${BODY}" ]; then
   echo "FAIL: Lambda invoke returned no body. Raw response:" >&2
@@ -263,7 +211,6 @@ MODE="$(aws lambda get-function-configuration --function-name "${FN_NAME}" --reg
   --query Environment.Variables.MODE --output text)"
 [ "${MODE}" = initial ] || { echo "FAIL: refused update changed MODE" >&2; exit 1; }
 
-# --- Phase 2: destroy -----------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -276,9 +223,6 @@ echo "    OK: Lambda function is gone"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state file is gone"
 
-# NOTE: the bootstrap asset bucket objects (the uploaded ZIPs) are NOT cleaned
-# by cdkd destroy - the CDK bootstrap bucket is shared infrastructure cdkd does
-# not own. This is by design; we deliberately do NOT assert their absence.
 echo "    NOTE: bootstrap-bucket asset objects persist by design (cdkd does not delete the CDK bootstrap bucket)"
 
 echo ""

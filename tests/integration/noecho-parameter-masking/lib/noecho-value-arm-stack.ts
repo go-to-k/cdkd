@@ -4,21 +4,8 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#4831, the two-binary arm: a stack of its own, deployed first
- * by the release before #4830 (0.297.0) and then, unchanged, by this binary.
- *
- * `NoEchoValueArmName` is declared `NoEcho` in the STRING form (`"true"`).
- * `NoEchoValueArmTopic` reads it by position in `DisplayName` (which 0.297.0
- * already stored as `***`, marking the record) and holds the same value as a
- * LITERAL `TopicName`, which no template position reads: 0.297.0 stored that
- * copy in plaintext. This binary must not replace the topic, and must store
- * that copy as `***` named in `noEchoLeaves`.
- *
- * `NoEchoValueArmReader` reads the topic's ARN with `Fn::GetAtt` (security
- * review m1 on #4848): the topic is NAMED from the value, so the ARN carries
- * it. `CDKD_TEST_NOECHO_VALUE_ARM_EDIT=true` edits the reader, so a later
- * deploy re-resolves `NoEchoValueArmTopic.TopicArn` from state, which must
- * hold the ARN, not the mask (go-to-k/cdkd#4849).
+ * Deployed by release 0.297.0, then unchanged by this binary. `TopicName` must stay a literal copy
+ * of the value.
  */
 export class NoechoValueArmStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

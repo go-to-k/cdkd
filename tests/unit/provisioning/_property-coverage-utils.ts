@@ -1,25 +1,3 @@
-/**
- * Shared helpers for the SDK Provider property-coverage test
- * (`property-coverage.test.ts`).
- *
- * The test compares every registered SDK provider's `handledProperties` set
- * against the canonical CFn schema property list snapshot in
- * `tests/fixtures/cfn-schemas/<sanitized-type>.json`, classifying every
- * schema property into one of:
- *
- *   - handled         — in provider.handledProperties.get(type)
- *   - by-design       — in provider.unhandledByDesign.get(type) (with rationale)
- *   - backfill        — in tests/fixtures/cfn-schemas/_todo-backfill.json
- *                       (per-type opt-in for incremental rollout)
- *   - read-only       — flagged read-only in the schema (AWS-managed,
- *                       not user-controllable on Create/Update)
- *   - unaccounted     — none of the above → test fails
- *
- * The TODO backfill exists so the rule is enforceable on day 1 without a
- * massive coordinated cleanup. As `unhandledByDesign` entries are added
- * (with rationales), the corresponding backfill entries shrink.
- */
-
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,35 +17,13 @@ export interface SchemaFixture {
 
 export type BackfillMap = Record<string, string[]>;
 
-/**
- * Per-type rationale map for `unhandledByDesign`-like entries that the
- * coverage test should NOT report as "bogus" even though they don't appear
- * in the CFn schema. Common reasons:
- *   - SDK-only request-shaping field (e.g. `ClientToken`) that the provider
- *     intentionally passes to the API but is never user-facing on the
- *     template.
- *   - Provider author predates the schema property rename (e.g. `Cooldown`
- *     was once `DefaultCooldown`); fix is queued as a separate PR.
- *   - Schema lists the field as nested while the provider keeps the
- *     flattened name from the SDK; ditto.
- *
- * Each entry is a one-line rationale string explaining why it stays
- * tolerated rather than fixed in this PR. Investigate + retire over time.
- */
 export type BogusToleranceMap = Record<string, Record<string, string>>;
 
-/**
- * Sanitize a CFn type name to its fixture filename. Mirror of the
- * `fixtureFilename` function in `scripts/refresh-cfn-schemas.mjs`.
- */
+/** Must stay in sync with `fixtureFilename` in `scripts/refresh-cfn-schemas.mjs`. */
 export function fixtureFilename(resourceType: string): string {
   return resourceType.replace(/::/g, '-') + '.json';
 }
 
-/**
- * Load the schema fixture for a resource type. Returns `undefined` when the
- * fixture file is missing — caller decides whether that's a hard error.
- */
 export function loadSchemaFixture(resourceType: string): SchemaFixture | undefined {
   const path = join(FIXTURES_DIR, fixtureFilename(resourceType));
   if (!existsSync(path)) {
@@ -77,9 +33,6 @@ export function loadSchemaFixture(resourceType: string): SchemaFixture | undefin
   return JSON.parse(raw) as SchemaFixture;
 }
 
-/**
- * Load the per-type backfill TODO map. Missing file → empty.
- */
 export function loadBackfillMap(): BackfillMap {
   if (!existsSync(BACKFILL_PATH)) {
     return {};
@@ -89,10 +42,6 @@ export function loadBackfillMap(): BackfillMap {
   return parsed.types ?? {};
 }
 
-/**
- * Load the per-type bogus-tolerance map. Missing file → empty.
- * See `BogusToleranceMap` doc for what counts as a tolerable bogus entry.
- */
 export function loadBogusToleranceMap(): BogusToleranceMap {
   if (!existsSync(BACKFILL_PATH)) {
     return {};
@@ -102,10 +51,6 @@ export function loadBogusToleranceMap(): BogusToleranceMap {
   return parsed.bogusTolerated ?? {};
 }
 
-/**
- * Diagnostic shape returned by `classifyCoverage` so the test can format a
- * single clear error message per offending type.
- */
 export interface CoverageClassification {
   resourceType: string;
   handled: string[];
@@ -113,16 +58,9 @@ export interface CoverageClassification {
   backfill: string[];
   readOnly: string[];
   unaccounted: string[];
-  /** Entries in handledProperties / unhandledByDesign that AREN'T in the schema. */
   bogus: string[];
 }
 
-/**
- * Classify every schema property for a given (provider, resourceType) pair.
- * The four "OK" buckets are non-overlapping by construction (handled wins
- * over by-design wins over backfill wins over read-only); unaccounted is
- * whatever's left.
- */
 export function classifyCoverage(args: {
   resourceType: string;
   schemaProperties: string[];
@@ -167,11 +105,6 @@ export function classifyCoverage(args: {
     }
   }
 
-  // "Bogus" entries: provider declared a property name that doesn't appear
-  // in the CFn schema (typo / since-removed / made-up). The test surfaces
-  // these so they get cleaned up. Entries listed in `bogusTolerated` (with
-  // a rationale) are excluded so the test stays green while a separate
-  // follow-up addresses each properly.
   const bogus: string[] = [];
   if (handledProperties) {
     for (const p of handledProperties) {
@@ -204,10 +137,6 @@ export function classifyCoverage(args: {
   };
 }
 
-/**
- * List the fixture filenames present on disk. Used by the test to detect
- * stale fixtures (fixture file but no longer registered as a provider).
- */
 export function listFixtureFilenames(): string[] {
   if (!existsSync(FIXTURES_DIR)) return [];
   return readdirSync(FIXTURES_DIR)
@@ -215,10 +144,6 @@ export function listFixtureFilenames(): string[] {
     .sort();
 }
 
-/**
- * Format a CoverageClassification for the test failure message. Compact
- * enough to scan, detailed enough to act on without re-running.
- */
 export function formatClassification(c: CoverageClassification): string {
   const lines: string[] = [];
   lines.push(`Coverage gap on ${c.resourceType}:`);

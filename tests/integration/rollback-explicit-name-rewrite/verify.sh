@@ -1,99 +1,8 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd rollback` re-creates an EXPLICITLY
-# named IAM Role under the name its deploy sent (issue #4018), or under the
-# name it had when the prefix flag flipped (issue #4024).
-#
-# The IAM Role provider sends `generateResourceNameWithFallback(RoleName)`,
-# which prepends the stack name unless the deploy's user-supplied-name prefix
-# flag skips it (the default). The deploy records the flag in its journal
-# segment; `cdkd rollback` must replay under it. Before the fix it replayed
-# with no flag in scope, so it re-created `${STACK}-cdkd-integ-rbrw-a`
-# although the deploy had created `cdkd-integ-rbrw-a`.
-#
-# go-to-k/cdkd#6374: a create-first replacement deletes the OLD role only in
-# the deploy's cleanup phase, after every other change succeeded, so a failed
-# deploy leaves it alive and recorded in state (`supersededResources`), and
-# the rollback re-adopts it rather than re-creating it. The re-create under
-# test runs only when the old role is GONE, so after each failed --no-rollback
-# deploy below the old role is first asserted alive and then deleted by hand
-# (out of band): the rollback reads it as gone and must re-create it under the
-# right name.
-#
-# go-to-k/cdkd#6393 (the #4010 squatter, restored): a role created out of band
-# under the deleted old role's name answers the rollback's existence read, so
-# before the fix the rollback re-adopted that stranger as the stack's role.
-# The read now compares the RoleId the stack recorded with the live one; a
-# squatter carries another, so the rollback refuses (REPLACED_SURVIVOR_UNPROVEN)
-# and sends nothing.
-#
-# What this asserts:
-#   PHASE 1 (baseline, default flag = prefix skipped):
-#     1. Deploy v1: role `cdkd-integ-rbrw-a` exists under EXACTLY that name.
-#   PHASE 2 (a failed replacing deploy):
-#     2. Deploy ROLE_SUFFIX=b + INJECT_FAIL --no-rollback: `-b` created, the
-#        deploy fails before its cleanup phase, so `-a` still exists (same
-#        RoleId), state keeps it as NamedRole's superseded resource, the log
-#        says it was not deleted, and the journal segment records
-#        skipPrefix=true. Then `-a` is deleted by hand.
-#   PHASE 3 (a squatter took the old name -> REFUSED, #6393 / #4010):
-#     3. Create a squatter role OUT OF BAND under `cdkd-integ-rbrw-a`.
-#        `cdkd rollback` must fail; the squatter survives with its own RoleId,
-#        the new role `-b` survives, state still names `-b`, the journal is
-#        kept, and the refusal names `cdkd-integ-rbrw-a` and says its RoleId
-#        differs. Then the squatter is deleted.
-#   PHASE 4 (the re-create succeeds under the deploy's name):
-#     4. `cdkd rollback`: it reads `-a` as gone and re-creates it; exit 0,
-#        `cdkd-integ-rbrw-a` is the stack's role again (template description,
-#        state physical id, a NEW RoleId), state no longer lists it as
-#        superseded, `-b` is deleted, the prefixed name was never created,
-#        journal gone.
-#   PHASE 4b (an in-place UPDATE revert stays in place):
-#     4b. Change only the role's Description + INJECT_FAIL --no-rollback, then
-#        `cdkd rollback`: `cdkd-integ-rbrw-a` keeps its name and gets its old
-#        description back; the prefixed name is never created. Before the fix
-#        the provider's update() derived the prefixed name there and REPLACED
-#        the role, deleting `cdkd-integ-rbrw-a`.
-#     5. Destroy clean.
-#   PHASE 5 (negative control, deploys with --prefix-user-supplied-names):
-#     6. Fresh deploy with the flag: role `${STACK}-cdkd-integ-rbrw-a`.
-#     7. Failing replacing deploy with the flag: `${STACK}-cdkd-integ-rbrw-a`
-#        survives it; the segment records skipPrefix=false. Then it is deleted
-#        by hand.
-#     8. `cdkd rollback` WITHOUT the flag and without the env: the recorded
-#        flag wins, so the role comes back as `${STACK}-cdkd-integ-rbrw-a` and
-#        the bare `cdkd-integ-rbrw-a` is never created.
-#   PHASE 6 (the flag FLIPPED between the creating and the failed deploy, #4024):
-#     8b. The role `${STACK}-cdkd-integ-rbrw-a` was created with the prefix
-#        KEPT (step 8). A failing replacing deploy WITHOUT the flag
-#        (--no-rollback) creates the bare `cdkd-integ-rbrw-b`; the prefixed
-#        `-a` survives it; the segment records skipPrefix=true. Then the
-#        prefixed `-a` is deleted by hand.
-#     8c. `cdkd rollback`: the old role comes back as EXACTLY its original
-#        `${STACK}-cdkd-integ-rbrw-a` (before the fix: the bare
-#        `cdkd-integ-rbrw-a`, a name it never had), `-b` is deleted, journal
-#        gone, and the log names the setting it chose.
-#     8d. The same failing deploy WITH the automatic rollback: nothing deletes
-#        the prefixed `-a` this time, so the in-process rollback RE-ADOPTS it
-#        (same RoleId, no re-create, so no setting line), deletes `-b`, never
-#        creates the bare `-a`, and leaves only the failed CreateQueue in the
-#        journal (#1208).
-#     9. Destroy clean; every role name the run could mint is gone.
-#
-# BSD/macOS-portable. Integ-exit-code-capture pattern (bash ...; rc=$?) so a
-# piped/teed harness cannot mask a failure; "[verify] PASS" only at the end.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard is required: a "command not found" error would match not-found and
+# pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -114,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -144,25 +52,19 @@ LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rbrw.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET} logs=${LOG_DIR}"
 
-# The role's description, or a hard failure when the role cannot be read.
 role_description() { # usage: role_description <role-name>
   aws iam get-role --role-name "$1" --query 'Role.Description' --output text
 }
 
-# The role's RoleId (IAM's unique id): a re-created role gets a new one.
 role_id() { # usage: role_id <role-name>
   aws iam get-role --role-name "$1" --query 'Role.RoleId' --output text
 }
 
-# How many superseded resources state records under physical id "$1".
 state_superseded_count() { # usage: state_superseded_count <physical-id>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
     | jq -r --arg id "$1" '[.supersededResources // [] | .[] | select(.state.physicalId == $id)] | length'
 }
 
-# go-to-k/cdkd#6374: after a failed deploy the replaced role is alive, the
-# same role as before, kept in state as superseded, and the deploy says so.
-# AWS and state before the wording.
 assert_old_role_kept() { # usage: assert_old_role_kept <role-name> <expected-role-id> <deploy-log>
   local name="$1" want_id="$2" log="$3" got_id n
   got_id="$(role_id "${name}")" || { echo "[verify] FAIL: old ${name} is gone after the failed deploy -- a failed deploy must never send the replaced role's delete (go-to-k/cdkd#6374)"; exit 1; }
@@ -181,16 +83,11 @@ assert_old_role_kept() { # usage: assert_old_role_kept <role-name> <expected-rol
   fi
 }
 
-# Delete the replaced role OUT OF BAND, so the rollback finds it gone and must
-# re-create it: the arm this fixture is about.
 delete_old_role_out_of_band() { # usage: delete_old_role_out_of_band <role-name>
   aws iam delete-role --role-name "$1"
   wait_role_gone "old $1 still readable ~20s after its delete by hand" "$1"
 }
 
-# The rollback read the old role as gone (go-to-k/cdkd#2631) before the
-# re-create, and state no longer lists it as superseded (the next deploy would
-# delete the re-created role).
 assert_recreated_from_gone() { # usage: assert_recreated_from_gone <role-name> <old-role-id> <rollback-log>
   local name="$1" old_id="$2" log="$3" got_id n
   got_id="$(role_id "${name}")"
@@ -209,19 +106,15 @@ assert_recreated_from_gone() { # usage: assert_recreated_from_gone <role-name> <
   fi
 }
 
-# The physical id the stack's state records for NamedRole.
 state_role_id() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.NamedRole.physicalId'
 }
 
-# The newest journal segment's recorded prefix flag (`true` / `false` / `null`).
 journal_skip_prefix() {
   aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq -r '.segments[-1].skipPrefix'
 }
 
-# IAM reads are eventually consistent: a GetRole right after a delete can
-# still succeed. Poll (10 x 2s) through the strict gone_probe; a probe error
-# other than not-found still hard-fails.
+# IAM is eventually consistent: GetRole can still succeed right after a delete, so poll.
 wait_role_gone() { # usage: wait_role_gone "<leak description>" <role-name>
   local desc="$1" name="$2" _
   for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -234,8 +127,6 @@ wait_role_gone() { # usage: wait_role_gone "<leak description>" <role-name>
   exit 1
 }
 
-# The rollback must never say it fell back: every segment here was written by
-# this build, which records the flag. The unit suite pins the wording.
 assert_no_legacy_fallback() { # usage: assert_no_legacy_fallback <log>
   if grep -qF 'did not record the user-supplied-name prefix' "$1"; then
     echo "[verify] FAIL: the rollback fell back to the legacy prefix resolution — the journal segment carried no skipPrefix"
@@ -252,7 +143,6 @@ delete_role_best_effort() { # usage: delete_role_best_effort <role-name>
 
 aggressive_cleanup() {
   echo "[verify] aggressive cleanup: sweeping every role name the run can mint"
-  # ROLE_A is also the step-3 squatter's name.
   (
   set +eu
   local name q_url
@@ -277,7 +167,6 @@ cleanup() {
     fi
     aggressive_cleanup
   fi
-  # ALWAYS remove the events / journal / state sidecars (events survive destroy).
   echo "[verify] cleanup: remove sidecars"
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
   rm -rf "${LOG_DIR}"
@@ -291,9 +180,7 @@ if [ ! -d node_modules ]; then
   CI=true pnpm install --ignore-workspace
 fi
 
-# A leftover (an interrupted earlier run, or a CONCURRENT run of this fixture)
-# would turn the gone-probes below into false leaks. Checked BEFORE the cleanup trap is armed, so a
-# refusal here never sweeps the roles it just refused to touch.
+# Must run BEFORE the cleanup trap is armed, so a refusal never sweeps pre-existing roles.
 for name in "${ROLE_A}" "${ROLE_B}" "${PREFIXED_A}" "${PREFIXED_B}"; do
   if ! gone_probe aws iam get-role --role-name "${name}"; then
     echo "[verify] FAIL: role ${name} already exists before the run — nothing was touched; remove it if it is a leftover (or wait for a concurrent run to finish)"
@@ -313,9 +200,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# ---------------------------------------------------------------------------
-# PHASE 1: baseline under the default flag (prefix skipped)
-# ---------------------------------------------------------------------------
 echo "[verify] step 1: deploy ${STACK} v1 (role ${ROLE_A})"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
 
@@ -328,9 +212,6 @@ assert_gone "v1 created the PREFIXED ${PREFIXED_A} although the default skips th
 ROLE_A_ID_V1="$(role_id "${ROLE_A}")"
 echo "[verify] step 1 ok: ${ROLE_A} deployed under exactly its declared name"
 
-# ---------------------------------------------------------------------------
-# PHASE 2: a failed replacing deploy
-# ---------------------------------------------------------------------------
 echo "[verify] step 2: deploy ROLE_SUFFIX=b + INJECT_FAIL --no-rollback (expect FAILURE after the replacement)"
 set +e
 ROLE_SUFFIX=b INJECT_FAIL=true \
@@ -355,9 +236,6 @@ fi
 delete_old_role_out_of_band "${ROLE_A}"
 echo "[verify] step 2 ok: ${ROLE_B} created, ${ROLE_A} kept by the failed deploy then deleted by hand, journal records skipPrefix=true"
 
-# ---------------------------------------------------------------------------
-# PHASE 3: a squatter took the old role's name -> refused (#6393 / #4010)
-# ---------------------------------------------------------------------------
 echo "[verify] step 3: create a squatter role ${ROLE_A} out of band, then cdkd rollback (expect REFUSAL)"
 SQUATTER_ID="$(aws iam create-role --role-name "${ROLE_A}" --assume-role-policy-document "${TRUST}" \
   --description "${SQUATTER_DESCRIPTION}" --query 'Role.RoleId' --output text)"
@@ -365,8 +243,7 @@ if [ -z "${SQUATTER_ID}" ] || [ "${SQUATTER_ID}" = "${ROLE_A_ID_V1}" ]; then
   echo "[verify] FAIL: the squatter's RoleId '${SQUATTER_ID}' is empty or equals the deleted role's ${ROLE_A_ID_V1}"
   exit 1
 fi
-# IAM is eventually consistent: a read that does not see the squatter yet
-# would take the gone arm and collide on the re-create instead of refusing.
+# Wait for IAM consistency: an unseen squatter makes rollback try a re-create instead of refusing.
 aws iam wait role-exists --role-name "${ROLE_A}"
 set +e
 ${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/refused.log" 2>&1
@@ -377,7 +254,6 @@ if [ "${REFUSED_RC}" -eq 0 ]; then
   echo "[verify] FAIL: cdkd rollback SUCCEEDED with a squatter on ${ROLE_A} -- it took a stranger's role as the stack's (go-to-k/cdkd#6393)"
   exit 1
 fi
-# AWS, state and journal before the wording.
 SQUATTER_ID_AFTER="$(role_id "${ROLE_A}")" || { echo "[verify] FAIL: the squatter ${ROLE_A} is gone after the refused rollback"; exit 1; }
 if [ "${SQUATTER_ID_AFTER}" != "${SQUATTER_ID}" ]; then
   echo "[verify] FAIL: ${ROLE_A} has RoleId ${SQUATTER_ID_AFTER} after the refused rollback (expected the squatter's ${SQUATTER_ID}: untouched)"
@@ -402,9 +278,6 @@ if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_
 fi
 assert_gone "the refused rollback created the PREFIXED ${PREFIXED_A}" \
   aws iam get-role --role-name "${PREFIXED_A}"
-# The parsed marker names the old role and its differing RoleId; the sentinel
-# is the refusal's own opening, independent of it. Sentinel without marker =
-# the wording drifted (or another refusal fired) -- never read as "no refusal".
 REFUSAL_SENTINEL="Cannot reverse the replacement of NamedRole (AWS::IAM::Role)"
 REFUSAL_NAME_MARKER="AWS reports a resource under the old physical id (${ROLE_A})"
 REFUSAL_ID_MARKER="but not the one this stack recorded (its RoleId differs)"
@@ -423,9 +296,6 @@ aws iam delete-role --role-name "${ROLE_A}"
 wait_role_gone "squatter ${ROLE_A} still readable ~20s after delete-role" "${ROLE_A}"
 echo "[verify] step 3 ok: refused naming ${ROLE_A} (RoleId differs), squatter and ${ROLE_B} untouched, journal kept; squatter deleted"
 
-# ---------------------------------------------------------------------------
-# PHASE 4: the re-create succeeds under the deploy's name
-# ---------------------------------------------------------------------------
 echo "[verify] step 4: cdkd rollback (the old role is gone: expect a re-create, exit 0)"
 set +e
 ${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/rollback.log" 2>&1
@@ -454,9 +324,6 @@ assert_gone "rollback journal still present after the reverse-replacement" \
 assert_no_legacy_fallback "${LOG_DIR}/rollback.log"
 echo "[verify] step 4 ok: ${ROLE_A} restored under exactly its name, ${ROLE_B} deleted, journal gone"
 
-# ---------------------------------------------------------------------------
-# PHASE 4b: an in-place UPDATE revert stays in place
-# ---------------------------------------------------------------------------
 echo "[verify] step 4b: change only the Description + INJECT_FAIL --no-rollback, then cdkd rollback"
 ROLE_ID_BEFORE="$(aws iam get-role --role-name "${ROLE_A}" --query 'Role.RoleId' --output text)"
 set +e
@@ -486,7 +353,6 @@ if [ "$(role_description "${ROLE_A}")" != "${ROLE_DESCRIPTION}" ]; then
   echo "[verify] FAIL: ${ROLE_A} did not get its old Description back"
   exit 1
 fi
-# The SAME role, not a re-created one of the same name.
 ROLE_ID_AFTER="$(aws iam get-role --role-name "${ROLE_A}" --query 'Role.RoleId' --output text)"
 if [ "${ROLE_ID_AFTER}" != "${ROLE_ID_BEFORE}" ]; then
   echo "[verify] FAIL: ${ROLE_A} was replaced (RoleId ${ROLE_ID_BEFORE} -> ${ROLE_ID_AFTER}), not reverted in place"
@@ -505,9 +371,6 @@ assert_gone "state.json still present after destroy" aws s3api head-object --buc
 wait_role_gone "role ${ROLE_A} still exists after destroy" "${ROLE_A}"
 echo "[verify] step 5 ok: destroy clean"
 
-# ---------------------------------------------------------------------------
-# PHASE 5: negative control — a deploy recorded with the prefix KEPT
-# ---------------------------------------------------------------------------
 echo "[verify] step 6: fresh deploy with --prefix-user-supplied-names (role ${PREFIXED_A})"
 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --prefix-user-supplied-names
 if [ "$(role_description "${PREFIXED_A}")" != "${ROLE_DESCRIPTION}" ]; then
@@ -571,12 +434,6 @@ assert_gone "rollback journal still present after the prefix-kept rollback" \
 assert_no_legacy_fallback "${LOG_DIR}/rollback-prefixed.log"
 echo "[verify] step 8 ok: ${PREFIXED_A} restored under the recorded (prefix-kept) name"
 
-# ---------------------------------------------------------------------------
-# PHASE 6: the flag flipped between the creating deploy and the failed one (#4024)
-# ---------------------------------------------------------------------------
-# The parsed marker names the chosen and the recorded setting; the sentinel is
-# the line's own opening, independent of it. Sentinel without marker = the
-# wording drifted — never read as "no choice was made".
 FLIP_SENTINEL="Rollback: re-creating NamedRole (AWS::IAM::Role) under the user-supplied-name prefix setting that created"
 FLIP_MARKER="(stack-name prefix KEPT; the failed deploy ran with it SKIPPED)"
 assert_flip_logged() { # usage: assert_flip_logged <log>
@@ -591,15 +448,8 @@ assert_flip_logged() { # usage: assert_flip_logged <log>
   fi
 }
 
-# Replaces NamedRole with the bare `-b` in a deploy WITHOUT the flag, so its
-# segment records skipPrefix=true while the old role was created with the
-# prefix kept. Leaves the deploy's log in the named file.
-#
-# `--yes`: the state still holds the PREFIXED role, so the deploy's
-# prefix-migration check lists it as a pending REPLACE and asks first — which
-# refuses outright in a non-interactive run. Its warning is asserted: it is
-# the evidence this deploy really ran with the flag dropped.
 MIGRATION_WARNING="WARNING: --no-prefix-user-supplied-names will REPLACE"
+# `--yes`: the prefix-migration REPLACE prompt otherwise refuses in a non-interactive run.
 replace_without_flag() { # usage: replace_without_flag <log> [extra deploy args...]
   local log="$1" rc
   shift
@@ -672,8 +522,6 @@ if [ "$(role_description "${PREFIXED_A}")" != "${ROLE_DESCRIPTION}" ]; then
   echo "[verify] FAIL: the automatic rollback did not restore ${PREFIXED_A} under its original name"
   exit 1
 fi
-# go-to-k/cdkd#6374: the failed deploy never sent the old role's delete, so
-# the rollback takes back the SAME role. AWS and state before the wording.
 if [ "$(role_id "${PREFIXED_A}")" != "${PREFIXED_A_ID_8D}" ]; then
   echo "[verify] FAIL: ${PREFIXED_A} has a new RoleId after the automatic rollback: it was deleted and re-created, not re-adopted (go-to-k/cdkd#6374)"
   exit 1
@@ -690,16 +538,12 @@ fi
 assert_gone "the automatic rollback re-created the old role under the bare ${ROLE_A}, a name it never had" \
   aws iam get-role --role-name "${ROLE_A}"
 wait_role_gone "new ${ROLE_B} still exists after the automatic rollback" "${ROLE_B}"
-# A clean automatic rollback keeps only the failed CreateQueue (#1208): one
-# `auto-rollback-clean` segment with no completed operation left to revert.
 AUTO_JOURNAL="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)"
 AUTO_SHAPE="$(printf '%s' "${AUTO_JOURNAL}" | jq -r '"\(.segments | length) \(.segments[-1].reason) \([.segments[].operations | length] | add) \([.segments[-1].failedOperations[]?.logicalId] | join(","))"')"
 if [ "${AUTO_SHAPE}" != "1 auto-rollback-clean 0 FailingQueue" ]; then
   echo "[verify] FAIL: journal after the automatic rollback is '${AUTO_SHAPE}' (expected '1 auto-rollback-clean 0 FailingQueue': the rollback did not complete cleanly)"
   exit 1
 fi
-# The re-adopt line is the positive marker; the setting line belongs to a
-# re-create, which must not have run.
 if ! grep -qF "Rollback: the old resource of NamedRole (${PREFIXED_A}) was not deleted yet — re-adopting it" \
   <<<"$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/replace-flipped-auto.log")"; then
   echo "[verify] FAIL: the automatic rollback did not say it re-adopted ${PREFIXED_A} (output above)"

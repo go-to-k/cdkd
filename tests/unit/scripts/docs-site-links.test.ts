@@ -3,27 +3,9 @@ import { join, dirname, resolve, relative } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
 import { oxSlug, stripFences } from '../../ox-slug.js';
 
-// The docs/ tree is published as the cdkd.dev site (docs/_site/vite.config.ts, Ox
-// Content SSG). Two link classes broke silently before this fence existed:
-//
-//  1. Cross-doc anchor links (`other.md#fragment`) whose fragment does not
-//     match any heading in the target — the page renders, the fragment 404s.
-//     Found live on the first build: `why-cdkd.md` linked
-//     `cli-reference.md#cdkd-rollback` while the real heading slug is
-//     `cdkd-rollback-revert-a-failed-deploy`.
-//  2. Sidebar `navigation` entries in docs/_site/vite.config.ts pointing at pages
-//     that do not exist — whether the alpha SSG plugin hard-fails on that is
-//     unverified, so CI's docs build cannot be trusted to catch a typo.
-//
-// docs/_generated/** is excluded as a SOURCE (machine-written; its link
-// hygiene is the generators' concern — issue tracked separately), but stays a
-// valid TARGET.
-
 const ROOT = resolve(import.meta.dirname, '../../..');
 const DOCS = join(ROOT, 'docs');
 
-// Shared by the two user-facing-surface policy tests below, so the docs/ tree
-// and the shipped plugin tree cannot drift apart on what counts as a reference.
 const ISSUE_REF_RE = /issue #\d+|github\.com\/[^\s)]*\/issues\/\d+|\(#\d{3,5}\)|PR #\d+|\bgo-to-k\/[a-z-]+#\d+/g;
 
 const walkMarkdown = (dir: string): string[] => {
@@ -53,9 +35,7 @@ const headingSlugsOf = (file: string): Set<string> => {
 };
 
 describe('published docs cross-links', () => {
-  // The slug function is itself an assumption about the SSG's behavior; pin
-  // it against ids read off the built site so a plugin upgrade that changes
-  // the algorithm fails here instead of silently 404ing every anchor.
+  // Expected slugs are ids read off the built site.
   it('slugifies the way the built site does', () => {
     expect(oxSlug('`cdkd rollback` (revert a failed deploy)')).toBe(
       'cdkd-rollback-revert-a-failed-deploy'
@@ -66,9 +46,6 @@ describe('published docs cross-links', () => {
     expect(oxSlug('`--no-wait`')).toBe('no-wait');
     expect(oxSlug('Migration from pre-v0.94.0')).toBe('migration-from-pre-v0-94-0');
     expect(oxSlug('Wait semantics')).toBe('wait-semantics');
-    // Unicode-punctuation run collapse is where sluggers genuinely diverge
-    // (GitHub's slugger would keep separators); these three are pinned
-    // against ids read off the built site.
     expect(oxSlug('`AWS::ECS::Service` — steady state')).toBe('aws-ecs-service-steady-state');
     expect(oxSlug('`cdkd scrub` (state secret hygiene: clean + audit)')).toBe(
       'cdkd-scrub-state-secret-hygiene-clean-audit'
@@ -85,7 +62,7 @@ describe('published docs cross-links', () => {
       const body = stripFences(readFileSync(file, 'utf8'));
       for (const m of body.matchAll(/\]\(([^)#\s]+\.md)#([^)\s]+)\)/g)) {
         const [, target, fragment] = m;
-        if (/^[a-z]+:/.test(target)) continue; // absolute URLs are out of scope
+        if (/^[a-z]+:/.test(target)) continue;
         checked += 1;
         const targetPath = resolve(dirname(file), target);
         if (!existsSync(targetPath)) {
@@ -97,18 +74,10 @@ describe('published docs cross-links', () => {
         }
       }
     }
-    // Anti-vacuity floor: the corpus carries well over this many anchor links
-    // today; a refactor that silently stops the extractor from seeing any
-    // would otherwise pass as "no failures".
     expect(checked).toBeGreaterThanOrEqual(20);
     expect(failures).toEqual([]);
   });
 
-  // Same-page `](#fragment)` links were the fence's blind spot: the cross-doc
-  // test above only matches `file.md#fragment`. Five TOC/see-below links
-  // shipped with GitHub-style slugs (`#proxy--corporate-network`) that 404 on
-  // the site, whose slugger collapses every non-alphanumeric run to ONE
-  // hyphen (issue #2467 lane, maintainer report 2026-09-03).
   it('every same-page #fragment link resolves to a heading in its own file', () => {
     const failures: string[] = [];
     let checked = 0;
@@ -122,7 +91,6 @@ describe('published docs cross-links', () => {
         }
       }
     }
-    // Anti-vacuity floor: the corpus carries ~28 same-page anchors today.
     expect(checked).toBeGreaterThanOrEqual(15);
     expect(failures).toEqual([]);
   });
@@ -146,17 +114,7 @@ describe('published docs cross-links', () => {
   });
 
   it('no relative link escapes docs/, whatever it points at', () => {
-    // `existsSync` is satisfied by `../AGENTS.md` and `../src/x.ts` — they exist
-    // in the repo. They do not exist on the SITE: only `docs/` is published, so
-    // such a link 404s for every reader. Twenty-three of them were live before
-    // this fence, three on the changelog page and twenty across the design
-    // notes. The check is deliberately not limited to `.md`: the ones that hurt
-    // most pointed at source files.
-    //
-    // The three generated coverage matrices used to be exempt: their generators
-    // emitted `../tests/integration/<fixture>/` and they carried about 2,600 of
-    // these between them. The generators now emit GitHub URLs, so the exemption
-    // is gone and the whole corpus is covered.
+    // Only docs/ is published, so a link to an existing `../src/x.ts` still 404s on the site.
     const failures: string[] = [];
     let checked = 0;
     for (const file of handWrittenDocs) {
@@ -172,15 +130,11 @@ describe('published docs cross-links', () => {
         }
       }
     }
-    // Anti-vacuity floor: the design notes and plans/README carry a handful of
-    // legitimate `../` links that stay inside docs/. A regex that stopped
-    // matching would otherwise report a silent zero.
     expect(checked).toBeGreaterThanOrEqual(4);
     expect(failures).toEqual([]);
   });
 });
 
-// Nav groups parsed from docs/_site/vite.config.ts: [group title, page paths].
 const navGroups = (): Array<[string, string[]]> => {
   const config = readFileSync(join(ROOT, 'docs', '_site', 'vite.config.ts'), 'utf8');
   const groups: Array<[string, string[]]> = [];
@@ -194,20 +148,13 @@ const navGroups = (): Array<[string, string[]]> => {
 describe('site navigation config', () => {
   it('every sidebar navigation path points at an existing docs page', () => {
     const paths = navGroups().flatMap(([, p]) => p);
-    // Anti-vacuity floor: the sidebar carries ~23 entries today.
     expect(paths.length).toBeGreaterThanOrEqual(20);
     const missing = paths.filter((p) => !existsSync(join(DOCS, `${p}.md`)));
     expect(missing).toEqual([]);
   });
 
-  // Every published docs page must be deliberately placed: either reachable
-  // from the sidebar navigation, or marked `unlisted: true` so it leaves the
-  // sitemap / llms.txt / pagination. A page in neither state is a silent
-  // public publication — the nine machine-generated coverage matrices shipped
-  // that way (issue #2467; their generators now emit the frontmatter).
   it('every docs page is a sidebar entry or unlisted', () => {
     const navPaths = new Set(navGroups().flatMap(([, p]) => p));
-    // The entry page is the site root; it has no sidebar entry by design.
     const exempt = new Set(['index']);
     const failures: string[] = [];
     let checked = 0;
@@ -215,9 +162,6 @@ describe('site navigation config', () => {
       const slug = relative(DOCS, file).replace(/\.md$/, '');
       checked += 1;
       const head = readFileSync(file, 'utf8').slice(0, 400);
-      // Scope the test to the FIRST frontmatter block only — a lazy
-      // whole-head match would also accept "unlisted: true" appearing in
-      // body prose before a `---` thematic break (reviewer note).
       const fm = /^---\n([\s\S]*?)\n---/.exec(head);
       const unlisted = fm !== null && /\bunlisted:\s*true\b/.test(fm[1]);
       if (navPaths.has(slug) && unlisted) {
@@ -227,14 +171,10 @@ describe('site navigation config', () => {
       if (navPaths.has(slug) || exempt.has(slug) || unlisted) continue;
       failures.push(`docs/${slug}.md is neither in the sidebar nav nor unlisted`);
     }
-    // Anti-vacuity floor: docs/ holds far more pages than this.
     expect(checked).toBeGreaterThanOrEqual(40);
     expect(failures).toEqual([]);
   });
 
-  // Maintainer policy (2026-09-03): user-facing pages must not surface GitHub
-  // issue/PR references — they are internal provenance. Contributor-facing
-  // pages (the Contributing group) and unlisted internal docs may keep them.
   it('user-facing pages carry no issue/PR references', () => {
     const groups = navGroups();
     expect(groups.map(([t]) => t)).toContain('Contributing');
@@ -243,7 +183,6 @@ describe('site navigation config', () => {
     const failures: string[] = [];
     for (const p of userFacing) {
       const body = stripFences(readFileSync(join(DOCS, `${p}.md`), 'utf8'))
-        // Inline code spans may legitimately show a literal # token.
         .replace(/`[^`\n]*`/g, '');
       for (const m of body.matchAll(ISSUE_REF_RE)) {
         failures.push(`docs/${p}.md: ${m[0]}`);
@@ -252,19 +191,9 @@ describe('site navigation config', () => {
     expect(failures).toEqual([]);
   });
 
-  // Same maintainer policy, one tree over. `plugins/cdkd-skills/` ships to
-  // users as an installable plugin, so its SKILL.md pages are user-facing by
-  // the same argument as a docs/ nav page -- but the test above is scoped to
-  // the docs sidebar and cannot see them. Measured on go-to-k/cdkd#2878: those
-  // pages carried ZERO issue references, a lane added four while correcting a
-  // false claim, and nothing went red. That is the inclusion-list failure
-  // `/work-issues` references/verify.md section 8-g is about, in a fence
-  // rather than in prose -- so the scope here is the TREE, not a list of the
-  // pages that exist today.
   it('shipped plugin skill pages carry no issue/PR references', () => {
     const pluginRoot = join(ROOT, 'plugins');
     const files = [...walkMarkdown(pluginRoot)];
-    // Anti-vacuity floor: a rename that empties this walk must fail, not pass.
     expect(files.length).toBeGreaterThanOrEqual(1);
     const failures: string[] = [];
     for (const file of files) {

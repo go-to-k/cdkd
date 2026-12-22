@@ -1,38 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd never sends a secret's PLAINTEXT to a custom-resource handler
-# (go-to-k/cdkd#4009), on the two deploy routes the #3976 template pre-flight
-# cannot see.
-#
-# The handler logs its whole event, so "what cdkd sent the handler" is readable
-# from CloudWatch. Every arm deploys a FRESH stack after tearing the last down.
-#
-# PHASES.
-#   A (ssm-secure) — a custom resource whose Value is a PLAIN
-#     `{{resolve:ssm:...}}` naming a SecureString verify.sh created. The deploy
-#     must FAIL with the #4009 refusal naming `SsmReader: Value`, and the
-#     secure value must appear in NO log event of the stack's Lambdas.
-#   B (nested) — a nested child's custom resource whose Value is `{Ref}` to a
-#     child parameter the parent fills from a Secrets Manager secret. Same
-#     assertions, naming `NestedReader: Value`.
-#   U (update) — deploy a custom resource with a plain value, update it to the
-#     SecureString reference (refused), then `cdkd rollback --revert-failed`,
-#     which re-resolves the failed op's attempted properties as the PREVIOUS
-#     side (OldResourceProperties) — also refused.
-#   C — a plain deploy (handler + a benign custom resource) and a CLEAN destroy,
-#     the run the `integ-destroy` gate reads.
-#
-# After every refused arm, every state version (parent and child state,
-# journal, lock) is scanned for the secret values BEFORE any sweep.
-#
-# DISCRIMINATOR. Pre-#4009 both A and B deploy successfully and the handler
-# logs the secret, so the non-zero exit, the refusal line and the log scan all
-# go red. A POSITIVE log control (the benign reader's event is found) keeps the
-# absence scan from passing merely because CloudWatch had not ingested yet.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
 # BSD-portable (macOS): no `grep -P`, no `date -d`, no GNU-only flags.
 
 
@@ -40,16 +6,8 @@ set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found
+# signature and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -70,7 +28,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -80,8 +37,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CHILD_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 
-# Must match `lib/custom-resource-resolved-secret-stack.ts`. Fixed, inert
-# literals -- not credentials -- distinctive enough to grep for anywhere.
+# Must match lib/custom-resource-resolved-secret-stack.ts. Inert literals, not credentials.
 SECURE_PARAM="/cdkd-integ/${STACK}/secure"
 SECURE_VALUE="cdkd-4009-secure-ssm-literal"
 NESTED_SECRET="cdkd-integ/${STACK}/nested"
@@ -96,8 +52,7 @@ VERSIONS_FILE=""
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CHILD_PREFIX="$(s3_stack_prefix "${CHILD_STACK}" "${REGION}")"
 
-# Tear down the stack (child first) and its state; keep the seeded secret and
-# parameter. Called between arms and from `cleanup`.
+# Also runs between arms: must keep the seeded secret and parameter.
 teardown_stack() {
   (
     set +eu
@@ -157,7 +112,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Seed the secure parameter and the secret -------------------------------
 echo "==> Seeding ${SECURE_PARAM} (SecureString) and ${NESTED_SECRET}"
 aws ssm put-parameter --region "${REGION}" --name "${SECURE_PARAM}" --type SecureString \
   --value "${SECURE_VALUE}" --overwrite >/dev/null
@@ -181,20 +135,12 @@ if [ "${seeded}" -ne 1 ]; then
   exit 1
 fi
 
-# The handler's physical name (go-to-k/cdkd#5064: a fresh stack's
-# cdkd-generated name is no longer predictable ahead of time). Phases A and B
-# roll the WHOLE deploy back on refusal, so by the time their assertions run
-# cdkd's own state has no EventLogger record to read a name FROM any more —
-# `assert_handler_lambda_prefix_gone` below checks those arms by PREFIX
-# instead. Only phases U (after its clean deploy) and C (its own fresh,
-# successful deploy) set this, each reading its own state right after its own
-# deploy rather than reusing an earlier phase's guessed or captured value.
+# Set only in phases U and C, from their own state: a refused deploy rolls back and leaves no
+# record to read.
 HANDLER_NAME=""
 
 epoch_ms() { printf '%s000' "$(date +%s)"; }
 
-# Every log event of the stack's Lambdas since `$1` (epoch ms), as one blob.
-# A read failure prints nothing and returns non-zero; callers retry.
 stack_log_text() {
   local since="$1" groups group
   groups=$(aws logs describe-log-groups --region "${REGION}" \
@@ -207,7 +153,6 @@ stack_log_text() {
   done
 }
 
-# assert_logs_clean <since-ms> <control-marker> <secret-value> <what>
 assert_logs_clean() {
   local since="$1" marker="$2" value="$3" what="$4" logs="" attempt
   for attempt in $(seq 1 36); do
@@ -227,9 +172,7 @@ assert_logs_clean() {
   echo "    OK: ${what}: the handler logged '${marker}' and never the secret value"
 }
 
-# The redaction must hold in EVERY state version this run wrote (the parent's
-# and the child's state, journal, lock and deployments event store), before any
-# sweep removes them.
+# Must run before any sweep removes the versions.
 assert_versions_clean() {
   local what="$1" prefix key vid
   for prefix in "${STATE_PREFIX}" "${CHILD_PREFIX}"; do
@@ -251,7 +194,6 @@ assert_versions_clean() {
   echo "    OK: ${what}: no state version holds a secret value"
 }
 
-# assert_refusal_text <output> <reader-and-path> <what>
 assert_refusal_text() {
   local txt="$1" line="$2" what="$3" head_seen=0 line_seen=0
   if grep -q 'resolved to the value of a secret' <<<"${txt}"; then head_seen=1; fi
@@ -270,8 +212,6 @@ assert_refusal_text() {
   fi
 }
 
-# cdkd_run <command...>: run it, print its output, and leave the exit code in
-# CDKD_RC and the colour-stripped text in CDKD_TXT.
 cdkd_run() {
   set +e
   CDKD_OUT=$("$@" 2>&1)
@@ -281,9 +221,8 @@ cdkd_run() {
   CDKD_TXT=$(printf '%s' "${CDKD_OUT}" | sed $'s/\033\[[0-9;]*m//g')
 }
 
-# assert_refused <arm> <mode> <reader> <value> <since-ms>, after the caller ran
-# the arm's deploy through `cdkd_run` with a LITERAL mode list (the
-# mode-gated-resource fence reads each deploy's CDKD_TEST_UPDATE statically).
+# Each arm's deploy needs a LITERAL mode list: the mode-gated-resource fence reads
+# CDKD_TEST_UPDATE statically.
 assert_refused() {
   local arm="$1" mode="$2" reader="$3" value="$4" since="$5"
   if [ "${CDKD_RC}" -eq 0 ]; then
@@ -301,16 +240,8 @@ assert_refused() {
   assert_handler_lambda_prefix_gone "${arm}"
 }
 
-# assert_handler_lambda_prefix_gone <arm> — a PREFIX check, not an exact-name
-# one (go-to-k/cdkd#5064's own concern explains why): the refused arms (A, B)
-# roll the WHOLE deploy back, including the EventLogger Lambda's completed
-# CREATE, so by the time this runs cdkd's state no longer has a record to read
-# a physical id from at all — `state_physical_id` would fail here, not because
-# of a bug but because rollback genuinely removed it from both AWS and state.
-# The logical id is the fixed literal `EventLogger<CDK-hash>` (lib/*.ts never
-# names this Lambda), so cdkd's generated name is always `${STACK}-EventLogger`
-# plus whatever suffix today's or a post-#5064 scheme appends — a prefix match
-# catches a leak either way without needing to know that suffix.
+# Match by prefix: rollback removes the state record, so the refused arms have no physical id to
+# read.
 assert_handler_lambda_prefix_gone() {
   local arm="$1" prefix="${STACK}-EventLogger" names
   if ! names="$(aws lambda list-functions --region "${REGION}" \
@@ -347,10 +278,6 @@ cdkd_run env CDKD_TEST_UPDATE=nested node "${LOCAL_DIST}" deploy "${STACK}" \
   --yes
 assert_refused B nested NestedReader "${NESTED_VALUE}" "${B_SINCE}"
 
-# --- Phase U: an UPDATE to the SecureString, then --revert-failed ------------
-# The update is refused; the journal keeps the failed op's attempted
-# properties, which `cdkd rollback --revert-failed` re-resolves as the PREVIOUS
-# side (sent as OldResourceProperties). That replay must be refused too.
 echo "==> Phase U: deploy SsmUpdater with a plain value"
 env CDKD_TEST_UPDATE=update-clean node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -383,8 +310,8 @@ if [ "${CDKD_RC}" -eq 0 ]; then
 fi
 assert_refusal_text "${CDKD_TXT}" "SsmUpdater: OldResourceProperties.Value" "phase U revert-failed"
 echo "    OK: the revert-failed replay was refused, naming OldResourceProperties.Value"
-# Positive control AFTER the replay: a direct invoke with a unique marker, so
-# the log read below provably covers the window the replay would have logged in.
+# Positive control AFTER the replay, so the log read covers the window the replay would have
+# logged in.
 aws lambda invoke --region "${REGION}" --function-name "${HANDLER_NAME}" \
   --cli-binary-format raw-in-base64-out --payload '{"marker":"u-after-revert"}' \
   "${VERSIONS_FILE}.invoke" >/dev/null
@@ -396,15 +323,11 @@ assert_gone "state file ${STATE_KEY} still exists after the U teardown" \
 assert_gone "handler Lambda ${HANDLER_NAME} still exists after the U teardown" \
   aws lambda get-function --region "${REGION}" --function-name "${HANDLER_NAME}"
 
-# --- Phase C: the CLEAN deploy / destroy ------------------------------------
 echo "==> Phase C: plain deploy and clean destroy (the run the integ-destroy gate reads)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
-# Phase C is its own fresh stack (go-to-k/cdkd#5064: no longer guaranteed to
-# share a name with an earlier phase's stack), so its own state read is what
-# the gone-probes below must use, not an earlier phase's captured name.
 HANDLER_NAME="$(state_physical_id "${STACK}" "${STATE_BUCKET}" "AWS::Lambda::Function" "EventLogger")" \
   || { echo "FAIL: could not read EventLogger's physical id from state after phase C" >&2; exit 1; }
 set +e

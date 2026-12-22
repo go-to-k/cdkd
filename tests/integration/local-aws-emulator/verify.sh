@@ -1,90 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh — the documented `--aws-emulator` loop (docs/aws-emulator.md),
-# end to end against a local AWS Emulator container.
-#
-# Nothing here touches real AWS: every `aws` call below goes to the emulator
-# (the AWS_* variables are pointed at its run directory and the real
-# credentials are unset), and every cdkd command passes `--aws-emulator`.
-#
-# Phases:
-#   0. Start the emulator in Docker on 127.0.0.1:${PORT} and wait for its health
-#      check.
-#   1. `cdkd deploy --aws-emulator` into the empty emulator: the state bucket
-#      and asset storage are bootstrapped on the way, and the
-#      autoDeleteObjects / BucketDeployment custom resources run in the Lambda
-#      runtime image locally. Assert the BucketDeployment's file landed and
-#      each RDS database uses its custom parameter group with rds.force_ssl=1.
-#      The secret attached to the cluster holds its engine, host, port and
-#      dbClusterIdentifier beside the credentials (go-to-k/cdkd#8349).
-#      A second secret rotates on rate(10 days) through the stack's function
-#      and holds the declared resource policy, and the deploy warned that the
-#      emulator stores the activity without creating it (go-to-k/cdkd#8351).
-#      Two versions of a function exist, and its alias points at the first,
-#      routes a quarter of its traffic to the second, holds provisioned
-#      concurrency and answers an invoke of its ARN (go-to-k/cdkd#8357).
-#      The listener holds one rule at priority 10 with a path condition, and
-#      the deploy did not warn about the rule type (go-to-k/cdkd#8391).
-#   1b. Deploy the second stack, CdkdLocalAwsEmulatorSsl (go-to-k/cdkd#6636):
-#      its enforceSSL-only queue, topic and bucket hold no aws:SecureTransport
-#      Deny (the queue and bucket no policy, the topic its default), and the
-#      queue's event source mapping exists. Destroyed in phase 5.
-#   2. `cdkd local invoke --from-state --aws-emulator` on a top-level function
-#      and on one inside a NestedStack: each writes an item to the table whose
-#      name --from-state handed in and reads it back. Then the flag BEFORE the
-#      target is refused with the placement remedy (go-to-k/cdkd#6382).
-#   3. `cdkd local start-api --from-state --aws-emulator`: an HTTP API route
-#      sends an SQS message to the deployed queue and receives it back.
-#   4. UPDATE (CDKD_TEST_UPDATE=true): a GSI, more memory, a new env value,
-#      rds.force_ssl=0 on both custom RDS parameter groups, and the secret
-#      attachment moved to the instance (dbInstanceIdentifier replaces
-#      dbClusterIdentifier), the rotation moved to rate(20 days) and the
-#      resource policy's statement replaced (go-to-k/cdkd#8351), and the
-#      alias moved to the second version with its routing and provisioned
-#      concurrency removed (go-to-k/cdkd#8357), and the listener rule moved
-#      in place to priority 20 with a host condition, a fixed response, a URL
-#      rewrite and tag v2; `cdkd drift` then reads it clean, reports an
-#      out-of-band priority and condition change, and `drift --revert`
-#      restores both (go-to-k/cdkd#8391).
-#      Assert the table was updated in place (CreationDateTime unchanged), the
-#      GSI and memory reached the emulator, and a local invoke sees the new
-#      env value.
-#   4b. `cdkd export --dry-run --aws-emulator` refuses the stack while the
-#      emulator has no `cdk bootstrap` SSM parameter, naming it
-#      (go-to-k/cdkd#6410), and plans every resource once the parameter exists,
-#      types the emulator's registry lacks included (go-to-k/cdkd#6411).
-#   4c. A deploy that fails after updating an RDS parameter group and the
-#      listener rule (priority 30, /flip/*), then `cdkd rollback`, which
-#      restores both (go-to-k/cdkd#8391 for the rule).
-#   4d. Rename the secret attachment (the old record's delete keeps the new
-#      one's keys; the same step drops the rule's URL rewrite, a reset), then
-#      remove it (only the credentials remain)
-#      (go-to-k/cdkd#8349); the same step removes the rotation schedule and
-#      the resource policy, which turns rotation off and deletes the policy
-#      (go-to-k/cdkd#8351), and removes the alias and the second version,
-#      which deletes both from the emulator (go-to-k/cdkd#8357), and removes
-#      the listener rule, which leaves the listener only its default rule
-#      (go-to-k/cdkd#8391).
-#   5. `cdkd destroy --aws-emulator`: the custom resources' Delete handlers run
-#      locally again, and every resource plus the state record is gone.
-#
-# Requirements: Docker, and an AWS Emulator image built per
-# docs/aws-emulator.md "Run the emulator" (default tag `aws-emulator`;
-# override with CDKD_AWS_EMULATOR_IMAGE). STATE_BUCKET is not used: the state
-# lives in the emulator. Set CDKD_TEST_COLD_FORWARDER=1 on a fresh Docker
-# host to require a cache miss (#8292). Never evict a shared image.
+# Nothing here may touch real AWS. Never evict a shared Docker image.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -105,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -129,11 +48,8 @@ case "${PORT}" in
     ;;
 esac
 
-# Every `aws` call in this script goes to the emulator, never to real AWS.
-# The script's own `aws` calls do not pass through cdkd's --aws-emulator env
-# scrub, so drop every identity source, every per-service endpoint override and
-# the shell's region here. The region then comes from the emulator's config,
-# the same one cdkd falls back to.
+# The script's own `aws` calls skip cdkd's env scrub: drop every identity source, endpoint
+# override and region so none reaches real AWS.
 unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 unset AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN AWS_ROLE_SESSION_NAME
 unset AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_CREDENTIALS_FULL_URI AWS_CONTAINER_AUTHORIZATION_TOKEN
@@ -142,9 +58,8 @@ while IFS= read -r ENDPOINT_VAR; do
   unset "${ENDPOINT_VAR}"
 done < <(env | sed -n 's/^\(AWS_ENDPOINT_URL[A-Z0-9_]*\)=.*/\1/p')
 unset CDKD_AWS_EMULATOR CDKD_TEST_UPDATE CDKD_TEST_GROUP_REPLAY CDKD_TEST_SECRET_ATTACHMENT CDKD_ROLE_ARN CDKD_TEST_OIDC_CERT_ARN
-# The certificate THIS run imported, the only one its cleanup deletes.
 OIDC_CERT_IMPORTED=""
-# The DbPassword parameter's default in lib/: a dummy the emulator holds, compared, never printed.
+# Dummy matching the DbPassword default in lib/; compare it, never print it.
 FIXTURE_DB_PASSWORD=cdkd-emulator-fixture-only
 export AWS_EC2_METADATA_DISABLED=true
 export AWS_ENDPOINT_URL="${EMU}"
@@ -182,29 +97,23 @@ stop_api() { (
       kill -TERM "${API_PID}" 2>/dev/null
     fi
   fi
-  # A helper called under `set -e`: its status must not depend on the last
-  # probe above.
+  # Called under `set -e`: the status must not depend on the last probe.
   exit 0
 ) }
 
-# The body runs in a subshell: a bare `set +eu` here would leak into the
-# script itself after the pre-run call below and turn every later check off.
 cleanup() {
   [ "${CLEANED_UP}" = 1 ] && return 0
   CLEANED_UP=1
   cleanup_body
 }
+# Subshell body: a bare `set +eu` would leak into the script and turn every later check off.
 cleanup_body() { (
   set +eu
   stop_api
-  # The OIDC listener's imported certificate, should a failed run leave it.
   if [ -n "${OIDC_CERT_IMPORTED:-}" ]; then
     aws acm delete-certificate --certificate-arn "${OIDC_CERT_IMPORTED}" >/dev/null 2>&1
   fi
-  # The emulator keeps every resource in memory, so removing its container
-  # discards the whole deployment, state bucket included.
   docker rm -f "${CONTAINER}" >/dev/null 2>&1
-  # Its run directory (keys, certificate, config) for THIS port only.
   case "${PORT}" in
     [0-9]*)
       if [ -d "${RUN_DIR}" ]; then
@@ -233,17 +142,14 @@ if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
   exit 1
 fi
 
-# Pre-run cleanup: a container or run directory left by an interrupted run.
 cleanup
 CLEANED_UP=0
 
-# cdkd always colors its output (src/utils/colors.ts), redirected or not, so
-# every log is stripped of ANSI codes before anything greps it.
+# cdkd colors its output even when redirected, so strip ANSI codes before grepping a log.
 strip_ansi() { # usage: strip_ansi <file>
   perl -pi -e 's/\e\[[0-9;]*m//g' "$1"
 }
 
-# cdkd prints "Name = value" for each stack output.
 output_value() { # usage: output_value <log> <OutputKey> [stack, default ${STACK}]
   sed -n "s/^ *${3:-${STACK}}\.$2 = //p" "$1" | tail -n 1
 }
@@ -266,8 +172,7 @@ assert_rds_parameter_groups() {
   echo "    OK: both databases use their custom parameter groups with user rds.force_ssl=${expected}"
 }
 
-# go-to-k/cdkd#8349: the attachment's keys in the secret, as one line that
-# never includes the password itself (only whether it survived the merge).
+# Never output the password, only whether it survived the merge.
 assert_secret_attachment() { # usage: assert_secret_attachment cluster|instance
   local expected actual endpoint
   if [ "$1" = cluster ]; then
@@ -285,7 +190,6 @@ assert_secret_attachment() { # usage: assert_secret_attachment cluster|instance
   echo "    OK: the secret holds the ${1}'s connection information beside its credentials"
 }
 
-# The DocumentDB cluster's secret: engine mongo, its endpoint and identifier.
 assert_docdb_secret_attachment() {
   local expected actual endpoint
   endpoint="$(aws docdb describe-db-clusters --db-cluster-identifier "${DOCDB_CLUSTER}" \
@@ -305,7 +209,6 @@ assert_secret_detached() {
   echo "    OK: removing the attachment left only the credentials"
 }
 
-# go-to-k/cdkd#8351: the rotation schedule and resource policy on ROTATED_SECRET.
 assert_secret_rotation() { # usage: assert_secret_rotation <schedule expression> <policy Sid>
   local actual expected="True ${ROTATION_FN} $1"
   actual="$(aws secretsmanager describe-secret --secret-id "${ROTATED_SECRET}" \
@@ -318,7 +221,6 @@ assert_secret_rotation() { # usage: assert_secret_rotation <schedule expression>
   echo "    OK: the secret rotates on $1 and holds policy statement $2"
 }
 
-# go-to-k/cdkd#8391: the stack's one listener rule, as the emulator's ELBv2 API reads it.
 assert_listener_rule() { # usage: assert_listener_rule <priority> <condition field> <condition value> <action type> <transform count> <tag value>
   local actual expected="$1 $2 $3 $4 $5"
   actual="$(aws elbv2 describe-rules --rule-arns "${LISTENER_RULE_ARN}" \
@@ -346,8 +248,6 @@ assert_secret_rotation_removed() {
   echo "    OK: removing the schedule and policy turned rotation off and deleted the policy"
 }
 
-# go-to-k/cdkd#8357: the versions and the alias of the AliasFn function.
-# Version numbers are read from the emulator, never written here.
 assert_lambda_alias() { # usage: assert_lambda_alias <base|update>
   local actual expected weight concurrency status
   VERSION_A="$(aws lambda get-function-configuration --function-name "${VERSION_A_ARN}" --query '[Version, Description]' --output text)" || return 1
@@ -378,14 +278,12 @@ assert_lambda_alias() { # usage: assert_lambda_alias <base|update>
   echo "    OK: versions ${VERSION_A} and ${VERSION_B} exist; alias live reads '${expected}' and answers an invoke"
 }
 
-# --- Phase 0: start the emulator ---------------------------------------------
 echo "==> Phase 0: start AWS Emulator (${IMAGE}) on ${EMU}"
 mkdir -p "${EMU_HOME}"
 PUBLISH=(-p "127.0.0.1:${PORT}:${PORT}")
 USER_ARGS=()
 if [ "$(uname -s)" = "Linux" ]; then
-  # docs/aws-emulator.md "Linux": cdkd local containers reach the emulator on
-  # the Docker bridge gateway.
+  # On Linux, cdkd local containers reach the emulator on the Docker bridge gateway.
   GATEWAY="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
   PUBLISH+=(-p "${GATEWAY}:${PORT}:${PORT}")
   USER_ARGS=(--user "$(id -u):$(id -g)")
@@ -415,16 +313,13 @@ STATE_BUCKET_EMU="cdkd-state-${ACCOUNT}"
 STATE_PREFIX="cdkd/${STACK}/${REGION}/"
 STATE_KEY="${STATE_PREFIX}state.json"
 echo "    OK: emulator healthy (account ${ACCOUNT}, region ${REGION})"
-# go-to-k/cdkd#8391: the HTTPS listener of the stack's OIDC rule needs a
-# certificate; a self-signed one imported into the emulator, exported so every
-# phase (and every `cdkd local` synth) declares the same listener and rule.
+# Exported so every phase and `cdkd local` synth declares the same OIDC listener and rule.
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "${OIDC_KEY}" -out "${OIDC_CERT}" -days 2 -subj /CN=cdkd-oidc.example.com 2>/dev/null
 CDKD_TEST_OIDC_CERT_ARN="$(aws acm import-certificate --certificate "fileb://${OIDC_CERT}" --private-key "fileb://${OIDC_KEY}" --query CertificateArn --output text)"
 case "${CDKD_TEST_OIDC_CERT_ARN}" in arn:aws:acm:*:certificate/?*) ;; *) echo "FAIL: no certificate ARN from the emulator's ACM" >&2; exit 1 ;; esac
 OIDC_CERT_IMPORTED="${CDKD_TEST_OIDC_CERT_ARN}"
 export CDKD_TEST_OIDC_CERT_ARN
 
-# --- Phase 1: deploy into the empty emulator ---------------------------------
 FORWARDER="$(node --input-type=module -e "import { LOOPBACK_FORWARDER_IMAGE } from 'cdk-local/internal'; console.log(LOOPBACK_FORWARDER_IMAGE)")"
 if INSPECT_ERROR="$(docker image inspect "${FORWARDER}" 2>&1 >/dev/null)"; then
   if [ "${CDKD_TEST_COLD_FORWARDER:-0}" = 1 ]; then
@@ -485,23 +380,16 @@ assert_rds_parameter_groups 1
 assert_secret_attachment cluster
 assert_docdb_secret_attachment
 assert_secret_rotation 'rate(10 days)' CdkdReadV1
-# go-to-k/cdkd#8351: the pre-flight warning for a type the emulator stores without creating.
 grep -qF "AWS Emulator's Cloud Control stores AWS::StepFunctions::Activity without creating it" "${DEPLOY_LOG}" \
   || { echo "FAIL: the deploy did not warn that the emulator stores the activity without creating it" >&2; grep -n 'Activity' "${DEPLOY_LOG}" >&2; exit 1; }
 echo "    OK: the deploy warned about the activity the emulator does not create"
 assert_lambda_alias base
 assert_listener_rule 10 path-pattern '/cdkd/*' forward 0 v1
-# go-to-k/cdkd#8391: the rule now goes to its emulator provider, so neither
-# pre-flight line names its type. The activity line above is the sentinel
-# that the warning still prints.
 if grep -qF 'AWS::ElasticLoadBalancingV2::ListenerRule' <(grep -F -- '--aws-emulator: ' "${DEPLOY_LOG}"); then
   echo "FAIL: the deploy still warned about AWS::ElasticLoadBalancingV2::ListenerRule on the emulator" >&2
   grep -n 'ListenerRule' "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# go-to-k/cdkd#8357: both types now go to their emulator providers, so the
-# pre-flight warns about neither. The activity line above is the sentinel
-# that the warning still prints.
 if grep -qE "stores AWS::Lambda::(Version|Alias) without creating it" "${DEPLOY_LOG}"; then
   echo "FAIL: the deploy still warned that the emulator stores a Lambda version or alias without creating it" >&2
   grep -n 'AWS::Lambda::' "${DEPLOY_LOG}" >&2
@@ -518,17 +406,13 @@ for V in "INNER_TABLE=${INNER_TABLE}" "QUEUE_NAME=${QUEUE_NAME}" "API_ID=${API_I
   esac
 done
 aws s3api head-object --bucket "${STATE_BUCKET_EMU}" --key "${STATE_KEY}" >/dev/null
-# go-to-k/cdkd#8366: the event bus Phase 4 renames.
 BUS_A="${STACK}-bus-a"
 BUS_B="${STACK}-bus-b"
 aws events describe-event-bus --name "${BUS_A}" >/dev/null || { echo "FAIL: event bus ${BUS_A} not found in the emulator after deploy" >&2; exit 1; }
 aws events describe-event-bus --name "${BUS_A}-follower" >/dev/null || { echo "FAIL: event bus ${BUS_A}-follower not found in the emulator after deploy" >&2; exit 1; }
 echo "    OK: deployed; both custom resources ran locally; BucketDeployment file and state record present"
 
-# --- Phase 1b: enforceSSL-only policies (go-to-k/cdkd#6636) --------------------
-# A policy of only the enforceSSL Deny denies every request on the emulator, so
-# cdkd sets none (the topic keeps its default). The DEPLOY_LOG is reused: the
-# main stack's outputs were read above.
+# Reusing DEPLOY_LOG is safe only because the main stack's outputs were already read.
 echo "==> Phase 1b: deploy ${SSL_STACK} (enforceSSL-only queue + event source mapping, topic, bucket)"
 if ! node "${LOCAL_DIST}" deploy "${SSL_STACK}" --aws-emulator="${EMU}" >"${DEPLOY_LOG}" 2>&1; then
   echo "FAIL: deploy of ${SSL_STACK} failed" >&2
@@ -561,10 +445,9 @@ ESM_COUNT="$(aws lambda list-event-source-mappings --event-source-arn "${SSL_QUE
 [ "${ESM_COUNT}" = "1" ] || { echo "FAIL: expected 1 event source mapping on ${SSL_QUEUE_ARN}, got ${ESM_COUNT}" >&2; exit 1; }
 echo "    OK: enforceSSL-only queue / bucket hold no policy, the topic no SecureTransport Deny; the queue's event source mapping exists"
 
-# --- Phase 2: local invoke --from-state ---------------------------------------
 echo '{}' >"${EVENT_FILE}"
-# cdkd local synthesizes the app itself, so the UPDATE phase's invoke needs
-# CDKD_TEST_UPDATE=true too, or it runs the baseline template's env values.
+# cdkd local synthesizes the app itself: without CDKD_TEST_UPDATE=true after the update, it gets
+# the baseline env values.
 invoke() { # usage: invoke <target> [update]; leaves the output in INVOKE_LOG
   local mode=false
   [ "${2:-}" = update ] && mode=true
@@ -592,10 +475,6 @@ if ! grep -qE '"stored":"nested","version":"nested"' "${INVOKE_LOG}"; then
 fi
 echo "    OK: both functions reached the emulator's DynamoDB through --from-state names"
 
-# The flag BEFORE the required target (go-to-k/cdkd#6382): the URL is optional,
-# so the target is read as the URL. The run must refuse with the placement
-# remedy, not commander's "missing required argument". "takes an http(s) URL"
-# is the sentinel: present without the remedy means the wording drifted.
 echo "==> Phase 2b: --aws-emulator before the target is refused with the placement remedy"
 if node "${LOCAL_DIST}" local invoke --aws-emulator "${STACK}/TableFn" --event "${EVENT_FILE}" >"${INVOKE_LOG}" 2>&1; then
   echo "FAIL: local invoke --aws-emulator <target> succeeded; it must refuse the target as a URL" >&2
@@ -624,7 +503,6 @@ if grep -qF 'Fatal error:' "${INVOKE_LOG}" || grep -qE '^[[:space:]]+at ' "${INV
 fi
 echo "    OK: the misplaced flag is refused with the placement remedy"
 
-# --- Phase 3: local start-api --from-state ------------------------------------
 echo "==> Phase 3: local start-api --from-state --aws-emulator"
 node "${LOCAL_DIST}" local start-api --stack "${STACK}" --from-state --aws-emulator="${EMU}" --port "${API_PORT}" >"${API_LOG}" 2>&1 &
 API_PID=$!
@@ -656,7 +534,6 @@ stop_api
 API_PID=""
 echo "    OK: the route's SQS round trip stayed on the emulator"
 
-# --- Phase 4: UPDATE in place -------------------------------------------------
 echo "==> Phase 4: update deploy (GSI, memory, env value, RDS parameter groups)"
 CREATED_BEFORE="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
@@ -670,25 +547,13 @@ assert_rds_parameter_groups 0
 assert_secret_attachment instance
 assert_secret_rotation 'rate(20 days)' CdkdReadV2
 assert_lambda_alias update
-# In place: the same rule ARN, at its new priority and condition.
 [ "$(output_value "${UPDATE_LOG}" ListenerRuleArn)" = "${LISTENER_RULE_ARN}" ] || { echo "FAIL: the listener rule was replaced, expected an in-place update of ${LISTENER_RULE_ARN}" >&2; grep -n 'ListenerRule' "${UPDATE_LOG}" >&2; exit 1; }
 assert_listener_rule 20 host-header cdkd.example.com fixed-response 1 v2
-# go-to-k/cdkd#8391: `cdkd drift --json` COMPARES the rule and finds it clean
-# (its logical id in `clean`, which holds only compared-and-matched records,
-# and never in `notCompared`), reports an out-of-band priority and condition
-# change, and `drift --revert` restores both, after which the rule is
-# compared clean again. Each run's exit code must be the one its report
-# implies (src/cli/commands/drift/outcome.ts `outcomeExitSignal`): 1 with
-# anything drifted or deleted; else 2 with anything not supported or not
-# compared for a cause other than unresolvedToken, noEchoParameter,
-# maskedEcho or derivedSecret; else 0. A crash prints no report, so the parse
-# fails.
 drift_report() { # usage: drift_report; sets DRIFT_RC, leaves the report in DRIFT_JSON
   DRIFT_RC=0
   CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --aws-emulator="${EMU}" --json >"${DRIFT_JSON}" 2>"${DRIFT_LOG}" || DRIFT_RC=$?
   local expected
-  # Across EVERY report the run printed (the nested Inner stack's too): the
-  # exit code aggregates them all.
+  # Check every report, nested stacks included: the exit code aggregates them all.
   expected="$(jq -r --arg stack "${STACK}" '
     if ([.[] | select(.stack == $stack)] | length) != 1 then error("no single report for the stack") else
     if any(.[]; ((.drifted | length) + (.deleted | length)) > 0) then "1"
@@ -723,10 +588,6 @@ assert_listener_rule 20 host-header cdkd.example.com fixed-response 1 v2
 drift_report
 rule_in clean || { echo "FAIL: drift did not compare the listener rule clean after --revert" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
 echo "    OK: drift compared the rule clean, reported the out-of-band change, and --revert restored it"
-# go-to-k/cdkd#8391: the OIDC rule's client secret is write-only, so a revert
-# of an out-of-band change to its action would send the action without it,
-# which the emulator accepts while leaving the secret empty. cdkd refuses that
-# revert before any write: the rule keeps the out-of-band priority and client.
 case "${OIDC_RULE_ARN}" in arn:aws:elasticloadbalancing:*:listener-rule/?*) ;; *) echo "FAIL: OidcRuleArn '${OIDC_RULE_ARN}' is not a listener rule ARN" >&2; exit 1 ;; esac
 oidc_rule() { # prints the OIDC rule's priority and client id
   local out
@@ -746,10 +607,6 @@ oidc_actions() { # usage: oidc_actions <client id> <secret>; writes the rule's a
 oidc_actions oob oob-dummy
 aws elbv2 modify-rule --rule-arn "${OIDC_RULE_ARN}" --actions "file://${OIDC_ACTIONS}" >/dev/null
 aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priority=6" >/dev/null
-# go-to-k/cdkd#8399: the OIDC default-action listener's deploy captured its
-# read-back with no client secret, and drift compared it clean (the arm
-# above); now an out-of-band PORT-only change, which the revert would send
-# with the whole default action.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET_EMU}/${STATE_KEY}" -)" || { echo "FAIL: cannot read ${STATE_KEY}" >&2; exit 1; }
 jq -e '[.resources.OidcDefaultListener.observedProperties.DefaultActions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig] as $o |
   ($o | length) == 1 and $o[0].ClientId == "cdkd" and ($o[0] | has("ClientSecret") | not)' <<<"${STATE_JSON}" >/dev/null \
@@ -784,9 +641,8 @@ if grep -qF 'cdkd-emulator-listener-dummy' "${DRIFT_LOG}"; then
   exit 1
 fi
 aws elbv2 modify-listener --listener-arn "${OIDC_DEFAULT_LISTENER}" --port 9443 >/dev/null
-# Put the rule back as deployed, so the stack is clean for the later phases,
-# but keep the out-of-band secret: the renamed step's update captures the
-# rule's read-back into state, which must not hold it (Phase 4d).
+# Restore the rule but keep the out-of-band secret: Phase 4d checks the read-back captured into
+# state does not hold it.
 oidc_actions cdkd oob-dummy
 aws elbv2 modify-rule --rule-arn "${OIDC_RULE_ARN}" --actions "file://${OIDC_ACTIONS}" >/dev/null
 aws elbv2 set-rule-priorities --rule-priorities "RuleArn=${OIDC_RULE_ARN},Priority=5" >/dev/null
@@ -796,14 +652,8 @@ jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .clean[]; .lo
 jq -e --arg stack "${STACK}" 'any(.[] | select(.stack == $stack) | .clean[]; .logicalId == "OidcDefaultListener")' "${DRIFT_JSON}" >/dev/null \
   || { echo "FAIL: drift did not compare the restored OIDC listener clean" >&2; jq -c '.' "${DRIFT_JSON}" >&2; exit 1; }
 echo "    OK: drift --revert refused the OIDC rule's and listener's secret-less actions and wrote nothing"
-# go-to-k/cdkd#8366: `Name` is create-only and has no hand replacement rule,
-# and the emulator's registry answers a stub schema for AWS::Events::EventBus,
-# so only the committed snapshot makes the rename a replacement. Planned in
-# place, the old bus stayed and no bus took the new name.
 aws events describe-event-bus --name "${BUS_B}" >/dev/null || { echo "FAIL: the renamed event bus ${BUS_B} was not created: the rename was not planned as a replacement" >&2; grep -n 'RenamedBus' "${UPDATE_LOG}" >&2; exit 1; }
 assert_gone "event bus ${BUS_A} still exists after its rename replaced it" aws events describe-event-bus --name "${BUS_A}"
-# The follower's name is a GetAtt of the replaced bus: the diff's promoted
-# reader reads the emulator's write-only answer from the snapshot.
 aws events describe-event-bus --name "${BUS_B}-follower" >/dev/null || { echo "FAIL: the follower event bus ${BUS_B}-follower was not created: its GetAtt-driven rename was not a replacement" >&2; grep -n 'FollowerBus' "${UPDATE_LOG}" >&2; exit 1; }
 assert_gone "event bus ${BUS_A}-follower still exists after its rename replaced it" aws events describe-event-bus --name "${BUS_A}-follower"
 CREATED_AFTER="$(aws dynamodb describe-table --table-name "${TABLE}" --query 'Table.CreationDateTime' --output text)"
@@ -822,10 +672,6 @@ if ! grep -qF "{\"table\":\"${TABLE}\",\"stored\":\"v2\",\"version\":\"v2\"}" "$
 fi
 echo "    OK: updated in place; GSI + memory reached the emulator; local invoke sees v2; the renamed event bus was replaced"
 
-# --- Phase 4b: export --dry-run without CDK bootstrap (go-to-k/cdkd#6410) -----
-# The emulator starts without `cdk bootstrap`, so the stack's BootstrapVersion
-# parameter names an SSM parameter that does not exist. CloudFormation would
-# fail the IMPORT changeset on it; the preview must refuse it by name first.
 echo "==> Phase 4b: export --dry-run refuses the missing BootstrapVersion SSM parameter"
 BOOTSTRAP_PARAM="/cdk-bootstrap/hnb659fds/version"
 assert_gone "SSM parameter ${BOOTSTRAP_PARAM} exists before the export preview" aws ssm get-parameter --name "${BOOTSTRAP_PARAM}"
@@ -841,20 +687,15 @@ if ! grep -qF "'BootstrapVersion': SSM parameter ${BOOTSTRAP_PARAM} is created b
   exit 1
 fi
 aws ssm put-parameter --name "${BOOTSTRAP_PARAM}" --type String --value 30 >/dev/null
-# The emulator's registry has no schema for several of the stack's types, so
-# their identifiers come from cdkd's offline snapshot (go-to-k/cdkd#6411).
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" export "${STACK}" --aws-emulator="${EMU}" --dry-run >"${EXPORT_LOG}" 2>&1; then
   echo "FAIL: export --dry-run still failed after ${BOOTSTRAP_PARAM} was created" >&2
   tail -30 "${EXPORT_LOG}" >&2
   exit 1
 fi
 strip_ansi "${EXPORT_LOG}"
-# The stack holds a NestedStack, so the preview plans a tree of changesets;
-# it ends this way only when nothing blocked the export.
 grep -qE -- '--dry-run: no CloudFormation changesets? will be created\.' "${EXPORT_LOG}" || { echo "FAIL: export --dry-run did not reach the end of its plan" >&2; tail -30 "${EXPORT_LOG}" >&2; exit 1; }
 echo "    OK: the preview names the missing parameter, and plans the whole stack once it exists"
 
-# --- Phase 4c: replay an update over an omitted Parameters map -------------------
 echo "==> Phase 4c: restore retained and newly overridden RDS settings"
 CDKD_TEST_UPDATE=true CDKD_TEST_GROUP_REPLAY=omit node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}"
 assert_rds_parameter_groups 0
@@ -872,13 +713,7 @@ retained=$(instance_setting rds.force_ssl) || exit 1
 added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${retained}" = 1 ] || { echo "FAIL: retained setting never changed" >&2; exit 1; }
 [ "${added}" = 200 ] || { echo "FAIL: new override never applied" >&2; exit 1; }
-# go-to-k/cdkd#8391: the failing deploy flipped the rule before it failed.
 assert_listener_rule 30 path-pattern '/flip/*' fixed-response 1 v2
-# ...and moved KeepSecretRule to the second listener (a replacement: the new
-# copy created, the old one kept until the deploy succeeds). Deleting the old
-# copy out of band makes the rollback re-create it from its record, whose
-# OIDC action keeps the existing secret and carries none: cdkd refuses that
-# re-create before any write, leaving the new copy in place.
 keep_rules() { # usage: keep_rules <listener arn>; prints the rule ARNs at priority 7
   aws elbv2 describe-rules --listener-arn "$1" --query "Rules[?Priority=='7'].RuleArn" --output text || return 1
 }
@@ -894,8 +729,6 @@ grep -qF 'KeepSecretRule: an authenticate-oidc action would be sent without its 
   || { echo "FAIL: the rollback did not refuse re-creating KeepSecretRule without its secret" >&2; tail -30 "${ROLLBACK_LOG}" >&2; exit 1; }
 [ "$(keep_rules "${OIDC_LISTENER_B}")" = "${KEEP_NEW}" ] || { echo "FAIL: the refused rollback deleted KeepSecretRule's new copy ${KEEP_NEW}" >&2; exit 1; }
 assert_gone "the refused rollback re-created KeepSecretRule's old copy ${KEEP_RULE_ARN}" aws elbv2 describe-rules --rule-arns "${KEEP_RULE_ARN}"
-# ...nor under another ARN: the old listener holds no rule at priority 7, and
-# no rule but OidcRule.
 KEEP_OLD_LISTENER="${KEEP_RULE_ARN/:listener-rule\//:listener/}"
 KEEP_OLD_LISTENER="${KEEP_OLD_LISTENER%/*}"
 KEEP_ON_OLD="$(keep_rules "${KEEP_OLD_LISTENER}")" || exit 1
@@ -909,9 +742,6 @@ added=$(instance_setting log_min_duration_statement) || exit 1
 [ "${added}" = None ] || { echo "FAIL: rollback retained the added override" >&2; exit 1; }
 echo "    OK: rollback restored the retained value and reset the new override"
 
-# --- Phase 4d: rename, then remove, the secret attachment (go-to-k/cdkd#8349) ---
-# The renamed attachment is created before the old one is deleted, both on one
-# secret: the old record's delete must leave the new one's keys.
 echo "==> Phase 4d: rename, then remove, the secret attachment"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=renamed node "${LOCAL_DIST}" deploy "${STACK}" --aws-emulator="${EMU}" >"${UPDATE_LOG}" 2>&1; then
   echo "FAIL: deploy renaming the secret attachment failed" >&2
@@ -919,11 +749,7 @@ if ! CDKD_TEST_UPDATE=true CDKD_TEST_SECRET_ATTACHMENT=renamed node "${LOCAL_DIS
   exit 1
 fi
 assert_secret_attachment instance
-# go-to-k/cdkd#8391: the renamed step drops the rule's transform, which resets it.
 assert_listener_rule 20 host-header cdkd.example.com fixed-response 0 v2
-# The same step moves OidcRule to priority 4 (no action sent), after which
-# its read-back is captured into state while the rule holds the out-of-band
-# secret the OIDC arm left: the write-only secret must not be in the record.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET_EMU}/${STATE_KEY}" -)" || { echo "FAIL: cannot read ${STATE_KEY}" >&2; exit 1; }
 jq -e '.resources.OidcRule.observedProperties.Priority == 4' <<<"${STATE_JSON}" >/dev/null \
   || { echo "FAIL: no read-back of OidcRule at priority 4 was captured into state" >&2; jq -c '.resources.OidcRule' <<<"${STATE_JSON}" >&2; exit 1; }
@@ -931,9 +757,6 @@ if grep -qF 'oob-dummy' <<<"${STATE_JSON}"; then
   echo "FAIL: the state record holds the OIDC rule's out-of-band client secret" >&2
   exit 1
 fi
-# The record keeps the action itself, declared and read back, with no secret in
-# the read-back; and cdkd wrote no secret to AWS: the live rule (whose secret
-# the emulator returns) still holds the out-of-band one.
 jq -e '.resources.OidcRule as $r |
   ([$r.properties.Actions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig.ClientId] == ["cdkd"]) and
   ([$r.observedProperties.Actions[] | select(.Type == "authenticate-oidc") | .AuthenticateOidcConfig] as $o |
@@ -960,7 +783,6 @@ RULES_LEFT="$(aws elbv2 describe-rules --listener-arn "${RULE_LISTENER}" --query
 [ -z "${RULES_LEFT}" ] || { echo "FAIL: listener ${RULE_LISTENER} still holds rules '${RULES_LEFT}' after the rule was removed" >&2; exit 1; }
 echo "    OK: removing the listener rule deleted it; the listener keeps only its default rule"
 
-# --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy --aws-emulator"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" --aws-emulator="${EMU}" --force >"${DESTROY_LOG}" 2>&1; then
   echo "FAIL: destroy failed" >&2
@@ -994,7 +816,6 @@ assert_gone "event bus ${BUS_B} still exists after destroy" aws events describe-
 assert_gone "event bus ${BUS_B}-follower still exists after destroy" aws events describe-event-bus --name "${BUS_B}-follower"
 assert_gone "listener ${RULE_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${RULE_LISTENER}"
 assert_gone "OIDC rule ${OIDC_RULE_ARN} still exists after destroy" aws elbv2 describe-rules --rule-arns "${OIDC_RULE_ARN}"
-# The rule ARN without its last segment, as a listener ARN.
 OIDC_LISTENER="${OIDC_RULE_ARN/:listener-rule\//:listener/}"
 OIDC_LISTENER="${OIDC_LISTENER%/*}"
 assert_gone "OIDC listener ${OIDC_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_LISTENER}"
@@ -1002,7 +823,6 @@ assert_gone "OIDC listener ${OIDC_LISTENER_B} still exists after destroy" aws el
 assert_gone "OIDC default-action listener ${OIDC_DEFAULT_LISTENER} still exists after destroy" aws elbv2 describe-listeners --listener-arns "${OIDC_DEFAULT_LISTENER}"
 aws acm delete-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
 assert_gone "imported certificate ${CDKD_TEST_OIDC_CERT_ARN} still exists after its delete" aws acm describe-certificate --certificate-arn "${CDKD_TEST_OIDC_CERT_ARN}"
-# The listener ARN without its last segment, as a load balancer ARN.
 RULE_LB="${RULE_LISTENER/:listener\//:loadbalancer/}"
 RULE_LB="${RULE_LB%/*}"
 assert_gone "load balancer ${RULE_LB} still exists after destroy" aws elbv2 describe-load-balancers --load-balancer-arns "${RULE_LB}"
@@ -1025,8 +845,6 @@ if grep -qE '(^|[[:space:]])[^[:space:]]*/state\.json' <<<"${LEFT}"; then
 fi
 echo "    OK: destroyed; Delete handlers ran locally; resources and state records gone"
 
-# The RDS credential belongs to the main stack. The EXIT trap removes the
-# emulator container and its entire in-memory state on every exit path.
 s3_purge_prefix_versions "${STATE_BUCKET_EMU}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET_EMU}" "${STATE_PREFIX}" "emulator RDS fixture state teardown"
 

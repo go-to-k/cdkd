@@ -1,33 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd DynamoDB SSESpecification (SSEEnabled -> Enabled) regression.
-#
-# CDK's TableEncryption.AWS_MANAGED synthesizes SSESpecification: { SSEEnabled:
-# true } (CFn casing). The DynamoDB SDK CreateTable field is `Enabled`, so the
-# provider passing the CFn shape verbatim silently created an AWS-owned-encrypted
-# table (no SSEDescription) instead of AWS-managed KMS. This pins the mapping:
-# describe-table must report SSEDescription.Status=ENABLED + SSEType=KMS.
-#
-# Phases:
-#   1. Deploy; assert SSEDescription.Status=ENABLED and SSEType=KMS.
-#   2. Destroy; assert the table is GONE on the very first describe-table
-#      straight after `cdkd destroy` returns (no DELETING grace, no polling:
-#      go-to-k/cdkd#5514 -- delete() waits for ResourceNotFoundException, as
-#      CloudFormation does), and that cdkd state is gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe FAILs on errors other than not-found; the `aws` guard stops "command not found"
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -57,9 +32,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TABLE_NAME="cdkd-dynamodb-sse-table"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -97,7 +69,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy + assert SSE actually enabled --------------------
 echo "==> Phase 1: deploy table with AWS_MANAGED encryption"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -116,7 +87,6 @@ if [ "${SSE_TYPE}" != "KMS" ]; then
 fi
 echo "    SSE ENABLED with SSEType=KMS (AWS-managed encryption reached AWS)"
 
-# --- Phase 1b: a new KMS key without SSEType is refused (go-to-k/cdkd#7753)
 echo "==> Phase 1b: SSESpecification names a KMSMasterKeyId without SSEType"
 SYNTH_DIR="$(mktemp -d)"
 CDKD_TEST_UPDATE=untyped-key CDK_OUTDIR="${SYNTH_DIR}" node bin/app.ts >/dev/null
@@ -143,13 +113,11 @@ fi
 rm -f "${UNTYPED_LOG}"
 echo "    untyped KMSMasterKeyId refused before any call"
 
-# --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# ONE describe, no retry: before go-to-k/cdkd#5514 the destroy returned while
-# the table was still DELETING, and this probe saw it.
+# One describe, no retry: the table must already be gone when destroy returns.
 assert_gone "table ${TABLE_NAME} still exists (e.g. DELETING) straight after destroy returned" \
   aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"
 echo "    table gone straight after destroy"

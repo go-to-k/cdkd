@@ -3,33 +3,6 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 
 /**
- * Integ probe for go-to-k/cdkd#6418: a rule a SIBLING standalone
- * `AWS::EC2::SecurityGroupIngress` / `AWS::EC2::SecurityGroupEgress`
- * authorizes on a group is that resource's, not the group's.
- *
- * CDK never inlines a security-group-to-security-group rule, so
- * `a.connections.allowFrom(b, ...)` is a standalone rule resource while the
- * group's CIDR rules stay in its inline lists. Before the fix `cdkd drift`
- * reported the sibling's rule as `SecurityGroupIngress` drift on a fresh
- * stack, and `cdkd drift --revert` REVOKED it while printing success.
- *
- * - SgA declares an inline CIDR ingress AND an inline CIDR egress, so both of
- *   its lists are non-empty (the #1498 undeclared-empty fold does not apply).
- * - `a.connections.allowFrom(b, 5432)` adds a standalone ingress on SgA;
- *   `a.connections.allowTo(b, 8080)` adds a standalone egress on SgA and a
- *   standalone ingress on SgB, which declares an inline ingress of its own.
- * - `CDKD_TEST_UPDATE=inline` adds a second inline ingress to SgA, so the
- *   group is UPDATED (and its drift baseline re-captured) while the sibling
- *   rules exist.
- * - `CDKD_TEST_UPDATE=inline,nofrom` (go-to-k/cdkd#6420) removes the 5432
- *   standalone ingress, whose delete revokes the rule.
- * - `CDKD_TEST_UPDATE=nofrom` (go-to-k/cdkd#6609) then drops the inline 8443
- *   ingress again, so the group's update REVOKES a rule.
- * - SgC (go-to-k/cdkd#6761) is an L1 group declaring no `SecurityGroupEgress`,
- *   so it keeps the allow-all egress rule AWS creates with every group, as
- *   CloudFormation's group does. Revoking that rule out of band, or adding an
- *   egress rule, is drift (it used to be filtered out of the readback).
- *
  * covers: AWS::EC2::SecurityGroup
  * covers: AWS::EC2::SecurityGroupIngress
  * covers: AWS::EC2::SecurityGroupEgress

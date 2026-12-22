@@ -1,37 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh -- a rollback that regenerates a secret restores a reader of that
-# secret with the value the secret holds after its revert (go-to-k/cdkd#6591).
-#
-# Phase 1 deploys v1: a generated secret and a Lambda whose PW environment
-# variable reads the secret's password through a dynamic reference. Phase 2
-# deploys v2, which changes the secret's GenerateSecretString (AWS generates a
-# new password), changes the function, and adds a queue that fails after both.
-# The rollback restores the secret, which generates yet another password, as
-# CloudFormation does. The fix reverts the secret first and resolves the
-# function's reference at the current value: PW must equal the secret's
-# password. Before the fix PW held the password from before the deploy.
-# Phase 3 (go-to-k/cdkd#6597) makes the function's OWN update fail after the
-# secret's update: the rollback must revert the failed function after the
-# secret, at its regenerated value.
-#
-# Phase 4 (go-to-k/cdkd#7441) moves an SSM parameter from a plain value into
-# the secret's reference with the failing queue last: the rollback restores the
-# plain value, and state must record it, so that the same change without the
-# queue reaches AWS instead of reading as NO_CHANGE.
-# Secret values are compared inside node and never printed.
+# Compare secret values inside node; never print them.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The aws-first guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -163,9 +135,6 @@ if grep -qF -- "${PRE_PW}" "${LOG_DIR}/deploy-v2.log"; then
   exit 1
 fi
 
-# The premise: the rollback restored the secret by generating a NEW 20-char
-# password. If it still held the pre-deploy one, the assertion below would
-# pass on any binary.
 RB_PW="$(secret_password)"
 expect_eq "rolled-back password length" "${#RB_PW}" "20"
 if [ "${RB_PW}" = "${PRE_PW}" ]; then
@@ -223,7 +192,6 @@ if grep -qF -- "${RB_PW}" "${LOG_DIR}/deploy-v3.log"; then
   echo "FAIL: the deploy log carries the secret's plaintext" >&2
   exit 1
 fi
-# The premise: the rollback regenerated the secret again.
 RB3_PW="$(secret_password)"
 expect_eq "v3 rolled-back password length" "${#RB3_PW}" "20"
 if [ "${RB3_PW}" = "${RB_PW}" ]; then
@@ -278,14 +246,12 @@ if grep -qF -- "${V4_PW}" "${LOG_DIR}/deploy-v4.log"; then
   echo "FAIL: the deploy log carries the secret's plaintext" >&2
   exit 1
 fi
-# The premise: the rollback restored the Hold parameter, which it does only
-# for an update that completed.
 if ! grep -qE 'Rollback: Hold[A-Za-z0-9]* restored successfully' "${LOG_DIR}/deploy-v4.log"; then
   echo "FAIL: premise not reproduced: the rollback did not restore the Hold parameter" >&2
   exit 1
 fi
-# Plaintext checks first, and the value comparisons below print only
-# plain-v1 or yes/no: a regression must not print the secret.
+# Check plaintext first, and print only plain-v1 or yes/no below: a regression must not print the
+# secret.
 if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | grep -qF -- "${V4_PW}"; then
   echo "FAIL: the state record carries the secret's plaintext" >&2
   exit 1
@@ -321,14 +287,12 @@ echo "    OK: function gone"
 assert_gone "parameter ${HOLD_PARAM} still exists after destroy" \
   aws ssm get-parameter --name "${HOLD_PARAM}" --region "${REGION}"
 echo "    OK: parameter gone"
-# A deleted secret can still answer describe-secret with DeletedDate set (a
-# scheduled deletion, or a force delete not yet applied): that is deleted. Only
-# a secret still ACTIVE, with no DeletedDate, is a leak.
+# A deleted secret can still answer describe-secret with DeletedDate set; only one without
+# DeletedDate is a leak.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"; then
   SECRET_DELETED_DATE="GONE"
 elif ! SECRET_DELETED_DATE=$(aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" \
     --region "${REGION}" --query 'DeletedDate' --output text 2>&1); then
-  # TOCTOU: the secret can vanish between gone_probe and this requery.
   grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<< "${SECRET_DELETED_DATE}" \
     && SECRET_DELETED_DATE="GONE" \
     || { echo "FAIL: describe-secret requery undetermined: ${SECRET_DELETED_DATE}" >&2; exit 1; }
@@ -341,12 +305,10 @@ else
   echo "FAIL: the secret is still ACTIVE after destroy (no DeletedDate set)" >&2
   exit 1
 fi
-# The named Hold secret: gone, or scheduled for deletion (DeletedDate set).
 if gone_probe aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold --region "${REGION}"; then
   HOLD_DELETED_DATE="GONE"
 elif ! HOLD_DELETED_DATE=$(aws secretsmanager describe-secret --secret-id CdkdRollbackRegeneratedSecret-hold \
     --region "${REGION}" --query 'DeletedDate' --output text 2>&1); then
-  # TOCTOU: the secret can vanish between gone_probe and this requery.
   grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<< "${HOLD_DELETED_DATE}" \
     && HOLD_DELETED_DATE="GONE" \
     || { echo "FAIL: Hold describe-secret requery undetermined: ${HOLD_DELETED_DATE}" >&2; exit 1; }

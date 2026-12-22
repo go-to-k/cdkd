@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — AWS::Budgets::BudgetsAction created right after its same-stack
-# execution role (issue #6845).
-#
-# Budgets validates at create time that it can assume the action's
-# ExecutionRoleArn, and refuses a role IAM has not propagated yet with
-# "Budgets permission required to assume [ExecutionRole: ...]". cdkd used to
-# fail on that first answer; the rollback then deleted the role, so every
-# re-run met the race again. Now it is retried on the IAM-propagation cadence.
-#
-# Phases:
-#   1. Deploy budget + target role + managed policy + execution role + action
-#      on a fresh stack. Assert the deploy exits 0 and the action exists on the
-#      budget with the deployed execution role. Report whether the race was
-#      hit (the retry line) -- informational: IAM sometimes propagates first.
-#   2. Destroy; assert the budget, both roles, the managed policy and the
-#      state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -63,9 +34,6 @@ BUDGET_NAME="cdkd-budgets-action-integ-budget"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 DEPLOY_LOG=""
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -76,10 +44,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   rm -f "${DEPLOY_LOG:-}"
-  # Deleting the budget deletes its actions.
   aws budgets delete-budget --account-id "${ACCOUNT_ID}" --budget-name "${BUDGET_NAME}" >/dev/null 2>&1 || true
-  # The two roles and the managed policy, should `cdkd destroy` have failed.
-  # Scoped to this stack's name prefix; the guard refuses an empty scope.
   case "${STACK}" in
     CdkdBudgetsAction?*)
       local role pol p
@@ -132,7 +97,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy on a fresh stack -------------------------------------
 echo "==> Phase 1: deploy the budget action seconds after its fresh execution role"
 DEPLOY_LOG="$(mktemp)"
 set +e
@@ -151,8 +115,6 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
 fi
 echo "    deploy exited 0"
 
-# Informational: whether this run met the race. `Retrying <id>` is withRetry's
-# own per-attempt line (src/deployment/retry.ts).
 if grep -qF 'Retrying BudgetStopAction' "${DEPLOY_LOG}"; then
   echo "    race hit: BudgetStopAction was retried while IAM propagated, then created"
   grep -F 'Retrying BudgetStopAction' "${DEPLOY_LOG}" | sed 's/^/      /'
@@ -180,7 +142,6 @@ echo "    budget action exists with the deployed execution role"
 
 EXECUTION_ROLE_NAME="${EXECUTION_ROLE_ARN##*/}"
 
-# The other two IAM resources, read before destroy for the gone-probes below.
 state_physical_id() { # usage: state_physical_id <logical-id prefix> <type>
   node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json \
@@ -194,7 +155,6 @@ if [ -z "${TARGET_ROLE_NAME}" ] || [ -z "${GUARD_POLICY_ARN}" ]; then
   exit 1
 fi
 
-# --- Phase 2: destroy -----------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

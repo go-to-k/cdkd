@@ -1,44 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6497 and #6498.
-#
-# An AWS::SecretsManager::RotationSchedule (Cloud Control routed) declared as
-# `ScheduleExpression: rate(60 days)` with `RotateImmediatelyOnUpdate: false`.
-#
-# - #6497: Secrets Manager reads the schedule back with
-#   `AutomaticallyAfterDays: 60` too. The drift baseline records both, and
-#   `cdkd drift --revert -y` sent both, which Secrets Manager refuses:
-#     You cannot specify both rotation frequency and schedule expression together.
-# - #6498: the revert dropped the write-only `RotateImmediatelyOnUpdate`, so
-#   Secrets Manager rotated immediately. The rotation function does nothing,
-#   so an immediate rotation never finishes and leaves an AWSPENDING version.
-#
-# Phases:
-#   1. Deploy. Premise: the schedule is Cloud Control provisioned and its
-#      baseline holds the AutomaticallyAfterDays echo beside the expression.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: rotation rules AutomaticallyAfterDays=10, no rotation.
-#   4. `cdkd drift` exits 1 and names the schedule.
-#   5. `cdkd drift --revert -y` exits 0; the live schedule is rate(60 days)
-#      and no AWSPENDING version exists (no rotation was started).
-#   6. `cdkd drift` exits 0 again.
-#   7. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Guard: a forgotten assert_gone description runs `lambda ...`, and "command not found" reads as
+# gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -72,7 +36,6 @@ SCHEDULE_ID="SecretSchedule18F2CB66"
 DRIFT_LOG=""
 REVERT_DIR=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -117,7 +80,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Must follow the pre-run cleanup, which removes REVERT_DIR.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -147,9 +110,6 @@ if [ -z "${SECRET_ARN}" ] || [ -z "${FUNCTION_NAME}" ] || [ -z "${LOG_GROUP}" ];
   echo "FAIL: Phase 1: the state lacks the schedule, function or log group record" >&2
   exit 1
 fi
-# Premise: Cloud Control provisioned, and the baseline records Secrets
-# Manager's AutomaticallyAfterDays echo beside the declared expression.
-# Without both this run proves nothing.
 if [ "$(jq -r --arg id "${SCHEDULE_ID}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
   echo "FAIL: premise: the rotation schedule record is not Cloud Control provisioned" >&2
   exit 1
@@ -212,8 +172,7 @@ expect_drift_rc 0 "Phase 6"
 
 echo "==> Phase 7: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-# ForceDeleteWithoutRecovery is asynchronous: describe-secret still answers
-# for a few seconds after the call returns, so poll the strict gone-probe.
+# ForceDeleteWithoutRecovery is asynchronous: describe-secret still answers briefly, so poll.
 SECRET_GONE=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ARN}"; then

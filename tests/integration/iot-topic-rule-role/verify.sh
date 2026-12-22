@@ -1,54 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::IoT::TopicRule created with a same-stack role
-# (issue #6559).
-#
-# `AWS::IoT::TopicRule` has no SDK provider, so it is created through Cloud
-# Control seconds after its action role. Until IAM propagates the role, IoT
-# refuses the create with "AWS IoT (iot.amazonaws.com) is unable to assume role
-# (sts:AssumeRole)", which cdkd did not retry: every first deploy failed and
-# rolled back. `IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS`
-# (`src/deployment/retryable-errors/patterns.ts`) now carries that wording.
-#
-# Phases:
-#   1. Deploy a role for `iot.amazonaws.com`, two queues and a topic rule with
-#      an SQS action and an SQS error action, all new (the role is created in
-#      this deploy, so the rule's create meets an unpropagated role). Assert:
-#      state records the rule on the Cloud Control route, AWS reports the
-#      template's SQL, action role and error action, and a message published to
-#      the rule's topic reaches the queue.
-#   2. `cdkd diff` reports no changes.
-#   3. UPDATE (CDKD_TEST_UPDATE=true: a new SQL that selects one field, a new
-#      description, the error action removed). Assert all reached AWS, the
-#      rule kept its name (in place), a published message now arrives with the
-#      selected field only, and a diff under the same mode is clean.
-#      Two unnamed thing types ride the update (go-to-k/cdkd#7083):
-#      SearchThingType gains a searchable attribute, which CloudFormation
-#      replaces, so it must get a NEW name holding both attributes and the old
-#      one must be gone; MqttThingType changes only its Mqtt5Configuration,
-#      which CloudFormation updates in place, so it must keep its name and
-#      hold the new key.
-#   4. REMOVE (CDKD_TEST_REMOVE_THING_TYPE_PROPS=true on top of the update):
-#      SearchThingType's whole ThingTypeProperties (a description and two
-#      searchable attributes) is removed, which CloudFormation replaces
-#      (go-to-k/cdkd#8799), so it must get a NEW name with no searchable
-#      attributes and the old one must be gone; a diff under the mode is clean.
-#   5. Destroy. Assert the rule, the thing types, the queues, the role and the
-#      state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -69,10 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
-# Phase 4 sets it per command; an inherited value would skip Phases 1-3.
+# Phase 4 sets this per command; an inherited value would skip Phases 1-3.
 unset CDKD_TEST_REMOVE_THING_TYPE_PROPS
 
 STACK="CdkdIotTopicRuleRole"
@@ -98,9 +50,7 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DIFF_LOG}"
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` throws without state; anything but a clean not-found counts as state existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -113,13 +63,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves queues and a role
-  # nothing here knows, and every generated name starts with the stack. The
-  # account is shared and a peer may be running this fixture, so only this run's own
-  # teardown deletes by prefix: before the run, a match is reported and stops
-  # it. A failed rule create leaves no rule (Cloud Control rolls it back), and
-  # the rule's name is generated by the handler, so it has no prefix to sweep;
-  # so are the thing types' names.
+  # Shared account: only this run's own teardown may delete by prefix; before the run, a match
+  # stops it.
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdIot?*)
@@ -137,8 +82,6 @@ cleanup() {
       else
         echo "WARN: could not list queues of ${STACK}: ${SWEPT_QUEUES}" >&2
       fi
-      # The action role, named `<stack>-RuleRole...` by cdkd. Its inline
-      # policies go first: IAM refuses to delete a role that still has one.
       if SWEPT_ROLES="$(aws iam list-roles \
         --query "Roles[?starts_with(RoleName, '${STACK}-')].RoleName" --output text 2>&1)"; then
         for role in ${SWEPT_ROLES}; do
@@ -161,7 +104,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdIot?*" >&2
       ;;
   esac
-  # The state is the only record of what a failed `state destroy` left behind.
   if [ "${STATE_LEFT}" = "1" ]; then
     echo "WARN: state destroy failed: s3://${STATE_BUCKET:-}/${STATE_KEY} is kept, and resources of ${STACK} (rule, role) may remain" >&2
   fi
@@ -200,16 +142,14 @@ rule_field() { # usage: rule_field <query>; strict, no fallback
 }
 assert_clean_diff() { # $1 = phase label; runs under the caller's CDKD_TEST_UPDATE
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1
-  # cdkd's own line (src/cli/commands/diff.ts), naming this stack.
   if ! grep -qF "No changes detected for stack ${STACK}" "${DIFF_LOG}"; then
     echo "FAIL: diff $1 is not clean. Tail:" >&2
     tail -20 "${DIFF_LOG}" >&2
     exit 1
   fi
 }
-# Publishes $1 to the rule's topic and waits for the queue to receive a body;
-# prints the first body and DELETES that message, so a later phase cannot
-# receive it again once its visibility timeout lapses. The queue starts empty.
+# Must delete the received message, or a later phase can receive it again after the visibility
+# timeout.
 publish_and_receive() {
   local endpoint msg body receipt attempt
   endpoint="$(aws iot describe-endpoint --endpoint-type iot:Data-ATS --region "${REGION}" \
@@ -232,7 +172,6 @@ publish_and_receive() {
   return 1
 }
 
-# --- Phase 1: deploy with a role created in the same deploy -----------------
 echo "==> Phase 1: deploy (a topic rule and its brand-new action role)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -268,7 +207,6 @@ BODY="$(publish_and_receive '{"temp":40,"hum":1}')"
   { echo "FAIL: the queue received '${BODY}', expected the whole published message" >&2; exit 1; }
 echo "    a message published to ${TOPIC} reached the queue"
 
-# The thing types' premises (go-to-k/cdkd#7083), so Phase 3 cannot pass vacuously.
 SEARCH_TYPE="$(read_state "s['resources']['${SEARCH_TYPE_LOGICAL}']['physicalId']")"
 MQTT_TYPE="$(read_state "s['resources']['${MQTT_TYPE_LOGICAL}']['physicalId']")"
 [ -n "${SEARCH_TYPE}" ] && [ -n "${MQTT_TYPE}" ] ||
@@ -281,14 +219,11 @@ MQTT_KEY="$(thing_type_field "${MQTT_TYPE}" 'thingTypeProperties.mqtt5Configurat
   { echo "FAIL: #7083 premise: thing type ${MQTT_TYPE} propagates user property key '${MQTT_KEY}', expected k1" >&2; exit 1; }
 echo "    thing types ${SEARCH_TYPE} (serial) and ${MQTT_TYPE} (k1) exist"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
-# Empty rather than unset: a function call cannot take `env -u`, and the stack
-# only updates when the value is exactly `true`.
+# Empty, not unset: a function call cannot take `env -u`, and only the exact value `true` updates.
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
 echo "    diff reports no changes"
 
-# --- Phase 3: in-place UPDATE through Cloud Control -------------------------
 echo "==> Phase 3: update (new SQL and description, error action removed; thing type changes)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes; then
   echo "FAIL: the update deploy failed (the rule update, or #7083: a SearchableAttributes change must replace ${SEARCH_TYPE_LOGICAL}, not update it in place)" >&2
@@ -315,8 +250,7 @@ MQTT_TYPE_AFTER="$(read_state "s['resources']['${MQTT_TYPE_LOGICAL}']['physicalI
 [ -n "${SEARCH_TYPE_AFTER}" ] && [ "${SEARCH_TYPE_AFTER}" != "${SEARCH_TYPE}" ] ||
   { echo "FAIL: #7083: ${SEARCH_TYPE_LOGICAL} was not replaced on a SearchableAttributes change (physical id '${SEARCH_TYPE}' -> '${SEARCH_TYPE_AFTER}')" >&2; exit 1; }
 SEARCH_ATTRS_AFTER="$(thing_type_field "${SEARCH_TYPE_AFTER}" 'join(`,`, sort(thingTypeProperties.searchableAttributes))')"
-# Compared sorted: IoT does not keep the declared order (it read back
-# model,serial for a template declaring ['serial', 'model']).
+# Compare sorted: IoT does not keep the declared attribute order.
 [ "${SEARCH_ATTRS_AFTER}" = "model,serial" ] ||
   { echo "FAIL: #7083: replacement thing type ${SEARCH_TYPE_AFTER} searchable attributes (sorted) are '${SEARCH_ATTRS_AFTER}', expected model,serial" >&2; exit 1; }
 SEARCH_DESC_AFTER="$(thing_type_field "${SEARCH_TYPE_AFTER}" 'thingTypeProperties.thingTypeDescription')"
@@ -339,7 +273,6 @@ echo "    the updated SQL forwards the selected field only"
 CDKD_TEST_UPDATE=true assert_clean_diff "after the update"
 echo "    diff under the update mode reports no changes"
 
-# --- Phase 4: remove a thing type's whole ThingTypeProperties ----------------
 echo "==> Phase 4: remove ${SEARCH_TYPE_LOGICAL}'s ThingTypeProperties (expect a replacement)"
 if ! CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes; then
   echo "FAIL: #8799: removing ${SEARCH_TYPE_LOGICAL}'s ThingTypeProperties failed; CloudFormation replaces the thing type" >&2
@@ -352,8 +285,7 @@ SEARCH_TYPE_REMOVED="$(read_state "s['resources']['${SEARCH_TYPE_LOGICAL}']['phy
 SEARCH_ATTRS_REMOVED="$(thing_type_field "${SEARCH_TYPE_REMOVED}" 'length(thingTypeProperties.searchableAttributes || `[]`)')"
 [ "${SEARCH_ATTRS_REMOVED}" = "0" ] ||
   { echo "FAIL: #8799: replacement thing type ${SEARCH_TYPE_REMOVED} holds ${SEARCH_ATTRS_REMOVED} searchable attributes, expected none" >&2; exit 1; }
-# The description goes too: a removal of the attributes alone would also
-# replace (#7083), so only this tells the whole block was removed.
+# Check the description too: removing only the attributes also replaces the thing type.
 SEARCH_DESC_REMOVED="$(thing_type_field "${SEARCH_TYPE_REMOVED}" 'thingTypeProperties.thingTypeDescription')"
 [ "${SEARCH_DESC_REMOVED}" = "None" ] ||
   { echo "FAIL: #8799: replacement thing type ${SEARCH_TYPE_REMOVED} has description '${SEARCH_DESC_REMOVED}', expected none" >&2; exit 1; }
@@ -366,12 +298,10 @@ echo "    ${SEARCH_TYPE_LOGICAL} replaced (${SEARCH_TYPE_AFTER} -> ${SEARCH_TYPE
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true assert_clean_diff "after the removal"
 echo "    diff under the removal mode reports no changes"
 
-# --- Phase 5: destroy -------------------------------------------------------
 echo "==> Phase 5: destroy"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVE_THING_TYPE_PROPS=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# IoT answers `get-topic-rule` on a missing rule with UnauthorizedException,
-# which no gone-probe accepts: read the (strict) rule list instead.
+# `get-topic-rule` on a missing rule returns UnauthorizedException, so read the rule list instead.
 RULES_LEFT="$(aws iot list-topic-rules --region "${REGION}" \
   --query "rules[?ruleName=='${RULE_NAME}'].ruleName" --output text)"
 [ -z "${RULES_LEFT}" ] ||

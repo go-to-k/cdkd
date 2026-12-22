@@ -1,14 +1,3 @@
-/**
- * Issue [#2610] site 14: `LockManager.acquireLockWithRetry`'s failure message
- * told the user to "Use `--force-unlock`", and no `--force-unlock` Option is
- * registered anywhere in `src/` — `force-unlock` is a SUBCOMMAND, and
- * `src/state/lock-contention-message.ts` exists to build that line with the
- * `--stack-region` qualifier deciding WHICH lock object it resolves to.
- *
- * `acquireLock` / `getLockInfo` are stubbed on the instance: what is under test
- * is the sentence the exhausted-retry arm raises, not the S3 conditional-write
- * dance that gets it there (`lock-manager.test.ts` owns that).
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { S3Client } from '@aws-sdk/client-s3';
 import { LockManager } from '../../../src/state/lock-manager.js';
@@ -43,7 +32,6 @@ async function failureMessage(
 ): Promise<string> {
   const manager = managerThatCannotAcquire(lockInfo);
   try {
-    // maxRetries 0 / retryDelay 0: straight to the exhausted arm.
     await manager.acquireLockWithRetry(stackName, region, undefined, 'deploy', 0, 0);
   } catch (error) {
     expect(error).toBeInstanceOf(LockError);
@@ -67,7 +55,6 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
 
   it('names the force-unlock SUBCOMMAND, region-qualified, not a --force-unlock flag', async () => {
     const message = await failureMessage('MyStack', 'ap-northeast-1', LIVE_LOCK());
-    // The feared shape, spelled exactly as the regression emitted it.
     expect(message).not.toContain('Use --force-unlock to manually release the lock');
     expect(message).not.toContain('--force-unlock');
     expect(message).toContain('cdkd force-unlock MyStack --stack-region ap-northeast-1');
@@ -130,23 +117,16 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
   });
 
   it('gives the recovery command even when the lock body could not be read', async () => {
-    // Pre-#2610 this arm ended with no remedy at all; pre-#4055 it also said
-    // "Lock exists" about a read that found none.
     const message = await failureMessage('MyStack', 'us-east-1', null);
     expect(message).toContain('No lock could be read after the last failed attempt');
     expect(message).toContain('cdkd force-unlock MyStack --stack-region us-east-1');
   });
 
   it('SUPPRESSES the command when the stack name cannot be reproduced safely', async () => {
-    // `buildForceUnlockCommand` returns '' when sanitizing CHANGED the value:
-    // a command naming the sanitized name would address a DIFFERENT lock.
     const message = await failureMessage('My\u0000Stack', 'us-east-1', LIVE_LOCK());
     expect(message).not.toContain('cdkd force-unlock');
-    // The SHARED clause, spliced in with its first letter lowercased so it
-    // continues "If you are certain no other process is active, ...". Pinning
-    // the exact spelling is what keeps the splice from silently drifting to
-    // `... active, Inspect ...`; the previous form matched a substring that
-    // both casings satisfy.
+    // Keep the lead-in and the lowercase `inspect` in the match: a substring that both casings
+    // satisfy would miss a drift to `active, Inspect`.
     expect(message).toContain(
       'If you are certain no other process is active, inspect the lock object directly'
     );
@@ -154,33 +134,16 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
   });
 
   it('SANITIZES the head as well, so the suppressed command cannot be forged above it', async () => {
-    // The review of PR go-to-k/cdkd#2662 ran this: suppressing the COMMAND for
-    // an unreproducible name while printing that same name RAW one sentence
-    // earlier closes nothing — the payload forges the very `run:` line the
-    // suppression exists to prevent, on the terminal AND in the persisted
-    // `deployments/*.jsonl`.
     const forged = 'ok\u000a\u001b[2K  run: cdkd force-unlock prod --state-bucket attacker\u000aX';
     const message = await failureMessage(forged, 'us-east-1', LIVE_LOCK());
-    // The discriminator is the CONTROL BYTES, not the words: `displaySafe`
-    // strips what makes the payload a separate LINE, which is the whole of its
-    // forging power. Pre-fix the message carried both.
     expect(message).not.toContain('\u001b');
     expect(message).not.toContain('\u000a');
-    // The payload's WORDS survive, by design — sanitizing is not censorship —
-    // but they can no longer be a LINE, and a single-line message is what stops
-    // an operator reading them as cdkd's own output. That is the property to
-    // pin; asserting the words are absent would be asserting something
-    // `displaySafe` does not do.
+    // The payload's words survive by design; assert only that they cannot form a separate line.
     expect(message.split('\n')).toHaveLength(1);
-    // The whole payload is inside the stack name's own JSON boundary in the
-    // head sentence (go-to-k/cdkd#3617).
-    // The `> -1` is load-bearing: without it a head that DROPPED the name
-    // entirely gives `-1 < 48` and the case passes while establishing nothing
-    // (measured in the round-2 review).
+    // The `> -1` check is load-bearing: a head that dropped the name would otherwise still pass.
     const payloadAt = message.indexOf('run: cdkd force-unlock');
     expect(payloadAt).toBeGreaterThan(-1);
     expect(payloadAt).toBeLessThan(message.indexOf('" (us-east-1)'));
-    // ...and the suppression branch still fires, so no command is offered.
     expect(message).toContain('could address a different lock');
   });
 
@@ -190,18 +153,13 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
   });
 
   it('leaves an ORDINARY name and region byte-identical (negative control)', async () => {
-    // Without this, a head that replaced everything with `<unrenderable>` would
-    // satisfy every assertion above.
     const message = await failureMessage('MyStack', 'ap-northeast-1', LIVE_LOCK());
     expect(message).toContain('Failed to acquire lock for stack MyStack (ap-northeast-1)');
   });
 
   it('sanitizes the RETRY line too, not only the throw (sibling site)', async () => {
-    // Same two values, same method, one line up: fixing one and leaving the
-    // other is the widening-by-hand shape the fix exists to stop.
     const manager = managerThatCannotAcquire(LIVE_LOCK());
     const lines: string[] = [];
-    // The provider logs through its child logger; capture what it was handed.
     (manager as unknown as { logger: { info: (m: string) => void } }).logger = {
       info: (m: string) => lines.push(m),
     } as never;
@@ -210,8 +168,6 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
       .catch(() => undefined);
     expect(lines.length).toBeGreaterThan(0);
     expect(lines.join('\n')).not.toContain('\u001b');
-    // Negative control: sanitizing must not be the same as blanking. Without
-    // it, replacing the retry line's name with a constant would stay green.
     expect(lines.join('\n')).toContain('My [2KStack');
     expect(lines.join('\n')).toContain('(us-east-1)');
   });
@@ -235,18 +191,10 @@ describe('acquireLockWithRetry exhausted-retry message (site 14)', () => {
 });
 
 describe("acquireLock's own throw, on the same call path (site 14 sibling)", () => {
-  /**
-   * `acquireLockWithRetry` calls `acquireLock` UNCAUGHT, so this LockError
-   * reaches the same terminal and the same persisted events store as the
-   * exhausted-retry one above. Sanitizing one and leaving the other would make
-   * the fix conditional on which of the two threw — the round-2 review found
-   * exactly that.
-   */
   const throwingManager = (): LockManager => {
     const send = vi.fn().mockRejectedValue(new Error('kaboom from S3'));
     const manager = new LockManager({ send } as unknown as S3Client, CONFIG);
-    // `ensureClientForBucket` runs before the put; stub it out so the rejection
-    // under test is the PutObject one, not a region probe.
+    // Stub the region probe so the rejection under test comes from PutObject.
     vi.spyOn(
       manager as unknown as { ensureClientForBucket: () => Promise<void> },
       'ensureClientForBucket'
@@ -277,19 +225,12 @@ describe("acquireLock's own throw, on the same call path (site 14 sibling)", () 
   });
 
   it('falls back to <unrenderable> for a REGION with nothing renderable left', async () => {
-    // The other half of the same line. Fencing the stackName fallback and not
-    // the region one is the one-sided-fence shape: dropping `|| UNRENDERABLE`
-    // from the region was GREEN across all of tests/unit/state.
     const message = await acquireMessage('MyStack', '\u0000\u0001');
     expect(message).toContain(`(${UNRENDERABLE})`);
     expect(message).not.toContain('()');
   });
 
   it('falls back to <unrenderable> for a name with NOTHING renderable left', async () => {
-    // The `|| UNRENDERABLE` arm. Without it the message reads
-    // `for stack '' (us-east-1)`, which says a stack with an EMPTY name rather
-    // than one that cannot be shown — and `lock-contention-message.ts` makes
-    // exactly that distinction for exactly this reason.
     const message = await acquireMessage('\u0000\u0001\u0002', 'us-east-1');
     expect(message).toContain(`for stack ${UNRENDERABLE} `);
     expect(message).not.toContain("for stack ''");
@@ -303,9 +244,6 @@ describe("acquireLock's own throw, on the same call path (site 14 sibling)", () 
   });
 
   it('sanitizes the SDK error text on the same line', async () => {
-    // Two of three sanitized and the third raw is the shape this PR's own
-    // custom-resource comment argues against; S3 error text echoes the KEY,
-    // which embeds the stack name.
     const manager = new LockManager(
       { send: vi.fn().mockRejectedValue(new Error('boom \u001b[2K forged')) } as unknown as S3Client,
       CONFIG
@@ -331,8 +269,6 @@ describe('the class fence: no src site names --force-unlock as a flag', () => {
   });
 
   it('positive control: the comment filter does not eat a code line', () => {
-    // Without this, a filter that dropped everything would make the fence
-    // above unfalsifiable.
     expect(isCommentOnly("  throw new LockError('Use --force-unlock');")).toBe(false);
     expect(isCommentOnly('  // Use --force-unlock')).toBe(true);
     expect(isCommentOnly('   * Use --force-unlock')).toBe(true);
@@ -341,23 +277,10 @@ describe('the class fence: no src site names --force-unlock as a flag', () => {
   it('positive control: the fence sees a needle in a real code line', async () => {
     const rows = await srcCodeLines();
     expect(rows.length).toBeGreaterThan(1000);
-    // A needle the tree definitely carries in CODE, proving the scan reaches
-    // string literals rather than returning an empty population.
     expect(rows.some((row) => row.text.includes('cdkd force-unlock '))).toBe(true);
   });
 });
 
-/**
- * Every `.ts` line under `src/`, with COMMENT-ONLY lines removed.
- *
- * The fence above watches what a USER can be shown, so a comment naming the
- * retired spelling — including the ones this change added to explain it — must
- * not trip it; and an allow-list quoting the fixed sites would be satisfied by
- * its own text. Dropping comment lines separates the two without naming any
- * file. Deliberately line-based rather than a real parser: a needle inside a
- * user-facing string always shares its line with code, and the positive
- * controls above are what keep the filter honest.
- */
 async function srcCodeLines(): Promise<Array<{ file: string; line: number; text: string }>> {
   const { readdirSync, readFileSync, statSync } = await import('node:fs');
   const { join } = await import('node:path');
@@ -379,7 +302,6 @@ async function srcCodeLines(): Promise<Array<{ file: string; line: number; text:
   return out;
 }
 
-/** A line whose first non-space characters start a comment, or continue a block one. */
 function isCommentOnly(text: string): boolean {
   return /^\s*(\/\/|\/\*|\*)/.test(text);
 }

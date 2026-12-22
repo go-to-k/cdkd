@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# ELBv2 restores only changed attributes on both routes (#8332).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -102,7 +90,6 @@ ids() {
       map(.physicalId)'
 }
 
-# Compare every reported value, including keys outside the template, by key.
 attributes() {
   local alb targets listener
   alb="$(aws elbv2 describe-load-balancer-attributes --load-balancer-arn "${ALB}" --region "${REGION}" --output json)" || return 1
@@ -140,7 +127,6 @@ for mode in sdk cc-api template; do
     if [ "${mode}" = cc-api ]; then
       deploy --recreate-via-cc-api Alb --recreate-via-cc-api Targets --recreate-via-cc-api Listener
     else
-      # Repeat on the same resources without an observed baseline.
       PIN+=(--no-capture-observed-state)
       deploy "${PIN[@]}"
     fi
@@ -155,7 +141,7 @@ for mode in sdk cc-api template; do
   if [ "${mode}" = template ]; then
     aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --only-show-errors |
       jq -e '.resources | [.Alb, .Targets, .Listener] | all(.[]; .observedProperties == null)'
-    # This switch is outside the template. It must survive the timeout revert.
+    # Set outside the template on purpose: it must survive the timeout revert.
     aws elbv2 modify-load-balancer-attributes --region "${REGION}" --load-balancer-arn "${ALB}" \
       --attributes Key=routing.http2.enabled,Value=false >/dev/null
     attributes | jq -e '.[0]["routing.http2.enabled"] == "false"'

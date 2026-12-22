@@ -7,43 +7,15 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Stack for exercising `cdkd orphan <constructPath>` (per-resource orphan).
- *
- * Two resources, with one explicit cross-reference so the orphan
- * rewriter has something load-bearing to substitute:
- *
- *   - `MyBucket` (AWS::S3::Bucket) — the future orphan target.
- *   - `Handler` (AWS::Lambda::Function) — its `BUCKET_NAME` env var
- *     is `bucket.bucketName`, which CDK synthesizes to `{Ref: MyBucket}`.
- *
- * State records the resolved bucket name for `BUCKET_NAME`, so after
- * `cdkd orphan CdkdOrphanResourceExample/MyBucket` the Function's record
- * keeps that literal and only loses its `dependencies` entry on the
- * Bucket. The Bucket is no longer tracked in cdkd state, but it must
- * still exist in AWS.
- *
- * The Bucket uses `RemovalPolicy.RETAIN` because the destroy path of
- * this test only removes the Lambda; the test driver deletes the
- * orphaned bucket out-of-band with `aws s3 rb` to leave zero leftover
- * resources.
- */
 export class OrphanResourceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
     const bucket = new s3.Bucket(this, 'MyBucket', {
-      // RETAIN: cdkd's destroy will respect this and skip the bucket,
-      // but the orphan flow doesn't even touch destroy — this is just
-      // a safety belt for the cleanup phase if someone runs `cdkd
-      // destroy` *before* orphaning.
       removalPolicy: cdk.RemovalPolicy.RETAIN,
       autoDeleteObjects: false,
     });
 
-    // Lambda's BUCKET_NAME env var holds `{Ref: MyBucket}` after synth;
-    // state records the resolved bucket name, so orphaning MyBucket
-    // leaves it as is and drops only the dependency edge.
     new lambda.Function(this, 'Handler', {
       runtime: lambda.Runtime.PYTHON_3_12,
       code: lambda.Code.fromAsset(path.join(__dirname, '../lambda')),

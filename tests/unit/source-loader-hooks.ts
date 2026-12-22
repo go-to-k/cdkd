@@ -3,10 +3,8 @@ import * as nodeModule from 'node:module';
 import { join } from 'node:path';
 
 /**
- * The environment for a child process that loads `src/**`: dummy credentials,
- * an unroutable endpoint and no instance metadata, so a regression that lost the child's stubbed
- * client cannot reach a real AWS account (the in-process network fence in
- * `tests/setup.ts` does not cover a child process).
+ * Dummy credentials and endpoint: the network fence in `tests/setup.ts` does not cover child
+ * processes.
  */
 export function isolatedChildEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
@@ -21,16 +19,7 @@ export function isolatedChildEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-/**
- * Write a Node `--import` preload into `dir` that lets a child process load
- * `src/**` TypeScript directly: `src/` imports its siblings as `./x.js`
- * (AGENTS.md, ESM), which type stripping alone cannot resolve, so a relative
- * `.js` specifier imported FROM a `.ts` file is redirected to the `.ts` file
- * beside it when one exists. Returns the preload's path.
- *
- * For tests whose subject is the PROCESS (how it exits), which the in-process
- * suite cannot observe.
- */
+/** Type stripping cannot resolve `./x.js` imports to `.ts` files, so this preload redirects them. */
 export function writeSourceLoaderHooks(dir: string): string {
   if (typeof (nodeModule as { registerHooks?: unknown }).registerHooks !== 'function') {
     throw new Error(

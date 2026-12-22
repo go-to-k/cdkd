@@ -1,69 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd AWS::EC2::VPC with its CIDR allocated from an IPAM pool
-# (issue #5633).
-#
-# Phases:
-#   0. Pre-flight: the region must hold NO IPAM. An account has one IPAM per
-#      region, and this fixture creates one, so it refuses to run beside an
-#      existing IPAM rather than adopt, collide with or delete it.
-#   1. Deploy, in two steps. 1a deploys the IPAM, its pool, the VPC and a
-#      second VPC with a declared CIDR (SubnetVpc); the run then waits
-#      (polling get-ipam-resource-cidrs, up to 30 minutes) until IPAM monitors
-#      SubnetVpc, since EC2 refuses a pool sourced from a VPC it does not yet
-#      monitor ("The source resource vpc-... is not monitored in the IPAM
-#      scope."), and prints the measured lag (556 s on 2026-11-07). 1b adds a
-#      planning pool sourced from SubnetVpc, a subnet pool carved from it, and
-#      the subnet (CDKD_IPAM_WITH_SUBNET=true, kept for every later step).
-#      The VPC declares Ipv4IpamPoolId + Ipv4NetmaskLength and no
-#      CidrBlock. Assert it was provisioned by the SDK provider (before #5633
-#      both properties routed it to Cloud Control), that its CIDR is a /28
-#      inside the pool's 10.240.0.0/16 and is this pool's allocation for this
-#      VPC, and that the VpcCidr Output (Fn::GetAtt Vpc.CidrBlock) equals it.
-#      go-to-k/cdkd#5632: the same for the subnet, which takes a /28 of the
-#      subnet pool's 10.241.0.0/24 in SubnetVpc, in the zone its
-#      AvailabilityZoneId names; its SubnetCidr / SubnetAzId Outputs
-#      (Fn::GetAtt) must equal what EC2 reports.
-#      go-to-k/cdkd#5945: 1a also gives SubnetVpc the IPv6 block
-#      fd12:cd:5945:100::/56 from an IPv6 pool holding the ULA range
-#      fd12:cd:5945::/48 (asserted on the VPC and in the pool's allocations);
-#      the monitoring wait covers that block too, and 1b adds an IPv6 planning
-#      pool holding it and an IPv6-only subnet taking a /64 from it
-#      (Ipv6IpamPoolId + Ipv6NetmaskLength). Assert it is on the SDK path, holds
-#      exactly one associated /64 inside the VPC's block, that block is the
-#      planning pool's allocation for it, and its Ipv6SubnetCidr Output agrees.
-#      Then `cdkd drift` must report the VPC and both subnets compared and clean.
-#   2. CDKD_TEST_UPDATE=true adds a tag to the VPC and both subnets: in-place
-#      updates. Assert the same ids, the tags on AWS, and that the recorded
-#      CidrBlock attributes (the VpcCidr / SubnetCidr Outputs) still equal the
-#      live CIDRs, and the IPv6 subnet still holds its block. The same phase
-#      changes only the pool's Description, which moves its State
-#      (create-complete -> modify-complete); an SSM parameter reading that
-#      State must hold the live value (go-to-k/cdkd#7007).
-#   2b. go-to-k/cdkd#8667: move the VPC onto Cloud Control
-#      (--recreate-via-cc-api), whose delete did not wait for the IPAM
-#      release: Phase 3's VPC wait line (verdict 3) is then printed by the
-#      Cloud Control delete.
-#   3. Destroy. Assert both subnets' deletes waited on their pools, that both
-#      subnets, both VPCs, the pools, the private scope and the IPAM are gone
-#      (IPAM deletes are asynchronous, so the gone-checks wait), and the state
-#      file too.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -84,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -92,34 +29,22 @@ STACK="CdkdEc2VpcIpamExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POOL_CIDR_PREFIX="10.240."
-# go-to-k/cdkd#5632: the subnet pool's CIDR in lib/ (inside SubnetVpc's 10.241.0.0/20).
+# Must match the subnet pool's CIDR in lib/.
 SUBNET_POOL_CIDR_PREFIX="10.241.0."
-# go-to-k/cdkd#5945: SubnetVpc's IPv6 block in lib/, inside its pool's fd12:cd:5945::/48.
+# Must match SubnetVpc's IPv6 block in lib/.
 IPV6_VPC_CIDR="fd12:cd:5945:100::/56"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Set once THIS stack's record names an IPAM. The record's state key is
-# shared, so a concurrent run of this fixture can put ITS IPAM there: the
-# fallback cascade delete below acts only on an IPAM carrying this run's own
-# nonce tag (CDKD_IPAM_RUN_TAG, which the stack writes as `cdkd-integ-run`).
 IPAM_ID=""
 RUN_TAG="ec2-vpc-ipam-$$-$(date +%s)"
 export CDKD_IPAM_RUN_TAG="${RUN_TAG}"
-# go-to-k/cdkd#5632: the subnet and its pool join the stack only after IPAM
-# monitors the VPC (Phase 1b exports this). Never inherited from the caller.
 unset CDKD_IPAM_WITH_SUBNET
-# Seconds between polls, and the cap, of the wait for IPAM to monitor the VPC.
 MONITOR_POLL_S=15
 MONITOR_CAP_S=1800
 
-# Set once Phase 0 has proved the region holds no IPAM. Until then the stack's
-# shared state key may belong to a LIVE concurrent run of this fixture (the
-# very case Phase 0 refuses), so cleanup touches no state, lock or AWS
-# resource.
+# Until Phase 0 passes, the shared state key may belong to a live concurrent run: cleanup must
+# touch nothing.
 OWNS_STACK=false
 
 cleanup() {
@@ -134,10 +59,8 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # A run that created its IPAM and failed before the destroy finished: the
-  # cascade delete takes the scopes, the pool and its CIDRs with it. Only the
-  # id this stack recorded, never a listing, and only while it carries this
-  # run's own tag.
+  # Cascade delete only the IPAM id this stack recorded, never a listing, and only with this run's
+  # tag.
   case "${IPAM_ID}" in
     ipam-?*)
       ipam_tag=$(aws ec2 describe-ipams --ipam-ids "${IPAM_ID}" --region "${REGION}" \
@@ -177,10 +100,8 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# --- Phase 0: the region must hold no IPAM ------------------------------
 echo "==> Phase 0: pre-flight (no IPAM in ${REGION})"
-# A deleted IPAM can stay described as `delete-complete` for a while; it
-# holds no slot, so it is not counted.
+# A deleted IPAM can linger as `delete-complete`; it holds no slot.
 EXISTING_IPAMS=$(aws ec2 describe-ipams --region "${REGION}" \
   --query 'Ipams[?State!=`delete-complete`].[IpamId, State, Tags[?Key==`cdkd-integ`].Value | [0]]' --output text 2>&1) || {
   echo "FAIL: describe-ipams failed in ${REGION}: ${EXISTING_IPAMS}" >&2
@@ -195,9 +116,7 @@ fi
 echo "    OK: no IPAM in ${REGION}"
 OWNS_STACK=true
 
-# go-to-k/cdkd#5632: the zone the subnet names by id. The LAST available zone,
-# so EC2's own default pick (when AvailabilityZoneId is dropped) is less
-# likely to coincide; the readback below names the zone either way.
+# Last zone, so EC2's default pick (if AvailabilityZoneId is dropped) is less likely to coincide.
 AZ_ID=$(aws ec2 describe-availability-zones --region "${REGION}" \
   --filters "Name=state,Values=available" "Name=zone-type,Values=availability-zone" \
   --query 'AvailabilityZones[-1].ZoneId' --output text 2>&1) || {
@@ -218,9 +137,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Gone: not found, or still described in its terminal `delete-complete` state
-# (IPAM, scope and pool all have one). Any other probe failure FAILs the run
-# through gone_probe.
+# IPAM, scope and pool can stay described as `delete-complete` once gone.
 ipam_resource_gone() { # usage: ipam_resource_gone <state-query> aws ec2 describe-ipam* [args...]
   local query="$1"
   shift
@@ -236,7 +153,6 @@ read_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -
 }
 
-# --- Phase 1: deploy ----------------------------------------------------
 echo "==> Phase 1: deploy"
 set +e
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -245,10 +161,8 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --yes
 P1_RC=$?
 set -e
-# Record this run's IPAM BEFORE judging the deploy, so a failed deploy whose
-# rollback and `state destroy` both fail still reaches cleanup's cascade
-# delete. Phase 0 proved the region held no IPAM, so the one this stack's
-# record names was created by this run.
+# Record the IPAM before judging the deploy, so cleanup can still cascade-delete it after a failed
+# rollback.
 if P1_STATE=$(read_state 2>&1); then
   IPAM_ID=$(jq -r '.resources.Ipam.physicalId // ""' <<<"${P1_STATE}") || IPAM_ID=""
 fi
@@ -271,8 +185,7 @@ case "${IPAM_ID}|${SCOPE_ID}|${POOL_ID}|${VPC_ID}" in
     ;;
 esac
 
-# The route guard: Cloud Control allocates from the pool too, so only
-# provisionedBy tells the SDK wiring from the auto-route it replaced.
+# Cloud Control allocates from the pool too, so only provisionedBy proves the SDK path.
 VPC_ROUTE=$(jq -r '.resources.Vpc.provisionedBy // "sdk"' <<<"${STATE}")
 if [ "${VPC_ROUTE}" != "sdk" ]; then
   echo "FAIL: the VPC was provisioned by '${VPC_ROUTE}', expected the SDK provider (issue #5633)" >&2
@@ -306,7 +219,6 @@ if [ "${VPC_CIDR_OUTPUT}" != "${VPC_CIDR}" ]; then
 fi
 echo "    OK: ${VPC_ID} on the SDK path with ${VPC_CIDR}, allocated from ${POOL_ID}; Fn::GetAtt CidrBlock agrees"
 
-# go-to-k/cdkd#7007: the SSM reader holds the pool State recorded at create.
 POOL_STATE_PARAM=$(jq -r '.outputs.PoolStateParam // ""' <<<"${STATE}")
 P1_POOL_STATE=$(jq -r '.resources.Pool.attributes.State // ""' <<<"${STATE}")
 if [ -z "${POOL_STATE_PARAM}" ] || [ -z "${P1_POOL_STATE}" ]; then
@@ -324,15 +236,12 @@ if [ "${P1_READER}" != "${P1_POOL_STATE}" ]; then
 fi
 echo "    OK: the pool State reader holds the recorded '${P1_READER}'"
 
-# --- Phase 1b: wait for IPAM to monitor SubnetVpc, then add the subnet -----
 SUBNET_VPC_ID=$(jq -r '.outputs.SubnetVpcId // ""' <<<"${STATE}")
 case "${SUBNET_VPC_ID}" in
   vpc-?*) ;;
   *) echo "FAIL: output SubnetVpcId is '${SUBNET_VPC_ID}'" >&2; exit 1 ;;
 esac
 
-# go-to-k/cdkd#5945: SubnetVpc holds the IPv6 block lib/ names, allocated
-# from the IPv6 pool's ULA range.
 IPV6_POOL_ID=$(jq -r '.outputs.Ipv6PoolId // ""' <<<"${STATE}")
 case "${IPV6_POOL_ID}" in
   ipam-pool-?*) ;;
@@ -361,19 +270,14 @@ echo "    OK: ${SUBNET_VPC_ID} holds ${IPV6_VPC_CIDR}, allocated from IPv6 pool 
 echo "==> Phase 1b: wait for IPAM scope ${SCOPE_ID} to monitor ${SUBNET_VPC_ID}"
 MONITOR_START=$(date +%s)
 while :; do
-  # Rows for THIS VPC only, counted over the whole JSON answer (not a
-  # per-page `length`). A failed read stops the run with its own text.
+  # Count matching rows over the whole JSON, not a per-page `length`.
   MONITOR_JSON=$(aws ec2 get-ipam-resource-cidrs --ipam-scope-id "${SCOPE_ID}" \
     --resource-id "${SUBNET_VPC_ID}" --region "${REGION}" --output json 2>&1) || {
     echo "FAIL: get-ipam-resource-cidrs ${SCOPE_ID} ${SUBNET_VPC_ID} failed: ${MONITOR_JSON}" >&2
     exit 1
   }
   MONITORED=$(jq --arg v "${SUBNET_VPC_ID}" '[.IpamResourceCidrs[]? | select(.ResourceId == $v and .ResourceType == "vpc" and ((.ResourceCidr // "") | contains(".")))] | length' <<<"${MONITOR_JSON}")
-  # go-to-k/cdkd#5945: the IPv6 planning pool needs the VPC's IPv6 block
-  # monitored too, so the IPv4 rows (a dotted CIDR) and that block's row are
-  # counted apart.
-  # Any IPv6 row: the VPC holds one IPv6 block (asserted above), and a
-  # text-form compare would turn a different spelling into a 30-minute wait.
+  # Match any IPv6 row: a text compare against another spelling of the block would stall the wait.
   MONITORED6=$(jq --arg v "${SUBNET_VPC_ID}" '[.IpamResourceCidrs[]? | select(.ResourceId == $v and .ResourceType == "vpc" and ((.ResourceCidr // "") | contains(":")))] | length' <<<"${MONITOR_JSON}")
   MONITOR_LAG=$(( $(date +%s) - MONITOR_START ))
   if [ "${MONITORED}" -gt 0 ] && [ "${MONITORED6}" -gt 0 ]; then
@@ -401,7 +305,6 @@ if [ "${P1B_VPC_ID}" != "${VPC_ID}" ] || [ "${P1B_SUBNET_VPC_ID}" != "${SUBNET_V
   exit 1
 fi
 
-# go-to-k/cdkd#5632: the subnet allocated from the subnet pool in SubnetVpc.
 SUBNET_ID=$(jq -r '.outputs.SubnetId // ""' <<<"${STATE}")
 SUBNET_POOL_ID=$(jq -r '.outputs.SubnetPoolId // ""' <<<"${STATE}")
 PLANNING_POOL_ID=$(jq -r '.outputs.PlanningPoolId // ""' <<<"${STATE}")
@@ -455,9 +358,6 @@ if [ "${SUBNET_CIDR_OUTPUT}" != "${SUBNET_CIDR}" ] || [ "${SUBNET_AZ_OUTPUT}" !=
 fi
 echo "    OK: ${SUBNET_ID} on the SDK path with ${SUBNET_CIDR} in ${SUBNET_AZ}, allocated from ${SUBNET_POOL_ID}; Fn::GetAtt agrees"
 
-# go-to-k/cdkd#5945: the IPv6-only subnet allocated from the IPv6 planning
-# pool. Its one block must be a non-empty /64 inside SubnetVpc's IPv6 block,
-# associated, and that pool's allocation for this subnet.
 IPV6_SUBNET_ID=$(jq -r '.outputs.Ipv6SubnetId // ""' <<<"${STATE}")
 IPV6_PLANNING_POOL_ID=$(jq -r '.outputs.Ipv6PlanningPoolId // ""' <<<"${STATE}")
 IPV6_SUBNET_CIDR_OUTPUT=$(jq -r '.outputs.Ipv6SubnetCidr // ""' <<<"${STATE}")
@@ -489,8 +389,6 @@ if [ "${IPV6_SUBNET_BLOCKS}" != "1" ] || [ "${IPV6_SUBNET_STATE}" != "associated
   echo "FAIL: IPv6 subnet ${IPV6_SUBNET_ID} holds ${IPV6_SUBNET_BLOCKS} IPv6 block(s), the first '${IPV6_SUBNET_STATE}'; expected one, associated (issue #5945)" >&2
   exit 1
 fi
-# Non-empty, a /64, and inside SubnetVpc's block (node's BlockList, so no
-# string-prefix guess about IPv6 text forms).
 if ! node -e '
   const net = require("net");
   const [sub, parent] = process.argv.slice(1);
@@ -519,9 +417,6 @@ if [ "${IPV6_SUBNET_CIDR_OUTPUT}" != "${IPV6_SUBNET_CIDR}" ]; then
 fi
 echo "    OK: ${IPV6_SUBNET_ID} on the SDK path with ${IPV6_SUBNET_CIDR} (associated), allocated from ${IPV6_PLANNING_POOL_ID} inside ${IPV6_VPC_CIDR}; Fn::GetAtt agrees"
 
-# `cdkd drift` compares the VPC through the SDK provider's readCurrentState
-# (Ipv4NetmaskLength from the CIDR; Ipv4IpamPoolId is declared unreadable):
-# it must be compared and CLEAN right after the deploy.
 DRIFT_JSON="$(mktemp -t cdkd-ec2-vpc-ipam-drift.XXXXXX)"
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}"
@@ -533,16 +428,12 @@ if [ "${VPC_CLEAN}" != "1" ]; then
   cat "${DRIFT_JSON}" >&2
   exit 1
 fi
-# go-to-k/cdkd#5632: Ipv4NetmaskLength reads back from the CIDR,
-# AvailabilityZoneId from DescribeSubnets; Ipv4IpamPoolId is unreadable.
 SUBNET_CLEAN=$(jq '[.[].clean[] | select(.logicalId == "Subnet")] | length' "${DRIFT_JSON}") || SUBNET_CLEAN="?"
 if [ "${SUBNET_CLEAN}" != "1" ]; then
   echo "FAIL: the subnet is not drift-clean right after the deploy (clean=${SUBNET_CLEAN} rc=${DRIFT_RC}) (issue #5632):" >&2
   cat "${DRIFT_JSON}" >&2
   exit 1
 fi
-# go-to-k/cdkd#5945: the same for the IPv6-only subnet (Ipv6IpamPoolId is
-# unreadable, Ipv6NetmaskLength reads back from its block).
 IPV6_SUBNET_CLEAN=$(jq '[.[].clean[] | select(.logicalId == "Ipv6Subnet")] | length' "${DRIFT_JSON}") || IPV6_SUBNET_CLEAN="?"
 if [ "${IPV6_SUBNET_CLEAN}" != "1" ]; then
   echo "FAIL: the IPv6 subnet is not drift-clean right after the deploy (clean=${IPV6_SUBNET_CLEAN} rc=${DRIFT_RC}) (issue #5945):" >&2
@@ -552,7 +443,6 @@ fi
 rm -f "${DRIFT_JSON}"
 echo "    OK: ${VPC_ID}, ${SUBNET_ID} and ${IPV6_SUBNET_ID} read back drift-clean"
 
-# --- Phase 2: in-place update keeps the CidrBlock attribute --------------
 echo "==> Phase 2: CDKD_TEST_UPDATE=true (tag the VPC and subnets, change the pool Description, in place)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -604,7 +494,6 @@ if [ "${P2_SUBNET_ATTR}" != "${SUBNET_CIDR}" ] || [ "${P2_SUBNET_OUTPUT}" != "${
 fi
 echo "    OK: ${SUBNET_ID} updated in place and still records CidrBlock ${SUBNET_CIDR}"
 
-# go-to-k/cdkd#5945: the tag update leaves the IPv6 subnet and its block alone.
 P2_IPV6_SUBNET_ID=$(jq -r '.outputs.Ipv6SubnetId // ""' <<<"${STATE}")
 P2_IPV6_SUBNET_OUTPUT=$(jq -r '.outputs.Ipv6SubnetCidr // ""' <<<"${STATE}")
 if [ "${P2_IPV6_SUBNET_ID}" != "${IPV6_SUBNET_ID}" ]; then
@@ -628,8 +517,6 @@ if [ "${P2_IPV6_SUBNET_TAG}" != "updated" ] || [ "${P2_IPV6_SUBNET_BLOCK}" != "$
 fi
 echo "    OK: ${IPV6_SUBNET_ID} updated in place and keeps ${IPV6_SUBNET_CIDR}"
 
-# go-to-k/cdkd#7007: the Description-only pool update moved its State, and
-# the reader must follow it (on main it kept the value recorded at create).
 P2_POOL_LIVE=$(aws ec2 describe-ipam-pools --ipam-pool-ids "${POOL_ID}" --region "${REGION}" \
   --query 'IpamPools[0].[State,Description]' --output text 2>&1) || {
   echo "FAIL: describe-ipam-pools ${POOL_ID} failed: ${P2_POOL_LIVE}" >&2
@@ -655,10 +542,9 @@ if [ "${P2_READER}" != "${P2_POOL_STATE}" ]; then
 fi
 echo "    OK: the pool State reader followed '${P1_READER}' -> '${P2_POOL_STATE}'"
 
-# --- Phase 2b: the VPC onto Cloud Control (go-to-k/cdkd#8667) -------------
 echo "==> Phase 2b: move the VPC onto Cloud Control (#8667)"
-# The replaced VPC's SDK delete waits for its release, capped at 300s by the
-# same per-type timeout as Phase 3.
+# The replaced VPC's SDK delete waits for its release, capped at 300s by the same per-type timeout
+# as Phase 3.
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -676,15 +562,10 @@ case "${P2B_VPC_ID}" in vpc-?*) ;; *) echo "FAIL: no VpcId output after Phase 2b
 VPC_ID="${P2B_VPC_ID}"
 echo "    OK: VPC ${VPC_ID} recorded cc-api with its pool ${POOL_ID}"
 
-# --- Phase 3: destroy ---------------------------------------------------
 echo "==> Phase 3: destroy"
 DESTROY_LOG="$(mktemp -t cdkd-ec2-vpc-ipam-destroy.XXXXXX)"
-# go-to-k/cdkd#5975: the per-type 10m timeout caps the VPC's release wait at
-# half of it, 300s, well under any measured release (18+ minutes), so the
-# pool CIDR delete deterministically meets "The CIDR has one or more
-# allocations." and must wait the release out itself. Per-type ONLY: a global
-# value would halve the pool CIDR's own budget too. 10m, not less: the VPC
-# delete's DependencyViolation retries take up to 225s on top of the wait.
+# Per-type 10m caps the VPC release wait at 300s so the pool CIDR delete must wait; global or
+# lower values break it.
 DESTROY_RC=0
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -693,26 +574,22 @@ env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \
   --yes 2>&1 | tee "${DESTROY_LOG}" || DESTROY_RC=$?
 DESTROY_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' "${DESTROY_LOG}")
 rm -f "${DESTROY_LOG}"
-# go-to-k/cdkd#5975, three verdicts. (1) The destroy finished.
 if [ "${DESTROY_RC}" != 0 ] || grep -qF "partially destroyed" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: destroy rc ${DESTROY_RC} or partially destroyed (issue #5975):" >&2
   grep -F "Failed to delete PoolCidr" <<<"${DESTROY_PLAIN}" >&2 || true
   exit 1
 fi
-# (3) Checked before (2): the VPC-side wait really stopped at 300s, or the
-# release finished inside it and the arm below proves nothing.
 if ! grep -qE "allocation of VPC ${VPC_ID}: the delete was ACCEPTED by AWS, but cdkd stopped waiting for it to disappear after 300s" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: no 300s stop of the VPC's IPAM release wait; --resource-timeout AWS::EC2::VPC=10m had no effect, so the #5975 arm is vacuous" >&2
   exit 1
 fi
-# (2) The pool CIDR delete waited for the deleted VPC's allocation.
 if ! grep -qE "IPAM pool ipam-pool-[0-9a-z]+ still holds the allocations of deleted .*${VPC_ID}" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: the pool CIDR delete printed no wait for ${VPC_ID}'s allocation (issue #5975)" >&2
   exit 1
 fi
 echo "    OK: the pool CIDR delete waited out ${VPC_ID}'s allocation release (issue #5975)"
-# go-to-k/cdkd#5632: the subnet delete waited on its pool. The VPC's line is
-# the sentinel: present while the subnet's is absent means the wording moved.
+# The VPC's wait line is the sentinel: present while the subnet's is absent means the wording
+# moved.
 if ! grep -qF "release the allocation of deleted subnet ${SUBNET_ID}" <<<"${DESTROY_PLAIN}"; then
   if grep -qF "release the allocation of deleted VPC ${VPC_ID}" <<<"${DESTROY_PLAIN}"; then
     echo "FAIL: the destroy waited on the VPC's pool but printed no wait for subnet ${SUBNET_ID}'s (issue #5632)" >&2
@@ -722,23 +599,18 @@ if ! grep -qF "release the allocation of deleted subnet ${SUBNET_ID}" <<<"${DEST
   exit 1
 fi
 echo "    OK: the subnet delete waited for ${SUBNET_POOL_ID} to release its allocation"
-# go-to-k/cdkd#5945: the IPv6 subnet's delete waited on its IPv6 pool; the
-# IPv4 subnet's line above is the sentinel.
 if ! grep -qF "IPAM pool ${IPV6_PLANNING_POOL_ID} to release the allocation of deleted subnet ${IPV6_SUBNET_ID}" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: the destroy waited on the IPv4 subnet's pool but printed no wait for IPv6 subnet ${IPV6_SUBNET_ID} on ${IPV6_PLANNING_POOL_ID} (issue #5945)" >&2
   exit 1
 fi
 echo "    OK: the IPv6 subnet delete waited for ${IPV6_PLANNING_POOL_ID} to release its allocation"
-# The IPv6 pool CIDR is deleted after SubnetVpc (lib/), so its delete meets
-# the deleted VPC's lingering block and waits it out. Without that order it
-# meets a LIVE VPC's allocation and fails, and this line never prints.
 if ! grep -qE "IPAM pool ${IPV6_POOL_ID} still holds the allocations of deleted .*${SUBNET_VPC_ID}" <<<"${DESTROY_PLAIN}"; then
   echo "FAIL: the IPv6 pool CIDR delete printed no wait for deleted ${SUBNET_VPC_ID}'s block on ${IPV6_POOL_ID}; the destroy order or the wording changed (issue #5945)" >&2
   exit 1
 fi
 echo "    OK: the IPv6 pool CIDR delete waited out deleted ${SUBNET_VPC_ID}'s block"
-# Which side finished the wait varies by run (the measured release, 1523 s,
-# sits at the subnet wait's 25-minute cap), so it is recorded, not asserted.
+# Which delete finishes the wait varies by run (release time is near the 25-minute cap): record,
+# don't assert.
 if grep -qE "still holds the allocations of deleted .*${IPV6_SUBNET_ID}" <<<"${DESTROY_PLAIN}"; then
   echo "    NOTE: ${IPV6_SUBNET_ID}'s release outlasted the subnet delete; the IPv6 planning pool CIDR delete waited out the rest (go-to-k/cdkd#5945 measurement)"
 else
@@ -750,8 +622,6 @@ assert_gone "IPv6 subnet '${IPV6_SUBNET_ID}' still exists after destroy" aws ec2
 assert_gone "SSM parameter '${POOL_STATE_PARAM}' still exists after destroy" aws ssm get-parameter --name "${POOL_STATE_PARAM}" --region "${REGION}"
 assert_gone "VPC '${VPC_ID}' still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${VPC_ID}" --region "${REGION}"
 assert_gone "VPC '${SUBNET_VPC_ID}' still exists after destroy" aws ec2 describe-vpcs --vpc-ids "${SUBNET_VPC_ID}" --region "${REGION}"
-# IPAM, scope and pool deletes finish asynchronously: wait for each to stop
-# being described (up to 10 minutes), then assert it is gone.
 IPAM_FAMILY_GONE=false
 for _ in $(seq 1 60); do
   if ipam_resource_gone 'IpamPools[0].State' aws ec2 describe-ipam-pools --ipam-pool-ids "${POOL_ID}" --region "${REGION}" \

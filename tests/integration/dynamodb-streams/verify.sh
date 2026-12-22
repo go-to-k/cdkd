@@ -1,52 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd DynamoDB WarmThroughput backfill (#609) + DynamoDB Streams
-# StreamSpecification enable-on-UPDATE (#977) integ test.
-#
-# Phase 1 deploys a PROVISIONED DynamoDB table WITHOUT a stream and asserts:
-#   - WarmThroughput (Read/Write UnitsPerSecond) reached AWS (SDK-unwired before #609)
-#   - the table has NO enabled stream yet
-# The UPDATE phase (CDKD_TEST_UPDATE=true) enables `stream: NEW_AND_OLD_IMAGES`
-# on the existing table (plus a Lambda + EventSourceMapping consumer) and
-# asserts:
-#   - StreamSpecification.StreamEnabled == true (the #977 silent-drop close:
-#     StreamSpecification had NO update() branch before, so enabling a stream
-#     on UPDATE was dropped — deploy reported green while AWS kept no stream)
-#   - LatestStreamArn is non-null (the update-time enable materialized a stream
-#     ARN, resolvable via `Fn::GetAtt [Table, StreamArn]`)
-#   - the ESM 2-prop backfill (KmsKeyArn / MetricsConfig) reached AWS (#609)
-# Also asserts the destroy path cleans up.
-#
-# A SECOND stack (`DynamodbStreamMembersStack`, issue #3458) covers
-# `StreamSpecification.ResourcePolicy` / `StreamSpecification.Tags`, which are
-# not members of the SDK's `StreamSpecification` and used to be dropped on the
-# wire. Its own table, because the view-type change below replaces the stream
-# arn the first stack's EventSourceMapping is wired to:
-#   M1. create with both members -> both are on the STREAM arn, the table arn
-#       has neither, and `cdkd drift` is clean on BOTH baselines
-#   M2. `StreamViewType` change -> a NEW stream arn carrying both, the recorded
-#       `StreamArn` attribute updated, the stack's consumer mapping moved onto
-#       the new arn in the same deploy (issue #6999), drift clean
-#   M3. out-of-band `delete-resource-policy` -> reported as drift on the member,
-#       restored by `cdkd drift --revert`
-#   M4. both members removed -> no policy, no tags, SAME stream arn, drift clean
-#   M5. destroy, and a by-name orphan check
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe FAILs on errors other than not-found; the `aws` guard stops "command not found"
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -67,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -76,21 +32,15 @@ cd "$(dirname "$0")"
 STACK="DynamodbStreamsStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The stack declares 6/6 on a provisioned 5/5 table; undeclared, AWS reads back 5/5.
+# Undeclared, a provisioned 5/5 table reads back warm throughput 5/5, so declare 6/6.
 EXPECTED_READ=6
 EXPECTED_WRITE=6
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The fixture's EventsTable has no explicit tableName, so CDK auto-generates
-# the physical name; we resolve it from cdkd state after deploy.
 TABLE_NAME=""
 
-# The issue #3458 stack. Its table name is FIXED in the stack source, so the
-# teardown can sweep it by name before any state record is consulted.
+# The table name must match the fixed name in the stack source.
 MEMBERS_STACK="DynamodbStreamMembersStack"
 MEMBERS_STATE_KEY="cdkd/${MEMBERS_STACK}/${REGION}/state.json"
 MEMBERS_TABLE="cdkd-stream-members-test-table"
@@ -98,21 +48,17 @@ MEMBERS_TAG_KEY="cdkd-stream-owner"
 MEMBERS_TAG_VALUE="integ-3458"
 MEMBERS_POLICY_SID="CdkdIntegStreamRead"
 MEMBERS_CONSUMER="cdkd-stream-members-consumer"
-# Scratch files, declared HERE so `cleanup` sweeps them on every exit path.
 DRIFT_JSON="${TMPDIR:-/tmp}/cdkd-3458-drift.$$.json"
 MEMBERS_STATE_JSON="${TMPDIR:-/tmp}/cdkd-3458-state.$$.json"
-# Phase M3's revert log and identity snapshots (go-to-k/cdkd#6639); removed by cleanup().
 REVERT_LOG="${TMPDIR:-/tmp}/cdkd-6639-revert.$$.log"
 REVERT_IDS_BEFORE="${TMPDIR:-/tmp}/cdkd-6639-ids-before.$$.tsv"
 REVERT_IDS_AFTER="${TMPDIR:-/tmp}/cdkd-6639-ids-after.$$.tsv"
 
-# Delete the members table BY NAME. A subshell under `set +eu`, so calling it
-# from the `set +eu` trap never re-arms strict mode mid-sweep. The loop keys on
-# the DELETE's own outcome: only an explicit not-found ends it early.
+# Subshell under `set +eu`, so calling this from the trap never re-arms strict mode.
 reap_members_table() { # usage: reap_members_table <table-name>
   (
     set +eu
-    # EXACT name, accepting arm first.
+    # Deletion guard: accept only this fixture's exact table name.
     case "${1:-}" in
       cdkd-stream-members-test-table) ;;
       *)
@@ -135,21 +81,14 @@ reap_members_table() { # usage: reap_members_table <table-name>
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS table"
-  # `set +u` so an early-exit (e.g. STATE_BUCKET unset) does not abort
-  # cleanup on the first `"${STATE_BUCKET}"` expansion — best-effort
-  # cleanup should run as much as it can with the env it has.
   set +eu
   rm -f "${DRIFT_JSON}" "${MEMBERS_STATE_JSON}" "${MEMBERS_STATE_JSON}.stripped" "${REVERT_LOG}" "${REVERT_IDS_BEFORE}" "${REVERT_IDS_AFTER}"
-  # The members table is swept BY NAME first and its state record dropped
-  # second, so a `state destroy` that dies half way is never the only thing
-  # between the table and a leak (`state destroy` treats a gone table as deleted).
+  # Sweep the table by name before `state destroy`, so a half-finished destroy cannot leak it.
   reap_members_table "${MEMBERS_TABLE}"
   aws lambda delete-function --function-name "${MEMBERS_CONSUMER}" --region "${REGION}" >/dev/null 2>&1
   if [ -x "${LOCAL_DIST}" ]; then
     node "${LOCAL_DIST}" state destroy "${MEMBERS_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-    # Destroy under CDKD_TEST_UPDATE=true so the synthesized template matches
-    # whatever phase the state was last written in (the stream-consumer subtree
-    # only exists in the UPDATE phase).
+    # Synth with CDKD_TEST_UPDATE=true: the stream consumer in state exists only in that template.
     CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   if [ -n "${TABLE_NAME}" ]; then
@@ -186,7 +125,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy WITHOUT a stream ---------------------------------
 echo "==> Phase 1: deploy with the local binary (stream-less table)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -199,7 +137,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# Resolve the auto-generated table physical name from cdkd state.
 TABLE_NAME=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::DynamoDB::Table") | .value.physicalId] | first // ""')
 if [ -z "${TABLE_NAME}" ] || [ "${TABLE_NAME}" = "null" ]; then
   echo "FAIL: could not resolve DynamoDB table physical name from state" >&2
@@ -208,11 +145,6 @@ if [ -z "${TABLE_NAME}" ] || [ "${TABLE_NAME}" = "null" ]; then
 fi
 echo "    resolved table name: ${TABLE_NAME}"
 
-# --- Assertion: WarmThroughput reached AWS ----------------------------
-# DescribeTable returns Table.WarmThroughput (ReadUnitsPerSecond /
-# WriteUnitsPerSecond plus an AWS-managed status field); undeclared on this
-# provisioned 5/5 table it reads 5/5. Seeing the templated 6/6 proves the
-# silent-drop is closed by the #609 backfill.
 WT=$(aws dynamodb describe-table \
   --table-name "${TABLE_NAME}" --region "${REGION}" \
   --query 'Table.WarmThroughput' --output json 2>/dev/null)
@@ -234,10 +166,6 @@ if [ "${ACTUAL_WRITE}" != "${EXPECTED_WRITE}" ]; then
 fi
 echo "    OK: Table.WarmThroughput.WriteUnitsPerSecond == ${EXPECTED_WRITE} on AWS (silent-drop CLOSED by #609)"
 
-# --- Assertion: NO stream yet (Phase 1 baseline) ----------------------
-# DescribeTable's StreamSpecification.StreamEnabled is false (or the block is
-# absent) on a stream-less table. Wrap length() on the possibly-null
-# StreamSpecification so a null field does not abort under `set -e`.
 STREAM_ENABLED_P1=$(aws dynamodb describe-table \
   --table-name "${TABLE_NAME}" --region "${REGION}" \
   --query 'Table.StreamSpecification.StreamEnabled' --output text)
@@ -247,21 +175,18 @@ if [ "${STREAM_ENABLED_P1}" = "True" ]; then
 fi
 echo "    OK: no stream enabled in Phase 1 (StreamEnabled == '${STREAM_ENABLED_P1}')"
 
-# --- UPDATE phase: enable the stream on the existing table (#977) ------
 echo "==> UPDATE phase: enable DynamoDB Stream on the existing table"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
-# Re-read state (now carries the stream + the Lambda / ESM consumer subtree).
 STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
 if [ -z "${STATE}" ]; then
   echo "FAIL: no state file after UPDATE-phase deploy" >&2
   exit 1
 fi
 
-# --- Assertion: stream is now enabled (#977 silent-drop close) --------
 DT_JSON=$(aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}" 2>/dev/null)
 
 STREAM_ENABLED=$(echo "${DT_JSON}" | jq -r '.Table.StreamSpecification.StreamEnabled // false')
@@ -280,9 +205,6 @@ if [ "${STREAM_VIEW}" != "NEW_AND_OLD_IMAGES" ]; then
 fi
 echo "    OK: Table.StreamSpecification.StreamViewType == NEW_AND_OLD_IMAGES"
 
-# LatestStreamArn is the ARN the update-time enable materialized. Assert it is
-# a non-null, non-empty string (also proves Fn::GetAtt [Table, StreamArn]
-# had a real value to resolve to).
 LATEST_STREAM_ARN=$(echo "${DT_JSON}" | jq -r '.Table.LatestStreamArn // "null"')
 if [ -z "${LATEST_STREAM_ARN}" ] || [ "${LATEST_STREAM_ARN}" = "null" ]; then
   echo "FAIL: Table.LatestStreamArn is null/empty after UPDATE-phase enable (#977)" >&2
@@ -291,9 +213,6 @@ if [ -z "${LATEST_STREAM_ARN}" ] || [ "${LATEST_STREAM_ARN}" = "null" ]; then
 fi
 echo "    OK: Table.LatestStreamArn is non-null (${LATEST_STREAM_ARN})"
 
-# The StreamArn output (Fn::GetAtt [Table, StreamArn]) should equal AWS's
-# LatestStreamArn — this proves the update() attribute-enrichment fed the
-# freshly-enabled stream ARN back into cdkd state / outputs.
 STREAM_ARN_OUTPUT=$(echo "${STATE}" | jq -r '.outputs.StreamArn // ""')
 if [ "${STREAM_ARN_OUTPUT}" != "${LATEST_STREAM_ARN}" ]; then
   echo "FAIL: cdkd StreamArn output '${STREAM_ARN_OUTPUT}' != AWS LatestStreamArn '${LATEST_STREAM_ARN}' (attribute enrichment gap — #977)" >&2
@@ -302,10 +221,6 @@ if [ "${STREAM_ARN_OUTPUT}" != "${LATEST_STREAM_ARN}" ]; then
 fi
 echo "    OK: cdkd StreamArn output matches AWS LatestStreamArn (attribute enrichment CLOSED by #977)"
 
-# --- Assertion: Lambda::EventSourceMapping 2-props backfill (#609) -----
-# The ESM only exists in the UPDATE phase (it needs the stream). Resolve its
-# UUID from cdkd state, then GetEventSourceMapping and assert the 2
-# universally-applicable props (KmsKeyArn / MetricsConfig) made it to AWS.
 ESM_UUID=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::EventSourceMapping") | .value.physicalId] | first // ""')
 if [ -z "${ESM_UUID}" ] || [ "${ESM_UUID}" = "null" ]; then
   echo "FAIL: could not resolve EventSourceMapping UUID from state" >&2
@@ -327,9 +242,7 @@ if [ -z "${ESM_JSON}" ]; then
   exit 1
 fi
 
-# Assert KMSKeyArn (SDK casing is upper-case `MS`; CFn casing is lower-
-# case `Ms`). The provider's create() does the flip — a missed flip would
-# silently drop KmsKeyArn, exactly what #609 closes.
+# The SDK spells it KMSKeyArn; CloudFormation spells it KmsKeyArn.
 ACTUAL_KMS=$(echo "${ESM_JSON}" | jq -r '.KMSKeyArn // "null"')
 if [ "${ACTUAL_KMS}" != "${EXPECTED_KMS_ARN}" ]; then
   echo "FAIL: ESM KMSKeyArn is '${ACTUAL_KMS}', expected '${EXPECTED_KMS_ARN}' (KmsKeyArn silent-drop NOT closed)" >&2
@@ -338,7 +251,6 @@ if [ "${ACTUAL_KMS}" != "${EXPECTED_KMS_ARN}" ]; then
 fi
 echo "    OK: ESM.KMSKeyArn matches the deployed key (KmsKeyArn silent-drop CLOSED by #609)"
 
-# Assert MetricsConfig.Metrics contains 'EventCount'.
 ACTUAL_METRICS=$(echo "${ESM_JSON}" | jq -r '.MetricsConfig.Metrics // [] | sort | join(",")')
 if [ "${ACTUAL_METRICS}" != "EventCount" ]; then
   echo "FAIL: ESM MetricsConfig.Metrics is '${ACTUAL_METRICS}', expected 'EventCount' (MetricsConfig silent-drop NOT closed)" >&2
@@ -347,16 +259,12 @@ if [ "${ACTUAL_METRICS}" != "EventCount" ]; then
 fi
 echo "    OK: ESM.MetricsConfig.Metrics == ['EventCount'] (MetricsConfig silent-drop CLOSED by #609)"
 
-# --- Phase 3: destroy -------------------------------------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --force
 
-# DynamoDB DeleteTable is async: the table lingers in DELETING for a few
-# seconds before describe-table returns ResourceNotFoundException. Poll
-# until it is truly gone rather than racing the async delete.
 TABLE_GONE=""
 for _ in $(seq 1 24); do
   if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"; then
@@ -375,14 +283,8 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
 echo "    OK: state file is gone"
 
 
-# ===========================================================================
-# Issue #3458: StreamSpecification.ResourcePolicy / StreamSpecification.Tags
-# ===========================================================================
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
-# What `policy_statement_on` reduces the declared statement to. The principal
-# is checked by ACCOUNT rather than by spelling: whether AWS stores the root
-# principal as the arn or as the bare account id is the drift assertions'
-# subject, not this one's.
+# Match the principal by account: AWS may store it as the root arn or the bare account id.
 EXPECTED_STATEMENT="$(jq -cn --arg sid "${MEMBERS_POLICY_SID}" \
   '{Sid: $sid, Effect: "Allow", Action: "dynamodb:DescribeStream", PrincipalIsThisAccount: true}')"
 
@@ -391,9 +293,6 @@ members_stream_arn() { # -> the members table's CURRENT LatestStreamArn
     --query 'Table.LatestStreamArn' --output text
 }
 
-# The declared statement as AWS holds it on <arn>, reduced to the members the
-# fixture declares, or the literal `none` when the arn has NO policy. Any other
-# failure is reported on stderr and reads as `error`, never as `none`.
 policy_statement_on() { # usage: policy_statement_on <arn>
   local out
   if out="$(aws dynamodb get-resource-policy --resource-arn "$1" --region "${REGION}" \
@@ -412,7 +311,6 @@ policy_statement_on() { # usage: policy_statement_on <arn>
   echo "error"
 }
 
-# The value of the fixture's tag on <arn>, or `none` when the key is absent.
 tag_value_on() { # usage: tag_value_on <arn>
   local out
   if ! out="$(aws dynamodb list-tags-of-resource --resource-arn "$1" --region "${REGION}" --output json 2>&1)"; then
@@ -423,8 +321,7 @@ tag_value_on() { # usage: tag_value_on <arn>
   jq -r --arg k "${MEMBERS_TAG_KEY}" '[.Tags[]? | select(.Key == $k) | .Value] | first // "none"' <<<"${out}"
 }
 
-# Both reads are EVENTUALLY consistent (the command docs say so), so every
-# assertion polls for its expected answer instead of probing once.
+# DynamoDB policy and tag reads are eventually consistent, so poll.
 wait_members_on() { # usage: wait_members_on <arn> <expected statement|none> <expected tag|none> <label>
   local got_policy="" got_tag=""
   for _ in $(seq 1 18); do
@@ -440,8 +337,7 @@ wait_members_on() { # usage: wait_members_on <arn> <expected statement|none> <ex
   exit 1
 }
 
-# `cdkd drift` exits non-zero when it DETECTS drift and ZERO for a resource it
-# could not read, so the report is parsed and the table required by bucket.
+# `cdkd drift` exits 0 for a resource it could not read, so check the report's buckets.
 run_drift_json() { # $1 = label -> writes ${DRIFT_JSON}
   node "${LOCAL_DIST}" drift "${MEMBERS_STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json >"${DRIFT_JSON}" 2>/dev/null || true
@@ -474,9 +370,7 @@ recorded_stream_arn() {
   jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::Table") | .attributes.StreamArn] | first // ""' "${MEMBERS_STATE_JSON}"
 }
 
-# The consumer's mappings, one EventSourceArn per line, leaving out one Lambda
-# is still deleting: the M2 replacement creates the new mapping first, and the
-# old one lingers in `Deleting` after the deploy returns.
+# The replaced mapping can linger in `Deleting` after the deploy returns.
 members_esm_arns() {
   aws lambda list-event-source-mappings --function-name "${MEMBERS_CONSUMER}" --region "${REGION}" \
     --query "EventSourceMappings[?State!='Deleting'].EventSourceArn" --output json | jq -r '.[]'
@@ -510,7 +404,6 @@ case "${STREAM_ARN_1}" in
     ;;
 esac
 wait_members_on "${STREAM_ARN_1}" "${EXPECTED_STATEMENT}" "${MEMBERS_TAG_VALUE}" "create, stream arn"
-# The TABLE arn must carry neither: they are the STREAM's.
 wait_members_on "${MEMBERS_TABLE_ARN}" "none" "none" "create, table arn"
 assert_esm_on "${STREAM_ARN_1}" "create" || exit 1
 
@@ -519,8 +412,6 @@ if [ "$(recorded_stream_arn)" != "${STREAM_ARN_1}" ]; then
   echo "FAIL (issue #3458): recorded StreamArn '$(recorded_stream_arn)' != AWS LatestStreamArn '${STREAM_ARN_1}'" >&2
   exit 1
 fi
-# Vacuity guard: with no deploy-time capture of the two members, a clean
-# observed-baseline report would prove nothing about the read-back.
 OBSERVED_MEMBER_KEYS="$(jq -r '[.resources[] | select(.resourceType == "AWS::DynamoDB::Table")
   | .observedProperties.StreamSpecification // {} | keys[]] | sort | join(",")' "${MEMBERS_STATE_JSON}")"
 if [ "${OBSERVED_MEMBER_KEYS}" != "ResourcePolicy,StreamEnabled,StreamViewType,Tags" ]; then
@@ -529,9 +420,6 @@ if [ "${OBSERVED_MEMBER_KEYS}" != "ResourcePolicy,StreamEnabled,StreamViewType,T
 fi
 assert_members_drift_clean "M1, observed baseline"
 
-# The binding half: against the TEMPLATE baseline the read-back has to
-# round-trip to the declared shape. A plain `cdkd drift` is read-only, so the
-# stripped record is restored right after.
 jq 'del(.resources[].observedProperties)' "${MEMBERS_STATE_JSON}" > "${MEMBERS_STATE_JSON}.stripped"
 aws s3 cp "${MEMBERS_STATE_JSON}.stripped" "s3://${STATE_BUCKET}/${MEMBERS_STATE_KEY}" --region "${REGION}" >/dev/null
 run_drift_json "M1, properties baseline"
@@ -562,8 +450,6 @@ if [ "${MEMBERS_VIEW}" != "KEYS_ONLY" ]; then
   exit 1
 fi
 wait_members_on "${STREAM_ARN_2}" "${EXPECTED_STATEMENT}" "${MEMBERS_TAG_VALUE}" "view-type change, NEW stream arn"
-# Without #6999 the deploy reports success while the mapping stays on the
-# disabled first stream, and drift reports nothing.
 assert_esm_on "${STREAM_ARN_2}" "view-type change" || exit 1
 members_state
 if [ "$(recorded_stream_arn)" != "${STREAM_ARN_2}" ]; then
@@ -573,8 +459,7 @@ fi
 assert_members_drift_clean "M2, after the view-type change"
 
 echo "==> Phase M3: an out-of-band policy delete is drift, and --revert restores it"
-# AWS refuses a resource-policy change within 15s of the previous one
-# (M2's deploy just wrote it): retry that refusal alone, bounded.
+# AWS refuses a resource-policy change within 15s of the previous one; retry only that refusal.
 DEL_OK=false
 for _attempt in 1 2 3 4 5 6; do
   if DEL_OUT="$(aws dynamodb delete-resource-policy --resource-arn "${STREAM_ARN_2}" --region "${REGION}" 2>&1 >/dev/null)"; then

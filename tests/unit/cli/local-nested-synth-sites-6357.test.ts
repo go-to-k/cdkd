@@ -1,8 +1,3 @@
-/**
- * go-to-k/cdkd#6357: the four commands that synthesize for `cdkd local` go
- * through `localCommandSynthesizer()` (which lists CDK nested stacks), never a
- * bare `new Synthesizer()`.
- */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';

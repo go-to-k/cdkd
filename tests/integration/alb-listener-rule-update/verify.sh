@@ -1,23 +1,8 @@
 #!/usr/bin/env bash
-# ELBv2 listener rules with path / host conditions update in place when only
-# their action or priority changes, and drift --revert restores an
-# out-of-band change (go-to-k/cdkd#6663). An HTTPS listener with an
-# authenticate-oidc default action reverts with its write-only client secret,
-# and compares clean against its template (go-to-k/cdkd#8427, #8428), as does
-# a forward listener, though AWS fills members neither template declares
-# (go-to-k/cdkd#8430).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: without a description, the shell's "command not found" would match the
+# not-found signature and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -38,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdAlbListenerRuleUpdateExample"
@@ -48,7 +32,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LB_ARN=""
 VPC_ID=""
 CLEANED_UP=0
-# go-to-k/cdkd#8427: the OIDC listener's self-signed certificate, imported below.
 OIDC_CERT_ARN=""
 OIDC_TMP=""
 cleanup() {
@@ -88,10 +71,8 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# Rewrite state.json through `jq "$@"`. Each step is an assignment, and the
-# result must be a non-empty state holding the same resource records, before
-# it is uploaded: a failed read or jq never replaces the state the destroy
-# below needs (an empty upload would leave the ALB, VPC and certificate behind).
+# Never upload an empty or truncated state: the destroy needs every record, or the ALB, VPC and
+# certificate are left behind.
 rewrite_state() { # usage: rewrite_state <jq args and filter...>
   local before after
   before=$(state_json) || { echo "FAIL: could not read the state to rewrite it" >&2; return 1; }
@@ -109,7 +90,6 @@ deploy_phase() { # CDKD_TEST_UPDATE
   CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-# A rule's ARN (its physical id), by construct path, asserted unique.
 rule_arn() { # RuleA|RuleB|RuleC
   local arns
   arns=$(state_json | jq -r --arg p "${STACK}/$1/Resource" \
@@ -117,7 +97,6 @@ rule_arn() { # RuleA|RuleB|RuleC
   [ "$(jq 'length' <<<"${arns}")" = 1 ] || { echo "FAIL: expected one $1 record, got ${arns}" >&2; exit 1; }
   jq -r '.[0]' <<<"${arns}"
 }
-# "<priority> <message body> <conditions as sorted config values>" of one live rule.
 live_rule() { # rule ARN
   aws elbv2 describe-rules --region "${REGION}" --rule-arns "$1" --output json |
     jq -r '.Rules[0] | "\(.Priority) \(.Actions[0].FixedResponseConfig.MessageBody) \(
@@ -129,7 +108,6 @@ expect_rule() { # rule ARN, expected live_rule line, label
   [ "${got}" = "$2" ] || { echo "FAIL: $3: live rule is '${got}', expected '$2'" >&2; exit 1; }
   echo "    OK: $3 is '${got}'"
 }
-# cdkd drift --json for this stack; prints the drifted logical ids, sorted.
 drifted_ids() {
   local report
   report=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || true
@@ -143,10 +121,6 @@ drifted_ids() {
 cleanup
 CLEANED_UP=0
 
-# go-to-k/cdkd#8427: the OIDC listener needs an HTTPS certificate; a
-# self-signed one, exported so every phase declares the same listener. One an
-# earlier failed run left behind (tagged at import) is deleted first; one
-# still in use by a leftover listener is left to the next run.
 sweep_tagged_certificates() {
   (
     set +eu
@@ -183,12 +157,6 @@ RULE_C=$(rule_arn RuleC) || exit 1
 expect_rule "${RULE_C}" "30 rule-c /c*" "RuleC after the create"
 
 echo "==> Swap RuleA's and RuleB's priorities: the update fails, rolls back, and the conditions settle (#8827)"
-# ModifyRule refuses the swap (each priority is still held by the other rule),
-# so the deploy fails and the rollback re-sends the rules' pre-deploy
-# properties. AWS reads each condition back in two spellings (PathPatternConfig
-# and the legacy Values); before the fix that read never matched the template,
-# so the rollback warned the Conditions were not yet applied, kept them
-# unsettled, and cdkd drift reported both rules.
 SWAP_LOG="${OIDC_TMP}/swap.log"
 SWAP_A_ID=$(state_json | jq -r --arg p "${STACK}/RuleA/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
 SWAP_B_ID=$(state_json | jq -r --arg p "${STACK}/RuleB/Resource" '.resources | to_entries[] | select(.value.constructPath == $p) | .key') || exit 1
@@ -199,8 +167,6 @@ if CDKD_TEST_UPDATE=swap node "${LOCAL_DIST}" deploy "${STACK}" \
 fi
 grep -q 'One or more priorities not found' "${SWAP_LOG}" \
   || { echo "FAIL: the swap failed for another reason:" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
-# Both rules' failed updates must have left Conditions unsettled and the
-# rollback must have re-sent and reverted them, or the arm proves nothing.
 for id in "${SWAP_A_ID}" "${SWAP_B_ID}"; do
   grep -q "Rollback: reverting what the failed UPDATE of ${id} .*left unsettled (.*Conditions" "${SWAP_LOG}" \
     || { echo "FAIL: the rollback did not re-send ${id}'s Conditions (wording changed?):" >&2; tail -20 "${SWAP_LOG}" >&2; exit 1; }
@@ -210,8 +176,7 @@ done
 if grep -q 'does not yet show the requested Conditions' "${SWAP_LOG}"; then
   echo "FAIL: the rollback left Conditions unsettled:" >&2; grep 'does not yet show' "${SWAP_LOG}" >&2; exit 1
 fi
-# Sentinel: a "keeps it unsettled" warning whose wording no longer matches the
-# grep above would pass it silently.
+# Guards the grep above: a reworded warning would otherwise pass silently.
 KEPT=$(grep 'keeps it unsettled' "${SWAP_LOG}" || true)
 if [ -n "${KEPT}" ] && grep -qv 'does not yet show the requested' <<<"${KEPT}"; then
   echo "FAIL: an unsettled warning in an unexpected wording:" >&2; printf '%s\n' "${KEPT}" >&2; exit 1
@@ -220,8 +185,7 @@ expect_rule "${RULE_A}" "10 rule-a-v1 /a*,X-Fixture,yes" "RuleA after the failed
 expect_rule "${RULE_B}" "20 rule-b /b*,b.example.com" "RuleB after the failed swap"
 UNSETTLED=$(state_json | jq -c '[.resources | to_entries[] | select((.value.unsettledProperties // []) | length > 0) | .key]') || exit 1
 [ "${UNSETTLED}" = "[]" ] || { echo "FAIL: records left unsettled after the rollback: ${UNSETTLED}" >&2; exit 1; }
-# drift must exit 0 with both rules compared clean (drifted_ids alone also
-# reads an unsupported or uncompared rule as clean).
+# Require drift exit 0: drifted_ids alone also reads an unsupported or uncompared rule as clean.
 SWAP_DRIFT_RC=0
 SWAP_DRIFT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || SWAP_DRIFT_RC=$?
 [ "${SWAP_DRIFT_RC}" = 0 ] || { echo "FAIL: drift exited ${SWAP_DRIFT_RC} after the failed swap: ${SWAP_DRIFT}" >&2; exit 1; }
@@ -233,8 +197,6 @@ jq -e --arg stack "${STACK}" --arg a "${SWAP_A_ID}" --arg b "${SWAP_B_ID}" '
 echo "    OK: the rollback re-sent and settled both rules, and drift compares them clean"
 
 echo "==> Change RuleA's action and RuleB's priority, conditions unchanged (#6663)"
-# Before the fix both updates failed: "You cannot provide both Values and
-# 'PathPatternConfig' for a condition of type 'path-pattern'".
 deploy_phase true
 [ "$(rule_arn RuleA)" = "${RULE_A}" ] || { echo "FAIL: RuleA was replaced" >&2; exit 1; }
 [ "$(rule_arn RuleB)" = "${RULE_B}" ] || { echo "FAIL: RuleB was replaced" >&2; exit 1; }
@@ -269,15 +231,8 @@ node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUC
 expect_rule "${RULE_C}" "32 rule-c /c2*,X-Rule-C,yes" "RuleC after drift --revert"
 
 echo "==> RuleC's two conditions in another order than the recorded baseline: drift is clean (#7271)"
-# AWS reads a rule's conditions back in an order of its own (the #7271 hunt
-# saw it flip after a drift --revert), and the registry schema marks
-# Conditions `insertionOrder: false`. The flip is not reproducible on demand,
-# so the arm MAKES the two orders differ: first by re-sending the conditions
-# reversed out of band (no content change), and when AWS keeps its own order
-# regardless, by reversing the recorded baseline's list in state, which is the
-# flip #7271 measured, seen from the other side. Either way the comparison
-# below holds the same conditions in two orders; before the fix drift
-# compared them positionally and reported RuleC's Conditions.
+# AWS may keep its own condition order, so if re-sending reversed doesn't differ, reverse the
+# recorded baseline instead.
 recorded_fields() {
   state_json | jq -r --arg id "${RULE_C_ID}" '[.resources[$id].observedProperties.Conditions[]?.Field] | join(",")'
 }
@@ -292,8 +247,7 @@ echo "    recorded condition order: ${RECORDED_FIELDS}; Cloud Control order: ${L
 case "${RECORDED_FIELDS}" in *,*) ;; *) echo "FAIL: RuleC's baseline does not hold two conditions: '${RECORDED_FIELDS}'" >&2; exit 1 ;; esac
 [ -n "${LIVE_FIELDS}" ] || { echo "FAIL: unreadable live condition order" >&2; exit 1; }
 if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
-  # Re-send the live conditions reversed, each in its *Config form only
-  # (ModifyRule refuses the legacy `Values` beside it, #6663).
+  # Send only the *Config form: ModifyRule refuses the legacy `Values` beside it.
   REVERSED=$(aws elbv2 describe-rules --region "${REGION}" --rule-arns "${RULE_C}" --output json |
     jq -c '.Rules[0].Conditions | map({Field} + (with_entries(select(.key | endswith("Config"))))) | reverse') || exit 1
   aws elbv2 modify-rule --region "${REGION}" --rule-arn "${RULE_C}" --conditions "${REVERSED}" >/dev/null
@@ -301,12 +255,10 @@ if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
   echo "    after re-sending the conditions reversed, Cloud Control order: ${LIVE_FIELDS}"
 fi
 if [ "${RECORDED_FIELDS}" = "${LIVE_FIELDS}" ]; then
-  # AWS keeps its own order whatever was sent: reverse the recorded list.
   rewrite_state --arg id "${RULE_C_ID}" '.resources[$id].observedProperties.Conditions |= reverse' || exit 1
   RECORDED_FIELDS=$(recorded_fields) || exit 1
   echo "    reversed the recorded baseline: ${RECORDED_FIELDS}"
 fi
-# The premise, on every run: the same conditions in two orders.
 [ "${RECORDED_FIELDS}" != "${LIVE_FIELDS}" ] || {
   echo "FAIL: premise (#7271): the recorded and live condition orders are still equal, so this arm proves nothing" >&2
   exit 1
@@ -334,8 +286,6 @@ OIDC_ARN=$(state_json | jq -r '.outputs.OidcListenerArn') || exit 1
 case "${OIDC_ARN}" in arn:aws*:elasticloadbalancing:*:listener/app/?*) ;; *) echo "FAIL: no OIDC listener ARN: '${OIDC_ARN}'" >&2; exit 1 ;; esac
 OIDC_ID=$(state_json | jq -r --arg arn "${OIDC_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
 [ -n "${OIDC_ID}" ] || { echo "FAIL: no OIDC listener record in state" >&2; exit 1; }
-# Premise: the SDK route (the Cloud Control route already restored the secret)
-# and a deploy-time read-back baseline, which holds no secret.
 OIDC_ROUTE=$(state_json | jq -r --arg id "${OIDC_ID}" '.resources[$id].provisionedBy // "sdk"') || exit 1
 [ "${OIDC_ROUTE}" != cc-api ] || { echo "FAIL: premise (#8427): the OIDC listener is Cloud Control routed" >&2; exit 1; }
 state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id].observedProperties.DefaultActions | length == 2' >/dev/null \
@@ -353,8 +303,6 @@ live_oidc() { # "<port> <client id>" of the OIDC listener
 [ "$(live_oidc)" = "8443 cdkd-integ" ] || { echo "FAIL: the OIDC listener reads '$(live_oidc)', expected '8443 cdkd-integ'" >&2; exit 1; }
 aws elbv2 modify-listener --region "${REGION}" --listener-arn "${OIDC_ARN}" --port 8444 >/dev/null
 [ "$(drifted_ids)" = "${OIDC_ID}|0" ] || { echo "FAIL: drift did not report exactly the OIDC listener: $(drifted_ids)" >&2; exit 1; }
-# Before the fix ModifyListener went out with the read-back's secret-less
-# OIDC action, which AWS refuses, so the revert failed.
 REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
   echo "FAIL: drift --revert of the OIDC listener's port failed (#8427): ${REVERT_LOG}" >&2
   exit 1
@@ -372,11 +320,6 @@ fi
 echo "    OK: drift --revert restored the OIDC listener's port, sending the template's secret"
 
 echo "==> OIDC and forward listeners compared against their templates: no phantom drift, no secret printed (#8428, #8430)"
-# A record with no read-back baseline (an older cdkd's, or an import that
-# recorded none) is compared against its template, which declares the secret,
-# leaves out the members AWS fills and spells SessionTimeout as a string
-# (#8430). The forward listener's template names one target group, which AWS
-# reads back with its ForwardConfig.
 FWD_ARN=$(state_json | jq -r '.outputs.ForwardListenerArn') || exit 1
 FWD_ID=$(state_json | jq -r --arg arn "${FWD_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
 [ -n "${FWD_ID}" ] || { echo "FAIL: no forward listener record in state" >&2; exit 1; }
@@ -385,7 +328,6 @@ rewrite_state --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
 state_json | jq -e --arg id "${OIDC_ID}" --arg fwd "${FWD_ID}" \
   '[.resources[$id], .resources[$fwd]] | all(has("observedProperties") | not)' >/dev/null \
   || { echo "FAIL: premise (#8428): a listener still has a read-back baseline" >&2; exit 1; }
-# Premise (#8430): the template omits what AWS fills and records SessionTimeout as a string.
 state_json | jq -e --arg id "${OIDC_ID}" '.resources[$id].properties.DefaultActions
   | (map(select(.Type == "authenticate-oidc"))[0].AuthenticateOidcConfig
       | (.SessionTimeout | type == "string") and (has("Scope") | not) and (has("SessionCookieName") | not))
@@ -396,7 +338,6 @@ state_json | jq -e --arg fwd "${FWD_ID}" '.resources[$fwd].properties.DefaultAct
   || { echo "FAIL: premise (#8430): the forward listener's template is not one bare forward action" >&2; exit 1; }
 DRIFT_RC=0
 DRIFT_REPORT=$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || DRIFT_RC=$?
-# Clean is exit 0; any other code is drift or an error, never this arm's pass.
 [ "${DRIFT_RC}" = 0 ] || { echo "FAIL: drift --json exited ${DRIFT_RC} on the template-baseline listeners (#8428, #8430): $(drifted_ids)" >&2; exit 1; }
 if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
   echo "FAIL: drift --json printed the OIDC client secret (#8428)" >&2
@@ -414,14 +355,9 @@ REVERT_LOG=$(node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket
 echo "    OK: drift --revert restored the template-baseline OIDC listener's port"
 
 echo "==> Cloud Control-routed template-baseline listeners whose lists AWS reads in its own order (#8442)"
-# A Cloud Control record (a --pin-cc-api deploy, or an older cdkd's) with no
-# read-back baseline. Each recorded list is put in the REVERSE of the order
-# AWS reads it, so the comparison meets a reorder whatever order AWS picks:
-# the OIDC listener's two actions and the weighted forward's two target groups.
 WGT_ARN=$(state_json | jq -r '.outputs.WeightedListenerArn') || exit 1
 WGT_ID=$(state_json | jq -r --arg arn "${WGT_ARN}" '.resources | to_entries[] | select(.value.physicalId == $arn) | .key') || exit 1
 [ -n "${WGT_ID}" ] || { echo "FAIL: no weighted listener record in state" >&2; exit 1; }
-# The order Cloud Control's read returns, which is what this drift compares.
 cc_read() {
   aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::ElasticLoadBalancingV2::Listener \
     --identifier "$1" --query 'ResourceDescription.Properties' --output text
@@ -434,8 +370,6 @@ rewrite_state --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIV
   | .resources[$id].properties.DefaultActions |= (sort_by(.Type as $t | $types | index($t)) | reverse)
   | .resources[$wgt].properties.DefaultActions[0].ForwardConfig.TargetGroups |=
       (sort_by(.TargetGroupArn as $a | $tgs | index($a)) | reverse)' || exit 1
-# Premise: both records are Cloud Control's with no baseline, and each list
-# has two elements recorded in the other order than the read.
 state_json | jq -e --arg id "${OIDC_ID}" --arg wgt "${WGT_ID}" --argjson types "${LIVE_TYPES}" --argjson tgs "${LIVE_TGS}" '
   [.resources[$id], .resources[$wgt]] | all(.provisionedBy == "cc-api" and (has("observedProperties") | not))
   and ($types | length == 2) and ($tgs | length == 2)
@@ -450,7 +384,6 @@ if grep -qF "${OIDC_SECRET}" <<<"${DRIFT_REPORT}"; then
   exit 1
 fi
 echo "    OK: the reordered Cloud Control listeners compare clean"
-# The set comparison still sees a weight moved out of band.
 WGT_ACTION=$(aws elbv2 describe-listeners --region "${REGION}" --listener-arns "${WGT_ARN}" \
   --query 'Listeners[0].DefaultActions' --output json) || exit 1
 aws elbv2 modify-listener --region "${REGION}" --listener-arn "${WGT_ARN}" --default-actions \

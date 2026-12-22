@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::DataSync::LocationS3 created with a same-stack role
-# (issue #6573).
-#
-# `AWS::DataSync::LocationS3` has no SDK provider, so it is created through
-# Cloud Control seconds after its bucket access role. Until IAM propagates the
-# role, DataSync refuses the create with "Invalid IAM role ... DataSync service
-# was unable to perform sts:AssumeRole", which cdkd did not retry: every first
-# deploy failed and rolled back. `IAM_PROPAGATION_ERROR_MESSAGE_PATTERNS`
-# (`src/deployment/retryable-errors/patterns.ts`) now carries that wording.
-#
-# Phases:
-#   1. Deploy two buckets, a role for `datasync.amazonaws.com`, two S3
-#      locations using it and a task between them, all new (the role is created
-#      in this deploy). The first deploy succeeding IS the assertion. Assert
-#      both locations exist in AWS with the role and the right bucket.
-#   2. `cdkd diff` reports no changes.
-#   2b. Redeploy with `CDKD_TEST_UPDATE=verify` (the task's
-#      `Options.VerifyMode` -> NONE). The task has no schedule and Cloud
-#      Control reads it back as `Schedule: {}`, which `UpdateTask` refused on
-#      every update (issue #6676). Assert AWS holds NONE, then change it out of
-#      band, `drift --revert` it and assert NONE again and a clean drift.
-#   2c. go-to-k/cdkd#7007: redeploy with `CDKD_TEST_SUBDIR=1`, which moves
-#      ONLY the destination location's `Subdirectory` in place. Its
-#      `LocationUri` moves with it; the SSM parameter reading the URI must hold
-#      the live one (before the fix it stayed NO_CHANGE on the old URI).
-#   3. Destroy. Assert the locations, the task, the role, the SSM parameter and
-#      the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
@@ -77,8 +39,8 @@ SRC_BUCKET_LOGICAL="SrcBucket613E28A1"
 URI_PARAM="cdkd-datasync-location-role-dst-uri"
 DIFF_LOG="${TMPDIR:-/tmp}/cdkd-6573-diff.$$.log"
 
-# The S3 auto-delete custom resource's Lambda log group is created when it runs,
-# and nothing in the stack owns it, so destroy leaves it behind (#3885).
+# The S3 auto-delete CR's Lambda log group is owned by no stack resource, so destroy leaves it
+# behind.
 . ../cr-log-groups.sh
 
 CLEANED_UP=0
@@ -91,9 +53,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DIFF_LOG}"
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` throws without state; any head-object failure except a clean not-found counts
+  # as existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -106,15 +67,9 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded them leaves roles nothing here
-  # knows: the location role (`<stack>-Role...`) and the auto-delete CR
-  # provider role (`<stack>-Custom...`), which has a managed policy attached.
-  # The account is shared and a peer may be running this fixture, so only
-  # this run's own teardown deletes by prefix: before the run, a match is reported and stops it. Locations and tasks have
-  # generated ids with no prefix to sweep; a failed create leaves none (Cloud
-  # Control rolls it back).
+  # Shared account: delete by prefix only in this run's teardown; before the run a match may be a
+  # peer's, so stop.
   LEFT_BY_PREFIX=""
-  # The URI reader has a fixed name: a peer's run may hold it before ours.
   if aws ssm get-parameter --name "${URI_PARAM}" --region "${REGION}" >/dev/null 2>&1; then
     if [ "${PRE_RUN}" = "1" ]; then
       LEFT_BY_PREFIX="${LEFT_BY_PREFIX} ssm:${URI_PARAM}"
@@ -186,7 +141,6 @@ location_in_list() { # $1 = location ARN; prints it when DataSync lists it
     --query "Locations[?LocationArn=='$1'].LocationArn" --output text
 }
 
-# --- Phase 1: deploy with a role created in the same deploy -----------------
 echo "==> Phase 1: deploy (two S3 locations, a task and a brand-new bucket access role)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -222,10 +176,8 @@ TASK_SRC="$(aws datasync describe-task --task-arn "${TASK_ARN}" --region "${REGI
   { echo "FAIL: task source '${TASK_SRC}' != '${SRC_ARN}'" >&2; exit 1; }
 echo "    both locations exist with the new role; the task links them"
 
-# --- Phase 2: diff is clean -------------------------------------------------
 echo "==> Phase 2: diff (expect no changes)"
 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1
-# cdkd's own line (src/cli/commands/diff.ts), naming this stack.
 if ! grep -qF "No changes detected for stack ${STACK}" "${DIFF_LOG}"; then
   echo "FAIL: diff after the create is not clean. Tail:" >&2
   tail -20 "${DIFF_LOG}" >&2
@@ -233,7 +185,6 @@ if ! grep -qF "No changes detected for stack ${STACK}" "${DIFF_LOG}"; then
 fi
 echo "    diff reports no changes"
 
-# --- Phase 2b: update a schedule-less task, then drift --revert it ----------
 task_verify_mode() {
   aws datasync describe-task --task-arn "${TASK_ARN}" --region "${REGION}" \
     --query Options.VerifyMode --output text
@@ -258,7 +209,6 @@ CDKD_TEST_UPDATE=verify node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    drift --revert restored VerifyMode=NONE and drift is clean"
 
-# --- Phase 2c: move ONLY the destination Subdirectory in place (#7007) -----
 dst_uri() {
   aws datasync describe-location-s3 --location-arn "${DST_ARN}" --region "${REGION}" \
     --query LocationUri --output text
@@ -268,8 +218,6 @@ uri_reader() {
     --query Parameter.Value --output text
 }
 echo "==> Phase 2c: redeploy moving only the destination Subdirectory (issue #7007)"
-# Premise: no earlier phase moved the URI (2b and its drift --revert touch the
-# task only), so the reader starts on the live value and only a fix moves it.
 URI_BEFORE="$(dst_uri)"
 READER_BEFORE="$(uri_reader)"
 if [ "${READER_BEFORE}" != "${URI_BEFORE}" ]; then
@@ -291,12 +239,10 @@ if [ "${READER_AFTER}" != "${URI_AFTER}" ]; then
 fi
 echo "    the LocationUri reader follows the in-place Subdirectory update"
 
-# --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# DataSync answers a describe on a deleted resource with InvalidRequestException
-# whose text may not say "not found": read the (strict) lists instead.
+# A DataSync describe of a deleted resource may not say "not found", so read the lists instead.
 for arn in "${SRC_ARN}" "${DST_ARN}"; do
   LEFT="$(location_in_list "${arn}")"
   [ -z "${LEFT}" ] ||

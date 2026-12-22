@@ -7,18 +7,8 @@ import {
   remedyLogicalId,
 } from '../../../src/provisioning/import-helpers.js';
 
-/**
- * The boundary conditions of the import-refusal display helpers
- * (go-to-k/cdkd#4226) that no payload family reaches: every payload carries a
- * `$`, `;`, backtick or `'`, which the character rule refuses first, so the
- * whitespace and length arms need cases of their own.
- */
 describe('import refusal display helpers', () => {
   it('isPlainImportValue refuses a value that spells displayIdent\'s own cut marker', () => {
-    // 2048 plain characters and then a pre-go-to-k/cdkd#4002 cut marker that
-    // was self-consistent (35 characters long, saying 35 were withheld) until
-    // the marker carried a digest of the withheld tail; the whitespace test
-    // refuses it either way.
     const marker = ' [cut: 35 more characters withheld]';
     expect(marker).toHaveLength(35);
     const spoof = `${'a'.repeat(2048)}${marker}`;

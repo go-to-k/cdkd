@@ -4,30 +4,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * EC2 instance fan-out fixture (issue #1292).
- *
- * TEN t3.nano instances sharing ONE freshly-named IAM instance profile,
- * launched concurrently. This is the worst case for the dense
- * IAM-propagation retry schedule added in #1288: every instance's
- * RunInstances fails with `Invalid IAM Instance Profile name` until EC2's
- * view of IAM catches up, and during that window ten parallel retry loops
- * put ~0.54 * 10 req/s against the account's RunInstances token bucket
- * (which refills at roughly 2 req/s). The #1292 question is whether the
- * throttle-aware backoff + the `sawPropagation` budget latch let the
- * deploy CONVERGE rather than exhaust a retry budget mid-storm.
- *
- * The `suffix` context value (passed by verify.sh as `-c suffix=<epoch>`)
- * keeps the instance profile and role names COLD on every run -- a
- * re-created profile under a warm name propagates ~5x faster (7.91s median
- * cold vs 1.49s warm, measured in the benchmark repo), which would shrink
- * the storm window and mask the interaction this fixture exists to
- * exercise.
- *
- * Instances are RAW L1 `ec2.CfnInstance` so every emitted top-level
- * property is SDK-provider-handled and the resources stay on the SDK path
- * (the path that carries the propagation retry; Cloud Control would hide
- * it). t3.nano keeps the vCPU footprint at 20 against the account's
- * 113-vCPU on-demand quota.
+ * Raw L1 instances stay on the SDK path, which has the IAM-propagation retry (Cloud Control would
+ * hide it).
  */
 export class Ec2InstanceFanoutStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -50,8 +28,8 @@ export class Ec2InstanceFanoutStack extends cdk.Stack {
       allowAllOutbound: true,
     });
 
-    // Freshly-named role + instance profile: the cold-path key. The names
-    // carry the per-run suffix so AWS has never seen them before.
+    // The per-run suffix keeps the names cold: a re-created profile under a warm name propagates
+    // much faster.
     const role = new iam.Role(this, 'InstanceRole', {
       roleName: `fanout-role-${suffix}`,
       assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
@@ -70,10 +48,8 @@ export class Ec2InstanceFanoutStack extends cdk.Stack {
         subnetId: vpc.publicSubnets[0].subnetId,
         availabilityZone: vpc.publicSubnets[0].availabilityZone,
         securityGroupIds: [securityGroup.securityGroupId],
-        // The Ref edge onto the ONE shared profile is what synchronizes the
-        // fan-out: all ten instances dispatch the moment the profile
-        // completes, so their RunInstances retries overlap the same cold
-        // propagation window.
+        // All instances share one profile on purpose, so their RunInstances retries overlap the
+        // same propagation window.
         iamInstanceProfile: profile.ref,
       });
     }

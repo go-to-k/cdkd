@@ -3,18 +3,10 @@ import * as ecr from 'aws-cdk-lib/aws-ecr';
 import type { Construct } from 'constructs';
 
 /**
+ * A replication configuration is registry-wide. It must depend on the source repo so the destroy
+ * deletes it first.
  * covers: AWS::ECR::ReplicationConfiguration
  * covers: AWS::ECR::Repository
- *
- * go-to-k/cdkd#8546: a registry replication rule (filtered to this run's
- * `cdkd-integ-<run>` prefix) copying into a second region. ECR creates the
- * destination repository on the first replicated push; deleting the
- * configuration leaves it. The configuration depends on the source
- * repository, so the destroy deletes it first, while the repository it
- * reads still exists.
- *
- * A replication configuration is REGISTRY-WIDE (one per account and region):
- * verify.sh refuses to deploy unless the region's configuration is empty.
  */
 export class EcrReplicationDestroyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

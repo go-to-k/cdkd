@@ -9,32 +9,15 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 
-/**
- * Log processing pipeline stack
- *
- * Demonstrates:
- * - CloudWatch LogGroup with retention
- * - Lambda Function (inline Python) as log processor
- * - SubscriptionFilter (LogGroup -> Lambda)
- * - Kinesis Data Stream as alternative destination
- * - MetricFilter on the LogGroup
- * - CloudWatch Alarm on the metric
- * - Kinesis Firehose DeliveryStream (S3 destination)
- * - CfnOutputs for log group name, function name, stream name, delivery stream name
- *
- * Tests AWS::Logs::SubscriptionFilter, AWS::Logs::MetricFilter, AWS::KinesisFirehose::DeliveryStream
- */
 export class LogPipelineStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // CloudWatch LogGroup
     const logGroup = new logs.LogGroup(this, 'AppLogs', {
       retention: logs.RetentionDays.ONE_WEEK,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Lambda Function (inline Python log processor)
     const processor = new lambda.Function(this, 'LogProcessor', {
       runtime: lambda.Runtime.PYTHON_3_12,
       handler: 'index.handler',
@@ -56,25 +39,21 @@ def handler(event, context):
       memorySize: 128,
     });
 
-    // SubscriptionFilter: LogGroup -> Lambda
     new logs.SubscriptionFilter(this, 'LogSubscription', {
       logGroup,
       destination: new destinations.LambdaDestination(processor),
       filterPattern: logs.FilterPattern.allEvents(),
     });
 
-    // Kinesis Data Stream as alternative destination
     const stream = new kinesis.Stream(this, 'LogStream', {
       streamName: `cdkd-log-pipeline-${this.stackName}`,
       shardCount: 1,
       retentionPeriod: cdk.Duration.hours(24),
-      // Stream is a stateful L2 whose default removalPolicy is RETAIN; without
-      // DESTROY every deploy/destroy cycle leaks a billed PROVISIONED stream
-      // (issue #1326, same class as the sqs-cloudwatch leak fixed in #1327).
+      // Stream defaults to RETAIN; without DESTROY every deploy/destroy cycle leaks a billed
+      // stream.
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // MetricFilter on the LogGroup
     const metricFilter = new logs.MetricFilter(this, 'ErrorMetric', {
       logGroup,
       metricNamespace: 'cdkd-test',
@@ -83,7 +62,6 @@ def handler(event, context):
       metricValue: '1',
     });
 
-    // CloudWatch Alarm on the metric
     const alarm = new cloudwatch.Alarm(this, 'ErrorAlarm', {
       alarmDescription: 'Alarm when error count exceeds threshold',
       metric: metricFilter.metric({
@@ -96,19 +74,16 @@ def handler(event, context):
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
-    // S3 Bucket for Firehose delivery
     const deliveryBucket = new s3.Bucket(this, 'DeliveryBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // IAM Role for Firehose to write to S3
     const firehoseRole = new iam.Role(this, 'FirehoseDeliveryRole', {
       assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com'),
     });
 
     deliveryBucket.grantReadWrite(firehoseRole);
 
-    // Kinesis Firehose DeliveryStream -> S3
     const deliveryStream = new firehose.CfnDeliveryStream(this, 'LogDeliveryStream', {
       deliveryStreamName: `cdkd-log-delivery-${this.account}`,
       s3DestinationConfiguration: {
@@ -117,7 +92,6 @@ def handler(event, context):
       },
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'LogGroupName', {
       value: logGroup.logGroupName,
       description: 'CloudWatch Log Group name',

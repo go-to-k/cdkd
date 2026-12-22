@@ -1,45 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd state schema v12 -> v13 migration round-trip integ test
-# (issue #5064: the per-stack-instance id).
-#
-# A state file the last v12 binary (@go-to-k/cdkd@0.301.12) wrote holds no
-# `stackInstanceId`. The local v13 binary reads it with no user action, and its
-# deploys rewrite it to `version: 13` WITHOUT minting an id: a stack that
-# already has a record stays legacy, and no `stack-instance.json` is ever
-# written for it. A v12 binary then refuses the v13 record with
-# "Upgrade cdkd". After a destroy, a FIRST deploy mints an id (a v4 UUID),
-# writes it ahead to `stack-instance.json` and deletes that object (and its
-# earlier versions) once `state.json` carries it; later deploys keep the id.
-# A first deploy finding a `stack-instance.json` an interrupted run left (no
-# `state.json`) reuses its id. The id never appears in cdkd's output, at
-# `--verbose` too. Every version and value assertion reads S3, never a log.
-#
-# Red line (pre-fix): "legacy stack minted an id / id absent / sibling left".
-#
-# PHASES
-#   0  preflight, pre-run cleanup.
-#   1  deploy under the v12 binary -> `version: 12`, no id, no sibling (the
-#      premise: a wrong pin would test nothing).
-#   2  the local binary READS it (`state show`): still `version: 12`, no new
-#      state.json object version.
-#   3  the MIGRATION deploy under the local binary (an ordinary UPDATE):
-#      the current version, still no id, no sibling object version, `Param`
-#      updated in place.
-#   4  a second local deploy: still no id (legacy stays legacy).
-#   5  the v12 binary refuses the v13 record ("Upgrade cdkd").
-#   6  `cdkd destroy`; the record is gone.
-#   7  a FRESH first deploy (`--verbose`): an id, the sibling gone with no body
-#      version left, the id absent from the output.
-#   8  a redeploy keeps the id.
-#   9  `cdkd destroy`: the record and the sibling are gone.
-#  10  the crash re-run: a planted `stack-instance.json` and no record; the
-#      first deploy takes ITS id and then deletes it.
-#  11  `cdkd destroy`; every version under the stack prefix is purged and
-#      asserted gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
@@ -47,16 +6,8 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# from passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -77,11 +28,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 . ../s3-versions.sh
-# The NEW binary writes the LOWEST schema version a record's shape needs, not
-# its newest one (state-schema-version.sh, #7178, #7201).
 . ../state-schema-version.sh
 
 STACK="CdkdSchemaV12ToV13Migration"
@@ -90,19 +38,11 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 SIBLING_KEY="cdkd/${STACK}/${REGION}/stack-instance.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The LAST v12-writing cdkd release on npm when this fixture was written.
-# Phase 1 asserts it writes `version: 12` AND no id, so a wrong pin fails
-# loudly instead of quietly testing something else.
 V12_CDKD_VERSION="0.301.12"
 V12_TMPDIR=""
 V12_BIN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The schema version the LOCAL binary writes. It was 13 when this fixture was
-# written; a later bump moves it, and the local-binary phases assert "the
-# current version", not a literal. Read from the BUILT binary (the
-# `schema-v9-to-v10-migration` fixture's derivation, verbatim): the readable
-# list's LAST entry is the version a binary writes.
 LOCAL_SCHEMA_VERSION="$(cat ../../../dist/*.js 2>/dev/null | awk '
   !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
     inside = 1
@@ -138,7 +78,6 @@ if ! command -v openssl >/dev/null 2>&1; then
 fi
 RUN_ID="$(openssl rand -hex 4)"
 PARAM_PREFIX="/cdkd-integ/schema-v12-to-v13/${RUN_ID}"
-# The id an interrupted first deploy would have written ahead (phase 10).
 PLANTED_ID="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
 
 export CDKD_V13_PREFIX="${PARAM_PREFIX}"
@@ -166,14 +105,13 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Direct-API fallback for the per-run objects.
   for param in param plain; do
     aws ssm delete-parameter --name "${PARAM_PREFIX}/${param}" --region "${REGION}" >/dev/null 2>&1
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${SIBLING_KEY}" >/dev/null 2>&1
   fi
-  # NONCURRENT only: a failed run may still need the current state.json.
+  # Purge NONCURRENT versions only: a failed run may still need the current state.json.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
   if [ -n "${V12_TMPDIR}" ] && [ -d "${V12_TMPDIR}" ]; then
     rm -rf "${V12_TMPDIR}"
@@ -202,9 +140,8 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup || true
-# The sibling key's whole history, delete markers included: phases 1-4 assert
-# no entry exists for it, and a failed earlier run (or this cleanup's own
-# delete) can leave one.
+# Purge the sibling's whole history, delete markers included: the early phases assert no entry
+# exists for it.
 if ! s3_purge_key_versions "${STATE_BUCKET}" "${SIBLING_KEY}"; then
   echo "FAIL: could not purge stack-instance.json versions before the run" >&2
   exit 1
@@ -212,8 +149,6 @@ fi
 
 STATE_FILE="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
-
-# --- helpers ----------------------------------------------------------------
 
 pass() {
   echo "    OK: $1"
@@ -244,9 +179,7 @@ assert_version() { # <label> <expected>
   assert_eq "$1: state.version" "$(state_field '.version')" "$2"
 }
 
-# The version the NEW binary writes is derived from the record's shape
-# (16 / 17 / 18, stateSchemaVersionFor), never the binary's newest: a migration
-# deploy of a record with no NoEcho MAC and no attestation stays 16 (#7201).
+# Expect the version the record's shape needs, not the binary's newest.
 assert_version_by_shape() { # <label>
   local expected
   expected="$(expected_state_schema_version "${STATE_FILE}")"
@@ -257,13 +190,12 @@ assert_version_by_shape() { # <label>
   assert_version "$1 (the version its records' shape needs: 18 versionsSent / 17 noEchoValueMacs / 16)" "${expected}"
 }
 
-# The id is never printed by this script either: a mismatch names its shape.
+# The stack instance id must never be printed: report only its shape on a mismatch.
 assert_no_id() { # <label>
   assert_eq "$1: the record carries no stackInstanceId (a legacy stack minted one = pre-fix)" \
     "$(state_field 'has("stackInstanceId")')" "false"
 }
 
-# Run a cdkd command, its output into DEPLOY_LOG.
 run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   local expect="$1" label="$2" bin="$3" rc
   shift 3
@@ -325,9 +257,7 @@ assert_sibling_gone() { # <label>
     "$(sibling_bodies)" "0"
 }
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 1: deploy under the v12 binary (@go-to-k/cdkd@${V12_CDKD_VERSION})"
-# ---------------------------------------------------------------------------
 V12_TMPDIR="$(mktemp -d)"
 (cd "${V12_TMPDIR}" && npm init -y >/dev/null && npm install --silent "@go-to-k/cdkd@${V12_CDKD_VERSION}" >/dev/null)
 V12_BIN="${V12_TMPDIR}/node_modules/@go-to-k/cdkd/dist/cli.js"
@@ -343,9 +273,7 @@ PARAM_PHYSICAL_1="$(state_field '.resources.Param.physicalId')"
 assert_eq "v12 deploy: Param holds the initial value" \
   "$(param_value "${PARAM_PREFIX}/param")" "schema-v13-param-initial"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 2: the local binary READS the v12 record (no rewrite)"
-# ---------------------------------------------------------------------------
 VERSIONS_BEFORE_READ="$(state_versions)"
 run_cdkd ok "local state show" "${LOCAL_DIST}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
@@ -353,17 +281,15 @@ fetch_state "local read-only state show"
 assert_version "local read-only state show" 12
 assert_eq "local state show wrote no new state.json version" "$(state_versions)" "${VERSIONS_BEFORE_READ}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 3: the MIGRATION deploy under the local binary (an ordinary UPDATE)"
-# ---------------------------------------------------------------------------
 export CDKD_V13_EDIT="edit-1"
 VERSIONS_BEFORE_MIGRATION="$(state_versions)"
 run_cdkd ok "local migration deploy" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 fetch_state "local migration deploy"
 assert_version_by_shape "local migration deploy"
-# Assigned first: a failed count exits here, where `$(...)` inside the test
-# would only exit its subshell and read as "not greater".
+# Assign first: inside the `[ ]` test a failed `$(...)` would not exit the script and would read
+# as "not greater".
 VERSIONS_AFTER_MIGRATION="$(state_versions)"
 if [ "${VERSIONS_AFTER_MIGRATION}" -le "${VERSIONS_BEFORE_MIGRATION}" ]; then
   fail "local migration deploy: no new state.json version was written"
@@ -377,9 +303,7 @@ assert_eq "local migration deploy: Param was updated in place, not replaced" \
 assert_eq "local migration deploy: Param holds the edited value" \
   "$(param_value "${PARAM_PREFIX}/param")" "schema-v13-param-edit-1"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 4: a second local deploy: legacy stays legacy"
-# ---------------------------------------------------------------------------
 export CDKD_V13_EDIT="edit-2"
 run_cdkd ok "local deploy 2" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -387,25 +311,19 @@ fetch_state "local deploy 2"
 assert_no_id "local deploy 2"
 assert_eq "local deploy 2: still no stack-instance.json" "$(sibling_entries)" "0"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 5: the v12 binary refuses the v13 record"
-# ---------------------------------------------------------------------------
 run_cdkd fail "v12 state show over v13" "${V12_BIN}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 assert_log_has "v12 state show over v13" "Upgrade cdkd"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 6: cdkd destroy (legacy stack)"
-# ---------------------------------------------------------------------------
 run_cdkd ok "local destroy (legacy)" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 pass "the state file is gone after the legacy destroy"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7: a FRESH first deploy mints an id (--verbose)"
-# ---------------------------------------------------------------------------
 export CDKD_V13_EDIT="fresh-1"
 run_cdkd ok "first deploy" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
@@ -419,9 +337,7 @@ pass "first deploy: the record carries a v4 UUID stackInstanceId"
 assert_sibling_gone "first deploy"
 assert_log_lacks_id "first deploy (--verbose)" "${FIRST_ID}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 8: a redeploy keeps the id"
-# ---------------------------------------------------------------------------
 export CDKD_V13_EDIT="fresh-2"
 run_cdkd ok "redeploy" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -433,9 +349,7 @@ pass "redeploy: the stackInstanceId is unchanged"
 assert_eq "redeploy: Param holds the edited value" \
   "$(param_value "${PARAM_PREFIX}/param")" "schema-v13-param-fresh-2"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 9: cdkd destroy (v13 stack)"
-# ---------------------------------------------------------------------------
 run_cdkd ok "local destroy (v13)" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the destroy" \
@@ -443,9 +357,7 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the
 pass "the state file is gone after the v13 destroy"
 assert_sibling_gone "v13 destroy"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 10: the crash re-run reuses the id an interrupted first deploy wrote ahead"
-# ---------------------------------------------------------------------------
 printf '{\n  "stackInstanceVersion": 1,\n  "stackInstanceId": "%s"\n}\n' "${PLANTED_ID}" >"${STATE_FILE}"
 aws s3api put-object --bucket "${STATE_BUCKET}" --key "${SIBLING_KEY}" \
   --content-type application/json --body "${STATE_FILE}" >/dev/null
@@ -461,9 +373,7 @@ pass "re-run first deploy: the record carries the id written ahead"
 assert_sibling_gone "re-run first deploy"
 assert_log_lacks_id "re-run first deploy (--verbose)" "${PLANTED_ID}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 11: cdkd destroy; everything is gone"
-# ---------------------------------------------------------------------------
 run_cdkd ok "local destroy (re-run)" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the destroy" \
@@ -482,9 +392,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
   "schema-v12-to-v13-migration state teardown"
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
-# THE EXECUTED-ASSERTION COUNT, an exact literal maintained by hand: every
-# assertion on the success path runs once, so any other count means a block
-# was skipped (or one was added without updating this line).
+# Exact count maintained by hand: update it when adding or removing an assertion.
 if [ "${ASSERTIONS_RUN:-0}" -ne 46 ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly 46 — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2

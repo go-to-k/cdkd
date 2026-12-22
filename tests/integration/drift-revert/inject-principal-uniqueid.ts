@@ -1,36 +1,5 @@
 #!/usr/bin/env node
-/**
- * Rewrite the bucket policy's recorded principal into its IAM UNIQUE ID form,
- * so the #1515 canonicalization can be exercised DETERMINISTICALLY.
- *
- * AWS renders an IAM role principal inside a resource policy either as the role
- * ARN or as the role's unique id (`AROA…`), substituting the unique id while
- * the principal is transiently unresolvable and re-rendering the ARN once it
- * resolves. cdkd's deploy-time `observedProperties` capture stores whichever
- * form came back — a RACE (the CDK `autoDeleteObjects` role is created
- * concurrently with the policy that references it), which is why two
- * back-to-back runs of this fixture on 2026-08-10 disagreed with no code change
- * in between: the second captured `AROA…`, compared it against the ARN AWS
- * returned, and reported drift `--revert` could not clear.
- *
- * A race cannot be an assertion, so this script MANUFACTURES the recorded form
- * by editing the state baseline in place — exactly the state an unlucky deploy
- * leaves behind. Two modes, and running BOTH is what makes the check
- * non-vacuous:
- *
- *   `real`   — the referenced role's ACTUAL unique id. `cdkd drift` must report
- *              CLEAN: the two spellings are one principal.
- *   `bogus`  — a well-formed unique id belonging to nothing. `cdkd drift` must
- *              still report DRIFT, proving the clean verdict above comes from
- *              canonicalization and not from the field having stopped being
- *              compared at all.
- *
- * Writes `state.json` directly (no lock): the fixture is the only writer, and
- * this is precisely the "an earlier deploy recorded that form" condition.
- *
- * Fails LOUDLY when it cannot find a bucket-policy principal to rewrite — a
- * silent no-op here would make the assertions in verify.sh pass vacuously.
- */
+/** AWS may render a role principal as ARN or unique id (AROA…). Writes state.json with no lock. */
 import {
   S3Client,
   GetObjectCommand,
@@ -43,7 +12,6 @@ const STACK = process.env['STACK'] ?? 'CdkdDriftRevertExample';
 const BUCKET = process.env['STATE_BUCKET'];
 const MODE = process.argv[2];
 
-/** A well-formed unique id that belongs to no principal in any account. */
 const BOGUS_UNIQUE_ID = 'AROAZZZZZZZZZZZZZZZZZ';
 
 if (MODE !== 'real' && MODE !== 'bogus') {
@@ -53,8 +21,7 @@ if (!BUCKET) {
   throw new Error('STATE_BUCKET must be set');
 }
 
-// The state bucket may live outside the stack's region (go-to-k/cdkd#6680):
-// follow S3's PermanentRedirect to the bucket's own region.
+// The state bucket may be in another region than the stack.
 const s3 = new S3Client({ region: REGION, followRegionRedirects: true });
 const iam = new IAMClient({ region: REGION });
 const key = `cdkd/${STACK}/${REGION}/state.json`;
@@ -62,7 +29,6 @@ const key = `cdkd/${STACK}/${REGION}/state.json`;
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Every `Principal.AWS` string in the value, with a setter for each. */
 function principalSlots(
   value: unknown,
   out: Array<{ get: () => string; set: (next: string) => void }>
@@ -96,10 +62,8 @@ const state = JSON.parse(await body.Body!.transformToString()) as {
 let rewritten = 0;
 for (const [logicalId, resource] of Object.entries(state.resources ?? {})) {
   if (resource['resourceType'] !== 'AWS::S3::BucketPolicy') continue;
-  // Both sides are searched for the role to look up: `--revert` (step 5) rewrites `properties` from
-  // the AWS snapshot for any resource it reverted, so the template side alone
-  // could already hold the `AROA…` form and this script would then throw on a
-  // fixture that is perfectly healthy — a self-inflicted flake.
+  // Search both bags: `--revert` rewrites `properties` from AWS, so the template side may already
+  // hold `AROA…`.
   const slots: Array<{ get: () => string; set: (next: string) => void }> = [];
   principalSlots(resource['properties'], slots);
   principalSlots(resource['observedProperties'], slots);
@@ -118,8 +82,6 @@ for (const [logicalId, resource] of Object.entries(state.resources ?? {})) {
   principalSlots(resource['observedProperties'], observedSlots);
   for (const slot of observedSlots) {
     const current = slot.get();
-    // Rewrite the role principal only: a Service / `*` principal in the same
-    // policy has no unique-id form and must be left alone.
     if (current !== roleArn && !/^AROA[A-Z0-9]+$/.test(current)) continue;
     slot.set(replacement);
     rewritten += 1;

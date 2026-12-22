@@ -1,30 +1,3 @@
-/**
- * Measure, for every registry type whose schema fixes the JSON kind of a
- * property path, whether CloudFormation refuses the other kind there
- * (go-to-k/cdkd#8099), and write `tests/fixtures/cfn-property-shape-measured.json`.
- *
- * The property-shape pre-flight (`src/provisioning/property-shape.ts`, #4357)
- * assumed CloudFormation validates every schema-handled type's kinds. That
- * holds only where it validates the type early at all: #8082 measured 198
- * types whose CREATE change set named nothing, and e.g. `AWS::Lex::Bot`
- * accepts a change set with `BotLocales` as an object. So each type is
- * measured, and only a refusing type is gated beyond the 154 schema fixtures.
- *
- * Method (#8082's): one CREATE change set per type, never executed, declaring
- * the type with ONE property path of the opposite kind (`{}` where the schema
- * wants an array, `[]` where it wants an object): a top-level path when the
- * type has one, else its shortest. Refused when a failing validation event
- * at that path says `expected type: JSONArray` / `JSONObject` (the
- * per-property form or an item of the aggregated handler-schema form). The
- * type's verdict extends to every path of its table, as the nested
- * undeclared-member gate's per-type verdict does (#7944): both checks run
- * against the registry schema as a whole.
- *
- * Usage (network + AWS credentials, us-east-1, NOT part of gen:all-matrices):
- *   AWS_REGION=us-east-1 node --experimental-strip-types scripts/measure-property-shape.ts
- * `MEASURE_TYPES=<type>,<type>` measures only those and prints the rows.
- * Then `vp run gen:property-shape`.
- */
 import { CloudFormationClient, DeleteStackCommand, type OperationEvent } from '@aws-sdk/client-cloudformation';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -43,12 +16,10 @@ const KIND_MESSAGE = /expected type: JSON(Array|Object), found: JSON(Array|Objec
 
 type Kind = 'array' | 'object';
 
-/** One type's measured outcome. */
 export type PropertyShapeMeasurement =
   | { readonly path: string; readonly expected: Kind; readonly refused: boolean }
   | { readonly unrecognized: true };
 
-/** The path probed for a type: a top-level one when it has one, else the shortest, then by name. */
 export function probePath(shapes: Readonly<Record<string, string>>): [string, Kind] | undefined {
   const rows = Object.entries(shapes).filter(
     (row): row is [string, Kind] => row[1] === 'array' || row[1] === 'object'
@@ -58,10 +29,6 @@ export function probePath(shapes: Readonly<Record<string, string>>): [string, Ki
   return rows[0];
 }
 
-/**
- * `Properties` holding the opposite kind at `path` (`.` a member, `[]` an
- * element), and nothing else but the enclosing objects and arrays.
- */
 export function wrongKindProperties(path: string, expected: Kind): Record<string, unknown> {
   const steps: Array<{ key: string } | { item: true }> = [];
   for (const part of path.split('.')) {
@@ -77,10 +44,8 @@ export function wrongKindProperties(path: string, expected: Kind): Record<string
   return build(0) as Record<string, unknown>;
 }
 
-/** True when a failing event refuses the wrong kind at `path`. */
 export function refusesKind(events: readonly OperationEvent[], path: string, expected: Kind): boolean {
-  // wrongKindProperties creates a single item at every array level.
-  // A failure at the parent cannot attest to the kind of its first item.
+  // Each array level holds one item; a failure at the parent says nothing about the item's kind.
   const want = '/' + path.replaceAll('.', '/').replaceAll('[]', '/0');
   const kind = expected === 'array' ? 'Array' : 'Object';
   for (const e of events) {
@@ -116,7 +81,7 @@ async function main(): Promise<void> {
   const types: Record<string, PropertyShapeMeasurement> = {};
   let done = 0;
   const stop = (): void => {
-    queue.length = 0; // workers finish their change set, then delete their shells
+    queue.length = 0; // Let workers finish their change set, then delete their stack shells.
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);

@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws`-first guard stops a shell "command not found"
+# matching.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -31,14 +23,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# go-to-k/cdkd#8643, #8660, #8673: on the Cloud Control route, a removal of
-# one spelling of a value the read model also holds under other keys resets
-# it as under CloudFormation, and a removal CloudFormation fails only beside
-# a sibling's value is refused before any AWS call.
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -144,7 +131,7 @@ CDKD_TEST_PHASE=removed node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "
 assert_gone "Glue job ${CAPACITY} still exists" aws glue get-job --job-name "${CAPACITY}" --region "${REGION}"
 assert_gone "Glue job ${WORKERS} still exists" aws glue get-job --job-name "${WORKERS}" --region "${REGION}"
 assert_gone "function ${FN} still exists" aws lambda get-function --function-name "${FN}" --region "${REGION}"
-# EC2 keeps a deleted gateway visible for a while.
+# EC2 keeps a deleted NAT gateway visible for a while.
 if ! gone_probe aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${NAT}"; then
   NAT_STATE="$(aws ec2 describe-nat-gateways --region "${REGION}" --nat-gateway-ids "${NAT}" --query 'NatGateways[0].State' --output text)"
   [ "${NAT_STATE}" = deleted ] || fail "${NAT} still in state ${NAT_STATE}"

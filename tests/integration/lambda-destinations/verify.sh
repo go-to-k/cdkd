@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Lambda async destinations (EventInvokeConfig) integ.
-#
-# AWS::Lambda::EventInvokeConfig has a dedicated SDK provider in cdkd (issue
-# #919), so it routes via `sdk`, not Cloud Control. The provider issues
-# PutFunctionEventInvokeConfig, a synchronous full-replace write (exactly what
-# CloudFormation uses for this type) that sends the template's DestinationConfig
-# (OnSuccess/OnFailure) verbatim on every write. The regression this pins: an
-# in-place UPDATE that changes MaximumRetryAttempts must still re-send the
-# DestinationConfig so BOTH destinations survive. The prior CC read-modify-write
-# route dropped them (read handlers cannot return the write-only
-# DestinationConfig, and an AWS-injected empty OnSuccess:{} even failed CC model
-# validation on every UPDATE) -- the full-replace SDK write sidesteps that
-# entirely (issue #809 / #919).
-#
-# Phases:
-#   1. Deploy baseline (retryAttempts=2). Assert the EventInvokeConfig reached
-#      AWS with MaximumRetryAttempts=2, MaximumEventAgeInSeconds=300, and BOTH
-#      OnSuccess + OnFailure destinations wired; assert it routed via sdk.
-#      Functional: async-invoke the function with a success payload and confirm
-#      the onSuccess record lands in the success SQS queue (condition=Success).
-#   2. Re-deploy with CDKD_TEST_UPDATE=true (retryAttempts 2 -> 1). Assert the
-#      change reached AWS (MaximumRetryAttempts=1) AND that BOTH destinations
-#      SURVIVED the patch (the write-only re-include regression).
-#   3. Destroy + assert the EventInvokeConfig/function are gone, the cdkd state
-#      file is removed, and Lambda log groups are swept.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error proves gone. The `aws` first-arg guard stops a shell "command not found"
+# from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -72,9 +34,6 @@ FN_NAME="cdkd-lambda-dest-fn"
 SUCCESS_Q="cdkd-lambda-dest-success"
 FAILURE_Q="cdkd-lambda-dest-failure"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 sweep_log_groups() {
@@ -86,10 +45,8 @@ sweep_log_groups() {
 }
 
 delete_queue_by_name() {
-  # Best-effort cleanup helper: tolerate probe errors + unset vars. The body
-  # runs in a subshell so `set +eu` dies with it -- a trailing `set -eu` here
-  # would RE-ARM strict mode inside a `set +eu` caller (the cleanup trap) and
-  # abort the rest of its sweep on the next probe error.
+  # Subshell so `set +eu` stays local; a trailing `set -eu` would re-arm strict mode inside the
+  # cleanup trap.
   (
     set +eu
     local name="$1"
@@ -141,7 +98,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy baseline (retryAttempts=2) -----------------------
 echo "==> Phase 1: deploy baseline (retryAttempts=2)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -173,7 +129,6 @@ if [[ "${FAIL_DEST_P1}" != *":${FAILURE_Q}" ]]; then
 fi
 echo "    EventInvokeConfig: retries=2, maxAge=300, OnSuccess+OnFailure wired"
 
-# Assert it routed via the SDK provider (issue #919 added one for this type).
 PROVISIONED_BY="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --json 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const r=j.state.resources;const k=Object.keys(r).find(x=>r[x].resourceType==="AWS::Lambda::EventInvokeConfig");process.stdout.write((r[k]&&r[k].provisionedBy)||"")})')"
@@ -183,7 +138,6 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
 fi
 echo "    EventInvokeConfig routed via SDK provider (provisionedBy=sdk)"
 
-# Functional: async-invoke success path -> onSuccess record in success queue.
 echo "==> Phase 1 functional: async invoke -> onSuccess SQS delivery"
 SUCCESS_URL="$(aws sqs get-queue-url --queue-name "${SUCCESS_Q}" --region "${REGION}" \
   --query 'QueueUrl' --output text)"
@@ -206,7 +160,6 @@ if [ "${DELIVERED}" != "yes" ]; then
 fi
 echo "    onSuccess record delivered (condition=Success)"
 
-# --- Phase 2: UPDATE retryAttempts 2 -> 1 (in-place) ------------------
 echo "==> Phase 2: re-deploy with retryAttempts=1 (in-place UPDATE)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -218,7 +171,6 @@ if [ "${RETRY_P2}" != "1" ]; then
 fi
 echo "    MaximumRetryAttempts updated 2 -> 1 (reached AWS)"
 
-# The write-only DestinationConfig MUST survive the patch.
 SUCC_DEST_P2="$(eic 'DestinationConfig.OnSuccess.Destination')"
 FAIL_DEST_P2="$(eic 'DestinationConfig.OnFailure.Destination')"
 if [[ "${SUCC_DEST_P2}" != *":${SUCCESS_Q}" ]]; then
@@ -231,7 +183,6 @@ if [[ "${FAIL_DEST_P2}" != *":${FAILURE_Q}" ]]; then
 fi
 echo "    write-only DestinationConfig SURVIVED the in-place UPDATE patch"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

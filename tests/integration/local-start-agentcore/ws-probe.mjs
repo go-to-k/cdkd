@@ -1,21 +1,5 @@
-// Header-less WebSocket probe for the `cdkl start-agentcore` integ test.
-//
-// Uses the Node global `WebSocket` (browser-compatible API) — which, like a
-// browser, CANNOT set custom request headers. This is the whole point: it
-// proves the host bridge injects the AgentCore session-id on the container
-// /ws upgrade so a header-less client can hold a session.
-//
-// Drives the agent's /ws REPL mode:
-//   1. send `{"loop":true}` as the first frame
-//   2. assert the reply echoes our frame AND carries a non-null sessionId
-//      (the bridge-injected UUID — we never sent one)
-//   3. send a second frame `hello-2`
-//   4. assert the agent echoes it back as `loop-echo:hello-2`
-//
-// Prints `PROBE_OK` and exits 0 on success; prints a reason and exits 1
-// otherwise (including a hard timeout).
-//
-// Usage: node ws-probe.mjs ws://127.0.0.1:<port>/ws
+// Must use the Node global WebSocket: like a browser it cannot set headers, which proves the
+// bridge injects the session-id.
 
 const url = process.argv[2];
 if (!url) {

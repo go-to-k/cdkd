@@ -1,70 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::ECS::Cluster: capacity providers and ClusterSettings
-# changed in the same update (issue #6562).
-#
-# `PutClusterCapacityProviders` leaves the cluster's attachments
-# `UPDATE_IN_PROGRESS` for a few seconds, and ECS refuses the `UpdateCluster`
-# cdkd sent right after it for the settings: the deploy rolled back,
-# intermittently (3 of 7 on the issue's repro). cdkd now waits for the
-# attachments between the two calls (`waitForClusterAttachments` in
-# `src/provisioning/providers/ecs/cluster-attachments.ts`) and sends the Put
-# only when `CapacityProviders` / `DefaultCapacityProviderStrategy` changed.
-#
-# Phases:
-#   1. Deploy an L1 cluster: [FARGATE], a FARGATE strategy, containerInsights
-#      disabled. Assert all three via describe-clusters.
-#   2. UPDATE A (CDKD_TEST_UPDATE=true): [FARGATE, FARGATE_SPOT], a two-entry
-#      strategy, containerInsights enabled, in ONE deploy. Assert the deploy
-#      passed, cdkd sent the Put (its `--verbose` line), the providers, the
-#      strategy and the setting reached AWS, the attachments settled, and the
-#      cluster ARN is unchanged. Then `cdkd diff` is clean.
-#   3. Settings only (A's providers, containerInsights enhanced). Assert the
-#      setting reached AWS and cdkd sent NO PutClusterCapacityProviders.
-#   4. Back to the base shape: providers AND the setting change together again.
-#   5. UPDATE A again: a third providers + settings change. Phases 2, 4 and 5
-#      are the race the issue hit; pre-fix each failed about half the time.
-#   6. Remove BOTH properties (and set containerInsights disabled). Assert
-#      cdkd sent the Put and both lists are empty, as CloudFormation leaves
-#      them (measured: a raw CFn stack read back [] and []).
-#   6b. (issue #7505, CDKD_TEST_KEEP=true) containerInsights enabled, an
-#      in-stack HTTP namespace as the Service Connect default, exec logging
-#      NONE. Assert all three reached AWS.
-#   6c. ... plus CDKD_TEST_REMOVAL=true: ClusterSettings and
-#      ServiceConnectDefaults removed, exec logging DEFAULT in the same deploy.
-#      Assert logging reads DEFAULT (UpdateCluster was sent) while
-#      containerInsights stays enabled and the namespace stays the default, as
-#      CloudFormation keeps them (measured), and `cdkd diff` is clean.
-#   6d. (issue #7507, + CDKD_TEST_EXEC_NONE=true) exec logging NONE again,
-#      then (+ CDKD_TEST_NO_CONFIG=true) Configuration removed. Assert exec
-#      logging stays NONE (kept, as CloudFormation keeps it; a reset would
-#      read DEFAULT).
-#   6e. ... plus CDKD_TEST_ROLLBACK=true: Configuration (exec logging
-#      DEFAULT) added back beside a queue SQS refuses, created after the
-#      cluster. Assert the deploy sent the cluster update, failed on that
-#      queue and rolled back, and the rollback put back the pre-deploy NONE
-#      the restored record no longer names (from its observed snapshot).
-#   6f. (issue #7506, + CDKD_TEST_EMPTY_SETTINGS=true) ClusterSettings declared
-#      as an empty list, exec logging DEFAULT. Assert cdkd's cluster update
-#      sent the configuration and no settings, logging reads DEFAULT while
-#      containerInsights stays enabled (CloudFormation keeps it for [] too,
-#      measured), `cdkd diff` is clean and `cdkd drift` reads the cluster clean.
-#   7. Destroy. Assert the cluster is INACTIVE, the namespace and the state
-#      file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The first-arg guard stops a missing assert_gone description passing silently: "command not
+# found" matches not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -85,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
@@ -94,16 +32,14 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CLUSTER_LOGICAL="Cluster"
-# The keep phases' HTTP namespace (lib: `${stackName.toLowerCase()}-ns`).
 NAMESPACE_NAME="cdkdecsclustercapacitysettings-ns"
 DEPLOY_LOG="${TMPDIR:-/tmp}/cdkd-6562-deploy.$$.log"
-# cdkd's own debug line after a PutClusterCapacityProviders
-# (`updateCluster` in src/provisioning/providers/ecs/cluster-task-definition.ts).
+# Must match the debug line cdkd prints after a PutClusterCapacityProviders (`updateCluster` in
+# src/provisioning/providers/ecs/cluster-task-definition.ts).
 PUT_NEEDLE="Updated capacity providers for ECS cluster"
 
-# ECS answers a deleted cluster with rc 0 and an INACTIVE status or a MISSING
-# failure, never a not-found error, so the canonical gone_probe cannot read
-# it. Same contract: 0 gone, 1 present, hard FAIL undetermined.
+# A deleted ECS cluster answers rc 0 with INACTIVE or MISSING, never not-found. 0 gone, 1 present,
+# else FAIL.
 ecs_cluster_gone_probe() { # usage: ecs_cluster_gone_probe <cluster>
   local out state rc
   out=$(aws ecs describe-clusters --clusters "$1" --region "${REGION}" --output json 2>&1) && rc=0 || rc=$?
@@ -129,9 +65,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DEPLOY_LOG}"
-  # `state destroy` throws when there is no state, as before any run and after a
-  # PASS, so its failure means something only for a state that exists. Anything
-  # but a clean not-found counts as existing: keeping a record costs nothing.
+  # `state destroy` throws when there is no state; anything but a clean not-found counts as
+  # existing.
   STATE_LEFT=0
   if [ -n "${STATE_BUCKET:-}" ]; then
     if STATE_HEAD="$(aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" 2>&1 >/dev/null)"; then
@@ -144,11 +79,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1; then
     STATE_LEFT=0
   fi
-  # A deploy that failed before state recorded the cluster leaves a name
-  # nothing here knows, and the generated name starts with the stack. The
-  # account is shared and a peer may be running this fixture, so only this
-  # run's own teardown deletes by prefix: before the run, a match is reported
-  # and stops it.
+  # The account is shared: delete by name prefix only in this run's teardown; a pre-run match
+  # stops the run.
   LEFT_BY_PREFIX=""
   case "${STACK}" in
     CdkdEcsCluster?*)
@@ -171,7 +103,6 @@ cleanup() {
       echo "WARN: teardown sweep refused: STACK='${STACK}' does not match CdkdEcsCluster?*" >&2
       ;;
   esac
-  # The keep phases' namespace, by its fixed name (#7505).
   if NS_IDS="$(aws servicediscovery list-namespaces --region "${REGION}" \
     --query "Namespaces[?Name=='${NAMESPACE_NAME}'].Id" --output text 2>&1)"; then
     for ns in ${NS_IDS}; do
@@ -220,8 +151,6 @@ describe_cluster() { # the cluster with its settings and attachments, as JSON
 cluster_field() { # usage: cluster_field <jq filter over describe_cluster>
   jq -r "$1" <<<"$(describe_cluster)"
 }
-# $1 = phase label, $2 = expected sorted providers, $3 = expected strategy
-# (`provider:weight:base` entries, sorted), $4 = expected containerInsights.
 assert_cluster() {
   local json providers strategy insights arn status
   json="$(describe_cluster)"
@@ -242,7 +171,6 @@ assert_cluster() {
     { echo "FAIL: $1: the cluster was replaced ('${CLUSTER_ARN}' -> '${arn}')" >&2; exit 1; }
   echo "    $1: providers '${providers}', strategy '${strategy}', containerInsights ${insights}, same ARN"
 }
-# usage: deploy_logged env [-u VAR | VAR=value]... -- the deploy runs under that env.
 deploy_logged() {
   if ! "$@" node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     --yes --verbose >"${DEPLOY_LOG}" 2>&1; then
@@ -263,8 +191,7 @@ assert_put_sent() { # $1 = phase label, $2 = yes | no
 assert_attachments_settled() { # $1 = phase label
   local att
   att="$(cluster_field '.attachmentsStatus // "NONE"')"
-  # cdkd waited for the attachments before its UpdateCluster; ECS keeps the
-  # last status, so a settled update reads UPDATE_COMPLETE.
+  # ECS keeps the last attachmentsStatus, so a settled update reads UPDATE_COMPLETE.
   [ "${att}" = "UPDATE_COMPLETE" ] ||
     { echo "FAIL: $1: attachmentsStatus '${att}', expected UPDATE_COMPLETE" >&2; exit 1; }
 }
@@ -274,7 +201,6 @@ BASE_STRATEGY="FARGATE:1:0"
 A_PROVIDERS="FARGATE FARGATE_SPOT"
 A_STRATEGY="FARGATE:1:1 FARGATE_SPOT:2:0"
 
-# --- Phase 1: deploy the base shape -----------------------------------------
 echo "==> Phase 1: deploy ([FARGATE], containerInsights disabled)"
 deploy_logged env -u CDKD_TEST_NO_PROVIDERS -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY
 
@@ -290,7 +216,6 @@ esac
 CLUSTER_ARN="$(cluster_field '.clusterArn')"
 assert_cluster "after the create" "${BASE_PROVIDERS}" "${BASE_STRATEGY}" "disabled"
 
-# --- Phase 2: providers + settings in one update ----------------------------
 echo "==> Phase 2: update ([FARGATE, FARGATE_SPOT] + containerInsights enabled, one deploy)"
 deploy_logged env -u CDKD_TEST_NO_PROVIDERS -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_UPDATE=true
 assert_put_sent "update A" yes
@@ -299,43 +224,36 @@ assert_attachments_settled "after update A"
 
 DIFF_OUT="$(env -u CDKD_TEST_NO_PROVIDERS -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || true
-# cdkd's own line (src/cli/commands/diff.ts), naming this stack.
 grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
   { echo "FAIL: diff after update A is not clean: ${DIFF_OUT}" >&2; exit 1; }
 echo "    diff after update A reports no changes"
 
-# --- Phase 3: settings only -------------------------------------------------
 echo "==> Phase 3: settings-only update (containerInsights enhanced, providers unchanged)"
 deploy_logged env -u CDKD_TEST_NO_PROVIDERS CDKD_TEST_UPDATE=true CDKD_TEST_SETTINGS_ONLY=true
 assert_put_sent "settings-only update" no
 assert_cluster "after the settings-only update" "${A_PROVIDERS}" "${A_STRATEGY}" "enhanced"
 
-# --- Phase 4: back to the base shape (providers + settings again) -----------
 echo "==> Phase 4: update back to [FARGATE] + containerInsights disabled"
 deploy_logged env -u CDKD_TEST_NO_PROVIDERS -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY
 assert_put_sent "update back to base" yes
 assert_cluster "after the update back to base" "${BASE_PROVIDERS}" "${BASE_STRATEGY}" "disabled"
 assert_attachments_settled "after the update back to base"
 
-# --- Phase 5: update A again ------------------------------------------------
 echo "==> Phase 5: update A again"
 deploy_logged env -u CDKD_TEST_NO_PROVIDERS -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_UPDATE=true
 assert_put_sent "update A again" yes
 assert_cluster "after update A again" "${A_PROVIDERS}" "${A_STRATEGY}" "enabled"
 assert_attachments_settled "after update A again"
 
-# --- Phase 6: remove both properties ---------------------------------------
 echo "==> Phase 6: update declaring no capacity providers (containerInsights disabled)"
 deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=true
 assert_put_sent "removing both properties" yes
 assert_cluster "after removing both properties" "" "" "disabled"
 
-# --- Phase 6b/6c: a removed ClusterSettings / ServiceConnectDefaults is kept (#7505)
 keep_cluster() { # the cluster with settings and configuration, as JSON
   aws ecs describe-clusters --clusters "${CLUSTER_NAME}" --include SETTINGS CONFIGURATIONS \
     --region "${REGION}" --query 'clusters[0]' --output json
 }
-# $1 = phase label, $2 = containerInsights, $3 = default namespace ARN, $4 = exec logging
 assert_keep_cluster() {
   local json insights ns logging arn
   json="$(keep_cluster)"
@@ -373,7 +291,6 @@ grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
   { echo "FAIL: diff after the removal is not clean: ${DIFF_OUT}" >&2; exit 1; }
 echo "    diff after the removal reports no changes"
 
-# --- Phase 6d/6e: a rollback resets a Configuration the failed deploy added (#7507)
 echo "==> Phase 6d: exec logging NONE again, then remove Configuration"
 deploy_logged env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK -u CDKD_TEST_NO_CONFIG CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true
 assert_keep_cluster "after exec logging NONE" "enabled" "${NAMESPACE_ARN}" "NONE"
@@ -388,9 +305,6 @@ if env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY CDKD_TEST_NO_PROVIDERS=tru
   tail -30 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# The forward update reached the cluster (cdkd's debug line in `updateCluster`,
-# once forward and once for the rollback), the deploy failed on the queue, and
-# it rolled back.
 CONFIG_UPDATES="$(grep -cF "config=true" "${DEPLOY_LOG}" || true)"
 [ "${CONFIG_UPDATES}" -ge 2 ] ||
   { echo "FAIL: expected the forward and the rollback cluster update (config=true), saw ${CONFIG_UPDATES}. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
@@ -400,23 +314,16 @@ grep -qiF "rollback completed" "${DEPLOY_LOG}" ||
   { echo "FAIL: the failed deploy did not report a completed rollback. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
 assert_keep_cluster "after the rollback" "enabled" "${NAMESPACE_ARN}" "NONE"
 
-# --- Phase 6f: a declared empty ClusterSettings is kept (#7506) --------------
 echo "==> Phase 6f: declare ClusterSettings: [] with exec logging DEFAULT"
 EMPTY_ENV=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_SETTINGS_ONLY -u CDKD_TEST_ROLLBACK CDKD_TEST_NO_PROVIDERS=true
   CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true CDKD_TEST_EMPTY_SETTINGS=true)
 deploy_logged "${EMPTY_ENV[@]}"
-# cdkd's debug line in `updateCluster`: the update ran for the configuration
-# and sent no settings.
 grep -qF "(settings=false, config=true, svcConnect=false)" "${DEPLOY_LOG}" ||
   { echo "FAIL: expected one cluster update sending the configuration and no settings. Tail:" >&2; tail -30 "${DEPLOY_LOG}" >&2; exit 1; }
-# Logging DEFAULT proves UpdateCluster ran; containerInsights stays enabled as
-# CloudFormation keeps it for a declared [] (measured, #7506).
 assert_keep_cluster "after declaring ClusterSettings: []" "enabled" "${NAMESPACE_ARN}" "DEFAULT"
 DIFF_OUT="$("${EMPTY_ENV[@]}" node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || true
 grep -qF "No changes detected for stack ${STACK}" <<<"${DIFF_OUT}" ||
   { echo "FAIL: diff after declaring ClusterSettings: [] is not clean: ${DIFF_OUT}" >&2; exit 1; }
-# Drift compares the captured readback (enabled), not the declared [], so the
-# kept setting is no drift.
 set +e
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
 DRIFT_RC=$?
@@ -430,7 +337,6 @@ if [ "${DRIFT_RC}" -gt 2 ] || ! jq -e --arg stack "${STACK}" --arg lid "${CLUSTE
 fi
 echo "    diff is clean and drift reads ${CLUSTER_LOGICAL} as clean"
 
-# --- Phase 7: destroy -------------------------------------------------------
 echo "==> Phase 7: destroy"
 CDKD_TEST_NO_PROVIDERS=true CDKD_TEST_KEEP=true CDKD_TEST_REMOVAL=true CDKD_TEST_EXEC_NONE=true CDKD_TEST_NO_CONFIG=true \
   CDKD_TEST_EMPTY_SETTINGS=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

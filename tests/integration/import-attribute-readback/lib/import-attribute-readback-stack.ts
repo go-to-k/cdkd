@@ -6,21 +6,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
-/**
- * Integ probe for `cdkd import --migrate-from-cloudformation` recording the
- * attribute maps `create()` records (issue #3627), for the types whose
- * attributes the resolver cannot build from the physical id:
- *
- * - `AWS::SNS::Topic` `TopicName`: the physical id is the ARN, which the
- *   resolver read as a name (an ARN-valued name, no warning).
- * - `AWS::DynamoDB::Table` `StreamArn`: the resolver arm returns `undefined`.
- * - `AWS::IAM::Role` `RoleId` (`undefined`) and `Arn` under a non-`/` `Path`.
- * - `AWS::Lambda::EventSourceMapping` `EventSourceMappingArn`: refused.
- *
- * One SSM parameter per attribute carries the `Fn::GetAtt`, so the assertion
- * reads the imported parameter record. Logical ids are pinned so verify.sh can
- * name them.
- */
 export class ImportAttributeReadbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

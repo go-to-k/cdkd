@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS Batch (go-to-k/cdkd#7098).
-#
-# A Batch compute environment's ComputeResources change that needs an
-# infrastructure update replaces the environment unless the template sets
-# `ReplaceComputeEnvironment: false`, as CloudFormation does.
-#
-# Phases:
-#   1. Deploy (Fargate environment + job queue + job definition, and an EC2
-#      environment with ReplaceComputeEnvironment: false and 0 min vCPUs).
-#   2. Re-deploy with CDKD_TEST_UPDATE=true:
-#      - the Fargate environment's Type goes FARGATE -> FARGATE_SPOT with no
-#        ReplaceComputeEnvironment: assert a NEW environment ARN with the new
-#        type, the old environment gone, and the job queue pointing at the new
-#        one;
-#      - the EC2 environment's InstanceTypes goes optimal -> m5.large: assert
-#        the SAME ARN now holds m5.large.
-#   2b. Re-deploy with CDKD_TEST_FARGATE_FALSE_TYPE=true too: the Fargate
-#      environment declaring ReplaceComputeEnvironment: false changes Type.
-#      Assert the deploy FAILS naming ReplaceComputeEnvironment, the
-#      environment keeps its ARN and FARGATE type, and its queue still points
-#      at it: nothing is deleted.
-#   2c/2d. #8485: create `BestFitEnv` (BEST_FIT, UpdateToLatestImageVersion;
-#      CDKD_TEST_BF_STATE=ENABLED), then change only its State (DISABLED): the
-#      deploy must succeed and AWS report DISABLED.
-#   3. Destroy + assert cdkd state is gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe: 0 = not found, 1 = exists, other errors are fatal. The `aws` first-arg check stops
+# "command not found" passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -111,7 +73,6 @@ ce_field() { # usage: ce_field <arn> <jmespath under computeEnvironments[0]>
     --query "computeEnvironments[0].$2" --output text
 }
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FARGATE_FALSE_TYPE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -127,7 +88,6 @@ for v in OLD_FARGATE_ARN EC2_ARN QUEUE_ARN KEPT_ARN KEPT_QUEUE_ARN; do
     exit 1
   fi
 done
-# Premises: the changes below are real changes of what AWS holds.
 if [ "$(ce_field "${OLD_FARGATE_ARN}" computeResources.type)" != "FARGATE" ]; then
   echo "FAIL: #7098 premise: the Fargate environment is not FARGATE before the update" >&2
   exit 1
@@ -138,7 +98,6 @@ if [ "$(ce_field "${EC2_ARN}" 'computeResources.instanceTypes | join(`,`, @)')" 
 fi
 echo "    deployed: Fargate ${OLD_FARGATE_ARN}, EC2 ${EC2_ARN}"
 
-# --- Phase 2: the two ComputeResources changes -------------------------
 echo "==> Phase 2: Type FARGATE -> FARGATE_SPOT (replace) and InstanceTypes -> m5.large (in place)"
 P2_LOG="$(mktemp)"
 set +e
@@ -164,7 +123,6 @@ if [ "$(ce_field "${NEW_FARGATE_ARN}" computeResources.type)" != "FARGATE_SPOT" 
   echo "FAIL: #7098: the replacement environment ${NEW_FARGATE_ARN} is not FARGATE_SPOT" >&2
   exit 1
 fi
-# Batch finishes a delete asynchronously: allow it a few minutes to drop out.
 OLD_LEFT=""
 for _ in $(seq 1 30); do
   OLD_LEFT="$(aws batch describe-compute-environments --compute-environments "${OLD_FARGATE_ARN}" --region "${REGION}" --query "length(computeEnvironments[?status!='DELETED'])" --output text)"
@@ -190,7 +148,6 @@ if [ "$(ce_field "${EC2_ARN}" 'computeResources.instanceTypes | join(`,`, @)')" 
 fi
 echo "    Fargate replaced (${OLD_FARGATE_ARN} -> ${NEW_FARGATE_ARN}), queue follows; EC2 updated in place"
 
-# --- Phase 2b: a Type change under ReplaceComputeEnvironment: false ------
 if [ "$(ce_field "${KEPT_ARN}" computeResources.type)" != "FARGATE" ]; then
   echo "FAIL: #7098 premise: the ReplaceComputeEnvironment: false environment is not FARGATE before its Type change" >&2
   exit 1
@@ -222,10 +179,6 @@ if [ "${KEPT_QUEUE_CE}" != "${KEPT_ARN}" ]; then
 fi
 echo "    refused under ReplaceComputeEnvironment: false; ${KEPT_ARN} and its queue untouched"
 
-# --- Phase 2c/2d: a State-only update of a BEST_FIT environment ----------
-# go-to-k/cdkd#8485. Before the fix the update re-sent the unchanged
-# ComputeResources (UpdateToLatestImageVersion is write-only) and Batch refused
-# it on a BEST_FIT environment, so every update of one failed.
 echo "==> Phase 2c: create BestFitEnv (BEST_FIT, UpdateToLatestImageVersion, ENABLED)"
 CDKD_TEST_UPDATE=true CDKD_TEST_BF_STATE=ENABLED env -u CDKD_TEST_FARGATE_FALSE_TYPE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -246,7 +199,6 @@ if [ "${BF_STATE}" != "DISABLED" ]; then
 fi
 echo "    BestFitEnv disabled in place"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force

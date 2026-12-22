@@ -1,34 +1,8 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#7378 / #8320: a rollback that reverses the replacement of a
-# security group, a target group and an ECS task definition re-adopts the old resources without warning
-# that it "could not prove" they are the stack's: their physical ids are ids
-# AWS mints per resource and never reuses.
-#
-# Phases:
-#   1. Deploy: a VPC, a security group, an IP target group and a Fargate task
-#      definition.
-#   2. CDKD_TEST_UPDATE=true: all three are replaced (new description, new
-#      name, new revision), then a resource depending on all three fails.
-#      Asserted: the deploy failed, the rollback reversed every replacement
-#      (the sentinel lines), printed no "could not prove" warning, and AWS
-#      holds the ORIGINAL security group, target group and revision while the
-#      replacements are gone.
-#   3. Destroy: everything and the state file are gone.
-#
-# Cost: no billed resource (no NAT, no load balancer).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone. The aws-first guard stops a shell "command not found" from
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -101,7 +74,6 @@ state_physical_id() { # usage: state_physical_id <logical-id prefix>
     process.stdout.write(s.resources[id].physicalId);' "$1"
 }
 
-# ── Phase 1 ──────────────────────────────────────────────────────────────
 echo "[verify] Phase 1: deploy"
 if ! ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --require-approval never \
   >"${LOG_DIR}/deploy1.log" 2>&1; then
@@ -115,14 +87,12 @@ TD_ARN="$(state_physical_id Td52ADF663)"
 VPC_ID="$(state_physical_id Vpc8)"
 echo "[verify] sg=${SG_ID} tg=${TG_ARN} td=${TD_ARN}"
 
-# ── Phase 2 ──────────────────────────────────────────────────────────────
 echo "[verify] Phase 2: replace all three, fail, roll back"
 if CDKD_TEST_UPDATE=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --require-approval never >"${LOG_DIR}/deploy2.log" 2>&1; then
   echo "FAIL: the failing deploy succeeded" >&2
   exit 1
 fi
-# Sentinel: the reversal ran, so a missing warning means something.
 if ! grep -q 'Reversing replacement of Sg' "${LOG_DIR}/deploy2.log" \
   || ! grep -q 'Reversing replacement of Tg' "${LOG_DIR}/deploy2.log" \
   || ! grep -q 'Reversing replacement of Td' "${LOG_DIR}/deploy2.log"; then
@@ -140,8 +110,6 @@ if [ "$(state_physical_id Sg)" != "${SG_ID}" ] || [ "$(state_physical_id Tg)" !=
   echo "FAIL: state does not hold the original security group, target group and task definition" >&2
   exit 1
 fi
-# The original revision is the only ACTIVE one: the replacement's revision
-# was deregistered by the reversal.
 TD_ACTIVE="$(aws ecs list-task-definitions --family-prefix "${TD_FAMILY}" --status ACTIVE \
   --region "${REGION}" --query 'taskDefinitionArns' --output text)"
 if [ "${TD_ACTIVE}" != "${TD_ARN}" ]; then
@@ -167,7 +135,6 @@ if [ "$(aws ec2 describe-security-groups --filters "Name=vpc-id,Values=${VPC_ID}
   exit 1
 fi
 
-# ── Phase 3 ──────────────────────────────────────────────────────────────
 echo "[verify] Phase 3: destroy"
 if ! ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force >"${LOG_DIR}/destroy.log" 2>&1; then
   tail -40 "${LOG_DIR}/destroy.log" >&2

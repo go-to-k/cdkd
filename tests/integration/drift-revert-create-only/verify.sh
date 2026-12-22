@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd drift --revert` refuses a drifted
-# CREATE-ONLY property instead of sending an update AWS always refuses
-# (go-to-k/cdkd#7989). See README.md for the steps.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description passing as "gone" via
+# "command not found".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -35,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -65,8 +52,7 @@ cleanup() {
   rm -f "${LOG:-}"
   if [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) — attempting destroy to clean up"
-    # A re-association left by a failed run would block the DHCP options'
-    # delete: put the stack's own options back first.
+    # Restore the stack's own DHCP options first: a leftover re-association blocks their delete.
     if [ -n "${VPC_ID:-}" ] && [ -n "${DOPT_ID:-}" ]; then
       aws ec2 associate-dhcp-options --dhcp-options-id "${DOPT_ID}" --vpc-id "${VPC_ID}" \
         --region "${REGION}" </dev/null || true
@@ -79,7 +65,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# $1 = expected exit, rest = the cdkd command. Output goes to ${LOG}.
 expect_exit() {
   local want="$1" got=0
   shift
@@ -101,8 +86,6 @@ import json, sys
 r = json.load(sys.stdin)['resources']
 print(r['Vpc']['physicalId'], r['Dhcp']['physicalId'], r['DhcpAssoc'].get('provisionedBy', ''))")"
 echo "[verify] vpc=${VPC_ID} dhcp=${DOPT_ID} association route=${ASSOC_ROUTE}"
-# The premise: the association goes through Cloud Control, whose update
-# handler is what refused the patch before the fix.
 if [ "${ASSOC_ROUTE}" != "cc-api" ]; then
   echo "[verify] FAIL: DhcpAssoc is not routed through Cloud Control (${ASSOC_ROUTE}); the fixture no longer reaches #7989"
   exit 1
@@ -124,8 +107,7 @@ echo "[verify] step 6: cdkd drift --revert refuses the association, reverts the 
 expect_exit 2 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" --revert --yes
 grep -q "create-only property DhcpOptionsId drifted" "${LOG}" \
   || { echo "[verify] FAIL: no create-only refusal for DhcpAssoc"; exit 1; }
-# Sentinel: the refusal line's own marker. A reworded refusal fails here
-# rather than passing every negative below.
+# Require the refusal marker: a reworded refusal would otherwise pass every negative check below.
 grep -q "⊘ DhcpAssoc (AWS::EC2::VPCDHCPOptionsAssociation): NOT reverted" "${LOG}" \
   || { echo "[verify] FAIL: the plan still announces an update for DhcpAssoc"; exit 1; }
 if grep -q "AWS update failed" "${LOG}"; then
@@ -147,10 +129,6 @@ echo "[verify] step 7: put the association back by hand; drift is clean"
 aws ec2 associate-dhcp-options --dhcp-options-id "${DOPT_ID}" --vpc-id "${VPC_ID}" --region "${REGION}" </dev/null
 expect_exit 0 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}"
 
-# go-to-k/cdkd#8076: a replacement of the association writes the VPC's one
-# DHCP options slot under a new identifier. The deploy's delete of the old
-# identifier used to put the VPC on `default`; a rollback of the replacement
-# deleted the new one (default again) and re-adopted the old record.
 state_dopt() { # the options set state records for the association
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
 import json, sys
@@ -173,7 +151,6 @@ LIVE_DOPT="$(live_dopt)"
 assert_gone "step 7b: the replaced DHCP options ${DOPT_ID} leaked" aws ec2 describe-dhcp-options --dhcp-options-ids "${DOPT_ID}" --region "${REGION}"
 DOPT_ID="${DOPT_B}"
 
-# Options sets the stack made for a domain, which a rollback must have deleted.
 assert_no_options_for() { # usage: assert_no_options_for <step> <domain>
   local left
   if ! left="$(aws ec2 describe-dhcp-options --region "${REGION}" \
@@ -184,7 +161,6 @@ assert_no_options_for() { # usage: assert_no_options_for <step> <domain>
   fi
   [ -z "${left}" ] || { echo "[verify] FAIL: $1: options for $2 leaked: ${left}"; exit 1; }
 }
-# The rollback re-created the old association (#8076), not re-adopted it.
 assert_recreated() { # usage: assert_recreated <step>
   grep -qE "old resource of DhcpAssoc .* is gone — re-creating it" "${LOG}" \
     || { echo "[verify] FAIL: $1: the rollback did not re-create the old association"; exit 1; }

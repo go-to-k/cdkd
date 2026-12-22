@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# #8328 — dropping a template Ref via Cloud Control leaves a live reference
-# which blocks deletion of the integration or deployment until its owner is gone.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found
+# signature.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -33,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdApiGatewayRetainedReferencesExample"
@@ -58,8 +47,7 @@ cleanup() { (
   esac
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
     --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes >/dev/null 2>&1
-  # A failed create can leave an API without a state record. Match only
-  # the exact names generated for this run. Each API owns all its children.
+  # A failed create can leave an API with no state record; delete only this run's exact names.
   aws apigatewayv2 get-apis --region "${REGION}" --output json |
     jq -r --arg name "${NAME}-ws" '.Items[]? | select(.Name == $name) | .ApiId // empty' |
     while read -r id; do
@@ -94,7 +82,7 @@ assert_live_references() {
   read -r deployment created <<<"${stage}"
   [ "${route}" = "${TARGET}" ] || fail "expected Route.Target ${TARGET}, got ${route}"
   [ "${deployment}" = "${DEPLOYMENT}" ] || fail "expected Stage.DeploymentId ${DEPLOYMENT}, got ${deployment}"
-  # A replacement stage would have the same physical ID (API ID and name).
+  # A replacement stage keeps the same physical ID, so compare createdDate.
   [ -n "${created}" ] && [ "${created}" != None ] || fail "missing Stage.createdDate: ${stage}"
   [ "${STAGE_CREATED:-${created}}" = "${created}" ] || fail "stage recreated: ${STAGE_CREATED} -> ${created}"
   STAGE_CREATED="${created}"

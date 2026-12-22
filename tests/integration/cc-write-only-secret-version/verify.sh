@@ -1,48 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- a Cloud Control update leaves an unchanged secret-referenced
-# write-only password unsent ONLY at the secret version the state record
-# attests was last sent (go-to-k/cdkd#6824).
-#
-# A Redshift Serverless namespace's AdminUserPassword is a CDK-generated secret
-# passed as {{resolve:secretsmanager:...}}; its re-send makes UpdateNamespace
-# re-set the password. Every "the password is in effect" check LOGS IN through
-# the Redshift Data API with the secret's CURRENT value (--secret-arn).
-#
-#   1  deploy; login works.
-#   2  Tags-only deploy: the password is left out (cdkd's debug line), and
-#      CloudTrail records no UpdateNamespace carrying adminUserPassword.
-#   3  put-secret-value (V2), Tags-only deploy: re-sent; login with V2 works.
-#   4  AWSCURRENT moved back to V1, Tags-only deploy: re-sent; login works.
-#   5  rotate (V3), deploy with a queue failing AFTER the namespace update:
-#      the AUTOMATIC rollback waits out the namespace still MODIFYING from the
-#      password change (go-to-k/cdkd#6843) and restores the recorded version
-#      (login at V3 fails), then a Tags-only deploy re-sends; login works.
-#   6  rotate (V4), kill -9 cdkd once UpdateNamespace applied it: the record on
-#      disk is the one written AHEAD (no version) and no journal exists.
-#      AWSCURRENT moved back to V3, Tags-only deploy: re-sent; login works.
-#   5  (also: AWSCURRENT moved to the recorded version logs in, so the
-#      rollback restored exactly that password.)
-#   7  a record as a v12-v17 cdkd wrote it (the attestation stripped) and as a
-#      v11 cdkd wrote it (no referenceProvenance): each first Tags-only deploy
-#      re-sends, the next leaves it out.
-#   9  a final rotation and re-send, the CloudTrail anchor.
-#   8  CloudTrail (checked last): phases 3, 7a, 7c and 9 re-sent, phases 2
-#      and 7b's windows hold no password call.
-#
-# Secret values are generated and compared inside node and never printed.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -74,7 +34,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 NS_NAME="cdkd-wo-secret-ns"
-# go-to-k/cdkd#8743: only phase 10 removes the admin credentials.
 unset WOS_DROP_ADMIN
 WG_NAME="cdkd-wo-secret-wg"
 QUEUE_NAME="CdkdCcWriteOnlySecretVersion-failing"
@@ -95,7 +54,7 @@ current_version() { # the secret's AWSCURRENT version id (metadata, not a value)
 rotate() { # put a new generated password (never printed); prints the new version id
   local body
   body="$(node -e 'const c=require("crypto");process.stdout.write(JSON.stringify({username:"cdkdadmin",password:"Rt9"+c.randomBytes(12).toString("hex")+"Qz"}))')"
-  # On stdin, never in argv (visible to `ps`).
+  # Pass on stdin, never in argv (visible to `ps`).
   printf '%s' "${body}" | aws secretsmanager put-secret-value --secret-id "${SECRET_ARN}" \
     --secret-string file:///dev/stdin --region "${REGION}" --query VersionId --output text
 }
@@ -132,9 +91,8 @@ login_result() { # login_result: "ok" / "refused", hard-failing the run when und
   r="$(login)" || { echo "FAIL: the login check could not be determined" >&2; exit 1; }
   printf '%s' "${r}"
 }
-# A Redshift Serverless password change takes minutes to reach logins after
-# UpdateNamespace returns (measured ~2 min), so each expectation is retried
-# for up to 10 minutes before it fails.
+# A Redshift Serverless password change reaches logins minutes after UpdateNamespace returns, so
+# retry.
 await_login() { # await_login <ok|refused> <description>
   local i got
   for i in $(seq 1 20); do
@@ -159,8 +117,8 @@ ns_status() { # the namespace's status, "GONE" when it does not exist; returns 1
 }
 ns_available() { # wait until the namespace settles: a password change keeps it MODIFYING for minutes
   local i st
-  # 15 s apart: Redshift Serverless throttles the namespace APIs, and a
-  # throttled handler call fails the update it belongs to (measured).
+  # Keep 15 s apart: Redshift Serverless throttles namespace APIs, and a throttled handler call
+  # fails the update.
   for i in $(seq 1 60); do
     st="$(ns_status)" || { echo "FAIL: namespace status undetermined" >&2; exit 1; }
     case "${st}" in AVAILABLE | GONE) return 0 ;; esac
@@ -204,9 +162,8 @@ expect_sent() { # expect_sent <log name>
   ns_settled_after_change
 }
 ns_settled_after_change() { # a re-sent password flips the namespace to MODIFYING a little AFTER
-  # the update returns; an update sent before it settles waits on it until the
-  # handler gives up ("Exceeded attempts to wait", measured). Wait for the flip
-  # (up to 2 min), then for AVAILABLE.
+  # MODIFYING starts shortly after a password update returns: wait for it, then AVAILABLE, before
+  # the next update.
   local i st
   for i in $(seq 1 8); do
     st="$(ns_status)" || { echo "FAIL: namespace status undetermined" >&2; exit 1; }
@@ -235,7 +192,7 @@ expect_recorded() { # expect_recorded <description> <expected versions ("" for n
 no_plaintext_in() { # no_plaintext_in <log name>: the secret's current value never reaches a log
   local raw
   raw="$(aws secretsmanager get-secret-value --secret-id "${SECRET_ARN}" --region "${REGION}" --query SecretString --output text)" || return 1
-  # The value reaches node on stdin, never as an argument (argv is visible to `ps`).
+  # Pass the value to node on stdin, never as an argument (argv is visible to `ps`).
   if printf '%s' "${raw}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s).password;process.exit(require("fs").readFileSync(process.argv[1],"utf8").includes(p)?0:1)})' "${LOG_DIR}/$1.log"; then
     echo "FAIL: $1's log carries the secret's plaintext" >&2
     exit 1
@@ -255,8 +212,8 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   if aws redshift-serverless get-workgroup --workgroup-name "${WG_NAME}" --region "${REGION}" >/dev/null 2>&1; then
     aws redshift-serverless delete-workgroup --workgroup-name "${WG_NAME}" --region "${REGION}" >/dev/null 2>&1
-    # Not gone_probe: it exits on an undetermined probe, which would skip the
-    # rest of this teardown. Report it and carry on instead.
+    # Not gone_probe: it exits on an undetermined probe, which would skip the rest of this
+    # teardown.
     local wg_out
     for _ in $(seq 1 60); do
       if wg_out="$(aws redshift-serverless get-workgroup --workgroup-name "${WG_NAME}" --region "${REGION}" 2>&1)"; then
@@ -327,11 +284,6 @@ expect_sent p4
 expect_login "login after the stage moved back"
 
 echo "==> Phase 5: rotate, deploy failing AFTER the namespace update -- the automatic rollback restores it"
-# The automatic rollback's revert is sent seconds after the forward update,
-# while the password change keeps the namespace MODIFYING for minutes: the
-# Cloud Control handler waits on it and fails NotStabilized ("Exceeded attempts
-# to wait", no UpdateNamespace in CloudTrail) or ResourceConflict. cdkd
-# re-sends the revert until the namespace settles (go-to-k/cdkd#6843).
 V3="$(rotate)"
 P5_START="$(date -u +%s)"
 if deploy p5 five after; then
@@ -339,15 +291,12 @@ if deploy p5 five after; then
   exit 1
 fi
 echo "    OK: the deploy failed ($(( $(date -u +%s) - P5_START )) s, the rollback included)"
-# The premise: the namespace update COMPLETED and the queue is what failed;
-# otherwise there is no completed update for the rollback to revert.
 grep -qE 'Ns.*AWS::RedshiftServerless::Namespace.*updated' "${LOG_DIR}/p5.log" \
   || { echo "FAIL: premise: the namespace update itself did not complete (an AWS-side failure; see the log above)" >&2; exit 1; }
 grep -qE 'Rollback: .?Ns.? restored successfully' "${LOG_DIR}/p5.log" \
   || { echo "FAIL: the automatic rollback did not restore the namespace (see the log above)" >&2; exit 1; }
 echo "    OK: the automatic rollback restored the namespace"
-# Whether the re-send was exercised depends on AWS's timing (the namespace
-# could settle before the first revert), so it is reported, not asserted.
+# Whether a re-send happens depends on AWS timing, so it is reported, not asserted.
 grep -E 'has not settled|Retrying .?Ns|operation running' "${LOG_DIR}/p5.log" | tail -8 | sed 's/^/  /' || true
 if grep -qF 'has not settled from the update being reverted' "${LOG_DIR}/p5.log"; then
   echo "    OK: the revert was re-sent after the namespace settled"
@@ -357,7 +306,6 @@ fi
 no_plaintext_in p5
 ns_settled_after_change
 expect_login_refused "the rollback restored the recorded (pre-rotation) password, so the current one is refused"
-# ...and positively: the restored password IS the recorded version's.
 stage_back "${V1}"
 expect_login "login with the recorded version after the rollback"
 stage_back "${V3}"
@@ -370,14 +318,8 @@ expect_sent p5b
 expect_login "login after the deploy following the rollback"
 
 echo "==> Phase 6: rotate, kill cdkd once AWS applied the password -- the partial apply"
-# No AWS-side refusal makes this update fail AFTER UpdateNamespace: the handler
-# validates every field (an aws:-prefixed tag included) before it writes
-# (measured). A killed deploy is the case the write-ahead exists for anyway: it
-# writes no journal and no failure save, so the record on disk is the one saved
-# ahead. The kill lands at cdkd's first Cloud Control status poll: the update
-# request was accepted (its handler then runs to completion in AWS, so the
-# rotated password goes live), and cdkd has not recorded it. Killing on the
-# namespace leaving AVAILABLE instead raced the update's completion (measured).
+# Kill at the first Cloud Control status poll; waiting for the namespace to leave AVAILABLE races
+# completion.
 V3_NOW="$(current_version)"
 V4="$(rotate)"
 ns_available
@@ -397,9 +339,7 @@ wait "${P6_PID}" 2>/dev/null || true
 grep -qF 'UPDATE Ns: SUCCESS' "${LOG_DIR}/p6.log" \
   && { echo "FAIL: premise: the update completed before the kill" >&2; exit 1; }
 echo "    OK: killed the deploy with the update in flight in Cloud Control"
-# The premise, from the record: the kill landed before cdkd recorded the update.
 expect_recorded "premise and guard: the record on disk is the one written ahead (no version)" ""
-# The update kept running in AWS after the kill: the rotated password is live.
 ns_available
 expect_login "premise: AWS applied the rotated password before the kill"
 BODY="$(state_body)" || { echo "FAIL: could not read ${STATE_KEY}" >&2; exit 1; }
@@ -411,7 +351,6 @@ echo "    OK: AdminUserPassword is not unsettled (the write-ahead alone guards t
 assert_gone "a rollback journal exists, so the journal arm, not the write-ahead, would re-send" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}" --region "${REGION}"
 echo "    OK: the kill wrote no journal"
-# The killed run's own lock (expiresAt in the future) would refuse the next deploy.
 node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --yes >/dev/null
 stage_back "${V3_NOW}"
 expect_deploy p6b eight
@@ -422,7 +361,6 @@ expect_login "login at the moved-back version after the partial apply"
 echo "==> Phase 7: a record an older cdkd wrote (no attestation) -- the first deploy re-sends"
 expect_deploy p7 nine
 expect_skipped p7
-# rewrite_state <node expression over st>: edit state.json in place (an older binary's shape).
 rewrite_state() {
   local body
   body="$(state_body)" || { echo "FAIL: could not read ${STATE_KEY}" >&2; exit 1; }
@@ -431,7 +369,6 @@ rewrite_state() {
     >"${LOG_DIR}/legacy-state.json"
   aws s3 cp "${LOG_DIR}/legacy-state.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" >/dev/null
 }
-# 7a: a plain singleton (a v12-v17 binary's write): the attestation stripped.
 rewrite_state 'let n=0;for(const e of Object.values(st.resources?.Ns?.referenceProvenance??{})){if(e&&e.versionsSent){delete e.versionsSent;n++}}st.version=17;return n'
 P7A_START="$(date -u +%s)"
 expect_deploy p7a ten
@@ -441,9 +378,6 @@ P7B_START="$(date -u +%s)"
 expect_deploy p7b eleven
 P7B_END="$(date -u +%s)"
 expect_skipped p7b
-# 7c: a v11 record (no referenceProvenance at all). The version label stays
-# what it is: every reader keys on the FIELD (absent = the v11 path), never on
-# `version`, so the record body is exactly what a v11 binary left.
 rewrite_state 'const r=st.resources?.Ns;if(!r||r.referenceProvenance===undefined)return 0;delete r.referenceProvenance;st.version=17;return 1'
 P7C_START="$(date -u +%s)"
 expect_deploy p7c twelve
@@ -465,7 +399,7 @@ for log in p1 p2 p3 p4 p5 p5b p6 p6b p7 p7a p7b p7c p7d p9; do no_plaintext_in "
 echo "    OK: no log carries the secret's current plaintext"
 
 echo "==> Phase 8: CloudTrail -- re-sends recorded, the left-out windows hold none"
-# The LAST re-send is the anchor: once it is delivered, every earlier window is.
+# Wait for the LAST re-send in CloudTrail: once it is delivered, every earlier window is too.
 P9_CALLS=0
 for _ in $(seq 1 40); do
   P9_CALLS="$(password_calls "${P9_START}" "${P9_END}")"
@@ -501,7 +435,7 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 trap - EXIT INT TERM
 cleanup
-# AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
+# Must run AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-write-only-secret-version state teardown"
 echo "[verify] PASS -- an unchanged secret-referenced password is left out only at its attested version (go-to-k/cdkd#6824)"

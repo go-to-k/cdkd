@@ -5,34 +5,13 @@ import { SNSClient } from '@aws-sdk/client-sns';
 import { describeWireCases } from './sdk-wire-harness.js';
 import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 
-// The client classes the thirteenth batch reaches (`sdk-wire-cases-13.ts`),
-// wrapped as in `sdk-wire-coverage.test.ts`.
-//
-// - `ApiGatewayProvider` takes its shared client from `getAwsClients().apiGateway`
-//   and builds its own `CreateAuthorizer` / `CreateDeployment` client. That create
-//   client is paced (`withApiGatewayPacing`, 8 calls/s per Region), which would
-//   only slow the probes down: the pacing is left out.
-// - `CognitoUserPoolProvider` builds its own clients (a create client among them).
-// - `S3BucketProvider` takes its shared client from `getAwsClients().s3` and
-//   builds its own `CreateBucket` client in that client's region, so
-//   `getAwsClients` answers an `eu-west-1` client: outside us-east-1 `create()`
-//   sends no `GetBucketLocation` pre-flight.
-// - `NestedStackProvider` builds no client: its wire is the child engine's, one
-//   SNS topic. The topic provider reads its client through `getAwsClients()`;
-//   STS answers the caller identity its ARN needs, and `DescribeType` (the child
-//   diff's create-only lookup) is refused, so the engine reads the committed
-//   create-only snapshot.
+// API Gateway pacing is left out for speed; `eu-west-1` avoids S3's `GetBucketLocation`; refused
+// `DescribeType` uses the committed snapshot.
 const { wrap, wrapS3 } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),
-  // S3 carries members where the harness's capture does not look, so the S3
-  // wrapper moves them into view: the bucket NAME is in the virtual host (path
-  // style puts it in the captured path), and several members are `x-amz-*`
-  // headers (`CreateBucket`'s `ObjectLockEnabledForBucket`, the lifecycle Put's
-  // `TransitionDefaultMinimumObjectSize`), which are copied into the captured
-  // query. That runs at the `build` step ahead of the capture, before signing,
-  // so only the request's own members are there; the SDK's checksum and
-  // user-agent headers are left out.
+  // The capture misses host and headers: path style puts the bucket in the path; `x-amz-*` member
+  // headers are copied into the query at `build`, before signing.
   wrapS3: async (orig: () => Promise<Record<string, unknown>>) => {
     const mod = (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), 'S3Client');
     const Base = mod['S3Client'] as new (config: Record<string, unknown>) => {
@@ -74,7 +53,6 @@ vi.mock('../../../src/utils/apigateway-pacing.js', async (orig) => ({
   withApiGatewayPacing: <T>(client: T): T => client,
 }));
 
-// The nested stack's child engine logs and renders progress: both are silenced.
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
@@ -119,10 +97,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({ getAwsClients: () => clien
 
 import { CASES_13, describeCognitoExtras } from './sdk-wire-cases-13.js';
 
-// The S3 bucket's every-property bag probes every path of 19 nested
-// configurations, each through a create and both update directions: a
-// CPU-bound enumeration of ~4.5 s alone, past Vitest's 5 s default under a
-// loaded CI runner.
+// The S3 bucket bag's CPU-bound enumeration can exceed Vitest's 5 s default on loaded CI.
 vi.setConfig({ testTimeout: CONTENDED_CASE_TIMEOUT_MS });
 
 describe('SDK wire coverage (batch 13)', () => {

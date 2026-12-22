@@ -1,20 +1,3 @@
-/**
- * Rollback-executor consumption of `{ outcome: 'partial' }` (issue
- * [#1819](https://github.com/go-to-k/cdkd/issues/1819)) — the UPDATE-side twin
- * of `rollback-executor-delete-skipped.test.ts`.
- *
- * Both of this file's arms were entirely unfenced when the channel landed: the
- * whole partial branch could be deleted from either and the full suite stayed
- * green. That is the same silence the channel exists to end, and a rollback is
- * where it costs most — it runs during an already-failing deploy, so the user
- * is least able to go hunting for an untracked resource.
- *
- * The distinction pinned below: a partial revert is NOT a failure. The resource
- * IS back at its previous state, so `failures` stays 0 and the row still emits
- * `ROLLBACK_RESOURCE_SUCCEEDED` — what is in doubt is the thing the update was
- * supposed to retire, which rides out on `warnings` and the event's `reason`.
- */
-
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   replayRollback,
@@ -85,8 +68,8 @@ function makeCtx(provider: { update?: unknown; delete?: unknown; create?: unknow
   return { ctx, events };
 }
 
-// The previous properties must DIFFER from the live ones, or the revert arm
-// short-circuits (nothing to restore) and `update()` is never called at all.
+// Previous properties must differ from the live ones, or the revert short-circuits and never calls
+// `update()`.
 function updateOp(): CompletedOperation[] {
   return [
     {
@@ -113,20 +96,8 @@ describe('rollback executor — a provider-reported partial update (#1819)', () 
     const result = await replayRollback(updateOp(), state, 'S', ctx);
 
     expect(update).toHaveBeenCalledOnce();
-    // The revert itself worked — the resource IS back at its previous state,
-    // so this must NOT be counted as a failure or the journal segment would
-    // stop popping over a rollback that actually happened.
     expect(result.failures).toBe(0);
     expect(events.map((e) => e.eventType)).toContain('ROLLBACK_RESOURCE_SUCCEEDED');
-    // ...and the survivor is announced and DURABLE. A rollback runs during a
-    // failing deploy, so the log line is the least likely thing the user keeps.
-    //
-    // Deliberately NOT counted in `result.warnings`: that maps to
-    // PartialFailureError and exit 2, and this rollback fully succeeded --
-    // calling it "skipped/unrecoverable" would be false. Matches the file's own
-    // precedent for the stateful reverse-replacement advisory. The exit-code
-    // rule for "left something behind" is issue #1960's to make, across deploy
-    // and rollback together.
     expect(result.warnings).toBe(0);
     expect(warnings.join('\n')).toContain('partial (');
     expect(warnings.join('\n')).toContain(PARTIAL_REASON);
@@ -166,11 +137,7 @@ describe('rollback executor — a provider-reported partial update (#1819)', () 
 
     const result = await replayFailedOperations(failed, state, 'S', ctx);
 
-    // This arm was missed entirely when the channel landed, so `cdkd rollback
-    // --revert-failed` printed "reverted successfully" over a stranded
-    // resource -- on the command a user reaches for when things already broke.
     expect(warnings.join('\n')).toContain('partial (');
-    // Same call as the revert arm above: reported, not counted.
     expect(result.warnings).toBe(0);
     expect(events.find((e) => e.eventType === 'ROLLBACK_RESOURCE_SUCCEEDED')?.reason).toBe(
       PARTIAL_REASON

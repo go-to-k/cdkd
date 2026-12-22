@@ -1,36 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — EC2 instance fan-out vs the dense IAM-propagation retry
-# (issue #1292).
-#
-# Deploys TEN t3.nano instances that share ONE freshly-named IAM instance
-# profile, so all ten RunInstances retry loops overlap the same cold
-# EC2-view-of-IAM propagation window. The #1292 arithmetic says the retry
-# traffic alone (~0.54 req/s per instance) exceeds the RunInstances token
-# refill (~2 req/s) above ~4 concurrent instances; the throttle-aware
-# backoff + the `sawPropagation` budget latch are SUPPOSED to keep that a
-# slowdown rather than a failure. This fixture is the empirical answer:
-# the deploy must CONVERGE (all ten instances created, zero errors), and
-# the log evidence (propagation retries seen; throttles seen or not) plus
-# the wall clock are reported for the issue record.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
-# BSD-safe (macOS): no `grep -P`, no `date -d`.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: without a description, "command not found" would match the not-found pattern
+# and pass the check.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -60,7 +32,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Cold-path key: fresh IAM role / instance-profile names on every run.
+# Fresh IAM names every run keep propagation cold.
 SUFFIX="$(date +%s)"
 INSTANCE_IDS=""
 
@@ -68,23 +40,18 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
-    # Do NOT silence stderr — a partial failure must be visible so we never
-    # leak ten billing instances.
+    # Keep stderr visible: a partial failure must not silently leak ten billing instances.
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" \
       --yes
   fi
   if [ -n "${INSTANCE_IDS}" ]; then
-    # Belt-and-suspenders in case state destroy could not reach them.
     aws ec2 terminate-instances --instance-ids ${INSTANCE_IDS} \
       --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # A mid-deploy interrupt can leave instances that RunInstances created but
-  # the incremental state write had not persisted yet (so state destroy
-  # cannot see them and INSTANCE_IDS is still empty). Every launched
-  # instance carries the suffix-unique profile from birth, so sweep by the
-  # profile association before deleting the IAM pair.
+  # An interrupt can leave instances missing from state: sweep them by the suffix-unique profile
+  # before deleting the IAM pair.
   ORPHAN_IDS="$(aws ec2 describe-iam-instance-profile-associations \
     --filters "Name=state,Values=associated,associating" --region "${REGION}" \
     --query "IamInstanceProfileAssociations[?contains(IamInstanceProfile.Arn, \`fanout-prof-${SUFFIX}\`)].InstanceId" \
@@ -128,8 +95,7 @@ DEPLOY_LOG="$(mktemp)"
 
 echo "==> Phase 1: cold fan-out deploy (suffix=${SUFFIX}, 10 x t3.nano, one fresh profile)"
 DEPLOY_START="$(date +%s)"
-# --verbose so the propagation-retry and throttle log lines are observable;
-# default wait mode (the propagation retry rides the create path either way).
+# `--verbose` exposes the propagation-retry and throttle log lines counted below.
 DEPLOY_RC=0
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -144,7 +110,6 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
 fi
 echo "    deploy wall clock: $((DEPLOY_END - DEPLOY_START))s"
 
-# --- Evidence for the #1292 record (informational, never a failure) --------
 PROPAGATION_HITS="$(grep -ci 'Invalid IAM Instance Profile' "${DEPLOY_LOG}" || true)"
 THROTTLE_HITS="$(grep -ciE 'Rate exceeded|RequestLimitExceeded' "${DEPLOY_LOG}" || true)"
 echo "    propagation-retry log lines: ${PROPAGATION_HITS}"

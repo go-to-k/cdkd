@@ -1,29 +1,6 @@
 #!/usr/bin/env bash
-# Integration test: the API Gateway account's CloudWatch role across destroy
-# and redeploy (issue #5064, the user report behind it).
-#
-# `new apigateway.RestApi(..., { cloudWatchRole: true })` declares an
-# `AWS::IAM::Role` and an `AWS::ApiGateway::Account`, both `DeletionPolicy:
-# Retain` (CDK's default). `cdkd destroy` keeps them in AWS, as CloudFormation
-# does. A released cdkd names the role `{stack}-{logicalId}`, so the next deploy
-# of the same app asks IAM for the name the kept role still holds.
-#
-# Phases:
-#   A (premise, released @go-to-k/cdkd@0.301.12): deploy, destroy (the role is
-#     kept), redeploy -> FAILS on the IAM name the kept role holds.
-#   B (this build): a fresh deploy, destroy (the role is kept and still exists),
-#     redeploy -> succeeds: the new role's name differs from the kept one, the
-#     account's cloudwatchRoleArn points at the new role, and neither the
-#     destroy (which names the kept role) nor the redeploy warns.
-#   C (teardown): every kept role is deleted by direct IAM calls, and the
-#     account's cloudwatchRoleArn is put back to what it was before the run.
-#
-# The API Gateway account setting is ONE per account and region: this fixture
-# must not run beside another fixture that sets it (README.md).
-#
-# Env:
-#   STATE_BUCKET — required
-#   AWS_REGION   — defaults to us-east-1
+# The API Gateway account setting is one per region: do not run beside another fixture that sets
+# it.
 
 set -euo pipefail
 
@@ -31,16 +8,8 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a shell "command not found" from matching the not-found
+# signature.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +30,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 . ../s3-versions.sh
 
@@ -72,7 +40,7 @@ REL_PREFIX="$(s3_stack_prefix "${REL_STACK}" "${REGION}")"
 NEW_PREFIX="$(s3_stack_prefix "${NEW_STACK}" "${REGION}")"
 ROLE_ID="ApiCloudWatchRole73EC6FC4"
 
-# The last released cdkd before #5064 when this fixture was written.
+# Pinned release that predates the role-name fix; the premise phase needs it, so do not bump.
 REL_CDKD_VERSION="0.301.12"
 REL_TMPDIR=""
 REL_BIN=""
@@ -80,12 +48,10 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 STATE_FILE=""
 DEPLOY_LOG=""
-# The account's cloudwatchRoleArn before the run ("" = unset); "__unread__"
-# until the preflight read it, so a cleanup before that touches nothing.
+# "" = no role was set; "__unread__" = not read yet, so cleanup must not touch the account.
 PREFLIGHT_ARN="__unread__"
 
-# Every IAM role this fixture's stacks created: the two stack names followed by
-# `-`. A peer run of this fixture shares them (README.md: run it solo).
+# Matches roles by stack-name prefix, which a peer run of this fixture shares: run it solo.
 fixture_roles() { # prints one role name per line — strict: a failed listing fails, never reads as none
   local names
   names="$(aws iam list-roles \
@@ -106,10 +72,7 @@ delete_role() { # <role name> — best effort: its managed and inline policies, 
     aws iam delete-role --role-name "$1" >/dev/null 2>&1
     true )
 }
-# What the account is restored to: PREFLIGHT_ARN while its role still exists,
-# else unset. API Gateway checks the role on update-account, and another
-# fixture that set the account may have deleted its role since; an empty value
-# is what cdkd's own Account delete sends (apigateway-provider.ts).
+# API Gateway checks the role on update-account, so a since-deleted role is restored as unset.
 restore_target() { # prints the value — strict
   local role
   case "${PREFLIGHT_ARN}" in
@@ -134,8 +97,6 @@ cleanup() {
   rc=$?
   set +eu
   echo "==> cleanup (rc=${rc})"
-  # The fixture's two stack names, exactly: an empty or other value refuses
-  # (the role sweep below lists by these names).
   case "${REL_STACK}:${NEW_STACK}" in
     CdkdApigwCwRoleRel:CdkdApigwCwRoleNew) ;;
     *)
@@ -152,12 +113,12 @@ cleanup() {
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     done
   fi
-  # The account first, so it never points at a role deleted below.
+  # Restore the account first, so it never points at a role deleted below.
   [ "${PREFLIGHT_ARN}" != "__unread__" ] && restore_account
   for role in $(fixture_roles 2>/dev/null); do
     delete_role "${role}"
   done
-  # NONCURRENT only: a failed run may still need the current state.json.
+  # Noncurrent only: a failed run may still need the current state.json.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${REL_PREFIX:-}" noncurrent || true
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${NEW_PREFIX:-}" noncurrent || true
   if [ -n "${REL_TMPDIR}" ] && [ -d "${REL_TMPDIR}" ]; then
@@ -180,8 +141,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
-
-# --- helpers ----------------------------------------------------------------
 
 pass() { echo "    OK: $1"; }
 fail() {
@@ -244,9 +203,6 @@ destroy_stack() { # <expect> <label> <binary> <stack>
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 }
 
-# A line of cdkd's output, with a sentinel: <needle> must appear, and when the
-# <sentinel> (an independent marker of the same message) is present without
-# it, the wording drifted.
 assert_log_has() { # <label> <needle> [sentinel]
   if grep -qF -- "$2" "${DEPLOY_LOG}"; then
     pass "$1: output names '$2'"
@@ -258,8 +214,6 @@ assert_log_has() { # <label> <needle> [sentinel]
   tail -60 "${DEPLOY_LOG}" >&2
   fail "$1: output lacks '$2'"
 }
-
-# ---------------------------------------------------------------------------
 
 echo "==> Installing fixture deps"
 if [ ! -d node_modules ]; then
@@ -276,8 +230,6 @@ echo "==> Preflight: the account's CloudWatch role setting"
 PREFLIGHT_ARN="$(account_role_arn)" || fail "preflight: could not read the API Gateway account"
 case "${PREFLIGHT_ARN}" in
   */"${REL_STACK}"-* | */"${NEW_STACK}"-*)
-    # An earlier run of this fixture died before restoring it: the role it
-    # names is this fixture's and was just deleted by the pre-run cleanup.
     echo "    the account names a role an earlier run of this fixture left; it is restored to unset"
     PREFLIGHT_ARN=""
     restore_account || fail "preflight: could not clear the account's role"
@@ -301,15 +253,12 @@ destroy_stack ok "A2 released destroy" "${REL_BIN}" "${REL_STACK}"
 assert_role_exists "A2 (DeletionPolicy: Retain)" "${A_ROLE}"
 deploy_stack fail "A3 released redeploy" "${REL_BIN}" "${REL_STACK}"
 assert_log_has "A3: the role's create collides with the kept role" "${A_ROLE}" "already exists"
-# One line must carry both: a failure of another resource whose log also
-# prints the role name is not the premise.
+# One line must carry both, or another resource's failure could pass as the name collision.
 if ! grep -F -- "${A_ROLE}" "${DEPLOY_LOG}" | grep -qiE 'EntityAlreadyExists|already exists'; then
   tail -60 "${DEPLOY_LOG}" >&2
   fail "A3: the failure is not the IAM name collision"
 fi
 pass "A3: the redeploy fails on the IAM name the kept role holds (the premise holds)"
-# The failed redeploy rolled its creates back; whatever record it left is
-# cleared here, and the state must then be gone.
 destroy_stack any "A4 released destroy after the failed redeploy" "${REL_BIN}" "${REL_STACK}"
 node "${LOCAL_DIST}" state destroy "${REL_STACK}" \
   --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 || true

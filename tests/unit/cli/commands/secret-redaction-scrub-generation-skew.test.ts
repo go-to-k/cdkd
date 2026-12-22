@@ -13,9 +13,8 @@ vi.mock('../../../../src/utils/logger.js', () => ({
   }),
 }));
 
-// The DEPLOYED reference, which is what state holds.
 const EXPR_PREV = '{{resolve:secretsmanager:app/db:SecretString:password:AWSPREVIOUS}}';
-// The reference the user has just edited in and has NOT deployed yet.
+// Edited into the template but not yet deployed.
 const EXPR_CURR = '{{resolve:secretsmanager:app/db:SecretString:password:AWSCURRENT}}';
 const PLAINTEXT = 'super-secret-plaintext-value';
 
@@ -62,32 +61,23 @@ function makeStackInfo(): {
     dependencyNames: [],
     template: {
       Resources: {
-        // Already redacted, but onto the PREVIOUSLY deployed reference.
         Clean: {
           Type: 'AWS::Lambda::Function',
           Properties: { Environment: { Variables: { SECRET: EXPR_CURR } } },
         },
-        // Written by an old binary: genuinely holds the plaintext.
         Leaky: {
           Type: 'AWS::Lambda::Function',
           Properties: {
             Environment: { Variables: { SECRET: EXPR_CURR } },
-            // A LIST whose elements carry no identity field, so only positional
-            // descent could walk it — and positional descent is exactly what a
-            // persisted state bag walked against today's template must not do.
+            // List elements carry no identity field, so only positional descent could walk them.
             Args: [EXPR_CURR, 'literal'],
           },
         },
       },
       Outputs: {
         Exposed: { Value: EXPR_CURR },
-        // A LIST-valued output. The template side is an `Fn::GetAtt` because
-        // CloudFormation requires an Output `Value` to be a string or an
-        // intrinsic — it is never a literal array — while `state.outputs` is
-        // NOT coerced to string, so the persisted side really is a JSON array.
-        // That asymmetry is the whole shape, and an earlier draft of this
-        // fixture used an array on BOTH sides, which CloudFormation cannot
-        // produce.
+        // The template side must be an intrinsic (CloudFormation forbids a literal array);
+        // `state.outputs` can hold an array.
         ExposedList: { Value: { 'Fn::GetAtt': ['Leaky', 'Things'] } },
       },
     },
@@ -99,15 +89,6 @@ function envOf(state: StackState, logicalId: string): Record<string, unknown> {
   return (props['Environment'] as Record<string, unknown>)['Variables'] as Record<string, unknown>;
 }
 
-/**
- * Issue #1917, from the CALLER that must NOT change — `cdkd scrub`.
- *
- * The module-level matrix pins what each `PathSourceRules` constant does; this
- * pins which one `scrub.ts` actually passes. They are different failures: the
- * fix can be undone either by flipping a flag on a constant or by handing this
- * command the neighbouring constant, which agrees with the right one on both
- * older flags and differs only on the one that matters here.
- */
 describe('cdkd scrub - generation skew between state and template (issue #1917)', () => {
   let stateBackend: {
     getState: ReturnType<typeof vi.fn>;
@@ -135,16 +116,9 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
           resourceType: 'AWS::Lambda::Function',
           properties: {
             Environment: { Variables: { SECRET: PLAINTEXT } },
-            // State holds the same two values in the OTHER order — which a
-            // persisted bag legitimately can, since it was written by an older
-            // pass rather than produced by resolving today's template.
+            // The order is deliberately reversed relative to the template.
             Args: ['literal', PLAINTEXT],
           },
-          // The drift baseline still holds the DEPLOYED reference while the
-          // template has moved on. Scrub repositions `properties` onto
-          // EXPR_CURR first, so by the time the observed walk runs, the
-          // "record's own properties" it falls back to are a generation ahead
-          // of this bag.
           observedProperties: { Environment: { Variables: { SECRET: EXPR_PREV } } },
         },
       },
@@ -174,25 +148,12 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
 
     const saved = stateBackend.saveState.mock.calls.at(-1)![2] as StackState;
 
-    // The skewed record holds no plaintext, so scrub must not touch it.
-    // Rewriting it onto EXPR_CURR would make the next deploy compare
-    // expression-vs-expression, see NO_CHANGE, and never push the edited
-    // reference to AWS.
     expect(envOf(saved, 'Clean')['SECRET']).toBe(EXPR_PREV);
-    // Same argument for outputs, which take the same bag/source generations.
     expect(saved.outputs['Exposed']).toBe(EXPR_PREV);
-    // ...and the record that really did leak is still cleaned, so the
-    // assertions above are not passing because scrub did nothing at all.
     expect(envOf(saved, 'Leaky')['SECRET']).toBe(EXPR_CURR);
     expect(JSON.stringify(saved)).not.toContain(PLAINTEXT);
   });
 
-  // Pins `descendArrays: false` on this walk, which nothing else here would
-  // notice: a persisted state bag and today's template can hold the same list
-  // in different ORDERS, so descending it by index rewrites element 0 — a plain
-  // LITERAL — into the secret's expression, and leaves the real plaintext at
-  // element 1 to be caught only by the value scan. Both halves of the expected
-  // array matter: the literal must survive AND the plaintext must go.
   it('does not walk a list-valued property POSITIONALLY against the template', async () => {
     await scrubStack(makeStackInfo() as never, 'us-east-1', stateBackend as never, lockManager as never, {
       dryRun: false,
@@ -203,18 +164,6 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
     expect(saved.resources['Leaky']!.properties['Args']).toEqual(['literal', EXPR_CURR]);
   });
 
-  // `outputs` reaches `redactSecretsForState` through its OWN call site, with
-  // its own source bag, so it needs its own case even though `properties` is
-  // covered above. A list-valued output is redacted element-wise by the VALUE
-  // scan: the template side is an intrinsic OBJECT, so the array arm is never
-  // reached and no positional or keyed descent is involved at all.
-  //
-  // Deliberately NOT a fence on which rules constant this call site passes.
-  // `TEMPLATE_DERIVED_RULES` and `TEMPLATE_SOURCED_RULES` differ only on
-  // `descendArrays`, and that flag cannot fire against an intrinsic source —
-  // measured byte-identical across every shape a CloudFormation Output can
-  // take. A fixture that DID discriminate them would have to put a literal
-  // array on the template side, which is not a template CloudFormation accepts.
   it('redacts a list-valued OUTPUT element-wise', async () => {
     await scrubStack(makeStackInfo() as never, 'us-east-1', stateBackend as never, lockManager as never, {
       dryRun: false,
@@ -226,13 +175,6 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
     expect(JSON.stringify(saved.outputs)).not.toContain(PLAINTEXT);
   });
 
-  // The same rule one field over, and it is a SEPARATE binding: the observed
-  // walk's rules are DERIVED inside `scrubResourceRecord` from whether a source
-  // bag was passed, and that derivation is right for every caller except this
-  // one. Scrub has already moved `properties` to another generation by then, so
-  // it must override — otherwise the drift baseline is rewritten onto a
-  // reference the stack may never have deployed, and `cdkd drift --revert`
-  // pushes that to AWS.
   it('leaves an observed BASELINE expression alone when the template has moved on', async () => {
     await scrubStack(makeStackInfo() as never, 'us-east-1', stateBackend as never, lockManager as never, {
       dryRun: false,
@@ -248,10 +190,6 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
     expect(vars['SECRET']).toBe(EXPR_PREV);
   });
 
-  // ...and the half that must keep working, or the fix above would be a
-  // regression rather than a correction: a legacy PLAINTEXT baseline is still
-  // cleaned. That is what the retained `trustAnyExpression` buys, and it is why
-  // scrub does not simply pass the template-sourced constant here.
   it('still cleans a legacy PLAINTEXT observed baseline', async () => {
     const state = makeState();
     state.resources['Leaky']!.observedProperties = {
@@ -276,10 +214,7 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
 
   it('reports no change when the ONLY difference is the undeployed skew', async () => {
     const state = makeState();
-    // Bring every OTHER field to what a clean scrub would leave, so the skew is
-    // genuinely the only difference. Without this the list fields added for the
-    // positional-descent cases above would carry plaintext and the count would
-    // be non-zero for a reason this case is not about.
+    // Clean every other field too, so the generation skew is the only difference.
     (
       (state.resources['Leaky']!.properties['Environment'] as Record<string, unknown>)[
         'Variables'
@@ -300,7 +235,6 @@ describe('cdkd scrub - generation skew between state and template (issue #1917)'
       { dryRun: false, logger }
     );
 
-    // A `--dry-run --fail` CI gate reads this count as "plaintext found".
     expect(res.recordsChanged).toBe(0);
     expect(stateBackend.saveState).not.toHaveBeenCalled();
   });

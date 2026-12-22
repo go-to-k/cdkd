@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-cloudfront integ test (no AWS, no Docker)
-#
-# Serves a static-site CloudFront distribution locally via cdkd's inherited
-# `start-cloudfront` command (from cdk-local): an S3 origin whose content is
-# the BucketDeployment source asset resolved out of the cloud assembly + two
-# CloudFront Functions (a viewer-request rewrite and a viewer-response header
-# stamp). Asserts the full pipeline end to end:
-#   - GET /        -> 200, default root object (index.html), and the
-#                     viewer-response function's x-cdkd-fixture header.
-#   - GET /foo     -> the viewer-request function rewrites it to
-#                     /foo/index.html and the S3 origin serves that key.
-#   - GET /missing -> the 403 -> /404.html (200) CustomErrorResponse fires
-#                     (the SPA fallback for a missing key).
-#   - --watch      -> editing the site source re-synths + swaps the routing
-#                     model under the live socket; the new content is served.
-#   - SIGTERM frees the listening port.
-#   - a copy of the assembly whose BucketDeployment source points outside it
-#     is refused instead of served (go-to-k/cdkd#3597).
-#
-#     bash tests/integration/local-start-cloudfront/verify.sh
 
 set -euo pipefail
 
@@ -85,34 +65,22 @@ for _ in $(seq 1 120); do
 done
 [[ "${BOOTED}" -eq 1 ]] || fail "server did not print its ready banner in time"
 
-# ---------------------------------------------------------------------------
-# 1. Default root object + viewer-response header.
-# ---------------------------------------------------------------------------
 echo "==> GET / (default root object + viewer-response header)"
 ROOT_HEADERS=$(curl -fsS -D - -o "${ROOT_BODY}" "${BASE}/") || fail "GET / failed"
 grep -qi "root page" "${ROOT_BODY}" || fail "GET / did not serve the root index.html"
 grep -qi "x-cdkd-fixture: start-cloudfront" <<<"${ROOT_HEADERS}" \
   || fail "viewer-response function header x-cdkd-fixture not present on GET /"
 
-# ---------------------------------------------------------------------------
-# 2. viewer-request rewrite: /foo -> /foo/index.html.
-# ---------------------------------------------------------------------------
 echo "==> GET /foo (viewer-request rewrite -> /foo/index.html)"
 FOO_BODY=$(curl -fsS "${BASE}/foo") || fail "GET /foo failed"
 grep -qi "foo page" <<<"${FOO_BODY}" \
   || fail "viewer-request rewrite did not resolve /foo to /foo/index.html"
 
-# ---------------------------------------------------------------------------
-# 3. CustomErrorResponses SPA fallback: missing key -> 403 -> /404.html (200).
-# ---------------------------------------------------------------------------
 echo "==> GET /does-not-exist (403 -> /404.html (200) SPA fallback)"
 MISS_STATUS=$(curl -s -o "${MISS_BODY}" -w '%{http_code}' "${BASE}/does-not-exist") || true
 [[ "${MISS_STATUS}" == "200" ]] || fail "missing key did not return the custom-error 200 (got ${MISS_STATUS})"
 grep -qi "spa fallback" "${MISS_BODY}" || fail "missing key did not serve the /404.html custom-error page"
 
-# ---------------------------------------------------------------------------
-# 4. --watch: edit the site source, expect the new content served after reload.
-# ---------------------------------------------------------------------------
 echo "==> --watch: edit site/index.html and expect the reload to serve it"
 cp site/index.html site/index.html.bak
 printf '<!doctype html><html><body><h1>reloaded root</h1></body></html>\n' > site/index.html
@@ -124,9 +92,6 @@ done
 mv -f site/index.html.bak site/index.html
 [[ "${RELOADED}" -eq 1 ]] || fail "--watch did not serve the edited site content after a reload"
 
-# ---------------------------------------------------------------------------
-# 5. Teardown frees the port.
-# ---------------------------------------------------------------------------
 echo "==> SIGTERM and verify the port is freed"
 kill -TERM "${CDKD_PID}" 2>/dev/null || true
 for _ in $(seq 1 40); do
@@ -138,13 +103,7 @@ CDKD_PID=""
 sleep 0.5
 if lsof -ti "tcp:${PORT}" >/dev/null 2>&1; then fail "port ${PORT} still bound after shutdown"; fi
 
-# ---------------------------------------------------------------------------
-# 6. An S3 origin escaping the assembly is refused (go-to-k/cdkd#3597).
-# ---------------------------------------------------------------------------
-# A copy of the assembly the boot above synthesized, with every directory file
-# asset (the BucketDeployment source among them) pointed at `../victim`: a
-# sibling of the copy holding a page of its own, so an origin that FOLLOWED the
-# escape would serve it.
+# `../victim` holds its own page, so an origin that followed the escape would serve it.
 echo "==> A BucketDeployment source escaping the assembly is refused"
 TAMPER_DIR=$(mktemp -d)
 cp -R cdk.out "${TAMPER_DIR}/cdk.out"

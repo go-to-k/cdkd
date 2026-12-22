@@ -1,48 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd refactor` moving resources between stacks (go-to-k/cdkd#5202).
-#
-# Generation "a": the table (explicit name, holds a data item) and the queue
-# (cdkd-generated name) live in CdkdRefactorMoveSource. Generation "b"
-# (CDKD_TEST_UPDATE=true) declares them in CdkdRefactorMoveDest instead, and the
-# source's SSM parameter imports them across stacks. Without a refactor the
-# source's deploy deletes both and the destination's creates new ones. With
-# `cdkd refactor --all` both records move, and `cdkd deploy --all` keeps them.
-#
-# The run uses a NON-default --state-prefix.
-#
-# Phases:
-#   1. Deploy generation "a" (both stacks); record physical ids; write an item.
-#   2. Under generation "b":
-#      a. `cdkd refactor --all --dry-run` plans both moves, writes nothing.
-#      b. The records a refactor KILLED mid-move leaves are written by hand
-#         (go-to-k/cdkd#5212): the table after the first write, the queue
-#         after the second.
-#      c. `cdkd deploy` / `cdkd destroy` of the source refuse and `cdkd diff`
-#         exits 3; the table and its item are untouched.
-#      d. `cdkd refactor --all --yes` finishes both moves.
-#      e. The destination holds them under the same physical ids; the source
-#         holds neither and records no unfinished move.
-#      f. `cdkd deploy --all` keeps every physical id, the queue's creation
-#         time, the data item and the parameter's Version.
-#      g. `cdkd diff --all --fail` reports no change.
-#   3. Destroy both stacks; everything and both state records are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -83,7 +41,6 @@ cdkd() { node "${LOCAL_DIST}" "$@"; }
 
 STATE_FLAGS=(--state-bucket "${STATE_BUCKET:-}" --state-prefix "${PREFIX}" --region "${REGION}")
 
-# A state object's ETag (quotes included), or "absent".
 state_etag() { # usage: state_etag <key>
   local out
   if out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "$1" \
@@ -99,7 +56,6 @@ state_etag() { # usage: state_etag <key>
   return 1
 }
 
-# The physical id of the ONE state resource whose logical id starts with $1.
 physical_id_of() { # usage: physical_id_of <logical-id-prefix> <resources-listing>
   local matches
   matches="$(printf '%s\n' "$2" | awk -v p="$1" 'index($1, p) == 1 { print $3 }')"
@@ -110,7 +66,6 @@ physical_id_of() { # usage: physical_id_of <logical-id-prefix> <resources-listin
   printf '%s' "${matches}"
 }
 
-# The logical id of the ONE state resource whose logical id starts with $1.
 logical_id_of() { # usage: logical_id_of <logical-id-prefix> <resources-listing>
   local matches
   matches="$(printf '%s\n' "$2" | awk -v p="$1" 'index($1, p) == 1 { print $1 }')"
@@ -194,7 +149,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy generation "a" ------------------------------------------
 echo "==> Phase 1: deploy generation a"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy --all \
   --state-bucket "${STATE_BUCKET}" --state-prefix "${PREFIX}" --region "${REGION}" --yes
@@ -215,7 +169,6 @@ PARAM_VERSION_A="$(aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGI
 QUEUE_CREATED_A="$(aws sqs get-queue-attributes --queue-url "${QUEUE_PID}" --region "${REGION}" \
   --attribute-names CreatedTimestamp --query 'Attributes.CreatedTimestamp' --output text)"
 
-# --- Phase 2: generation "b" -------------------------------------------------
 export CDKD_TEST_UPDATE=true
 
 echo "==> Phase 2a0: diff --all names the stack each moved resource reappears in"
@@ -224,13 +177,10 @@ OUT_DIFF="$(cdkd diff --all "${STATE_FLAGS[@]}" 2>&1)"
 set -e
 printf '%s\n' "${OUT_DIFF}"
 for id in "${TABLE_ID}" "${QUEUE_ID}"; do
-  # Sentinel: the removal row must be there before its hint is judged.
   row="$(printf '%s\n' "${OUT_DIFF}" | grep -F "[-] ${id} (" || true)"
   [ -n "${row}" ] || { echo "FAIL: diff shows no removal row for ${id}" >&2; exit 1; }
   grep -qF "(moved to ${DST}." <<<"${row}" \
     || { echo "FAIL: the removal of ${id} does not name ${DST} (go-to-k/cdkd#5203)" >&2; exit 1; }
-  # The hint carries the typed --state-bucket / --state-prefix (go-to-k/cdkd#6265),
-  # so pasting it refactors THIS key space, not the default one (#7304).
   grep -qF "run 'cdkd refactor --state-bucket ${STATE_BUCKET} --state-prefix ${PREFIX}' to keep it)" <<<"${row}" \
     || { echo "FAIL: the hint for ${id} does not name cdkd refactor with the run's state flags" >&2; exit 1; }
 done
@@ -253,13 +203,6 @@ grep -q 'state was NOT written' <<<"${OUT_2A}" \
 [ "$(state_etag "${SRC_KEY}")" = "${SRC_ETAG}" ] || { echo "FAIL: source state changed during a dry run" >&2; exit 1; }
 [ "$(state_etag "${DST_KEY}")" = "${DST_ETAG}" ] || { echo "FAIL: destination state changed during a dry run" >&2; exit 1; }
 
-# --- Phase 2b: an interrupted move (go-to-k/cdkd#5212) ------------------------
-# Write, by hand, the records a refactor killed mid-move leaves. Both moves
-# are listed in the shared marker (the FIRST write of a move):
-#   - the table: interrupted right after that first write (the source neither
-#     marks nor drops it; the destination knows nothing);
-#   - the queue: interrupted after the destination write (the source marks
-#     and still holds it; the destination holds it too).
 echo "==> Phase 2b: simulate a refactor killed mid-move"
 DST_TABLE_ID="$(node -e '
   const t = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
@@ -312,7 +255,6 @@ set -e
 [ "${rc_diff}" -eq 3 ] || { echo "FAIL: diff of the source exited ${rc_diff}, not 3" >&2; exit 1; }
 [ "${rc_deploy_dst}" -ne 0 ] || { echo "FAIL: deploy of the destination ran over an unfinished move" >&2; exit 1; }
 [ "${rc_diff_dst}" -eq 3 ] || { echo "FAIL: diff of the destination exited ${rc_diff_dst}, not 3" >&2; exit 1; }
-# The destination must refuse BEFORE creating anything: no create was tried.
 for out in "${OUT_DEPLOY}" "${OUT_DEPLOY_DST}"; do
   if grep -qiE 'Failed to create|ResourceInUseException|already exists' <<<"${out}"; then
     echo "FAIL: a deploy tried to create a moved resource: ${out}" >&2
@@ -323,7 +265,6 @@ for out in "${OUT_DEPLOY}" "${OUT_DESTROY}" "${OUT_DEPLOY_DST}"; do
   grep -q "did not finish" <<<"${out}" \
     || { echo "FAIL: a refusal does not name the unfinished move: ${out}" >&2; exit 1; }
 done
-# Nothing was deleted: the table still answers, with its item.
 ITEM_2C="$(aws dynamodb get-item --table-name "${TABLE}" --region "${REGION}" \
   --key '{"pk":{"S":"keep-me"}}' --query 'Item.v.S' --output text)"
 [ "${ITEM_2C}" = "survives the move" ] || { echo "FAIL: the refused commands touched the table" >&2; exit 1; }
@@ -379,7 +320,6 @@ echo "    queue, table, data item and parameter Version unchanged"
 echo "==> Phase 2g: diff reports no change"
 cdkd diff --all "${STATE_FLAGS[@]}" --fail
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 cdkd destroy --all "${STATE_FLAGS[@]}" --force
 assert_table_deleted "${TABLE}" "after destroy"

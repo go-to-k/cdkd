@@ -1,39 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd write-only force / pending-window delete options integ
-# (issue #7515). Cloud Control DeleteResource sends only the identifier, so a
-# report group holding reports (DeleteReports), a recently used Location API
-# key (ForceDelete) failed every destroy, and a KMS replica key was scheduled
-# for 30 days instead of its declared PendingWindowInDays. Issue #8640: the
-# same for a KMS key and an ECR repository (EmptyOnDelete) recorded as cc-api,
-# whose sticky exemption never sends a delete back to the SDK provider.
-# Phases: create the primary multi-Region key (another region) -> deploy ->
-# move the KMS key and the ECR repository onto Cloud Control
-# (--recreate-via-cc-api) -> run a build into the report group, use the API
-# key and push an image into the repository, proving the premises (a plain
-# DeleteReportGroup and DeleteRepository are refused) -> destroy -> everything
-# gone, both keys pending deletion within their declared 7 days. Issue #8651:
-# SdkKey, on the SDK route and declaring no window, is scheduled for
-# CloudFormation's 30-day default (cdkd used to send 7). Issue #8667:
-# TagRepo, opted in by CDK's `autoDeleteImages` tag alone, moved onto Cloud
-# Control too and holding an image, must be force-deleted as the SDK delete
-# does (its Cloud Control delete was refused, the repository not empty).
-# CcTableBucket, moved onto Cloud Control, gets a namespace and table from
-# outside the stack and is re-created under --force-stateful-recreation
-# back onto the SDK provider (Phase 1c): its Cloud Control delete must
-# empty it, as the SDK delete does.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard matters: a forgotten description makes the shell's "command not found" pass
+# as a gone resource.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,13 +24,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 export AWS_PAGER=""
 
 STACK="CdkdForceDeleteOptionsExample"
 REGION="${AWS_REGION:-us-east-1}"
-# The replica's primary key lives in another region.
 PRIMARY_REGION="us-west-2"
 [ "${REGION}" != "${PRIMARY_REGION}" ] || PRIMARY_REGION="us-east-2"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
@@ -68,23 +36,18 @@ P="cdkd-fdo"
 GROUP_ARN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PRIMARY_KEY_ARN=""
-# Every AWS::KMS::Key id this run created (the SDK one the recreate replaces,
-# the Cloud Control one, and SdkKey).
 CC_KEY_IDS=""
 SCRATCH=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Destroy reads the record; the template's primary ARN is a placeholder
-  # when this run never created its key.
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Best effort: what a failed destroy can leave, deleted directly.
   aws codebuild delete-report-group --arn "arn:aws:codebuild:${REGION}:${ACCOUNT:-0}:report-group/${P}-reports" \
     --delete-reports --region "${REGION}" >/dev/null 2>&1
   aws codebuild delete-project --name "${P}-project" --region "${REGION}" >/dev/null 2>&1
@@ -114,9 +77,8 @@ cleanup() {
     done
     aws appconfig delete-application --application-id "${id}" --region "${REGION}" >/dev/null 2>&1
   done
-  # A key pending deletion is the terminal state of a deleted key (7 days is
-  # AWS's minimum); the replica is scheduled first, then its primary. The
-  # primary carries the alias, so a run killed before its trap is found here.
+  # Schedule the replica before its primary; the primary's alias finds a key left by a run killed
+  # before its trap.
   [ -n "${PRIMARY_KEY_ARN}" ] || PRIMARY_KEY_ARN=$(aws kms describe-key --key-id "alias/${P}-primary" \
     --region "${PRIMARY_REGION}" --query KeyMetadata.Arn --output text 2>/dev/null)
   if [ -n "${PRIMARY_KEY_ARN}" ] && [ "${PRIMARY_KEY_ARN}" != "None" ]; then
@@ -208,8 +170,6 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region
   echo "FAIL: the re-create of the Cloud Control table bucket holding cdkd_oob_8667.t failed (#8667: its delete did not empty it)" >&2
   exit 1
 }
-# Back on the SDK provider (a --recreate-via-cc-api of a cc-api record is a
-# refused no-op); the old copy's delete was Cloud Control's.
 case "$(record_field CcTableBucket '.provisionedBy')" in sdk | "<absent>") ;; *) echo "FAIL: premise: CcTableBucket is not back on the SDK provider" >&2; exit 1 ;; esac
 assert_gone "namespace cdkd_oob_8667 is still in ${P}-tb after its consented re-create (#8667)" \
   aws s3tables get-namespace --table-bucket-arn "$(record_field CcTableBucket '.physicalId')" --namespace cdkd_oob_8667 --region "${REGION}"
@@ -218,7 +178,7 @@ echo "    OK: the Cloud Control table bucket was emptied and re-created"
 echo "==> Phase 2: Use the report group and the API key"
 STATUS=""
 for attempt in 1 2 3 4 5; do
-  # The project role's grants propagate after the deploy: retry the build.
+  # The project role's grants propagate after the deploy, so retry the build.
   BUILD=$(aws codebuild start-build --project-name "${P}-project" --region "${REGION}" --query build.id --output text) || BUILD=""
   STATUS="NOT_STARTED"
   for _ in $(seq 1 60); do
@@ -247,7 +207,6 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' "https://places.geo.${REGION}.amaz
 [ "${CODE}" = "200" ] || { echo "FAIL: premise: the API key call answered ${CODE}" >&2; exit 1; }
 echo "    OK: the API key was used"
 
-# One image (a config blob and one layer, uploaded through the ECR API).
 SCRATCH=$(mktemp -d)
 echo hi >"${SCRATCH}/f.txt"
 tar -czf "${SCRATCH}/layer.tgz" -C "${SCRATCH}" f.txt
@@ -265,7 +224,6 @@ upload_blob() { # usage: upload_blob <repository> <file>; prints "<digest> <size
 DIFF_ID="sha256:$(gunzip -c "${SCRATCH}/layer.tgz" | shasum -a 256 | cut -d' ' -f1)"
 printf '{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["%s"]},"config":{}}' \
   "${DIFF_ID}" >"${SCRATCH}/config.json"
-# go-to-k/cdkd#8667: the same image in TagRepo.
 for repo in "${P}-repo" "${P}-tag-repo"; do
   read -r LAYER_DIGEST LAYER_SIZE < <(upload_blob "${repo}" "${SCRATCH}/layer.tgz")
   read -r CONFIG_DIGEST CONFIG_SIZE < <(upload_blob "${repo}" "${SCRATCH}/config.json")
@@ -282,8 +240,8 @@ done
 echo "    OK: premise holds -- a plain delete of either image-holding repository is refused"
 
 echo "==> Phase 3: Destroy"
-# The exit code is checked after the #8640 assertions, so a refused repository
-# delete still reports which delete parameter was dropped (and the key's window).
+# Check the exit code after the assertions, so a refused delete still reports which delete
+# parameter was dropped.
 DESTROY_RC=0
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force || DESTROY_RC=$?
 
@@ -297,7 +255,6 @@ DUE=$(aws kms describe-key --key-id "${REPLICA_ID}" --region "${REGION}" --query
 DAYS=$(node -e 'console.log(Math.round((Date.parse(process.argv[1]) - Date.now()) / 86400000))' "${DUE}")
 [ "${DAYS}" -le 8 ] || { echo "FAIL: the replica is due in ${DAYS} days, not the declared 7 (PendingWindowInDays dropped)" >&2; exit 1; }
 echo "    OK: report group and API key gone; replica pending deletion in ${DAYS} days"
-# go-to-k/cdkd#8640: the cc-api key and repository, each checked before either fails the run.
 FAILS=0
 if ! gone_probe aws ecr describe-repositories --repository-names "${P}-repo" --region "${REGION}"; then
   echo "FAIL: ECR repository ${P}-repo still exists after destroy (EmptyOnDelete dropped)" >&2
@@ -323,7 +280,6 @@ else
     FAILS=$((FAILS + 1))
   fi
 fi
-# go-to-k/cdkd#8651: CloudFormation's default window for an undeclared one.
 STATE=$(aws kms describe-key --key-id "${SDK_KEY_ID}" --region "${REGION}" --query 'KeyMetadata.KeyState' --output text)
 if [ "${STATE}" != "PendingDeletion" ]; then
   echo "FAIL: SdkKey ${SDK_KEY_ID} is '${STATE}' after destroy" >&2

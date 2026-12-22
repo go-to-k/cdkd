@@ -8,39 +8,9 @@ import {
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import { TEMPLATE_DERIVED_RULES } from '../../../src/deployment/secret-redaction/rules.js';
 
-/**
- * Issue #2745, first site: a bag leaf whose `Fn::Join` / `Fn::Sub` source
- * EMBEDS one `{{resolve:...}}` token inside literal text (`port:` + token).
- * The skeleton arm positions only a WHOLE-token leaf and the literal span arm
- * needs a source STRING, so this shape fell to the value scan: a 4+ character
- * middle took the map's survivor (a same-plaintext sibling's spelling) and a
- * 1-3 character middle, below the scan's needle floor, stayed in plaintext.
- *
- * `positionByIntrinsicFrame` renders the intrinsic's literal parts, finds the
- * one token, and writes the ONE candidate expression matching the token's
- * pattern — provided THIS pass resolved it to the middle and the write stays
- * within the value scan's class of answer, or, below the floor, the bag
- * carries the engine's same-generation mark (the literal arm's two claims,
- * through the one shared helper).
- *
- * The SHAPES come from a synth probe of aws-cdk-lib 2.268.0, not from the
- * issue's paraphrase: `'port:' + secret.secretValueFromJson('pin')` emits the
- * prefix FUSED into the token's opening part with the ARN `Ref` INSIDE the
- * token (`L2_JOIN`), a placeholder-free `cdk.Fn.sub` stays an `Fn::Sub`
- * object (`SUB`), and an all-literal `cdk.Fn.join` FOLDS to a plain string —
- * so `LITERAL_JOIN` is the hand-written CloudFormation shape the issue names,
- * not one CDK emits.
- *
- * Every refusal is asserted as EQUALITY with the value scan's own answer for
- * the leaf, so "fell through" is what is pinned rather than "did something
- * else".
- */
 const ARN = 'arn:aws:secretsmanager:us-east-1:111111111111:secret:prod/db-AbCdEf';
-/** What the resolver assembles — and records — for the L2 join. */
 const TOKEN_L2 = `{{resolve:secretsmanager:${ARN}:SecretString:pin::}}`;
-/** The name-form spelling of the same JSON key, as a literal part carries it. */
 const TOKEN_NAME = '{{resolve:secretsmanager:prod/db:SecretString:pin}}';
-/** A whole-value sibling on the version-staged spelling: the map's survivor. */
 const TOKEN_STAGED = '{{resolve:secretsmanager:prod/db:SecretString:pin:AWSCURRENT}}';
 const PIN = 'q7';
 
@@ -52,7 +22,6 @@ const SUB = { 'Fn::Sub': `port:${TOKEN_NAME}` };
 const SUB_2ARG = {
   'Fn::Sub': ['port:{{resolve:secretsmanager:${Arn}:SecretString:pin::}}', { Arn: { Ref: 'Secret' } }],
 };
-/** The nonliteral-frame shape with the `Ref` BEFORE the token. */
 const REGION_BEFORE = {
   'Fn::Join': [
     '',
@@ -64,7 +33,6 @@ const REGION_BEFORE = {
     ],
   ],
 };
-/** The nonliteral-frame shape: a region `Ref` OUTSIDE the token. Deferred. */
 const REGION_OUTSIDE = {
   'Fn::Join': [
     '',
@@ -84,7 +52,6 @@ const SHAPES = [
   ['a 2-arg Fn::Sub with the ARN variable inside the token', SUB_2ARG, TOKEN_L2],
 ] as const;
 
-/** The pass's map after ONE reference resolved: the pair beside the entry. */
 function resolvedAlone(token: string, plaintext: string): RecordedSecretValues {
   const secrets: RecordedSecretValues = new Map([[plaintext, token]]);
   recordResolvedPair(secrets, token, plaintext);
@@ -100,7 +67,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       it(`through ${label}`, () => {
         const secrets = resolvedAlone(token, PIN);
         const leaf = `port:${PIN}`;
-        // Premise: the scan itself leaves the leaf alone below its floor.
         expect(redactSecretsForState(leaf, secrets)).toBe(leaf);
 
         const bag = { Dsn: leaf };
@@ -111,11 +77,7 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       });
     }
 
-    // The INVARIANT across the sub-floor range, not one length: for every
-    // middle below MIN_NEEDLE_LENGTH the scan is silent, an unclaimed bag keeps
-    // the plaintext, and the claim is what writes the token. A floor lowered to
-    // 3 makes the scan write the survivor for `abc` and reds the premise here,
-    // where a two-character-only premise stays green (maintainer-proxy pass).
+    // Keep `abc`: only a 3-character middle catches a needle floor lowered to 3.
     for (const middle of ['a', 'q7', 'abc'] as const) {
       it(`for a ${middle.length}-character middle: scan silent, unclaimed kept, claimed written`, () => {
         const secrets = resolvedAlone(TOKEN_L2, middle);
@@ -132,10 +94,8 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     }
 
     it('through a token carrying exactly the cap of unknowable parts (three), which pins that only the token\'s OWN parts are counted', () => {
-      // Three `${}` variables inside the token: at the cap, so the pattern is
-      // built and the leaf positioned. A mutant that renders a wildcard ahead
-      // of the first literal (the `i === 0` arm) makes it four, over the cap,
-      // and refuses — inert for a one-wildcard shape, visible here.
+      // Exactly three `${}` inside the token, the wildcard cap, so a wrongly added leading
+      // wildcard would refuse.
       const source = {
         'Fn::Sub': [
           'port:{{resolve:secretsmanager:arn:aws:secretsmanager:${Region}:${Account}:secret:${Name}:SecretString:pin::}}',
@@ -150,10 +110,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('past a matching candidate this pass recorded under a DIFFERENT plaintext, which is skipped rather than counted', () => {
-      // A second ARN-form token matches the wildcarded pattern but resolved
-      // to another value: the poisoning rule skips it, so the leaf's own
-      // token is the ONE match. Counted instead, the two-match refusal would
-      // leave the plaintext — which is what a mutant dropping the skip does.
       const other = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pin::}}`;
       const secrets: RecordedSecretValues = new Map([
         [PIN, TOKEN_L2],
@@ -169,9 +125,8 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('beside a whole-value sibling sharing the plaintext, from its OWN token rather than the survivor', () => {
-      // The staged sibling recorded LAST, so it holds the map slot for `q7`;
-      // the join leaf's own expression is the collapsed LOSER. A mutant
-      // writing `prefix + survivor + suffix` fails here.
+      // The staged sibling is recorded last on purpose, so it, not the leaf's own token, holds the
+      // map slot.
       const secrets: RecordedSecretValues = new Map([[PIN, TOKEN_STAGED]]);
       recordResolvedPair(secrets, TOKEN_L2, PIN);
       recordResolvedPair(secrets, TOKEN_STAGED, PIN);
@@ -197,12 +152,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('for an ssm token this pass resolved but never PINNED, which also lost the map slot', () => {
-      // An `ssm` reference whose `Type` came back unclassifiable is recorded
-      // as a pass-local pair but kept out of the process-wide expression set
-      // (#1901), and here a secretsmanager sibling holds the map slot. Neither
-      // of the skeleton arm's two candidate stores names it; only the pair
-      // table does. A mutant dropping `resolvedExpressionsOf` from the
-      // candidates refuses this leaf and leaves the plaintext.
       const SSM = '{{resolve:ssm:/prod/db/pin}}';
       const secrets: RecordedSecretValues = new Map([[PIN, TOKEN_STAGED]]);
       recordResolvedPair(secrets, SSM, PIN);
@@ -223,10 +172,8 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
 
         const persisted = redactSecretsForState({ Dsn: leaf }, secrets, { Dsn: source });
 
-        // go-to-k/cdkd#7037: a source of template text and whole tokens only
-        // is persisted as spelled, with or without the claim (its output is
-        // the source's, so no claim on the bag is needed); a source with a
-        // value-bearing part (`Ref`, a variable) still needs one.
+        // A source of only template text and whole tokens is persisted as spelled, claim or not;
+        // value-bearing parts need the claim.
         if (source === LITERAL_JOIN || source === SUB) {
           expect(persisted).toEqual({ Dsn: `port:${token}` });
           return;
@@ -245,7 +192,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       recordResolvedPair(secrets, TOKEN_L2, LONG);
       recordResolvedPair(secrets, TOKEN_STAGED, LONG);
       const leaf = `port:${LONG}`;
-      // Premise: this is the pre-#2745 answer — the sibling's spelling.
       expect(redactSecretsForState(leaf, secrets)).toBe(`port:${TOKEN_STAGED}`);
 
       const persisted = redactSecretsForState(
@@ -258,9 +204,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('keeps the scan answer where another 4+ character needle interferes with the frame', () => {
-      // The prefix itself is a recorded plaintext: the scan rewrites it, so
-      // the leaf is no longer `prefix + survivor + suffix` and the shared
-      // bound refuses — with or without the mark.
       const secrets: RecordedSecretValues = new Map([
         [LONG, TOKEN_L2],
         ['port', '{{resolve:secretsmanager:other:SecretString:word}}'],
@@ -292,9 +235,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'two candidate expressions match the token pattern',
         () => {
-          // Two ARN-form references resolving to the same plaintext, both
-          // matching the wildcarded 2-arg Fn::Sub. The pattern cannot tell
-          // them apart, and guessing is the collapse this arm exists to remove.
           const other = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pin::}}`;
           const secrets: RecordedSecretValues = new Map([[PIN, other]]);
           recordResolvedPair(secrets, TOKEN_L2, PIN);
@@ -337,10 +277,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'a matching candidate this pass recorded against two plaintexts is named by the pair table alone, beside a valid one — counted, so the match is not unique',
         () => {
-          // The conflicting token lost the map slot, so only the pair table
-          // knows it; it still matches the wildcarded pattern, and counting
-          // it is what refuses. A mutant filtering conflicting keys out of
-          // `resolvedExpressionsOf` sees one match and positions the leaf.
           const other = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pin::}}`;
           const secrets = resolvedAlone(TOKEN_L2, PIN);
           recordResolvedPair(secrets, other, 'aa');
@@ -351,10 +287,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'a matching competitor is known only to the process-wide expression set, beside a valid pass-local candidate — counted, so the match is not unique',
         () => {
-          // Pinned by another resource or pass, never resolved here: the
-          // pattern cannot tell it from the leaf's own token, and guessing
-          // is the collapse this arm exists to remove. A mutant dropping
-          // the set from the candidates sees one match and positions.
           const other = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pin::}}`;
           recordSecretExpression(other);
           return { bag: { Dsn: `port:${PIN}` }, source: { Dsn: SUB_2ARG }, secrets: resolvedAlone(TOKEN_L2, PIN) };
@@ -363,12 +295,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'a matching competitor is known only through the map\'s survivor slot (no pair, not pinned), beside a valid pass-local candidate — counted, so the match is not unique',
         () => {
-          // The survivor for `q7` was written without a pair (a seeded or
-          // derived map), so only the map's VALUES know it; it still matches
-          // the wildcarded pattern and its plaintext IS the middle, so the
-          // poisoning rule does not skip it. Counting it is what refuses: a
-          // mutant dropping the map's values from the candidates sees one
-          // match (the pair-table token) and positions the leaf.
           const other = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pin::}}`;
           const secrets: RecordedSecretValues = new Map([[PIN, other]]);
           recordResolvedPair(secrets, TOKEN_L2, PIN);
@@ -378,11 +304,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'the matched candidate has a valid pair for a DIFFERENT middle (a collapsed loser of another value) while the map holds a survivor for this one',
         () => {
-          // The join's own token resolved to `zz` and lost that slot; `q7`
-          // has a survivor of its own. The pair says the candidate is not
-          // this leaf's, and refusing is what keeps the bound from writing
-          // it — a mutant testing the pair for mere PRESENCE writes
-          // `port:` + a token that resolved to another value.
           const survivorOfZz = `{{resolve:secretsmanager:${ARN.replace('AbCdEf', 'GhIjKl')}:SecretString:pw::}}`;
           const secrets: RecordedSecretValues = new Map([
             [PIN, TOKEN_STAGED],
@@ -447,8 +368,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
       [
         'a literal part carries the rendering placeholder itself, which would otherwise widen the token pattern',
         () => {
-          // A NUL inside the literal token text would render as an unknowable
-          // part and match a candidate the template never spelled at this leaf.
           const spelled = '{{resolve:secretsmanager:prod\u0000db:SecretString:pin}}';
           const candidate = '{{resolve:secretsmanager:prod-db:SecretString:pin}}';
           return {
@@ -459,10 +378,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
         },
       ],
       [
-        // What this pins is that the parser's `undefined` is a REFUSAL rather
-        // than a throw (the mutant that dereferences it crashes). It cannot tell
-        // that refusal from the frame helper's on an empty rendering: both keep
-        // the scan's answer, and no bag can distinguish them.
         'the source cannot be parsed into segments (an Fn::Join whose delimiter is itself an intrinsic), so the marked bag keeps the scan answer rather than throwing',
         () => ({
           bag: { Dsn: `port:${PIN}` },
@@ -487,13 +402,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
 
   describe('a WHOLE-token intrinsic leaf (an empty frame)', () => {
     it('keeps the skeleton arm answer where that arm answered, on evidence the frame arm lacks', () => {
-      // The token is PINNED (the process-wide set) but this map holds no
-      // pair for it and the survivor is the staged sibling: the skeleton arm
-      // positions it from the set, the frame arm could not (no pair), and
-      // the scan would write the survivor. So the leaf's own token here
-      // proves the skeleton arm still answers a whole-token leaf on its own
-      // stores — its availability, not its order relative to the frame arm,
-      // which refuses this leaf either way.
       recordSecretExpression(TOKEN_L2);
       const secrets: RecordedSecretValues = new Map([[PIN, TOKEN_STAGED]]);
       const source = { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'Secret' }, ':SecretString:pin::}}']] };
@@ -504,20 +412,11 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('is written back as ITSELF where the skeleton arm refused it: an unpinned ssm token that lost the map slot', () => {
-      // The skeleton's stores hold the secretsmanager survivor only, so its
-      // pattern for the ssm join matches nothing and it refuses; the value
-      // scan then wrote the SURVIVOR — another leaf's expression, the #1910
-      // class. The pair table names the ssm token this pass resolved, so the
-      // frame arm writes the leaf's own expression, exactly as the literal
-      // arm does for its whole-token failed-gate shape. Not a sub-floor case
-      // on purpose: the bag is unmarked, and the bound accepts because the
-      // scan's answer is `'' + survivor + ''`.
       const SSM = '{{resolve:ssm:/prod/db/pin}}';
       const secrets: RecordedSecretValues = new Map([[PIN, TOKEN_STAGED]]);
       recordResolvedPair(secrets, SSM, PIN);
       recordResolvedPair(secrets, TOKEN_STAGED, PIN);
       const source = { 'Fn::Join': ['', ['{{resolve:ssm:', '/prod/db/pin}}']] };
-      // Premise: the scan alone writes the survivor for this leaf.
       expect(redactSecretsForState(PIN, secrets)).toBe(TOKEN_STAGED);
 
       expect(
@@ -527,15 +426,6 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
   });
 
   describe('beside a FRAMED whole-value entry, the nested-stack carry\'s (issue #2745)', () => {
-    // `recordNestedStackParameterExpressions` writes `'port:q7' ->
-    // 'port:{{resolve:...}}'` into the parent's own bag. That value is not a
-    // token, yet it enters the skeleton and frame candidate unions through
-    // `recordedExpressionsOf`. The frame pattern is anchored to the source's
-    // token and cannot match it; the SKELETON pattern of a join spelling the
-    // same frame CAN, and then names this leaf's own frame around its token —
-    // the same answer the frame arm gives, so the leaf is written its own
-    // token either way. The scan is no longer silent on `port:q7`, so where
-    // the frame arm answers, its bound decides instead of the mark.
     it('still writes the leaf its own token, and an unrelated frame beside it its own', () => {
       const secrets = resolvedAlone(TOKEN_L2, PIN);
       secrets.set(`port:${PIN}`, `port:${TOKEN_L2}`);
@@ -551,12 +441,7 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
     });
 
     it('makes this arm refuse an intrinsic-sourced leaf once the framed entry exceeds the candidate length cap, so it falls to the value scan (residual (c))', () => {
-      // 512 is `MAX_SKELETON_CANDIDATE_LENGTH`, not exported; a candidate over
-      // it makes this arm refuse the WHOLE leaf (the safe direction), which
-      // the recorder's docstring lists as its residual (c). Pinned for THIS
-      // arm only: the skeleton arm could never match the framed leaf anyway,
-      // and a LITERAL-sourced leaf keeps the span arm, which reads no
-      // candidate list.
+      // 600 exceeds the unexported MAX_SKELETON_CANDIDATE_LENGTH (512).
       const secrets = resolvedAlone(TOKEN_L2, PIN);
       const longPrefix = 'p'.repeat(600);
       secrets.set(`${longPrefix}:${PIN}`, `${longPrefix}:${TOKEN_L2}`);
@@ -569,24 +454,9 @@ describe('an Fn::Join / Fn::Sub leaf embedding one token is positioned by its li
 
   describe('residual, stated on the docstring rather than closed', () => {
     it('takes a same-service SECRET sibling\'s expression for a leaf whose own reference resolved PUBLIC and whose value coincides with the middle', () => {
-      // Check 2 proves the candidate resolved to the middle in this pass, not
-      // that it is THIS leaf's token. The leaf's `ssm` parameter came back a
-      // public `String` — nothing records a public resolution — and a secure
-      // sibling of the same service resolved to the same two characters, so
-      // the sibling is the ONE candidate matching the token pattern, its pair
-      // equals the middle, and the marked bag takes its expression: a wrong
-      // REFERENCE (the whole-value scan's own class for a whole-leaf
-      // coincidence), never a plaintext in the STORED artifact — the live
-      // consequences (`resolveReplayProps` on rollback, `drift --revert`, a
-      // consumer stack's cross-stack read of a marked output) are on the
-      // arm's docstring. Pinned so a change that closes it is noticed,
-      // and so the docstring's residual stays a measured one.
       const SECURE = '{{resolve:ssm:/secure/x}}';
       const secrets = resolvedAlone(SECURE, PIN);
       const source = { 'Fn::Join': ['', ['port:{{resolve:ssm:', { Ref: 'PublicParam' }, '}}']] };
-      // Premise: the source-free scan leaves this bag alone (the middle sits
-      // below the needle floor), so what is pinned is the ARM's addition —
-      // a lowered floor would make the scan write the sibling by itself.
       expect(redactSecretsForState(`port:${PIN}`, secrets)).toBe(`port:${PIN}`);
 
       const persisted = redactSecretsForState({ Dsn: `port:${PIN}` }, secrets, {

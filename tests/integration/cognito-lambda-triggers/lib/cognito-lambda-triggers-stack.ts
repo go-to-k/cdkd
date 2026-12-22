@@ -4,19 +4,6 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * cdkd Cognito UserPool Lambda triggers (preSignUp / postConfirmation) integ.
- *
- * A daily CDK pattern: a UserPool with `lambdaTriggers`. CDK wires a UserPool
- * `LambdaConfig` map (one ARN per trigger) + one AWS::Lambda::Permission per
- * trigger granting `cognito-idp.amazonaws.com` invoke. cdkd must apply the
- * LambdaConfig AND the permissions, and order them so the functions exist
- * before the UserPool references them.
- *
- * verify.sh proves the wiring two ways: (1) describe-user-pool LambdaConfig
- * carries both ARNs, and (2) a real sign-up auto-confirms (preSignUp sets
- * autoConfirmUser=true) — the trigger runs INLINE during SignUp, so a CONFIRMED
- * user proves the permission + LambdaConfig actually work end-to-end.
- *
  * covers: AWS::Cognito::UserPool
  * covers: AWS::Cognito::UserPoolClient
  * covers: AWS::Lambda::Permission

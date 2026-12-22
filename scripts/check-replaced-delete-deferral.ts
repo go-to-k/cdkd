@@ -1,102 +1,6 @@
-/**
- * CI critic: a replaced resource's OLD copy is deleted only in the deploy's
- * cleanup phase, or at a site on the reviewed exception list (issue #6713).
- *
- * THE CLASS THIS KEEPS CLOSED
- * ---------------------------
- * CloudFormation deletes a replaced resource only after every other change of
- * the stack update succeeded. cdkd does the same through one place: a
- * create-first replacement's delete is queued on `run.deferredReplacedDeletes`
- * (`deferToCleanupPhase` in `deploy-engine/replacement/delete-replaced.ts`)
- * and sent by `retryDeferredReplacedDeletes`
- * (`deploy-engine/replacement/deferred-deletes.ts`) once the DAG finished; a
- * failed deploy never sends it, so its rollback finds the old resource whole.
- * Each time a path deleted the old copy earlier (#6374 a schedule group taking
- * its schedules, #6712 a topic taking its subscriptions), a failed deploy's
- * rollback re-created it from its recorded properties only. A new early delete
- * compiles, passes its tests and reads like the rest of the engine, so this
- * check makes every one of them a reviewed decision.
- *
- * WHAT COUNTS AS DELETING A REPLACED RESOURCE'S OLD COPY DURING A DEPLOY
- * ----------------------------------------------------------------------
- * Five structural shapes (TypeScript AST, offline, O(files)). Each found site
- * must match an {@link EXCEPTIONS} entry by shape + key with the exact count;
- * an entry whose site is gone is stale. Both fail.
- *
- *   - provider-delete-call — a `ResourceProvider.delete` call in the deploy
- *     code: a member call `<x>.delete(a, b, c, ...)` with at least three
- *     arguments (the provider signature is logicalId, physicalId,
- *     resourceType, ...; `Map` / `Set` `.delete` take one), anywhere under
- *     `src/deployment/**` except the rollback replays
- *     (`rollback-executor/**`, `deploy-engine/rollback/**`). Keyed by file +
- *     enclosing named function. A template DELETE of a REMOVED resource is a
- *     site too, listed as `not-a-replacement`, so a new delete in this code
- *     is classified by a reviewer rather than by its file name.
- *   - deferral-exit — every way the deferral gate lets
- *     `deleteReplacedAfterCreate` fall through to its inline delete: each
- *     operand of the `&&` chain guarding the `deferToCleanupPhase(...)` call,
- *     and each `return` of `deferToCleanupPhase` that is not the literal
- *     `true`; also each exit of the recording it relies on
- *     ({@link RECORDABILITY_FUNCTIONS}: a record not written makes its final
- *     `return` answer false, the #6374 shape). Keyed by the operand, or the
- *     guarding `if` condition, one per `||` operand (comments stripped,
- *     whitespace collapsed).
- *   - gate-argument — a gate operand that is a negated PARAMETER of
- *     `deleteReplacedAfterCreate` (`!isRetry`) is decided by its callers, so
- *     every call passing that parameter anything but nothing or the literal
- *     `false` is a site, anywhere under `src/`. Keyed by file + enclosing
- *     function + parameter.
- *   - provider-replace-in-update — an SDK provider whose `update()` replaces
- *     the resource (a site of `scripts/gen-provider-replace-branches.ts`,
- *     #6656: a `wasReplaced` answer or its own create path) for a change the
- *     deploy hands to `update()` rather than replacing through the engine: a
- *     trigger the diff answers `provider-marked`, `exempt` or `gap`, or a
- *     site that walk could not settle. The engine replaces first (and defers
- *     the delete) for a trigger that is a replacement or conditional in the
- *     diff, so those branches run only from a rollback or revert replay.
- *     Keyed by type + file + function, counted over its reached rows.
- *   - provider-own-delete — a `this.delete(...)` under `src/provisioning/**`
- *     outside a `delete` member and outside the function of every replace
- *     branch the shape above counts as reached: a provider deleting its own
- *     resource from another path, or from a branch a deploy is assumed not to
- *     reach (each such one is listed with why) (a
- *     delete-then-recreate that reports neither `wasReplaced` nor its own
- *     create escapes the shape above, and lands here).
- *
- * NOT IN THE CLASS (by definition, not by exception)
- * --------------------------------------------------
- * The rollback replays (they reverse a failed deploy; `early-deleted-old.ts`
- * names what they cannot restore), `cdkd destroy`, and a provider's internal
- * sub-object deletes (tags, rules, attachments) sent as SDK commands: those
- * change a resource that stays, they do not delete one that was replaced.
- *
- * EXCEPTIONS
- * ----------
- * An `early-delete` entry is the reviewed list the issue asks for: each names
- * why the delete cannot wait for the cleanup phase and how a failed deploy's
- * rollback reports the loss (`earlyDeletedOld` in
- * `src/deployment/rollback-executor/early-deleted-old.ts`, #6728: the rollback
- * output and the `cdkd rollback` plan say the re-created resource gets back
- * only its recorded properties), or that nothing is lost. The other kinds
- * classify a site that is not an early delete, with the reason.
- *
- * BOUNDS
- * ------
- * A provider delete reached through an alias (`provider.delete.bind(...)`,
- * a destructured method) or a spread (`provider.delete(...args)`), another
- * provider's `.delete(...)` called from a provider's `update()` (a delegate)
- * outside `src/deployment/**`, or an SDK `Delete*Command` sent for the primary
- * resource from `update()` with no replace signal is out of reach; so is a
- * caller-decided gate parameter handed through a local wrapper (the
- * `send(isRetry)` of `cleanup-old-id.ts` is listed as one site).
- *
- * Usage:
- *   node --experimental-strip-types scripts/check-replaced-delete-deferral.ts
- */
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6 (see gen-property-coverage.ts).
 import ts from 'typescript-v6';
 import { type LoadedReport, loadReport, type SiteRow } from './gen-provider-replace-branches.ts';
 
@@ -120,33 +24,27 @@ export const SHAPES: readonly Shape[] = [
 export interface Site {
   readonly shape: Shape;
   readonly key: string;
-  /** `file:line`, for the failure message. */
   readonly at: string;
 }
 
 interface ExceptionBase {
   readonly shape: Shape;
   readonly key: string;
-  /** How many sites the key covers; a change either way fails. */
   readonly count: number;
 }
 
-/** A site that deletes a replaced resource's old copy before the deploy succeeds. */
 export interface EarlyDeleteException extends ExceptionBase {
   readonly kind: 'early-delete';
-  /** Why it cannot wait for the cleanup phase. */
   readonly cannotDefer: string;
-  /** How a failed deploy's rollback reports the loss, or why nothing is lost. */
   readonly rollbackReports: string;
 }
 
-/** A site that is not an early delete, and why. */
 export interface ClassifiedSite extends ExceptionBase {
   readonly kind:
-    | 'cleanup-phase' // the place: the deferral, or a delete only it reaches
-    | 'not-a-replacement' // a removed resource's delete
-    | 'outside-a-deploy' // no cleanup phase to wait for
-    | 'caller-decided'; // a gate operand its callers decide (gate-argument sites)
+    | 'cleanup-phase'
+    | 'not-a-replacement'
+    | 'outside-a-deploy'
+    | 'caller-decided';
   readonly reason: string;
 }
 
@@ -161,12 +59,7 @@ const DELETE_REPLACED = 'src/deployment/deploy-engine/replacement/delete-replace
 const GATE_FUNCTION = 'deleteReplacedAfterCreate';
 const DEFERRAL_FUNCTION = 'deferToCleanupPhase';
 
-/**
- * The reviewed list. Rows marked `inventory #N` are the rows of the #6713
- * inventory comment; the others were found by this scan.
- */
 export const EXCEPTIONS: readonly Exception[] = [
-  // --- provider-delete-call ------------------------------------------------
   {
     shape: 'provider-delete-call',
     key: `${DELETE_REPLACED}:${GATE_FUNCTION}`,
@@ -191,7 +84,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason: 'the template DELETE of a resource the template no longer declares',
   },
   {
-    // inventory #5
     shape: 'provider-delete-call',
     key: 'src/deployment/deploy-engine/replacement/delete-first.ts:replaceDeleteFirstAndRecreate',
     count: 1,
@@ -201,7 +93,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     rollbackReports: ROLLBACK_LOSS_BEFORE_CREATE,
   },
   {
-    // inventory #5 (a child stored inside the re-created parent goes with it, #4411)
     shape: 'provider-delete-call',
     key: 'src/deployment/deploy-engine/update-replace/recreate.ts:recreateDestroyThenCreate',
     count: 1,
@@ -211,7 +102,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     rollbackReports: ROLLBACK_LOSS_BEFORE_CREATE,
   },
   {
-    // inventory #4
     shape: 'provider-delete-call',
     key: 'src/deployment/deploy-engine/update-in-place/replace-fallback.ts:replaceFallbackFor',
     count: 1,
@@ -220,7 +110,6 @@ export const EXCEPTIONS: readonly Exception[] = [
       'AWS or Cloud Control refused an UPDATE as unsupported on a type whose name cannot change: only the old copy can hold the name, so it goes first (a `STATEFUL_TYPES` type also needs `--force-stateful-recreation`)',
     rollbackReports: ROLLBACK_LOSS_BEFORE_CREATE,
   },
-  // --- deferral-exit -------------------------------------------------------
   {
     shape: 'deferral-exit',
     key: `${DELETE_REPLACED}:${GATE_FUNCTION}: !isRetry`,
@@ -229,7 +118,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason: 'the cleanup pass re-entering the delete it deferred (gate-argument rows)',
   },
   {
-    // inventory #2
     shape: 'deferral-exit',
     key: `${DELETE_REPLACED}:${GATE_FUNCTION}: !newHoldsOldIdAndType`,
     count: 1,
@@ -258,7 +146,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     rollbackReports: `${ROLLBACK_LOSS_DURING_DEPLOY}; the data is in the final snapshot`,
   },
   {
-    // inventory #1
     shape: 'deferral-exit',
     key: `${DELETE_REPLACED}:${DEFERRAL_FUNCTION}: isInlinePolicyType(oldResource.resourceType)`,
     count: 1,
@@ -276,8 +163,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason:
       'false only when the old record was not recorded as superseded and its delete reads no NoEcho value: with the map set, `supersededHost` is set too (execute.ts), an inline policy returned above and a held id returned true, so only a caller without a deploy reaches it',
   },
-  // The recording `deferToCleanupPhase` relies on: when it records nothing,
-  // that function's final `return` answers false and the delete runs inline.
   {
     shape: 'deferral-exit',
     key: `${DELETE_REPLACED}:recordSupersededForDeferral: host === undefined`,
@@ -336,7 +221,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason:
       "false only for an IAM inline policy, which `deferToCleanupPhase` deletes inline before recording (its `isInlinePolicyType` row)",
   },
-  // --- gate-argument -------------------------------------------------------
   {
     shape: 'gate-argument',
     key: `${DELETE_REPLACED}:${GATE_FUNCTION}:isRetry`,
@@ -354,7 +238,6 @@ export const EXCEPTIONS: readonly Exception[] = [
       "`send(true)` only from the deferred entry's `retry`; `send(false)` only when no deferral map exists",
   },
   {
-    // inventory #2
     shape: 'gate-argument',
     key: 'src/deployment/deploy-engine/replacement/create-first.ts:createFirstThenDeleteOld:newHoldsOldIdAndType',
     count: 1,
@@ -364,7 +247,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     rollbackReports: ROLLBACK_LOSS_DURING_DEPLOY,
   },
   {
-    // inventory #2
     shape: 'gate-argument',
     key: 'src/deployment/deploy-engine/update-replace/create-first.ts:replaceCreateFirst:newHoldsOldIdAndType',
     count: 1,
@@ -373,9 +255,7 @@ export const EXCEPTIONS: readonly Exception[] = [
       "the new resource has the old one's physical id AND type: a deferred delete, or the rollback's survivor read, would address the new resource",
     rollbackReports: ROLLBACK_LOSS_DURING_DEPLOY,
   },
-  // --- provider-replace-in-update -----------------------------------------
   {
-    // inventory #3
     shape: 'provider-replace-in-update',
     key: 'AWS::SNS::Subscription src/provisioning/providers/sns-subscription-provider.ts:replace',
     count: 2,
@@ -404,7 +284,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     rollbackReports:
       'nothing lost: the rule keeps its composite id (group|protocol|ports), so the rollback reverts it in place to its recorded properties, and a rule holds nothing beyond them',
   },
-  // --- provider-own-delete -------------------------------------------------
   {
     shape: 'provider-own-delete',
     key: 'src/provisioning/providers/rds-parameter-group-provider.ts:create',
@@ -420,8 +299,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     reason:
       'the AWS::CertificateManager::Certificate replace branch runs only for a change the diff answers as a replacement (provider-replace-branches), which the engine carries out create-first with the delete deferred; only a rollback or revert replay reaches it',
   },
-  // go-to-k/cdkd#7316 / #7324: the rename `update()` makes when the run's
-  // stack-name prefix naming derives the declared name in the other form.
   ...(
     [
       ['iam-managed-policy/update.ts', 'AWS::IAM::ManagedPolicy'],
@@ -469,17 +346,12 @@ export const EXCEPTIONS: readonly Exception[] = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// AST helpers
-// ---------------------------------------------------------------------------
-
 const printer = ts.createPrinter({ removeComments: true });
 
 function parse(file: string, text: string): ts.SourceFile {
   return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 }
 
-/** An expression's text with comments stripped and whitespace collapsed. */
 export function normalized(node: ts.Node, source: ts.SourceFile): string {
   return printer
     .printNode(ts.EmitHint.Unspecified, node, source)
@@ -504,11 +376,6 @@ function nameOf(node: ts.Node): string | undefined {
   return undefined;
 }
 
-/**
- * The nearest NAMED function holding `node`: a function or method
- * declaration, or a module-level `const x = () => ...`. A local arrow (a
- * `sendDelete` closure) is part of the function it sits in.
- */
 export function enclosingFunction(node: ts.Node): string {
   for (let at: ts.Node | undefined = node.parent; at !== undefined; at = at.parent) {
     const name = nameOf(at);
@@ -566,11 +433,6 @@ function callsNamed(node: ts.Node, name: string): boolean {
   return hit;
 }
 
-// ---------------------------------------------------------------------------
-// The engine shapes
-// ---------------------------------------------------------------------------
-
-/** `src/deployment/**` paths outside the population: the rollback replays. */
 export function isEngineScanned(file: string): boolean {
   return (
     file.startsWith('src/deployment/') &&
@@ -579,7 +441,6 @@ export function isEngineScanned(file: string): boolean {
   );
 }
 
-/** provider-delete-call sites of one file. */
 export function scanProviderDeleteCalls(file: string, text: string): Site[] {
   const source = parse(file, text);
   const sites: Site[] = [];
@@ -602,15 +463,9 @@ export function scanProviderDeleteCalls(file: string, text: string): Site[] {
 
 export interface GateScan {
   readonly sites: Site[];
-  /** The gate's caller-decided parameters, by argument index. */
   readonly callerParams: ReadonlyMap<string, number>;
 }
 
-/**
- * deferral-exit sites of the gate file. Throws when the gate or the deferral
- * function cannot be found: the check would otherwise pass having read
- * nothing.
- */
 export function scanDeferralGate(file: string, text: string): GateScan {
   const source = parse(file, text);
   const gate = findFunction(source, GATE_FUNCTION);
@@ -656,19 +511,13 @@ export function scanDeferralGate(file: string, text: string): GateScan {
   return { sites, callerParams };
 }
 
-/**
- * The `deferral-exit` sites of one function: every `return` that is not the
- * literal `true`. A `return false` / bare `return` that is the then-arm of an
- * `if` is keyed by its condition, one site per `||` operand; any other return
- * by its expression.
- */
 function exitsOf(file: string, source: ts.SourceFile, fn: ts.FunctionDeclaration, name: string): Site[] {
   const sites: Site[] = [];
   const push = (label: string, node: ts.Node): void => {
     sites.push({ shape: 'deferral-exit', key: `${file}:${name}: ${label}`, at: `${file}:${lineOf(node, source)}` });
   };
   const visit = (n: ts.Node): void => {
-    if (ts.isFunctionLike(n)) return; // a nested function's returns are its own
+    if (ts.isFunctionLike(n)) return;
     if (ts.isReturnStatement(n)) {
       const value = n.expression;
       if (value === undefined || value.kind !== ts.SyntaxKind.TrueKeyword) {
@@ -695,21 +544,12 @@ function orOperands(node: ts.Expression): ts.Expression[] {
   return [at];
 }
 
-/**
- * The functions whose exits decide whether `deferToCleanupPhase` records the
- * old resource (and so defers it) or falls through to its final `return`,
- * which deletes inline when it answers false. Each exit is a `deferral-exit`.
- */
 export const RECORDABILITY_FUNCTIONS: readonly { file: string; name: string }[] = [
   { file: DELETE_REPLACED, name: 'recordSupersededForDeferral' },
   { file: 'src/deployment/superseded-resources.ts', name: 'canRecordSuperseded' },
 ];
 
-/**
- * The inline-policy exception covers exactly these types (#6445). A type
- * added to `INLINE_POLICY_TYPES` would delete inline through that listed
- * exit, so the set is pinned here.
- */
+/** Pinned: a type added to `INLINE_POLICY_TYPES` would delete inline through its listed exception. */
 export const INLINE_POLICY_TYPES_REVIEWED: readonly string[] = [
   'AWS::IAM::GroupPolicy',
   'AWS::IAM::Policy',
@@ -717,7 +557,6 @@ export const INLINE_POLICY_TYPES_REVIEWED: readonly string[] = [
   'AWS::IAM::UserPolicy',
 ];
 
-/** The string literals of `const INLINE_POLICY_TYPES = new Set([...])`, sorted. */
 export function inlinePolicyTypesOf(text: string): string[] | undefined {
   const source = parse('superseded-resources.ts', text);
   let found: string[] | undefined;
@@ -732,7 +571,6 @@ export function inlinePolicyTypesOf(text: string): string[] | undefined {
   return found;
 }
 
-/** `deferral-exit` sites of one recordability function; throws when it moved. */
 export function scanRecordability(file: string, text: string, name: string): Site[] {
   const source = parse(file, text);
   const fn = findFunction(source, name);
@@ -742,14 +580,12 @@ export function scanRecordability(file: string, text: string, name: string): Sit
   return exitsOf(file, source, fn, name);
 }
 
-/** The condition of the `if` whose then-arm is (or is a block holding only) `stmt`. */
 function enclosingIfCondition(stmt: ts.Statement): ts.Expression | undefined {
   let at: ts.Node = stmt;
   if (ts.isBlock(at.parent) && at.parent.statements.length === 1) at = at.parent;
   return ts.isIfStatement(at.parent) && at.parent.thenStatement === at ? at.parent.expression : undefined;
 }
 
-/** gate-argument sites of one file. */
 export function scanGateArguments(
   file: string,
   text: string,
@@ -775,11 +611,6 @@ export function scanGateArguments(
   return sites;
 }
 
-// ---------------------------------------------------------------------------
-// The provider shapes
-// ---------------------------------------------------------------------------
-
-/** Whether the deploy hands this replace branch a change through `update()`. */
 export function deployReaches(row: SiteRow): boolean {
   if (row.status !== 'ok') return true;
   return row.triggers.some(
@@ -795,10 +626,6 @@ export function scanProviderReplaceSites(rows: readonly SiteRow[]): Site[] {
   }));
 }
 
-/**
- * provider-own-delete sites of one file. `replaceFunctions` holds every
- * replace-branch site's `file:function`, which the shape above covers.
- */
 export function scanProviderOwnDeletes(
   file: string,
   text: string,
@@ -825,11 +652,6 @@ export function scanProviderOwnDeletes(
   return { sites, calls };
 }
 
-// ---------------------------------------------------------------------------
-// The audit
-// ---------------------------------------------------------------------------
-
-/** Every failure: an unlisted site, a count that moved, a stale entry, an incomplete entry. */
 export function audit(sites: readonly Site[], exceptions: readonly Exception[] = EXCEPTIONS): string[] {
   const failures: string[] = [];
   const found = new Map<string, Site[]>();
@@ -869,10 +691,6 @@ export function audit(sites: readonly Site[], exceptions: readonly Exception[] =
   return failures;
 }
 
-/**
- * Minimum sites per shape on the real tree; one shape the parser stops seeing
- * would otherwise read as a clean tree. Each sits at its current measurement.
- */
 export const FLOORS: Readonly<Record<Shape, number>> = {
   'provider-delete-call': 6,
   'deferral-exit': 13,
@@ -881,7 +699,6 @@ export const FLOORS: Readonly<Record<Shape, number>> = {
   'provider-own-delete': 6,
 };
 
-/** Floor on replace-branch rows read and on `this.delete(` calls seen. */
 export const INPUT_FLOORS = { replaceRows: 15, ownDeleteCalls: 6 } as const;
 
 function listTs(dir: string): string[] {
@@ -900,10 +717,6 @@ export interface TreeScan {
   readonly ownDeleteCalls: number;
 }
 
-/**
- * The scan of the real tree under `root`. `load` is the replace-branch walk
- * (the costly part); a test passes a memoised `loadReport` to walk once per file.
- */
 export function scanTree(
   root: string = REPO_ROOT,
   rows?: readonly SiteRow[],
@@ -931,15 +744,14 @@ export function scanTree(
   let replaceRows = rows;
   if (replaceRows === undefined) {
     const loaded = load();
-    // A provider the walk could not resolve would drop out of the shape silently.
     if (loaded.unresolved.length > 0) {
       throw new Error(`the replace-branch walk could not resolve: ${loaded.unresolved.join(', ')}`);
     }
     replaceRows = loaded.report.sites;
   }
   sites.push(...scanProviderReplaceSites(replaceRows));
-  // Only the functions of REACHED rows are covered by that shape: a delete in
-  // a branch the deploy never reaches, or beside it, is an own-delete site.
+  // Only REACHED rows are covered by that shape; any other delete must surface as an own-delete
+  // site.
   const replaceFunctions = new Set(
     replaceRows.filter(deployReaches).map((r) => `${r.file}:${r.function}`)
   );

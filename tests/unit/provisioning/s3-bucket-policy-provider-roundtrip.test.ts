@@ -42,7 +42,6 @@ describe('S3BucketPolicyProvider read-update round-trip', () => {
   });
 
   it('round-trip: readCurrentState placeholders survive update() without AWS-invalid inputs', async () => {
-    // 1. Mock GetBucketPolicy to return a typical policy document.
     const policy = {
       Version: '2012-10-17',
       Statement: [
@@ -62,17 +61,11 @@ describe('S3BucketPolicyProvider read-update round-trip', () => {
       PolicyDocument: policy,
     });
 
-    // 2. Reset mocks and round-trip the snapshot back through update().
     vi.clearAllMocks();
-    mockSend.mockResolvedValueOnce({}); // PutBucketPolicy reply
+    mockSend.mockResolvedValueOnce({});
 
     await provider.update('L', BUCKET_NAME, RESOURCE_TYPE, observed!, observed!);
 
-    // 3. Assertions: every PutBucketPolicy must carry the required Bucket
-    //    and a non-empty Policy string AWS will accept. There is no
-    //    Class 1 / Class 2 placeholder for this resource type — both
-    //    top-level keys are required and the PolicyDocument body comes
-    //    straight from AWS, so no rejection-shape can sneak in.
     const putCalls = mockSend.mock.calls.filter(
       (c) => c[0] instanceof PutBucketPolicyCommand
     );
@@ -82,21 +75,11 @@ describe('S3BucketPolicyProvider read-update round-trip', () => {
     expect(typeof input.Policy).toBe('string');
     expect(input.Policy).not.toBe('');
     expect(input.Policy).not.toBe('{}');
-    // Round-tripped Policy must be valid JSON the round-trip can read.
     expect(() => JSON.parse(input.Policy ?? '')).not.toThrow();
-    // And the parsed body must be equal to the observed PolicyDocument
-    // (i.e. update() did not corrupt the shape on the way to AWS).
     expect(JSON.parse(input.Policy ?? '')).toEqual(policy);
   });
 
   it('truthy-gate audit: PolicyDocument is required on update(), so empty values still hard-fail (not silently dropped)', async () => {
-    // S3 BucketPolicy has only two top-level fields and both are
-    // required. There is no optional field for a truthy-vs-undefined
-    // gate to silently drop. Confirm the contract: empty / missing
-    // PolicyDocument throws ProvisioningError instead of issuing a
-    // PutBucketPolicy with a bogus body — the inverse of the IAM Role
-    // truthy-gate failure mode where `Description: ''` was silently
-    // dropped from UpdateRole.
     await expect(
       provider.update('L', BUCKET_NAME, RESOURCE_TYPE, { Bucket: BUCKET_NAME }, {})
     ).rejects.toThrow(/PolicyDocument is required/);
@@ -107,12 +90,6 @@ describe('S3BucketPolicyProvider read-update round-trip', () => {
   });
 
   it('round-trip preserves a string-form PolicyDocument as well as object form', async () => {
-    // CFn permits PolicyDocument in either object or pre-serialized
-    // string form (the latter common when user inlines a JSON literal).
-    // create() / update() handles both via the `typeof === 'string'`
-    // branch; readCurrentState always JSON.parses to object form. The
-    // round-trip from a string-form input must still produce a valid
-    // PutBucketPolicy.
     const stringPolicy = JSON.stringify({
       Version: '2012-10-17',
       Statement: [{ Effect: 'Deny', Principal: '*', Action: '*', Resource: '*' }],

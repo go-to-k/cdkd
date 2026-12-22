@@ -1,53 +1,12 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7211.
-#
-# `cdkd drift --revert` reverts a stack's drifted resources concurrently, and
-# updating a cache policy, origin request policy or function a distribution
-# uses changes the distribution's ETag at once. A dependent's revert landing
-# between the distribution's GetDistributionConfig and its UpdateDistribution
-# made CloudFront refuse the update with PreconditionFailed, so the revert
-# exited 2. The provider now re-reads and resends on PreconditionFailed.
-#
-# The race is timing-dependent, so the drift + revert cycle runs ROUNDS times
-# (default 3) and the script counts the rounds where the retry fired (its
-# debug line, read from the --verbose revert output). A round where it did
-# not fire still proves the revert; the count is printed, never asserted.
-#
-# Phases:
-#   1. Deploy. Premise: the distribution is SDK provisioned.
-#   2. `cdkd drift` exits 0.
-#   Per round:
-#   3. Out of band: the distribution's comment and price class, the cache
-#      policy's default TTL, the origin request policy's comment, the
-#      function's comment and code (published).
-#   4. `cdkd drift` exits 1 and names all four.
-#   5. `cdkd drift --revert -y --verbose` exits 0, keeps all four (identity),
-#      and the live values are the template's again.
-#   6. `cdkd drift` exits 0.
-#   Then:
-#   7. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Optional:
-#   ROUNDS       — drift + revert cycles (default 3)
+# The race is timing-dependent: the retry count is printed, never asserted.
 
 set -euo pipefail
-# Every ad hoc `aws` call below: a profile's auto-prompt or pager would hang a
-# rejected command instead of failing it.
+# A profile's auto-prompt or pager would hang a rejected `aws` command instead of failing it.
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description passing as "gone" via
+# "command not found".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +27,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -82,7 +40,6 @@ DRIFT_LOG=""
 REVERT_DIR=""
 RETRY_LINE="re-reading the config and retrying"
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -127,7 +84,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Create after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -138,10 +95,8 @@ run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output
     >"${DRIFT_LOG}" 2>&1
   DRIFT_RC=$?
   set -e
-  # The --verbose revert output carries every DEBUG line; DRIFT_PLAIN is the
-  # output without them, i.e. what a run without --verbose prints. It is what
-  # is shown here and what the no-replacement check reads (a DEBUG line names
-  # Cloud Control's JSON-patch `"op":"replace"`, which is no replacement).
+  # Drop DEBUG lines: they name Cloud Control's `"op":"replace"` patches, which would trip the
+  # no-replacement check.
   DRIFT_PLAIN="${DRIFT_LOG}.plain"
   sed $'s/\x1b\\[[0-9;]*m//g' "${DRIFT_LOG}" | grep -vE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z DEBUG ' \
     >"${DRIFT_PLAIN}" || true
@@ -154,13 +109,10 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
     exit 1
   fi
 }
-# The logical id of the record whose constructPath is <path>.
 logical_id_at() { # usage: logical_id_at <constructPath>
   jq -r --arg p "$1" '[.resources | to_entries[] | select(.value.constructPath == $p) | .key] | if length == 1 then .[0] else empty end' \
     <<<"${STATE_JSON}"
 }
-# Read a CloudFront <kind> config (`get-<kind>-config`), apply a jq filter to
-# it, and write it back with the ETag the read returned.
 cf_edit() { # usage: cf_edit <kind> <config member> <id> <jq filter>
   local raw etag
   raw="$(aws cloudfront "get-$1-config" --id "$3" --output json)" || return 1

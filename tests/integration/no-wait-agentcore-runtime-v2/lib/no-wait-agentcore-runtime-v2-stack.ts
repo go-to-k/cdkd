@@ -11,21 +11,10 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/** The runtime's name: verify.sh finds it by this, with no state. */
+/** verify.sh greps this literal from this file and finds the runtime by it with no state. */
 export const RUNTIME_NAME = 'cdkdNoWaitV2Runtime';
 
-/**
- * A PlatformVersion V2 runtime under both of cdkd's wait modes. V2 takes
- * minutes to leave CREATING / UPDATING, so `--no-wait` must return while it
- * is in flight, the default mode must wait for READY, and a destroy that meets
- * it still UPDATING must wait before its delete.
- *
- * A CodeConfiguration (managed Python) runtime: no container image to build.
- * `CDKD_TEST_UPDATE` sets the PHASE environment variable (`true` → 2,
- * `phase3` → 3), so each update mints a new version.
- *
- * covers: AWS::BedrockAgentCore::Runtime
- */
+/** covers: AWS::BedrockAgentCore::Runtime */
 export class NoWaitAgentcoreRuntimeV2Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

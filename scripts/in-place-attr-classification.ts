@@ -1,30 +1,6 @@
 /**
- * The hand classification behind `scripts/gen-in-place-attr-coverage.ts`
- * (issue #7001): for every read-only `Fn::GetAtt` attribute of a type with an
- * SDK provider, whether an IN-PLACE update moves it. A Cloud Control type takes
- * an entry only for a pair no rule of the generator can settle rightly (a
- * moving id); it wins over the rules (go-to-k/cdkd#7007).
- *
- *   - `never`      — no in-place update moves it (an id or ARN fixed for the
- *                    resource's life, a value derived only from create-only
- *                    inputs, a value only ANOTHER resource moves).
- *   - `moved-by`   — moves when one of the named top-level properties changes:
- *                    a row of `IN_PLACE_UPDATE_ATTRS_MOVED_BY` with exactly
- *                    these properties.
- *   - `any-update` — any in-place update may move it: a row of
- *                    `IN_PLACE_UPDATE_DERIVED_ATTRS`. Used only where no
- *                    narrower property set is possible.
- *   - `prefix`     — an open family a row of
- *                    `IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES` covers.
- *
- * A key ending `.*` covers every dotted attribute under it (the bare
- * container keeps its own entry). `tests/unit/scripts/in-place-attr-coverage.test.ts`
- * holds every moving verdict equal to its shared.ts row, and every shared.ts
- * row of an SDK type to a moving verdict here.
- *
- * Sources: the CFn schema's create-only properties (an attribute derived only
- * from create-only inputs never moves in place), the service API docs, and the
- * provider's own update().
+ * A key ending `.*` covers every dotted attribute under it; the bare container needs its own
+ * entry.
  */
 
 export type InPlaceAttrVerdict =
@@ -41,7 +17,6 @@ const movedBy = (properties: readonly string[], reason: string): InPlaceAttrVerd
 });
 const anyUpdate = (reason: string): InPlaceAttrVerdict => ({ kind: 'any-update', reason });
 
-/** `BUILD_AFFECTING_CFN_KEYS` of the MicroVM image provider: what rebuilds the image. */
 const MICROVM_BUILD_KEYS = [
   'BaseImageArn',
   'BaseImageVersion',
@@ -58,7 +33,6 @@ const MICROVM_BUILD_KEYS = [
   'KmsKeyIdentifier',
 ] as const;
 
-/** Every in-place `AWS::Pipes::Pipe` property but `Tags`: what UpdatePipe sends. */
 const PIPE_UPDATE_KEYS = [
   'Description',
   'DesiredState',
@@ -78,33 +52,20 @@ const OWN_REF = never('the physical id, which an in-place update keeps');
 const CREATED = never('the creation time');
 const FIXED_ENDPOINT = never('derived from the create-only identifier');
 /**
- * go-to-k/cdkd#7007: an operational status. The update returns once the
- * resource is stable, but the stable value can differ from the recorded one
- * (an IPAM pool's State goes create-complete -> modify-complete on a
- * Description-only update, measured), so no "settles back" premise holds
- * unmeasured. A row of shared.ts `HAND_IN_PLACE_UPDATE_STATUS_ATTRS`.
+ * The stable status after an update can differ from the recorded one (IPAM pool State, measured),
+ * so it counts as moved.
  */
 const OPERATIONAL_STATUS = anyUpdate(
   'an operational status; the stable value after an update can differ from the recorded one'
 );
 /**
- * An RDS instance's point-in-time status: `dbInstanceAttributes` records it
- * only from a settled read of an `available` instance (CloudFormation serves
- * its stabilized instance). After an update read mid-modification the record
- * drops it, so a re-resolved reader would be refused where CloudFormation
- * serves `available`: it stays `never`.
+ * Stays `never`: recorded only while `available`, as CloudFormation serves it; a moved verdict
+ * would refuse re-resolved readers.
  */
 const RDS_SETTLED_STATUS = never(
   'recorded only from a settled read of an `available` instance, as CloudFormation serves its stabilized instance'
 );
 
-/**
- * go-to-k/cdkd#7007: own ARNs / ids of Cloud Control types with an in-place
- * name, MEASURED with throwaway CloudFormation stacks (us-east-1, 2026-11-27):
- * create, change every in-place name property, update, and compare the
- * physical id, `Ref` and the GetAtt before and after. Each update recorded
- * here completed in place (no replacement) and left the value as recorded.
- */
 const renamed = (stack: string, change: string, value: string): InPlaceAttrVerdict =>
   never(`measured (${stack}): ${change} in place left it ${value}`);
 
@@ -135,9 +96,8 @@ export const RENAME_MEASURED: Readonly<Record<string, Readonly<Record<string, In
     Arn: renamed('cdkd-probe-7007-s2c', 'ClassName / OwnerName', '.../<db>/<create-only name>'),
   },
   'AWS::IAM::ServerCertificate': {
-    // The handler completes a Path update without applying it: its update
-    // permissions are tag / list / get only (no iam:UpdateServerCertificate),
-    // and cdkd routes the type through Cloud Control, so the ARN stays.
+    // The handler completes a Path update without applying it (it has no UpdateServerCertificate
+    // permission), so the ARN stays.
     Arn: renamed(
       'cdkd-probe-7007-s1',
       'Path',
@@ -158,8 +118,6 @@ export const RENAME_MEASURED: Readonly<Record<string, Readonly<Record<string, In
   'AWS::WellArchitected::Workload': {
     WorkloadId: renamed('cdkd-probe-7007-s3c', 'WorkloadName', 'd407459bb0b58e882b630018989ed8fb'),
   },
-  // UpdateSamplingRule names the rule by name or ARN and has no rename, so no
-  // name field (RuleName, SamplingRule / SamplingRuleUpdate.RuleName) moves it.
   'AWS::XRay::SamplingRule': {
     RuleARN: renamed('cdkd-probe-7007-s1', 'SamplingRule.RuleName', 'sampling-rule/<old name>'),
   },
@@ -167,30 +125,18 @@ export const RENAME_MEASURED: Readonly<Record<string, Readonly<Record<string, In
 
 type Classification = Readonly<Record<string, Readonly<Record<string, InPlaceAttrVerdict>>>>;
 
-/** `a` and `b` together; a type in both throws (a spread would drop one record). */
 export function mergeDisjoint(a: Classification, b: Classification): Classification {
   const both = Object.keys(b).filter((type) => Object.hasOwn(a, type));
   if (both.length > 0) throw new Error(`classified twice: ${both.join(', ')}`);
   return { ...a, ...b };
 }
 
-/**
- * go-to-k/cdkd#7007: Cloud Control pairs settled from the service's API model
- * and documented formats (no probe). An ARN or id the service mints, or a
- * host built from create-only inputs, never moves; an address the update API
- * rewrites moves with the property it takes.
- */
 const REASONED: Classification = {
-  // go-to-k/cdkd#7285: an update registers a new revision; shared.ts
-  // `HAND_IN_PLACE_UPDATE_REVISION_ATTRS`.
   'AWS::Batch::JobDefinition': {
     JobDefinitionArn: anyUpdate(
       'measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`'
     ),
   },
-  // An in-place name property of these types names ANOTHER resource (a key
-  // pair, a certificate, a parameter group); the ARN is `<Type>/<uuid>` or
-  // carries only the create-only name.
   'AWS::Lightsail::Distribution': {
     DistributionArn: never('`Distribution/<uuid>`; CertificateName attaches a certificate'),
   },
@@ -212,9 +158,6 @@ const REASONED: Classification = {
   'AWS::MediaConnect::FlowSource': {
     SourceArn: never('`source:<id>:<create-only Name>`; VpcInterfaceName names an interface'),
   },
-  // A template-less primary-identifier ARN whose type has an in-place
-  // foreign reference (a role, a certificate, a target): the ARN carries the
-  // minted id or create-only names, not the reference (go-to-k/cdkd#7007).
   'AWS::ApiGateway::DomainNameV2': {
     DomainNameArn: never('`/domainnames/<create-only DomainName>+<id>`; CertificateArn and Policy are fields'),
   },
@@ -249,8 +192,6 @@ const REASONED: Classification = {
     SpaceArn: never('`space/<create-only domain>/<create-only SpaceName>`; SpaceDisplayName is a label'),
     Url: never('built from the create-only domain and space name'),
   },
-  // The update API names the resource by its minted id and takes the name as
-  // a field, so a rename keeps the id.
   'AWS::StorageGateway::NFSFileShare': {
     FileShareId: never('the share id; UpdateNFSFileShare takes FileShareARN and FileShareName'),
   },
@@ -266,8 +207,6 @@ const REASONED: Classification = {
   'AWS::MediaLive::CloudWatchAlarmTemplate': {
     Id: never('the minted id; UpdateCloudWatchAlarmTemplate names the template by it'),
   },
-  // A host or address built from the resource's minted id or create-only
-  // inputs; no in-place property is part of it.
   'AWS::Amplify::Webhook': { WebhookUrl: never('built from the webhook id and its creation token') },
   'AWS::AppSync::Api': { Dns: never('the api id hosts, fixed for the api life') },
   'AWS::AppSync::DomainName': {
@@ -298,11 +237,8 @@ const REASONED: Classification = {
   'AWS::IoTFleetHub::Application': {
     ApplicationUrl: never('built from the application id; UpdateApplication takes name and description only'),
   },
-  // DataSync builds a location URI as `<type>://<host or id>/<subdirectory>/`,
-  // and each UpdateLocation* call takes the subdirectory (and a server
-  // hostname or HDFS name node; the live schemas make them in place, though
-  // the spec calls ServerHostname create-only): the URI moves with them. An
-  // object store's port and protocol are not in it.
+  // The live schemas update ServerHostname in place, though the spec calls it create-only, so the
+  // URI moves with it as well as with the subdirectory.
   'AWS::DataSync::LocationFSxWindows': {
     LocationUri: movedBy(['Subdirectory'], '`fsxw://<file system>/<subdirectory>/`'),
   },
@@ -321,15 +257,11 @@ const REASONED: Classification = {
       '`object-storage://<host>/<bucket>/<subdirectory>/`'
     ),
   },
-  // The pinned spec calls these subdirectories (and ONTAP / OpenZFS
-  // protocols) create-only, so no-in-place-update would call the URI fixed;
-  // the live registry makes them in place, and UpdateLocation* takes them.
   'AWS::DataSync::LocationS3': {
     LocationUri: movedBy(['Subdirectory'], '`s3://<bucket>/<subdirectory>/`'),
   },
   'AWS::DataSync::LocationEFS': {
     LocationUri: movedBy(['Subdirectory'], '`efs://<region>.<file system>/<subdirectory>/`'),
-    // A template-less primary-identifier ARN with in-place foreign references.
     LocationArn: never('`location/loc-<id>`; AccessPointArn and the role are fields UpdateLocationEfs takes'),
   },
   'AWS::DataSync::LocationFSxLustre': {
@@ -338,19 +270,13 @@ const REASONED: Classification = {
   'AWS::DataSync::LocationFSxOpenZFS': {
     LocationUri: movedBy(['Subdirectory'], '`fsxz://<region>.<file system>/<subdirectory>/`'),
   },
-  // Unmeasured: the ONTAP URI scheme may name the protocol (NFS / SMB), so a
-  // Protocol change is taken as a move too.
+  // Unmeasured: the ONTAP URI scheme may name the protocol, so a Protocol change is treated as a
+  // move.
   'AWS::DataSync::LocationFSxONTAP': {
     LocationUri: movedBy(['Subdirectory', 'Protocol'], 'the storage VM, protocol and subdirectory'),
     FsxFilesystemArn: never('the file system of the create-only StorageVirtualMachineArn'),
   },
-  // Pairs the pinned spec settled by `no-in-place-update` that the live
-  // registry snapshot leaves unsettled: it makes one more property in place
-  // (go-to-k/cdkd#7007, after #7074). That property moves none of them.
   'AWS::Connect::ViewVersion': {
-    // Only VersionDescription is in place. The ARN is the primary identifier
-    // (`view/<id>:<version>`), which an update keeps by the handler contract,
-    // and the version number is its last segment.
     ViewVersionArn: never('the primary identifier, kept by an update; only VersionDescription is in place'),
     Version: never('the version number the primary-identifier ARN ends with'),
   },
@@ -361,8 +287,6 @@ const REASONED: Classification = {
   'AWS::Location::Map': {
     DataSource: never('the data provider of the create-only Configuration style'),
   },
-  // Only ClientToken (and Tags) are in place; each SQ... attribute echoes a
-  // create-only property.
   'AWS::Timestream::ScheduledQuery': {
     SQName: never('echoes the create-only ScheduledQueryName'),
     SQQueryString: never('echoes the create-only QueryString'),
@@ -376,7 +300,6 @@ const REASONED: Classification = {
   'AWS::DataSync::LocationAzureBlob': {
     LocationUri: movedBy(['Subdirectory'], 'the container URL and subdirectory'),
   },
-  // UpdateMonitor takes the subdomain: `https://<subdomain>.<region>.deadlinecloud...`.
   'AWS::Deadline::Monitor': { Url: movedBy(['Subdomain'], 'the monitor subdomain host') },
 };
 
@@ -547,15 +470,11 @@ const HAND_CLASSIFICATION: Classification = {
     PublicDnsName: anyUpdate('follows the public address (#5446)'),
     PrivateDnsName: anyUpdate('a PrivateDnsNameOptions change renames it (#5630)'),
   },
-  // Cloud Control: the repository owner of the linked repository; a
-  // RepositoryLinkId change (UpdateSyncConfiguration) re-points it.
   'AWS::CodeStarConnections::SyncConfiguration': {
     OwnerId: movedBy(['RepositoryLinkId'], 'the owner of the repository the link points at'),
     RepositoryName: movedBy(['RepositoryLinkId'], 'the name of the repository the link points at'),
     ProviderType: movedBy(['RepositoryLinkId'], 'the provider of the repository the link points at'),
   },
-  // Cloud Control (go-to-k/cdkd#7007): versions no update of the resource
-  // writes, kept out of the update-marker rule (NOT_UPDATE_MARKERS).
   'AWS::ControlTower::LandingZone': {
     LatestAvailableVersion: never('the newest landing zone version AWS offers, a service catalog'),
   },
@@ -567,15 +486,10 @@ const HAND_CLASSIFICATION: Classification = {
     ClusterVersion: never('the source cluster version, captured when the snapshot was taken'),
     EngineFullVersion: never('the source engine version, captured when the snapshot was taken'),
   },
-  // Cloud Control: the shared.ts row of issue #985 (a LaunchTemplateData edit
-  // mints version N+1), held here so the audit reads it as a hand verdict.
   'AWS::EC2::LaunchTemplate': {
     LatestVersionNumber: anyUpdate('a LaunchTemplateData edit mints the next version'),
     DefaultVersionNumber: anyUpdate('the new version becomes the default when the update sets it'),
   },
-  // Cloud Control: an in-place RouteTableId change calls
-  // ReplaceRouteTableAssociation, which answers a NEW association id
-  // (`NewAssociationId`) (go-to-k/cdkd#7007).
   'AWS::EC2::GatewayRouteTableAssociation': {
     AssociationId: movedBy(['RouteTableId'], 'ReplaceRouteTableAssociation mints a new association id'),
   },

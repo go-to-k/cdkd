@@ -1,51 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd EventBridge custom bus + EventBusPolicy integ.
-#
-# First AWS::Events::EventBusPolicy coverage in the integ suite (Cloud
-# Control fallback — no SDK provider). Asserts the policy statement reaches
-# AWS, a pure key ADDITION (a Condition block) is applied in place WITHOUT
-# dropping the untouched statement keys, the `cdkd diff` for that addition
-# renders symmetrically (issue #1608 regression guard: the old side must be
-# `{}`, not the full statement), and destroy removes policy-then-bus cleanly.
-#
-# Phases:
-#   1. Deploy; assert the policy statement carries Sid/Action and NO
-#      Condition.
-#   2. `cdkd diff` under CDKD_TEST_UPDATE=true; assert the #1608 symmetric
-#      shape (old: {} / new: only the added Condition, no Principal echo).
-#   3. Re-deploy with CDKD_TEST_UPDATE=true; assert the deployed statement
-#      keeps Sid/Principal/Action/Resource AND gains the Condition. The bus's
-#      Description changes in the same deploy (issue #6323).
-#   3a. `cdkd drift` reports no drift (the bus does not declare Policy, so
-#      the sibling-written policy is not compared) and `drift --revert`
-#      leaves the Condition live (issue #6323).
-#   3b. Re-deploy adding CDKD_TEST_BUS_POLICY_UPDATE=true; assert the second
-#      bus's EventBus `Policy` (issue #5044, asserted live since Phase 1) now
-#      carries the new Sid and no longer the old one (whole-document replace).
-#   3d. Adding CDKD_TEST_BUS_POLICY_SID=true, with DescribeType unreachable
-#      (issue #8007): `diff --fail-on destructive` exits 1 listing the
-#      BusPolicy replacement, `deploy --require-approval destructive` refuses
-#      without touching AWS, and `deploy --yes` replaces the statement.
-#   4. Destroy + assert bus is gone and the cdkd state is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws first-arg guard stops a shell "command not found" from matching the not-found signature
+# and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 . ../revert-identity.sh
 REVERT_DIR=""
@@ -77,9 +36,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 BUS_NAME="cdkd-integ-buspolicy-bus"
 POLICY_BUS_NAME="cdkd-integ-buspolicy-prop-bus"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -122,12 +78,8 @@ echo "==> Pre-run cleanup"
 cleanup
 REVERT_DIR="$(mktemp -d)"
 
-# go-to-k/cdkd#6609 (slice C): the baseline captured right after cdkd's own
-# write must hold the member the deploy just wrote. `cdkd drift` alone cannot
-# see a stale baseline while the live member is the declared one (the drift
-# heal rule skips the key then), so this reads the baseline itself: the state
-# record's observed member must be exactly what AWS holds now, key order
-# aside ('<absent>' when neither holds one).
+# Read the state baseline itself: drift skips a key whose live value matches the template, hiding
+# a stale baseline.
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -; }
 state_lids() { # usage: state_lids <resourceType> -- every logical id of that type
   state_json | jq -r --arg t "$1" '.resources | to_entries[] | select(.value.resourceType == $t) | .key'
@@ -147,9 +99,6 @@ assert_observed_member() { # usage: assert_observed_member <logical-id> <jq path
   echo "    OK: $1's baseline $2 is the live value after $4 (#6609)"
 }
 
-# go-to-k/cdkd#6609: `cdkd drift --json` compares at least one resource of the
-# type, none is left uncompared, and no drifted change sits on the member's
-# path. The phase's env goes after the label, as `env` arguments.
 check_member_baseline() { # usage: check_member_baseline <type> <key> <phase label> [env args...]
   local type="$1" key="$2" label="$3" report rc=0
   shift 3
@@ -174,7 +123,6 @@ check_member_baseline() { # usage: check_member_baseline <type> <key> <phase lab
   echo "    OK: every ${type} ${key} is drift-clean after ${label} (#6609)"
 }
 
-# --- Phase 1: deploy baseline (statement without Condition) ---------------
 echo "==> Phase 1: deploy custom bus + bus policy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -195,7 +143,6 @@ if grep -q '"Condition"' <<<"${POLICY_P1}"; then
 fi
 echo "    bus policy statement live (no Condition yet)"
 
-# Issue #5044: the EventBus `Policy` property reaches AWS on create.
 PROP_POLICY_P1="$(aws events describe-event-bus --name "${POLICY_BUS_NAME}" --region "${REGION}" \
   --query 'Policy' --output text)"
 if ! grep -qF '"Sid":"cdkd-integ-buspolicy-prop-v1"' <<<"${PROP_POLICY_P1}"; then
@@ -206,7 +153,6 @@ echo "    EventBus Policy property applied on create"
 assert_observed_member PolicyPropBus .Policy "${PROP_POLICY_P1}" "Phase 1 (create)"
 check_member_baseline AWS::Events::EventBus Policy "Phase 1 (create)" -u CDKD_TEST_UPDATE -u CDKD_TEST_BUS_POLICY_UPDATE
 
-# --- Phase 2: diff for the Condition addition must render symmetrically ---
 echo "==> Phase 2: cdkd diff for the pure key addition (#1608 shape)"
 DIFF_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}")"
@@ -225,7 +171,6 @@ if grep -q '"Principal"' <<<"${DIFF_OUT}"; then
 fi
 echo "    diff renders the addition as old: {} / new: {Condition}"
 
-# --- Phase 3: apply the Condition addition (in-place UPDATE) --------------
 echo "==> Phase 3: re-deploy with the Condition added"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -239,8 +184,6 @@ for token in '"Sid":"cdkd-integ-buspolicy-stmt"' '"Action":"events:PutEvents"' '
   fi
 done
 echo "    full statement retained WITH the added Condition"
-# go-to-k/cdkd#7009: the Description update is in place, and its result used to
-# carry `attributes: {}`, which erased the Bus record's Arn / Name.
 BUS_ARN_LIVE="$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
   --query 'Arn' --output text)"
 BUS_ATTRS_P3="$(node "${LOCAL_DIST}" state show "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -252,11 +195,6 @@ if [ "${BUS_ATTRS_P3}" != "${BUS_ARN_LIVE} ${BUS_NAME}" ]; then
 fi
 echo "    bus record keeps its Arn / Name across the in-place update"
 
-# --- Phase 3a: drift on the sibling-written bus policy (issue #6323) -------
-# Phase 3 updated the bus (Description) and the BusPolicy statement together,
-# so the bus's re-captured baseline holds the policy WITHOUT the Condition.
-# The bus does not declare Policy, so drift must not compare it, and
-# --revert must not write the stale document back.
 echo "==> Phase 3a: cdkd drift does not report the sibling-written bus policy (#6323)"
 DRIFT_RC=0
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DRIFT_RC=$?
@@ -269,22 +207,18 @@ if grep -qF 'Policy.Statement' <<<"${DRIFT_OUT}"; then
   echo "FAIL: #6323: cdkd drift reported the sibling-written bus policy as drift" >&2
   exit 1
 fi
-# The fully-compared clean row only: the `⚠ ... no drift detected, but ...`
-# rows also exit 0 when a resource was skipped or unreadable, which would
-# leave the bus uncompared and this phase vacuous.
+# Require the clean row: `⚠ ... no drift detected, but ...` rows also exit 0 with resources
+# skipped or unreadable.
 if grep -qF '⚠' <<<"${DRIFT_OUT}"; then
   echo "FAIL: cdkd drift did not compare every resource (a ⚠ row): the #6323 check is vacuous" >&2
   exit 1
 fi
-# All three resources compared (Bus, BusPolicy, PolicyPropBus), none unsupported.
 if ! grep -qF "✓ ${STACK} (${REGION}): no drift detected (3 resources checked, 0 unsupported)" <<<"${DRIFT_OUT}"; then
   echo "FAIL: cdkd drift printed no clean row comparing all 3 resources (wording changed, or one went unsupported?)" >&2
   exit 1
 fi
 
 echo "==> Phase 3a: cdkd drift --revert keeps the live Condition (#6323)"
-# The revert compares all three resources (Bus, BusPolicy, PolicyPropBus); the
-# Bus is an L2, so its logical id is `Bus<hash>`: the EventBus that is not PolicyPropBus.
 BUS_LID="$(state_lids AWS::Events::EventBus | grep -vx PolicyPropBus || true)"
 case "${BUS_LID}" in Bus?*) ;; *) echo "FAIL: #6323: no Bus<hash> EventBus logical id in state: '${BUS_LID}'" >&2; exit 1 ;; esac
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-3a-before" "${STACK}" "${BUS_LID}" BusPolicy PolicyPropBus || exit 1
@@ -304,7 +238,6 @@ for token in '"Condition"' 'cdkd.integ'; do
 done
 echo "    drift clean and --revert left the sibling's Condition in place"
 
-# --- Phase 3b: change the EventBus Policy property (issue #5044) ----------
 echo "==> Phase 3b: re-deploy with a changed EventBus Policy Sid"
 CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -323,9 +256,6 @@ echo "    EventBus Policy property replaced with the new document"
 assert_observed_member PolicyPropBus .Policy "${PROP_POLICY_P3B}" "Phase 3b (replace)"
 check_member_baseline AWS::Events::EventBus Policy "Phase 3b (replace)" CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true
 
-# go-to-k/cdkd#6609: `cdkd drift --revert` acts on what the capture recorded,
-# so an out-of-band change of a member must report, revert to the template in
-# place (same physical id, no delete / create), and leave drift clean.
 revert_drift_json() { # usage: revert_drift_json [env args...] -- prints `cdkd drift --json`; exit 0..2 is a report
   local out rc=0
   out=$(env "$@" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -392,13 +322,6 @@ assert_same "${POLICY_BUS_NAME}'s ARN and CreationTime" "${BUS_ID_BEFORE}" \
 assert_same "PolicyPropBus's state physical id" "${PID_BEFORE}" "$(state_json | jq -r '.resources.PolicyPropBus.physicalId')"
 assert_drift_clean "the phase 3c revert" "${P3C_ENV[@]}"
 
-# --- Phase 3d: a create-only change while DescribeType fails (issue #8007) ---
-# AWS::Events::EventBusPolicy has no schema fixture; before #8007 a failed
-# create-only lookup answered "no create-only property" for it, so this
-# StatementId change previewed in place, passed --fail-on / --require-approval
-# destructive, and Cloud Control then refused the update as NotUpdatable.
-# Nothing listens at the override: every DescribeType cdkd sends fails at once,
-# and nothing else cdkd does goes through that client.
 echo "==> Phase 3d: a StatementId change with DescribeType failing previews and gates a replacement (#8007)"
 P3D_ENV=(CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true CDKD_TEST_BUS_POLICY_SID=true)
 UNREACHABLE_CFN="http://127.0.0.1:9"
@@ -408,7 +331,6 @@ SNAPSHOT_8007="Falling back to cdkd's bundled schema snapshot for this resource"
 expect_3d_log() { # usage: expect_3d_log <fixed string> <what>
   grep -qF -- "$1" "${P3D_LOG}" || { cat "${P3D_LOG}" >&2; echo "FAIL: Phase 3d: $2 (missing: $1)" >&2; exit 1; }
 }
-# The premise: the lookup really fails, so the snapshot is what answers.
 if AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" aws cloudformation describe-type --type RESOURCE \
     --type-name AWS::Events::EventBusPolicy --region "${REGION}" --query TypeName --output text >/dev/null 2>&1; then
   echo "FAIL: Phase 3d: DescribeType succeeded through ${UNREACHABLE_CFN} — the override is not honored" >&2
@@ -449,7 +371,6 @@ if grep -qF '"Sid":"cdkd-integ-buspolicy-stmt"' <<<"${POLICY_P3D}"; then
 fi
 echo "    replaced: the policy now holds only Sid cdkd-integ-buspolicy-stmt2"
 
-# --- Phase 4: destroy -----------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

@@ -1,29 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd refusal of removing a property Cloud Control never reads
-# back (go-to-k/cdkd#8171).
-# Deploys an IAM user and a tagged virtual MFA device (Cloud Control; its read
-# model holds no Tags), then removes the Tags: `cdkd diff` must block and
-# `cdkd deploy` must refuse before any AWS call, with IAM keeping the tag.
-# Before the fix the deploy exited 0, the record dropped Tags and IAM kept the
-# tag. Then the tag's value changes (issue #8181): before that fix Cloud
-# Control refused it with `required key [Users] not found` (its read model
-# omits the declared, unchanged Users); now cdkd re-sends it with Users and the
-# handler fails with IAM's 403, as CloudFormation fails every Tags change of the
-# type. Destroys clean: the device's delete deactivates it first (issue #8172,
-# fixed by PR #8177).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws`-first guard stops a shell "command not found"
+# matching.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -44,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -63,7 +42,6 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Only this fixture's own names (`cdkd-rom-` prefix), an earlier interrupted run's included.
   for sn in $(aws iam list-virtual-mfa-devices \
     --query "VirtualMFADevices[?contains(SerialNumber, ':mfa/cdkd-rom-mfa-')].SerialNumber" --output text 2>/dev/null); do
     u=$(aws iam list-virtual-mfa-devices --query "VirtualMFADevices[?SerialNumber=='${sn}'].User.UserName" --output text 2>/dev/null)
@@ -91,7 +69,7 @@ echo "==> Pre-run cleanup"; cleanup
 
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 SERIAL="arn:aws:iam::${ACCOUNT}:mfa/${MFA_NAME}"
-# Rows, never `--query 'length(...)'` (per page).
+# Count rows, never `--query 'length(...)'`, which applies per page.
 tag_rows() {
   aws iam list-mfa-device-tags --serial-number "${SERIAL}" \
     --query "Tags[?Key=='cdkd-integ'].Value" --output text | wc -w | tr -d ' '
@@ -145,7 +123,6 @@ if grep -qF 'required key [Users] not found' <<<"${OUT}"; then
   exit 1
 fi
 if [ "${RC}" = "0" ]; then
-  # Exit 0 must mean the change reached IAM, never an update that was skipped.
   V=$(aws iam list-mfa-device-tags --serial-number "${SERIAL}" \
     --query "Tags[?Key=='cdkd-integ'].Value" --output text)
   [ "${V}" = "issue-8181" ] || {
@@ -174,7 +151,7 @@ fi
 echo "    OK: device, user and state gone"
 trap - EXIT INT TERM
 cleanup
-# AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
+# Purge AFTER cleanup: its `aws s3 rm` of each key writes a delete marker.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-readback-omitted-removal state teardown"
 echo ""

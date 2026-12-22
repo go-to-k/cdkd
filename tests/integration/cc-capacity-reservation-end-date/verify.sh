@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# Remove an EC2 capacity reservation's EndDateType, then EndDate, through Cloud
-# Control: each deploy completes, the second patch omits EndDate, and AWS keeps
-# the end date, as CloudFormation does (#8040 batch 11).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -53,7 +39,6 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
 unset CDKD_TEST_PHASE
-# One future end date for every phase of this run (a whole hour, two days out).
 export CDKD_TEST_END_DATE="$(node -p "new Date(Math.ceil(Date.now() / 3600e3) * 3600e3 + 2 * 86400e3).toISOString().replace('.000Z', 'Z')")"
 
 assert_empty() {
@@ -100,7 +85,6 @@ inspect() {
       select(.id | type == "string" and startswith("cr-"))'
 }
 
-# State, end date type and end date (epoch seconds) of the reservation.
 live() {
   aws ec2 describe-capacity-reservations --region "${REGION}" --capacity-reservation-ids "$1" --output json |
     jq -ce '.CapacityReservations | select(length == 1) | .[0] |
@@ -150,7 +134,6 @@ jq -e --argjson end "${WANT_END}" '.state == "active" and .type == "limited" and
   { echo "FAIL: phase 3 reservation is ${LIVE3}; AWS keeps the end date under CloudFormation" >&2; exit 1; }
 echo "    OK: AWS keeps the end date"
 
-# Cancel at once: the reservation bills while active.
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
 assert_empty

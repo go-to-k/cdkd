@@ -9,36 +9,6 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
- * Snapshot-capable resources whose Cloud Control delete handler may take a
- * final snapshot of its own (issue #4029; verify.sh records what each did),
- * each routed through Cloud Control and each declaring `DeletionPolicy: Delete`:
- *
- *   - An Aurora PostgreSQL `AWS::RDS::DBCluster` that is a member of an
- *     `AWS::RDS::GlobalCluster` (created on the SDK route since
- *     go-to-k/cdkd#5639 wired `GlobalClusterIdentifier`; verify.sh seeds its
- *     record to Cloud Control after phase 1). cdkd must detach it from the
- *     global cluster and delete it without a snapshot.
- *   - An `AWS::Neptune::DBCluster` (moved onto Cloud Control by verify.sh's
- *     `--recreate-via-cc-api` phase).
- *   - A Redis `AWS::ElastiCache::CacheCluster` (moved onto Cloud Control by
- *     verify.sh's `--recreate-via-cc-api` phase).
- *   - go-to-k/cdkd#7915: `SnapCache`, a second Redis cache cluster moved onto
- *     Cloud Control the same way, declaring `DeletionPolicy: Snapshot` (its
- *     `UpdateReplacePolicy` stays `Delete`, so the move takes no snapshot).
- *     Destroy refused it until cdkd handed it to ElastiCache, which takes
- *     cdkd's final snapshot.
- *
- *   - go-to-k/cdkd#8543: two DocumentDB clusters moved onto Cloud Control the
- *     same way, each with deletion protection on after the move. `SnapDocDB`
- *     declares `DeletionPolicy: Snapshot` (UpdateReplacePolicy stays Delete):
- *     destroy hands it to DocumentDB, which takes cdkd's final snapshot.
- *     `ProtDocDB` declares `DeletionPolicy: Delete`: destroy with
- *     `--remove-protection` hands it to the SDK provider, which lifts the
- *     protection `DeleteResource` cannot, and takes no snapshot.
- *
- * No DB instances: a cluster needs none to exist, delete or be snapshotted,
- * and each would add ten minutes to every run.
- *
  * covers: AWS::RDS::GlobalCluster
  * covers: AWS::RDS::DBCluster
  * covers: AWS::Neptune::DBCluster
@@ -64,7 +34,6 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
       allowAllOutbound: true,
     });
 
-    // --- Aurora global-cluster member ------------------------------------
     const global = new rds.CfnGlobalCluster(this, 'Global', {
       globalClusterIdentifier: 'cdkd-ccfs-global',
       engine: 'aurora-postgresql',
@@ -79,8 +48,6 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     auroraSubnets.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // A generated password read through a dynamic reference: no credential
-    // literal in the repository.
     const masterSecret = new secretsmanager.Secret(this, 'AuroraMaster', {
       generateSecretString: {
         secretStringTemplate: JSON.stringify({ username: 'postgres' }),
@@ -104,15 +71,6 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     member.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // go-to-k/cdkd#8719: a second member, of its own global cluster, created
-    // on the SDK route and seeded to cc-api after phase 1 like AuroraMember.
-    // Phase 2 (CDKD_TEST_UPDATE=true) DROPS its GlobalClusterIdentifier: the
-    // Cloud Control update detaches it, and must not re-send the
-    // EnableGlobalWriteForwarding its read model holds (never declared here),
-    // which RDS refuses once the cluster is detached. verify.sh then seeds the
-    // record's GlobalClusterIdentifier back (what that failed update left), and
-    // the destroy must not try to detach a cluster the global cluster no
-    // longer lists.
     const detachGlobal = new rds.CfnGlobalCluster(this, 'DetachGlobal', {
       globalClusterIdentifier: 'cdkd-ccfs-detach-global',
       engine: 'aurora-postgresql',
@@ -135,10 +93,9 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
       deletionProtection: false,
     });
     detachMember.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
-    // Once phase 2 drops the Ref, the global cluster is still deleted after it.
+    // Keeps the global cluster deleted after the member once phase 2 drops the Ref.
     detachMember.node.addDependency(detachGlobal);
 
-    // --- Neptune ---------------------------------------------------------
     const neptuneSubnets = new neptune.CfnDBSubnetGroup(this, 'NeptuneSubnets', {
       dbSubnetGroupDescription: 'cdkd cc-final-snapshot-handlers Neptune',
       subnetIds,
@@ -150,27 +107,20 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
       dbSubnetGroupName: neptuneSubnets.ref,
       vpcSecurityGroupIds: [securityGroup.securityGroupId],
       deletionProtection: false,
-      // As the cache below: `--recreate-via-cc-api` needs a change to act on.
       ...(process.env.CDKD_TEST_UPDATE === 'true'
         ? { tags: [{ key: 'cdkd-phase', value: 'cloud-control' }] }
         : {}),
     });
     neptuneCluster.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // --- ElastiCache -----------------------------------------------------
     const cacheSubnets = new elasticache.CfnSubnetGroup(this, 'CacheSubnets', {
       description: 'cdkd cc-final-snapshot-handlers ElastiCache',
       subnetIds,
     });
     cacheSubnets.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // go-to-k/cdkd#8740: a create can leave the cache's notification off (AWS
-    // drops it); CloudFormation's next update turns it on, and so must the
-    // Cloud Control one (CDKD_TEST_CACHE_NOTIFY=true, a tag change after the
-    // move onto Cloud Control). The engine version, parameter group, windows
-    // and tags mirror the measured create that dropped it; SnapshotRetentionLimit
-    // is left out on purpose, as an automatic snapshot would trip this fixture's
-    // no-snapshot check (#4029).
+    // No SnapshotRetentionLimit on purpose: an automatic snapshot would trip the no-snapshot
+    // check.
     const cacheTopic = new sns.CfnTopic(this, 'CacheTopic', { topicName: 'cdkd-ccfs-cache-topic' });
     const cache = new elasticache.CfnCacheCluster(this, 'Cache', {
       clusterName: 'cdkd-ccfs-cache',
@@ -185,9 +135,8 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
       preferredMaintenanceWindow: 'sun:05:00-sun:06:00',
       snapshotWindow: '03:00-04:00',
       autoMinorVersionUpgrade: false,
-      // `--recreate-via-cc-api` acts only on a resource whose properties
-      // change, so the phase that moves the cache onto Cloud Control adds a
-      // tag (CDKD_TEST_UPDATE=true).
+      // `--recreate-via-cc-api` acts only on a resource whose properties change, hence the added
+      // tag.
       ...(process.env.CDKD_TEST_UPDATE === 'true'
         ? {
             tags: [
@@ -201,9 +150,8 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     cache.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // go-to-k/cdkd#7915: DeletionPolicy Snapshot ONLY. `applyRemovalPolicy`
-    // would set UpdateReplacePolicy Snapshot too, and the move onto Cloud
-    // Control (a replacement) would then take a snapshot of its own.
+    // Not `applyRemovalPolicy`: it also sets UpdateReplacePolicy Snapshot, so the move to Cloud
+    // Control would snapshot.
     const snapCache = new elasticache.CfnCacheCluster(this, 'SnapCache', {
       clusterName: 'cdkd-ccfs-snapcache',
       engine: 'redis',
@@ -217,7 +165,6 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     snapCache.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
 
-    // --- DocumentDB (go-to-k/cdkd#8543) ------------------------------------
     const docdbSubnets = new docdb.CfnDBSubnetGroup(this, 'DocDBSubnets', {
       dbSubnetGroupName: 'cdkd-ccfs-docdb',
       dbSubnetGroupDescription: 'cdkd cc-final-snapshot-handlers DocumentDB',
@@ -225,10 +172,8 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
     });
     docdbSubnets.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // Protection goes on only with the move onto Cloud Control
-    // (CDKD_TEST_UPDATE=true): the move deletes the SDK-created copy first,
-    // which protection would block. The master password is managed by
-    // DocumentDB (no credential literal), and its secret goes with the cluster.
+    // Protect only on the Cloud Control move: the move deletes the SDK-created copy, which
+    // protection would block.
     const docdbProps = (id: string): docdb.CfnDBClusterProps => ({
       dbClusterIdentifier: id,
       masterUsername: 'cdkdadmin',
@@ -241,7 +186,6 @@ export class CcFinalSnapshotHandlersStack extends cdk.Stack {
         : {}),
     });
 
-    // DeletionPolicy Snapshot ONLY, as SnapCache: the move must take no snapshot.
     const snapDocDB = new docdb.CfnDBCluster(this, 'SnapDocDB', docdbProps('cdkd-ccfs-snapdocdb'));
     snapDocDB.cfnOptions.deletionPolicy = cdk.CfnDeletionPolicy.SNAPSHOT;
 

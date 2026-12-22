@@ -1,51 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Firehose DeliveryStream MSKSourceConfiguration on the SDK
-# route (issue #5636).
-#
-# Before the fix the property was missing from the provider's
-# handledProperties, so the stream routed through Cloud Control and its state
-# record read `provisionedBy: "cc-api"` -- the first assertion after the
-# deploy. CloudFormation reads `ReadFromTimestamp` as a string of epoch
-# MILLISECONDS (an ISO 8601 date is refused with `For input string`, and
-# `1761955200` reached Firehose as 1970-01-21; measured 2026-11-03 through
-# Cloud Control); the SDK route converts it to the SDK's Date, so the instant
-# AWS reports must be the template's to the millisecond.
-#
-# Phases:
-#   1. Deploy: an MSK Serverless cluster (IAM auth) in a two-subnet isolated
-#      VPC, a cluster policy for the Firehose service, and an MSKAsSource
-#      stream on it (PRIVATE, ReadFromTimestamp 2026-01-01T00:00:00Z) into
-#      an S3 bucket. Assert provisionedBy=sdk, every templated member in
-#      DescribeDeliveryStream's Source.MSKSourceDescription, and the
-#      template's spelling in observedProperties.
-#   2. CDKD_TEST_UPDATE=true: a stream tag added (in place). Assert the same
-#      stream (create timestamp unchanged), the tag, the MSK source
-#      untouched, and a clean drift.
-#   3. Destroy; assert the stream, cluster, role, bucket, VPC and state file
-#      are gone.
-#
-# No topic is created: MSK's topic APIs refuse a serverless cluster, and the
-# stream reaches ACTIVE without one (measured 2026-11-03: ~2.5 min on a fresh
-# serverless cluster). No record is ever put, so the bucket stays empty. The
-# serverless cluster reaches ACTIVE in ~2 min (measured), where a provisioned
-# one takes 20-40.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard matters: a forgotten description makes the shell's "command not found" pass
+# as a gone resource.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,14 +24,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdFirehoseMskSourceExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Deterministic names from lib/firehose-msk-source-stack.ts.
+# Must match the names in lib/firehose-msk-source-stack.ts.
 STREAM_NAME="CdkdFirehoseMsk5636"
 CLUSTER_NAME="cdkd-firehose-msk-5636"
 TOPIC_NAME="cdkd-5636-events"
@@ -83,19 +40,15 @@ READ_FROM_TIMESTAMP="1767225600000"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Only a value shaped like a bucket name AND carrying the name cdkd generates
-# for this stack's `Bucket` (resource-name.ts: the lowercased
-# `{StackName}-{LogicalId}`, plus `-{12 hex}` on a stack with an instance id)
-# is ever emptied or deleted.
+# Deletion safety: only ever empty or delete a bucket carrying cdkd's generated name for this
+# stack's `Bucket`.
 is_fixture_bucket() { # usage: is_fixture_bucket <name>
   [[ "$1" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] &&
     [[ "$1" =~ ^cdkdfirehosemsksourceexample-bucket(-[0-9a-f]{12})?$ ]]
 }
 
-# The ARN of the cluster named CLUSTER_NAME, or empty when there is none.
-# Returns 1 when the list call fails: a throttle or auth error must not read
-# as "no cluster", or an earlier run's orphan (billed hourly) goes unnoticed.
-# The CLI's own error stays on stderr, so the LEAK? line has its cause.
+# Return 1 when the list fails: a throttle or auth error must not read as "no cluster" (an orphan
+# bills hourly).
 cluster_arn_by_name() {
   local out
   out="$(aws kafka list-clusters-v2 --cluster-name-filter "${CLUSTER_NAME}" --region "${REGION}" \
@@ -106,8 +59,7 @@ cluster_arn_by_name() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # The bucket's name is generated, so read it from the record BEFORE the
-  # state destroy drops it: a failed destroy leaves no other way to find it.
+  # Read the generated bucket name BEFORE state destroy drops the record.
   local leftover_bucket=""
   if [ -n "${STATE_BUCKET:-}" ]; then
     leftover_bucket="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null |
@@ -119,18 +71,15 @@ cleanup() {
   else
     rc=0
   fi
-  # By deterministic name: a run that died before recording them in state.
-  # A delete leaves the name DELETING for minutes, and the next create of it
-  # is refused, so wait (capped) until the stream is gone. The delete fails
-  # on a stream already DELETING (ResourceInUse) as on an absent one, so the
-  # wait keys on the stream's presence, not on the delete's exit code.
+  # Delete also fails on an already DELETING stream, so wait on its presence, not the exit code;
+  # the name stays taken.
   aws firehose delete-delivery-stream --delivery-stream-name "${STREAM_NAME}" --allow-force-delete \
     --region "${REGION}" >/dev/null 2>&1 || true
   if ! (gone_probe aws firehose describe-delivery-stream --delivery-stream-name "${STREAM_NAME}" \
     --region "${REGION}"); then
     for _ in $(seq 1 36); do
-      # Subshell: an inconclusive probe (throttle, 5xx) exits only it, and
-      # counts as still present, so the deletes below still run.
+      # Subshell: an inconclusive probe exits only it and counts as still present, so the later
+      # deletes still run.
       (gone_probe aws firehose describe-delivery-stream --delivery-stream-name "${STREAM_NAME}" \
         --region "${REGION}") && break
       sleep 5
@@ -140,19 +89,15 @@ cleanup() {
       echo "LEAK: delivery stream ${STREAM_NAME} survived the cleanup -- delete it by hand" >&2
     fi
   fi
-  # Stream, then cluster (its policy goes with it), then the VPC its endpoint
-  # interfaces sit in.
   local cluster_arn listed
   if ! cluster_arn="$(cluster_arn_by_name)"; then
     echo "LEAK?: cannot list MSK clusters; a ${CLUSTER_NAME} cluster an earlier run left would be neither deleted nor reported -- check by hand" >&2
   elif [ -n "${cluster_arn}" ]; then
     aws kafka delete-cluster --cluster-arn "${cluster_arn}" --region "${REGION}" >/dev/null 2>&1 || true
-    # A failed list is not gone: keep waiting; the probe below decides.
     for _ in $(seq 1 60); do
       listed="$(cluster_arn_by_name)" && [ -z "${listed}" ] && break
       sleep 10
     done
-    # MSK Serverless bills by the hour: a survivor must not go unnoticed.
     if ! (gone_probe aws kafka describe-cluster-v2 --cluster-arn "${cluster_arn}" --region "${REGION}"); then
       echo "LEAK: MSK cluster ${CLUSTER_NAME} (${cluster_arn}) survived the cleanup -- delete it by hand" >&2
     fi
@@ -165,8 +110,8 @@ cleanup() {
   local vpc_id
   for vpc_id in $(aws ec2 describe-vpcs --filters "Name=tag:Name,Values=${VPC_NAME}" --region "${REGION}" \
     --query 'Vpcs[].VpcId' --output text 2>/dev/null); do
-    # MSK releases its endpoint interfaces a few minutes after the cluster
-    # is gone; until then the subnets refuse their delete.
+    # MSK releases its endpoint interfaces minutes after the cluster is gone; until then the
+    # subnets refuse deletion.
     local enis
     for _ in $(seq 1 36); do
       enis="$(aws ec2 describe-network-interfaces --filters "Name=vpc-id,Values=${vpc_id}" --region "${REGION}" \
@@ -191,9 +136,6 @@ cleanup() {
       echo "LEAK: VPC ${vpc_id} (${VPC_NAME}) survived the cleanup -- delete it by hand" >&2
     fi
   done
-  # A failed state destroy left the bucket: empty and delete it by the name
-  # read above, and name it loudly if it is still there.
-  # Anything not this fixture's generated name is named and left alone.
   if [ "${rc}" != "0" ] && [ -n "${leftover_bucket}" ]; then
     if is_fixture_bucket "${leftover_bucket}"; then
       aws s3 rm "s3://${leftover_bucket}" --recursive --region "${REGION}" >/dev/null 2>&1 || true
@@ -244,7 +186,6 @@ describe_stream() {
     --region "${REGION}" --output json
 }
 
-# The stream's Source.MSKSourceDescription, or FAIL when AWS reports none.
 msk_desc() {
   local out
   out="$(describe_stream)" || return 1
@@ -279,7 +220,6 @@ assert_sdk_route() {
   echo "    ok: the delivery stream stayed on the SDK route"
 }
 
-# Every templated member of the MSK source, read back from AWS.
 assert_msk_members() { # usage: assert_msk_members <desc json>
   local desc="$1"
   assert_eq "MSKClusterARN" "$(jq -r '.MSKClusterARN' <<<"${desc}")" "${CLUSTER_ARN}"
@@ -288,9 +228,7 @@ assert_msk_members() { # usage: assert_msk_members <desc json>
     "$(jq -r '.AuthenticationConfiguration.RoleARN' <<<"${desc}")" "${ROLE_ARN}"
   assert_eq "AuthenticationConfiguration.Connectivity" \
     "$(jq -r '.AuthenticationConfiguration.Connectivity' <<<"${desc}")" "PRIVATE"
-  # The CLI prints the instant in the caller's zone (`+09:00` included), so
-  # compare it as epoch milliseconds: read as seconds, the template's value
-  # would land in 1970.
+  # The CLI prints the instant in the caller's time zone, so compare as epoch milliseconds.
   local read_from
   read_from="$(jq -r '.ReadFromTimestamp // empty' <<<"${desc}")"
   if [ -z "${read_from}" ]; then
@@ -301,7 +239,6 @@ assert_msk_members() { # usage: assert_msk_members <desc json>
     "$(node -e 'process.stdout.write(String(Date.parse(process.argv[1])))' "${read_from}")" "${READ_FROM_TIMESTAMP}"
 }
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy (MSK Serverless source, PRIVATE, ReadFromTimestamp ${READ_FROM_TIMESTAMP})"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -324,8 +261,6 @@ assert_eq "DeliveryStreamType" \
   "$(describe_stream | jq -r '.DeliveryStreamDescription.DeliveryStreamType')" "MSKAsSource"
 assert_msk_members "$(msk_desc)"
 
-# The deploy-time read is readCurrentState's: the template's epoch-millisecond
-# spelling, or every drift run would report the member.
 OBSERVED="$(jq -c '.resources.Stream.observedProperties.MSKSourceConfiguration // empty' <<<"${STATE}")"
 if [ "$(jq -r 'type' <<<"${OBSERVED:-null}")" != "object" ]; then
   echo "FAIL: the stream's observedProperties carry no MSKSourceConfiguration -- readCurrentState does not read the MSK source back (#5636)" >&2
@@ -340,7 +275,6 @@ assert_eq "observed MSKSourceConfiguration keys" \
   "AuthenticationConfiguration,MSKClusterARN,ReadFromTimestamp,TopicName"
 BASE_CREATED="$(create_timestamp)"
 
-# --- Phase 2: in-place update ------------------------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (a stream tag added)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -360,7 +294,6 @@ node "${LOCAL_DIST}" drift "${STACK}" \
   --region "${REGION}"
 echo "    ok: no drift after the update"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 is_fixture_bucket "${BUCKET_NAME}" || { echo "FAIL: '${BUCKET_NAME}' is not this fixture's generated bucket name" >&2; exit 1; }
 node "${LOCAL_DIST}" destroy "${STACK}" \

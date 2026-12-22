@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — local-invoke integ test
-#
-# Unlike most integ tests this one is fully local: no AWS resources are
-# deployed. The test exercises `cdkd local invoke` end-to-end against
-# Docker + the AWS Lambda Node.js base image, which bundles the Runtime
-# Interface Emulator (RIE).
-#
-# Run via `/run-integ local-invoke` (recommended) or directly:
-#
-#     bash tests/integration/local-invoke/verify.sh
-#
-# Requires Docker. The script pulls the base image up front so the run
-# is self-sufficient (no special-case skill change needed).
 
 set -euo pipefail
 
@@ -20,24 +7,8 @@ cd "$(dirname "$0")"
 CDKD="node ../../../dist/cli.js"
 IMAGE="public.ecr.aws/lambda/nodejs:20"
 
-# --- capture ---------------------------------------------------------------
-# Under `set -euo pipefail` the shape
-#     VAR=$(${CDKD} local invoke ... 2>/dev/null | tail -1)
-# aborts the WHOLE script at the ASSIGNMENT when the CLI exits non-zero:
-# pipefail fails the pipeline, the substitution fails, `set -e` kills the
-# script BEFORE the assertion, and the CLI's stderr is already gone -- a log
-# that ends at `[2/4] Invoking ...` with no error text (issue #3106's lane
-# paid a re-run to learn a transient had hit; issue #3126 swept the shape).
-# `capture` runs the command with its exit status captured EXPLICITLY. On a
-# non-zero exit it prints the status, the last stdout line and the tail of
-# the captured stderr, and emits NOTHING on stdout -- the assertion still
-# runs and FAILS with its own text, and a response that happened to look
-# right never passes a failed invoke (the old shape's one merit, kept). On
-# success it emits the last stdout line. The stderr file is per call and
-# removed here, so the EXIT trap chain carries no entry for it. Every
-# fixture that uses this block carries it byte-for-byte (copy
-# CANONICAL_CAPTURE_BLOCK from scripts/check-integ-capture-shape.ts); the
-# fence is tests/unit/scripts/integ-verify-capture-shape.test.ts.
+# `capture` keeps stderr and lets the assertion run on failure; this block must match
+# CANONICAL_CAPTURE_BLOCK in scripts/check-integ-capture-shape.ts.
 capture() {
   local out err rc=0
   err="$(mktemp)"
@@ -64,47 +35,14 @@ if [[ ! -d node_modules ]]; then
   vp install --prefer-offline
 fi
 
-# Synth, with the two streams captured SEPARATELY rather than discarded.
-# Issue go-to-k/cdkd#2410 moved `cdkd synth`'s default output contract --
-# stdout is the CloudFormation template and nothing else, every log line goes
-# to stderr -- and until this assertion existed that contract had no live
-# coverage at all: `cdkd synth` runs in ~20 verify.sh scripts and every one of
-# them sends it to /dev/null, so the unit suites were the only thing holding
-# it. Asserted here rather than in a new fixture because this one already
-# synthesizes the app.
-#
-# The template PARSES, and parses back to the template. This was deliberately
-# NOT asserted until issue go-to-k/cdkd#2421: `toYaml` left YAML indicator
-# characters unquoted, so the stream was clean while the document on it was
-# not. Both halves have landed now, so the pipe `cdkd synth | yq` is a
-# supported operation and this is where it gets its live coverage.
-#
-# The arm is NOT vacuous on this fixture, and it was probed rather than
-# assumed: with `src/utils/yaml.ts` reverted to `origin/main` and the binary
-# rebuilt, this same assertion exits 1. Measured 2026-09-03 --
-# `YAMLParseError: Nested mappings are not allowed in compact mappings` (code
-# `BLOCK_AS_IMPLICIT_KEY`) at the `InlineHandler` `Code.ZipFile` line, whose
-# value is `exports.handler = async (event) => ({ inlineEcho: event });`. The
-# colon-space inside the handler body made YAML read the code as a nested
-# mapping, because the pre-fix predicate quoted a scalar only for a leading
-# `{` / `[` / `"`, a `#`, a newline, or the three literals.
-#
-# Worth recording because it is NOT the failure the issue was filed for: that
-# one is `BAD_ALIAS` from a bare `- *`. Same root cause, different indicator,
-# and this fixture reaches it with no wildcard anywhere -- which is the point
-# of asserting a PARSE here instead of grepping for the one shape we knew
-# about.
 echo "==> Synthesizing fixture CDK app (and asserting the stdout/stderr split)"
 SYNTH_OUT=$(mktemp)
 SYNTH_ERR=$(mktemp)
-# This script's convention is an ACCUMULATING EXIT trap: each later `trap`
-# RE-DECLARES the whole list rather than adding to it, so a new temp file must
-# be threaded through every subsequent declaration or the one that follows
-# silently disarms its cleanup. Adding these two here alone leaked them.
+# Each later EXIT `trap` replaces this one, so every temp file must be repeated in all later
+# traps.
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}"' EXIT
 ${CDKD} synth >"${SYNTH_OUT}" 2>"${SYNTH_ERR}"
 
-# stdout is the template: it must start at a template key and carry NO prose.
 grep -q '^Resources:' "${SYNTH_OUT}" || {
   echo "FAIL: cdkd synth stdout does not contain a top-level 'Resources:' key"
   echo "--- stdout ---"; cat "${SYNTH_OUT}"
@@ -116,8 +54,6 @@ for PROSE in 'Synthesizing CDK app' 'Synthesis complete' 'Output:'; do
     echo "--- stdout ---"; cat "${SYNTH_OUT}"
     exit 1
   }
-  # ...and the same line must have ARRIVED on stderr, not merely be absent
-  # from stdout -- the reservation MOVES lines, it does not suppress them.
   grep -qF "${PROSE}" "${SYNTH_ERR}" || {
     echo "FAIL: cdkd synth prose missing from stderr (suppressed, not moved): ${PROSE}"
     echo "--- stderr ---"; cat "${SYNTH_ERR}"
@@ -126,16 +62,8 @@ for PROSE in 'Synthesizing CDK app' 'Synthesis complete' 'Output:'; do
 done
 echo "    stdout: template only ($(wc -l <"${SYNTH_OUT}" | tr -d ' ') lines); stderr: prose ($(wc -l <"${SYNTH_ERR}" | tr -d ' ') lines)"
 
-# ...and the document is well-formed AND faithful (issue go-to-k/cdkd#2421).
-# Parsing alone is the weaker half: it is satisfied by any output a parser
-# happens to accept, including one whose scalars changed TYPE on the way out
-# (the pre-fix emitter rendered every number as a string and every all-digit
-# string bare). So the assertion is deep equality against the assembly's own
-# template JSON -- the same object, serialized two ways -- which is the
-# property `cdkd synth | yq` actually depends on.
-#
-# `yaml` resolves from the repo root's node_modules (this fixture does not
-# depend on it); node walks up from the fixture directory to find it.
+# Deep equality, since a scalar that changed type still parses. `yaml` resolves from the repo
+# root's node_modules.
 echo "==> Asserting cdkd synth stdout parses back to the template"
 TEMPLATE_JSON=$(ls cdk.out/*.template.json 2>/dev/null | head -1 || true)
 [ -n "${TEMPLATE_JSON}" ] || {
@@ -169,23 +97,13 @@ for (const schema of ['core', 'yaml-1.1']) {
 console.log('    stdout parses under both readers and deep-equals ' + process.argv[2]);
 " "${SYNTH_OUT}" "${TEMPLATE_JSON}"
 
-# Same contract on `cdkd list`, which had even less live coverage than synth:
-# it appears in ZERO verify.sh scripts. Issue go-to-k/cdkd#2410 made its
-# reservation UNCONDITIONAL -- every mode's stdout is a payload, not just the
-# `--json` spellings -- so the default one-id-per-line mode is asserted here,
-# which is the mode a shell loop reads and the one the flag-keyed reservation
-# used to leave corruptible. Rides this fixture because it already synthesizes
-# the app; no new fixture.
 echo "==> Asserting cdkd list keeps stdout to the payload"
 LIST_OUT=$(mktemp)
 LIST_ERR=$(mktemp)
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}" "${LIST_OUT}" "${LIST_ERR}"' EXIT
 ${CDKD} list --verbose >"${LIST_OUT}" 2>"${LIST_ERR}"
 
-# Every stdout line must be a stack id and nothing else. `--verbose` is what
-# makes this discriminating: it guarantees the logger has lines to emit, so a
-# reservation regression shows up as extra stdout lines rather than as an
-# empty diff.
+# `--verbose` guarantees log lines exist, so any leak onto stdout is detected.
 while IFS= read -r LINE; do
   [[ -n "${LINE}" ]] || continue
   [[ "${LINE}" == "CdkdLocalInvokeFixture" ]] || {
@@ -201,7 +119,6 @@ grep -q 'DEBUG' "${LIST_ERR}" || {
 }
 echo "    stdout: ids only ($(wc -l <"${LIST_OUT}" | tr -d ' ') lines); stderr: debug ($(wc -l <"${LIST_ERR}" | tr -d ' ') lines)"
 
-# Test 1 — asset-backed Lambda echoes event + env var
 echo "==> [1/7] Invoking EchoHandler with default empty event"
 RESULT_1=$(capture ${CDKD} local invoke CdkdLocalInvokeFixture/EchoHandler --no-pull)
 echo "    response: ${RESULT_1}"
@@ -209,13 +126,11 @@ grep -q '"greeting":"hello"' <<<"${RESULT_1}" || {
   echo "FAIL: expected greeting=hello in response, got: ${RESULT_1}"
   exit 1
 }
-# Control for tests 3 / 4: with no --env-vars, no `__proto__` var exists.
 grep -q '"protoEnv":"unset"' <<<"${RESULT_1}" || {
   echo "FAIL: expected protoEnv=unset without --env-vars, got: ${RESULT_1}"
   exit 1
 }
 
-# Test 2 — event payload via --event
 echo "==> [2/7] Invoking EchoHandler with --event payload"
 EVENT_FILE=$(mktemp)
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}" "${LIST_OUT}" "${LIST_ERR}" "${EVENT_FILE}"' EXIT
@@ -227,15 +142,10 @@ grep -q '"key":"value"' <<<"${RESULT_2}" || {
   exit 1
 }
 
-# Test 3 — --env-vars override (Parameters)
 echo "==> [3/7] Invoking EchoHandler with --env-vars Parameters block"
 ENV_FILE=$(mktemp)
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}" "${LIST_OUT}" "${LIST_ERR}" "${EVENT_FILE}" "${ENV_FILE}"' EXIT
-# Use a wildcard `Parameters` block so the test doesn't break if the
-# L1 logical ID changes.
-# `__proto__` rides along: an env var literally named `__proto__` must reach
-# the container instead of hitting Object.prototype's setter (issue #3515,
-# fixed in the bundled cdk-local's env resolution, go-to-k/cdk-local#769).
+# `__proto__` is deliberate: an env var with that name must reach the container.
 echo '{"Parameters":{"GREETING":"overridden","__proto__":"proto-parameters"}}' > "${ENV_FILE}"
 RESULT_3=$(capture ${CDKD} local invoke CdkdLocalInvokeFixture/EchoHandler --env-vars "${ENV_FILE}" --no-pull)
 echo "    response: ${RESULT_3}"
@@ -248,12 +158,9 @@ grep -q '"protoEnv":"proto-parameters"' <<<"${RESULT_3}" || {
   exit 1
 }
 
-# Test 4 — --env-vars function-specific key by display path
 echo "==> [4/7] Invoking EchoHandler with --env-vars display-path key"
 DP_ENV_FILE=$(mktemp)
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}" "${LIST_OUT}" "${LIST_ERR}" "${EVENT_FILE}" "${ENV_FILE}" "${DP_ENV_FILE}"' EXIT
-# The display-path key matches `Metadata['aws:cdk:path']` — i.e. the
-# same form `cdkd local invoke <target>` already accepts.
 echo '{"CdkdLocalInvokeFixture/EchoHandler":{"GREETING":"path-key-overridden","__proto__":"proto-path-key"}}' > "${DP_ENV_FILE}"
 RESULT_4=$(capture ${CDKD} local invoke CdkdLocalInvokeFixture/EchoHandler --env-vars "${DP_ENV_FILE}" --no-pull)
 echo "    response: ${RESULT_4}"
@@ -266,7 +173,6 @@ grep -q '"protoEnv":"proto-path-key"' <<<"${RESULT_4}" || {
   exit 1
 }
 
-# Test 5 — inline (Code.ZipFile) Lambda
 echo "==> [5/7] Invoking InlineHandler (Code.ZipFile)"
 INLINE_EVENT=$(mktemp)
 trap 'rm -f "${SYNTH_OUT}" "${SYNTH_ERR}" "${LIST_OUT}" "${LIST_ERR}" "${EVENT_FILE}" "${ENV_FILE}" "${DP_ENV_FILE}" "${INLINE_EVENT}"' EXIT
@@ -278,18 +184,6 @@ grep -q '"inlineEcho":{"hi":"there"}' <<<"${RESULT_5}" || {
   exit 1
 }
 
-# Test 6 — the container's own AWS_REGION arrives CANONICAL (issue #1836)
-#
-# COVERAGE LIMIT, stated rather than implied: this arm exercises the DEFAULT
-# credential path only (`forwardAwsEnv` in src/cli/commands/local-invoke/credentials.ts).
-# The `--assume-role` STS chain is deliberately NOT exercised here — it needs a
-# real assumable IAM role, and this fixture deploys nothing to AWS at all. That
-# chain is covered by the feared-shape unit assertions in
-# tests/unit/cli/local-region-case.test.ts (which assert the STSClient's own
-# constructor region), so the Docker arm stays Docker-only.
-#
-# Both polarities: the upper-cased shell must produce the canonical container
-# value, and the already-canonical shell must produce byte-identical output.
 echo "==> [6/7] Invoking EchoHandler with an UPPER-CASED AWS_REGION (region-case fold)"
 RESULT_6=$(AWS_REGION=US-EAST-1 AWS_DEFAULT_REGION=US-EAST-1 capture ${CDKD} local invoke CdkdLocalInvokeFixture/EchoHandler --no-pull)
 echo "    response: ${RESULT_6}"
@@ -297,8 +191,6 @@ grep -q '"awsRegion":"us-east-1"' <<<"${RESULT_6}" || {
   echo "FAIL: expected the container AWS_REGION to arrive canonical (us-east-1), got: ${RESULT_6}"
   exit 1
 }
-# The shape the regression emits: the raw spelling forwarded verbatim, which the
-# handler's SDK clients then resolve against the WRONG partition's endpoint.
 grep -q '"awsRegion":"US-EAST-1"' <<<"${RESULT_6}" && {
   echo "FAIL: container AWS_REGION carried the raw upper-cased spelling: ${RESULT_6}"
   exit 1
@@ -312,16 +204,6 @@ echo "    counter-case response: ${RESULT_6B}"
   exit 1
 }
 
-# Test 7 — the CONTAINER's own stdout stays off the payload stream (issue #2419)
-#
-# The Lambda RIE puts START / END / REPORT and every handler log line --
-# console.error included -- on the container's stdout, and cdkd streams the
-# container's logs while it waits for the response. Before #2419 that stream
-# landed on cdkd's stdout, ahead of the JSON, so `cdkd local invoke X | jq`
-# failed on any handler that printed. EchoHandler prints one marker per level.
-# Both halves are asserted: stdout is the payload ALONE (one line, parses),
-# and the markers ARRIVED on stderr -- the logs are moved, not dropped, and
-# without that arm a handler that stopped printing would pass vacuously.
 echo "==> [7/7] Handler log lines go to stderr, stdout is the payload alone"
 INVOKE_OUT=$(mktemp)
 INVOKE_ERR=$(mktemp)

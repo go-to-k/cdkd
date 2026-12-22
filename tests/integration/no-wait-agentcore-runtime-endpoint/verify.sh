@@ -1,42 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd --no-wait and a Bedrock AgentCore runtime endpoint
-# (go-to-k/cdkd#6962, rule 3 of #6940).
-#
-# AWS refuses CreateAgentRuntimeEndpoint while the runtime is CREATING
-# (measured: "ConflictException: Agent version 1 must be in READY status.
-# Current status: CREATING."). Phase 1 deploys a CodeConfiguration runtime and
-# an endpoint on it with --no-wait: the runtime's create returns while it is
-# CREATING, so the endpoint's create must first wait for the runtime's skipped
-# READY wait. Asserted: the deploy succeeds; it prints the readiness wait for
-# the runtime, asked for by the endpoint (the wait runs before the endpoint's
-# create call, which AWS would otherwise refuse); the runtime and the endpoint
-# are READY. Before #6962 the endpoint's create reached AWS at once and the
-# deploy failed with that ConflictException.
-#
-# Phase 2 redeploys with a changed runtime (a new version) under --no-wait:
-# the endpoint's update to the new version waits the same way, and ends READY
-# on it. Phase 3 destroys and asserts the endpoint, the runtime and the state file
-# are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Runtime: ~5 min.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a "command not found" error from matching not-found and passing
+# as "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -67,7 +35,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG=""
 
-# The names live in the stack file; read them rather than re-typing them.
 RUNTIME_NAME="$(grep -oE "RUNTIME_NAME = '[A-Za-z0-9_]+'" lib/no-wait-agentcore-runtime-endpoint-stack.ts | grep -oE "'[^']+'" | tr -d "'" || true)"
 ENDPOINT_NAME="$(grep -oE "ENDPOINT_NAME = '[A-Za-z0-9_]+'" lib/no-wait-agentcore-runtime-endpoint-stack.ts | grep -oE "'[^']+'" | tr -d "'" || true)"
 
@@ -86,9 +53,6 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
-  # A runtime no state of this run holds, found by its exact name: its
-  # endpoint first, then the runtime. The name is a literal of the stack file;
-  # an empty one would match nothing here, since the query compares equality.
   case "${RUNTIME_NAME}" in
     cdkdNoWait?*)
       for rt in $(aws bedrock-agentcore-control list-agent-runtimes --region "${REGION}" \
@@ -132,7 +96,6 @@ cleanup
 
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 
-# --- Phase 1: deploy with --no-wait ----------------------------------------
 echo "==> Phase 1: deploy --no-wait"
 DEPLOY_LOG="$(mktemp)"
 if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -141,8 +104,6 @@ if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-buck
   exit 1
 fi
 DEPLOY_OUT="$(cat "${DEPLOY_LOG}")"
-# The rule-3 wait, and only it: the runtime's create records AgentRuntimeVersion,
-# so no Fn::GetAtt of the endpoint needs the runtime ready.
 WAIT_LINE='Runtime[0-9A-F]+ \(AWS::BedrockAgentCore::Runtime\), whose readiness wait --no-wait skipped: RuntimeEndpointlive[0-9A-F]+ is created or updated on it, and AWS refuses a runtime endpoint'
 if ! grep -qE "${WAIT_LINE}" <<<"${DEPLOY_OUT}"; then
   echo "FAIL: the deploy printed no rule-3 readiness wait for the runtime before its endpoint" >&2
@@ -171,10 +132,6 @@ echo "    OK: endpoint ${ENDPOINT_NAME} is READY"
 VERSION_1="$(aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "${RUNTIME_ID}" \
   --region "${REGION}" --query agentRuntimeVersion --output text)"
 
-# --- Phase 2: a changed runtime (a new version) under --no-wait -------------
-# The runtime's update mints a new version and returns while it is UPDATING;
-# the endpoint's update to that version is refused until the runtime is READY,
-# so it must wait for the runtime's skipped wait again.
 echo "==> Phase 2: deploy --no-wait with a changed runtime"
 : >"${DEPLOY_LOG}"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -210,7 +167,6 @@ if [ "${ENDPOINT_STATUS}" != "READY" ] || [ "${ENDPOINT_VERSION}" != "${VERSION_
 fi
 echo "    OK: endpoint ${ENDPOINT_NAME} is READY on the new runtime version ${VERSION_2}"
 
-# --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

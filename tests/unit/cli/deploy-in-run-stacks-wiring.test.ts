@@ -1,11 +1,3 @@
-/**
- * go-to-k/cdkd#6088: the in-use export refusal exempts a consumer this run
- * deploys, from `DeployEngineOptions.inRunStacks`. The set is built in
- * `cdkd deploy`'s handler and handed to every stack's engine; without that
- * wiring `deploy --all` would refuse the very run the refusal tells the user
- * to make. Pinned on the source, as the sibling wiring tests here are.
- */
-
 import { describe, it, expect } from 'vite-plus/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -27,7 +19,6 @@ describe('cdkd deploy hands every stack of the run to each engine (go-to-k/cdkd#
     expect(context).toMatch(
       /inRunStacks: new Set\(\s*targetStacks\.map\(\(s\) =>\s*inRunStackKey\(s\.stackName, stackRegions\.get\(s\) \?\? deployStackRegion\(s, baseRegion\)\)\s*\)\s*\),/
     );
-    // The same region rule the per-stack deploy resolves its region with.
     expect(handler).toMatch(
       /const stackRegion = stackRegions\.get\(stackInfo\) \?\? deployStackRegion\(stackInfo, baseRegion\);/
     );

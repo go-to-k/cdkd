@@ -1,53 +1,11 @@
 #!/usr/bin/env bash
-#
-# verify.sh — the engine commands run the emulated WORKLOAD as the caller
-# under --role-arn (go-to-k/cdkd#3240).
-#
-# `--role-arn` is a deploy identity. For `cdkd local start-alb`,
-# `start-cloudfront`, `start-agentcore` and `start-service`, the container the
-# emulator runs, and everything it resolves for that container, must use the
-# CALLER's identity, never the role's. A zero-permission role makes the
-# difference observable:
-#
-#   A. start-alb / start-cloudfront / start-agentcore under --role-arn: the
-#      workload echoes its AWS_ACCESS_KEY_ID, which must be the caller's key.
-#   B. start-service under --role-arn: the ECS secret (an SSM parameter the
-#      role is denied) must reach the container, i.e. it was read as the caller.
-#   C. start-alb with AWS_PROFILE exported, no static credential triple and no
-#      --profile: the role's key must NOT reach the workload. The role triple is
-#      stripped (with a warning naming --profile) and the workload gets the
-#      caller's chain read WITHOUT its env link, i.e. that profile's key
-#      (go-to-k/cdkd#6129), or none when the profile resolves nothing.
-#
-# Two stacks in one app, synthesized one half at a time with `-c part=role|app`
-# (cdk-local's Lambda Function URL origin boot cannot resolve its function when
-# the app holds more than one stack). CdkdLocalEngineRoleIdentityRole is DEPLOYED (a role
-# with no policy + a plain String SSM parameter) and destroyed at the end;
-# CdkdLocalEngineRoleIdentityApp is only synthesized for the engines. The SSM
-# value is a non-secret test string, so nothing secret reaches the state bucket
-# and no object-version sweep is needed.
-#
-# Credentials live only in shell variables and in the environment of the
-# subshells that run cdkd; nothing is written to a file or echoed.
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=<bucket> bash tests/integration/local-engine-role-identity/verify.sh
-#
-# Requires Docker and AWS credentials able to deploy IAM + SSM and to call
-# sts:AssumeRole on the role. CDKD_CLI overrides the cdkd entry point (used to
-# run the fixture against another build).
+# Credentials live only in shell variables and subshell environments: never write them to a file
+# or echo them.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` first-arg guard stops a shell "command not found"
+# from passing as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -97,8 +54,8 @@ if [ -z "${STATE_BUCKET:-}" ]; then
   exit 1
 fi
 
-# Set to 1 immediately BEFORE the role stack's deploy starts, so a deploy
-# killed half-way is still destroyed.
+# Set to 1 immediately BEFORE the role stack's deploy, so a deploy killed half-way is still
+# destroyed.
 ROLE_DEPLOYED=0
 ENGINE_PID=""
 OUT_FILE="$(mktemp)"
@@ -116,8 +73,6 @@ stop_engine() {
   ENGINE_PID=""
 }
 
-# Best-effort sweep, safe to run before anything exists. Sets SWEEP_RC non-zero
-# when the role stack's destroy failed.
 SWEEP_RC=0
 sweep() {
   set +eu
@@ -155,10 +110,8 @@ fail() {
   exit 1
 }
 
-# Run a command as the caller's STATIC identity (profile unset). `exec`, and a
-# plain function body, so a backgrounded call replaces its own forked subshell
-# with the command: ENGINE_PID is then cdkd's real PID and SIGTERM reaches it.
-# Foreground callers wrap it in ( ) to keep the environment out of this shell.
+# `exec` in a plain function body makes a backgrounded call's $! cdkd's own PID, so SIGTERM
+# reaches it; wrap foreground calls in ( ).
 as_caller() {
   unset AWS_PROFILE
   export AWS_ACCESS_KEY_ID="${CALLER_AKID}" AWS_SECRET_ACCESS_KEY="${CALLER_SECRET}"
@@ -166,7 +119,6 @@ as_caller() {
   exec "$@"
 }
 
-# Arm C: only an exported AWS_PROFILE; no static triple, no --profile flag.
 as_profile_only() {
   unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
   export AWS_PROFILE="${WORKLOAD_PROFILE}"
@@ -189,8 +141,8 @@ OUT_FILE="$(mktemp)"
 docker version --format '{{.Server.Version}}' >/dev/null
 
 echo "[verify] step 1: install fixture deps, pull images"
-# --ignore-workspace: the repo root's pnpm-workspace.yaml would otherwise hoist
-# aws-cdk-lib to the root's pinned version, which has no AgentCore L2.
+# --ignore-workspace: else the root pnpm-workspace.yaml hoists its pinned aws-cdk-lib, which has
+# no AgentCore L2.
 [ -d node_modules ] || pnpm install --ignore-workspace --prefer-offline
 docker pull "${SIDECAR_IMAGE}" >/dev/null
 docker pull "${BUSYBOX_IMAGE}" >/dev/null
@@ -223,9 +175,7 @@ if [ -z "${CALLER_AKID}" ] || [ -z "${CALLER_SECRET}" ]; then
   exit 1
 fi
 
-# The role must really be a different identity AND really be denied the
-# parameter, or a green below proves nothing. IAM propagation can lag the
-# deploy, so the assume is retried.
+# IAM propagation can lag the deploy, so the assume-role is retried.
 ROLE_CREDS=""
 for _ in $(seq 1 12); do
   ROLE_CREDS="$( (as_caller aws sts assume-role --role-arn "${ROLE_ARN}" --role-session-name cdkd-integ-3240 \
@@ -256,8 +206,6 @@ free_port() {
   node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();})'
 }
 
-# Boot an engine in the background. $1 = launcher (as_caller | as_profile_only),
-# rest = the cdkd local ... arguments.
 boot() {
   local launcher="$1"
   shift
@@ -277,7 +225,6 @@ wait_for_line() { # usage: wait_for_line <ERE> <tries x0.5s>
   fail "the engine did not print '$1' in time"
 }
 
-# Fetch a URL until the body carries an "akid" key; prints the body.
 fetch_akid_body() { # usage: fetch_akid_body <curl args...>
   local body=""
   for _ in $(seq 1 90); do
@@ -289,9 +236,6 @@ fetch_akid_body() { # usage: fetch_akid_body <curl args...>
   fail "no response carrying an akid within 90s (last body: ${body})"
 }
 
-# The workload's AWS_ACCESS_KEY_ID must be the caller's, and cdkd must have
-# reported its own AssumeRole (else a silently ignored --role-arn would make
-# this pass on a tree that never assumed anything).
 assert_workload_is_caller() { # usage: assert_workload_is_caller <what> <body>
   local what="$1" body="$2"
   echo "[verify]   ${what} workload said: ${body}"
@@ -366,8 +310,6 @@ ROLE_ACCOUNT="$(printf '%s' "${ROLE_ARN}" | cut -d: -f5)"
 [ "${WORKLOAD_ACCOUNT}" = "${ROLE_ACCOUNT}" ] \
   || fail "arm C premise: profile '${WORKLOAD_PROFILE}' is in account ${WORKLOAD_ACCOUNT}, but ${ROLE_ARN} is in ${ROLE_ACCOUNT}; set WORKLOAD_PROFILE to a profile in the role's account"
 echo "[verify]   using profile '${WORKLOAD_PROFILE}' (exported as AWS_PROFILE; no static triple, no --profile)"
-# The key that profile resolves to (SSO included), which the workload must get
-# under go-to-k/cdkd#6129; empty when the profile resolves nothing.
 PROFILE_AKID="$(aws configure export-credentials --profile "${WORKLOAD_PROFILE}" --format env 2>/dev/null \
   | awk -F= '$1=="export AWS_ACCESS_KEY_ID"{print substr($0,length($1)+2)}')" || PROFILE_AKID=""
 [ "${PROFILE_AKID}" != "${ROLE_AKID}" ] \
@@ -378,11 +320,9 @@ boot as_profile_only start-alb "${APP_STACK}:Alb" --lb-port "80=${PORT}" --conta
 wait_for_line 'Service\(s\) running:' 240
 BODY="$(fetch_akid_body "http://127.0.0.1:${PORT}/")"
 echo "[verify]   workload said: ${BODY}"
-# The #3240 invariant: the --role-arn role's key never reaches the workload.
 if grep -qF "\"akid\":\"${ROLE_AKID}\"" <<<"${BODY}"; then
   fail "#3240: the --role-arn role's access key reached the workload with only AWS_PROFILE exported (got: ${BODY})"
 fi
-# go-to-k/cdkd#6129: what it gets instead is the caller's env-less chain.
 if [ -n "${PROFILE_AKID}" ]; then
   grep -qF "\"akid\":\"${PROFILE_AKID}\"" <<<"${BODY}" \
     || fail "#6129: the workload did not get profile '${WORKLOAD_PROFILE}' (expected \"akid\":\"${PROFILE_AKID}\", got: ${BODY})"

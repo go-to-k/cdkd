@@ -5,25 +5,8 @@ import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #6242: read-only attributes cdkd REFUSED (`Fn::GetAtt` failed the
- * deploy) where CloudFormation answers a value. Each is now recorded from the
- * value AWS returned; verify.sh compares every Output with the live AWS value.
- *
- * - `AWS::IAM::ManagedPolicy` `AttachmentCount` / `PermissionsBoundaryUsageCount`
- *   (numbers), `IsAttachable` (boolean), `CreateDate` / `UpdateDate` (ISO).
- *   The policy is attached to a role BY THIS RESOURCE, so `AttachmentCount`
- *   is 1 only when cdkd records it after the attach (CreatePolicy says 0).
- * - `AWS::WAFv2::WebACL` `Capacity` (number; 0 with no rules).
- * - `AWS::S3Vectors::VectorBucket` `CreationTime`.
- * - `AWS::BedrockAgentCore::Evaluator` `EvaluatorType` / `Provider` (a
- *   code-based evaluator: `CustomCode` / `Custom` on real CloudFormation).
- *
- * Phase 2 (`CDKD_TEST_UPDATE=true`), all in place: the policy document
- * changes (new default version: `UpdateDate` moves) and a second role is
- * attached (`AttachmentCount` 2); the web ACL gains a rule (`Capacity` > 0);
- * the vector bucket gains a tag (its update records nothing, so the record
- * must keep `CreationTime`); the evaluator's Level changes.
- *
+ * The managed policy itself attaches the role, so AttachmentCount 1 proves cdkd records it after
+ * the attach (CreatePolicy says 0).
  * covers: AWS::IAM::ManagedPolicy
  * covers: AWS::WAFv2::WebACL
  * covers: AWS::S3Vectors::VectorBucket
@@ -34,7 +17,6 @@ export class GetattIamWafS3vectorsEvaluatorStack extends cdk.Stack {
     super(scope, id, props);
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
 
-    // ── IAM ManagedPolicy ──
     const roleA = new iam.Role(this, 'RoleA', {
       roleName: `${id}-role-a`,
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
@@ -51,7 +33,6 @@ export class GetattIamWafS3vectorsEvaluatorStack extends cdk.Stack {
     });
     const cfnPolicy = policy.node.defaultChild as iam.CfnManagedPolicy;
 
-    // ── WAFv2 WebACL ──
     const visibility = (metricName: string) => ({
       sampledRequestsEnabled: false,
       cloudWatchMetricsEnabled: false,
@@ -75,7 +56,6 @@ export class GetattIamWafS3vectorsEvaluatorStack extends cdk.Stack {
         : [],
     });
 
-    // ── S3 Vectors VectorBucket ──
     const vectorBucket = new cdk.CfnResource(this, 'VectorBucket', {
       type: 'AWS::S3Vectors::VectorBucket',
       properties: {
@@ -84,8 +64,7 @@ export class GetattIamWafS3vectorsEvaluatorStack extends cdk.Stack {
       },
     });
 
-    // ── BedrockAgentCore Evaluator (code-based, so no model access needed) ──
-    // Fixed names, so verify.sh's cleanup and gone-probes can find them.
+    // Fixed names: verify.sh's cleanup and gone-probes look them up.
     const evalFnRole = new iam.Role(this, 'EvalFnRole', {
       roleName: `${id}-evalfn-role`,
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),

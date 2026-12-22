@@ -1,43 +1,9 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation for `cdkd local ... --from-state` against
-# resources inside CDK NestedStacks (cdk-local go-to-k/cdk-local#986).
-#
-# Stack: a parent (queue PQ, Lambda OuterFn) with NestedStack `Inner` (bucket B,
-# InnerFn + a REST API on it, Fargate task `Task`) and NestedStack `Deeper`
-# inside Inner (DeepFn). The values that matter reach the nested templates as
-# nested-template PARAMETERS the parent passes in, so --from-state must read the
-# PARENT's cdkd state. The nested stack's own record is `<Parent>~<NestedId>`.
-#
-# Steps:
-#   1. build cdkd, install fixture deps, pull images
-#   2. cdkd deploy; read the real bucket / queue through the aws CLI
-#   3. local invoke <Stack>/Inner/InnerFn --from-state
-#   4. local invoke <Stack>/Inner/Deeper/DeepFn --from-state (two hops)
-#   5. local invoke <Stack>:<DeepFn logical id> --from-state
-#   6. local start-api --from-state (no --stack): GET / returns the real values
-#   7. local run-task <Stack>/Inner/Task --from-state --no-pull
-#   8. cdkd destroy --force; state (parent + <Stack>~* children), bucket and
-#      queue are gone
-#
-# Run via `/run-integ local-invoke-nested-stack-from-state` or directly:
-#
-#     bash tests/integration/local-invoke-nested-stack-from-state/verify.sh
-#
-# Requires Docker AND AWS credentials with deploy permissions.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# gone_probe: 0 = not found, 1 = exists, other errors exit. The `aws` guard stops "command not
+# found" from passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -83,7 +48,6 @@ echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 SERVER_PID=""
 SERVER_LOG=""
 
-# Every state key under the parent's name and the `<Stack>~*` children's.
 state_keys() {
   local out
   out="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}" \
@@ -135,13 +99,11 @@ echo "[verify] step 2b: reading the real bucket / queue"
 CHILD_KEYS="$(state_keys | grep -E '/state\.json$' | grep -v "^${STATE_KEY}\$" || true)"
 echo "[verify]   child state records:"
 echo "${CHILD_KEYS}" | sed 's/^/[verify]     /'
-# Inner and Inner~Deeper: one record per nested stack, the second keyed by the chain.
 CHILD_COUNT="$(printf '%s\n' "${CHILD_KEYS}" | grep -c '~' || true)"
 [ "${CHILD_COUNT}" -eq 2 ] || { echo "[verify] FAIL: expected 2 <Stack>~* child state records, got ${CHILD_COUNT}"; exit 1; }
 printf '%s\n' "${CHILD_KEYS}" | grep -qE '~[^/]+~[^/]+/' \
   || { echo "[verify] FAIL: no <Stack>~<Inner>~<Deeper> record for the 2-level nested stack"; exit 1; }
 
-# physicalId of the first resource of a type, searching parent then children.
 physical_of() { # usage: physical_of <resource type>
   local key name out
   for key in "${STATE_KEY}" ${CHILD_KEYS}; do

@@ -1,73 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd s3-directory-bucket integ (issue #1344 destroy data guard
-#             + issue #609 Tags as a handled property).
-#
-# Deploys TWO S3 Express Directory Buckets — one untagged (guard target) and
-# one carrying template Tags including the `aws-cdk:auto-delete-objects`
-# opt-in — then exercises:
-#
-#   Phase 1:  deploy; assert the create-time tags landed (S3 Control
-#             list-tags-for-resource).
-#             go-to-k/cdkd#2762: the tagged bucket's SSE-KMS default
-#             encryption, lifecycle rules, metrics and inventory
-#             configurations reached AWS (read back with the AWS CLI), the
-#             bucket is on the SDK route, and `cdkd drift` is clean.
-#   Phase 1c: UPDATE-mode redeploy; assert the tag mutation landed
-#             (TagResource value change + UntagResource removal), and
-#             go-to-k/cdkd#2762's configuration update: one lifecycle rule
-#             changed and the other gone, one metrics configuration swapped
-#             for another, the inventory configuration removed, and the
-#             guard bucket's whole lifecycle and encryption removed; drift
-#             clean (the readback is stable).
-#   Phase 2:  put an object into BOTH buckets out of band.
-#   Phase 3:  destroy — must FAIL on the untagged bucket (CloudFormation
-#             parity: CFn DELETE_FAILs a non-empty directory bucket) with the
-#             "is not empty" guard error; the guarded object must be intact
-#             and the state file must survive. The TAGGED bucket must be GONE
-#             in the same run (data-carrying auto-empty via the tag opt-in).
-#   Phase 4:  delete the guarded object via plain AWS CLI, destroy again —
-#             must SUCCEED; buckets + state file gone.
-#   Phase 5:  go-to-k/cdkd#2007. A directory bucket NAMED FROM A SECRET
-#             (`<secret>--<az>--x-s3`, the only resource under
-#             S3DIR_SECRET_NAME) is given an object out of band and then
-#             deleted through three delete sites in turn: (5a) `cdkd destroy`,
-#             (5b) `cdkd rollback` of a `--no-rollback` deploy whose
-#             RollbackBreaker failed after the bucket's create, (5c) a deploy
-#             that dropped it from the template (S3DIR_DROP=true). Each delete
-#             is refused (the bucket is not empty), and LOAD-BEARING each
-#             refusal says the name is secret-derived and prints NO `aws s3 rm`
-#             command; no log names the secret. Before the fix the provider had
-#             no masker and rendered `aws s3 rm s3://<name> --recursive`, which
-#             the printing bag turned into `s3://*** --recursive`, a command
-#             naming no bucket. Each sub-phase then empties the bucket and
-#             finishes its delete. Afterwards the secret is removed and every
-#             object version under the stack's prefix (state, journal,
-#             `deployments/`) is swept, on every exit path.
-#
-# Discrimination: revert the `maskSecrets` this PR threads (destroy-runner/delete-resource.ts
-# for 5a, rollback-executor/replay-orphan-delete.ts for 5b,
-# deploy-engine/delete.ts for 5c) or src/provisioning/providers/
-# s3-directory-bucket/delete.ts ALONE and the matching sub-phase fails "the
-# refusal prints an 'aws s3 rm' command" (not yet measured on real AWS).
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a forgotten description would hit "command not found", match
+# as not-found and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -88,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -101,18 +38,14 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after deploy from the stack outputs; kept global for cleanup.
 BUCKET=""
 AUTO_BUCKET=""
 ACCOUNT_ID=""
-# go-to-k/cdkd#2762: the KMS key and the inventory destination bucket, for the
-# fallback cleanup should `state destroy` not get them.
 CONFIG_KEY_ARN=""
 INV_DEST_ARN=""
 
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
-# Phase 5 (go-to-k/cdkd#2007): one run's secret and the bucket name it builds.
-# The base is unique per run and occurs in nothing else the logs print.
+# SECRET_BASE must be unique per run and occur in nothing else the logs print.
 SECRET_BASE="sdb2007-$(date +%s)$$"
 S3DIR_SECRET_NAME="cdkd-integ-s3dir-2007-$(date +%s)-$$"
 SECRET_CREATED=""
@@ -121,7 +54,6 @@ PHASE5_LOG=""
 PHASE5_RUNS_LOG=""
 SECRET_FILE=""
 
-# Masks the secret in anything this script prints about a failure.
 hide() { sed "s/${SECRET_BASE}/<SECRET_BASE>/g"; }
 
 cleanup() {
@@ -155,7 +87,6 @@ cleanup() {
     aws s3 rb "s3://${INV_DEST_ARN##*:}" --force --region "${REGION}" >/dev/null 2>&1
   fi
   if [ -n "${CONFIG_KEY_ARN}" ]; then
-    # Already pending deletion after a clean destroy: that refusal is fine.
     aws kms schedule-key-deletion --key-id "${CONFIG_KEY_ARN}" --pending-window-in-days 7 \
       --region "${REGION}" >/dev/null 2>&1
   fi
@@ -168,11 +99,8 @@ cleanup() {
   [ -n "${PHASE5_RUNS_LOG}" ] && rm -f "${PHASE5_RUNS_LOG}"
   [ -n "${SECRET_FILE}" ] && rm -f "${SECRET_FILE}"
   if [ -n "${STATE_BUCKET:-}" ]; then
-    # Phase 5 puts the secret's reference into state, and the name it builds
-    # into the physical id and the `deployments/` events: no version under the
-    # stack's prefix may outlive the run. `all` only once the destroy
-    # succeeded: a failed one keeps the state.json a recovery needs, so then
-    # only the noncurrent versions go.
+    # No version under the prefix may keep the secret. After a failed destroy, sweep only
+    # noncurrent versions: recovery needs state.json.
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
@@ -208,7 +136,6 @@ cleanup
 
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
-# read_tag <bucket-name> <tag-key> -> prints the tag value ('' when absent)
 read_tag() {
   local bucket="$1" key="$2" tags_json
   tags_json="$(aws s3control list-tags-for-resource \
@@ -218,7 +145,6 @@ read_tag() {
   printf '%s' "${tags_json}" | jq -r --arg k "${key}" '.Tags[] | select(.Key == $k) | .Value'
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -260,8 +186,6 @@ if [ "${V}" != "drop-me" ]; then
 fi
 echo "    OK: create-time tags present on the directory bucket"
 
-# --- go-to-k/cdkd#2762: bucket configurations -------------------------------
-# expect_json <what> <actual-json> <expected-json>: compared after `jq -S`.
 expect_json() {
   local what="$1" actual expected
   actual="$(printf '%s' "$2" | jq -S -c .)"
@@ -271,13 +195,12 @@ expect_json() {
     exit 1
   fi
 }
-# A configuration S3 holds none of answers a not-found error: read as `[]`.
 read_lifecycle_rules() { # usage: read_lifecycle_rules [bucket] (default: the tagged one)
   local out
   if out="$(aws s3api get-bucket-lifecycle-configuration --bucket "${1:-${AUTO_BUCKET}}" \
     --region "${REGION}" --output json 2>&1)"; then
-    # An all-objects filter reads back as an empty prefix or as no member at
-    # all; both are `{}` here. Only the expiration's day count is compared.
+    # An all-objects filter reads back as an empty prefix or as no member at all; both become
+    # `{}`.
     printf '%s' "${out}" | jq -c '[.Rules[] | {ID, Status,
       Filter: ((.Filter // {}) | if . == {"Prefix": ""} then {} else . end),
       Expiration: (if .Expiration.Days then {Days: .Expiration.Days} else null end),
@@ -297,10 +220,6 @@ read_inventory() {
   aws s3api list-bucket-inventory-configurations --bucket "${AUTO_BUCKET}" --region "${REGION}" \
     --output json | jq -c '[(.InventoryConfigurationList // [])[] | {Id, IsEnabled, IncludedObjectVersions, Schedule, OptionalFields: ((.OptionalFields // []) | sort), Destination: .Destination.S3BucketDestination | {Bucket, Format, Prefix}}]'
 }
-# The drift baseline right after a deploy is that deploy's own readback, so
-# this proves the readback is STABLE (sorted sets, canonicalized defaults), not
-# that it equals the template: the AWS CLI reads above compare against the
-# template's values.
 assert_drift_clean() { # usage: assert_drift_clean <phase label> [VAR=value ...]
   local label="$1" rc=0
   shift
@@ -340,11 +259,9 @@ expect_json "guard bucket lifecycle rules" "$(read_lifecycle_rules "${BUCKET}")"
 echo "    OK: encryption, lifecycle, metrics and inventory configurations landed"
 assert_drift_clean "Phase 1"
 
-# --- Phase 1c: UPDATE-mode redeploy mutates the tag set ---------------------
 echo "==> Phase 1c: UPDATE-mode redeploy (tag value change + tag removal)"
-# --verbose into a log: the guard bucket's whole-configuration Deletes are
-# asserted SENT below (go-to-k/cdkd#2762), since its encryption reads the same
-# SSE-S3 before and after DeleteBucketEncryption.
+# --verbose: removals are asserted from the log, since encryption reads SSE-S3 both before and
+# after DeleteBucketEncryption.
 UPDATE_LOG="$(mktemp -t s3-directory-bucket-update.XXXXXX)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -395,9 +312,6 @@ if [ "${ENC}" != "aws:kms" ]; then
 fi
 expect_json "guard bucket lifecycle rules after UPDATE (LifecycleConfiguration removed: DeleteBucketLifecycle)" \
   "$(read_lifecycle_rules "${BUCKET}")" '[]'
-# DeleteBucketEncryption returns the bucket to SSE-S3, which is what it
-# declared: the log line above proves the call was sent, this that the bucket
-# is still on SSE-S3 after it.
 for SENT in "Sent DeleteBucketEncryption" "Sent DeleteBucketLifecycle"; do
   if ! grep -qF -- "${SENT}" "${UPDATE_LOG}"; then
     echo "FAIL: the UPDATE deploy's --verbose log has no '${SENT}' line (the whole-configuration removal was not sent)" >&2
@@ -415,7 +329,6 @@ fi
 echo "    OK: configuration update landed (Put, per-Id Delete of metrics and inventory, DeleteBucketLifecycle, DeleteBucketEncryption accepted)"
 assert_drift_clean "Phase 1c" CDKD_TEST_UPDATE=true
 
-# --- Phase 2: load data out of band ----------------------------------------
 echo "==> Phase 2: putting an object into BOTH directory buckets"
 echo "guard-data" > /tmp/cdkd-ddbg-obj.txt
 aws s3api put-object --bucket "${BUCKET}" --key "guard/keep-me.txt" \
@@ -424,7 +337,6 @@ aws s3api put-object --bucket "${AUTO_BUCKET}" --key "auto/emptied-by-cdkd.txt" 
   --body /tmp/cdkd-ddbg-obj.txt --region "${REGION}" >/dev/null
 rm -f /tmp/cdkd-ddbg-obj.txt
 
-# --- Phase 3: destroy must FAIL on the guard bucket, empty+delete the tagged one
 echo "==> Phase 3: destroy (guard bucket must FAIL; tagged bucket must auto-empty)"
 set +e
 DESTROY1_LOG=$(node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -445,12 +357,6 @@ if ! grep -q "is not empty" <<<"${DESTROY1_LOG}"; then
 fi
 echo "    OK: destroy failed with the guard error (CFn DELETE_FAILED parity)"
 
-# The remedy's pasteable command must name THIS bucket, rendered BARE: a real
-# directory-bucket name is clean, so the shared renderer neither quotes nor
-# suppresses it (issue #3270 — the quoted / suppressed arms need a name AWS
-# refuses to create, so they are unit-pinned). The sentinel is the remedy's
-# lead-in, a different substring from the parsed command, so a reworded or
-# suppressed command fails HERE instead of reading as "no command expected".
 if ! grep -qF "Delete all objects first" <<<"${DESTROY1_LOG}"; then
   echo "FAIL: guard error lacks its 'Delete all objects first' remedy" >&2
   exit 1
@@ -461,18 +367,14 @@ if ! grep -qF "aws s3 rm s3://${BUCKET} --recursive" <<<"${DESTROY1_LOG}"; then
 fi
 echo "    OK: guard remedy names the bucket in a bare pasteable command"
 
-# Guarded data must be intact and the state file must survive.
 aws s3api head-object --bucket "${BUCKET}" --key "guard/keep-me.txt" --region "${REGION}" >/dev/null
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    OK: guarded object intact + state file survives the failed destroy"
 
-# The tagged sibling must be GONE in the same run: the opt-in auto-empty
-# deleted its data-carrying bucket (issue #609 live-exercise).
 assert_gone "tagged directory bucket '${AUTO_BUCKET}' survived the destroy despite the auto-delete opt-in" \
   aws s3api head-bucket --bucket "${AUTO_BUCKET}" --region "${REGION}"
 echo "    OK: tagged bucket auto-emptied and deleted in the same destroy"
 
-# --- Phase 4: manual empty, then destroy must SUCCEED -----------------------
 echo "==> Phase 4: delete the guarded object manually, destroy again"
 aws s3api delete-object --bucket "${BUCKET}" --key "guard/keep-me.txt" --region "${REGION}" >/dev/null
 
@@ -487,7 +389,6 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: second destroy clean — buckets + state gone"
 
-# --- Phase 5: a secret-named bucket's not-empty refusal (go-to-k/cdkd#2007)
 echo "==> Phase 5: delete a non-empty directory bucket named from a secret, three ways"
 AZ_ID="$(aws ec2 describe-availability-zones --region "${REGION}" --zone-names "${REGION}c" \
   --query 'AvailabilityZones[0].ZoneId' --output text)"
@@ -506,7 +407,6 @@ rm -f "${SECRET_FILE}"
 SECRET_FILE=""
 SECRET_CREATED=1
 PHASE5_LOG="$(mktemp -t s3-directory-bucket-2007.XXXXXX)"
-# Every other cdkd run of Phase 5 appends here; none may name the secret.
 PHASE5_RUNS_LOG="$(mktemp -t s3-directory-bucket-2007-runs.XXXXXX)"
 export S3DIR_SECRET_NAME S3DIR_AZ_ID="${AZ_ID}"
 
@@ -520,12 +420,8 @@ put_guard_object() {
   rm -f "${body}"
 }
 
-# assert_refusal_withholds <what>: the log in PHASE5_LOG carries the refusal,
-# and the refusal neither names the secret nor prints a command.
 assert_refusal_withholds() {
   local what="$1" marker
-  # PREMISE: the refusal fired and reached the log; its lead-in is the
-  # sentinel, a different substring from the ones asserted below.
   for marker in "is not empty" "Delete all objects first"; do
     if ! grep -qF -- "${marker}" "${PHASE5_LOG}"; then
       echo "FAIL: premise: the ${what} log has no '${marker}' line (the delete was not refused, or the wording drifted)" >&2
@@ -533,7 +429,6 @@ assert_refusal_withholds() {
       exit 1
     fi
   done
-  # LOAD-BEARING (go-to-k/cdkd#2007).
   if ! grep -qF -- "the bucket name is derived from a secret, so cdkd does not print it" "${PHASE5_LOG}"; then
     echo "FAIL: the ${what} refusal does not say the bucket name is secret-derived (DeleteContext.maskSecrets did not reach the provider)" >&2
     grep -nF -- "is not empty" "${PHASE5_LOG}" | hide >&2
@@ -548,13 +443,10 @@ assert_refusal_withholds() {
     echo "FAIL: the ${what} log names the secret in plaintext: \${SECRET_BASE}" >&2
     exit 1
   fi
-  # The refused delete left the bucket and its object in place.
   aws s3api head-object --bucket "${SECRET_BUCKET}" --key "guard/keep-me.txt" --region "${REGION}" >/dev/null
   echo "    OK: the ${what} refusal withholds the secret-derived name and prints no command"
 }
 
-# p5run <cmd...>: run a Phase 5 cdkd command into PHASE5_RUNS_LOG, printing
-# its tail through `hide` if it fails.
 p5run() {
   if ! "$@" >> "${PHASE5_RUNS_LOG}" 2>&1; then
     echo "FAIL: '$*' exited non-zero; its log tail:" | hide >&2
@@ -567,9 +459,8 @@ empty_secret_bucket() {
   aws s3api delete-object --bucket "${SECRET_BUCKET}" --key "guard/keep-me.txt" --region "${REGION}" >/dev/null
 }
 
-# The canonical gone_probe echoes its argv on an undetermined probe, and the
-# argv names the secret-derived bucket: run it in a subshell and print its
-# complaint through `hide`.
+# gone_probe echoes its argv, which names the secret-derived bucket: run it in a subshell and mask
+# its output with `hide`.
 assert_secret_bucket_gone() {
   local err rc=0
   err="$( (gone_probe aws s3api head-bucket --bucket "${SECRET_BUCKET}" --region "${REGION}") 2>&1)" || rc=$?
@@ -583,7 +474,6 @@ assert_secret_bucket_gone() {
   fi
 }
 
-# --- 5a: cdkd destroy -------------------------------------------------------
 echo "==> Phase 5a: cdkd destroy of the non-empty secret-named bucket"
 p5run node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 aws s3api head-bucket --bucket "${SECRET_BUCKET}" --region "${REGION}" >/dev/null
@@ -602,7 +492,6 @@ empty_secret_bucket
 p5run node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_secret_bucket_gone "Phase 5a's second destroy"
 
-# --- 5b: cdkd rollback ------------------------------------------------------
 echo "==> Phase 5b: cdkd rollback of the bucket a failed --no-rollback deploy created"
 set +e
 S3DIR_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -631,7 +520,6 @@ p5run node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" 
   --stack-region "${REGION}" --force
 assert_secret_bucket_gone "Phase 5b's second rollback"
 
-# --- 5c: a deploy that drops the bucket from the template ---------------------
 echo "==> Phase 5c: a deploy that removed the non-empty secret-named bucket from its template"
 p5run node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 put_guard_object
@@ -651,7 +539,6 @@ S3DIR_DROP=true p5run node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${S
 assert_secret_bucket_gone "Phase 5c's second deploy"
 S3DIR_DROP=true p5run node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes
-# None of the uncaptured runs above named the secret either.
 if grep -qF -- "${SECRET_BASE}" "${PHASE5_RUNS_LOG}"; then
   echo "FAIL: a Phase 5 cdkd run names the secret in plaintext: \${SECRET_BASE}" >&2
   exit 1
@@ -663,8 +550,6 @@ aws secretsmanager delete-secret --region "${REGION}" --secret-id "${S3DIR_SECRE
   --force-delete-without-recovery >/dev/null
 SECRET_CREATED=""
 
-# SUCCESS path: disarm the trap, then sweep every version under the stack's
-# prefix (state, journal, deployments/) and assert none is left.
 trap - EXIT INT TERM
 rm -f "${PHASE5_LOG}" "${PHASE5_RUNS_LOG}"
 PHASE5_LOG=""

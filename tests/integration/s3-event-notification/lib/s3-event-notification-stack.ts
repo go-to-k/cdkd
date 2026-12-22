@@ -6,38 +6,14 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * The bucket {@link S3EventNotificationConsumerStack} imports by name. Its own
- * stack declares no notification on it (go-to-k/cdkd#5741).
- */
 export const sharedBucketName = (): string =>
   `cdkd-s3evt-shared-${cdk.Aws.ACCOUNT_ID}-${cdk.Aws.REGION}`;
 
-/**
- * S3 -> Lambda event notification stack.
- *
- * A very common daily CDK pattern: `bucket.addEventNotification(...)` with a
- * `LambdaDestination`. Under the hood CDK synthesizes a
- * Custom::S3BucketNotifications custom resource (which PUTs the bucket's
- * NotificationConfiguration), an AWS::Lambda::Permission allowing S3 to invoke
- * the handler, and — because `autoDeleteObjects: true` — a
- * Custom::S3AutoDeleteObjects custom resource that empties the bucket on delete.
- *
- * The existing `event-driven` fixture DEPLOYS an addEventNotification but has no
- * verify.sh, so it never proves the notification actually FIRES. This fixture
- * closes that gap: verify.sh puts an object and asserts the handler ran by
- * checking it recorded the object key into DynamoDB — exercising the full
- * S3 -> Custom::S3BucketNotifications -> Lambda::Permission -> Lambda chain
- * end-to-end on both deploy AND destroy.
- *
- * covers: Custom::S3BucketNotifications
- */
+/** covers: Custom::S3BucketNotifications */
 export class S3EventNotificationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Records the keys of objects the notification delivered, so verify.sh can
-    // prove the Lambda actually fired (not just that deploy succeeded).
     const table = new dynamodb.Table(this, 'Events', {
       tableName: 'cdkd-s3evt-events',
       partitionKey: { name: 'key', type: dynamodb.AttributeType.STRING },
@@ -50,8 +26,6 @@ export class S3EventNotificationStack extends cdk.Stack {
       handler: 'index.handler',
       timeout: cdk.Duration.seconds(30),
       environment: { TABLE_NAME: table.tableName },
-      // @aws-sdk/client-dynamodb is part of the Node.js 20 Lambda runtime, so
-      // inline code needs no asset bundling.
       code: lambda.Code.fromInline(
         [
           "const { DynamoDBClient, PutItemCommand } = require('@aws-sdk/client-dynamodb');",
@@ -78,10 +52,8 @@ export class S3EventNotificationStack extends cdk.Stack {
     });
     bucket.addEventNotification(s3.EventType.OBJECT_CREATED, new s3n.LambdaDestination(fn));
 
-    // go-to-k/cdkd#5741: a bucket with NO notification in this stack. The
-    // consumer stack adds one through `fromBucketName(...)`, so this stack's
-    // state holds no Custom::S3BucketNotifications naming it. `versioned`
-    // gives verify.sh a declared key to drift and revert.
+    // Declare no notification on this bucket here; only the consumer stack adds one. `versioned`
+    // gives verify.sh a key to drift and revert.
     new s3.Bucket(this, 'SharedBucket', {
       bucketName: sharedBucketName(),
       versioned: true,
@@ -94,16 +66,8 @@ export class S3EventNotificationStack extends cdk.Stack {
 }
 
 /**
- * The cross-stack `Bucket.fromBucketName(...).addEventNotification(...)`
- * pattern (go-to-k/cdkd#5741): the Custom::S3BucketNotifications resource lives
- * HERE, with `Managed: false`, and merges an SQS notification into the shared
- * bucket that {@link S3EventNotificationStack} owns. Deployed after, and
- * destroyed before, that stack.
- *
- * go-to-k/cdkd#7400: a SECOND instance (`second: true`) uses the same construct
- * ids, so both stacks' custom resources share one logical id. The CDK handler
- * deletes every configuration whose Id starts with `<StackId>-`, so the two
- * must receive different StackIds or destroying one deletes the other's.
+ * `second` reuses the same construct ids on purpose: both stacks' custom resources must share one
+ * logical id but get different StackIds.
  */
 export class S3EventNotificationConsumerStack extends cdk.Stack {
   constructor(
@@ -117,8 +81,8 @@ export class S3EventNotificationConsumerStack extends cdk.Stack {
       queueName: props?.second ? 'cdkd-s3evt-consumer2-q' : 'cdkd-s3evt-consumer-q',
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
-    // A different event type: S3 refuses two configurations whose events and
-    // key filters overlap.
+    // S3 refuses two configurations whose events and key filters overlap, so the event types
+    // differ.
     s3.Bucket.fromBucketName(this, 'Shared', sharedBucketName()).addEventNotification(
       props?.second ? s3.EventType.OBJECT_CREATED : s3.EventType.OBJECT_REMOVED,
       new s3n.SqsDestination(queue)

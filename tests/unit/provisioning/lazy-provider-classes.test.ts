@@ -1,16 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-/**
- * Provider modules import their `@aws-sdk/client-*` packages at module scope,
- * so they are loaded through `loadProviderClasses()` and never reached
- * statically from the command tree: otherwise every `cdkd` invocation —
- * `--help`, `synth`, `list` — evaluates them. Every module `provider-classes.ts`
- * re-exports is probed, plus that module itself; a mock factory runs when its
- * module is first EVALUATED, which is what the set records. The module list is
- * read off `provider-classes.ts` itself, so a new provider is covered without
- * touching this file.
- */
 const PROVIDER_CLASSES_SRC = new URL(
   '../../../src/provisioning/provider-classes.ts',
   import.meta.url
@@ -23,11 +13,8 @@ const PROVIDER_MODULES = [
 const PROVIDER_CLASSES = '../../../src/provisioning/provider-classes.js';
 
 /**
- * Reached statically on purpose. `protection-flags.ts` imports
- * `extractAnyDeletionProtection` from this provider; moving that helper out
- * costs the provider file its `handledProperties` wiring evidence, and the
- * provider's SDK client (`@aws-sdk/client-dynamodb`) is on the startup path
- * anyway, through `src/utils/aws-clients.ts`.
+ * Reached statically on purpose: protection-flags.ts imports a helper from it, and its SDK client
+ * is on the startup path anyway.
  */
 const STATICALLY_REACHED = new Set([
   '../../../src/provisioning/providers/dynamodb-globaltable-provider.js',
@@ -43,7 +30,6 @@ for (const path of [...PROVIDER_MODULES, PROVIDER_CLASSES]) {
 
 describe('provider classes stay off the command tree', () => {
   it('reads a plausible module list off provider-classes.ts', () => {
-    // A floor, so a regex that stopped matching cannot pass vacuously.
     expect(PROVIDER_MODULES.length).toBeGreaterThan(70);
   });
 
@@ -51,10 +37,8 @@ describe('provider classes stay off the command tree', () => {
     const { buildProgram } = await import('../../../src/cli/program.js');
     buildProgram();
     expect([...loaded].filter((p) => !STATICALLY_REACHED.has(p))).toEqual([]);
-    // The allow-list must still be needed: an entry nothing reaches is stale.
     expect([...STATICALLY_REACHED].filter((p) => !loaded.has(p))).toEqual([]);
 
-    // Positive control: every probed module is reached through the classes.
     const { loadProviderClasses } = await import(
       '../../../src/provisioning/register-providers.js'
     );

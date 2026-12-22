@@ -1,35 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd import --migrate-from-cloudformation`
-# adopts a CDK `ec2.Vpc` completely (issue #3661): route tables, routes, the
-# internet gateway and its attachment, subnet route-table / NACL associations,
-# a NACL with entries, a NAT gateway + EIP, and an instance — plus an IPv6
-# `AWS::EC2::VPCCidrBlock`, which imports through Cloud Control (issue #3672).
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. `cdk deploy` the stack (the existing CloudFormation stack to migrate).
-#   3. `cdkd import --migrate-from-cloudformation --yes`; assert the summary
-#      reports `0 not found` / `0 failed` and no unresolved intrinsic, and
-#      that state records the VPCCidrBlock as the Cloud Control identifier
-#      `<associationId>|<vpcId>` rather than CloudFormation's bare id.
-#   4. `cdkd deploy` with an unchanged template: nothing created or updated.
-#      Before the fix, the orphaned route tables were created a second time and
-#      the associations conflicted.
-#   5. `cdkd destroy --force`; gone-probes for the VPC, instance, NAT gateway,
-#      and the state file.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -68,9 +38,6 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-vpc.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack, so
-# one of the two owns every resource at every point: destroy through whichever
-# holds them.
 cleanup() {
   rc=$?
   set +eu
@@ -128,8 +95,6 @@ VPC_ID="$(physical_of_type AWS::EC2::VPC)"
 INSTANCE_ID="$(physical_of_type AWS::EC2::Instance)"
 NAT_ID="$(physical_of_type AWS::EC2::NatGateway)"
 CIDR_ASSOC_ID="$(physical_of_type AWS::EC2::VPCCidrBlock)"
-# An empty or `None` capture would make the state assertion and the gone-probe
-# below compare against nothing, so refuse both here.
 case "${VPC_ID}" in
   vpc-?*) ;;
   *) echo "[verify] FAIL: CloudFormation's VPC id is '${VPC_ID}', not a vpc- id"; exit 1 ;;
@@ -177,7 +142,6 @@ echo "[verify] step 4 ok: VPCCidrBlock recorded as ${CIDR_STATE_ID}"
 echo "[verify] step 5: cdkd deploy with an unchanged template"
 (cd "${TEST_DIR}" && ${CLI} deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy.log"
-# cdkd colours every resource line, so strip ANSI before matching the row.
 if sed 's/\x1b\[[0-9;]*m//g' "${WORK}/deploy.log" | grep -qE '✓ .* (created|updated|replaced|deleted)'; then
   echo "[verify] FAIL: an unchanged deploy after the migration created, updated or deleted resources (issue #3661)"
   exit 1
@@ -186,7 +150,7 @@ echo "[verify] step 5 ok: nothing created, updated or deleted"
 
 echo "[verify] step 6: cdkd destroy --force"
 (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
-# Terminated instances stay listed for a while, so probe the STATE instead.
+# Terminated instances stay listed for a while, so probe the state.
 INSTANCE_STATE="$(aws ec2 describe-instances --instance-ids "${INSTANCE_ID}" --region "${REGION}" --query 'Reservations[0].Instances[0].State.Name' --output text)"
 case "${INSTANCE_STATE}" in
   terminated|shutting-down) ;;

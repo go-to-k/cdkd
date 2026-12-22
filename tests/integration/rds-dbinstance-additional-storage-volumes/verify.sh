@@ -1,44 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DBInstance AdditionalStorageVolumes on the SDK route
-# (go-to-k/cdkd#5640).
-#
-# Before #5640 the property routed the whole instance to Cloud Control; the
-# provisionedBy=sdk assertion is what a pre-fix cdkd fails. cdkd sends what
-# CloudFormation's handler was measured to send (CloudTrail A/B, 2026-11-11):
-# the list on CreateDBInstance; on update only the changed and new volumes, in
-# full, and `{ VolumeName, SetForDelete: true }` for each removed one (every
-# previous one when the property goes), then a wait for the instance to settle.
-#
-# Phases (one SQL Server SE instance, `CDKD_TEST_VOLUMES` picks the list):
-#   1. create with rdsdbdata2 and rdsdbdata3 (gp3, 20 GiB each): SDK route,
-#      both volumes read back, `cdkd drift` clean.
-#   2. `grown`: rdsdbdata2 to 25 GiB, rdsdbdata4 added: an in-place update
-#      (same DbiResourceId); all three volumes read back at their sizes; the
-#      primary volume keeps its 20 GiB; drift clean.
-#   3. `removed`: rdsdbdata3 dropped from the list: it is deleted, the other
-#      two are kept; drift clean.
-#   4. `none`: the property removed: every volume is deleted; drift clean.
-#   5. destroy: the instance and the state file are gone.
-#
-# Budget: create ~25 min, the grow ~20 min (CloudFormation took ~17.5 min),
-# each removal a few minutes, the delete ~10 min.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; other probe failures must fail. The aws guard stops "command
+# not found" from reading as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,14 +24,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsDbInstanceAdditionalStorageVolumesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The stack file's INSTANCE_ID.
+# Must match INSTANCE_ID in the stack file.
 INSTANCE_ID="cdkd-rds-volumes-integ"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DRIFT_JSON="${TMPDIR:-/tmp}/cdkd-5640-volumes-drift.$$.json"
@@ -80,10 +44,8 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DRIFT_JSON}"
-  # The instance by its fixed name FIRST, and waited out: a run aborted
-  # before the create returned has no record naming it, and while it lives
-  # its subnet group, security group and VPC cannot be deleted by
-  # `state destroy`.
+  # Delete the instance first and wait: an aborted run may have no record of it, and it blocks
+  # deleting the VPC, subnet group and SG.
   aws rds delete-db-instance \
     --db-instance-identifier "${INSTANCE_ID}" \
     --region "${REGION}" \
@@ -136,8 +98,8 @@ instance_field() { # usage: instance_field <JMESPath under DBInstances[0]>
 
 assert_volumes() { # usage: assert_volumes "<sorted name:size list, space-separated>" <phase label>
   local got
-  # Order-insensitive: RDS lists the volumes in its own order (the A/B read
-  # rdsdbdata3 first). The coalesce keeps an instance with none readable.
+  # RDS lists volumes in its own order, hence the sort; the coalesce handles an instance with
+  # none.
   local query="join(' ', sort(DBInstances[0].AdditionalStorageVolumes[].join(':', [VolumeName, to_string(AllocatedStorage)]) || \`[]\`))"
   if ! got="$(aws rds describe-db-instances --db-instance-identifier "${INSTANCE_ID}" --region "${REGION}" --query "${query}" --output text)"; then
     echo "FAIL ($2): could not read ${INSTANCE_ID}'s AdditionalStorageVolumes" >&2
@@ -199,7 +161,6 @@ assert_drift_clean() { # usage: assert_drift_clean <phase label>
 deploy_phase() { # usage: deploy_phase <CDKD_TEST_VOLUMES value>
   CDKD_TEST_VOLUMES="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-  # The deploy waits for a volume change to settle, as CloudFormation does.
   local status
   status="$(instance_field 'DBInstanceStatus')" || {
     echo "FAIL ($1): could not read ${INSTANCE_ID}'s status" >&2
@@ -212,7 +173,6 @@ deploy_phase() { # usage: deploy_phase <CDKD_TEST_VOLUMES value>
   echo "    OK ($1): ${INSTANCE_ID} is available after the deploy"
 }
 
-# --- Phase 1: create -----------------------------------------------------------
 echo "==> Phase 1: create the instance with rdsdbdata2 and rdsdbdata3"
 deploy_phase initial
 assert_sdk_route "phase 1"
@@ -224,14 +184,11 @@ case "${RESOURCE_ID}" in
 esac
 assert_drift_clean "phase 1"
 
-# --- Phase 2: grow one, add one ---------------------------------------------------
 echo "==> Phase 2: grow rdsdbdata2 to 25 GiB and add rdsdbdata4"
 deploy_phase grown
 assert_sdk_route "phase 2"
 assert_same_instance "phase 2"
 assert_volumes "rdsdbdata2:25 rdsdbdata3:20 rdsdbdata4:20" "phase 2"
-# CloudFormation re-sent the primary's unchanged AllocatedStorage after the
-# grow; cdkd does not, and the primary volume must keep its size either way.
 PRIMARY="$(instance_field 'AllocatedStorage')"
 if [ "${PRIMARY}" != "20" ]; then
   echo "FAIL (phase 2): the primary volume reports AllocatedStorage '${PRIMARY}', expected 20" >&2
@@ -240,7 +197,6 @@ fi
 echo "    OK (phase 2): the primary volume keeps 20 GiB"
 assert_drift_clean "phase 2"
 
-# --- Phase 3: remove one volume ----------------------------------------------------
 echo "==> Phase 3: drop rdsdbdata3 from the list"
 deploy_phase removed
 assert_sdk_route "phase 3"
@@ -248,7 +204,6 @@ assert_same_instance "phase 3"
 assert_volumes "rdsdbdata2:25 rdsdbdata4:20" "phase 3"
 assert_drift_clean "phase 3"
 
-# --- Phase 4: remove the property --------------------------------------------------
 echo "==> Phase 4: remove AdditionalStorageVolumes"
 deploy_phase none
 assert_sdk_route "phase 4"
@@ -256,7 +211,6 @@ assert_same_instance "phase 4"
 assert_volumes "" "phase 4"
 assert_drift_clean "phase 4"
 
-# --- Phase 5: destroy ---------------------------------------------------------
 echo "==> Phase 5: destroy"
 env -u CDKD_TEST_VOLUMES node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

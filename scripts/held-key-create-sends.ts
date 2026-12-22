@@ -1,10 +1,6 @@
 /**
- * go-to-k/cdkd#8241: the SDK commands each `HELD_KEY_CREATES` verdict (`scripts/held-key-creates.ts`)
- * was read against: what the type's create can send, as `scripts/sdk-create-commands.ts` reads it
- * from the provider's source (reads and tagging left out). `vp run audit:held-key-creates:check`
- * fails when a create can send other commands, or stops sending one: re-read the type's verdict
- * against the new create (does it now land on a key another record holds?), fix the row, then
- * update the entry here. An entry is never edited to match without that re-read.
+ * Never edit an entry just to match: first re-check the type's held-key verdict against the new
+ * create, and fix its row.
  */
 export const CREATE_SENDS: Readonly<Record<string, readonly string[]>> = {
   'AWS::ApiGateway::Account': ['UpdateAccountCommand'],

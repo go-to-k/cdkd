@@ -1,27 +1,3 @@
-/**
- * Issue [#2668](https://github.com/go-to-k/cdkd/issues/2668): a Type change
- * with `AWS::CloudFormation::Stack` on either side is refused at plan time,
- * before any provider call, in BOTH directions.
- *
- * The refusal shipped as a stopgap while a replacement routed both halves on
- * the template's type; the routing is fixed since
- * (`deploy-engine-type-change-routing.test.ts`), and this pair is still refused
- * on purpose — `type-change-guard.ts` states why.
- *
- * Both polarities are asserted throughout, because either alone is satisfiable
- * by a wrong implementation — a guard that refused every deploy would close the
- * hazard by breaking cdkd, which the ALLOWED arms refuse:
- *
- *   - a Type change with `AWS::CloudFormation::Stack` on either side → refused
- *     with `TYPE_CHANGE_NESTED_STACK`, no provider touched;
- *   - an ordinary Type change (no nested stack involved) → NOT refused: it is
- *     replaced, each half through its own type's provider;
- *   - an ordinary nested-stack UPDATE (`AWS::CloudFormation::Stack` on BOTH
- *     sides) → NOT refused. This is the arm a "does the type appear anywhere?"
- *     implementation would break, and it is every nested-stack deploy cdkd
- *     does.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import {
@@ -37,8 +13,6 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
-// No real AWS client: the create-only DescribeType prefetch reads the
-// process-global client factory (see _inert-cloudformation-client.ts).
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
@@ -55,8 +29,6 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
-// Pass-through resolver — nothing in this suite depends on intrinsic
-// resolution, and the real one would reach AWS.
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   IntrinsicFunctionResolver: vi.fn(() => ({
     getPhysicalIdFallbackCount: vi.fn().mockReturnValue(0),
@@ -74,18 +46,11 @@ vi.mock('p-limit', () => ({
 const NESTED = 'AWS::CloudFormation::Stack';
 const STACK_NAME = 'MyStack';
 const LOGICAL_ID = 'Thing';
-/** The recorded physical id of the row whose Type changes. */
 const OLD_PHYSICAL_ID = 'arn:aws:sns:us-east-1:111122223333:old-topic';
 
 /**
- * The recorded and templated property bags DIFFER, and that is load-bearing
- * rather than decoration: `provisionResource`'s UPDATE arm re-compares the
- * resolved template bag against the state bag and SKIPS the provider entirely
- * when they match (`deploy-engine.ts`, the "DiffCalculator ... false positives"
- * re-check). With two empty bags every case in this file reached `saveState`
- * having called no provider at all — so "the guard refused before any provider
- * call" was satisfied by a deploy that never provisioned anything, which is a
- * confluence point, not a discriminator.
+ * The bags must differ: the UPDATE arm skips the provider when they match, making "no provider
+ * call" assertions vacuous.
  */
 const RECORDED_PROPS = { Marker: 'old' } as const;
 const TEMPLATE_PROPS = { Marker: 'new' } as const;
@@ -100,20 +65,6 @@ function stateRecord(resourceType: string, physicalId = OLD_PHYSICAL_ID): Resour
   } as unknown as ResourceState;
 }
 
-/**
- * The two UPDATE shapes `DiffCalculator` emits (`src/analyzer/diff-calculator.ts`),
- * chosen by whether the types differ — the same discriminator the real producer
- * uses, so no case can feed a shape the diff never builds:
- *
- *   - types DIFFER → a synthetic `{ path: 'Type', requiresReplacement: true }`
- *     change whose `oldValue` is the STATE record's type;
- *   - types MATCH → an ordinary in-place property change.
- *
- * The guard reads neither `propertyChanges` nor `oldValue`, but the engine
- * does: `requiresReplacement` is what selects the replacement path, so a
- * same-type fixture carrying a `Type` change would send an ordinary nested-stack
- * update down the DELETE + CREATE path and pin the wrong control.
- */
 function updateChange(resourceType: string, recordedType = 'AWS::SNS::Topic'): ResourceChange {
   const propertyChanges =
     recordedType === resourceType
@@ -194,8 +145,6 @@ describe('findNestedStackTypeChanges (#2668)', () => {
   });
 
   it('does NOT flag an ordinary nested-stack UPDATE (the type on BOTH sides)', () => {
-    // The arm a "does AWS::CloudFormation::Stack appear?" implementation breaks
-    // — this is every nested-stack deploy cdkd performs.
     expect(
       findNestedStackTypeChanges({
         changes: new Map([[LOGICAL_ID, updateChange(NESTED, NESTED)]]),
@@ -214,9 +163,6 @@ describe('findNestedStackTypeChanges (#2668)', () => {
   });
 
   it('does NOT flag a CREATE of a nested stack (no state record to mis-route)', () => {
-    // A fresh nested stack has no recorded resource, so nothing is deleted and
-    // nothing can be mis-routed. Without this arm the guard would refuse every
-    // stack that ADDS a nested child.
     expect(
       findNestedStackTypeChanges({
         changes: new Map([
@@ -236,13 +182,6 @@ describe('findNestedStackTypeChanges (#2668)', () => {
   });
 
   it('does NOT flag a CREATE at a logical id that names an Object.prototype member', () => {
-    // `constructor` / `toString` / `valueOf` / `hasOwnProperty` are all valid
-    // CFn logical ids, and `state.resources` is a JSON-parsed plain object — so
-    // a bare index lookup resolves DOWN THE PROTOTYPE CHAIN to a truthy value
-    // with no `resourceType`, and the fresh nested stack below was reported as
-    // a Type change "from undefined": a refusal of a deploy with nothing to
-    // refuse. Every prototype member is asserted, not just the one that found
-    // it, because the hazard is the lookup and not the name.
     for (const inheritedName of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) {
       expect(
         findNestedStackTypeChanges({
@@ -265,13 +204,6 @@ describe('findNestedStackTypeChanges (#2668)', () => {
   });
 
   it('does NOT flag — or throw on — an OWN state key whose record is missing', () => {
-    // The `Object.hasOwn` guard above answers "is the key present", not "does
-    // it hold a record": `state.json` is parsed from S3, so a truncated or
-    // hand-edited file can carry `"Thing": null` on a key that IS its own. The
-    // second check is what keeps that from throwing on `.resourceType` inside
-    // the plan phase — which would fail the deploy with a TypeError naming no
-    // resource, instead of proceeding to the code that reports a missing
-    // record properly.
     expect(
       findNestedStackTypeChanges({
         changes: new Map([[LOGICAL_ID, updateChange(NESTED)]]),
@@ -322,37 +254,19 @@ describe('renderNestedStackTypeChangeRefusal (#2668)', () => {
     expect(message).toContain(LOGICAL_ID);
     expect(message).toContain('AWS::SNS::Topic');
     expect(message).toContain(NESTED);
-    // The existing resource, and the child stack the create half would deploy
-    // — the second is the piece the user cannot read off their own template.
     expect(message).toContain(OLD_PHYSICAL_ID);
     expect(message).toContain(`${STACK_NAME}~${LOGICAL_ID}`);
-    // The row head states each fact ONCE: both types and the physical id, with
-    // no second restatement of the recorded type. Pinned as a whole string
-    // because nothing else reddens when the head is reworded, and a row that
-    // repeats itself is how the pre-collapse form drifts back.
     expect(message).toContain(
       `  - ${LOGICAL_ID}: Type changes from AWS::SNS::Topic to ${NESTED} ` +
         `(the existing AWS::SNS::Topic is ${OLD_PHYSICAL_ID}).`
     );
-    // POSITIVELY fence the into-nested damage arm. Every needle above is also
-    // satisfied by the out-of text plus the shared head, so without these three
-    // the two arms could be SWAPPED and this case would stay green — the
-    // one-sided-fence shape: the out-of case's `not.toMatch` watched this
-    // sentence, and nothing watched the out-of sentence from here.
     expect(message).toMatch(/Replacing a single resource BY a nested stack/);
     expect(message).toMatch(/would deploy a whole child stack/);
-    // The message must not describe the pre-routing-fix mis-route any more: the
-    // delete is no longer aimed at the wrong provider, and saying so would send
-    // the user looking for damage that cannot happen.
     expect(message).not.toMatch(/ignores the physical id/);
-    // ...and the out-of arm's own wording must NOT appear here.
     expect(message).not.toMatch(/left behind/);
-    // The SINGULAR headline arm. Only the plural one was pinned, so
-    // `${n} resources change their Type` could have replaced both.
     expect(message).toContain(
       `Refusing to deploy ${STACK_NAME}: a resource changes its Type into or out of ${NESTED},`
     );
-    // The remedy, and the absence of an override.
     expect(message).toMatch(/DIFFERENT logical id/);
     expect(message).toMatch(/no flag that overrides this refusal/);
     expect(message).not.toMatch(/TARGET would be wrong/);
@@ -360,8 +274,6 @@ describe('renderNestedStackTypeChangeRefusal (#2668)', () => {
   });
 
   it('renders the PLURAL arm when more than one row offends', () => {
-    // The singular/plural `if` is the one arm no single-row case can reach, and
-    // it rendered "2 resources change its Type" until this case was written.
     const message = renderNestedStackTypeChangeRefusal(
       findNestedStackTypeChanges({
         changes: new Map<string, ResourceChange>([
@@ -377,7 +289,6 @@ describe('renderNestedStackTypeChangeRefusal (#2668)', () => {
     );
     expect(message).toContain('2 resources change their Type');
     expect(message).not.toContain('resources change its Type');
-    // Both rows are rendered, each naming its own recorded type.
     expect(message).toContain('First');
     expect(message).toContain('Second');
     expect(message).toContain('AWS::SQS::Queue');
@@ -394,8 +305,6 @@ describe('renderNestedStackTypeChangeRefusal (#2668)', () => {
     expect(message).toContain('AWS::SQS::Queue');
     expect(message).toMatch(/left behind/);
     expect(message).toMatch(/Replacing a nested stack BY a single resource/);
-    // The into-nested sentence must NOT be reused here: the two directions
-    // fail differently, and each arm is fenced from the other's text.
     expect(message).not.toMatch(/would deploy a whole child stack/);
   });
 });
@@ -494,7 +403,6 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
     );
   }
 
-  /** State + diff for a run whose single row changes Type as given. */
   function arrange(recordedType: string, templateType: string): CloudFormationTemplate {
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -545,22 +453,14 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
       expect(err!.message).toContain(recorded);
       expect(err!.message).toContain(desired);
 
-      // The discriminator: without the guard the deploy runs the replacement.
-      // Not "the deploy failed" — a failure downstream of a provider call has
-      // already changed AWS.
       expect(provider.delete).not.toHaveBeenCalled();
       expect(provider.create).not.toHaveBeenCalled();
       expect(provider.update).not.toHaveBeenCalled();
-      // Nothing is provisioned, so nothing is persisted either.
       expect(mockStateBackend.saveState).not.toHaveBeenCalled();
-      // The refusal happens after the lock is taken, so it must go back.
       expect(mockLockManager.releaseLock).toHaveBeenCalledWith(STACK_NAME, 'us-east-1');
     });
 
     it(`refuses the same change under --dry-run (${label})`, async () => {
-      // A dry run previews a plan; previewing one cdkd will refuse to run —
-      // and describing it as a routine replacement — is the report the user
-      // would act on.
       const template = arrange(recorded, desired);
       const err = (await deployAndCatch(makeEngine({ dryRun: true }), template)) as
         | { code?: string }
@@ -570,16 +470,11 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
   }
 
   it('does NOT refuse an ordinary Type change between two non-nested types', async () => {
-    // Use an unguarded old type to isolate the nested-stack check. The per-half
-    // routing is pinned in `deploy-engine-type-change-routing.test.ts`.
+    // Use an unguarded old type to isolate the nested-stack check.
     const template = arrange('AWS::IAM::Role', 'AWS::SQS::Queue');
     const err = await deployAndCatch(makeEngine(), template);
     expect(err).toBeUndefined();
     expect(mockStateBackend.saveState).toHaveBeenCalled();
-    // Not merely "no throw": the row must still REACH provisioning and take the
-    // replacement. Without this a future change that dropped Type-change rows
-    // from the plan entirely would keep the arm green while removing the very
-    // behaviour it exists to protect.
     expect(provider.create).toHaveBeenCalled();
     expect(provider.delete).toHaveBeenCalled();
   });
@@ -593,11 +488,6 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
   });
 
   it('refuses inside a nested CHILD deploy, naming the grandchild stack', async () => {
-    // The reason the check lives in the engine rather than in a CLI pre-flight:
-    // a child stack is deployed by its OWN `DeployEngine`, created by
-    // `NestedStackProvider.runChildDeploy`, and never passes through
-    // `src/cli/commands/deploy.ts`. The child's stack name is `<parent>~<child>`,
-    // so the derived name in the message nests once more.
     const childStack = `${STACK_NAME}~Child`;
     const template = arrange('AWS::SNS::Topic', NESTED);
     const err = (await deployAndCatch(makeEngine(), template, childStack)) as
@@ -609,23 +499,12 @@ describe('DeployEngine refuses a nested-stack Type change before provisioning (#
   });
 
   it('marks the refusal NON-RETRYABLE', async () => {
-    // `retry.ts` consults the marker AHEAD of any classifier, so the mark is a
-    // DECLARATION rather than a fix for a live loop: no retry loop reaches this
-    // refusal today (`NestedStackProvider` sets `disableOuterRetry`, and the two
-    // outer loops that ignore that flag cannot bind it). Pinned so a caller that
-    // later opts back into retrying this path inherits the refusal's terminal
-    // status instead of a message-matching guess.
     const template = arrange('AWS::SNS::Topic', NESTED);
     const err = await deployAndCatch(makeEngine(), template);
     expect(isMarkedNonRetryable(err)).toBe(true);
   });
 
   it('a refusal message quoting a retryable pattern is still not retried', async () => {
-    // What the marker buys, exercised rather than asserted: template-controlled
-    // text inside the refusal can spell one of
-    // `RETRYABLE_ERROR_MESSAGE_PATTERNS`, so a message-matching classifier
-    // would call a permanent refusal transient. This drives the real
-    // classifier, not a re-implementation of it.
     const template = arrange('AWS::SNS::Topic', NESTED);
     const err = await deployAndCatch(makeEngine(), template);
     const poisoned = new Error(

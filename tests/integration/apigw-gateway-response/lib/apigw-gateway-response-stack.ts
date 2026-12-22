@@ -3,24 +3,8 @@ import { Construct } from 'constructs';
 import * as apigw from 'aws-cdk-lib/aws-apigateway';
 
 /**
- * Integ probe for `AWS::ApiGateway::GatewayResponse` — the classic "CORS
- * headers on 4XX/5XX" pattern everyone adds when a browser hits a
- * missing-auth error and reports a CORS failure instead of the real error.
- *
- * Phase 1 (no env): REST API + Mock GET / + a DEFAULT_4XX gateway response
- * with a wildcard Access-Control-Allow-Origin and a custom error template.
- * Phase 2 (CDKD_TEST_UPDATE=true): the origin header value changes and a
- * DEFAULT_5XX gateway response is added. Changing the API config rotates the
- * CDK `Deployment` logical-id hash, so this also exercises the
- * new-Deployment + Stage-repoint + old-Deployment-delete dance.
- *
- * `cloudWatchRole: false` keeps the fixture free of the account-level
- * ApiGateway Account resource + Retain'd CloudWatch role (which would
- * survive destroy by design and count as an orphan in the integ sweep).
- * (Deliberately NOT written as the literal CFn type name here — the
- * integ-coverage matrix generator credits bare type literals in comments
- * as coverage, and this stack intentionally does not create that type.)
- *
+ * cloudWatchRole stays false (its retained role would orphan). Never write the account's CFn type
+ * here: coverage counts type literals in comments.
  * covers: AWS::ApiGateway::RestApi
  * covers: AWS::ApiGateway::Deployment
  * covers: AWS::ApiGateway::Stage

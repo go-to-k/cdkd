@@ -18,48 +18,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ ssm: { send: mockSsmSend } }),
 }));
 
-/**
- * Issue [#2367](https://github.com/go-to-k/cdkd/issues/2367): `resolveParameters`
- * writes `parameters[name]` at THREE sites and only the user-supplied one asked
- * the type coercion anything. This file covers the other two -- the literal
- * `Default` and the SSM-resolved default -- and it asserts through the
- * CONSUMERS rather than on the bag, because a test that only checks
- * `resolveParameters` returned something passes on the broken code.
- *
- * THE DISCRIMINATORS, all three measured against the pre-fix tree:
- *
- *  - `Fn::Select` over a string THROWS `Fn::Select: list must be an array, got
- *    string` (`resolveSelect`), so a defaulted `CommaDelimitedList` hard-failed
- *    the deploy -- and CloudFormation's own worked example in
- *    `parameters-section-structure.html` is exactly that pairing;
- *  - `Fn::Join` over a string refuses for the same reason;
- *  - a bare `Ref` silently hands the provider a comma-joined SCALAR where the
- *    resource schema declares a list, which is the case with no error at all.
- *
- * Every declared shape the default path can carry is walked, not only the list
- * types: `String`, `Number`, `List<Number>`, `CommaDelimitedList` and the
- * `List<AWS::...>` family. `Number` is the regression risk, because its default
- * may ALREADY be a number in the parsed template -- both polarities are pinned.
- */
-
-/**
- * The parsed `Default` shapes, MEASURED 2026-08-29 rather than assumed, on both
- * parsers cdkd feeds `resolveParameters` from:
- *
- *  - `aws-cdk-lib` 2.244.0 synth (`CfnParameter._toCloudFormation` emits
- *    `Default: this.default` with no conversion): `{type:'Number',default:42}`
- *    -> the JSON number `42`; `{type:'Number',default:'42'}` -> the string
- *    `"42"`; `{type:'CommaDelimitedList',default:['a','b','c']}` -> a JSON
- *    array; `{type:'CommaDelimitedList',default:'a,b,c'}` -> a string.
- *  - `parseCfnTemplate` (`src/cli/yaml-cfn.ts`, the `cdkd import
- *    --migrate-from-cloudformation` / `cdkd export` path): `Default: 42` -> a
- *    number, `Default: "42"` -> a string, a YAML sequence -> an array,
- *    `Default: true` -> a boolean.
- *
- * So `Default` is `unknown` in practice as well as in the type, and the fix's
- * rule -- coerce a STRING, pass anything else through -- is pinned per shape
- * below.
- */
 const bucket = { Bucket: { Type: 'AWS::S3::Bucket', Properties: {} } };
 
 function templateWith(
@@ -78,9 +36,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('binds a defaulted CommaDelimitedList as an ARRAY, space-trimmed like CloudFormation', async () => {
-    // CloudFormation: "each member string is space trimmed. For example, users
-    // could specify "test,dev,prod", and a Ref would result in
-    // ["test","dev","prod"]" (parameters-section-structure.html).
     const template = templateWith({
       VpcAzs: { Type: 'CommaDelimitedList', Default: 'us-west-2a, us-west-2b, us-west-2c' },
     });
@@ -92,9 +47,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('DISCRIMINATOR: Fn::Select over a defaulted CommaDelimitedList resolves instead of throwing', async () => {
-    // The pre-fix tree threw `Fn::Select: list must be an array, got string`
-    // here (resolveSelect), i.e. the deploy hard-failed. This is the shape of
-    // CloudFormation's own documented example.
     const template = templateWith({
       VpcAzs: { Type: 'CommaDelimitedList', Default: 'us-west-2a, us-west-2b, us-west-2c' },
     });
@@ -123,7 +75,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('DISCRIMINATOR: a bare Ref hands a provider an ARRAY, not a comma-joined scalar', async () => {
-    // The silent half of the defect: no error, a wrongly-created resource.
     const template = templateWith({
       Subnets: { Type: 'List<AWS::EC2::Subnet::Id>', Default: 'subnet-a,subnet-b' },
     });
@@ -167,16 +118,12 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
     expect(parameters['Ports']).toEqual([80, 443]);
   });
 
-  // --- the non-list half of the type space: the regression surface ---
-
   it('Number: a STRING default becomes a number, matching the user-supplied path', async () => {
     const parameters = await resolver.resolveParameters(
       templateWith({ Size: { Type: 'Number', Default: '42' } })
     );
     expect(parameters['Size']).toBe(42);
 
-    // Parity with the site that was already correct: the same declaration fed
-    // the same text as a USER value binds identically.
     const viaUser = await resolver.resolveParameters(
       templateWith({ Size: { Type: 'Number', Default: '0' } }),
       { Size: '42' }
@@ -185,16 +132,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('Number: a NUMERIC default stays a number (DOCUMENTS the CDK-emitted shape; not a fence)', async () => {
-    // The shape a CDK synth actually emits for `{type:'Number',default:42}`.
-    //
-    // NON-DISCRIMINATING BY CONSTRUCTION, and labelled so rather than left to
-    // read as a fence: `Number(String(42)) === 42`, so this case stays green
-    // under every mutation of this change -- including dropping the string
-    // guard entirely. The `Number` polarity that DOES discriminate is the
-    // STRING-default case above; the one that fences the guard is the
-    // comma-bearing array below. Keeping it is worth a regression guard on the
-    // shape CDK actually emits, but claiming it pins both polarities would be
-    // asserting a fence that cannot fail.
     const parameters = await resolver.resolveParameters(
       templateWith({ Size: { Type: 'Number', Default: 42 } })
     );
@@ -203,13 +140,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('DISCRIMINATOR: Fn::Split over a defaulted list parameter is REFUSED, naming the Ref remedy', async () => {
-    // NEWLY REACHABLE. A template that wrote `Fn::Split` over a defaulted
-    // list-typed parameter was working around this very bug and SUCCEEDED
-    // pre-fix (the parameter was a string, so there was something to split).
-    // Now the parameter is already a list and `resolveSplit`'s `ALREADY a list`
-    // arm refuses it -- matching CloudFormation, which rejects Fn::Split over a
-    // list too. Pinning the refusal AND its per-source remedy, because the
-    // remedy text is the only thing telling that user what to do instead.
     const template = templateWith({
       Azs: { Type: 'CommaDelimitedList', Default: 'us-west-2a,us-west-2b' },
     });
@@ -224,7 +154,6 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
       } as never)
     ).rejects.toThrow(/Fn::Split: the value to split.*is ALREADY a list/s);
 
-    // The `source.kind === 'ref'` remedy, not the Fn::GetAtt / neutral one.
     await expect(
       resolver.resolve({ 'Fn::Split': [',', { Ref: 'Azs' }] }, {
         template,
@@ -250,9 +179,7 @@ describe('resolveParameters: the literal Default path coerces by declared Type (
   });
 
   it('a NON-STRING default is passed through untouched for every shape a parser can produce', async () => {
-    // Each is already in the shape its declared type calls for; String()-ing it
-    // into the coercion would damage it. `['a,b','c']` is the load-bearing one:
-    // stringify-then-split yields THREE elements.
+    // `['a,b','c']` is load-bearing: stringify-then-split would yield three elements.
     const parameters = await resolver.resolveParameters(
       templateWith({
         ArrayDefault: { Type: 'CommaDelimitedList', Default: ['a', 'b', 'c'] },
@@ -298,13 +225,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
     mockSsmSend.mockReset();
   });
 
-  /**
-   * The wire shape, per the SSM service model's own `Parameter` doc: "If type
-   * is `StringList`, the system returns a comma-separated string with no spaces
-   * between commas in the `Value` field." `Parameter.Value` is typed `string`,
-   * so `GetParameter` NEVER returns an array and a split is the only way to a
-   * list.
-   */
+  /** SSM returns a `StringList` as one comma-separated string, never an array. */
   const STRINGLIST_WIRE_VALUE = 'subnet-a,subnet-b,subnet-c';
 
   it('binds a Value<List<String>> parameter as an ARRAY, not the raw comma-separated string', async () => {
@@ -372,11 +293,6 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('the DEFAULT is still ONE Parameter Store key: exactly one GetParameter, never split', async () => {
-    // AWS: "you must specify a Parameter Store key as the value of the Systems
-    // Manager parameter type" / "you must provide the parameter name"
-    // (cloudformation-supplied-parameter-types.html) -- singular, even for the
-    // `Value<List<...>>` forms. The KEY must not be split; only the RESOLVED
-    // value is.
     mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
     const parameters = await resolver.resolveParameters(
       templateWith(
@@ -397,9 +313,6 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('the issue #1002 BootstrapVersion carve-out is untouched: no GetParameter, no binding', async () => {
-    // The coercion sits STRICTLY AFTER the `referencedNames` skip, which
-    // `continue`s. Nothing in this fix can make an unreferenced parameter
-    // resolvable again.
     mockSsmSend.mockResolvedValue({ Parameter: { Value: '20' } });
     const parameters = await resolver.resolveParameters(
       templateWith({
@@ -415,12 +328,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('CARVE-OUT: a USER-SUPPLIED value for an SSM-typed parameter keeps the OUTER type and is NOT split', async () => {
-    // The user-supplied site binds a Parameter Store KEY, not a resolved value,
-    // so it must keep asking the OUTER type -- for which `isListParameterType`
-    // answers `false` by design. If the inner peel ever leaked into that site,
-    // a key would be split on `,` and shredded. A key legitimately contains no
-    // comma, so the discriminating input is one that DOES: this asserts the
-    // whole string survives.
+    // The comma in the user value is deliberate: a leaked inner-type peel would split the key.
     const parameters = await resolver.resolveParameters(
       templateWith(
         {
@@ -439,10 +347,6 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('a GetParameter response carrying no Value binds the empty-string coercion, not undefined', async () => {
-    // `resolveSSMParameter` returns `response.Parameter?.Value ?? ''`, so the
-    // coercion is fed `''`. The list inner type makes that `['']` and the
-    // scalar one leaves `''` -- the same split the literal-default path takes
-    // for an empty default, which has its own case above.
     mockSsmSend.mockResolvedValue({ Parameter: {} });
     const listParams = await resolver.resolveParameters(
       templateWith(
@@ -479,14 +383,6 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('a malformed AWS::SSM::Parameter::Value spelling keeps the resolved string (DOCUMENTS intent; not a fence)', async () => {
-    // NON-DISCRIMINATING BY CONSTRUCTION, labelled rather than implied. Both
-    // strictness checks in the shared `ssmResolvedValueType` are unreddenable
-    // from here: `Value` (no bracket) fails `startsWith` whatever the rest
-    // does, and for `Value<>` the peeled inner is `''`, which is not
-    // list-shaped, so dropping the non-empty check reaches the SAME
-    // passthrough. It documents the decided answer for a spelling nobody
-    // wrote, which is worth recording on a path that writes state -- but it
-    // cannot fail, so it is not counted as coverage.
     mockSsmSend.mockResolvedValue({ Parameter: { Value: 'a,b' } });
     for (const type of ['AWS::SSM::Parameter::Value', 'AWS::SSM::Parameter::Value<>']) {
       mockSsmSend.mockClear();

@@ -1,162 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd NoEcho template parameter masking integ (issue #1998).
-#
-# A `Ref` or `Fn::Sub` variable serving a `NoEcho: true` template PARAMETER
-# records the value as a LOG-ONLY needle: the deploy's provider, error, event
-# and resolver surfaces mask it (the resolver's --verbose lines, the provider's
-# masker, the engine's error text, the deployments/*.jsonl events). Since state
-# schema v11 (go-to-k/cdkd#4043) what cdkd PERSISTS holds `***` where such a
-# value served a leaf, and the record names the leaf in `noEchoLeaves`. So do the diff's
-# `requires replacement` line and `cdkd diff`'s own rendering, human and --json
-# (go-to-k/cdkd#4049), and so are the PIECES of an `Fn::Split` over a NoEcho
-# value (#4049's coverage-edges row). An `Export.Name` holding a NoEcho value,
-# or a split piece of one, is REFUSED (go-to-k/cdkd#4043): nothing is published
-# to state or the exports index.
-#
-# Phases:
-#   0. LOAD-BEARING (go-to-k/cdkd#3869 item 3): the isolated
-#      CdkdNoechoChangedValueArm stack. NoEchoChangedRole is named from the
-#      NoEcho ChangedRoleTok plus padding, which the IAM provider truncates
-#      with a hash, so its id holds the value but not the whole stored name.
-#      Deployed under value A, its record is rewritten as a pre-v11 binary
-#      stored it (RoleName in plaintext, no noEchoLeaves); a redeploy under
-#      value B replaces the role, and its `Deleting old NoEchoChangedRole`
-#      line names neither A nor the old id. Rewritten again (value B), the
-#      stack's --verbose destroy under value C names neither B nor the id.
-#   1. Deploy with --verbose. The resolver's `Resolved Fn::Sub: ...` line
-#      prints the value masked, AWS holds the REAL value, and state.json holds
-#      `***` at the leaf, named in `noEchoLeaves` (schema v11, #4043), with no
-#      copy of the value anywhere in the blob.
-#      NoEchoAliasProbe's Export.Name IS a second NoEcho value: the alias is
-#      refused with a warning naming that parameter (#4657), and neither state.json, its exportNames
-#      nor the exports index holds it (#4043). So are a literal name spelling
-#      NoEchoToken's value, which only a resource reads, and an earlier literal
-#      name spelling the Fn::Base64 encoding a LATER name records (#4043,
-#      Phase B: the seed, and the resolve-then-decide order). A name whose
-#      intrinsic READS a NoEcho parameter is refused from the template, naming
-#      the parameter (go-to-k/cdkd#4657): NoEchoShortAliasProbe's Fn::Join
-#      embeds a 3-character NoEcho value, under the containment floor.
-#      NoEchoSplitConsumer reads the second piece of an Fn::Split over a third
-#      NoEcho value: the `Resolved Fn::Split` line prints neither piece, AWS
-#      holds the piece and state.json `***` (the position reads the NoEcho
-#      parameter, #4043), and NoEchoSplitAliasProbe's Export.Name, the first
-#      piece, is refused (#4049). The nested SplitChild receives the same value
-#      as its CommaDelimitedList ListIn: the parent row persists it as `***`,
-#      its `Resolved Ref to parameter: ListIn` line prints neither element,
-#      AWS holds the first, and its own state.json `***` with the position
-#      named in `noEchoLeaves` (the parent fills ListIn from a NoEcho source,
-#      so the child positions it, #4043 review round 9). No later phase
-#      prints a piece.
-#      NoEchoStringToken is declared with the STRING form `NoEcho: "true"`:
-#      its value is absent from the --verbose log, from state.json and from
-#      Phase 1b's `cdkd diff` (go-to-k/cdkd#4824), and NoEchoStringConsumer's
-#      `Resolved Fn::Sub:` line masks the whole value, as NoEchoConsumer's
-#      does (go-to-k/cdkd#4831).
-#   1b. Redeploy unchanged (#4043 Phase B): the readback finds the value AWS
-#      holds, so neither SSM parameter is updated (LastModifiedDate unchanged);
-#      `cdkd diff --fail` exits 0; `cdkd drift --json` exits 0 and reports
-#      NoEchoConsumer under `noEchoParameter`, printing no value.
-#   1c. A planted legacy alias (go-to-k/cdkd#4723): state gets the alias an
-#      older cdkd published for NoEchoShortAliasProbe while NoEchoShortToken
-#      held another 3-character value. `cdkd diff` and `cdkd diff --json`
-#      still report its REMOVE row, but with the name withheld: the old value
-#      prints in neither. The original state is restored before Phase 2.
-#   1d. `cdkd scrub --dry-run --fail` exits 0 on the stack the v11 deploy
-#      wrote: scrub's NoEcho arm reproduces the deploy's (#4043 Phase C).
-#   2. A probe deploy adding `NoEchoReject`, whose `Tier` IS the value. SSM's
-#      ValidationException quotes the value back; the deploy fails, and
-#      neither its output nor any deployments/*.jsonl object carries it. The
-#      persisted event names the rejection by its class only, AWS's text
-#      reaching only the --verbose debug line, masked (go-to-k/cdkd#2319).
-#   2b. A --no-rollback deploy with a second value (and a changed Description)
-#      updates NoEchoConsumer, then fails on NoEchoFailingQueue. The journal
-#      carries no value. `cdkd rollback` reads the parameter back (its baseline
-#      holds only `***`) and leaves the value as AWS holds it while it restores
-#      the Description: state holds `***` named in `noEchoLeaves`, and no
-#      deployments/*.jsonl object carries a value (#4043 Phase C).
-#   2c. The same with a third value under the deploy's automatic rollback,
-#      which keeps a failed-only journal for NoEchoFailingQueue (by design,
-#      issue #1208). Then no object VERSION under the stack's prefix carries
-#      any of the three values. Phase 3 later asserts that the next deploy
-#      restores the first value and deletes that journal.
-#   3a. `cdkd diff --verbose` and `cdkd diff --json --fail` with
-#      CDKD_TEST_NOECHO_RENAME=true, before the redeploy that applies it:
-#      NoEchoRenamed's TopicName row prints its new side masked and its old
-#      side withheld, human and --json, and so does the diff's own
-#      `requires replacement` line; the exit codes are unchanged (0, and 1
-#      under --fail). Nothing in either output carries the value, and the
-#      refused alias is not previewed as an added export (#4043).
-#   3. Redeploy with CDKD_TEST_NOECHO_RENAME=true: NoEchoRenamed's create-only
-#      TopicName now embeds the value, and the `requires replacement` line
-#      prints it masked while AWS holds the real name (#4049). After Phase 2,
-#      whose events scan would read the new topic's ARN.
-#   3b. Redeploy with the same renamed TopicName: AWS holds it, so the
-#      create-only topic is NOT replaced (its ARN is unchanged), and state
-#      holds `***` at TopicName, named in `noEchoLeaves` (#4043).
-#   4. Redeploy without it: the replacement back prints the old, value-bearing
-#      name masked.
-#   4a. Redeploy with CDKD_TEST_NOECHO_SNAPSHOT=true: NoEchoSnapshotGroup, a
-#      Redis replication group whose id is `rg-<value>`, under
-#      `DeletionPolicy: Snapshot` (go-to-k/cdkd#3869).
-#   4b. LOAD-BEARING: redeploy without it. The template-removal DELETE takes a
-#      final snapshot named `<the id's first 28 characters>-final-<timestamp>`,
-#      which ends inside the value, so no literal needle matches it. The
-#      `Creating final snapshot` line prints that name masked, the output
-#      holds no fragment of it, and AWS holds the snapshot, which is deleted.
-#   4w. LOAD-BEARING (go-to-k/cdkd#4831): redeploy with NoEchoWitnessName
-#      newly declared NoEcho, its value unchanged. NoEchoWitnessTopic's
-#      marked record still stores the name in plaintext; the deploy must not
-#      replace the topic (an out-of-band tag survives), must not print the
-#      name, and must store `***` named in noEchoLeaves.
-#   4v. LOAD-BEARING (go-to-k/cdkd#4831): an isolated stack whose topic holds
-#      a string-declared NoEcho value as a literal TopicName. Deployed by
-#      @go-to-k/cdkd@0.297.0 (record marked at DisplayName, the copy in
-#      plaintext), then unchanged by this binary: no replacement (tag kept),
-#      no plaintext in the output, and the copy stored as `***` named in
-#      noEchoLeaves. Destroyed in the same phase.
-#   4c. Redeploy with CDKD_TEST_NOECHO_RENAME=true again: the topic is
-#      value-named for the destroy.
-#   4d. Rewrite NoEchoRenamed's record as a binary before schema v11 stored
-#      it: TopicName in plaintext, no `noEchoLeaves` (go-to-k/cdkd#3869).
-#   5. LOAD-BEARING for 4d: destroy with --verbose; its output carries no
-#      value, though the record marks nothing secret (cdkd destroy judges it
-#      with the template's NoEcho values). Then gone-probes, and the S3
-#      version sweep (a physical id named from the value stays in the clear,
-#      as AWS publishes it, and so does Phase 4d's record, so every version is
-#      purged).
-#
-# The value is generated per run and never printed.
-#
-# Discrimination (go-to-k/cdkd#3869, for a mutation probe on real AWS): revert
-# the `finalSnapshotSpellingsOf` loop in
-# src/deployment/secret-name-needles.ts ALONE and Phase 4b fails "prints
-# NoEchoSnapshotGroup's final-snapshot base in plaintext": the engine judges
-# the state record's plaintext id from the stack's NoEcho values and masks the
-# whole id, which the snapshot name no longer spells (not yet measured on real
-# AWS). Revert the `noEchoValues` that src/cli/commands/destroy-runner/under-lock-steps.ts
-# passes to `secretNamePrintingBags` and Phase 5 fails "prints a name taken
-# from the NoEcho value in plaintext" (not yet measured on real AWS).
-# Make `recordedNoEchoValuesOf` in src/deployment/secret-redaction/noecho-leaves.ts
-# return an empty bag (go-to-k/cdkd#3869 item 3) and Phase 0 fails on the
-# replacement deploy's `Deleting old NoEchoChangedRole (<old id>)` line, and
-# on the destroy (both measured against an origin/main build).
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
+# NoEcho values are generated per run and must never be printed.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and pass as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -177,12 +25,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the bucket is versioned, and
-# state.json holds the value in a physical id named from it (Phases 3, 4a).
 . ../s3-versions.sh
 . ../state-schema-version.sh
 
@@ -190,8 +35,8 @@ STACK="CdkdNoechoParameterMaskingExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
-# The shared exports index is a SIBLING key no stack prefix reaches. Other
-# stacks share it, so it is only READ here and purged `noncurrent` by KEY.
+# The exports index is shared with other stacks: only read it here, and purge only its noncurrent
+# versions.
 INDEX_KEY="cdkd/_index/${REGION}/exports.json"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 CONSUMER_NAME="cdkd-test-noecho-consumer-${ACCOUNT_ID}"
@@ -199,33 +44,26 @@ STRING_CONSUMER_NAME="cdkd-test-noecho-string-${ACCOUNT_ID}"
 REJECT_NAME="cdkd-test-noecho-reject-${ACCOUNT_ID}"
 RENAME_TOPIC_PREFIX="arn:aws:sns:${REGION}:${ACCOUNT_ID}:cdkd-test-noecho-rename-${ACCOUNT_ID}"
 
-# Per run, so a value left in some sink by an earlier run cannot satisfy or
-# confuse this one. Letters, digits and dashes: never one of SSM's `Tier`
-# values, so NoEchoReject's create is always rejected.
+# TOKEN must never be a valid SSM `Tier` value, so NoEchoReject's create is always rejected.
 TOKEN="cdkd-noecho-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#TOKEN}" -lt 20 ]; then
   echo "FAIL: premise: could not generate the NoEcho value (got ${#TOKEN} characters)" >&2
   exit 1
 fi
 export CDKD_TEST_NOECHO_TOKEN="${TOKEN}"
-# go-to-k/cdkd#4824: a second NoEcho value, declared with the STRING form
-# `NoEcho: "true"` (NoEchoStringToken), read by NoEchoStringConsumer.
 STRING_TOKEN="CdkdNoEchoString$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#STRING_TOKEN}" -lt 20 ]; then
   echo "FAIL: premise: could not generate the string-form NoEcho value (got ${#STRING_TOKEN} characters)" >&2
   exit 1
 fi
 export CDKD_TEST_NOECHO_STRING_TOKEN="${STRING_TOKEN}"
-# NoEchoAliasProbe's Export.Name (#4043). Appears in no template text but the
-# parameter's Default, so no log, state blob or index version may carry it.
 ALIAS_TOKEN="CdkdNoEchoAlias$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#ALIAS_TOKEN}" -lt 20 ]; then
   echo "FAIL: premise: could not generate the NoEcho alias value (got ${#ALIAS_TOKEN} characters)" >&2
   exit 1
 fi
 export CDKD_TEST_NOECHO_ALIAS_TOKEN="${ALIAS_TOKEN}"
-# NoEchoSplitToken (#4049): two pieces, each distinct and long enough for the
-# substring mask, joined by the delimiter the template splits on.
+# The two split pieces must be distinct and long enough for the substring mask.
 SPLIT_A="CdkdSplitA$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 SPLIT_B="CdkdSplitB$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#SPLIT_A}" -lt 20 ] || [ "${#SPLIT_B}" -lt 20 ]; then
@@ -233,8 +71,8 @@ if [ "${#SPLIT_A}" -lt 20 ] || [ "${#SPLIT_B}" -lt 20 ]; then
   exit 1
 fi
 export CDKD_TEST_NOECHO_SPLIT_TOKEN="${SPLIT_A},${SPLIT_B}"
-# NoEchoShortToken (go-to-k/cdkd#4657): THREE characters, under the
-# containment floor, so only the positional refusal sees it in a name.
+# Three characters on purpose: under the 4-character containment floor, so only the positional
+# refusal catches it.
 SHORT_TOKEN="q$(od -An -N1 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#SHORT_TOKEN}" -ne 3 ]; then
   echo "FAIL: premise: could not generate the 3-character NoEcho value (got ${#SHORT_TOKEN} characters)" >&2
@@ -242,15 +80,13 @@ if [ "${#SHORT_TOKEN}" -ne 3 ]; then
 fi
 export CDKD_TEST_NOECHO_SHORT_TOKEN="${SHORT_TOKEN}"
 SPLIT_NAME="cdkd-test-noecho-split-${ACCOUNT_ID}"
-# The nested SplitChild (#4049): its own state key is a SIBLING prefix of the
-# parent's, so it is swept by its own prefix too.
+# The nested child's state prefix is a sibling of the parent's, so it must be swept separately.
 SPLIT_CHILD_NAME="cdkd-test-noecho-splitchild-${ACCOUNT_ID}"
 CHILD_STACK="${STACK}~SplitChild"
 CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 CHILD_PREFIX="$(s3_stack_prefix "${CHILD_STACK}" "${REGION}")"
-# NoEchoSnapshotGroup (go-to-k/cdkd#3869): its id, and the 28-character base
-# of the final snapshot its removal takes. The base must END inside the
-# value's random part, or a whole needle would still match it.
+# The 28-character final-snapshot base must end inside the value's random part, or a whole-value
+# needle still matches it.
 SNAP_GROUP_ID="rg-${TOKEN}"
 SNAP_STEM="${SNAP_GROUP_ID:0:28}"
 if [ "${#SNAP_GROUP_ID}" -le 28 ] || [ "${#SNAP_GROUP_ID}" -gt 40 ] || [ "${#TOKEN}" -lt 28 ]; then
@@ -258,8 +94,6 @@ if [ "${#SNAP_GROUP_ID}" -le 28 ] || [ "${#SNAP_GROUP_ID}" -gt 40 ] || [ "${#TOK
   exit 1
 fi
 RENAME_OLD_ARN="${RENAME_TOPIC_PREFIX}-a"
-# go-to-k/cdkd#4831: NoEchoWitnessTopic's name, per run. Declared NoEcho only
-# from Phase 4w on; exported so every phase synthesizes the same name.
 WITNESS_NAME="cdkd-test-noecho-witness-${ACCOUNT_ID}-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
 if [ "${#WITNESS_NAME}" -lt 40 ]; then
   echo "FAIL: premise: could not generate NoEchoWitnessTopic's name" >&2
@@ -267,8 +101,6 @@ if [ "${#WITNESS_NAME}" -lt 40 ]; then
 fi
 export CDKD_TEST_NOECHO_WITNESS_NAME="${WITNESS_NAME}"
 WITNESS_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${WITNESS_NAME}"
-# go-to-k/cdkd#4831, the two-binary arm (Phase 4v): an isolated second stack,
-# deployed first by the release before #4830, then by this binary.
 VA_STACK="CdkdNoechoValueArmExample"
 VA_STATE_KEY="cdkd/${VA_STACK}/${REGION}/state.json"
 VA_PREFIX="$(s3_stack_prefix "${VA_STACK}" "${REGION}")"
@@ -281,13 +113,10 @@ if [ "${#VA_NAME}" -lt 30 ]; then
 fi
 export CDKD_TEST_NOECHO_VALUE_ARM_NAME="${VA_NAME}"
 VA_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${VA_NAME}"
-# The topic's Fn::GetAtt TopicArn reader (security review m1, go-to-k/cdkd#4849).
 VA_READER="/cdkd-test/noecho-value-arm/$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 export CDKD_TEST_NOECHO_VALUE_ARM_READER="${VA_READER}"
 RENAME_NEW_ARN="${RENAME_TOPIC_PREFIX}-${TOKEN}"
-# go-to-k/cdkd#3869 item 3 (Phase 0): an isolated stack whose role is named
-# from a NoEcho value plus padding, deployed under value A, redeployed under
-# B, destroyed under C. Mixed-case values, so a lower-cased spelling differs.
+# Mixed-case values, so a lower-cased spelling differs.
 CV_STACK="CdkdNoechoChangedValueArm"
 CV_STATE_KEY="cdkd/${CV_STACK}/${REGION}/state.json"
 CV_PREFIX="$(s3_stack_prefix "${CV_STACK}" "${REGION}")"
@@ -299,14 +128,11 @@ if [ "${#CV_TOKEN_A}" -lt 20 ] || [ "${#CV_TOKEN_B}" -lt 20 ] || [ "${#CV_TOKEN_
   exit 1
 fi
 CV_PADDING="-padding-past-the-iam-name-limit-0123456789"
-# Each role the arm creates, by its physical id once known, for cleanup.
 CV_ROLES=()
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# The schema version the LOCAL binary writes, read from the BUILT binary
-# (dist/), as schema-v9-to-v10-migration does: the bundler inlines the current
-# constant but keeps the readable list as a named array, whose LAST entry is
-# the current version. An unparsable bundle fails the run.
+# The bundler inlines the current schema version but keeps the readable list as an array, whose
+# LAST entry is current.
 LOCAL_SCHEMA_VERSION="$(cat ../../../dist/*.js 2>/dev/null | awk '
   !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
     inside = 1
@@ -332,12 +158,10 @@ case "${LOCAL_SCHEMA_VERSION}" in
     ;;
 esac
 
-# Scratch files, swept by `cleanup` on every exit path.
 SCRATCH_FILES=()
 
-# Print a captured output as failure diagnostics only when it does not carry
-# the value: these paths exist to detect a masking regression, and echoing the
-# log there would print exactly what failed to be masked.
+# Never echo output that carries a secret value: these failure paths fire exactly when masking has
+# regressed.
 diag_output() { # diag_output <text>
   if [[ "$1" == *"${CV_TOKEN_A}"* ]] || [[ "$1" == *"${CV_TOKEN_B}"* ]] || [[ "$1" == *"${CV_TOKEN_C}"* ]] \
     || [[ "$1" == *"${TOKEN}"* ]] || [[ "$1" == *"${STRING_TOKEN}"* ]] || [[ -n "${VA_NAME:-}" && "$1" == *"${VA_NAME}"* ]] || [[ "$1" == *"${SNAP_STEM}"* ]] || [[ "$1" == *"${SPLIT_A}"* ]] || [[ "$1" == *"${SPLIT_B}"* ]] \
@@ -348,8 +172,7 @@ diag_output() { # diag_output <text>
   fi
 }
 
-# Replace every LITERAL occurrence of each needle with *** (awk index(), so a
-# base64 `+` `/` `=` is never read as a pattern). Used only on FAIL paths.
+# awk index(), not a regex: base64 `+` `/` `=` must be matched literally.
 mask_literals() { # mask_literals <text> <needle>...
   local text="$1"
   shift
@@ -360,10 +183,8 @@ mask_literals() { # mask_literals <text> <needle>...
   printf '%s' "${text}"
 }
 
-# gone_probe / assert_gone for a probe that addresses a resource named from
-# the NoEcho value (NoEchoSnapshotGroup, its snapshot; go-to-k/cdkd#3869):
-# gone_probe's undetermined line echoes the probe command and AWS's text, so
-# it runs in a subshell here and that line is printed masked.
+# gone_probe's error line echoes the probe command and AWS's text, so run it in a subshell and
+# print that line masked.
 masked_gone_probe() { # usage: masked_gone_probe aws <service> <read-verb> [args...]
   local err rc
   err=$( { gone_probe "$@"; } 2>&1 >/dev/null ) && rc=0 || rc=$?
@@ -383,7 +204,6 @@ masked_assert_gone() { # usage: masked_assert_gone "<leak description>" aws <ser
   fi
 }
 
-# A split piece of NoEchoSplitToken in a captured output is a #4049 leak.
 assert_no_split_piece() { # assert_no_split_piece <label> <text>
   if [[ "$2" == *"${SPLIT_A}"* ]] || [[ "$2" == *"${SPLIT_B}"* ]]; then
     echo "FAIL: $1 carries a split piece of the NoEcho value in plaintext (issue #4049)" >&2
@@ -394,7 +214,8 @@ assert_no_split_piece() { # assert_no_split_piece <label> <text>
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Phase 1c's planted alias must not reach state destroy's export cleanup.
+  # Restore state before state destroy: Phase 1c's planted alias must not reach its export
+  # cleanup.
   if [ -n "${P1C_ORIGINAL:-}" ] && [ -s "${P1C_ORIGINAL}" ]; then
     aws s3 cp "${P1C_ORIGINAL}" "s3://${STATE_BUCKET:-}/${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
@@ -407,10 +228,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # By exact name, in case state destroy missed them. NoEchoReject exists only
-  # if AWS stopped rejecting the value.
   aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  # NoEchoFailingQueue exists only if SQS stopped rejecting its retention.
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -418,7 +236,6 @@ cleanup() {
   fi
   aws sns delete-topic --topic-arn "${RENAME_OLD_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   aws sns delete-topic --topic-arn "${WITNESS_ARN:-}" --region "${REGION}" >/dev/null 2>&1 || true
-  # Phase 4v's isolated stack (go-to-k/cdkd#4831).
   va_destroy_rc=1
   if [ -f "${LOCAL_DIST}" ] && [ -n "${VA_STACK:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${VA_STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -432,9 +249,7 @@ cleanup() {
   if [ -n "${VA_TMPDIR:-}" ] && [ -d "${VA_TMPDIR}" ]; then
     rm -rf "${VA_TMPDIR}" || true
   fi
-  # Phase 0's isolated stack (go-to-k/cdkd#3869 item 3): its roles by name,
-  # and any THIS run created before it recorded the id (each holds one of
-  # this run's values). Never another run's or another stack's role.
+  # Delete only this run's roles, never another run's or stack's.
   cv_destroy_rc=1
   if [ -f "${LOCAL_DIST}" ] && [ -n "${CV_STACK:-}" ]; then
     node "${LOCAL_DIST}" state destroy "${CV_STACK}" --state-bucket "${STATE_BUCKET:-}" \
@@ -448,13 +263,8 @@ cleanup() {
     aws iam delete-role --role-name "${cv_role}" >/dev/null 2>&1 || true
   done
   aws sns delete-topic --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
-  # NoEchoSnapshotGroup and the final snapshot its removal takes (#3869),
-  # swept by the `${SNAP_STEM}-final-` prefix. A snapshot still `creating`
-  # refuses the delete, so this waits (bounded) for none to be `creating`
-  # first; a run killed mid-snapshot is the case this covers.
-  # A group still `creating` / `modifying` refuses the delete
-  # (InvalidReplicationGroupState), so retry, bounded, until AWS accepts it or
-  # the group is gone; one attempt would orphan the node of a run killed early.
+  # A creating/modifying group or creating snapshot refuses delete, so wait and retry (bounded) to
+  # avoid orphans.
   for _ in $(seq 1 90); do
     aws elasticache delete-replication-group --replication-group-id "${SNAP_GROUP_ID}" \
       --region "${REGION}" >/dev/null 2>&1 && break
@@ -498,12 +308,9 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CV_STACK:-}/${REGION}/lock.json" >/dev/null 2>&1 || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${CV_PREFIX:-}" noncurrent || true
-    # NONCURRENT only here: this also runs from the failure traps, where a live
-    # state.json may still be the only record of standing resources. The
-    # success path does the full sweep and asserts it.
+    # Noncurrent only: failure traps run this too, and a live state.json may be the only record of
+    # standing resources.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
-    # A binary that PUBLISHED the refused alias wrote the NoEcho value into the
-    # shared index: its noncurrent versions go, never the current one.
     s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY:-}" noncurrent || true
   fi
   set -eu
@@ -530,22 +337,14 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# The events scan below must read THIS run's objects only: an earlier run's
-# failed deploy leaves a rejection event that would satisfy its floors. The
-# prefix is this stack's alone, so every version under it goes.
+# The events scan must see only this run's objects: an earlier run's rejection event would satisfy
+# its floors.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}deployments/" all || true
 if [ "$(s3_count_versions "${STATE_BUCKET}" "${STATE_PREFIX}deployments/")" != "0" ]; then
   echo "FAIL: premise: ${STATE_PREFIX}deployments/ still holds object versions after the pre-run purge -- the events scan could read an earlier run" >&2
   exit 1
 fi
 
-# --- Phase 0: a NoEcho-derived name whose value has since CHANGED -----------
-# go-to-k/cdkd#3869 item 3, LOAD-BEARING. The isolated CdkdNoechoChangedValueArm
-# stack names NoEchoChangedRole from ChangedRoleTok plus padding; the IAM
-# provider truncates it past 64 characters with a hash, so the role's name holds the
-# value but not the whole stored RoleName. Its record is rewritten as a binary
-# before schema v11 stored it, then the stack is deployed (a replacement) and
-# destroyed under a value that no longer spells the stored name.
 cv_rewrite_pre_v11() { # usage: cv_rewrite_pre_v11 <token>: the record as a pre-v11 binary stored it
   local state new leaf="$1${CV_PADDING}"
   state=$(mktemp)
@@ -591,8 +390,6 @@ if ! CV_OUT=$(CDKD_TEST_NOECHO_CV_TOKEN="${CV_TOKEN_A}" node "${LOCAL_DIST}" dep
 fi
 CV_ROLE_A="$(cv_physical_id)"
 CV_ROLES+=("${CV_ROLE_A}")
-# Premise: the provider derived a name holding the value but not the whole
-# stored leaf, so only the derived spelling masks it.
 if [[ "${CV_ROLE_A}" != *"${CV_TOKEN_A}"* ]] || [[ "${CV_ROLE_A}" == *"${CV_TOKEN_A}${CV_PADDING}"* ]]; then
   echo "FAIL: premise: NoEchoChangedRole's id does not hold value A without the whole stored name (prefix and truncation changed?)" >&2
   exit 1
@@ -638,7 +435,6 @@ assert_gone "NoEchoChangedRole survived the Phase 0 destroy" aws iam get-role --
 assert_gone "the changed-value arm's state survived the Phase 0 destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CV_STATE_KEY}"
 
-# --- Phase 1: deploy ---------------------------------------------------------
 echo "==> Phase 1: deploy with --verbose"
 if ! DEPLOY_OUT_P1=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -649,8 +445,6 @@ if ! DEPLOY_OUT_P1=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME n
   diag_output "${DEPLOY_OUT_P1}"
   exit 1
 fi
-# PREMISE: the template really declares the parameter NoEcho with this run's
-# value as its Default, and the consumer really spells it through Fn::Sub.
 SYNTH_TEMPLATE="cdk.out/${STACK}.template.json"
 NOECHO_SHAPE=$(jq -r --arg tok "${TOKEN}" '
   (.Parameters.NoEchoToken.NoEcho == true and .Parameters.NoEchoToken.Default == $tok)
@@ -661,14 +455,6 @@ if [ "${NOECHO_SHAPE}" != "true" ]; then
   echo "FAIL: premise: the synthesized template does not declare NoEchoToken as NoEcho with this run's Default, consumed through Fn::Sub" >&2
   exit 1
 fi
-# PREMISE: the resolver logged the line this phase reads, masked. Without it
-# the negative below passes for free on a resolver that stopped logging.
-# Schema v11 (#4043): the value is also a recorded mask-only entry, so the
-# substitution's log twin (`token-***`) and the value's own needle mask BOTH
-# fire, and the line gives both up for a whole `***` (logTwinText, #3100):
-# it prints no part of the value, and none of the inert frame either.
-# SENTINEL: a `Resolved Fn::Sub:` line at all. Present without the masked
-# shape means the wording or the masking drifted, not that nothing logged.
 if [[ "${DEPLOY_OUT_P1}" != *'Resolved Fn::Sub:'* ]]; then
   echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Fn::Sub:' line at all -- the resolver stopped logging it (issue #1998)" >&2
   diag_output "${DEPLOY_OUT_P1}"
@@ -684,9 +470,6 @@ if [[ "${DEPLOY_OUT_P1}" == *"${TOKEN}"* ]]; then
   exit 1
 fi
 echo "    OK: the --verbose log masks the NoEcho value"
-# go-to-k/cdkd#4824, LOAD-BEARING: NoEchoStringToken is declared with the
-# STRING form `NoEcho: "true"`. PREMISE: the synthesized template spells it so,
-# with this run's value as its Default, and the deploy reached its consumer.
 STRING_SHAPE=$(jq -r --arg tok "${STRING_TOKEN}" '
   .Parameters.NoEchoStringToken.NoEcho == "true" and .Parameters.NoEchoStringToken.Default == $tok
   and .Resources.NoEchoStringConsumer.Properties.Value == {"Fn::Sub": "str-${NoEchoStringToken}"}
@@ -699,17 +482,8 @@ if [[ "${DEPLOY_OUT_P1}" == *"${STRING_TOKEN}"* ]]; then
   echo "FAIL: the Phase 1 --verbose log carries the value of a parameter declared NoEcho \"true\" (the string form) in plaintext (go-to-k/cdkd#4824)" >&2
   exit 1
 fi
-# PREMISE for the negative above: NoEchoStringConsumer's substitution logged
-# its masked line. Since go-to-k/cdkd#4831 lifted the boolean-only gate, the
-# string form's value is a fresh mask-only needle like the boolean form's, so
-# the line masks the WHOLE resolved value (`Resolved Fn::Sub: ***`, measured;
-# `str-***` while only a log-only needle, `str-<value>` before #4824). The
-# template's two Fn::Sub readers of a NoEcho value (NoEchoConsumer's `token-`
-# and this one) each log once on the fresh create (measured), so EXACTLY one
-# whole-mask line per reader is required, and every `Resolved Fn::Sub:` line
-# must be one: a reader logged twice could otherwise stand in for this one's
-# missing line, and the negative above would pass for free. A change in how
-# often a line is logged fails here loudly.
+# Require exactly one whole-mask line per Fn::Sub reader, so one reader logged twice cannot hide
+# another's missing line.
 SUB_READERS=$(jq -r '[.Resources[] | .Properties // {} | .. | objects | .["Fn::Sub"]? | strings
   | select(test("\\$\\{NoEcho(String)?Token\\}"))] | length' "${SYNTH_TEMPLATE}")
 if [ "${SUB_READERS}" != "2" ]; then
@@ -734,7 +508,6 @@ if [ "${STRING_CONSUMER_VALUE}" != "str-${STRING_TOKEN}" ]; then
   exit 1
 fi
 echo "    OK: the --verbose log masks a NoEcho \"true\" (string) value, and AWS holds the real one"
-# AWS received the REAL value: the mask is a print-surface decision only.
 CONSUMER_VALUE=$(aws ssm get-parameter --name "${CONSUMER_NAME}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 if [ "${CONSUMER_VALUE}" != "token-${TOKEN}" ]; then
@@ -742,14 +515,10 @@ if [ "${CONSUMER_VALUE}" != "token-${TOKEN}" ]; then
   exit 1
 fi
 echo "    OK: AWS holds the real value"
-# PERSISTED AS THE MASK (schema v11, #4043): the consumer's Value holds `***`
-# and the record names the coordinate, by COORDINATE (the blob check below is
-# the negative).
 P1_STATE=$(mktemp)
 SCRATCH_FILES+=("${P1_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P1_STATE}" --quiet
 P1_VERSION=$(jq -r '.version' "${P1_STATE}")
-# The expected version is derived from the record shape (state-schema-version.sh, #7163, #7178).
 P1_EXPECTED_VERSION=$(expected_state_schema_version "${P1_STATE}")
 if [ "${P1_VERSION}" != "${P1_EXPECTED_VERSION}" ]; then
   echo "FAIL: state.json is version ${P1_VERSION}, not ${P1_EXPECTED_VERSION} (the version its records' shape needs: 18 versionsSent / 17 noEchoValueMacs / 16; issue #4043)" >&2
@@ -761,8 +530,6 @@ if [ "${P1_PERSISTED}" != '***' ] || [ "${P1_LEAVES}" != '[["Value"]]' ]; then
   echo "FAIL: state.json does not hold NoEchoConsumer.Value as the mask named in noEchoLeaves (got leaves ${P1_LEAVES}; issue #4043)" >&2
   exit 1
 fi
-# The deploy captures an observed baseline (the default; this fixture never
-# passes --no-capture-observed-state), masked at the marked coordinate.
 P1_OBSERVED=$(jq -r '.resources.NoEchoConsumer.observedProperties.Value // "<absent>"' "${P1_STATE}")
 if [ "${P1_OBSERVED}" != '***' ]; then
   echo "FAIL: NoEchoConsumer's observed baseline does not hold the mask at the marked coordinate (issue #4043)" >&2
@@ -774,9 +541,6 @@ if grep -qF -- "${TOKEN}" "${P1_STATE}" || grep -qF -- "${STRING_TOKEN}" "${P1_S
   exit 1
 fi
 echo "    OK: state.json holds *** at the marked coordinate and no copy of any NoEcho value"
-# NOECHO EXPORT NAME REFUSED (#4043). PREMISE: the template declares the second
-# parameter NoEcho with this run's value as its Default, and NoEchoAliasProbe
-# exports under a bare Ref to it -- so the alias name IS the value.
 ALIAS_SHAPE=$(jq -r --arg tok "${ALIAS_TOKEN}" '
   (.Parameters.NoEchoAliasToken.NoEcho == true and .Parameters.NoEchoAliasToken.Default == $tok)
   and (.Outputs.NoEchoAliasProbe.Export.Name == {"Ref": "NoEchoAliasToken"})
@@ -785,17 +549,11 @@ if [ "${ALIAS_SHAPE}" != "true" ]; then
   echo "FAIL: premise: the synthesized template does not export NoEchoAliasProbe under a Ref to the NoEcho NoEchoAliasToken with this run's Default" >&2
   exit 1
 fi
-# The refusal warning, found by its fixed wording and the output it names --
-# neither carries the value. A name that is a LITERAL is refused by
-# containment and printed masked (REFUSAL_TEXT); one whose intrinsic READS a
-# NoEcho parameter, as this Ref does, is refused from the template and names
-# the parameter instead of the name (POSITIONAL_TEXT, go-to-k/cdkd#4657).
 REFUSAL_TEXT='has an Export.Name that resolves to a value containing a secret'
 POSITIONAL_TEXT='has an Export.Name that reads the NoEcho template parameter'
 P1_REFUSAL_LINE=$(grep -m1 -F -- "Output NoEchoAliasProbe ${POSITIONAL_TEXT} NoEchoAliasToken " <<< "${DEPLOY_OUT_P1}" || true)
 if [ -z "${P1_REFUSAL_LINE}" ]; then
   echo "FAIL: the Phase 1 deploy printed no export-name refusal naming NoEchoAliasToken for NoEchoAliasProbe -- the NoEcho alias was not refused (issues #4043, #4657)" >&2
-  # The alias value masked by hand: a regression here may print it.
   diag_output "$(grep -F 'NoEchoAliasProbe' <<< "${DEPLOY_OUT_P1}" | sed "s/${ALIAS_TOKEN}/***/g" || true)"
   exit 1
 fi
@@ -803,8 +561,6 @@ if [[ "${DEPLOY_OUT_P1}" == *"${ALIAS_TOKEN}"* ]]; then
   echo "FAIL: the Phase 1 deploy output carries the NoEcho alias value in plaintext (issue #4043)" >&2
   exit 1
 fi
-# Nothing published: the output keeps its own key and value, and neither the
-# state blob (outputs keys, exportNames) nor the exports index holds the value.
 P1_PROBE_VALUE=$(jq -r '.outputs.NoEchoAliasProbe // "<absent>"' "${P1_STATE}")
 if [ "${P1_PROBE_VALUE}" != "alias-probe-value" ]; then
   echo "FAIL: premise: state.json does not hold NoEchoAliasProbe's own value -- the outputs pass did not run as expected" >&2
@@ -819,7 +575,6 @@ if [ "${P1_ALIAS_KEYS}" != "NoEchoAliasProbe" ]; then
   echo "FAIL: state.json holds NoEchoAliasProbe's value under another key -- an alias was published (issue #4043)" >&2
   exit 1
 fi
-# ONE read: present, it lands in the scratch file; absent, nothing was published.
 P1_INDEX=$(mktemp)
 SCRATCH_FILES+=("${P1_INDEX}")
 if ! gone_probe aws s3api get-object --bucket "${STATE_BUCKET}" --key "${INDEX_KEY}" "${P1_INDEX}"; then
@@ -835,12 +590,6 @@ if ! gone_probe aws s3api get-object --bucket "${STATE_BUCKET}" --key "${INDEX_K
 fi
 echo "    OK: the NoEcho export alias is refused, its warning naming the parameter, and in neither state nor the exports index"
 
-# PHASE B ALIASES (#4043): the SEED and the resolve-then-decide ORDER. PREMISE:
-# NoEchoLiteralAliasProbe's literal name spells NoEchoToken's value, which only
-# a resource reads (no output's Value or Export.Name refers to NoEchoToken);
-# NoEchoEarlyAliasProbe's literal name spells the Fn::Base64 encoding of the
-# alias value, and is declared BEFORE NoEchoLateEncodedProbe, whose name is
-# that Fn::Base64.
 ALIAS_ENCODING=$(printf '%s' "${ALIAS_TOKEN}" | base64 | tr -d '\n')
 if [ "${#ALIAS_ENCODING}" -lt 20 ]; then
   echo "FAIL: premise: could not encode the NoEcho alias value" >&2
@@ -859,8 +608,6 @@ if [ "${PHASE_B_SHAPE}" != "true" ]; then
   echo "FAIL: premise: the synthesized template does not declare the Phase B alias probes as expected (got ${PHASE_B_SHAPE})" >&2
   exit 1
 fi
-# The two LITERAL names are refused by containment, printed masked; the
-# LATER name reads NoEchoAliasToken, so it is refused positionally (below).
 for probe in NoEchoLiteralAliasProbe NoEchoEarlyAliasProbe; do
   PROBE_LINE=$(grep -m1 -F -- "Output ${probe} ${REFUSAL_TEXT}" <<< "${DEPLOY_OUT_P1}" || true)
   if [ -z "${PROBE_LINE}" ]; then
@@ -880,8 +627,6 @@ if [[ "${DEPLOY_OUT_P1}" == *"${ALIAS_ENCODING}"* ]]; then
   echo "FAIL: the Phase 1 deploy output carries the encoding of the NoEcho alias value (issue #4043)" >&2
   exit 1
 fi
-# Each probe's value only under its own key, and no refused name in
-# exportNames, the outputs keys or the exports index.
 for pair in NoEchoLiteralAliasProbe:literal-alias-probe-value \
   NoEchoEarlyAliasProbe:early-alias-probe-value \
   NoEchoLateEncodedProbe:late-encoded-probe-value; do
@@ -908,10 +653,6 @@ if [ -s "${P1_INDEX}" ] && { grep -qF -- "${ALIAS_ENCODING}" "${P1_INDEX}" || gr
 fi
 echo "    OK: a literal name spelling a resource-only NoEcho value, and an earlier name spelling a later name's encoding, are refused (#4043 Phase B)"
 
-# A 3-CHARACTER NoEcho value embedded through an intrinsic (go-to-k/cdkd#4657).
-# PREMISE: NoEchoShortToken is NoEcho with this run's 3-character value as its
-# Default, and NoEchoShortAliasProbe's Export.Name joins it between two
-# literals, so the name EMBEDS a value the containment floor (4) cannot see.
 SHORT_SHAPE=$(jq -r --arg tok "${SHORT_TOKEN}" '
   (.Parameters.NoEchoShortToken.NoEcho == true and .Parameters.NoEchoShortToken.Default == $tok)
   and (.Outputs.NoEchoShortAliasProbe.Export.Name
@@ -927,7 +668,6 @@ if [ -z "${SHORT_LINE}" ]; then
   diag_output "$(grep -F 'NoEchoShortAliasProbe' <<< "${DEPLOY_OUT_P1}" || true)"
   exit 1
 fi
-# The value itself, not only the resolved name: the fixed wording holds no `q`.
 if [[ "${SHORT_LINE}" == *"${SHORT_TOKEN}"* ]]; then
   echo "FAIL: the positional refusal prints the NoEcho value or the resolved name holding it (go-to-k/cdkd#4657)" >&2
   exit 1
@@ -943,10 +683,6 @@ if [ -s "${P1_INDEX}" ] && grep -qF -- "short-${SHORT_TOKEN}-probe" "${P1_INDEX}
 fi
 echo "    OK: a name embedding a 3-character NoEcho value through Fn::Join is refused, naming the parameter (#4657)"
 
-# SPLIT PIECES (#4049). PREMISE: the template declares NoEchoSplitToken NoEcho
-# with this run's two pieces as its Default, NoEchoSplitConsumer reads the
-# second piece through Fn::Select over Fn::Split, and NoEchoSplitAliasProbe
-# exports under the first.
 SPLIT_SHAPE=$(jq -r --arg tok "${SPLIT_A},${SPLIT_B}" '
   {"Fn::Split": [",", {"Ref": "NoEchoSplitToken"}]} as $sp
   | (.Parameters.NoEchoSplitToken.NoEcho == true and .Parameters.NoEchoSplitToken.Default == $tok)
@@ -958,8 +694,6 @@ if [ "${SPLIT_SHAPE}" != "true" ]; then
   echo "FAIL: premise: the synthesized template does not split the NoEcho NoEchoSplitToken (this run's Default) into NoEchoSplitConsumer's Value and NoEchoSplitAliasProbe's Export.Name (got ${SPLIT_SHAPE})" >&2
   exit 1
 fi
-# PREMISE: the resolver logged its split line. The SENTINEL is its fixed
-# prefix, which carries no piece.
 if [[ "${DEPLOY_OUT_P1}" != *'Resolved Fn::Split: split by ","'* ]]; then
   echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Fn::Split' line -- the split arm did not run" >&2
   diag_output "${DEPLOY_OUT_P1}"
@@ -979,23 +713,17 @@ if [ "${P1_SPLIT_PERSISTED}" != '***' ] || [ "${P1_SPLIT_LEAVES}" != '[["Value"]
   echo "FAIL: state.json does not hold the split piece as the mask named in noEchoLeaves (issue #4043)" >&2
   exit 1
 fi
-# The nested row passes the whole value: persisted as the mask too.
 P1_ROW_LISTIN=$(jq -r '.resources.SplitChild.properties.Parameters.ListIn // "<absent>"' "${P1_STATE}")
 if [ "${P1_ROW_LISTIN}" != '***' ]; then
   echo "FAIL: the parent's SplitChild row does not persist its ListIn parameter as the mask (issue #4043)" >&2
   exit 1
 fi
 echo "    OK: AWS holds the real piece; state.json holds *** for it and for the nested row's parameter"
-# The split alias: refused (the #4049 widening of the #4043 verdict), and
-# published nowhere -- the index check above counts no entry for this stack.
-# Its Fn::Select over Fn::Split READS NoEchoSplitToken: refused positionally.
 if ! grep -qF -- "Output NoEchoSplitAliasProbe ${POSITIONAL_TEXT} NoEchoSplitToken " <<< "${DEPLOY_OUT_P1}"; then
   echo "FAIL: the Phase 1 deploy printed no export-name refusal naming NoEchoSplitToken for NoEchoSplitAliasProbe -- an Export.Name holding a split piece was not refused (issues #4049, #4657)" >&2
   diag_output "$(grep -F 'NoEchoSplitAliasProbe' <<< "${DEPLOY_OUT_P1}" || true)"
   exit 1
 fi
-# The alias would live in the outputs KEYS and exportNames; the raw blob
-# check above already found no piece anywhere.
 P1_SPLIT_KEYS=$(jq -r --arg p "${SPLIT_A}" '[(.outputs // {} | keys[]), (.exportNames // [])[] | select(contains($p))] | length' "${P1_STATE}")
 if [ "${P1_SPLIT_KEYS}" != "0" ]; then
   echo "FAIL: state.json holds an outputs key or exportName carrying the first split piece -- the refused split alias was published (issue #4049)" >&2
@@ -1008,9 +736,6 @@ if [ "${P1_SPLIT_ALIAS_KEYS}" != "NoEchoSplitAliasProbe" ]; then
 fi
 echo "    OK: the Export.Name holding a split piece is refused and published nowhere"
 
-# THE NESTED CHILD's LIST PARAMETER (#4049 (a)). PREMISE: the parent feeds
-# SplitChild's ListIn the NoEcho value by a bare Ref, and the child declares
-# ListIn a CommaDelimitedList its SSM parameter reads the first element of.
 SPLIT_CHILD_TEMPLATE=$(jq -r '.Resources.SplitChild.Metadata["aws:asset:path"] // empty' "${SYNTH_TEMPLATE}")
 CHILD_SHAPE=$(jq -r --slurpfile parent "${SYNTH_TEMPLATE}" '
   ($parent[0].Resources.SplitChild.Properties.Parameters.ListIn == {"Ref": "NoEchoSplitToken"})
@@ -1022,8 +747,6 @@ if [ "${CHILD_SHAPE}" != "true" ]; then
   echo "FAIL: premise: SplitChild does not receive the NoEcho NoEchoSplitToken as its CommaDelimitedList ListIn read through Fn::Select (got ${CHILD_SHAPE})" >&2
   exit 1
 fi
-# The child engine's own line for the list, found by its fixed prefix (the
-# SENTINEL: it carries no element), must print neither element.
 P1_LISTIN_LINE=$(grep -m1 -F 'Resolved Ref to parameter: ListIn resolved to' <<< "${DEPLOY_OUT_P1}" || true)
 if [ -z "${P1_LISTIN_LINE}" ]; then
   echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Ref to parameter: ListIn' line -- the child's list arm did not run" >&2
@@ -1039,9 +762,6 @@ fi
 P1_CHILD_STATE=$(mktemp)
 SCRATCH_FILES+=("${P1_CHILD_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${P1_CHILD_STATE}" --quiet
-# The CDK child declares no NoEcho, but the parent fills ListIn from its
-# NoEcho parameter, so the child positions ListIn like a NoEcho parameter
-# (#4043 review round 9): the record holds the mask, named by coordinate.
 P1_CHILD_PERSISTED=$(jq -r '.resources.SplitChildConsumer.properties.Value // "<absent>"' "${P1_CHILD_STATE}")
 if [ "${P1_CHILD_PERSISTED}" != '***' ]; then
   echo "FAIL: SplitChild's state.json does not hold the list element as the mask (issue #4043)" >&2
@@ -1058,14 +778,11 @@ if grep -qF -- "${SPLIT_A}" "${P1_CHILD_STATE}" || grep -qF -- "${SPLIT_B}" "${P
 fi
 echo "    OK: the nested child's list line masks both elements; AWS holds the real one, the child's state.json the mask"
 
-# --- Phase 1b: an unchanged redeploy reads the value back (#4043 Phase B) ---
 echo "==> Phase 1b: redeploy unchanged; cdkd diff --fail; cdkd drift --json"
 P1B_BEFORE=$(aws ssm get-parameter --name "${CONSUMER_NAME}" --region "${REGION}" \
   --query 'Parameter.LastModifiedDate' --output text)
 P1B_SPLIT_BEFORE=$(aws ssm get-parameter --name "${SPLIT_NAME}" --region "${REGION}" \
   --query 'Parameter.LastModifiedDate' --output text)
-# go-to-k/cdkd#4824: the string-declared reader too, the regression class
-# this phase can see while `cdkd diff`'s own reader is not yet switched.
 P1B_STRING_BEFORE=$(aws ssm get-parameter --name "${STRING_CONSUMER_NAME}" --region "${REGION}" \
   --query 'Parameter.LastModifiedDate' --output text)
 if ! DEPLOY_OUT_P1B=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -1124,8 +841,8 @@ fi
 echo "    OK: cdkd diff --fail exits 0 on the unchanged stack"
 
 echo "==> Phase 1c: a planted legacy alias spelling a previous short NoEcho value (go-to-k/cdkd#4723)"
-# `z` is no hex digit, so this is never today's `q<2 hex>` value, and it sits
-# under the 4-character containment floor, as the rotated value would.
+# `z` is no hex digit, so this never equals today's `q<hex>` value; it is also under the
+# 4-character containment floor.
 OLD_SHORT="qzz"
 PLANTED_ALIAS="short-${OLD_SHORT}-probe"
 P1C_ORIGINAL=$(mktemp)
@@ -1134,8 +851,8 @@ P1C_JSON=$(mktemp)
 P1C_JSON_ERR=$(mktemp)
 SCRATCH_FILES+=("${P1C_ORIGINAL}" "${P1C_PLANTED}" "${P1C_JSON}" "${P1C_JSON_ERR}")
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P1C_ORIGINAL}" --region "${REGION}" --quiet
-# Through files, never a pipe into `aws s3 cp -`: a jq failure mid-pipe would
-# upload an EMPTY object over the state.
+# Use files, not a pipe into `aws s3 cp -`: a jq failure mid-pipe would upload an EMPTY state
+# object.
 jq --arg k "${PLANTED_ALIAS}" \
   '.outputs[$k] = .outputs.NoEchoShortAliasProbe | .exportNames = ((.exportNames // []) + [$k])' \
   "${P1C_ORIGINAL}" >"${P1C_PLANTED}"
@@ -1158,22 +875,17 @@ env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" d
   --region "${REGION}" \
   --json >"${P1C_JSON}" 2>"${P1C_JSON_ERR}"
 DIFF_JSON_RC_P1C=$?
-# go-to-k/cdkd#4043 Phase C: scrub reports the planted alias (a key the deploy
-# would never publish) as a finding, and prints no value. Asserted after the
-# restore below.
 SCRUB_OUT_P1C=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" scrub "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --dry-run --fail 2>&1)
 SCRUB_RC_P1C=$?
 set -e
-# Restore FIRST, so a failing assertion below leaves no planted alias behind
-# (the cleanup trap restores too).
+# Restore before asserting, so a failed assertion leaves no planted alias behind.
 aws s3 cp "${P1C_ORIGINAL}" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --quiet
 if [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r --arg k "${PLANTED_ALIAS}" '.outputs | has($k)')" != "false" ]; then
   echo "FAIL: the original state.json was not restored after Phase 1c" >&2
   exit 1
 fi
 P1C_ORIGINAL=""
-# The planted alias spells OLD_SHORT, so it is a needle here too.
 if grep -qE "(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)" <<< "${SCRUB_OUT_P1C}" \
   || grep -qE "(^|[^A-Za-z0-9])${OLD_SHORT}([^A-Za-z0-9]|$)" <<< "${SCRUB_OUT_P1C}" \
   || [[ "${SCRUB_OUT_P1C}" == *"${TOKEN}"* ]] || [[ "${SCRUB_OUT_P1C}" == *"${STRING_TOKEN}"* ]]; then
@@ -1185,8 +897,7 @@ if [ "${SCRUB_RC_P1C}" -ne 1 ]; then
   diag_output "${SCRUB_OUT_P1C}"
   exit 1
 fi
-# Exit 1 is also what a crash returns: the finding line itself (its wording is
-# pinned by scrub-export-index.test.ts) is the positive sentinel.
+# A crash also exits 1, so the finding line is the positive sentinel.
 if ! grep -qE "the template no longer declares would be dropped|may be a live export alias" <<< "${SCRUB_OUT_P1C}"; then
   echo "FAIL: 'cdkd scrub --dry-run --fail' exited 1 over the planted legacy alias without reporting it as a key to drop (issue #4043 Phase C)" >&2
   diag_output "${SCRUB_OUT_P1C}"
@@ -1198,7 +909,6 @@ if [ "${DIFF_RC_P1C}" -ne 0 ] || [ "${DIFF_JSON_RC_P1C}" -ne 0 ]; then
   diag_output "${DIFF_OUT_P1C}"
   exit 1
 fi
-# The sentinel: the old value (and so the planted key) prints nowhere.
 if [[ "${DIFF_OUT_P1C}" == *"${OLD_SHORT}"* ]] || grep -qF -- "${OLD_SHORT}" "${P1C_JSON}" "${P1C_JSON_ERR}"; then
   echo "FAIL: 'cdkd diff' prints the previous NoEcho value inside the planted alias's name (go-to-k/cdkd#4723)" >&2
   exit 1
@@ -1207,7 +917,6 @@ if [[ "${DIFF_OUT_P1C}" == *"${TOKEN}"* ]] || [[ "${DIFF_OUT_P1C}" == *"${STRING
   echo "FAIL: the Phase 1c 'cdkd diff' output carries the NoEcho value in plaintext" >&2
   exit 1
 fi
-# The row is still REPORTED, withheld: exactly one REMOVE with a redacted name.
 P1C_ROWS=$(jq -c '[.. | objects | select(has("outputChanges")) | .outputChanges[] | select(.changeType == "REMOVE")]' "${P1C_JSON}" 2>/dev/null || echo "unparsable")
 if [ "$(jq -r 'length' <<< "${P1C_ROWS}" 2>/dev/null)" != "1" ] ||
   [ "$(jq -r '.[0].nameRedacted == true and .[0].name == "<name withheld: contains a secret>"' <<< "${P1C_ROWS}" 2>/dev/null)" != "true" ]; then
@@ -1224,8 +933,6 @@ DRIFT_JSON_P1B=$(mktemp)
 DRIFT_ERR_P1B=$(mktemp)
 SCRATCH_FILES+=("${DRIFT_JSON_P1B}" "${DRIFT_ERR_P1B}")
 set +e
-# stdout alone is the JSON; stderr goes to its own file, so a warning line
-# cannot make the document unparsable. Both are scanned for a leak.
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON_P1B}" 2>"${DRIFT_ERR_P1B}"
 DRIFT_RC_P1B=$?
 set -e
@@ -1248,11 +955,6 @@ if [ "${DRIFT_RC_P1B}" -ne 0 ]; then
 fi
 echo "    OK: cdkd drift exits 0 and reports NoEchoConsumer's marked leaf under noEchoParameter"
 
-# --- Phase 1d: cdkd scrub finds nothing to do on a v11 stack (#4043 C) ----
-# Scrub's positional arm reproduces what the deploy wrote: every NoEcho
-# position already holds `***` and is named in `noEchoLeaves`, so a dry run
-# with --fail exits 0 and prints no value. A scrub that disagreed with the
-# deploy would report the stack (exit 1) on every run.
 echo "==> Phase 1d: cdkd scrub --dry-run --fail on the v11 stack"
 set +e
 SCRUB_OUT_P1D=$(env -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" scrub "${STACK}" \
@@ -1272,7 +974,6 @@ if [ "${P1D_RC}" -ne 0 ]; then
 fi
 echo "    OK: cdkd scrub --dry-run --fail exits 0 on the v11 stack"
 
-# --- Phase 2: the provider rejection quotes the value ------------------------
 echo "==> Phase 2: probe deploy whose SSM Tier is the NoEcho value, which SSM rejects quoting it"
 assert_gone "premise: ${REJECT_NAME} already exists before its probe deploy" \
   aws ssm get-parameter --name "${REJECT_NAME}" --region "${REGION}"
@@ -1284,18 +985,8 @@ DEPLOY_OUT_P2=$(CDKD_TEST_NOECHO_REJECT=true env -u CDKD_TEST_NOECHO_RENAME node
   --yes 2>&1)
 P2_RC=$?
 set -e
-# The assertion that matters, FIRST: whatever else went wrong, a log carrying
-# the value is the disclosure. ONE line is excluded, and only by its exact
-# shape: the CDK app's own synth-time validator (aws-cdk-lib's `CloudFormation
-# Validate` plugin) lints the TEMPLATE, where the value is the parameter's
-# `Default`, and warns `Tier: '<value>' is not one of [...]`. That is the CDK
-# library reporting template text, measured on the first live run, not a cdkd
-# surface; the value is in cdk.out in the clear by construction. aws-cdk-lib
-# 2.277.0 words the same warning from the parameter's side, `Parameters/
-# NoEchoToken/Default: ... default '<value>' is not one of the allowed values
-# for property 'Tier' when resolved at Resources/NoEchoReject/Properties/Tier`;
-# both exact shapes are excluded, nothing else. This deploy is --verbose, so
-# cdkd relays the app's stderr line behind its `[AppExecutor]` log prefix.
+# aws-cdk-lib's synth-time validator warns with the template's Default value; exclude only those
+# exact line shapes.
 P2_CDKD_OUT=$(grep -vE \
   -e "^(.*\[AppExecutor\] )?WARNING Tier: '.*' is not one of \[.*\] \(CloudFormation Validate\)$" \
   -e "^(.*\[AppExecutor\] )?WARNING Parameters/NoEchoToken/Default: .* is not one of the allowed values for property 'Tier' when resolved at Resources/NoEchoReject/Properties/Tier \(CloudFormation Validate\)$" \
@@ -1316,17 +1007,9 @@ if [ "${P2_RC}" -eq 0 ]; then
   diag_output "${P2_CDKD_OUT}"
   exit 1
 fi
-# PREMISE: the failure IS SSM's validation rejection of the Tier, and AWS
-# quoted the value in it (masked here). A failure for another reason, or a
-# message that stopped quoting the value, leaves the negative above proving
-# nothing. Anchored on the provider's OWN wrapper, then on SSM's measured
-# wording (`Value '<v>' at 'tier' failed to satisfy constraint`),
-# case-insensitive. Since go-to-k/cdkd#2319 only the wrapper's --verbose debug
-# line carries AWS's text (masked); the thrown message names the class.
 REJECTION_RE='failed to satisfy constraint'
-# Taken from the FILTERED text: a filter that dropped cdkd's own lines (or a
-# grep that errored into an empty result) then fails this premise instead of
-# passing the leak negative above vacuously.
+# Match against the FILTERED text, so a filter that drops cdkd's lines fails here instead of
+# passing the leak check.
 P2_REJECTION_LINE=$(grep -F 'Failed to create SSM parameter NoEchoReject' <<< "${P2_CDKD_OUT}" \
   | grep -m1 -iE "${REJECTION_RE}" || true)
 if [ -z "${P2_REJECTION_LINE}" ]; then
@@ -1341,12 +1024,8 @@ fi
 echo "    OK: the rejection AWS quoted the value in is printed masked"
 assert_gone "${REJECT_NAME} exists after its rejected create" \
   aws ssm get-parameter --name "${REJECT_NAME}" --region "${REGION}"
-# The durable sink: every deployments/*.jsonl object, with a floor so a scan
-# that read nothing cannot pass, and at least one carrying the rejection --
-# by its class only (go-to-k/cdkd#2319): SSM's text, which quotes the value,
-# must not be persisted even masked. The probe deploy is --verbose, so the
-# message carries no "Re-run with --verbose" pointer (go-to-k/cdkd#6162): the
-# class ends the JSON string.
+# With --verbose there is no "Re-run with --verbose" suffix, so the error class ends the JSON
+# string.
 CLASS_ONLY_RE="Failed to create SSM parameter NoEchoReject: [A-Za-z0-9]+\\.\""
 EVENT_KEYS=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
   --prefix "${STATE_PREFIX}deployments/" --output json | jq -r '.Contents // [] | .[].Key')
@@ -1385,15 +1064,6 @@ if [ "${EVENTS_REJECTION}" -lt 1 ]; then
 fi
 echo "    OK: no deployment-events object carries the value (${EVENTS_SCANNED} objects, ${EVENTS_REJECTION} with the rejection)"
 
-# --- Phase 2b / 2c: rollback of a NoEcho-fed update (#4043 Phase C) --------
-# A deploy changes the value AND NoEchoConsumer's Description, updates the
-# parameter, then fails on NoEchoFailingQueue (created after it). The
-# rollback's baseline holds the value only as `***`, so the revert reads the
-# parameter back and leaves the value as AWS holds it while it restores the
-# Description: it never sends `***`, state keeps `***` with the leaf named in
-# `noEchoLeaves`, and no journal or deployments/*.jsonl object carries a value.
-# 2b runs `cdkd rollback` after a --no-rollback deploy; 2c the deploy's own
-# automatic rollback, where the in-memory record may still hold the value.
 gen_rb_token() { # gen_rb_token <label>
   local t
   t="cdkd-noecho-$1-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
@@ -1414,19 +1084,14 @@ consumer_field() { # consumer_field <Value|Description>
       --query 'Parameters[0].Description' --output text || return 1
   fi
 }
-# The checks both arms share, after the rollback: <phase> <token> <output> <min-reverted>.
 assert_noecho_rollback_kept() {
-  # <min-reverted>: the events recording NoEchoConsumer's revert so far, so a
-  # later arm cannot pass on an earlier arm's event.
-  # <journal>: `gone` after `cdkd rollback`, which pops the whole segment;
-  # `failed-only` after the deploy's own clean rollback, which keeps the
-  # failed op's record for `--revert-failed` (by design, issue #1208).
+  # <journal>: `gone` after `cdkd rollback`, `failed-only` after automatic rollback.
+  # <min-reverted> counts revert events so far.
   local phase="$1" tok="$2" out="$3" min_reverted="$4" journal="$5" value description state leaf event_keys scanned=0 reverted=0 journal_body
   if [[ "${out}" == *"${tok}"* ]] || [[ "${out}" == *"${TOKEN}"* ]]; then
     echo "FAIL: the Phase ${phase} rollback output carries a NoEcho value in plaintext (issue #4043)" >&2
     exit 1
   fi
-  # Sentinel pair: the revert line, and no refusal of the masked baseline.
   if ! grep -qF 'Rollback: NoEchoConsumer restored successfully' <<< "${out}"; then
     echo "FAIL: premise: the Phase ${phase} rollback printed no 'NoEchoConsumer restored successfully' line -- the revert arm did not run" >&2
     diag_output "${out}"
@@ -1467,10 +1132,6 @@ assert_noecho_rollback_kept() {
       exit 1
     fi
   else
-    # Sentinel pair: the kept failed op named, and a journal holding ONLY it
-    # (no completed op left to replay, so NoEchoConsumer is done). The failed
-    # CREATE has no physical id, so cdkd names the manual check instead of
-    # `--revert-failed` (go-to-k/cdkd#6207).
     if ! grep -qF 'NoEchoFailingQueue (AWS::SQS::Queue): the failed CREATE recorded no physical id' <<< "${out}"; then
       echo "FAIL: premise: the Phase ${phase} deploy did not name NoEchoFailingQueue's failed CREATE as having no physical id -- the clean rollback did not keep a failed-only journal; its NoEchoFailingQueue lines, values masked:" >&2
       while IFS= read -r p2_line; do
@@ -1516,7 +1177,6 @@ assert_noecho_rollback_kept() {
   fi
   echo "    OK: Phase ${phase}: the rollback kept NoEchoConsumer's value as AWS holds it and restored its Description; state holds ***; no event carries a value (${scanned} objects)"
 }
-# The failing deploy's premises: <phase> <token> <output> <rc>.
 assert_noecho_failed_deploy() {
   local phase="$1" tok="$2" out="$3" rc="$4"
   if [[ "${out}" == *"${tok}"* ]] || [[ "${out}" == *"${TOKEN}"* ]]; then
@@ -1546,13 +1206,11 @@ DEPLOY_OUT_P2B=$(CDKD_TEST_NOECHO_TOKEN="${TOKEN_RB}" CDKD_TEST_NOECHO_FAIL=true
 P2B_RC=$?
 set -e
 assert_noecho_failed_deploy 2b "${TOKEN_RB}" "${DEPLOY_OUT_P2B}" "${P2B_RC}"
-# PREMISE: the update reached AWS before the failure. Compared, never printed.
 if [ "$(consumer_field Value)" != "token-${TOKEN_RB}" ] \
   || [ "$(consumer_field Description)" != 'noecho-consumer-failing' ]; then
   echo "FAIL: premise: NoEchoConsumer does not hold the Phase 2b value and Description after the failed deploy -- the update did not run before the failure" >&2
   exit 1
 fi
-# The journal holds the attempted bag between the deploy and the rollback.
 P2B_JOURNAL=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}rollback-journal.json" - --region "${REGION}") || {
   echo "FAIL: premise: no rollback journal after the --no-rollback deploy" >&2
   exit 1
@@ -1566,7 +1224,6 @@ if [[ "${P2B_JOURNAL}" == *"${TOKEN_RB}"* ]] || [[ "${P2B_JOURNAL}" == *"${TOKEN
   exit 1
 fi
 set +e
-# Synth-free: the journal and state are all it reads.
 ROLLBACK_OUT_P2B=$(node "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 P2B_ROLLBACK_RC=$?
@@ -1597,9 +1254,6 @@ if [[ "${DEPLOY_OUT_P2C}" == *"${TOKEN_RB}"* ]]; then
 fi
 assert_noecho_rollback_kept 2c "${TOKEN_RB2}" "${DEPLOY_OUT_P2C}" 2 failed-only
 
-# Every object VERSION under the stack's prefix, noncurrent included: both
-# rollbacks save state per op, so an intermediate version holding a value
-# would pass every check of the current objects above.
 echo "==> Phase 2b/2c: no object version under the stack's prefix carries a NoEcho value"
 P2_VERSION_ROWS=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
   --prefix "${STATE_PREFIX}" --output json \
@@ -1622,17 +1276,15 @@ while IFS=$'\t' read -r version_key version_id version_latest || [ -n "${version
     exit 1
   fi
 done < <(printf '%s\n' "${P2_VERSION_ROWS}")
-# Floor on NONCURRENT state.json versions, the ones the rollbacks' per-op
-# saves leave behind: the current objects alone would reach any total floor.
+# Floor on NONCURRENT state.json versions: current objects alone would satisfy any total floor.
 if [ "${P2_NONCURRENT_STATE}" -lt 2 ]; then
   echo "FAIL: the version scan read ${P2_NONCURRENT_STATE} noncurrent state.json version(s) under ${STATE_PREFIX} (${P2_VERSIONS_SCANNED} versions in all) -- the negative above did not reach what the rollbacks wrote" >&2
   exit 1
 fi
 echo "    OK: no object version under the stack's prefix carries a NoEcho value (${P2_VERSIONS_SCANNED} versions)"
 
-# --- Phase 3a: cdkd diff renders the pending rename masked -------------------
-# BEFORE Phase 3 applies it, so state still holds the literal name and the
-# diff has a real TopicName row whose new side embeds the value (#4049).
+# Must run before Phase 3, while state still holds the literal name, so the diff has a real
+# TopicName change.
 echo "==> Phase 3a: cdkd diff (human --verbose, and --json --fail) over the pending rename"
 set +e
 DIFF_OUT_P3A=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT \
@@ -1652,7 +1304,6 @@ DIFF_JSON_P3A=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT \
 DIFF_JSON_RC_P3A=$?
 set -e
 DIFF_JSON_STDERR_P3A=$(cat "${DIFF_JSON_ERR}")
-# The disclosure check FIRST, over everything both runs printed.
 if [[ "${DIFF_OUT_P3A}" == *"${TOKEN}"* ]] || [[ "${DIFF_OUT_P3A}" == *"${STRING_TOKEN}"* ]]; then
   echo "FAIL: the Phase 3a 'cdkd diff --verbose' output carries the NoEcho value in plaintext (issue #4049)" >&2
   exit 1
@@ -1661,15 +1312,12 @@ if [[ "${DIFF_JSON_P3A}${DIFF_JSON_STDERR_P3A}" == *"${TOKEN}"* ]] || [[ "${DIFF
   echo "FAIL: the Phase 3a 'cdkd diff --json' output carries the NoEcho value in plaintext (issue #4049)" >&2
   exit 1
 fi
-# The diff resolves NoEchoSplitConsumer too: its split line runs, piece-free.
 if [[ "${DIFF_OUT_P3A}" != *'Resolved Fn::Split: split by ","'* ]]; then
   echo "FAIL: premise: 'cdkd diff --verbose' logged no 'Resolved Fn::Split' line -- the split arm did not run on the diff" >&2
   diag_output "${DIFF_OUT_P3A}"
   exit 1
 fi
 assert_no_split_piece "the Phase 3a 'cdkd diff' output" "${DIFF_OUT_P3A}${DIFF_JSON_P3A}${DIFF_JSON_STDERR_P3A}"
-# The exit codes are unchanged: a plain diff exits 0 over a change, and
-# --fail exits 1 because the change is still REPORTED, only masked.
 if [ "${DIFF_RC_P3A}" -ne 0 ]; then
   echo "FAIL: 'cdkd diff --verbose' exited ${DIFF_RC_P3A}, not 0" >&2
   diag_output "${DIFF_OUT_P3A}"
@@ -1680,24 +1328,14 @@ if [ "${DIFF_JSON_RC_P3A}" -ne 1 ]; then
   diag_output "${DIFF_JSON_STDERR_P3A}"
   exit 1
 fi
-# PREMISE + the masked row, human: the TopicName row exists (its header is the
-# SENTINEL, which carries no value), with the new side masked in place and
-# the old side withheld whole.
 RENAMED_ROW='  [~] NoEchoRenamed (AWS::SNS::Topic)'
 if [[ "${DIFF_OUT_P3A}" != *"${RENAMED_ROW}"* ]]; then
   echo "FAIL: premise: 'cdkd diff' printed no UPDATE row for NoEchoRenamed -- this arm did not run" >&2
   diag_output "${DIFF_OUT_P3A}"
   exit 1
 fi
-# Since schema v11 (#4043) the new side is compared as the persist side writes
-# it, the whole leaf `***`, and the stored literal (a record written without a
-# NoEcho position there) shows as `(previous NoEcho value)`: neither side
-# prints a value.
-# Scoped to the NoEchoRenamed row block: from its header up to the next row
-# header (`  [` at the row indent), so another row cannot satisfy it. Under
-# --verbose every line the diff prints goes through the logger, which prefixes
-# it with a colored timestamp and level (`<ts> INFO  `); both are stripped
-# first, so the row's own indent is what the anchors read.
+# --verbose prefixes each line with a colored timestamp and level; strip both before anchoring on
+# row indent.
 RENAMED_BLOCK=$(awk -v hdr="${RENAMED_ROW}" '
   {
     gsub(/\033\[[0-9;]*m/, "")
@@ -1713,15 +1351,12 @@ if [[ "${RENAMED_BLOCK}" != *'(previous NoEcho value)'* ]] \
   diag_output "${RENAMED_BLOCK:-<no NoEchoRenamed row block>}"
   exit 1
 fi
-# The diff's own --verbose replacement line, which Phase 3 checks on the deploy.
-# Its fixed prefix is the SENTINEL; it must carry the mask and no value.
 DIFF_REPLACE_LINE=$(grep -m1 -F 'Property TopicName of AWS::SNS::Topic requires replacement (from ' <<< "${DIFF_OUT_P3A}" || true)
 if [ -z "${DIFF_REPLACE_LINE}" ] || [[ "${DIFF_REPLACE_LINE}" != *'***'* ]]; then
   echo "FAIL: 'cdkd diff --verbose' does not print a masked 'requires replacement' line for NoEchoRenamed (issue #4049)" >&2
   diag_output "$(grep -F 'requires replacement' <<< "${DIFF_OUT_P3A}" || true)"
   exit 1
 fi
-# The --json payload: the same row, the placeholder against the mask.
 JSON_ROW=$(jq -c '
   [.[] | .changes[] | select(.logicalId == "NoEchoRenamed") | .propertyChanges[]?
    | select(.path == "TopicName" and .oldValue == "(previous NoEcho value)" and .newValue == "***")] | length
@@ -1731,11 +1366,6 @@ if [ "${JSON_ROW}" != "1" ]; then
   diag_output "${DIFF_JSON_P3A}"
   exit 1
 fi
-# The refused alias (#4043) is not previewed: state holds no key for it, and a
-# preview publishing it would be a phantom export row on every run.
-# PREMISE: the Outputs section was computed, not suppressed. A suppressed
-# section with a would-be ADD always warns with one of these two lines, and
-# an empty outputChanges would then pass the check below for free.
 if [[ "${DIFF_JSON_P3A}${DIFF_JSON_STDERR_P3A}${DIFF_OUT_P3A}" == *"omitting the Outputs section"* ]] \
   || [[ "${DIFF_JSON_P3A}${DIFF_JSON_STDERR_P3A}${DIFF_OUT_P3A}" == *"output(s) could not be resolved for this diff"* ]]; then
   echo "FAIL: premise: the Phase 3a diff suppressed or partially resolved its Outputs section, so the alias check below would be vacuous" >&2
@@ -1752,10 +1382,8 @@ if [[ "${DIFF_JSON_P3A}${DIFF_JSON_STDERR_P3A}${DIFF_OUT_P3A}" == *"${ALIAS_TOKE
 fi
 echo "    OK: cdkd diff masks the NoEcho value on its rows, its --json payload and its replacement line"
 
-# --- Phase 3: a create-only property now embeds the value --------------------
-# AFTER Phase 2's events scan: this deploy records the new topic's ARN, which
-# embeds the value, as a physical id in its run stream, and that scan reads
-# every stream under the prefix.
+# Must stay after Phase 2's events scan: this deploy records an ARN embedding the value in its
+# event stream.
 echo "==> Phase 3: redeploy with NoEchoRenamed's TopicName embedding the NoEcho value"
 if ! DEPLOY_OUT_P3=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT \
   node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
@@ -1767,29 +1395,21 @@ if ! DEPLOY_OUT_P3=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT
   diag_output "${DEPLOY_OUT_P3}"
   exit 1
 fi
-# The first successful deploy since Phase 2c deletes its failed-only journal.
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"; then
   echo "FAIL: the Phase 3 deploy left Phase 2c's failed-only rollback journal in place" >&2
   exit 1
 fi
-# Phase 2b/2c left the rollbacks' values in AWS; this ordinary deploy with the
-# first value must send it again (the "next deploy restores it" half).
 if [ "$(consumer_field Value)" != "token-${TOKEN}" ]; then
   echo "FAIL: the Phase 3 deploy did not restore NoEchoConsumer's value after the Phase 2b/2c rollbacks (issue #4043 Phase C)" >&2
   exit 1
 fi
-# The REPLACEMENT lines only, not the whole log: the new topic's PHYSICAL id
-# (its ARN) embeds the value, and a physical id is printed as an identity, as
-# CloudFormation's events print it -- not a surface #4049 masks.
+# Check replacement lines only: the new topic's ARN embeds the value and is printed as its
+# physical id.
 P3_REPLACE_LINES=$(grep -F 'requires replacement' <<< "${DEPLOY_OUT_P3}" || true)
 if [[ "${P3_REPLACE_LINES}" == *"${TOKEN}"* ]]; then
   echo "FAIL: the Phase 3 'requires replacement' line carries the NoEcho value in plaintext (issue #4049)" >&2
   exit 1
 fi
-# The masked line, whole: the new name masked, the old side withheld. The
-# SENTINEL is the engine's own replacement line, which carries no value.
-# Since schema v11 the line compares the persisted forms (#4043): the new side
-# is the mask, the old a placeholder. The fixed prefix is the SENTINEL.
 REPLACE_LINE=$(grep -m1 -F 'Property TopicName of AWS::SNS::Topic requires replacement (from ' <<< "${DEPLOY_OUT_P3}" || true)
 if [ -z "${REPLACE_LINE}" ] || [[ "${REPLACE_LINE}" != *'***'* ]] \
   || [[ "${DEPLOY_OUT_P3}" != *"Replacing NoEchoRenamed (AWS::SNS::Topic)"* ]]; then
@@ -1798,14 +1418,11 @@ if [ -z "${REPLACE_LINE}" ] || [[ "${REPLACE_LINE}" != *'***'* ]] \
   else
     echo "FAIL: premise: the Phase 3 deploy did not replace NoEchoRenamed -- this arm did not run" >&2
   fi
-  # The replacement lines only: the whole log carries the new topic's ARN,
-  # which diag_output would always withhold.
   diag_output "${P3_REPLACE_LINES}"
   exit 1
 fi
 echo "    OK: the replacement line masks the NoEcho value"
 assert_no_split_piece "the Phase 3 deploy output" "${DEPLOY_OUT_P3}"
-# AWS holds the REAL name, and the old topic is gone.
 if gone_probe aws sns get-topic-attributes --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}"; then
   echo "FAIL: the replacement topic named with the real NoEcho value does not exist -- the name AWS received was altered (issue #4049)" >&2
   exit 1
@@ -1814,11 +1431,9 @@ assert_gone "the replaced topic still exists after Phase 3" \
   aws sns get-topic-attributes --topic-arn "${RENAME_OLD_ARN}" --region "${REGION}"
 echo "    OK: AWS holds the real name and the old topic is gone"
 
-# --- Phase 3b: the same renamed TopicName again: not replaced (#4043) --------
 echo "==> Phase 3b: redeploy with the same NoEcho-fed TopicName"
-# The ARN is a function of the (unchanged) name, so a replacement keeps it:
-# an OUT-OF-BAND marker the template never sets (DisplayName) is what a
-# replacement loses, and what proves the topic is the same resource.
+# A replacement keeps the ARN, so an out-of-band DisplayName marker is what proves the topic was
+# not replaced.
 P3B_MARKER="cdkd-noecho-p3b-${RANDOM}${RANDOM}"
 aws sns set-topic-attributes --region "${REGION}" --topic-arn "${RENAME_NEW_ARN}" \
   --attribute-name DisplayName --attribute-value "${P3B_MARKER}" >/dev/null
@@ -1835,12 +1450,6 @@ if [[ "${DEPLOY_OUT_P3B}" == *"Replacing NoEchoRenamed"* ]]; then
   echo "FAIL: an unchanged NoEcho-fed create-only TopicName REPLACED the topic -- the readback did not confirm it (issue #4043)" >&2
   exit 1
 fi
-# The readback confirmed the unchanged name: no create-only warning, which
-# would mean a false `differs` / `not-readable` verdict. SENTINEL for this
-# negative grep: the warning it looks for must still exist in the built binary
-# with the same shape (one line naming `<Id>.<Property>` and
-# `--recreate-via-cc-api`; schema-v10-to-v11-migration Phase 7 asserts that
-# line positively on a real rotation), or the grep below could never match.
 if ! grep -qF -- 'is a create-only property fed by a NoEcho parameter' ../../../dist/*.js \
     || ! grep -qF -- '--recreate-via-cc-api ${' ../../../dist/*.js; then
   echo "FAIL: sentinel: the built binary no longer carries the create-only NoEcho warning this phase greps for -- its wording drifted, so the negative check below is vacuous" >&2
@@ -1872,10 +1481,6 @@ if [ "${P3B_TOPIC}" != '***' ] || [ "${P3B_LEAVES}" != '[["TopicName"]]' ]; then
 fi
 echo "    OK: the create-only topic is not replaced, and state holds *** at its TopicName"
 
-# --- Phase 4: back to the literal name ---------------------------------------
-# The OLD side is now the state's value-bearing name. The deploy's masker
-# holds every NoEcho parameter's value before the diff starts, so it is masked
-# whichever resource the diff reaches first.
 echo "==> Phase 4: redeploy with NoEchoRenamed's literal TopicName"
 if ! DEPLOY_OUT_P4=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
   node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
@@ -1892,7 +1497,6 @@ if [[ "${P4_REPLACE_LINES}" == *"${TOKEN}"* ]]; then
   echo "FAIL: the Phase 4 'requires replacement' line carries the NoEcho value in plaintext (issue #4049)" >&2
   exit 1
 fi
-# The old side is the persisted mask (#4043); the new one the literal name.
 REVERT_LINE=$(grep -m1 -F 'Property TopicName of AWS::SNS::Topic requires replacement (from ' <<< "${DEPLOY_OUT_P4}" || true)
 if [ -z "${REVERT_LINE}" ] || [[ "${REVERT_LINE}" != *'***'* ]] \
   || [[ "${REVERT_LINE}" != *"cdkd-test-noecho-rename-${ACCOUNT_ID}-a"* ]] \
@@ -1914,7 +1518,6 @@ assert_gone "the value-named topic still exists after Phase 4" \
 echo "    OK: the replacement back masks the old, value-bearing name"
 assert_no_split_piece "the Phase 4 deploy output" "${DEPLOY_OUT_P4}"
 
-# --- Phase 4a: a replication group named from the value ---------------------
 echo "==> Phase 4a: redeploy adding NoEchoSnapshotGroup (id rg-<value>, DeletionPolicy: Snapshot)"
 if ! DEPLOY_OUT_P4A=$(CDKD_TEST_NOECHO_SNAPSHOT=true env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
   node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -1939,7 +1542,6 @@ if [ "${P4A_STATUS}" != "available" ]; then
 fi
 echo "    OK: AWS holds the replication group under the value-bearing id"
 
-# --- Phase 4b: its removal takes a final snapshot named from a CUT id --------
 echo "==> Phase 4b: redeploy without NoEchoSnapshotGroup (a final snapshot of a cut, value-bearing id)"
 if ! DEPLOY_OUT_P4B=$(env -u CDKD_TEST_NOECHO_SNAPSHOT -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
   node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -1983,7 +1585,6 @@ if [ "${SNAP_STATUS}" != "available" ]; then
   exit 1
 fi
 echo "    OK: the snapshot line masks the cut, value-bearing name, and AWS holds the snapshot"
-# A test artifact: deleted here, and waited on (the delete is asynchronous).
 aws elasticache delete-snapshot --snapshot-name "${SNAP_NAME}" --region "${REGION}" >/dev/null
 SNAP_GONE=0
 for _ in $(seq 1 60); do
@@ -1991,8 +1592,7 @@ for _ in $(seq 1 60); do
     SNAP_GONE=1
     break
   fi
-  # By name, describe-snapshots answers an empty list once the delete
-  # completes: a success response, not a not-found error.
+  # Once deleted, describe-snapshots by name returns an empty list, not a not-found error.
   if [ "$(aws elasticache describe-snapshots --snapshot-name "${SNAP_NAME}" --region "${REGION}" \
     --query 'length(Snapshots)' --output text 2>/dev/null)" = "0" ]; then
     SNAP_GONE=1
@@ -2001,10 +1601,8 @@ for _ in $(seq 1 60); do
   sleep 10
 done
 if [ "${SNAP_GONE}" -ne 1 ]; then
-  # ElastiCache can take far longer than this poll to finish a delete it has
-  # accepted (measured: 31 and 88 minutes). The snapshot is this script's own
-  # test artifact, not something cdkd deleted, so an accepted delete is all
-  # this phase needs; anything but `deleting` is still a FAIL.
+  # ElastiCache can take far longer than this poll to delete a snapshot, so an accepted delete
+  # (`deleting`) passes.
   SNAP_STATUS=$(aws elasticache describe-snapshots --snapshot-name "${SNAP_NAME}" --region "${REGION}" \
     --query 'Snapshots[0].SnapshotStatus' --output text)
   if [ "${SNAP_STATUS}" != "deleting" ]; then
@@ -2014,13 +1612,6 @@ if [ "${SNAP_GONE}" -ne 1 ]; then
   echo "    note: the final snapshot is still 'deleting' after 10 minutes; AWS accepted the delete and finishes it asynchronously"
 fi
 
-# --- Phase 4w: a parameter declared NoEcho only now, its value unchanged -----
-# go-to-k/cdkd#4831, LOAD-BEARING: NoEchoWitnessTopic's create-only TopicName
-# reads NoEchoWitnessName, which every earlier phase deployed as an ordinary
-# parameter, so its MARKED record (DisplayName reads a NoEcho parameter) still
-# stores the name in plaintext. Declaring the parameter NoEcho with the same
-# value must not replace the topic: the stored plaintext is an exact witness.
-# The record then stores `***` there and names the coordinate.
 echo "==> Phase 4w: redeploy with NoEchoWitnessName newly declared NoEcho, value unchanged"
 P4W_STATE=$(mktemp)
 SCRATCH_FILES+=("${P4W_STATE}")
@@ -2043,7 +1634,6 @@ if ! DEPLOY_OUT_P4W=$(CDKD_TEST_NOECHO_WITNESS=true env -u CDKD_TEST_NOECHO_SNAP
   diag_output "$(grep -F 'NoEchoWitnessTopic' <<< "${DEPLOY_OUT_P4W}" | grep -vF -- "${WITNESS_NAME}" || true)"
   exit 1
 fi
-# SENTINEL for the negative: the wording the replacement path prints.
 if ! grep -qF -- 'Replacing ' ../../../dist/*.js; then
   echo "FAIL: sentinel: the built binary no longer prints 'Replacing <id>' -- the negative below is vacuous" >&2
   exit 1
@@ -2074,14 +1664,6 @@ if [ "$(jq -r '.resources.NoEchoWitnessTopic.properties.TopicName' "${P4W_STATE}
 fi
 echo "    OK: the newly declared NoEcho name is not replaced, and state holds *** named in noEchoLeaves"
 
-# --- Phase 4v: two binaries, a string-declared NoEcho value copied as a literal
-# go-to-k/cdkd#4831, LOAD-BEARING. The isolated CdkdNoechoValueArmExample stack
-# declares NoEchoValueArmName NoEcho in the STRING form; its topic reads it in
-# DisplayName and holds the same value as a literal TopicName. The release
-# before #4830 stores DisplayName as `***` (marking the record) and the literal
-# copy in plaintext. This binary, redeploying unchanged, must not replace the
-# topic, must print no plaintext, and must store the copy as `***` named in
-# noEchoLeaves.
 echo "==> Phase 4v: deploy the value-arm stack with @go-to-k/cdkd@${VA_CDKD_VERSION}, then unchanged with this binary"
 VA_TMPDIR="$(mktemp -d)"
 (cd "${VA_TMPDIR}" && npm init -y >/dev/null && npm install --silent --ignore-scripts "@go-to-k/cdkd@${VA_CDKD_VERSION}" >/dev/null)
@@ -2095,14 +1677,13 @@ if ! VA_OLD_OUT=$(node "${VA_BIN}" deploy "${VA_STACK}" \
   --region "${REGION}" \
   --yes 2>&1); then
   echo "FAIL: the Phase 4v deploy with @go-to-k/cdkd@${VA_CDKD_VERSION} exited non-zero" >&2
-  # That release prints the string-declared value: show the lines without it.
+  # That release prints the string-declared value, so filter it from the diagnostics.
   diag_output "$(grep -vF -- "${VA_NAME}" <<< "${VA_OLD_OUT}" || true)"
   exit 1
 fi
 VA_STATE=$(mktemp)
 SCRATCH_FILES+=("${VA_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${VA_STATE_KEY}" "${VA_STATE}" --region "${REGION}" --quiet
-# PREMISE: the older binary wrote the shape this arm is about.
 if [ "$(jq -r '.resources.NoEchoValueArmTopic.properties.TopicName' "${VA_STATE}")" != "${VA_NAME}" ] \
   || [ "$(jq -r '.resources.NoEchoValueArmTopic.properties.DisplayName' "${VA_STATE}")" != '***' ] \
   || [ "$(jq -c '.resources.NoEchoValueArmTopic.noEchoLeaves // "<absent>"' "${VA_STATE}")" != '[["DisplayName"]]' ]; then
@@ -2133,9 +1714,6 @@ if [[ "${VA_NEW_OUT}" == *"Replacing NoEchoValueArmTopic"* ]]; then
   echo "FAIL: the Phase 4v redeploy REPLACED NoEchoValueArmTopic -- an unchanged string-declared NoEcho value read as a create-only change (go-to-k/cdkd#4831)" >&2
   exit 1
 fi
-# PREMISE for the negative below: the run printed the topic's physical id
-# (the warning that keeps it in state), so a line that could carry the value
-# was emitted, masked.
 if [[ "${VA_NEW_OUT}" != *"NoEchoValueArmTopic: its physical id contains a NoEcho parameter value"* ]]; then
   echo "FAIL: premise: the Phase 4v redeploy printed no 'NoEchoValueArmTopic: its physical id contains a NoEcho parameter value' line -- the value arm did not see the copy, or the wording drifted (go-to-k/cdkd#4831)" >&2
   diag_output "$(grep -vF -- "${VA_NAME}" <<< "${VA_NEW_OUT}" || true)"
@@ -2161,10 +1739,6 @@ if [ "$(jq -r '.resources.NoEchoValueArmTopic.properties.TopicName' "${VA_STATE}
   echo "FAIL: after Phase 4v, state.json does not store the literal copy of the string-declared NoEcho value as the mask named in noEchoLeaves -- the value arm skipped the string form (go-to-k/cdkd#4831)" >&2
   exit 1
 fi
-# The reader edit (security review m1, go-to-k/cdkd#4849): the topic is NAMED
-# from the value, so its ARN carries it. State must keep that ARN as the
-# physical id is kept, or a deploy re-resolving NoEchoValueArmTopic.TopicArn
-# for the edited reader is refused with the redaction mask.
 if [ "$(jq -r '.resources.NoEchoValueArmTopic.attributes.TopicArn' "${VA_STATE}")" != "${VA_ARN}" ]; then
   echo "FAIL: after Phase 4v, state.json does not hold NoEchoValueArmTopic.attributes.TopicArn as the topic's ARN -- it was masked, and a reader edit will be refused (go-to-k/cdkd#4849)" >&2
   exit 1
@@ -2182,15 +1756,12 @@ if ! VA_EDIT_OUT=$(CDKD_TEST_NOECHO_VALUE_ARM_EDIT=true node "${LOCAL_DIST}" dep
   diag_output "$(grep -vF -- "${VA_NAME}" <<< "${VA_EDIT_OUT}" || true)"
   exit 1
 fi
-# The one run of the reader's UPDATE path: its output must not carry the value
-# either (the resolved ARN, the update diff, a retry line).
 if [[ "${VA_EDIT_OUT}" == *"${VA_NAME}"* ]]; then
   echo "FAIL: the Phase 4v reader edit output carries the string-declared NoEcho value in plaintext (go-to-k/cdkd#4849)" >&2
   exit 1
 fi
-# GetParameter carries no Description; DescribeParameters carries no Value.
-# JSON output merges DescribeParameters' pages before the query (`--output text`
-# would apply it per page, and a page may come back empty).
+# JSON output merges pages before the query; `--output text` applies it per page, and a page may
+# be empty.
 VA_READ_VALUE=$(aws ssm get-parameter --name "${VA_READER}" --region "${REGION}" \
   --query Parameter.Value --output text)
 VA_READ_DESC=$(aws ssm describe-parameters --region "${REGION}" \
@@ -2217,7 +1788,6 @@ rm -rf "${VA_TMPDIR}"
 VA_TMPDIR=""
 echo "    OK: the string-declared value's literal copy is stored masked and named; the topic was not replaced; its TopicArn reader redeployed edited"
 
-# --- Phase 4c: the value-named topic again, for the destroy -----------------
 echo "==> Phase 4c: redeploy with NoEchoRenamed's TopicName embedding the NoEcho value"
 if ! DEPLOY_OUT_P4C=$(CDKD_TEST_NOECHO_RENAME=true CDKD_TEST_NOECHO_WITNESS=true env -u CDKD_TEST_NOECHO_SNAPSHOT -u CDKD_TEST_NOECHO_REJECT \
   node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
@@ -2233,13 +1803,7 @@ if gone_probe aws sns get-topic-attributes --topic-arn "${RENAME_NEW_ARN}" --reg
   exit 1
 fi
 
-# --- Phase 4d: that record as a binary before schema v11 stored it -----------
-# go-to-k/cdkd#3869: before v11 a NoEcho value was persisted in PLAINTEXT, and
-# nothing migrates a record when it is read, so such a record carries no `***`
-# or `{{resolve:` marker. No current binary writes one: it is written by hand,
-# into NoEchoRenamed's record only. The document's `version` stays 11 on
-# purpose: the judge never reads it, only the record's markers. The bucket is
-# versioned, and the final sweep purges this version too.
+# The document's `version` stays 11 on purpose: only the record's markers are judged.
 echo "==> Phase 4d: rewrite NoEchoRenamed's record as a pre-v11 binary stored it"
 P4D_STATE=$(mktemp)
 SCRATCH_FILES+=("${P4D_STATE}")
@@ -2247,8 +1811,6 @@ P4D_NEW=$(mktemp)
 SCRATCH_FILES+=("${P4D_NEW}")
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${P4D_STATE}" --region "${REGION}" --quiet
 P4D_TOPIC_NAME="cdkd-test-noecho-rename-${ACCOUNT_ID}-${TOKEN}"
-# Every v11-only field of the record goes, and a masked observed copy reads
-# back as the plaintext the older binary stored there too.
 jq --arg name "${P4D_TOPIC_NAME}" '
   .resources.NoEchoRenamed.properties.TopicName = $name
   | del(.resources.NoEchoRenamed.noEchoLeaves, .resources.NoEchoRenamed.noEchoExactEchoLeaves,
@@ -2265,12 +1827,6 @@ if [ "$(jq -r '.resources.NoEchoRenamed.properties.TopicName' "${P4D_STATE}")" !
   exit 1
 fi
 
-# --- Phase 5: destroy --------------------------------------------------------
-# --verbose: the SNS provider's `Deleting SNS topic <id>: <arn>` debug line
-# names the topic, whose ARN embeds the value. LOAD-BEARING for
-# go-to-k/cdkd#3869 item 4: Phase 4d's record carries no marker, so only the
-# stack's NoEcho values, which `cdkd destroy` re-binds from the synthesized
-# template, can withhold it.
 echo "==> Phase 5: destroy"
 if ! DESTROY_OUT_P5=$(node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -2318,10 +1874,6 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after des
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: resources and state are gone"
 
-# --- Teardown + VERSION sweep, ON THE SUCCESS PATH ---------------------------
-# A physical id named from the value (Phases 3, 4a) stays in state, and the
-# bucket is versioned: every version under the stack's prefix is purged, and
-# asserted.
 echo "==> Final teardown + state-version sweep"
 cleanup
 trap - EXIT INT TERM

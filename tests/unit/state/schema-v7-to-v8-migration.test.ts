@@ -6,24 +6,6 @@ import {
   type StateOutputReadEntry,
 } from '../../../src/types/state.js';
 
-/**
- * Schema v8 — `StackState.outputReads[]` for `Fn::GetStackOutput`
- * downstream-consumer enumeration (issue
- * [#668](https://github.com/go-to-k/cdkd/issues/668)).
- *
- * The integ test `tests/integration/schema-v7-to-v8-migration/` proves
- * the transparent auto-migration round-trip against real AWS (markgate's
- * `integ-schema-migration` gate enforces it on merge). This unit test
- * pins the in-memory contract:
- *
- *   - the version literal type includes 8
- *   - the readable-version set accepts every prior version + 8
- *   - reading a v7 state with no `outputReads` is allowed (degrades to
- *     "no GetStackOutput consumers known" — matches v4 imports[] policy)
- *   - JSON round-trip preserves `outputReads` when present, omits it
- *     when undefined (no spurious nulls or empty arrays)
- *   - v8 writers emit `version: 8` (= STATE_SCHEMA_VERSION_CURRENT)
- */
 describe('State schema v8 — outputReads for Fn::GetStackOutput enumeration', () => {
   it('current schema version is at least 8 (subsequent bumps may carry this forward)', () => {
     expect(STATE_SCHEMA_VERSION_CURRENT).toBeGreaterThanOrEqual(8);
@@ -41,10 +23,6 @@ describe('State schema v8 — outputReads for Fn::GetStackOutput enumeration', (
   });
 
   it('a v7 state blob (no outputReads) deserializes cleanly and the field is undefined', () => {
-    // Real-world shape: an existing user has a v7 state file on disk.
-    // The v8 binary reads it, sees `outputReads === undefined`, and
-    // the next write upgrades to v8 silently. Enumeration degrades to
-    // imports-only for the legacy state.
     const v7Blob = JSON.stringify({
       version: 7,
       stackName: 'LegacyV7Stack',
@@ -113,11 +91,6 @@ describe('State schema v8 — outputReads for Fn::GetStackOutput enumeration', (
   });
 
   it('JSON.stringify omits undefined outputReads (legacy v7 shape stays v7-shaped on rewrite of an empty consumer)', () => {
-    // A v8 binary deploying a stack that resolves zero Fn::GetStackOutput
-    // references must NOT emit `outputReads: []` — the deploy-engine
-    // persists the field only when the bag is non-empty (mirrors the
-    // imports[] policy). So a no-GetStackOutput stack's serialized
-    // form on the wire is byte-identical to v7 except for `version: 8`.
     const v8State: StackState = {
       version: 8,
       stackName: 'NoGetStackOutputRefs',
@@ -131,9 +104,6 @@ describe('State schema v8 — outputReads for Fn::GetStackOutput enumeration', (
   });
 
   it('a single producer with multiple distinct output names yields multiple StateOutputReadEntry rows', () => {
-    // Same (sourceStack, sourceRegion) appearing with two different
-    // outputNames must not be deduped — they describe two distinct
-    // consumer references.
     const entries: StateOutputReadEntry[] = [
       { sourceStack: 'Producer', sourceRegion: 'us-east-1', outputName: 'OutA' },
       { sourceStack: 'Producer', sourceRegion: 'us-east-1', outputName: 'OutB' },

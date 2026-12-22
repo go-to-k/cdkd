@@ -1,17 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — local-invoke container-Lambda integ test (PR 5 of #224)
-#
-# Like `tests/integration/local-invoke/verify.sh` this is fully local —
-# no AWS resources are deployed. We synthesize a CDK app whose only
-# Lambda is a `lambda.DockerImageFunction` (Code.ImageUri) and exercise
-# the local-build path of `cdkd local invoke` end-to-end.
-#
-# Run via `/run-integ local-invoke-container` (recommended) or directly:
-#
-#     bash tests/integration/local-invoke-container/verify.sh
-#
-# Requires Docker. The build pulls the AWS Lambda Node.js base image
-# (~600MB) the first time.
 
 set -euo pipefail
 
@@ -20,24 +7,8 @@ cd "$(dirname "$0")"
 CDKD="node ../../../dist/cli.js"
 BASE_IMAGE="public.ecr.aws/lambda/nodejs:20"
 
-# --- capture ---------------------------------------------------------------
-# Under `set -euo pipefail` the shape
-#     VAR=$(${CDKD} local invoke ... 2>/dev/null | tail -1)
-# aborts the WHOLE script at the ASSIGNMENT when the CLI exits non-zero:
-# pipefail fails the pipeline, the substitution fails, `set -e` kills the
-# script BEFORE the assertion, and the CLI's stderr is already gone -- a log
-# that ends at `[2/4] Invoking ...` with no error text (issue #3106's lane
-# paid a re-run to learn a transient had hit; issue #3126 swept the shape).
-# `capture` runs the command with its exit status captured EXPLICITLY. On a
-# non-zero exit it prints the status, the last stdout line and the tail of
-# the captured stderr, and emits NOTHING on stdout -- the assertion still
-# runs and FAILS with its own text, and a response that happened to look
-# right never passes a failed invoke (the old shape's one merit, kept). On
-# success it emits the last stdout line. The stderr file is per call and
-# removed here, so the EXIT trap chain carries no entry for it. Every
-# fixture that uses this block carries it byte-for-byte (copy
-# CANONICAL_CAPTURE_BLOCK from scripts/check-integ-capture-shape.ts); the
-# fence is tests/unit/scripts/integ-verify-capture-shape.test.ts.
+# Keep byte-identical to CANONICAL_CAPTURE_BLOCK (scripts/check-integ-capture-shape.ts); a bare
+# $(... | tail -1) loses errors.
 capture() {
   local out err rc=0
   err="$(mktemp)"
@@ -53,13 +24,6 @@ capture() {
   rm -f "${err}"
   printf '%s\n' "${out}" | tail -1
 }
-# --- stdout purity (go-to-k/cdkd#2429) ------------------------------------
-# `invoke_split <stdout-file> <stderr-file> <cmd...>` runs an invoke with the
-# two streams captured SEPARATELY; on a non-zero exit it prints both and fails
-# here, before the trap removes them. `assert_one_json <stdout-file>
-# <stderr-file>` then requires stdout to be EXACTLY one JSON document: before
-# the fix, cdk-local's `Building container image ...` / `Skipping docker
-# build ...` line sat on stdout above the response, a second line.
 invoke_split() {
   local out_file="$1" err_file="$2" rc=0
   shift 2
@@ -100,11 +64,6 @@ fi
 echo "==> Synthesizing fixture CDK app"
 ${CDKD} synth >/dev/null
 
-# Test 1 — container-Lambda default empty event
-# Uses --no-pull so docker build's --pull flag is not set (this is the
-# default; --no-pull on the container-Lambda local-build path is
-# documented as a no-op in CLI help — it still skips the public-base
-# image's `docker pull` from the ZIP path which we did up front).
 echo "==> [1/6] Invoking EchoHandler (container) with default empty event"
 RESULT_1=$(capture ${CDKD} local invoke CdkdLocalInvokeContainerFixture/EchoHandler --no-pull)
 echo "    response: ${RESULT_1}"
@@ -117,9 +76,6 @@ grep -q '"fromContainer":true' <<<"${RESULT_1}" || {
   exit 1
 }
 
-# Test 1b — a DEFAULT (building) invoke keeps stdout to the payload alone
-# (go-to-k/cdkd#2429's headline case): `Building container image ...` is on
-# stderr, and stdout is exactly one JSON document.
 echo "==> [1b/6] Invoking EchoHandler (container build) with stdout and stderr split"
 STDOUT_1B=$(mktemp)
 STDERR_1B=$(mktemp)
@@ -132,7 +88,6 @@ grep -q "Building container image" "${STDERR_1B}" || {
   exit 1
 }
 
-# Test 2 — event payload via --event
 echo "==> [2/6] Invoking EchoHandler with --event payload"
 EVENT_FILE=$(mktemp)
 trap 'rm -f "${STDOUT_1B}" "${STDERR_1B}" "${EVENT_FILE}"' EXIT
@@ -144,7 +99,6 @@ grep -q '"key":"value"' <<<"${RESULT_2}" || {
   exit 1
 }
 
-# Test 3 — --env-vars override
 echo "==> [3/6] Invoking EchoHandler with --env-vars override"
 ENV_FILE=$(mktemp)
 trap 'rm -f "${STDOUT_1B}" "${STDERR_1B}" "${EVENT_FILE}" "${ENV_FILE}"' EXIT
@@ -156,14 +110,6 @@ grep -q '"greeting":"overridden"' <<<"${RESULT_3}" || {
   exit 1
 }
 
-# Test 4 — --no-build (closes #233): the previous tests already built the
-# image under the deterministic local tag, so a 4th invocation with
-# --no-build should skip the rebuild and reuse the cached tag. stdout and
-# stderr are captured SEPARATELY: the build-vs-skip lines
-# (`Skipping docker build` / `Building container image`) come from
-# cdk-local's own logger via the `buildContainerImage` shim, which cdkd routes
-# through its own logger, so under the payload reservation they land on
-# STDERR and stdout carries the response alone (go-to-k/cdkd#2429).
 echo "==> [4/6] Invoking EchoHandler with --no-build (image must already be cached from steps 1-3)"
 STDOUT_4=$(mktemp)
 STDERR_4=$(mktemp)
@@ -188,10 +134,6 @@ if grep -q "Building container image" "${STDOUT_4}" "${STDERR_4}"; then
   exit 1
 fi
 
-# Test 5 — a `--verbose` build never prints a build-arg VALUE
-# (go-to-k/cdkd#4967). The stack passes an obviously fake sentinel as a build
-# arg. Both polarities: the build line IS logged with the key and the `***`
-# marker, so the absence below cannot pass because nothing was logged.
 echo "==> [5/6] --verbose container build masks the sentinel build-arg value"
 SENTINEL="FAKE-SENTINEL-NOT-A-SECRET-7f1e"
 STDOUT_5=$(mktemp)
@@ -210,12 +152,8 @@ if grep -qF "${SENTINEL}" "${STDOUT_5}" "${STDERR_5}"; then
   exit 1
 fi
 
-# Test 6 — a function on a NON-AWS base image (go-to-k/cdkd#6018). The image
-# ships no Runtime Interface Emulator and, with AWS_LAMBDA_RUNTIME_API unset,
-# serves plain HTTP on :8080 answering 404. cdkd must mount an RIE, run it as
-# the entrypoint with the image's own ENTRYPOINT + CMD, and return the
-# function's result. A fresh XDG_CACHE_HOME forces the real extraction of the
-# RIE from the AWS base image (no --no-pull, so cdkd pulls it).
+# A fresh XDG_CACHE_HOME forces real RIE extraction; no --no-pull, so cdkd pulls the AWS base
+# image.
 echo "==> [6/6] Invoking NonAwsBaseHandler (non-AWS base image, RIE mounted by cdkd)"
 RIE_CACHE_HOME=$(mktemp -d)
 STDOUT_6=$(mktemp)
@@ -230,8 +168,8 @@ grep -q '"fromNonAwsBase": true' <<<"${RESULT_6}" || {
   cat "${STDOUT_6}" "${STDERR_6}"
   exit 1
 }
-# The image's own CMD reached the process: docker drops it under --entrypoint,
-# so this holds only when cdkd hands the RIE the inspected Entrypoint + Cmd.
+# Docker drops the image CMD under --entrypoint, so this holds only if cdkd passes the inspected
+# Entrypoint + Cmd.
 grep -q '"args": \["from-image-cmd"\]' <<<"${RESULT_6}" || {
   echo "FAIL: the image CMD did not reach the function. response: ${RESULT_6}"
   exit 1

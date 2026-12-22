@@ -4,16 +4,10 @@ import { ProducerStack, ConsumerStack } from '../lib/shared-stackname-multi-regi
 
 const app = new cdk.App();
 
-// Both regions come from `verify.sh`; the defaults keep a bare synth working.
 const regionA = process.env['CDKD_IT_5176_REGION_A'] ?? 'us-east-1';
 const regionB = process.env['CDKD_IT_5176_REGION_B'] ?? 'us-west-2';
 
-// One Stage per region, each holding the SAME two stackNames (issue #5176):
-// a multi-region app deployed as one Stage per region. The AWS CDK CLI deploys
-// all four; the consumer reads the producer through a CDK cross-stack
-// reference, which synthesizes an `Fn::ImportValue` whose export name is
-// derived from the producer's stackName, so both regions publish the SAME
-// export name.
+// Both Stages use the same stackNames on purpose, so both regions publish the same export name.
 for (const [stageId, region] of [
   ['RegionA', regionA],
   ['RegionB', regionB],

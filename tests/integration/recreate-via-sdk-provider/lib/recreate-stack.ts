@@ -4,44 +4,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * Integ fixture for #651 — `--recreate-via-sdk-provider <LogicalId>`.
- *
- * Reverse direction of #615: a Lambda Function recorded as
- * `provisionedBy: 'cc-api'` is destroyed + recreated via cdkd's SDK Provider,
- * so the new instance stamps `provisionedBy: 'sdk'`.
- *
- * HOW THE CC BASELINE IS SEEDED. With `--recreate-via-cc-api`, never with the
- * SDK-unwired auto-route. The auto-route needs a property the SDK provider
- * does NOT handle, and that is a moving premise: this fixture seeded through
- * `LoggingConfig`, then `RecursiveLoop`, then `RuntimeManagementConfig`, and
- * each was later wired into `lambda-function-provider.ts`, after which the
- * baseline silently landed on `'sdk'` and the run failed before reaching
- * anything it tests, and go-to-k/cdkd#5637 wired the type's last SDK-unwired properties.
- * The explicit flag depends on no
- * coverage table, so a backfill cannot rot it. (The auto-route itself is
- * covered by `sdk-to-cc-autoroute` and `cc-api-fallback`.)
- *
- * Phase env `CDKD_INTEG_PHASE`, set by verify.sh:
- *
- *   - `base` (default): no `RuntimeManagementConfig`. Plain deploy -> `'sdk'`.
- *   - `seed`: WITH `RuntimeManagementConfig`, deployed with
- *     `--recreate-via-cc-api RecreateProbe` -> `'cc-api'`. AWS-side
- *     `UpdateRuntimeOn` is `FunctionUpdate`, which witnesses that the Cloud
- *     Control create really provisioned the function.
- *   - `recreate`: WITHOUT `RuntimeManagementConfig`, deployed with
- *     `--recreate-via-sdk-provider RecreateProbe` -> `'sdk'`. THE ARM.
- *     AWS-side `UpdateRuntimeOn` is back at the `Auto` default and
- *     `LastModified` changed.
- *
- * `RuntimeManagementConfig` toggles with the phase as the AWS-side witness of
- * each recreate. It was also the property delta a recreate flag needed before
- * go-to-k/cdkd#2651 was fixed, when a flagged resource whose diff was
- * NO_CHANGE was never provisioned. Both layers handle the property today; it
- * is NOT a routing trigger.
- *
- * The function name is stable across recreates (the destroy + recreate cycle
- * reuses the user-supplied `functionName`, which is what forces the
- * delete-before-create order); `LastModified` distinguishes the instances.
+ * Seed 'cc-api' with --recreate-via-cc-api, not the SDK-unwired auto-route, which breaks once the
+ * property gets wired.
  */
 export class RecreateViaSdkProviderStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -73,7 +37,6 @@ export class RecreateViaSdkProviderStack extends cdk.Stack {
           '    return {"statusCode": 200, "body": "cdkd #651 probe"}',
         ].join('\n'),
       },
-      // `seed` only — see the phase table in the class comment.
       ...(withRuntimeManagementConfig
         ? { runtimeManagementConfig: { updateRuntimeOn: 'FunctionUpdate' } }
         : {}),

@@ -3,118 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildProgram } from '../../../src/cli/program.js';
 
-/**
- * Fences every registered top-level `cdkd` command against the documentation
- * site, so a command cannot ship with no page and no navigation entry.
- *
- * `cdkd migrate` did exactly that. It was registered, released, and covered by
- * an integ fixture while having no reference page, no entry in the site's
- * `CLI Reference` navigation group, and no mention from the import guide it is
- * adjacent to. It was found by a reader asking whether the command existed at
- * all -- not by any check, because none of the existing ones look here:
- *
- *   - `scripts/check-integ-cli-flags.ts` validates integ-fixture invocations
- *     against the real Commander tree. Fixtures, not docs.
- *   - `scripts/build-cli-flag-coverage-matrix.ts` measures which flags the
- *     fixtures exercise. Again fixtures.
- *   - `tests/unit/scripts/docs-site-links.test.ts` validates links between
- *     pages that exist. It cannot see a page that was never written.
- *
- * That command has since been REMOVED -- issue #2572, which the question above
- * led to -- so do not look for it in the tree. The incident is kept because it
- * is what this fence exists for, not because the command still does.
- *
- * WHY THREE STRUCTURES RATHER THAN A `cli-<command>.md` CONVENTION. Several
- * commands have no `cli-<command>.md` at all, and several more have one whose
- * H1 is a topic rather than the command. Those are not one case: some of the
- * first group ARE documented, on a page named for the topic it covers, and some
- * are not documented anywhere. A single naming convention collapses them into
- * one exclusion list and loses that distinction -- which is the whole finding.
- * The current membership of each group is the three structures below; they are
- * the record, so this paragraph does not restate it.
- *
- * The distinction is not academic: the fence's first run put `list` and `synth`
- * in `UNDOCUMENTED` where a naming convention would have hidden them among the
- * commands documented elsewhere, and they got reference pages as a result.
- *
- * So a command is claimed in one of three ways, each CHECKED differently, and
- * the strength of the check follows the strength of the claim:
- *
- *   - `COMMAND_REFERENCE_PAGES` -- this page IS the command's reference.
- *     Checked by H1 IDENTITY (`# cdkd <command>`) rather than by a mention, so
- *     the mapping cannot drift onto a page that merely name-drops the command.
- *   - `COMMAND_TOPIC_PAGES` -- the command is documented inside a page covering
- *     a broader topic, with the reason recorded. Checked by the page's own
- *     FRONTMATTER naming the command, plus a structural refusal of the hub.
- *   - `UNDOCUMENTED` -- shipped with no documentation, with the reason recorded.
- *
- * HOW A TOPIC CLAIM IS CHECKED, AND WHY NOT BY A BODY MENTION. A body mention
- * decides nothing here: a command is named in the body of most of the
- * navigation-listed pages, `/getting-started` and `/troubleshooting` among
- * them, and neither of those is any command's documentation. Either would
- * satisfy a mention check for every topic mapping, so one could be repointed
- * there and stay green -- exactly the regression this fence is for, a dedicated
- * page deleted and its mapping quietly moved somewhere the command merely gets
- * discussed. An earlier revision refused the CLI Reference hub as a target and
- * claimed that removed the class; it removed one destination out of dozens, and
- * the claim was the more serious error.
- *
- * The evidence is the page's FRONTMATTER instead: its own `title` or
- * `description` must name `cdkd <command>`, matched at a word boundary so an
- * inflected verb does not qualify (`How cdkd deploys CDK apps` contains the
- * substring `cdkd deploy`, and Core Concepts is written exactly that way). That
- * is the page declaring the command to be part of its subject rather than
- * something it happens to mention.
- *
- * That it DISCRIMINATES is asserted rather than asserted-in-prose, by
- * `NON_DOCUMENTING_PAGES` below. Three review rounds each found a wrong count
- * in a hand-maintained figure here -- the last one counting Core Concepts among
- * the qualifying pages in the same sentence that introduced the word boundary
- * to reject it. A fourth recount would have been the same mistake again, so the
- * figures are gone and the property they described is a test.
- *
- * The hub is ALSO refused structurally, not left to the frontmatter rule. Its
- * description names no command today, so the rule happens to reject it -- but
- * that is a fact about current wording, and a hub description listing the
- * commands it indexes would re-qualify it. The refusal is the invariant; the
- * frontmatter rule is what generalises it to every other page.
- *
- * WHAT THIS DOES NOT PROVE:
- *
- *   - That a page documents a command WELL, or covers its flags. The H1 check
- *     proves a page is titled after the command; the frontmatter check proves a
- *     topic page declares the command part of its subject. Neither grades the
- *     prose, and neither can tell a thorough page from a stub.
- *   - That a topic mapping points at the BEST page for the command. Several
- *     commands have more than one page whose frontmatter names them -- `local`
- *     its subcommand pages, `deploy` its other flag-family pages, `destroy` the
- *     orphan comparison -- so a mapping could be swapped between them and stay
- *     green. Those pages do document the command, so this is a worse-page risk
- *     rather than the no-page one this fence is for.
- *   - That an `UNDOCUMENTED` reason is still TRUE beyond the narrow check
- *     below: nothing re-reads the pages its prose describes, so a reason can
- *     go stale in every way except the command acquiring a page of its own.
- *   - Anything about SUBCOMMANDS. `cdkd state *`, `cdkd local *` and
- *     `cdkd events prune` are out of scope, so one of those can still ship
- *     undocumented -- the same class as the `migrate` incident, one level down.
- *     Widening to subcommands is a separate change.
- */
 const repoRoot = join(import.meta.dirname, '..', '..', '..');
 const DOCS_CONFIG = join(repoRoot, 'docs', '_site', 'vite.config.ts');
 
-/** The hub. Refused as a topic-page target regardless of its wording. */
 const HUB_PAGE = '/cli-reference';
 
-/**
- * Pages linked from the hub's own index of per-command reference pages.
- *
- * That index is a second hand-maintained list, and nothing fenced it: this
- * change had to add its `cdkd force-unlock` line by hand, one level over from
- * the omission the whole fence exists to catch. Checked one way only -- every
- * mapped `/cli-*` page must be indexed -- because the index legitimately holds
- * pages that are not commands (`cli-deploy-tuning`, `cli-deploy-safety` are
- * deploy's other flag families).
- */
+/** One-way check on purpose: the hub index also lists pages that are not commands. */
 function hubIndexedPages(): Set<string> {
   const file = docFileFor(HUB_PAGE);
   const text = readFileSync(file, 'utf8');
@@ -131,28 +25,8 @@ function hubIndexedPages(): Set<string> {
 }
 
 /**
- * Pages that discuss commands at length without being any one command's
- * documentation. None of them may qualify as a topic page for any command that
- * HAS a topic mapping -- the check iterates `COMMAND_TOPIC_PAGES`, deliberately
- * not the reference commands, whose stronger H1 claim these pages cannot meet
- * anyway.
- *
- * This is the discrimination claim as an assertion. Body mentions cannot tell
- * these apart from a real topic page, so what makes the frontmatter rule worth
- * having is exactly that these are rejected by it. Core Concepts is the near
- * miss: its description reads "How cdkd deploys CDK apps", which a substring
- * match accepts and the word boundary rejects. The others each name every topic
- * command somewhere in their bodies while documenting none of them.
- *
- * The HUB is deliberately NOT in this list, even though it is the same kind of
- * page. It is refused structurally by the topic check, and the header says that
- * refusal exists precisely because a hub description listing the commands it
- * indexes WOULD otherwise re-qualify it. Listing it here would make that reword
- * a test failure and contradict the reason the structural refusal is there.
- *
- * A page can leave this list -- if one of them genuinely becomes a command's
- * documentation, moving it out and into `COMMAND_TOPIC_PAGES` is the intended
- * resolution, not a workaround.
+ * The hub is deliberately absent: the topic check refuses it structurally, and a reworded hub
+ * description must not fail here.
  */
 const NON_DOCUMENTING_PAGES: readonly string[] = [
   '/getting-started',
@@ -161,12 +35,6 @@ const NON_DOCUMENTING_PAGES: readonly string[] = [
   '/concepts',
 ];
 
-/**
- * Command -> the navigation path of ITS OWN reference page.
- *
- * The path is the site path as written in `docs/_site/vite.config.ts` (`/cli-gc`),
- * which maps to `docs/<path>.md`. Each page's H1 must be `# cdkd <command>`.
- */
 const COMMAND_REFERENCE_PAGES: Readonly<Record<string, string>> = {
   bootstrap: '/cli-bootstrap',
   diff: '/cli-diff',
@@ -184,10 +52,6 @@ const COMMAND_REFERENCE_PAGES: Readonly<Record<string, string>> = {
   synth: '/cli-synth',
 };
 
-/**
- * Command -> a page covering a broader topic that documents the command inside
- * it, with the reason its material is not on a page of its own.
- */
 const COMMAND_TOPIC_PAGES: Readonly<Record<string, { path: string; reason: string }>> = {
   deploy: {
     path: '/cli-deploy',
@@ -221,61 +85,17 @@ const COMMAND_TOPIC_PAGES: Readonly<Record<string, { path: string; reason: strin
   },
 };
 
-/**
- * Commands shipped with no documentation page, each with the reason. An entry
- * here is a decision on the record, not a free pass -- adding one should be as
- * visible in review as adding a command.
- */
 const UNDOCUMENTED: Readonly<Record<string, string>> = {
-  // EMPTY, and that is the goal state rather than an oversight. Every
-  // registered command now has a page or a topic page. The last three entries
-  // left within a day of each other: `list` and `synth` gained reference pages
-  // (go-to-k/cdkd#2577), and `migrate` was REMOVED as a command
-  // (go-to-k/cdkd#2572) rather than documented.
-  //
-  // Keep the map. It is one of the three structures the assertions below read,
-  // so deleting it would turn "every command is documented" from a checked
-  // claim into an unchecked one -- and the next command that ships without a
-  // page needs somewhere to record that decision.
+  // Empty is the goal state; keep the map for any command shipped without docs.
 };
 
-/**
- * Floors, so a parse that has gone blind cannot report green having compared
- * nothing. "The tree yielded no commands" and "every command is documented" are
- * the same pass without these. Both sit well below what the tree yields today,
- * with enough slack that an ordinary removal does not force a test edit, while
- * a total parse failure cannot clear them. They are backstops against a dead
- * parser, not measurements -- deliberately not tightened to the live counts,
- * which would make every ordinary docs change a test edit.
- */
+/** Backstops against a dead parser, kept well below the live counts; do not tighten them. */
 const MIN_COMMANDS = 15;
 const MIN_NAV_PATHS = 30;
 
 /**
- * The EXACT registered top-level command set, as a sorted literal.
- *
- * The floors above and the three structures below are both derived from
- * `buildProgram()`, so they move WITH the tree: adding or removing a command
- * shifts both sides of every comparison together, and nothing here says which
- * commands cdkd is supposed to ship. That gap is issue
- * [#2588](https://github.com/go-to-k/cdkd/issues/2588), found while removing
- * `cdkd migrate` ([#2572](https://github.com/go-to-k/cdkd/issues/2572)):
- * re-registering a removed command passes every assertion in this file as long
- * as it is also given an `UNDOCUMENTED` entry, and adding one there is a single
- * plausible-looking line.
- *
- * A literal fixes that in both directions. Adding a command is a deliberate
- * one-line edit here with a reviewer looking at it; REMOVING one is the same,
- * which is the direction a derived comparison can never notice.
- *
- * Deliberately NOT the union of the three structures: `UNDOCUMENTED` is empty
- * as of #2572, so a union-based pin would assert nothing about a command that
- * ships undocumented -- the case this file exists for. It is keyed on what
- * commander DISPATCHES, so `list`'s `ls` alias is absent (an alias is not a
- * command; `src/cli/index.ts`'s `SUBCOMMANDS` is the set that needs aliases,
- * pinned separately in `tests/unit/cli/subcommand-reorder-population.test.ts`).
- * `help` is commander's auto-generated command and is filtered by
- * `topLevelCommandNames`.
+ * Literal on purpose: sets derived from buildProgram() cannot notice an added or removed command.
+ * Aliases are omitted.
  */
 const REGISTERED_COMMANDS: readonly string[] = [
   'bootstrap',
@@ -299,61 +119,21 @@ const REGISTERED_COMMANDS: readonly string[] = [
   'synth',
 ];
 
-/**
- * Floors on the two CHECKED structures, and on the decoy list.
- *
- * Without them a command can be moved from a checked structure into
- * `UNDOCUMENTED` with a plausible reason, and the assertions that would have
- * inspected its page stop having anything to inspect while every test stays
- * green -- the same collapse the parser floors guard, reached by editing the
- * data instead of breaking the parse. `NON_DOCUMENTING_PAGES` needs one for the
- * same reason: emptied, its loop runs zero times and the discrimination claim
- * the header rests on becomes silently unasserted.
- */
 const MIN_REFERENCE_PAGES = 8;
 const MIN_TOPIC_PAGES = 3;
 const MIN_NON_DOCUMENTING_PAGES = 4;
 
-/** The hub section that indexes the per-command reference pages. */
 const HUB_INDEX_HEADING = '## CLI reference pages';
 
-/** The minimum length of a recorded reason, in either structure that takes one. */
 const MIN_REASON_LENGTH = 20;
 
-/**
- * Every top-level command name, aliases excluded (an alias resolves to the same
- * page as the name it aliases).
- *
- * Deliberately unfiltered otherwise. Commander's built-in `help` is NOT in this
- * tree -- it is created lazily and never added to `.commands` (measured) -- and
- * cdkd hides no top-level command today. If either changes, this fence demands
- * an entry for the newcomer, which is the right outcome: hiding a command from
- * `--help` is a decision about discoverability, and whether it also gets a page
- * is a decision worth making explicitly rather than by omission.
- */
 function topLevelCommandNames(): string[] {
   return buildProgram().commands.map((c) => c.name());
 }
 
 /**
- * Every `path: '/x'` entry inside the hand-authored `navigation` array.
- *
- * Scoped to that array, with both comment forms stripped first: a whole-file
- * scan would accept a `path:` in an example, and an unstripped one would accept
- * a commented-out entry -- either way reporting a page as reachable that the
- * built site does not link to. TRAILING comments are stripped as well as
- * whole-line ones: `{ ..., path: '/x' }, // was path: '/old'` would otherwise
- * put `/old` into the set and let a stale mapping pass. The `[^:]` guard keeps
- * a `://` in a future URL from being read as the start of one. Line comments were the spelling a review caught;
- * block comments are the same defect one spelling over. Line comments are
- * dropped FIRST, because a `/*` written inside one would otherwise open a
- * spurious block and swallow the real entries after it. The captured region
- * holds no comment of either form today, so the ordering is a guard against a
- * shape the config does not yet have rather than one it does -- which is why
- * the ordering is probed rather than described with a citation. The path
- * pattern is deliberately permissive (`[^']+`) so a future nested path is READ
- * and then judged by the existence check, rather than skipped and then reported
- * as missing from the navigation -- a true failure with a misleading reason.
+ * Strip line comments before block ones (a `/*` inside one would swallow entries); `[^:]` spares
+ * `://`.
  */
 function navPaths(): Set<string> {
   expect(
@@ -379,38 +159,21 @@ function navPaths(): Set<string> {
   return new Set([...uncommented.matchAll(/path:\s*'([^']+)'/g)].map((m) => m[1] as string));
 }
 
-/** `/cli-gc` -> `docs/cli-gc.md`. */
 function docFileFor(navPath: string): string {
   return join(repoRoot, 'docs', `${navPath.slice(1)}.md`);
 }
 
-/**
- * Does this text name the command, at a word boundary?
- *
- * The boundary is load-bearing: `docs/concepts.md`'s description reads "How
- * cdkd deploys CDK apps", which CONTAINS the substring `cdkd deploy` -- so a
- * plain `includes` would let the `deploy` mapping be repointed at Core Concepts
- * and stay green.
- */
+/** The word boundary matters: "How cdkd deploys CDK apps" must not count as naming `cdkd deploy`. */
 function namesCommand(text: string, command: string): boolean {
   const escaped = command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`cdkd ${escaped}\\b`).test(text);
 }
 
-/** The page's frontmatter block, or `null` when it has none. */
 function frontmatterOf(file: string): string | null {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(file, 'utf8'));
   return m ? (m[1] as string) : null;
 }
 
-/**
- * The page's first `# ` heading, or `null` when it has none.
- *
- * Fenced blocks are removed first: a shell example's `# comment` is not a
- * heading, and `docs/cli-reference.md` already contains one (`# or`, inside a
- * bash fence). It is harmless there -- the real H1 comes earlier -- but a page
- * whose fence preceded its H1 would be read wrong.
- */
 function h1Of(file: string): string | null {
   const body = readFileSync(file, 'utf8').replace(/^```[\s\S]*?^```/gm, '');
   const m = /^# (.+)$/m.exec(body);
@@ -464,9 +227,6 @@ describe('docs command/nav coverage', () => {
   });
 
   it('rejects an inflected verb as a frontmatter mention', () => {
-    // Pinned here rather than only through `docs/concepts.md`, whose description
-    // is the tree's one witness for the boundary: rewording that page would
-    // leave the load-bearing arm of `namesCommand` unfalsifiable.
     expect(namesCommand('How cdkd deploys CDK apps without CloudFormation', 'deploy')).toBe(false);
     expect(namesCommand('Deploy-time flags for cdkd deploy.', 'deploy')).toBe(true);
     expect(namesCommand('cdkd force-unlock clears a stale lock', 'force-unlock')).toBe(true);
@@ -654,10 +414,6 @@ describe('docs command/nav coverage', () => {
       .filter(([, reason]) => reason.trim().length < MIN_REASON_LENGTH)
       .map(([name]) => `${name}: no reason recorded`)
       .concat(
-        // The reason says the command has no page of its own. Nothing else
-        // re-reads the prose, so at least check the one claim every entry
-        // makes: if `docs/cli-<command>.md` now exists, the entry is a lie and
-        // the command belongs in COMMAND_REFERENCE_PAGES.
         Object.keys(UNDOCUMENTED)
           .filter((name) => existsSync(docFileFor(`/cli-${name}`)))
           .map((name) => `${name}: docs/cli-${name}.md now exists, so the entry is stale`)

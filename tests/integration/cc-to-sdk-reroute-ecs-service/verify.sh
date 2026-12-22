@@ -1,31 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd sticky-CC -> SDK re-route integ for AWS::ECS::Service (issue 5654).
-#
-# Admission evidence for the type's `'sdk-coverage'` sticky exemption, the
-# first whose ids DIFFER between the layers: Cloud Control records
-# `<serviceArn>|<cluster>`, the SDK provider the bare service ARN, and the
-# entry's declared normalizer keeps the ARN part on the flip. Phases:
-# deploy on the SDK route -> force the service onto Cloud Control
-# (--recreate-via-cc-api) and see the composite id -> the plan announces the
-# return -> --pin-cc-api declines it -> redeploy with a real change: the record
-# flipped to 'sdk', its id is the composite's ARN part and the live ARN, the
-# service was not replaced (createdAt kept), the update reached AWS -> no
-# drift -> destroy.
 
 set -euo pipefail
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -46,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcToSdkRerouteEcsServiceExample"
@@ -56,8 +35,6 @@ LOGICAL_ID=""
 CLUSTER=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The state record for the resource under test. A guessed key would make every
-# assertion below read `null` and pass vacuously, so an empty match hard-fails.
 record() { # usage: record <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -73,12 +50,10 @@ output() { # usage: output <OutputKey>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg k "$1" '.outputs[$k]'
 }
 
-# What AWS holds for the service: one JSON object, or a hard FAIL. A guessed
-# cluster or a wrong id answers with `failures`, never a service.
 describe_service() { # usage: describe_service <service-arn>
   local out
-  # `|| return 1`: errexit is cleared inside the callers' `$( )`, and their
-  # pipefail turns this status into the run's failure.
+  # `|| return 1`: errexit is cleared inside the callers' `$( )`; their pipefail turns this into a
+  # failure.
   out=$(aws ecs describe-services --cluster "${CLUSTER}" --services "$1" --region "${REGION}" --output json) || return 1
   printf '%s' "${out}" | jq -e '.services[0] | select(.status == "ACTIVE")' 2>/dev/null || {
     echo "FAIL: no ACTIVE service $1 in ${CLUSTER}: ${out}" >&2
@@ -91,9 +66,8 @@ assert_min_healthy() { # usage: assert_min_healthy <phase> <service-arn> <expect
   [ "${got}" = "$3" ] || { echo "FAIL: ${1}: the service holds minimumHealthyPercent ${got}, expected $3" >&2; exit 1; }
 }
 
-# ECS answers a deleted service or cluster with rc 0 and an INACTIVE status or
-# a MISSING failure, never a not-found error, so the canonical gone_probe
-# cannot read it. Same contract: 0 gone, 1 present, hard FAIL undetermined.
+# ECS answers a deleted service/cluster with rc 0 (INACTIVE or MISSING), so gone_probe cannot read
+# it.
 ecs_gone_probe() { # usage: ecs_gone_probe service <cluster> <arn> | cluster <cluster>
   local out state rc
   if [ "$1" = "service" ]; then
@@ -126,7 +100,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -148,8 +121,6 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# `--recreate-via-cc-api` validates its argument against the template's own
-# logical ids, so the id is read from the synth template, never guessed.
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
@@ -178,15 +149,12 @@ env CDKD_TEST_PHASE=seed \
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: after --recreate-via-cc-api the record says provisionedBy=${LAYER1}, expected cc-api. Every assertion below would be vacuous." >&2; exit 1; }
-# THE MEASURED FORM: Cloud Control records `<serviceArn>|<cluster>`. Were it
-# the bare ARN, this type would need no normalizer and the arm below would
-# not exercise it.
+# Cloud Control records `<serviceArn>|<cluster>`; the SDK provider records the bare service ARN.
 P1_ARN="${P1%%|*}"
 P1_CLUSTER="${P1#*|}"
 [ "${P1_ARN}" != "${P1}" ] || { echo "FAIL: Cloud Control recorded ${P1}, expected the <serviceArn>|<cluster> composite" >&2; exit 1; }
 [[ "${P1_ARN}" =~ ${ARN_RE} ]] || { echo "FAIL: the composite's first segment ${P1_ARN} is not a long-format service ARN" >&2; exit 1; }
 [ "${P1_CLUSTER}" = "${CLUSTER}" ] || { echo "FAIL: the composite's cluster segment is ${P1_CLUSTER}, expected ${CLUSTER}" >&2; exit 1; }
-# IDENTITY WITNESS. A recreate mints a new service, so its ARN must change.
 [ "${P1_ARN}" != "${P0}" ] || { echo "FAIL: the recreate kept the ARN (${P0}); it was not recreated" >&2; exit 1; }
 LIVE_ARN=$(describe_service "${P1_ARN}" | jq -r '.serviceArn')
 [ "${LIVE_ARN}" = "${P1_ARN}" ] || { echo "FAIL: the live service ARN is ${LIVE_ARN}, the composite names ${P1_ARN}" >&2; exit 1; }
@@ -198,8 +166,8 @@ aws ecs wait services-stable --cluster "${CLUSTER}" --services "${P1_ARN}" --reg
 ROLLOUT=$(describe_service "${P1_ARN}" | jq -er '.deployments[] | select(.status == "PRIMARY") | .id | select(length > 0)')
 
 echo "==> Phase 3: the plan ANNOUNCES the return"
-# `pinned`, not `flip`: the seed already declares flip's value, and cdkd diff
-# renders the routing token only on a changed resource.
+# `pinned`, not `flip`: flip matches seed, and cdkd diff shows the routing token only on a changed
+# resource.
 DIFF_OUT=$(env CDKD_TEST_PHASE=pinned \
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)
 grep -q 'returning to SDK provider' <<<"${DIFF_OUT}" || {
@@ -220,7 +188,6 @@ env CDKD_TEST_PHASE=pinned \
 LAYER_PINNED=$(record '.provisionedBy')
 [ "${LAYER_PINNED}" = "cc-api" ] || { echo "FAIL: --pin-cc-api did not hold the service on Cloud Control (provisionedBy=${LAYER_PINNED})" >&2; exit 1; }
 [ "$(record '.physicalId')" = "${P1}" ] || { echo "FAIL: the pinned deploy changed the id" >&2; exit 1; }
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_min_healthy "phase 4 (CC update)" "${P1_ARN}" 100
 [ "$(record '.properties | has("ForceNewDeployment")')" = false ] || { echo "FAIL: phase 4 kept the rollout trigger in state" >&2; exit 1; }
 [ "$(describe_service "${P1_ARN}" | jq -er '.deployments[] | select(.status == "PRIMARY") | .id')" = "${ROLLOUT}" ] || { echo "FAIL: phase 4 started a new deployment on trigger removal" >&2; exit 1; }
@@ -251,8 +218,6 @@ assert_min_healthy "phase 5 (SDK update)" "${P2}" 50
 echo "    OK: id ${P2} (the SDK form), record flipped to sdk, updated in place, Ref / GetAtt intact"
 
 echo "==> Phase 6: no drift on the flipped record"
-# Both: rc 0 alone would also pass a read that missed the resource, so the
-# report must place it in the clean bucket.
 DRIFT_JSON=$(mktemp)
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \

@@ -20,9 +20,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-// Issue #4639: `CreateTable` goes through a dedicated client built in the
-// shared client's region. Route that one to the shared double, so `mockSend`
-// still sees every call; any other region keeps the real class.
+// CreateTable uses a dedicated client in the shared region; route that region to the shared mock.
 vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-dynamodb')>();
   const { getAwsClients } = await import('../../../src/utils/aws-clients.js');
@@ -34,32 +32,8 @@ vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
   };
 });
 
-// Mock `@aws-sdk/client-application-auto-scaling` (issue #2081) — note the
-// hyphen in `auto-scaling`, which does NOT match the `application-autoscaling`
-// service name in the endpoint host. `DynamoDBGlobalTableProvider`
-// builds its OWN `new ApplicationAutoScalingClient({ region })` for the
-// capacity-target reconciliation (`getLocalAutoScalingClient` /
-// `getRegionalAutoScalingClient` / `readAutoScalingSettings`), so the
-// `src/utils/aws-clients.js` mock above — which only supplies `dynamoDB` —
-// never reaches it. Any test whose template carries a
-// `*CapacityAutoScalingSettings` block therefore issued REAL
-// `application-autoscaling` calls against whatever account the runner is
-// authenticated to.
-//
-// The calls are mocked to SUCCEED, against a table with NOTHING registered
-// yet. That state is deliberately chosen to be observationally identical to the
-// pre-fence behaviour while dropping its noise: `readAutoScalingSettings`
-// returns `null` on an empty `ScalableTargets` list exactly as it does on a
-// thrown error, and `probeExistingAutoScalingTargets` re-asserts every target
-// either way — so nothing these tests assert on moves, but the provider no
-// longer takes the best-effort "Could not register auto-scaling target" WARN
-// branch that a failing client would push it down. The reconciliation is an
-// idempotent upsert, so an unregistered table is the ordinary shape for it.
-//
-// Responses are keyed on the command class and carry the fields the provider
-// actually reads (`ScalableTargets` / `ScalingPolicies` / `NextToken`); the
-// write verbs return their real ARN-bearing shapes even though nothing reads
-// them.
+// The provider builds its own Application Auto Scaling client, which the aws-clients mock misses;
+// unmocked, it calls real AWS.
 const autoScalingSend = vi.hoisted(() =>
   vi.fn(async (command: { constructor: { name: string } }) => {
     switch (command.constructor.name) {
@@ -116,28 +90,6 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 const RESOURCE_TYPE = 'AWS::DynamoDB::GlobalTable';
 const TABLE_NAME = 'my-test-table-xxx';
 
-/**
- * The TOP-LEVEL half of the `??` defaulting class (issue #1513), on the one
- * site that issue left open — `dynamodb-globaltable-provider.ts` was owned by
- * a parallel lane when the rest of the per-site sweep shipped in PR #1524.
- *
- * `BillingMode ?? 'PAY_PER_REQUEST'` reads correctly and is wrong for a
- * present-but-unusable value: `BillingMode: null` (an `Fn::If` the resolver
- * could not resolve, a hand-authored L1 typo) substitutes ON-DEMAND on a
- * template that says PROVISIONED, and every `ProvisionedThroughput` block
- * below is then dropped by the billing gate with only a diagnostic to show
- * for it.
- *
- * Per-site decisions, following the precedent PR #1524 recorded:
- *
- * - `BillingMode` is ENUM-valued, so it does NOT take `coerceNumber` — a
- *   number here is a template bug, not the unquoted-YAML scalar CFn coerces.
- * - THROW on a template-path create, WARN on a state replay (`replayWarn`) and
- *   on the update path, which is a replay path unconditionally.
- * - The `previousProperties` sibling stays unguarded: that side comes from
- *   cdkd STATE, and refusing a value an older binary recorded would make the
- *   stack permanently un-updatable with no template-side remedy.
- */
 describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () => {
   let provider: DynamoDBGlobalTableProvider;
 
@@ -159,15 +111,10 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
 
   const createCommandNames = () => mockSend.mock.calls.map((c) => c[0].constructor.name);
 
-  // ─── CREATE: refuse ────────────────────────────────────────────────────
-
   it.each([
     ['null', null, 'null'],
     ['a blank string', '', 'a blank string'],
     ['a number', 5, 'a number'],
-    // Split by issue #3032: the fixture here was an INTRINSIC labelled "an
-    // object", so the plain-object case had no row at all. They now refuse
-    // with different detail text -- the intrinsic names its cause.
     [
       'an unresolved intrinsic',
       { Ref: 'Unresolved' },
@@ -188,17 +135,12 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
         )
       );
 
-      // The refusal must land BEFORE CreateTable, never after a real table
-      // exists — the whole point of a pre-flight refusal.
       expect(createCommandNames()).not.toContain('CreateTableCommand');
     }
   );
 
   it('surfaces the create refusal as a ProvisioningError, not a bare Error', async () => {
     activeTable();
-    // The read sits OUTSIDE `create()`'s try, so an unwrapped throw would
-    // escape untyped into the deploy engine's retry loop — same treatment as
-    // the sibling `StreamSpecification` guard in the same method.
     const err = await provider
       .create('MyTable', RESOURCE_TYPE, { ...baseProps, BillingMode: null })
       .catch((e: unknown) => e);
@@ -212,8 +154,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
       provider.create('MyTable', RESOURCE_TYPE, { ...baseProps, BillingMode: null })
     ).rejects.toThrow(/Omit the field entirely to use the default \(PAY_PER_REQUEST\)/);
   });
-
-  // ─── CREATE: still default / pass through ──────────────────────────────
 
   it('still defaults an ABSENT BillingMode to PAY_PER_REQUEST', async () => {
     activeTable();
@@ -249,21 +189,12 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
       (c) => c[0].constructor.name === 'CreateTableCommand'
     );
     expect(createCall?.[0].input.BillingMode).toBe('PROVISIONED');
-    // The billing gate must NOT have dropped the provisioned block — that is
-    // the consequence the guard exists to prevent, so assert it positively.
     expect(createCall?.[0].input.ProvisionedThroughput).toBeDefined();
   });
-
-  // ─── CREATE: state replay downgrades to a warning ──────────────────────
 
   it('WARNS instead of throwing when the create is a state replay', async () => {
     activeTable();
 
-    // `rollback-executor/replay-reverse-replacement.ts`'s reverse-replacement arm revives the OLD
-    // resource from `previousState.properties`. A record written by an older
-    // binary can carry the malformed value this guard refuses, and the user
-    // has no template-side remedy for a state record — so the refusal must
-    // downgrade, per the `CreateContext.replayingState` contract.
     await expect(
       provider.create(
         'MyTable',
@@ -285,9 +216,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('keeps the refusal when the context is present but carries no replay flag', async () => {
     activeTable();
 
-    // `replayWarn` tests `=== true`, so an empty context bag is an ordinary
-    // create. Pinned so a future `!== false` refactor cannot silently turn
-    // every context-carrying create into a warn.
     await expect(
       provider.create('MyTable', RESOURCE_TYPE, { ...baseProps, BillingMode: null }, {})
     ).rejects.toThrow(/AWS::DynamoDB::GlobalTable BillingMode must be a non-empty string/);
@@ -296,11 +224,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('passes a non-canonical enum spelling through, by design', async () => {
     activeTable();
 
-    // The guard is a SHAPE guard, not an enum validator: `requireConfigString`
-    // only requires a non-blank string and does not trim. So 'provisioned'
-    // reaches AWS verbatim and AWS rejects it — which is the intended division
-    // of labour, but worth pinning because every comment here calls the field
-    // "enum-valued" and a reader could assume membership is checked.
     await provider.create('MyTable', RESOURCE_TYPE, {
       ...baseProps,
       BillingMode: 'provisioned',
@@ -315,8 +238,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('keeps the refusal on an ordinary template-path create that passes a context', async () => {
     activeTable();
 
-    // An explicit `replayingState: false` is an ordinary deploy, not a replay
-    // — the downgrade is opt-in, so the guard must still fire.
     await expect(
       provider.create(
         'MyTable',
@@ -327,16 +248,9 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
     ).rejects.toThrow(/AWS::DynamoDB::GlobalTable BillingMode must be a non-empty string/);
   });
 
-  // ─── UPDATE: warn, never throw ─────────────────────────────────────────
-
   it('WARNS and falls back on update rather than stranding a rollback replay', async () => {
     activeTable();
 
-    // `rollback-executor.ts` replays a revert via
-    // `provider.update(..., previousState.properties, ...)`, so the DESIRED
-    // bag an update sees can itself be a historical state record. A hard
-    // refusal there would make the resource not merely un-updatable but
-    // UN-ROLLBACKABLE, with only a hand-edit of state.json as a remedy.
     await expect(
       provider.update(
         'MyTable',
@@ -356,10 +270,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('leaves the PREVIOUS side unguarded, so a malformed state record still deploys', async () => {
     activeTable();
 
-    // The previous side comes from cdkd STATE, never from the template.
-    // Guarding it would make a stack whose state an older binary wrote
-    // permanently undeployable — editing the CDK code does not help, because
-    // the previous side stays malformed until a deploy succeeds.
     await expect(
       provider.update(
         'MyTable',
@@ -378,13 +288,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('an UNUSABLE desired value must NOT flip a live PROVISIONED table to on-demand', async () => {
     activeTable();
 
-    // The consequential arm, and the one the first version of this suite
-    // missed: with `previous === desired` there is no flip to observe at all,
-    // so a wrong fallback was invisible. Before the guard existed the junk
-    // value reached `UpdateTable` and AWS REJECTED it — billing unchanged.
-    // Defaulting to PAY_PER_REQUEST would instead make the flip REAL, tearing
-    // down the write scalable target and every per-GSI capacity setting on a
-    // production table with only a warn.
     await provider.update(
       'MyTable',
       TABLE_NAME,
@@ -399,12 +302,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
       .filter((c) => c[0].input.BillingMode !== undefined);
     expect(billingUpdates).toHaveLength(0);
 
-    // "the mode this update compared against", not "the table's current mode":
-    // for an ABSENT recorded previous that value is the create-path default and
-    // was never checked against AWS, so the stronger wording would assert a
-    // mode the table may not have (issue #1683 review). The sibling
-    // `AWS::DynamoDB::Table` provider keeps its own wording; only this arm's
-    // ABSENT branch became reachable through a dropped key.
     expect(childLogger.warn).toHaveBeenCalledWith(
       expect.stringContaining('The mode this update compared against (PROVISIONED) is kept')
     );
@@ -413,8 +310,6 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
   it('an ABSENT desired value keeps the live mode, as CloudFormation does (#7538)', async () => {
     activeTable();
 
-    // CloudFormation keeps a PROVISIONED table PROVISIONED when the property is
-    // removed (A/B on go-to-k/cdkd#7538), so no billing UpdateTable goes out.
     await provider.update('MyTable', TABLE_NAME, RESOURCE_TYPE, { ...baseProps }, {
       ...baseProps,
       BillingMode: 'PROVISIONED',

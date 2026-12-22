@@ -1,116 +1,4 @@
-/**
- * Codegen + CI critic: what does each SDK provider's CREATE call send for a
- * property the template omits? (issue
- * [#7366](https://github.com/go-to-k/cdkd/issues/7366))
- *
- * THE GAP THIS CLOSES
- * -------------------
- * A template OMITS a property. CloudFormation's create handler sends a value
- * anyway, and an SDK provider that forwards the property as `undefined` either
- * has the create refused or gets a service default that differs from
- * CloudFormation's. Only the CREATE is affected (an update keeps the live
- * value), so an update-path audit cannot find it. Known instances: #1920
- * (Cognito `MfaConfiguration`) and #7365 (ECS Service `DesiredCount`).
- *
- * THE MECHANICAL HALF (GATED)
- * ---------------------------
- * For every type an SDK provider serves (`handledProperties` across
- * `src/provisioning/providers/**`), the provider's create operation(s) are
- * found ({@link createOperationsFor}), and every member the SDK model marks
- * REQUIRED on that operation's input is read off the installed
- * `@aws-sdk/client-<svc>` package's schema (the `<Operation>$` operation
- * schema's input structure: its 7th slot counts the required members, which
- * the serde model lists first). A required member is a SITE when the matching
- * top-level CloudFormation property (case-insensitive name match) is OPTIONAL
- * in `tests/fixtures/cfn-schemas/` (`definitionRequired['#top']`), or when no
- * CloudFormation property matches it at all: CloudFormation fills it, so the
- * provider must too. A member matching a CFn-REQUIRED property is no site (the
- * template always carries it) and is only counted.
- *
- * Every site needs a row in {@link SITE_CLASSIFICATION}:
- *   - `constant`     — the provider sends a constant when the property is absent;
- *   - `derived`      — the provider derives it (a generated physical name, the
- *                      logical id, another property, the deploying account), or
- *                      sends the call only when its source property is present;
- *   - `cfn-required` — CloudFormation requires a value by other means (a
- *                      renamed property it requires, a `oneOf`, a documented
- *                      condition), so a template omitting it does not deploy
- *                      under CloudFormation either;
- *   - `cfn-refuses`  — the provider sends nothing (or refuses before any call),
- *                      and a CloudFormation A/B showed CloudFormation refuses a
- *                      template omitting it too; the note quotes the refusal;
- *   - `cfn-same`     — the provider sends nothing, and a CloudFormation A/B
- *                      showed CloudFormation creates the same resource;
- *   - `unmeasured`   — the provider sends nothing (or refuses before any call)
- *                      and nothing documented says what CloudFormation sends:
- *                      a CloudFormation A/B decides it. The set is frozen by
- *                      `tests/unit/scripts/gen-sdk-create-defaults.test.ts`, so a
- *                      new one is a reviewed decision, not a way to pass the check.
- * A `cfn-refuses` / `cfn-same` row's note dates its measurement as
- * `CloudFormation A/B YYYY-MM-DD`; `--check` fails on one that does not.
- * cfn-verdict: sdk-create-defaults-cfn-refuses (dated in scripts/cfn-verdicts.ts, #8006)
- * Each row names an `evidence` literal that must appear (whitespace-collapsed)
- * in the provider unit's files that SEND the site's operation, so a row whose
- * code is deleted goes stale loudly. A site with no row is UNMAPPED.
- *
- * `--check` FAILS on an UNMAPPED site, on a type whose create operation cannot
- * be found and has no {@link CREATE_OPERATION_OVERRIDES} entry, on an override
- * or extra operation naming an operation the unit no longer sends (or one the
- * automatic rule already finds), on an unnamed create-verb send, on a classification row with no site or stale evidence, on a measured row with no date, and
- * on generated files that differ from what this script writes.
- *
- * THE MEASURED HALF (NOT GATED — A CANDIDATE LIST)
- * ------------------------------------------------
- * A conditionally required member (`desiredCount`: required only for a
- * `REPLICA` service) is OPTIONAL in the SDK model, so the gated half cannot
- * see it. The candidates are listed instead: every SDK-optional input member of
- * a mapped create operation whose matching CloudFormation property is optional
- * and has a CloudFormation-documented default in the pinned
- * `@aws-cdk/aws-service-spec` (a `defaultValue`, or a documentation sentence
- * naming a default). Each needs a CloudFormation A/B deploy; the ones already
- * settled carry their issue in {@link SETTLED_CANDIDATES}.
- *
- * BOUNDS
- * ------
- * - Only TOP-LEVEL members are audited; a required member nested inside a
- *   structure (`ChangeResourceRecordSets.ChangeBatch.Changes`) is not.
- * - The member <-> property match is by name. A renamed property
- *   (`PolicyDocument` -> `Policy`) shows as an unmatched site and is classified
- *   by hand; a same-spelled member that means something else is not detected.
- * - The create operation is found by NAME in the provider unit (the
- *   `<name>-provider.ts` file plus its `<name>/` directory), not by walking
- *   `create()`; an operation the unit sends from another method still counts.
- * - Evidence is a literal's PRESENCE in the sending files, not its use on this
- *   path: a literal a sending file repeats (`Engine: 'docdb'` on the create and
- *   the restore) keeps vouching after one copy is deleted. Pick a literal the
- *   site's own assignment spells (`roleName = generateResourceNameWithFallback(
- *   properties['RoleName']`), never a bare helper name.
- * - Every create path must be named: an automatic or overridden operation,
- *   plus {@link EXTRA_CREATE_OPERATIONS} (a restore, a read replica, a
- *   create-from-backup). `--check` fails on an operation a unit sends with a
- *   {@link CREATE_PATH_VERBS} verb that no mapping names and
- *   {@link NOT_A_CREATE_PATH} does not list. `Put` / `Add` / `Set` operations
- *   are outside that rule (most are configuration follow-ups), so a NEW create
- *   path spelled with one of them is not caught; and a follow-up's own
- *   required members are not audited, since it is sent only when its source
- *   property is present.
- * - The candidate column shows the spec's STRUCTURED `defaultValue` when the
- *   property has one, else `(documented)` when the documentation states a
- *   default in prose. Prose is never parsed for a value: a `(documented)`
- *   cell does NOT move when the default it describes changes, so the
- *   measured half reads the spec sentence for those. A structured default
- *   that holds only under a condition is shown as `(documented)` too
- *   ({@link CONDITIONAL_STRUCTURED_DEFAULTS}). A new SDK member or a changed
- *   structured default moves the table: a dependabot PR bumping the SDK or
- *   `@aws-cdk/aws-service-spec` regenerates it through `gen:all-matrices`, as
- *   it does `gen-getatt-attributes`'s.
- * - The classification is about the PROVIDER's code; whether the value it
- *   sends equals CloudFormation's is the reviewer's reading, recorded in the
- *   row's note.
- *
- *   node --experimental-strip-types scripts/gen-sdk-create-defaults.ts          # regenerate
- *   node --experimental-strip-types scripts/gen-sdk-create-defaults.ts --check  # critic
- */
+/** cfn-verdict: sdk-create-defaults-cfn-refuses (dated in scripts/cfn-verdicts.ts, #8006) */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -129,11 +17,6 @@ const OUT_MD = resolve(repoRoot, 'docs/_generated/sdk-create-defaults.md');
 
 const rel = (p: string): string => relative(repoRoot, p).split(sep).join('/');
 
-/**
- * The verbs a create operation starts with. The automatic rule takes an
- * operation the unit sends named `<Verb><Resource>`, `<Verb><Resource>s` or
- * `<Verb><Resource>es`, where `<Resource>` is the type's last segment.
- */
 export const CREATE_VERBS: readonly string[] = [
   'Create',
   'Put',
@@ -150,11 +33,6 @@ export type CreateOperationOverride =
   | { readonly operations: readonly string[]; readonly reason: string }
   | { readonly none: string };
 
-/**
- * Types whose create operation the automatic rule does not find (or finds
- * wrongly). `operations` names the operation(s) the provider's create sends;
- * `none` says why there is no SDK create call to audit.
- */
 export const CREATE_OPERATION_OVERRIDES: ReadonlyMap<string, CreateOperationOverride> = new Map<
   string,
   CreateOperationOverride
@@ -196,11 +74,6 @@ export const CREATE_OPERATION_OVERRIDES: ReadonlyMap<string, CreateOperationOver
   ['AWS::SQS::QueuePolicy', { operations: ['SetQueueAttributes'], reason: 'the policy is a queue attribute' }],
 ]);
 
-/**
- * Create paths a type has BESIDES its automatic or overridden operation: a
- * restore, a read replica, a create-from-backup, a create-with-tags. Each is
- * audited like the main create.
- */
 export const EXTRA_CREATE_OPERATIONS: ReadonlyMap<string, { readonly operations: readonly string[]; readonly reason: string }> = new Map([
   ['AWS::CloudFront::Distribution', { operations: ['CreateDistributionWithTags'], reason: 'the create when Tags are declared' }],
   ['AWS::DocDB::DBCluster', { operations: ['RestoreDBClusterFromSnapshot', 'RestoreDBClusterToPointInTime'], reason: 'SnapshotIdentifier / RestoreType' }],
@@ -216,22 +89,8 @@ export const EXTRA_CREATE_OPERATIONS: ReadonlyMap<string, { readonly operations:
   ],
 ]);
 
-/**
- * The verbs that START a resource. Every operation a provider unit sends with
- * one of them must be named by a mapping of that unit (automatic, override or
- * {@link EXTRA_CREATE_OPERATIONS}) or listed in {@link NOT_A_CREATE_PATH}, so a
- * new create path cannot go unaudited. `Put` / `Add` / `Set` are left out: most
- * of those are configuration follow-ups.
- */
 export const CREATE_PATH_VERBS = /^(Create|Run|Register|Allocate|Request|Import|Publish|Restore|Copy|Clone|Subscribe)/;
 
-/**
- * Operations a provider sends with a {@link CREATE_PATH_VERBS} verb that do not
- * create the resource itself: a follow-up the create sends only when its own
- * source property is present, or an update-path call. Keyed `<unit> <Operation>`,
- * so an exemption covers that one unit: another unit sending the same
- * operation as its own create is still flagged.
- */
 export const NOT_A_CREATE_PATH: ReadonlyMap<string, string> = new Map([
   ['src/provisioning/providers/ec2-provider.ts CreateAssociation', 'EC2 instance SsmAssociations follow-up'],
   ['src/provisioning/providers/s3-bucket-provider.ts CreateBucketMetadataConfiguration', 'S3 MetadataConfiguration follow-up'],
@@ -253,9 +112,7 @@ export const NOT_A_CREATE_PATH: ReadonlyMap<string, string> = new Map([
 
 export type SiteKind = 'constant' | 'derived' | 'cfn-required' | 'cfn-refuses' | 'cfn-same' | 'unmeasured';
 
-/** The kinds a CloudFormation A/B settled: their note must carry its date. */
 export const MEASURED_KINDS: ReadonlySet<SiteKind> = new Set<SiteKind>(['cfn-refuses', 'cfn-same']);
-/** The phrase a measured note dates its A/B with (`CloudFormation A/B 2026-11-30`). */
 const MEASURED_DATE = /\bCloudFormation A\/B 20\d\d-\d\d-\d\d\b/;
 
 export interface SiteClassification {
@@ -265,10 +122,6 @@ export interface SiteClassification {
   readonly note: string;
 }
 
-/**
- * One row per site, keyed `<Type> <Operation>.<member>`. A site with no row is
- * UNMAPPED and fails `--check`.
- */
 export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new Map<
   string,
   SiteClassification
@@ -831,19 +684,10 @@ export const SITE_CLASSIFICATION: ReadonlyMap<string, SiteClassification> = new 
   ],
 ]);
 
-/**
- * Structured `defaultValue`s that hold only under a condition the cell cannot
- * show, keyed `<Type>.<Property>`: they render as `(documented)`.
- */
 export const CONDITIONAL_STRUCTURED_DEFAULTS: ReadonlyMap<string, string> = new Map([
   ['AWS::ECS::Service.PlatformVersion', 'LATEST applies to the Fargate launch type only'],
 ]);
 
-/**
- * Measured-half candidates already settled, keyed `<Type> <Operation>.<member>`,
- * each naming the issue that settled it and how. Informational: it annotates
- * the candidate list and never gates.
- */
 export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, string>([
   [
     'AWS::RDS::DBCluster RestoreDBClusterToPointInTime.BackupRetentionPeriod',
@@ -932,23 +776,11 @@ export const SETTLED_CANDIDATES: ReadonlyMap<string, string> = new Map<string, s
   ],
 ]);
 
-// ---------------------------------------------------------------------------
-// Population
-// ---------------------------------------------------------------------------
-
 export interface ProviderUnit {
-  /** Repo-relative path of the unit's root file. */
   readonly unit: string;
   readonly types: readonly string[];
-  /** `<Operation>` -> SDK client package suffix (`ecs`), for each send. */
   readonly sends: ReadonlyMap<string, string>;
-  /** The unit's source, whitespace-collapsed. */
   readonly source: string;
-  /**
-   * `<Operation>` -> the whitespace-collapsed source of the unit files that
-   * send it. A site's evidence is looked for here first, so a literal the unit
-   * repeats in another type's file cannot vouch for this one.
-   */
   readonly sendSources?: ReadonlyMap<string, string>;
 }
 
@@ -984,7 +816,6 @@ export function loadProviderUnits(dir: string = PROVIDERS_DIR): ProviderUnit[] {
   return out;
 }
 
-/** The operations the automatic rule takes as `type`'s create. */
 export function autoCreateOperations(type: string, sends: ReadonlyMap<string, string>): string[] {
   const res = type.split('::')[2] ?? '';
   const names = new Set(
@@ -1006,7 +837,6 @@ export interface MappingFindings {
   readonly errors: string[];
 }
 
-/** {@link autoCreateOperations} plus {@link CREATE_OPERATION_OVERRIDES}, with staleness findings. */
 export function createOperationsFor(
   units: readonly ProviderUnit[],
   overrides: ReadonlyMap<string, CreateOperationOverride> = CREATE_OPERATION_OVERRIDES,
@@ -1090,8 +920,6 @@ export function createOperationsFor(
   for (const type of extras.keys()) {
     if (!seen.has(type)) errors.push(`${type}: extra create operations for a type no SDK provider serves`);
   }
-  // A create-verb send no mapping of its unit names, and that is not a
-  // declared follow-up, is a create path the audit does not see.
   const sentAnywhere = new Set<string>();
   for (const u of units) {
     const named = new Set(
@@ -1113,10 +941,6 @@ export function createOperationsFor(
   return { mappings: withExtras, errors };
 }
 
-// ---------------------------------------------------------------------------
-// SDK model + CFn schema
-// ---------------------------------------------------------------------------
-
 export interface InputShape {
   readonly name: string;
   readonly members: readonly string[];
@@ -1126,10 +950,8 @@ export interface InputShape {
 const requireFromRepo = createRequire(join(repoRoot, 'package.json'));
 
 /**
- * The input structure of `<operation>` in `@aws-sdk/client-<client>`, read off
- * the operation schema the package exports as `<operation>$`:
- * `[9, namespace, name, traits, () => input, () => output]`, the input being
- * `[3, namespace, name, traits, memberNames, memberSchemas, requiredCount?]`.
+ * Schema: `<op>$` = [9, ns, name, traits, () => input, () => output]; input = [3, ns, name,
+ * traits, members, schemas, requiredCount?].
  */
 export function loadInputShape(client: string, operation: string): InputShape {
   const mod = requireFromRepo(`@aws-sdk/client-${client}`) as Record<string, unknown>;
@@ -1164,17 +986,12 @@ export function loadCfnSchema(type: string, dir: string = FIXTURE_DIR): CfnSchem
 const matchProperty = (schema: CfnSchema, member: string): string | null =>
   schema.properties.find((p) => p.toLowerCase() === member.toLowerCase()) ?? null;
 
-// ---------------------------------------------------------------------------
-// Sites
-// ---------------------------------------------------------------------------
-
 export interface Site {
   readonly key: string;
   readonly type: string;
   readonly unit: string;
   readonly operation: string;
   readonly member: string;
-  /** The same-named CloudFormation property, or null when none matches. */
   readonly cfnProperty: string | null;
   readonly classification: SiteKind | 'unmapped';
   readonly evidence: string;
@@ -1213,21 +1030,9 @@ export interface Report {
   readonly candidates: readonly Candidate[];
 }
 
-/**
- * A documentation sentence that states a default VALUE ("The default is
- * false.", "Default: `0`", "If you don't specify ..."), not one that merely
- * mentions a default resource ("the default VPC", "default attributes").
- */
 export const DEFAULT_VALUE_PHRASE =
   /\b(default (value )?(is|of|was)\b|defaults? to\b|default:|(is|are) (the|used as the) default\b|is used by default|by default, (the|a|it)\b|if (you )?(do not|don't|omit)\b|if (it is |this (field|property|parameter) is )?not (specified|provided|set)\b|if no value)/i;
 
-/**
- * A spec property's CloudFormation default for the candidate column: its
- * structured `defaultValue` (a JSON string unquoted), else `(documented)` when
- * a documentation sentence states a default ({@link DEFAULT_VALUE_PHRASE}),
- * else `null`. Prose is never parsed for a value, so a reworded sentence leaves
- * the cell unchanged.
- */
 export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentation?: unknown }): string | null {
   if (prop.defaultValue !== undefined && prop.defaultValue !== null) {
     // The spec stores a string default as its JSON text (`"LATEST"`).
@@ -1249,7 +1054,6 @@ export function cfnDocumentedDefault(prop: { defaultValue?: unknown; documentati
 }
 
 export interface SpecProps {
-  /** type -> property -> spec property entry. */
   readonly get: (type: string, property: string) => { defaultValue?: unknown; documentation?: unknown } | undefined;
 }
 
@@ -1394,10 +1198,6 @@ export function buildReport(inputs: BuildInputs): BuildResult {
   return { report, errors };
 }
 
-// ---------------------------------------------------------------------------
-// Rendering
-// ---------------------------------------------------------------------------
-
 
 export function renderMarkdown(report: Report): string {
   const s = report.summary;
@@ -1472,10 +1272,6 @@ export function renderMarkdown(report: Report): string {
   }
   return lines.join('\n');
 }
-
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
 
 export function loadReport(): BuildResult {
   const units = loadProviderUnits();

@@ -1,37 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd autoDeleteObjects true -> false on an untagged bucket (issue #6422).
-#
-# Turning autoDeleteObjects off strips the bucket's only tag and deletes the
-# Custom::S3AutoDeleteObjects resource in ONE deploy. CDK's handler reads the
-# bucket's tags on Delete; S3 answers NoSuchTagSet for a bucket with none, and
-# the handler reports FAILED. cdkd used to keep the record as unaddressed and
-# exit 2; CloudFormation never meets it (its buckets keep aws:cloudformation:*
-# tags). cdkd now confirms the empty tag set itself and counts the delete done.
-#
-# Phases:
-#   1. Deploy autoDeleteObjects=true; put two objects; assert the auto-delete tag.
-#   2. Re-deploy CDKD_TEST_UPDATE=true (autoDeleteObjects=false, RETAIN) WITHOUT
-#      --allow-unaddressed: assert rc 0, NO tag set, both objects kept, and the
-#      custom resource's state record gone (a pre-fix run exits 2 and keeps it).
-#   3. Destroy: the RETAIN bucket survives with its objects; delete it by hand
-#      and assert the state file is gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a forgotten description would hit "command not found", match
+# as not-found and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -61,7 +32,7 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CR_LOGICAL_ID="BucketAutoDeleteObjectsCustomResourceBAFD23C2"
-# Lambda truncates the generated name (`...-CustomS3AutoDeleteOb-<hash>`).
+# Lambda truncates the generated function name.
 HANDLER_LG_PREFIX="/aws/lambda/${STACK}-CustomS3AutoDelete"
 SCRATCH="$(mktemp -d)"
 BUCKET=""
@@ -120,7 +91,6 @@ object_keys() {
     --query "join(' ', sort(Contents[].Key || \`[]\`))" --output text
 }
 
-# --- Phase 1: autoDeleteObjects=true ----------------------------------------
 echo "==> Phase 1: deploy autoDeleteObjects=true"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -136,7 +106,6 @@ if [ "${TAGS}" != "aws-cdk:auto-delete-objects" ]; then
 fi
 echo "    auto-delete tag is the bucket's only tag"
 
-# --- Phase 2: autoDeleteObjects=false, RETAIN -------------------------------
 echo "==> Phase 2: re-deploy autoDeleteObjects=false (must exit 0, objects kept)"
 set +e
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -146,9 +115,8 @@ set -e
 if [ "${RC}" -ne 0 ]; then
   echo "FAIL: Phase 2 deploy exited ${RC} (issue #6422: the CR Delete's NoSuchTagSet left it unaddressed)" >&2; exit 1
 fi
-# rc 0 alone would also pass through another arm (a backing Lambda already gone
-# drops the record too), so assert the #6422 line. Sentinel: the line's head,
-# independent of the parsed marker, catches a reword of the marker.
+# rc 0 alone also passes through other arms (e.g. backing Lambda already gone), so assert the
+# specific line.
 sed 's/\x1b\[[0-9;]*m//g' "${SCRATCH}/phase2.log" > "${SCRATCH}/phase2.plain"
 if ! grep -qF 'carries no tags, so it is not tagged for auto-delete' "${SCRATCH}/phase2.plain"; then
   if grep -qF "${CR_LOGICAL_ID} (Custom::S3AutoDeleteObjects): the handler answered FAILED" "${SCRATCH}/phase2.plain"; then
@@ -181,7 +149,6 @@ if ! node -e 'const s=require(process.argv[1]); process.exit(s.resources && s.re
 fi
 echo "    custom resource record dropped, bucket record kept"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy (the RETAIN bucket survives)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

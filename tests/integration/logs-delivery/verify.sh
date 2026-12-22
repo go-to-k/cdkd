@@ -1,44 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd CloudWatch Logs delivery SDK providers integ (PR #6577).
-#
-# An EventBridge bus's logs go to a CloudWatch Logs log group through
-# AWS::Logs::DeliverySource, AWS::Logs::DeliveryDestination (with a
-# DeliveryDestinationPolicy) and AWS::Logs::Delivery, each created through its
-# SDK provider.
-#
-# Phases:
-#   1. Deploy; all three exist in CloudWatch Logs as declared, and the state
-#      records them on the SDK route under CloudFormation's physical ids.
-#   2. CDKD_TEST_UPDATE=true: all three gain a tag, the destination policy
-#      changes, the delivery narrows its RecordFields (AWS refuses a
-#      FieldDelimiter for a CloudWatch Logs destination). All applied in place:
-#      the source and destination ARNs and the delivery id are unchanged.
-#   3. `cdkd drift` and `cdkd diff` are clean against the updated template.
-#      The log group's data protection policy (one data identifier, two after
-#      phase 2) and the destination policy are also drift-clean right after
-#      phase 1 (go-to-k/cdkd#6609).
-#   4. Destroy; the delivery, source, destination (whose policy is still
-#      attached, so DeleteDeliveryDestination must succeed with one), log
-#      group, bus and state are all gone. A destination re-created under the
-#      same Name carries no policy, so the policy did not outlive its
-#      destination.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdLogsDeliveryExample"
@@ -75,7 +37,7 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Children first: a source or destination a delivery uses refuses deletion.
+  # Children first: a source or destination that a delivery uses refuses deletion.
   for id in $(aws logs describe-deliveries --region "${REGION}" \
     --query "deliveries[?deliverySourceName=='${SOURCE_NAME}'].id" --output text 2>/dev/null); do
     aws logs delete-delivery --id "${id}" --region "${REGION}" >/dev/null 2>&1
@@ -101,26 +63,20 @@ trap '(exit 143); cleanup; exit 143' TERM
 echo "==> Pre-run cleanup"; cleanup
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 
-# A field of a resource's state record.
 record() { # usage: record <logicalId> <jq-expression-over-the-resource-object>
   local json
   json="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
   printf '%s' "${json}" | jq -r ".resources.$1 | $2"
 }
 
-# The user tags of a CloudWatch Logs ARN as compact JSON.
 tags_of() { # usage: tags_of <arn>
   local json
   json="$(aws logs list-tags-for-resource --resource-arn "$1" --region "${REGION}" --output json)" || return 1
   printf '%s' "${json}" | jq -c '.tags // {} | with_entries(select(.key | startswith("aws:") | not))'
 }
 
-# go-to-k/cdkd#6609: the baseline captured right after a member write (a
-# policy or setting a separate call puts on the resource) matches the settled
-# resource, so drift compares that member and finds nothing. Drift elsewhere
-# (exit 1) or an incomplete comparison of another type (exit 2) is not this
-# check's subject; only the member's path on the named type is read off the
-# report. The phase's env goes after the label, as `env` arguments.
+# Judge only this member's path on this type; other drift (exit 1) or another type's incomplete
+# comparison (exit 2) is ignored.
 check_member_baseline() { # usage: check_member_baseline <type> <key> <phase label> [env args...]
   local type="$1" key="$2" label="$3" report rc=0
   shift 3
@@ -145,11 +101,8 @@ check_member_baseline() { # usage: check_member_baseline <type> <key> <phase lab
   echo "    OK: every ${type} ${key} is drift-clean after ${label} (#6609)"
 }
 
-# go-to-k/cdkd#6609: drift alone cannot see a stale baseline while the live
-# member is the declared one (the drift heal rule skips the key then), so this
-# reads the baseline itself. The state record's observed member must be
-# exactly what AWS holds now, key order aside ('<absent>' when neither holds
-# one); a baseline captured before the write showed fails here.
+# Read the baseline itself: drift cannot see a stale one while the live value equals the declared
+# one.
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -; }
 state_lids() { # usage: state_lids <resourceType> -- every logical id of that type
   state_json | jq -r --arg t "$1" '.resources | to_entries[] | select(.value.resourceType == $t) | .key'
@@ -184,7 +137,6 @@ check_delivery_records() { # usage: check_delivery_records <phase label>
       --query policyDocument --output text)" "$1"
 }
 
-# The data identifiers of the log group's data protection policy, sorted and comma-joined.
 dpp_identifiers() {
   local doc
   doc="$(aws logs get-data-protection-policy --log-group-identifier "${LOG_GROUP}" --region "${REGION}" \
@@ -298,10 +250,8 @@ assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --k
 echo "    OK: delivery, source, destination, log group, bus and state gone"
 
 echo "==> Phase 5: the destination policy did not outlive its destination"
-# Re-create the destination under the same Name, by hand, on a scratch log
-# group: GetDeliveryDestinationPolicy then answers an empty policy (measured;
-# it is not a not-found), which proves DeleteDeliveryDestination took the
-# policy with it. Both are removed again here and by cleanup().
+# GetDeliveryDestinationPolicy on a destination with no policy returns an empty one, not a
+# not-found error.
 aws logs create-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}"
 aws logs put-delivery-destination --name "${DESTINATION_NAME}" --region "${REGION}" \
   --delivery-destination-configuration "destinationResourceArn=arn:aws:logs:${REGION}:${ACCOUNT}:log-group:${LOG_GROUP}" >/dev/null

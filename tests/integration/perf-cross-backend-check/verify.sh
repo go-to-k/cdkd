@@ -1,73 +1,8 @@
 #!/usr/bin/env bash
-# Deploy / redeploy / destroy timing of two cdkd builds side by side, for
-# go-to-k/cdkd#4705's cross-prefix check (and reusable for any later change:
-# the two builds are env-selected).
-#
-#   OLD: OLD_REF (a git ref of this repository, default: the merge base of
-#        origin/main and HEAD), built in a scratch dir; or OLD_CDKD_VERSION (an
-#        npm release) when set.
-#   NEW: NEW_REF built the same way when set; otherwise this tree's dist/.
-#
-# Arms (every run uses a FRESH stack name and its own state prefix, so each
-# timed deploy is a real first deploy, as docs/benchmarks.md requires; runs
-# alternate OLD/NEW, then NEW/OLD, ...):
-#   1. single stack, N runs per build: first deploy, NO_CHANGE redeploy, destroy;
-#   2. scaling: `deploy --all` / `destroy --all` of PERF_SCALE_STACKS stacks,
-#      PERF_SCALE_RUNS runs per build;
-#   3. prefix count: NEW's first deploy with and without PERF_SEED_PREFIXES
-#      dummy top-level prefixes (`cdkd-perf-<run>-<i>/x`) in the state bucket,
-#      PERF_PREFIX_RUNS runs each (the scan HEADs once per top-level prefix);
-#   4. name-adopting mix: one stack of 20 resources whose generated names NEW
-#      looks up before creating them (4 queues, 4 topics, 4 log groups, 3
-#      EventBridge rules, 2 alarms, 2 target groups, 1 ECS cluster): first
-#      deploy, NO_CHANGE redeploy (no lookup), destroy; PERF_ADOPT_RUNS runs
-#      per build (default 5). NEW also runs, untimed, one verbose NO_CHANGE
-#      redeploy that must print no lookup and one verbose first deploy of its
-#      own stack that must (the positive control);
-#   5. CloudWatch-heavy: one stack of PERF_ALARMS alarms (default 200),
-#      PERF_LOG_GROUPS log groups (default 50), 3 queues and 3 topics: first
-#      deploy and destroy; PERF_CW_RUNS runs per build (default 3).
-# PERF_ARMS selects the arms (default "1 2 3 4 5"; e.g. PERF_ARMS="4 5").
-# Diagnostics: PERF_KEEP_LOGS=1 keeps every cdkd command's full output, one
-# numbered file per command, under PERF_LOG_DIR (default a fresh directory
-# under TMPDIR, printed at the start and the end, never removed by the
-# cleanup). PERF_VERBOSE=1 adds --verbose to every cdkd command, OLD and NEW
-# alike, so each line carries an ISO timestamp with milliseconds; the timings
-# then include the extra logging on both sides. Arm 5 always runs --verbose,
-# counts each command's throttled-call lines ("Rate exceeded" / Throttling)
-# beside its timing, and waits PERF_CW_COOLDOWN seconds (default 120; 0 skips)
-# before every cw run after the first: CloudWatch throttles per account, so
-# the build that follows another's burst would otherwise time the throttle.
-# A phase with any throttled call reads THROTTLED (not comparable).
-#
-# Output: per arm, phase and build, median / min / max seconds, a final table,
-# and a verdict: "no difference" only where the OLD and NEW ranges overlap or
-# the medians differ by less than 0.3s; otherwise the delta. Exits non-zero
-# only on a failed cdkd command or leftovers, never on timing.
-#
-# Cost: arms 1-3 a few cents (SQS, SNS, SSM, on-demand DynamoDB; nothing
-# billed by the hour). Arms 4-5 add CloudWatch alarms, billed USD 0.10 per
-# alarm-month prorated by the hour: with the defaults about 1,220 alarm-hours
-# (6 x 200 + 10 x 2), so at most about USD 0.20; log groups (no data), target
-# groups (no load balancer), ECS clusters (no tasks) and EventBridge rules
-# (no events) are free. Duration: roughly 20-30 minutes for arms 1-3 and
-# 25-40 minutes for arms 4-5 with the defaults, plus the OLD build.
-#
-# Run via: /run-integ perf-cross-backend-check
-#         or: bash tests/integration/perf-cross-backend-check/verify.sh
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws guard stops a shell "command not found" from matching as "gone" and silently passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -88,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 REPO_ROOT="$(cd ../../.. && pwd)"
 
@@ -109,9 +43,8 @@ VERBOSE="${PERF_VERBOSE:-0}"
 LOG_DIR=""
 LOG_SEQ=0
 arm_on() { case " ${ARMS} " in *" $1 "*) return 0 ;; esac; return 1; }
-# <epoch>-<pid>: every name and prefix below is built from it, and the sweeps'
-# guards match that shape. The separator keeps two runs' ids from reading as
-# one another's prefix.
+# Sweep guards match the <epoch>-<pid> shape; the separator keeps run ids from prefixing each
+# other.
 RUN_ID="$(date +%s)-$$"
 STACK_BASE="CdkdPerf${RUN_ID}"
 SEED_BASE="cdkd-perf-${RUN_ID}"
@@ -129,12 +62,10 @@ LOCAL_DIST=""
 RESULTS=""
 RUN_LOG=""
 SEEDED=""
-# One line per stack this run deployed: "<stack>\t<prefix>".
 DEPLOYED_LIST=""
 
 now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%.3f", clock_gettime(CLOCK_MONOTONIC)'; }
 
-# Build a git ref of this repository into <dir>; prints the cli.js path.
 build_ref() { # usage: build_ref <ref> <dir>
   local ref="$1" dir="$2"
   mkdir -p "${dir}"
@@ -173,7 +104,6 @@ seed_prefixes() {
   rm -rf "${dir}"
 }
 
-# Delete this run's generated-name resources: names carrying exactly STACK_BASE.
 sweep_named() {
   local url arn param table
   case "${STACK_BASE:-}" in
@@ -203,7 +133,7 @@ sweep_named() {
       "${STACK_BASE}"?*) aws dynamodb delete-table --table-name "${table}" --region "${REGION}" >/dev/null 2>&1 ;;
     esac
   done
-  # Arms 4-5. delete-alarms takes at most 100 names per call.
+  # delete-alarms takes at most 100 names per call.
   local alarms=() name lg rule tg cluster
   for name in $(aws cloudwatch describe-alarms --alarm-name-prefix "${STACK_BASE}" --region "${REGION}" --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null); do
     case "${name}" in "${STACK_BASE}"?*) alarms+=("${name}") ;; esac
@@ -232,12 +162,6 @@ sweep_named() {
   done
 }
 
-# Count what this run left: prints one WARN per leftover family and returns 1
-# when there was any (or a listing failed).
-# This run's stack registry markers (`_cdkd-registry/<region>/<stack>.json`):
-# exactly the stacks DEPLOYED_LIST names, and only a marker naming one of this
-# run's prefixes is removed. A destroy releases its own; this catches a run
-# that failed before its destroy.
 run_markers() {
   [ -n "${DEPLOYED_LIST:-}" ] && [ -f "${DEPLOYED_LIST}" ] || return 0
   cut -f1 "${DEPLOYED_LIST}" | sort -u | while IFS= read -r stack; do
@@ -310,7 +234,7 @@ rescan() {
   if left="$(aws ecs list-clusters --region "${REGION}" --query 'clusterArns' --output text 2>&1)"; then
     left="$(printf '%s\n' ${left} | grep -F ":cluster/${STACK_BASE}" || true)"
     if [ -n "${left}" ]; then
-      # A deleted cluster lists as INACTIVE for a while: only ACTIVE ones count.
+      # A deleted ECS cluster still lists as INACTIVE for a while.
       if left="$(aws ecs describe-clusters --clusters ${left} --region "${REGION}" --query "clusters[?status=='ACTIVE'].clusterName" --output text 2>&1)"; then
         [ -z "${left}" ] || [ "${left}" = "None" ] || { echo "WARN: ECS clusters left: ${left}" >&2; found=1; }
       else
@@ -344,7 +268,6 @@ rescan() {
   return "${found}"
 }
 
-# Remove the per-run prefixes, once no state record is left under them.
 sweep_run_prefixes() {
   local left
   case "${RUN_PREFIX_BASE:-}" in
@@ -427,8 +350,6 @@ if [ -n "${NEW_REF:-}" ]; then
   NEW_DESC="git ${NEW_SHA}"
 else
   NEW_BIN="${REPO_ROOT}/dist/cli.js"
-  # This tree's dist must BE HEAD: no uncommitted src, and no src file newer
-  # than the build.
   if [ -n "$(git -C "${REPO_ROOT}" status --porcelain -- src)" ]; then
     echo "FAIL: src has uncommitted changes; commit them or pass NEW_REF" >&2
     exit 1
@@ -439,7 +360,6 @@ else
   fi
   NEW_DESC="this tree's dist (HEAD $(git -C "${REPO_ROOT}" rev-parse HEAD))"
 fi
-# The NEW build also tears down what a failed run left (the cleanup trap).
 LOCAL_DIST="${NEW_BIN}"
 for bin in "${OLD_BIN}" "${NEW_BIN}"; do
   if [ -z "${bin}" ] || [ ! -f "${bin}" ]; then
@@ -450,7 +370,6 @@ done
 echo "    OLD: $(node "${OLD_BIN}" --version) -- ${OLD_DESC}"
 echo "    NEW: $(node "${NEW_BIN}" --version) -- ${NEW_DESC}"
 
-# Time one cdkd command; a failure FAILs the run. Sets ELAPSED.
 timed() { # usage: timed <label> <cli.js> <args...>
   local label="$1" start end rc arg wall add_verbose=0 kept
   shift
@@ -472,9 +391,6 @@ timed() { # usage: timed <label> <cli.js> <args...>
   set -e
   end="$(now)"
   ELAPSED="$(perl -e "printf '%.3f', ${end} - ${start}")"
-  # Throttled API calls the run retried (visible only with --verbose: the
-  # retry lines are debug). Account-level CloudWatch throttling outlasts a
-  # run, so a count here means the timing measured the throttle, not cdkd.
   THROTTLES="$(grep -ciE 'rate exceeded|throttl' "${RUN_LOG}" || true)"
   if [ "${KEEP_LOGS}" = 1 ]; then
     LOG_SEQ=$((LOG_SEQ + 1))
@@ -499,10 +415,8 @@ timed() { # usage: timed <label> <cli.js> <args...>
   fi
 }
 
-# usage: record <arm> <phase> <build> <seconds> [throttled-call lines]
 record() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" >>"${RESULTS}"; }
 
-# One single-stack run: first deploy, NO_CHANGE redeploy, destroy.
 single_run() { # usage: single_run <OLD|NEW> <run#>
   export PERF_VARIANT=basic
   local which="$1" n="$2" bin stack prefix
@@ -524,7 +438,6 @@ single_run() { # usage: single_run <OLD|NEW> <run#>
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${prefix}/${stack}/${REGION}/state.json"
 }
 
-# One scaling run: `deploy --all` and `destroy --all` of SCALE_STACKS stacks.
 scale_run() { # usage: scale_run <OLD|NEW> <run#>
   export PERF_VARIANT=basic
   local which="$1" n="$2" bin base prefix i
@@ -543,7 +456,6 @@ scale_run() { # usage: scale_run <OLD|NEW> <run#>
   record scale teardown "${which}" "${ELAPSED}"
 }
 
-# One prefix-count run of NEW's first deploy; <with|without> seeded prefixes.
 prefix_run() { # usage: prefix_run <with|without> <run#>
   export PERF_VARIANT=basic
   local mode="$1" n="$2" stack prefix
@@ -559,13 +471,9 @@ prefix_run() { # usage: prefix_run <with|without> <run#>
     --state-bucket "${STATE_BUCKET}" --state-prefix "${prefix}" --force
 }
 
-# One run of arm 4 (adopt) or 5 (cw): first deploy, (arm 4) NO_CHANGE
-# redeploy, destroy of one stack of that variant.
 variant_run() { # usage: variant_run <adopt|cw> <OLD|NEW> <run#>
   local arm="$1" which="$2" n="$3" bin stack prefix vflag=""
   [ "${which}" = OLD ] && bin="${OLD_BIN}" || bin="${NEW_BIN}"
-  # Arm 5 always runs --verbose (both builds), so its throttle retries are
-  # counted beside its timings.
   if [ "${arm}" = cw ]; then vflag="--verbose"; fi
   stack="${STACK_BASE}${arm}${which}${n}"
   prefix="${RUN_PREFIX_BASE}-${arm}-${which}${n}"
@@ -580,9 +488,6 @@ variant_run() { # usage: variant_run <adopt|cw> <OLD|NEW> <run#>
       --state-bucket "${STATE_BUCKET}" --state-prefix "${prefix}" --yes
     record "${arm}" redeploy "${which}" "${ELAPSED}"
     if [ "${which}" = NEW ]; then
-      # G9: a NO_CHANGE redeploy makes zero generated-name lookups. Untimed,
-      # --verbose so the check's debug line would show; the "No changes"
-      # line proves the run reached the plan.
       timed "${arm} ${which} #${n} redeploy (verbose, untimed)" "${bin}" deploy "${stack}" \
         --region "${REGION}" --state-bucket "${STATE_BUCKET}" --state-prefix "${prefix}" --yes --verbose
       grep -q 'No changes detected' "${RUN_LOG}" || {
@@ -596,9 +501,6 @@ variant_run() { # usage: variant_run <adopt|cw> <OLD|NEW> <run#>
     fi
   fi
   if [ "${arm}" = adopt ] && [ "${which}" = NEW ] && [ "${n}" = 1 ]; then
-    # D-8, the positive control: on a verbose FIRST deploy (untimed, its own
-    # stack and prefix) the same line DOES appear, so its absence above means
-    # no lookup rather than a line that never prints.
     local pstack="${STACK_BASE}adoptPos" pprefix="${RUN_PREFIX_BASE}-adopt-pos"
     printf '%s\t%s\n' "${pstack}" "${pprefix}" >>"${DEPLOYED_LIST}"
     export PERF_STACK_BASE="${pstack}"
@@ -608,7 +510,7 @@ variant_run() { # usage: variant_run <adopt|cw> <OLD|NEW> <run#>
       echo "FAIL: the verbose first deploy of ${pstack} printed no 'Generated-name check: looking up 20 planned create(s)'" >&2
       exit 1
     }
-    # Through the CLI name the integ fences read.
+    # The integ fences read the `CLI` variable name.
     local CLI="${bin}"
     timed "${arm} positive control: destroy (untimed)" "${CLI}" destroy "${pstack}" --region "${REGION}" \
       --state-bucket "${STATE_BUCKET}" --state-prefix "${pprefix}" --force
@@ -621,9 +523,7 @@ variant_run() { # usage: variant_run <adopt|cw> <OLD|NEW> <run#>
     aws s3api head-object --bucket "${STATE_BUCKET}" --key "${prefix}/${stack}/${REGION}/state.json"
 }
 
-# Every per-run prefix exists from the start (one placeholder object each), so
-# every timed first deploy, OLD or NEW, early or late, sees the same number of
-# top-level prefixes in the bucket.
+# Create every prefix up front so all timed deploys see the same number of top-level prefixes.
 echo ""
 echo "==> Pre-creating every per-run prefix"
 PLACEHOLDER_DIR="${SCRATCH}/placeholders"
@@ -672,10 +572,7 @@ fi
 if arm_on 5; then
   echo ""
   echo "==> Arm 5: one stack of ${PERF_ALARMS:-200} alarms + ${PERF_LOG_GROUPS:-50} log groups + 3 queues + 3 topics, ${CW_RUNS} runs per build"
-  # CloudWatch's throttling is account-level and outlasts a run: the build
-  # that runs right after another's 200-alarm deploy and destroy inherits the
-  # throttle. So every cw run after the first waits PERF_CW_COOLDOWN seconds
-  # (default 120), and each timing carries its throttled-call count.
+  # CloudWatch throttling is account-level and outlasts a run, hence the cooldown between cw runs.
   cw_run() { # usage: cw_run <OLD|NEW> <run#>
     if [ -n "${CW_STARTED:-}" ] && [ "${CW_COOLDOWN}" -gt 0 ]; then
       echo "    (cooldown ${CW_COOLDOWN}s before cw ${1} #${2})"

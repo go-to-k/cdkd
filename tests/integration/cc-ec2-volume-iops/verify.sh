@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7237.
-#
-# An `AWS::EC2::Volume` is Cloud Control-routed, and Cloud Control applies
-# cdkd's update patch on top of its read model. That model holds the `Iops`
-# AWS computed (gp2 baseline 100, gp3 3000) and a gp3 volume's default
-# `Throughput` (125), which the template never declared; `ModifyVolume`
-# refuses either beside gp2 ("The parameter iops is not supported for gp2
-# volumes"), so every update of a CDK-default (gp2) volume failed, a resize
-# included, and so did a type change. CloudFormation applies the same updates.
-#
-# Phases:
-#   1. Deploy v1. Premise: every volume record is Cloud Control provisioned,
-#      and the read models hold the undeclared Iops / Throughput.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: Gp2's AutoEnableIO on, Gp2Oob's type gp2 -> gp3.
-#   4. `cdkd drift` exits 1 naming both.
-#   5. `cdkd drift --revert -y` exits 0: Gp2's AutoEnableIO is off again and
-#      Gp2Oob is gp2 again (the revert's desired bag carries the read-back
-#      Iops 100, which ModifyVolume refuses beside gp2).
-#   6. `cdkd drift` exits 0.
-#   7. Deploy v2 (one change per volume, see the stack) exits 0, and each
-#      volume holds what the template asks plus what AWS computes: an omitted
-#      gp3 Iops keeps 3000, a declared io1 Iops is applied.
-#   8. `cdkd drift` exits 0.
-#   9. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -71,7 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -132,10 +91,9 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
   fi
 }
 NAMES="Gp2 Gp2Aio Gp2Oob Gp3 Io1 Gp2ToGp3 Gp3ToGp2"
-# Per-volume values live in LID_<name> / VOL_<name> (bash 3.2 has no maps).
+# bash 3.2 has no associative arrays, hence LID_<name> / VOL_<name>.
 lid() { local v="LID_$1"; printf '%s' "${!v}"; }
 vol() { local v="VOL_$1"; printf '%s' "${!v}"; }
-# The live volume as "<type> <size> <iops> <throughput> <autoEnableIO>".
 volume() { # usage: volume <name>
   local v
   v="$(aws ec2 describe-volumes --region "${REGION}" --volume-ids "$(vol "$1")" \
@@ -152,8 +110,8 @@ expect_volume() { # usage: expect_volume <name> "<type> <size> <iops> <throughpu
   fi
   echo "    ok: $3: ${1} ${got}"
 }
-# Wait until the volume's last modification left `modifying` (a volume in it
-# refuses the next ModifyVolume); a volume never modified has no record.
+# A `modifying` volume refuses the next ModifyVolume; a never-modified volume has no modification
+# record.
 settle() { # usage: settle <name>
   local state="" out i
   for i in $(seq 1 60); do
@@ -188,7 +146,6 @@ for n in ${NAMES}; do
   fi
   printf -v "VOL_${n}" '%s' "$(jq -r --arg id "$(lid "$n")" '.resources[$id].physicalId' <<<"${STATE_JSON}")"
 done
-# Premise: the read models hold the values the template never declared.
 read_model() { # usage: read_model <name> <jq filter>
   aws cloudcontrol get-resource --region "${REGION}" --type-name AWS::EC2::Volume \
     --identifier "$(vol "$1")" --query ResourceDescription.Properties --output text | jq -c "$2"
@@ -244,7 +201,6 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${S
 for n in Gp2 Gp3 Io1 Gp2ToGp3 Gp3ToGp2; do settle "$n"; done
 expect_volume Gp2 "gp2 2 100 None False" "Phase 7"
 expect_volume Gp2Aio "gp2 1 100 None True" "Phase 7"
-# An omitted gp3 Iops / Throughput keeps AWS's values.
 expect_volume Gp3 "gp3 9 3000 125 False" "Phase 7"
 expect_volume Io1 "io1 4 200 None False" "Phase 7"
 expect_volume Gp2ToGp3 "gp3 1 3000 125 False" "Phase 7"

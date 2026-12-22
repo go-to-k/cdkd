@@ -1,53 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd `--role-arn` with the region only in AWS_DEFAULT_REGION
-# (issue #7374).
-#
-# The AssumeRole call at command entry built its STS client from `--region`
-# alone and otherwise left the region to the AWS SDK chain, which never reads
-# AWS_DEFAULT_REGION. The common CI setup (environment-variable credentials
-# plus AWS_DEFAULT_REGION, no profile) failed every command with
-# "AssumeRole for <arn> failed: Region is missing". The fix resolves the region
-# as the rest of cdkd does (`--region` -> AWS_REGION -> AWS_DEFAULT_REGION ->
-# profile) and, like the AWS CDK CLI, falls back to us-east-1 when nothing
-# names one.
-#
-# Every cdkd call below runs in an ISOLATED environment: the caller's
-# credentials exported as AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
-# AWS_SESSION_TOKEN, AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE pointed
-# at /dev/null (so no profile can supply a region), AWS_PROFILE / AWS_REGION /
-# AWS_DEFAULT_REGION unset unless an arm sets one.
-#
-# Arms:
-#   A. synth --role-arn with NO region anywhere: the assume succeeds (the
-#      us-east-1 fallback).
-#   B. synth --role-arn with AWS_DEFAULT_REGION set to a region that does not
-#      exist: the assume FAILS naming that region's STS host — the sentinel
-#      that the variable, not the fallback, picks the endpoint.
-#   C. synth --role-arn with an aws-cn role ARN and no region: refused before
-#      any AWS call, naming --region / AWS_REGION.
-#   D. deploy + destroy --role-arn with only AWS_DEFAULT_REGION=<region>: the
-#      stack's state and its topic land in that region, and destroy removes
-#      both.
-#
-# A temporary IAM role (trusting this account, AdministratorAccess) is created
-# for the run and deleted by the cleanup trap.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — the region arm D deploys to; defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and silently pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -86,8 +41,7 @@ if [ -z "${STATE_BUCKET:-}" ]; then
 fi
 
 ROLE_CREATED=0
-# Set to 1 immediately BEFORE arm D's deploy starts, so a deploy killed
-# half-way is still destroyed.
+# Set DEPLOYED=1 before arm D's deploy starts, so a half-finished deploy is still destroyed.
 DEPLOYED=0
 OUT_FILE="$(mktemp)"
 CALLER_AKID=""
@@ -101,7 +55,7 @@ sweep() {
   if [ "${DEPLOYED}" -eq 1 ]; then
     DEPLOYED=0
     echo "==> Cleanup: destroying ${STACK}"
-    # As the caller's own identity, so a broken role cannot strand the stack.
+    # Destroy as the caller's own identity, so a broken role cannot strand the stack.
     ${CDKD} destroy "${STACK}" --region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --force
     if [ "$?" -ne 0 ]; then
       echo "FAIL: cdkd destroy ${STACK} failed" >&2
@@ -111,8 +65,7 @@ sweep() {
   if [ "${ROLE_CREATED}" -eq 1 ]; then
     ROLE_CREATED=0
     echo "==> Cleanup: deleting IAM role ${ROLE_NAME}"
-    # Retried: an admin role trusting the account must not outlive the run on a
-    # transient detach failure (delete-role then fails with DeleteConflict).
+    # Retried: an admin role must not outlive the run on a transient detach failure.
     for _ in 1 2 3 4 5 6; do
       aws iam detach-role-policy --role-name "${ROLE_NAME}" \
         --policy-arn "arn:aws:iam::aws:policy/AdministratorAccess" 2>/dev/null
@@ -146,9 +99,7 @@ fail() {
   exit 1
 }
 
-# Run a command in the isolated CI-shaped environment described in the header.
-# Extra VAR=value words before the command are exported first. Call it inside
-# ( ) so the environment stays out of this shell.
+# Call inside ( ) so the isolated environment stays out of this shell.
 isolated() {
   unset AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION
   export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
@@ -161,8 +112,6 @@ isolated() {
   exec "$@"
 }
 
-# cdkd must report its own AssumeRole, or a silently ignored --role-arn would
-# make a green arm prove nothing.
 assert_assumed() { # usage: assert_assumed <arm>
   awk -v arn="${ROLE_ARN}" 'index($0, "Assumed role ") && index($0, arn) { found = 1 } END { exit !found }' "${OUT_FILE}" \
     || fail "arm $1: cdkd did not report assuming ${ROLE_ARN}; --role-arn may have been ignored"
@@ -194,7 +143,6 @@ if [ -z "${CALLER_AKID}" ] || [ -z "${CALLER_SECRET}" ]; then
   echo "[verify] FAIL: aws configure export-credentials returned no static credentials for the caller" >&2
   exit 1
 fi
-# Premise: the isolated environment really has no region from a profile.
 ISOLATED_REGION="$( (isolated aws configure get region) 2>/dev/null || true)"
 [ -z "${ISOLATED_REGION}" ] \
   || { echo "[verify] FAIL: premise broken: the isolated environment still resolves region '${ISOLATED_REGION}'" >&2; exit 1; }
@@ -211,7 +159,7 @@ case "${ROLE_ARN}" in
   arn:aws:iam::*:role/*) ;;
   *) echo "[verify] FAIL: unexpected role ARN '${ROLE_ARN}'" >&2; exit 1 ;;
 esac
-# IAM propagation lags create-role; wait until the caller can assume it.
+# IAM propagation lags create-role.
 ASSUMABLE=0
 for _ in $(seq 1 24); do
   if (isolated aws sts assume-role --role-arn "${ROLE_ARN}" --role-session-name cdkd-integ-7374 \

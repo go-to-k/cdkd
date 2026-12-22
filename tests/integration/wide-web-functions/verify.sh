@@ -1,33 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a wide stack of slow Cloud Control resources (issue #5242):
-# Independent Lambda Web Functions (WIDE_WEBFN_COUNT, default 12), each with one revision and one
-# HomeRegion endpoint, plus one shared execution role (37 resources). It
-# measures how the --concurrency setting changes the deploy, read off the
-# `CDKD_PHASE_TIMINGS` report.
-#
-# Phases: the code object is uploaded once to a versioned bucket this script
-# owns. Then, for each setting in WIDE_WEBFN_SETTINGS (default "10 20"), under
-# its own name token: deploy with --concurrency <n> and the phase report on,
-# assert every web function, revision and endpoint is live, print the
-# [measure] lines, destroy, assert gone. Finally the bucket goes, and the
-# state file must be gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-prefix guard stops a shell "command not found" from matching the not-found signature and
+# passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -56,21 +31,16 @@ STACK="CdkdWideWebFunctionsExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Web functions in the stack (the stack's FUNCTIONS); with one revision and
-# one endpoint each, plus the role, the DAG holds 3 * 12 + 1 resources.
 FUNCTIONS="${WIDE_WEBFN_COUNT:-12}"
 case "${FUNCTIONS}" in
   '' | *[!0-9]*) echo "FAIL: WIDE_WEBFN_COUNT must be an integer (got '${FUNCTIONS}')" >&2; exit 1 ;;
 esac
-# The stack reads the same variable.
 export WIDE_WEBFN_COUNT="${FUNCTIONS}"
 RESOURCES=$((3 * FUNCTIONS + 1))
 NAME_PREFIX="cdkd-integ-webfn-wide"
 CODE_KEY="app.zip"
-# The --concurrency settings, in order. Overridable to measure others (a
-# setting may repeat, to see run-to-run spread).
 SETTINGS="${WIDE_WEBFN_SETTINGS:-10 20}"
-# One name token per phase, `<letter><pid>`: at most ten phases.
+# One `<letter><pid>` token per phase: at most ten phases.
 TOKEN_LETTERS="a b c d e f g h i j"
 ALL_TOKENS=""
 for letter in ${TOKEN_LETTERS}; do ALL_TOKENS="${ALL_TOKENS} ${letter}$$"; done
@@ -89,13 +59,11 @@ fi
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 CODE_BUCKET="${NAME_PREFIX}-code-${ACCOUNT}-${REGION}"
 
-# Identifiers of every resource of a type under one web function.
 cc_ids() { # usage: cc_ids <type> <function-name>
   aws cloudcontrol list-resources --type-name "$1" --resource-model "{\"FunctionName\":\"$2\"}" \
     --region "${REGION}" --query 'ResourceDescriptions[].Identifier' --output text
 }
 
-# Best-effort Cloud Control delete that waits for the request to settle.
 cc_delete() { ( # usage: cc_delete <type> <identifier>
   set +eu
   token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
@@ -109,9 +77,8 @@ cc_delete() { ( # usage: cc_delete <type> <identifier>
   done
 ) }
 
-# Delete everything one run token named. Best-effort, in a subshell so a
-# `set +eu` caller is never re-armed. The token is scoped by the guard: an
-# empty or foreign token would widen every listing below to the account.
+# Keep the token guard: an empty or foreign token would widen the listings below to the whole
+# account.
 reap_run() { # usage: reap_run <token>
   (
     set +eu
@@ -146,7 +113,6 @@ reap_run() { # usage: reap_run <token>
   )
 }
 
-# Every version and delete marker of the code object, then the bucket.
 reap_code_bucket() { (
   set +eu
   for v in $(aws s3api list-object-versions --bucket "${CODE_BUCKET}" \
@@ -225,9 +191,7 @@ case "${CODE_VERSION}" in
     ;;
 esac
 
-# Every web function Active, with exactly one revision and one endpoint, both
-# Active, the endpoint routing all traffic to that revision. Polls a while:
-# a create may return while AWS still reports Pending.
+# Poll: a create may return while AWS still reports Pending.
 assert_live() { # usage: assert_live <token>
   local prefix="${NAME_PREFIX}-$1" i fn got want
   local -a f
@@ -236,8 +200,8 @@ assert_live() { # usage: assert_live <token>
     want=""
     got=""
     for _ in $(seq 1 24); do
-      # "<function state> <revision id> <revision state> <revision count>"
-      # then "<endpoint name> <endpoint state> <routed revision> <weight> <endpoint count>".
+      # got: "<fn state> <rev id> <rev state> <rev count>" then "<endpoint name> <state> <routed
+      # rev> <weight> <endpoint count>".
       got="$(aws lambda-web get-web-function --function-name "${fn}" --region "${REGION}" \
         --query state --output text)" || return 1
       got="${got} $(aws lambda-web list-web-function-revisions --function-name "${fn}" --region "${REGION}" \
@@ -269,9 +233,7 @@ assert_run_gone() { # usage: assert_run_gone <token>
       aws lambda-web get-web-function --function-name "${fn}" --region "${REGION}"
   done
   assert_gone "role ${prefix}-${REGION} still exists after destroy" aws iam get-role --role-name "${prefix}-${REGION}"
-  # A revision cannot outlive its function, so the function probe covers it.
-  # The log groups Lambda creates for the functions are not stack resources:
-  # removed here, so a passing run leaves none behind, then asserted gone.
+  # Lambda creates these log groups outside the stack, so destroy leaves them behind.
   local lg left
   for lg in $(aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/web/${prefix}-" \
     --region "${REGION}" --query 'logGroups[].logGroupName' --output text); do
@@ -296,8 +258,6 @@ run_phase() { # usage: run_phase <token> <label> [deploy args...]
   assert_live "${token}"
   local wait_line
   wait_line="$(grep 'ready, waiting for a --concurrency slot' "${DEPLOY_LOG}" | sed 's/.*INFO[^ ]* *//' || true)"
-  # Sentinel: the report itself must be there, or a missing wait line would
-  # read as "no wait" rather than "no report".
   grep -q 'Phase timings (CDKD_PHASE_TIMINGS=1):' "${DEPLOY_LOG}" \
     || { echo "FAIL: ${label}: no phase timings report in the deploy output" >&2; exit 1; }
   grep -q "x${RESOURCES}" <<<"${wait_line}" \
@@ -305,7 +265,6 @@ run_phase() { # usage: run_phase <token> <label> [deploy args...]
   echo "[measure] ${label}: ${wait_line}"
   echo "[measure] ${label}: $(grep -E 'resource DAG  ' "${DEPLOY_LOG}" | sed 's/.*INFO[^ ]* *//')"
   echo "[measure] ${label}: $(grep -cE 'Rate exceeded|Throttl' "${DEPLOY_LOG}" || true) throttling line(s)"
-  # Every retry cdkd made, by error class (none is a valid answer).
   grep 'retry after ' "${DEPLOY_LOG}" | sed 's/.*INFO[^ ]* *//; s/^/[measure] '"${label}"': /' || true
   echo "==> ${label}: destroy"
   CDKD_WIDE_RUN="${token}" CODE_BUCKET="${CODE_BUCKET}" CODE_KEY="${CODE_KEY}" CODE_VERSION="${CODE_VERSION}" \

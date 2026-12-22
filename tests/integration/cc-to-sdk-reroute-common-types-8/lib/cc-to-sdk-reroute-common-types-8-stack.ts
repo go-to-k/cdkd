@@ -5,10 +5,8 @@ import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as s3vectors from 'aws-cdk-lib/aws-s3vectors';
 
 /**
- * The value each routing phase declares on every resource under test.
- * Consecutive deploys must differ: one the differ calls NO_CHANGE never
- * provisions a resource, so it could not flip. verify.sh runs its `cdkd diff`
- * with `pinned`, because `seed` and `flip` declare the same value.
+ * Consecutive deploys must declare different values: a NO_CHANGE resource is never provisioned, so
+ * cannot flip.
  */
 const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   base: 'a',
@@ -17,38 +15,17 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   flip: 'b',
 };
 
-/** The authorizer's cache TTL in each value: the mutable property it changes. */
 const AUTHORIZER_TTL: Record<'a' | 'b', number> = { a: 300, b: 120 };
 
 /**
- * physicalId-parity arm for issue 6490, batch 8: an `AWS::ApiGatewayV2::Stage`,
- * `::Integration`, `::Route` and `::Authorizer`, an `AWS::AppSync::GraphQLApi`
- * and an `AWS::S3Vectors::VectorBucket`, each recorded
- * `provisionedBy: 'cc-api'`, return to the SDK provider without churn.
- *
+ * Keep tested resources unreferenced. The authorizer's function need not exist, as nothing calls
+ * the API.
  * covers: AWS::ApiGatewayV2::Stage
  * covers: AWS::ApiGatewayV2::Integration
  * covers: AWS::ApiGatewayV2::Route
  * covers: AWS::ApiGatewayV2::Authorizer
  * covers: AWS::AppSync::GraphQLApi
  * covers: AWS::S3Vectors::VectorBucket
- *
- * Every id DIFFERS between the layers (measured us-east-1, 2026-11-17): Cloud
- * Control records `<apiId>|<stageName>`, `<apiId>|<integrationId>`,
- * `<apiId>|<routeId>`, `<authorizerId>|<apiId>` (API id LAST), the GraphQL
- * API's ARN and the vector bucket's ARN; the SDK providers record the bare id
- * or name, and each exemption entry's normalizer keeps it on the flip.
- *
- * Mutable properties: the stage's and integration's Description, the route's
- * OperationName, the authorizer's AuthorizerResultTtlInSeconds, the GraphQL
- * API's XrayEnabled and the vector bucket's Tags (its only mutable property).
- * No resource under test is referenced by another one, and each logical id is
- * fixed. The HTTP API stays on the SDK route and never changes.
- *
- * The authorizer is a REQUEST authorizer whose URI names a function that does
- * not exist: API Gateway does not resolve it until a request is authorized,
- * and nothing calls the API. The route has no target, which an HTTP API
- * allows.
  */
 export class CcToSdkRerouteCommonTypes8Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -56,11 +33,6 @@ export class CcToSdkRerouteCommonTypes8Stack extends cdk.Stack {
 
     const phase = process.env.CDKD_TEST_PHASE ?? 'base';
     const value = VALUE_BY_PHASE[phase] ?? 'a';
-    // `removed`: the resources under test leave the template while the HTTP
-    // API stays, so their deletes run on the flipped records and the v2
-    // children can be probed gone with their parent still alive (a deleted
-    // API takes its children with it, which would hide a delete sent to the
-    // wrong id).
     const removed = phase === 'removed';
 
     const api = new apigwv2.CfnApi(this, 'RerouteHttpApi', {
@@ -126,7 +98,6 @@ export class CcToSdkRerouteCommonTypes8Stack extends cdk.Stack {
     new cdk.CfnOutput(this, 'IntegrationRef', { value: integration.ref });
     new cdk.CfnOutput(this, 'RouteRef', { value: route.ref });
     new cdk.CfnOutput(this, 'AuthorizerRef', { value: authorizer.ref });
-    // Ref of both is the ARN, on either layer; GetAtt ApiId is the bare id.
     new cdk.CfnOutput(this, 'GraphQLApiRef', { value: graphqlApi.ref });
     new cdk.CfnOutput(this, 'GraphQLApiId', { value: graphqlApi.attrApiId });
     new cdk.CfnOutput(this, 'VectorBucketRef', { value: vectorBucket.ref });

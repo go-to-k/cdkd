@@ -8,9 +8,8 @@ import * as location from 'aws-cdk-lib/aws-location';
 import * as s3tables from 'aws-cdk-lib/aws-s3tables';
 
 /**
- * Integ probe for the write-only force / pending-window delete options Cloud
- * Control `DeleteResource` drops (go-to-k/cdkd#7515).
- *
+ * SdkKey must declare no PendingWindowInDays: CloudFormation then uses 30 days, and cdkd must
+ * match.
  * covers: AWS::CodeBuild::ReportGroup
  * covers: AWS::CodeBuild::Project
  * covers: AWS::IAM::Role
@@ -23,27 +22,6 @@ import * as s3tables from 'aws-cdk-lib/aws-s3tables';
  * covers: AWS::AppConfig::Application
  * covers: AWS::AppConfig::Environment
  * covers: AWS::AppConfig::ConfigurationProfile
- *
- * - `Reports` (`deleteReports: true`) holds a report from a build verify.sh
- *   runs: CodeBuild refuses to delete it without `deleteReports`.
- * - `Key` (`ForceDelete: true`) is used once by verify.sh: Location refuses to
- *   delete a key used within 90 days without `ForceDelete`.
- * - `Replica` (`PendingWindowInDays: 7`) replicates a multi-Region key
- *   verify.sh creates in another region (`PRIMARY_KEY_ARN`): without the
- *   window the replica is scheduled for the service default, 30 days.
- * - `Profile` (`DeletionProtectionCheck: BYPASS`): its delete carries the value.
- * - `CcKey` (`PendingWindowInDays: 7`) and `Repo` (`EmptyOnDelete: true`,
- *   holding an image verify.sh pushes) have SDK providers; verify.sh moves
- *   both onto Cloud Control with `--recreate-via-cc-api`. Their sticky
- *   exemption never returns a delete to the SDK provider, so the Cloud
- *   Control delete must carry each value (go-to-k/cdkd#8640): without them
- *   the key is scheduled for 30 days and the repository delete is refused.
- * - `SdkKey` declares no `PendingWindowInDays` and stays on the SDK route:
- *   CloudFormation schedules such a key for 30 days, its documented default,
- *   so cdkd must too (go-to-k/cdkd#8651; it used to send 7).
- *
- * Every other type here has no SDK provider, so each goes through Cloud
- * Control; verify.sh asserts that premise from the state records.
  */
 export class ForceDeleteOptionsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -131,12 +109,8 @@ export class ForceDeleteOptionsStack extends cdk.Stack {
       repositoryName: `${prefix}-repo`,
       emptyOnDelete: true,
     });
-    // go-to-k/cdkd#8667: a table bucket moved onto Cloud Control, then
-    // re-created under --force-stateful-recreation holding a table the stack
-    // did not create: its Cloud Control delete must empty it first.
     new s3tables.CfnTableBucket(this, 'CcTableBucket', { tableBucketName: `${prefix}-tb` });
-    // go-to-k/cdkd#8667: opted into the forced delete by CDK's legacy
-    // `autoDeleteImages` tag alone, no EmptyOnDelete.
+    // Opted into forced delete by the `autoDeleteImages` tag alone: do not add EmptyOnDelete.
     new ecr.CfnRepository(this, 'TagRepo', {
       repositoryName: `${prefix}-tag-repo`,
       tags: [{ key: 'aws-cdk:auto-delete-images', value: 'true' }],

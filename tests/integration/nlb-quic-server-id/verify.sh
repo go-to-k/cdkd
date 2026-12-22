@@ -1,50 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh -- NLB QUIC target group Targets[].QuicServerId (issue #5394)
-#
-# `Targets[].QuicServerId` was dropped by cdkd's target conversion, so it never
-# reached RegisterTargets / DeregisterTargets and a change to it alone was never
-# sent. A QUIC target group REQUIRES a server id on every target, so the
-# pre-fix binary already fails Phase 1 (RegisterTargets without a server id is
-# refused). Phase 2 is the one that exercises the ORDER: AWS cannot modify a
-# registered target's server id, so cdkd must DEREGISTER the old tuple and then
-# REGISTER the new one. Measured with raw RegisterTargets on a QUIC target
-# group: registering a different server id while one is registered is REFUSED
-# ("deregister the target first"), not a no-op, so a register-first update
-# FAILS the Phase 2 deploy (the target stays registered with A); it cannot
-# produce a zero-registration outcome.
-#
-# Measured with a raw CloudFormation A/B in us-east-1: server id A -> B on the
-# same Id is accepted and leaves ONE registration with B; dropping the server
-# id is refused ("QUIC server IDs must be specified"), so Phase 3 swaps the
-# target Id instead; a QUIC target group cannot set deregistration_delay, so a
-# removed target sits in `draining` (filtered out below).
-#
-# Phases:
-#   1. Deploy: 10.0.0.10 with server id A.
-#   2. CDKD_TEST_UPDATE=true: the same target with server id B. Assert it is
-#      registered exactly once, with B.
-#   3. CDKD_TEST_REMOVAL=true: target 10.0.0.11 (server id A) replaces it.
-#      Assert only the new target is registered (the old one is gone or draining).
-#   4. Destroy, assert the load balancer, target group and state are gone.
-#
-# Run via: /run-integ nlb-quic-server-id
-#         or: bash tests/integration/nlb-quic-server-id/verify.sh
 
 set -euo pipefail
 
-# A pager invoked non-interactively is its own route to a hang.
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a "command not found" error from matching not-found and passing
+# as "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -65,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
@@ -79,9 +39,6 @@ TG_NAME="cdkd-5394-quic-tg"
 QUIC_A="0x0123456789abcdef"
 QUIC_B="0xfedcba9876543210"
 
-# The stack's VPC is tagged ${VPC_TAG_KEY}=${VPC_TAG_VALUE} (CDK propagates the
-# tag to its subnets, route tables and internet gateway). Sweep ONLY VPCs
-# carrying that exact tag, with their dependents. Best effort, `set +eu` caller.
 VPC_TAG_KEY="cdkd-integ"
 VPC_TAG_VALUE="5394"
 sweep_vpcs_by_tag() {
@@ -117,8 +74,6 @@ sweep_vpcs_by_tag() {
   )
 }
 
-# Name-scoped sweep of anything the stack leaves behind. Best effort: runs from
-# the EXIT trap under `set +eu`, so a miss never aborts the teardown.
 sweep_by_name() {
   (
     set +eu
@@ -151,7 +106,6 @@ cleanup() {
   sweep_vpcs_by_tag || true
   exit ${rc}
 }
-# Resolve a physical id out of cdkd state by resource type.
 physical_id_by_type() { # usage: physical_id_by_type "<state json>" <ResourceType>
   echo "$1" | python3 -c '
 import sys, json
@@ -163,7 +117,6 @@ for k, v in s["resources"].items():
 ' "$2"
 }
 
-# The non-draining registrations of the target group, one "<Id> <QuicServerId>" per line.
 registered_targets() { # usage: registered_targets <tg-arn>
   aws elbv2 describe-target-health --target-group-arn "$1" --region "${AWS_REGION}" \
     --query "TargetHealthDescriptions[?TargetHealth.State!='draining'].[Target.Id,Target.QuicServerId]" \
@@ -190,8 +143,8 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
   exit 1
 } || true
 
-# Armed only AFTER the pre-flight: a "state already exists" FAIL above is another
-# run's stack, which this script must not destroy on its way out.
+# Arm traps only after the pre-flight: an existing state belongs to another run and must not be
+# destroyed.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -220,9 +173,8 @@ echo "    10.0.0.10 registered once, with server id B (ok)"
 
 echo ""
 echo "==> Phase 2: cdkd drift must report the target group CLEAN"
-# `cdkd drift` exits non-zero on drift, but a resource reported as "drift
-# unknown" exits zero: parse the report and require the target group in the
-# `clean` bucket by name.
+# `cdkd drift` exits zero for "drift unknown", so require the target group in the `clean` bucket
+# by name.
 DRIFT_JSON="$(mktemp -t nlb-quic-drift.XXXXXX)"
 node ../../../dist/cli.js drift ${STACK} --state-bucket "${STATE_BUCKET}" --region "${AWS_REGION}" \
   --json >"${DRIFT_JSON}" 2>/dev/null || true

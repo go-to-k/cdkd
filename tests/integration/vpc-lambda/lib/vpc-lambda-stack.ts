@@ -3,21 +3,10 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
-/**
- * VPC Lambda example stack
- *
- * Demonstrates:
- * - VPC with public and private subnets (1 AZ, 1 NAT Gateway)
- * - Security Group for Lambda
- * - Lambda function deployed in VPC private subnet
- * - VpcConfig (SubnetIds, SecurityGroupIds) resolution
- * - CfnOutputs for VPC ID, function name, security group ID
- */
 export class VpcLambdaStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // Create VPC with 1 AZ, 1 NAT Gateway, public + private subnets
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
       natGateways: 1,
@@ -27,10 +16,8 @@ export class VpcLambdaStack extends cdk.Stack {
       ],
     });
 
-    // Create Security Group for Lambda
     const sg = new ec2.SecurityGroup(this, 'LambdaSg', { vpc });
 
-    // Create Lambda function in VPC private subnet
     const fn = new lambda.Function(this, 'VpcFn', {
       runtime: lambda.Runtime.PYTHON_3_12,
       handler: 'index.handler',
@@ -40,7 +27,6 @@ export class VpcLambdaStack extends cdk.Stack {
       securityGroups: [sg],
     });
 
-    // Outputs
     new cdk.CfnOutput(this, 'VpcId', {
       value: vpc.vpcId,
       description: 'VPC ID',

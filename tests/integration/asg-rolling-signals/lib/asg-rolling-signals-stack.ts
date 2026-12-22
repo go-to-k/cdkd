@@ -3,22 +3,6 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as autoscaling from 'aws-cdk-lib/aws-autoscaling';
 
-/**
- * Issue #6706: an Auto Scaling group of two instances using CDK's `init` with
- * `includeRole: true` (signed cfn-init / cfn-signal), `signals:
- * Signals.waitForAll()` (a CreationPolicy the receiver waits on at create)
- * and a rolling update with `WaitOnResourceSignals` (cdkd `--update-policy`
- * waits for one signal per replaced instance).
- *
- * CDKD_TEST_UPDATE=true (verify.sh Phase 2): the init file's content changes,
- * so the launch template's user data changes and the rolling update replaces
- * both instances; each signals SUCCESS.
- *
- * CDKD_TEST_UPDATE=fail (verify.sh Phase 3): the init file says v3 and the
- * command exits 1, so the replaced instances signal FAILURE: the refresh is
- * cancelled, the deploy fails and rolls the group back to the Phase 2 launch
- * template, and the receiver serves Phase 2's (v2) metadata again.
- */
 export class AsgRollingSignalsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

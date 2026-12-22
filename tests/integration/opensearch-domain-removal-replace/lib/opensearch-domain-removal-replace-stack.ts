@@ -3,16 +3,8 @@ import * as opensearch from 'aws-cdk-lib/aws-opensearchservice';
 import { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#8709: removing `NodeToNodeEncryptionOptions` (or
- * `EncryptionAtRestOptions`, `VPCOptions`) from an OpenSearch domain replaces
- * it under CloudFormation, while Cloud Control refuses the in-place update
- * (NotUpdatable). cdkd planned the removal in place, so the deploy failed.
- *
- * No `domainName`: a named domain's replacement is refused by name, as
- * CloudFormation refuses it, so the replacement path needs a generated name.
- *
- * `CDKD_TEST_UPDATE=no-n2n` removes `NodeToNodeEncryptionOptions` from the
- * template (a deletion override: the L2 would emit `Enabled: false`).
+ * No domainName: a named replacement is refused. no-n2n uses a deletion override because the L2
+ * would emit `Enabled: false`.
  */
 export class OpenSearchDomainRemovalReplaceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

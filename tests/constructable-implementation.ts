@@ -1,18 +1,7 @@
-/**
- * Constructable-implementation helpers for the `vi.fn` patch in
- * `tests/setup.ts`.
- *
- * The reason they exist at all: `Reflect.construct(arrowFn, ...)` throws
- * `TypeError: ... is not a constructor`, so any wrapper that forwards
- * construction has to special-case a non-constructable implementation and call
- * it as an ordinary function instead.
- */
-
 export type MockableImplementation =
   | ((this: unknown, ...args: any[]) => any)
   | (new (...args: any[]) => any);
 
-/** Whether `fn` can legally appear as the `newTarget` of `Reflect.construct`. */
 export const isConstructable = (
   fn: MockableImplementation
 ): fn is new (...args: any[]) => any => {
@@ -25,9 +14,8 @@ export const isConstructable = (
 };
 
 /**
- * Return `implementation` unchanged when it is constructable, otherwise wrap it
- * in a plain `function` so `new` against it works and `this` still reaches the
- * original.
+ * A plain `function`, not an arrow: `Reflect.construct` on an arrow throws TypeError, and `this`
+ * must reach the original.
  */
 export const wrapConstructableImplementation = (
   implementation: MockableImplementation

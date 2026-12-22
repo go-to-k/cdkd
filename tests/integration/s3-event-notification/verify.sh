@@ -1,49 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd S3 -> Lambda event notification functional integ.
-#
-# A clean deploy is NOT proof the notification works: the existing
-# `event-driven` fixture deploys an addEventNotification but never fires it.
-# This test puts an object into the bucket and asserts the Lambda actually ran
-# by checking it recorded the object key into DynamoDB — exercising the full
-# S3 -> Custom::S3BucketNotifications -> Lambda::Permission -> Lambda chain.
-#
-# Phases:
-#   1. Deploy. Assert the bucket carries a Lambda NotificationConfiguration
-#      (the Custom::S3BucketNotifications CR actually PUT it). Then
-#      `cdkd drift` must be clean and `drift --revert` must leave the
-#      notification in place (issue #5736).
-#      Then deploy the consumer stack, which imports a second (shared) bucket
-#      by name and adds an SQS notification to it. The bucket stack's
-#      `cdkd drift` must stay clean and a `drift --revert` that writes the
-#      shared bucket must leave the consumer's notification in place
-#      (issue #5741).
-#   2. Functional: put an object, then poll the DynamoDB table until the key
-#      appears (proves the notification delivered + the handler ran + the
-#      grant worked end-to-end).
-#   2b. Deploy a SECOND consumer whose construct ids equal the first's, so
-#      both custom resources share one logical id (issue #7400). Destroying
-#      it must leave the first consumer's notification on the shared bucket:
-#      the CDK handler deletes every configuration whose Id starts with
-#      `<StackId>-`, so the two stacks must receive different StackIds.
-#   3. Destroy the consumer, then the bucket stack + assert the buckets,
-#      queue, table and both state files are all gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: without it, a non-aws command's "command not found" matches the not-found
+# signature and passes silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,11 +24,8 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
-# S3 bucket configuration reads are eventually consistent: poll an `aws` read
-# until it prints the expected value, so an out-of-band change is visible
-# before cdkd reads it and a cdkd write is visible before it is asserted.
+# S3 bucket configuration reads are eventually consistent: poll until the expected value appears.
 await_value() { # usage: await_value <expected> aws <service> <read-verb> [args...]
   local want="$1" got=""
   shift
@@ -77,8 +34,8 @@ await_value() { # usage: await_value <expected> aws <service> <read-verb> [args.
     [ "${got}" = "${want}" ] && return 0
     sleep 3 || true
   done
-  # An empty read means the call itself failed: print its error instead. Not
-  # merged into every read, where a stderr warning would break the match.
+  # Stderr is not merged into every read, since a warning would break the match; an empty read
+  # reruns to show the error.
   [ -n "${got}" ] || got="$("$@" 2>&1 | tail -1 || true)"
   echo "${got}"
   return 1
@@ -86,7 +43,6 @@ await_value() { # usage: await_value <expected> aws <service> <read-verb> [args.
 
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -98,17 +54,13 @@ CONSUMER_STATE_KEY="cdkd/${CONSUMER}/${REGION}/state.json"
 CONSUMER2="CdkdS3EventNotificationConsumer2"
 CONSUMER2_STATE_KEY="cdkd/${CONSUMER2}/${REGION}/state.json"
 QUEUE2_NAME="cdkd-s3evt-consumer2-q"
-# A fixed name: a re-run within 60s of the previous run's queue deletion gets
-# SQS QueueDeletedRecently on the create (cdkd retries it as transient).
+# Fixed name: a re-run within 60s of its deletion gets SQS QueueDeletedRecently, which cdkd
+# retries as transient.
 QUEUE_NAME="cdkd-s3evt-consumer-q"
 TABLE_NAME="cdkd-s3evt-events"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Resolved after we know the account id (bucket name embeds it).
 BUCKET_NAME=""
 SHARED_BUCKET=""
 
@@ -118,8 +70,7 @@ sweep_log_groups() {
     --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
     aws logs delete-log-group --log-group-name "${lg}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # The consumer stacks' BucketNotificationsHandler (#5741, #7400): the prefix
-  # without a trailing `-` covers ${CONSUMER2} too.
+  # The prefix has no trailing `-` so that it also covers ${CONSUMER2}.
   for lg in $(aws logs describe-log-groups \
     --log-group-name-prefix "/aws/lambda/${CONSUMER}" --region "${REGION}" \
     --query 'logGroups[].logGroupName' --output text 2>/dev/null); do
@@ -191,12 +142,10 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# The Custom::S3BucketNotifications CR must have PUT a Lambda notification.
 NOTIFY_COUNT="$(aws s3api get-bucket-notification-configuration \
   --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --query 'length(LambdaFunctionConfigurations || `[]`)' --output text)"
@@ -206,14 +155,9 @@ if [ "${NOTIFY_COUNT}" = "0" ] || [ "${NOTIFY_COUNT}" = "None" ]; then
 fi
 echo "    OK: bucket carries ${NOTIFY_COUNT} Lambda notification configuration(s)"
 
-# --- Phase 1a: the cross-stack consumer (issue #5741) -----------------
-# The consumer imports the shared bucket by name, so ITS state holds the
-# Custom::S3BucketNotifications (Managed: false) and the bucket stack's state
-# holds none naming the shared bucket.
 echo "==> Phase 1a: deploy the consumer stack that adds a notification by bucket name (#5741)"
 node "${LOCAL_DIST}" deploy "${CONSUMER}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# The consumer declares exactly one SQS destination.
 SHARED_QUEUE_COUNT=1
 if ! SHARED_QUEUE_SEEN="$(await_value "${SHARED_QUEUE_COUNT}" aws s3api get-bucket-notification-configuration \
     --bucket "${SHARED_BUCKET}" --region "${REGION}" \
@@ -223,13 +167,6 @@ if ! SHARED_QUEUE_SEEN="$(await_value "${SHARED_QUEUE_COUNT}" aws s3api get-buck
 fi
 echo "    OK: shared bucket carries ${SHARED_QUEUE_COUNT} SQS notification configuration(s) from the consumer"
 
-# --- Phase 1b: drift on the untouched stack (issue #5736, #5741) ------
-# The bucket's observed baseline is captured BEFORE the CR writes the
-# notification, so pre-fix `cdkd drift` reported the CR's LambdaConfigurations
-# as bucket drift on every fresh deploy, and `drift --revert` deleted them.
-# The shared bucket's stack holds NO custom resource naming it (the consumer's
-# lives in the consumer's state), so #5740's same-stack rule did not apply and
-# the consumer's QueueConfigurations showed as drift until #5741.
 echo "==> Phase 1b: cdkd drift reports no drift on the fresh deploy (#5736, #5741)"
 set +e
 DRIFT_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" \
@@ -249,12 +186,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    OK: cdkd drift is clean"
 
-# A revert of ANOTHER bucket key must leave the CR's notification in place: an
-# out-of-band tag gives the revert a real write on the bucket, and the S3
-# provider then receives the whole bag (the template declares only the
-# autoDeleteObjects tag, which is put back with the injected one).
-# The state logical id of the AWS::S3::Bucket whose physical id is $1 (an L2
-# bucket's id carries a hash suffix); fails unless exactly one record matches.
 bucket_lid() {
   local lid
   lid="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg p "$1" \
@@ -263,6 +194,8 @@ bucket_lid() {
   printf '%s' "${lid}"
 }
 REVERT_DIR="$(mktemp -d)"
+# The out-of-band tag gives the revert a real write on the bucket, which must leave the
+# notification in place.
 echo "==> Phase 1c: cdkd drift --revert of a tag keeps the bucket notification (#5736)"
 aws s3api put-bucket-tagging --bucket "${BUCKET_NAME}" --region "${REGION}" \
   --tagging 'TagSet=[{Key=aws-cdk:auto-delete-objects,Value=true},{Key=cdkd-integ-5736,Value=injected}]'
@@ -296,9 +229,6 @@ if [ "${NOTIFY_AFTER}" != "${NOTIFY_COUNT}" ]; then
 fi
 echo "    OK: tag reverted; bucket still carries ${NOTIFY_AFTER} Lambda notification configuration(s)"
 
-# A revert that WRITES the shared bucket must not delete the consumer stack's
-# notification: suspend its declared versioning out of band, so the revert has
-# a real write on it, then check the SQS notification survived.
 echo "==> Phase 1d: cdkd drift --revert on the shared bucket keeps the consumer's notification (#5741)"
 aws s3api put-bucket-versioning --bucket "${SHARED_BUCKET}" --region "${REGION}" \
   --versioning-configuration Status=Suspended
@@ -323,9 +253,8 @@ if ! VERSIONING_AFTER="$(await_value Enabled aws s3api get-bucket-versioning \
   echo "FAIL: drift --revert did not restore the shared bucket's versioning (${VERSIONING_AFTER}) -- the revert never wrote the bucket" >&2
   exit 1
 fi
-# The count must HOLD across a settle window, not match once: a stale read
-# could still show the queue config after a revert deleted it, and a single
-# read would then pass a pre-fix build.
+# The count must HOLD across a settle window: a stale read could still show a config the revert
+# deleted.
 for i in 1 2 3 4 5 6 7; do
   SHARED_QUEUE_AFTER="$(aws s3api get-bucket-notification-configuration \
     --bucket "${SHARED_BUCKET}" --region "${REGION}" \
@@ -339,7 +268,6 @@ for i in 1 2 3 4 5 6 7; do
 done
 echo "    OK: versioning reverted; shared bucket still carries ${SHARED_QUEUE_AFTER} SQS notification configuration(s)"
 
-# --- Phase 2: functional — put object, prove the Lambda fired ---------
 echo "==> Phase 2: put an object and assert the notification fired"
 PROBE_KEY="probe-$(date -u +%Y%m%dT%H%M%SZ).txt"
 echo "cdkd s3 event notification probe" > /tmp/cdkd-s3evt-probe.txt
@@ -362,12 +290,9 @@ if [ "${RECORDED}" != "${PROBE_KEY}" ]; then
 fi
 echo "    OK: notification fired — Lambda recorded '${PROBE_KEY}' in DynamoDB"
 
-# --- Phase 2b: a second consumer with the same logical id (#7400) ------
 echo "==> Phase 2b: a second consumer stack with the same construct ids (#7400)"
 node "${LOCAL_DIST}" deploy "${CONSUMER2}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# The queue ARN's last segment names each consumer's queue, so a count alone
-# cannot pass with the wrong one left.
 shared_queue_names() { # the queue names the shared bucket notifies, sorted, space-separated
   local arns
   arns="$(aws s3api get-bucket-notification-configuration --bucket "${SHARED_BUCKET}" --region "${REGION}" \
@@ -384,8 +309,8 @@ echo "    OK: the shared bucket notifies both queues: ${SEEN}"
 node "${LOCAL_DIST}" destroy "${CONSUMER2}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "second consumer state file ${CONSUMER2_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER2_STATE_KEY}"
-# The first consumer's configuration must HOLD across a settle window: a stale
-# read right after the destroy could still show a configuration it deleted.
+# Must HOLD across a settle window: a stale read could still show a configuration the destroy
+# deleted.
 for i in 1 2 3 4 5 6 7; do
   LEFT="$(shared_queue_names)" || LEFT="read-error"
   if [ "${LEFT}" != "${QUEUE_NAME}" ]; then
@@ -409,7 +334,6 @@ if [ -z "${QUEUE2_GONE}" ]; then
   exit 1
 fi
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy the consumer, then the bucket stack"
 node "${LOCAL_DIST}" destroy "${CONSUMER}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -461,8 +385,7 @@ echo "    OK: table deleted (status: ${TBL_STATUS})"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: cdkd state removed"
 
-# Lambda auto-creates /aws/lambda/* log groups on invoke; they are not
-# stack-managed (CFn leaves them too). Sweep them so the run is orphan-zero.
+# Lambda auto-creates these log groups on invoke; they are not stack-managed, so sweep them.
 sweep_log_groups
 echo "    OK: lambda log groups swept"
 

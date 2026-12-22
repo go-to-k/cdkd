@@ -1,85 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd state schema v10 -> v11 migration round-trip integ test
-# (issues #4043 / #2449: NoEcho values redacted in persisted state).
-#
-# MIGRATION HALF: a state file the last v10 binary (@go-to-k/cdkd@0.296.6)
-# wrote — holding every NoEcho parameter value IN THE CLEAR — is read by the
-# local v11 binary with no user action, reading alone does not rewrite it,
-# and the next `cdkd deploy` rewrites it to `version: 11` with `***` at every
-# NoEcho position, WITHOUT updating or replacing anything (the stored plaintext
-# is the migration witness). The v10 binary then refuses the v11 record with
-# "Upgrade cdkd". Every version and value assertion reads the S3 JSON, never a
-# log line.
-#
-# FEATURE HALF:
-#   - `noEchoLeaves` names each positioned leaf, including a 3-character value
-#     no needle can key (asserted by COORDINATE: a 3-character blob-grep is
-#     meaningless);
-#   - a custom resource answering `NoEcho: true` records
-#     `noEchoAttributeNames` (#2449), and a dependent added in a LATER deploy is
-#     refused with the exact declared-attribute remedy (fail closed: cdkd never
-#     re-runs the producer);
-#   - an unchanged value is read back and NOT re-sent (SSM `LastModifiedDate`
-#     unchanged), a rotated one reaches AWS while state keeps `***`;
-#   - a create-only property a NoEcho parameter feeds is replaced on a
-#     rotation ONLY where a readback proved the provider reports it exactly
-#     (#4656): the migration records that for the topic's name (the SNS
-#     readback reports it exactly) and not for the DB parameter group's (RDS
-#     stores it lowercased), without replacing either; the rotation REPLACES
-#     the topic (its out-of-band marker is lost) and only WARNS for the group,
-#     naming --recreate-via-* (maintainer decision 1 on #4043);
-#   - no object version written from the migration on — state.json,
-#     rollback-journal.json, deployments/*.jsonl, the shared exports index, the
-#     custom-resource response objects — carries a NoEcho value.
-#
-# PHASES
-#   0  preflight + pre-run cleanup.
-#   1  deploy under the v10 binary -> `version: 10` and the token IN state
-#      (the premise: a wrong pin would test nothing).
-#   2  the local v11 binary READS it (`state show`): still `version: 10`, no
-#      new state.json object version.
-#   3  the MIGRATION deploy under v11 (the custom resource's seed rotates, so
-#      its handler re-runs and declares its attributes): `version: 11`, no
-#      token anywhere, `***` + `noEchoLeaves` at every position, observed
-#      baseline masked, `noEchoAttributeNames` on the custom resource, the
-#      SSM parameters NOT updated, the topic NOT replaced, and
-#      `noEchoExactEchoLeaves` on the topic but not on the group.
-#   4  redeploy unchanged: nothing re-sent, the group's lowercased readback
-#      warns and replaces nothing; `cdkd diff --fail` exits 0.
-#   5  the v10 binary refuses the v11 record ("Upgrade cdkd").
-#   6  a dependent of the declared attribute is refused with the exact remedy,
-#      created nothing; the stack redeploys clean without it.
-#   7  rotate the token, the topic name and the group name: SSM holds the
-#      new token, state `***`, the topic is REPLACED (new ARN, old one gone,
-#      marker lost) and the group is NOT (the deploy warns naming
-#      --recreate-via-cc-api).
-#   7b add ParamCr, a custom resource reading the NoEcho parameter: its record
-#      holds `***` at `Token`, named in `noEchoLeaves`.
-#   7c remove it: the delete is SKIPPED (exit 2), the record is kept with
-#      `***`, and the handler's delete marker is never written.
-#   7d the same deploy with --allow-unaddressed exits 0; still skipped.
-#   7e `cdkd state orphan --resource ParamCr` drops the record (it manages
-#      nothing beyond the marker it never wrote).
-#   7f re-add ParamCr (CDKD_V11_PARAM_CR stays 1 from here on, through the
-#      destroys), so phase 8 exercises both destroy arms.
-#   7g `cdkd deploy --recreate-via-cc-api ParamCr`, the one deploy route that
-#      replaces a custom resource still in the template, RE-RESOLVES the OLD
-#      copy's Token on its Delete (#4682): exit 0, no skip line, the marker
-#      holds the REAL rotated token's digest, the new record keeps `***`.
-#   8  `cdkd destroy` with the app RE-RESOLVES ParamCr's Token (#4682): it
-#      exits 0, the handler's Delete wrote the marker holding a digest of the
-#      REAL rotated token (never the token itself, and not the mask's digest),
-#      no skip line is printed, and everything is gone.
-#   8b redeploy, then a template-less `cdkd state destroy` keeps the skip:
-#      exit 2, ParamCr's record kept with `***`, the marker never written;
-#      `state orphan --resource ParamCr`; the second state destroy exits 0,
-#      and every resource and the state file are gone.
-#   9  every object version written since phase 3 is scanned for the values,
-#      then every version under the stack prefix is purged and asserted gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
@@ -87,16 +6,8 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only not-found means gone; the `aws` first-arg guard stops a "command not found" error passing
+# as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -117,12 +28,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 . ../s3-versions.sh
 . ../cr-log-groups.sh
-# The NEW binary writes the LOWEST schema version a record's shape needs, not
-# its newest one (state-schema-version.sh, #7178, #7201).
 . ../state-schema-version.sh
 
 STACK="CdkdSchemaV10ToV11Migration"
@@ -148,20 +56,12 @@ TOPIC_ID="NamedTopic"
 GROUP_ID="NormalizedGroup"
 CR_ID="NoEchoCr"
 
-# The LAST v10-writing cdkd release on npm when this fixture was written.
-# Phase 1 asserts it writes `version: 10` AND leaves the token in state, so a
-# wrong pin fails loudly instead of quietly testing something else.
+# Must stay a release that writes schema v10.
 V10_CDKD_VERSION="0.296.6"
 V10_TMPDIR=""
 V10_BIN=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The schema version the LOCAL binary writes. It was 11 when this fixture was
-# written; a later bump moves it, and the local-binary phases assert "the
-# current version", not a literal, so this fixture keeps proving the migration
-# into the current schema. Read from the BUILT binary (the
-# `schema-v9-to-v10-migration` fixture's derivation, verbatim): the readable
-# list's LAST entry is the version a binary writes.
 LOCAL_SCHEMA_VERSION="$(cat ../../../dist/*.js 2>/dev/null | awk '
   !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
     inside = 1
@@ -195,9 +95,7 @@ if ! command -v openssl >/dev/null 2>&1; then
   echo "FAIL: openssl is required to generate this fixture's per-run values" >&2
   exit 1
 fi
-# Per-run, distinctive, never printed. Inert literals (nothing real), but the
-# assertions treat them as secrets: a leak check that prints its needle would
-# defeat itself.
+# Never print these: the leak assertions treat them as secrets.
 TOKEN="cdkdv11tok$(openssl rand -hex 12)"
 TOKEN_ROTATED="cdkdv11tok$(openssl rand -hex 12)"
 SHORT_VALUE="q$(openssl rand -hex 1)"
@@ -212,25 +110,13 @@ CR_SEED_A="$(openssl rand -hex 8)"
 CR_SEED_B="$(openssl rand -hex 8)"
 CR_SECRET_A="cdkdv11crsecret${CR_SEED_A}"
 CR_SECRET_B="cdkdv11crsecret${CR_SEED_B}"
-# The values no object version written from Phase 3 on may carry. The topic
-# and group names are NOT here: each names its resource, so it is in (or IS)
-# the physical id, which stays in the clear by design (AWS publishes it); they
-# are asserted by coordinate.
+# TOKENS and BLOB_NEEDLE_NAMES omit the topic and group names: they are (or are in) physical ids,
+# which stay in the clear by design.
 TOKENS="${TOKEN} ${TOKEN_ROTATED} ${CR_SECRET_A} ${CR_SECRET_B}"
-# The same needles BY NAME, so a failure says which one leaked without printing
-# it (`${!name}` is bash 3.2 indirect expansion). The exact-scalar needles are
-# the values too short, or too public, for a blob scan.
 BLOB_NEEDLE_NAMES="TOKEN TOKEN_ROTATED CR_SECRET_A CR_SECRET_B"
 SCALAR_NEEDLE_NAMES="SHORT_VALUE TOPIC_NAME TOPIC_NAME_ROTATED"
-# The group's name IS its physical id (`warnNoEchoPhysicalId`, design §3.3), so
-# a scalar equal to it is allowed at a `physicalId` key and nowhere else; in
-# state.json only at `resources.NormalizedGroup.physicalId`.
 PHYSICAL_ID_NEEDLE_NAMES="GROUP_NAME GROUP_NAME_ROTATED"
-# What RDS reports back (lowercased): never in a record's `properties` or
-# `observedProperties`, where the name's position holds the mask.
 READBACK_NEEDLE_NAMES="GROUP_NAME_LOWER GROUP_NAME_ROTATED_LOWER"
-# An out-of-band parameter on the group: a replacement under the same name
-# (delete-first) would lose it, as the topic's marker shows for the topic.
 GROUP_MARKER_PARAM="log_min_duration_statement"
 GROUP_MARKER_VALUE="$((RANDOM % 9000 + 1000))"
 
@@ -261,14 +147,12 @@ cleanup() {
   esac
 
   if [ -f "${LOCAL_DIST}" ]; then
-    # ParamCr's delete is skipped by design (its record holds `***`), so a
-    # failed run drops its record first; it manages nothing but the marker.
+    # ParamCr's delete is skipped by design, so drop its record before `state destroy`.
     node "${LOCAL_DIST}" state orphan "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --stack-region "${REGION}" --resource "${PARAM_CR_ID}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Direct-API fallback for the fixed-name objects.
   for param in "${TOKEN_PARAM_NAME}" "${SHORT_PARAM_NAME}" "${PLAIN_PARAM_NAME}" "${DEPENDENT_PARAM_NAME}" "${MARKER_PARAM_NAME}"; do
     aws ssm delete-parameter --name "${param}" --region "${REGION}" >/dev/null 2>&1
   done
@@ -282,7 +166,7 @@ cleanup() {
   done
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 
-  # NONCURRENT only: a failed run may still need the current state.json.
+  # Noncurrent only: a failed run may still need the current state.json.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
 
   if [ -n "${V10_TMPDIR}" ] && [ -d "${V10_TMPDIR}" ]; then
@@ -318,9 +202,7 @@ STATE_FILE="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
 PRE_MIGRATION_VERSIONS="$(mktemp)"
 
-# --- helpers ----------------------------------------------------------------
-# NOTHING BELOW PRINTS A TOKEN. Failure paths print key-only summaries or
-# token-rewritten lines.
+# Never print a token: failure paths print key-only summaries or redacted lines.
 
 pass() {
   echo "    OK: $1"
@@ -360,9 +242,6 @@ assert_version() { # <label> <expected>
   pass "$1: state.version == $2"
 }
 
-# The version the NEW binary writes is derived from the record's shape
-# (16 / 17 / 18, stateSchemaVersionFor), never the binary's newest: a migration
-# deploy of a record with no NoEcho MAC and no attestation stays 16 (#7201).
 assert_version_by_shape() { # <label>
   local expected
   expected="$(expected_state_schema_version "${STATE_FILE}")"
@@ -400,7 +279,6 @@ assert_no_tokens_in_state() { # <label>
   for name in ${BLOB_NEEDLE_NAMES}; do
     v="${!name}"
     if [[ "${body}" == *"${v}"* ]]; then
-      # WHERE it leaked and WHICH needle, never the value.
       hits="${hits}${name} (contained) at: $(paths_containing "${v}" <"${STATE_FILE}" | tr '\n' ' ')"$'\n'
     fi
   done
@@ -426,7 +304,7 @@ assert_no_tokens_in_state() { # <label>
     fi
   done
   if [ -n "${hits}" ]; then
-    # A jq PATH can spell a value too (an alias key holding it): redacted.
+    # Redact: a jq path can spell a value too (an alias key holding it).
     printf '%s' "${hits}" | redact_tokens >&2
     fail "$1: state.json carries a NoEcho value or a NoEcho-served name (needles and paths above, values withheld)"
   fi
@@ -443,9 +321,7 @@ ssm_modified() { # <name> — strict
 topic_arn() { # the physical id the record names
   state_field ".resources[\"${TOPIC_ID}\"].physicalId // \"<absent>\""
 }
-# The ARN is a function of the topic's NAME, so a replacement under the same
-# name keeps it: an out-of-band DisplayName (the template sets none) is what a
-# replacement loses.
+# A same-name replacement keeps the ARN; the out-of-band DisplayName is what it would lose.
 TOPIC_MARKER="cdkd-v11-marker-$(openssl rand -hex 6)"
 topic_display() { # <arn> — strict
   aws sns get-topic-attributes --region "${REGION}" --topic-arn "$1" \
@@ -465,14 +341,9 @@ group_marker() { # <lowercase name> -- the marker parameter's user value (strict
     --source user --query "Parameters[?ParameterName=='${GROUP_MARKER_PARAM}'].ParameterValue | [0]" \
     --output text
 }
-# Exact-scalar occurrences of <value> in a JSON (or JSON-lines) body on stdin:
-# a short value (3 characters) or a name cannot be blob-grepped meaningfully,
-# but no scalar of the record may EQUAL it.
 exact_scalar_count() { # <value> < body
   jq -s --arg v "$1" '[.. | scalars | select(. == $v)] | length'
 }
-# The jq paths (dotted) of every scalar that CONTAINS / EQUALS <value>, one per
-# line, over a JSON (or JSON-lines) body on stdin; the value is never printed.
 paths_containing() { # <value> < body
   jq -r --arg v "$1" \
     '[paths(scalars) as $p | select(getpath($p) | tostring | contains($v)) | ($p | map(tostring) | join("."))] | .[]'
@@ -482,8 +353,6 @@ paths_equal() { # <value> < body
     '[paths(scalars) as $p | select(getpath($p) == $v) | ($p | map(tostring) | join("."))] | .[]'
 }
 
-# Run a cdkd command, its output into DEPLOY_LOG; echo the rc. The log is
-# printed token-rewritten on failure.
 run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   local expect="$1" label="$2" bin="$3" rc
   shift 3
@@ -502,8 +371,6 @@ run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   pass "${label}: exited ${rc} (${expect})"
 }
 
-# Run a cdkd command expecting EXACTLY <rc>; the log is printed token-rewritten
-# on a mismatch.
 run_cdkd_rc() { # <rc> <label> <binary> <args...>
   local want="$1" label="$2" bin="$3" rc
   shift 3
@@ -556,9 +423,7 @@ list_versions() { # <prefix> <query>
   printf '%s' "${out}"
 }
 
-# Record every object version that exists under <scope> BEFORE the migration
-# deploy, as `<key>\t<versionId>` lines. A version id, not a clock: the v10
-# deploy's own writes land seconds before Phase 3, inside any time window.
+# Snapshot version ids, not a time window: the v10 writes land seconds before Phase 3.
 snapshot_versions() { # <scope> <label>
   local rows
   rows="$(list_versions "$1" 'Versions[].[Key,VersionId]')" \
@@ -566,21 +431,12 @@ snapshot_versions() { # <scope> <label>
   printf '%s\n' "${rows}" >>"${PRE_MIGRATION_VERSIONS}"
 }
 
-# Read every object version under <scope> that was NOT in the pre-migration
-# snapshot and fail if any carries a value. `shared` scopes (the exports
-# index, the custom-resource responses) tolerate a version another run removed
-# between the listing and the read; this fixture's own prefix does not.
-# DIAGNOSABLE without printing a value: the new versions are walked oldest
-# first, each named by its ordinal after the Phase 3 boundary (overall and per
-# key) and its LastModified; a hit names the NEEDLE by its variable name and
-# the jq path(s) of every matching scalar, then all hits of the scope fail.
+# `shared` scopes tolerate a version another run removes between listing and read.
 assert_no_tokens_in_versions() { # <scope> <label> <own|shared>
   local scope="$1" label="$2" ownership="$3" rows key vid modified body scanned=0
   local name v ordinal_key prev_key="" key_ordinal=0 hits="" where
   rows="$(list_versions "${scope}" 'Versions[].[LastModified,Key,VersionId]')" \
     || fail "${label}: could not list object versions under s3://${STATE_BUCKET}/${scope}"
-  # Oldest first (ISO-8601 sorts lexically), so an ordinal reads as "the Nth
-  # write after the migration started".
   rows="$(printf '%s\n' "${rows}" | sort)"
   while IFS=$'\t' read -r modified key vid || [ -n "${key}" ]; do
     [ -n "${key}" ] || continue
@@ -601,7 +457,6 @@ assert_no_tokens_in_versions() { # <scope> <label> <own|shared>
     if [ "${key}" = "${prev_key}" ]; then
       key_ordinal=$((key_ordinal + 1))
     else
-      # Versions of one key are contiguous only per timestamp; count per key.
       key_ordinal="$(printf '%s\n' "${rows}" | awk -F '\t' -v k="${key}" -v m="${modified}" \
         '$2 == k && $1 <= m { n++ } END { print n + 0 }')"
     fi
@@ -617,11 +472,6 @@ assert_no_tokens_in_versions() { # <scope> <label> <own|shared>
         hits="${hits}  ${ordinal_key}: s3://${STATE_BUCKET}/${key} version ${vid} carries ${name} at: ${where:-<not in a JSON scalar>}"$'\n'
       fi
     done
-    # The short value and the topic names cannot be blob-grepped (a short
-    # needle, and a name AWS publishes inside the physical id), but no SCALAR
-    # of a cdkd document may EQUAL one of them. The group's name IS its
-    # physical id: allowed only under a `physicalId` key (a record's, a
-    # deployment event's), nowhere else.
     for name in ${SCALAR_NEEDLE_NAMES}; do
       v="${!name}"
       if [ "$(printf '%s' "${body}" | exact_scalar_count "${v}")" != "0" ]; then
@@ -638,7 +488,7 @@ assert_no_tokens_in_versions() { # <scope> <label> <own|shared>
     done
   done <<< "${rows}"
   if [ -n "${hits}" ]; then
-    # A jq PATH can spell a value too (an alias key holding it): redacted.
+    # Redact: a jq path can spell a value too (an alias key holding it).
     printf '%s' "${hits}" | redact_tokens >&2
     fail "${label}: object version(s) written since the migration carry a NoEcho value (needles, versions and paths above, values withheld)"
   fi
@@ -648,9 +498,7 @@ assert_no_tokens_in_versions() { # <scope> <label> <own|shared>
   pass "${label}: ${scanned} object version(s) written since the migration scanned, none carries a NoEcho value (blob) or a short value / topic name (exact scalar)"
 }
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 1: deploy under the v10 binary (@go-to-k/cdkd@${V10_CDKD_VERSION})"
-# ---------------------------------------------------------------------------
 V10_TMPDIR="$(mktemp -d)"
 (cd "${V10_TMPDIR}" && npm init -y >/dev/null && npm install --silent "@go-to-k/cdkd@${V10_CDKD_VERSION}" >/dev/null)
 V10_BIN="${V10_TMPDIR}/node_modules/@go-to-k/cdkd/dist/cli.js"
@@ -671,23 +519,16 @@ case "${TOPIC_ARN_1}" in
   arn:aws*:sns:*) pass "v10 deploy: the topic's physical id is an SNS ARN" ;;
   *) fail "v10 deploy: the topic's physical id is not an SNS ARN" ;;
 esac
-# The migration's other inputs, by coordinate: the 3-character value in the
-# clear, and the custom resource's value ALREADY masked by v10 (#2274) but
-# with no declaration (#2449's premise: the v10 record names nothing).
 assert_eq "v10 deploy: ${SHORT_ID}.properties.Value holds the short value in the clear" \
   "$(state_field ".resources[\"${SHORT_ID}\"].properties.Value")" "${SHORT_VALUE}"
 assert_eq "v10 deploy: ${CR_ID}.attributes.Secret is masked by v10 already" \
   "$(state_field ".resources[\"${CR_ID}\"].attributes.Secret // \"<absent>\"")" "${SECRET_MASK}"
 assert_eq "v10 deploy: ${CR_ID} declares no noEchoAttributeNames" \
   "$(state_field ".resources[\"${CR_ID}\"].noEchoAttributeNames // \"absent\"")" "absent"
-# The v10 binary captured an observed baseline in the clear too: the input the
-# migration's observed masking (P3) acts on.
 assert_eq "v10 deploy: ${TOKEN_ID}.observedProperties.Value holds the token in the clear" \
   "$(state_field ".resources[\"${TOKEN_ID}\"].observedProperties.Value // \"<absent>\"")" "${TOKEN}"
 assert_eq "v10 deploy: ${SHORT_ID}.observedProperties.Value holds the short value in the clear" \
   "$(state_field ".resources[\"${SHORT_ID}\"].observedProperties.Value // \"<absent>\"")" "${SHORT_VALUE}"
-# The normalization premise of the #4656 control: AWS holds the group's name
-# LOWERCASED, so a readback can never report the mixed-case value it was sent.
 assert_eq "v10 deploy: RDS holds the group's name lowercased (the normalization premise)" \
   "$(group_name_in_aws "${GROUP_NAME_LOWER}")" "${GROUP_NAME_LOWER}"
 aws rds modify-db-parameter-group --region "${REGION}" --db-parameter-group-name "${GROUP_NAME_LOWER}" \
@@ -699,9 +540,7 @@ aws sns set-topic-attributes --region "${REGION}" --topic-arn "${TOPIC_ARN_1}" \
 assert_eq "v10 deploy: the out-of-band topic marker is set" \
   "$(topic_display "${TOPIC_ARN_1}")" "${TOPIC_MARKER}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 2: the local v11 binary READS the v10 record (no rewrite)"
-# ---------------------------------------------------------------------------
 VERSIONS_BEFORE_READ="$(state_versions)"
 run_cdkd ok "v11 state show" "${LOCAL_DIST}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
@@ -709,16 +548,11 @@ fetch_state "v11 read-only state show"
 assert_version "v11 read-only state show" 10
 assert_eq "v11 state show wrote no new state.json version" "$(state_versions)" "${VERSIONS_BEFORE_READ}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 3: the MIGRATION deploy under the local v11 binary"
-# ---------------------------------------------------------------------------
-# Every version NOT listed here is scanned in Phase 9.
 snapshot_versions "${STATE_PREFIX}" "pre-migration snapshot (stack prefix)"
 snapshot_versions "${INDEX_KEY}" "pre-migration snapshot (exports index)"
 snapshot_versions "${CR_RESPONSE_PREFIX}" "pre-migration snapshot (custom-resource responses)"
 pass "the pre-migration object versions are recorded ($(grep -c . "${PRE_MIGRATION_VERSIONS}" || true) row(s))"
-# The custom resource's seed rotates, so its handler runs under v11 and
-# declares its attributes (`noEchoAttributeNames`, #2449). Nothing else moves.
 export CDKD_V11_CR_SEED="${CR_SEED_B}"
 run_cdkd ok "v11 migration deploy" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -733,9 +567,6 @@ for id in "${TOKEN_ID}" "${SHORT_ID}"; do
     "$(jq -c ".resources[\"${id}\"].noEchoLeaves" "${STATE_FILE}")" '[["Value"]]'
   assert_eq "v11 migration deploy: ${id}.observedProperties.Value is the mask" \
     "$(state_field ".resources[\"${id}\"].observedProperties.Value // \"<absent>\"")" "${SECRET_MASK}"
-  # The SSM provider echoes the value as `attributes.Value`; v11 declares that
-  # attribute NoEcho and masks it whatever its length (the 3-character value
-  # is in no blob scan, so only this coordinate can see it).
   assert_eq "v11 migration deploy: ${id}.attributes.Value" \
     "$(state_field ".resources[\"${id}\"].attributes.Value // \"<absent>\"")" "${SECRET_MASK}"
   assert_eq "v11 migration deploy: ${id}.noEchoAttributeNames" \
@@ -746,9 +577,6 @@ assert_eq "v11 migration deploy: ${TOPIC_ID}.properties.TopicName" \
 assert_eq "v11 migration deploy: ${TOPIC_ID}.noEchoLeaves" \
   "$(jq -c ".resources[\"${TOPIC_ID}\"].noEchoLeaves" "${STATE_FILE}")" '[["TopicName"]]'
 assert_eq "v11 migration deploy: outputs.TokenOut" "$(state_field '.outputs.TokenOut')" "${SECRET_MASK}"
-# #4656: the migration's readback, handed the record with the plaintext
-# pre-masked, proves the SNS provider reports the name exactly, and never the
-# group's (AWS lowercased it).
 assert_eq "v11 migration deploy: ${TOPIC_ID}.noEchoExactEchoLeaves" \
   "$(jq -c ".resources[\"${TOPIC_ID}\"].noEchoExactEchoLeaves" "${STATE_FILE}")" '[["TopicName"]]'
 assert_eq "v11 migration deploy: ${GROUP_ID}.properties.DBParameterGroupName" \
@@ -762,13 +590,10 @@ assert_eq "v11 migration deploy: the group was not replaced (out-of-band marker 
   "${GROUP_MARKER_NOW}" "${GROUP_MARKER_VALUE}"
 assert_eq "v11 migration deploy: ${GROUP_ID}.observedProperties.DBParameterGroupName" \
   "$(state_field ".resources[\"${GROUP_ID}\"].observedProperties.DBParameterGroupName // \"<absent>\"")" "${SECRET_MASK}"
-# The group's name IS its physical id: kept in the clear by design, at that one
-# path (the scan above allows nothing else), and the deploy says so once.
 assert_eq "v11 migration deploy: the group's name is held only as its physical id" \
   "$(paths_equal "${GROUP_NAME}" <"${STATE_FILE}" | tr '\n' ' ')" "resources.${GROUP_ID}.physicalId "
 assert_log_has "v11 migration deploy: the physical-id warning names the group" \
   "${GROUP_ID}: its physical id contains a NoEcho parameter value."
-# The negative control stays in the clear.
 assert_eq "v11 migration deploy: ${PLAIN_ID}.properties.Value (ordinary parameter)" \
   "$(state_field ".resources[\"${PLAIN_ID}\"].properties.Value")" "${PLAIN_VALUE}"
 assert_eq "v11 migration deploy: ${PLAIN_ID} has no noEchoLeaves" \
@@ -777,18 +602,14 @@ assert_eq "v11 migration deploy: ${PLAIN_ID}.attributes.Value (ordinary echo sta
   "$(state_field ".resources[\"${PLAIN_ID}\"].attributes.Value // \"<absent>\"")" "${PLAIN_VALUE}"
 assert_eq "v11 migration deploy: ${PLAIN_ID} declares no noEchoAttributeNames" \
   "$(state_field ".resources[\"${PLAIN_ID}\"].noEchoAttributeNames // \"absent\"")" "absent"
-# The SNS provider echoes the name as `attributes.TopicName`: declared NoEcho
-# and masked. (`TopicArn` names the resource, like the physical id, and stays.)
 assert_eq "v11 migration deploy: ${TOPIC_ID}.attributes.TopicName" \
   "$(state_field ".resources[\"${TOPIC_ID}\"].attributes.TopicName // \"<absent>\"")" "${SECRET_MASK}"
 assert_eq "v11 migration deploy: ${TOPIC_ID}.noEchoAttributeNames" \
   "$(jq -c ".resources[\"${TOPIC_ID}\"].noEchoAttributeNames" "${STATE_FILE}")" '["TopicName"]'
-# #2449: the custom resource's declaration is persisted by name.
 assert_eq "v11 migration deploy: ${CR_ID}.noEchoAttributeNames" \
   "$(jq -c ".resources[\"${CR_ID}\"].noEchoAttributeNames" "${STATE_FILE}")" '["Secret"]'
 assert_eq "v11 migration deploy: ${CR_ID}.attributes.Secret" \
   "$(state_field ".resources[\"${CR_ID}\"].attributes.Secret")" "${SECRET_MASK}"
-# NO update, NO replacement: the witness settled every unchanged value.
 assert_eq "v11 migration deploy: ${TOKEN_PARAM_NAME} was not re-sent" \
   "$(ssm_modified "${TOKEN_PARAM_NAME}")" "${TOKEN_MODIFIED_1}"
 assert_eq "v11 migration deploy: ${SHORT_PARAM_NAME} was not re-sent" \
@@ -799,9 +620,7 @@ assert_eq "v11 migration deploy: AWS still holds the token" "$(ssm_value "${TOKE
 assert_eq "v11 migration deploy: AWS still holds the short value" \
   "$(ssm_value "${SHORT_PARAM_NAME}")" "${SHORT_VALUE}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 4: redeploy unchanged (readback settles it; nothing re-sent)"
-# ---------------------------------------------------------------------------
 run_cdkd ok "v11 unchanged redeploy" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_log_has_no_tokens "v11 unchanged redeploy"
@@ -811,8 +630,6 @@ assert_eq "v11 unchanged redeploy: ${SHORT_PARAM_NAME} was not re-sent" \
   "$(ssm_modified "${SHORT_PARAM_NAME}")" "${SHORT_MODIFIED_1}"
 assert_eq "v11 unchanged redeploy: the topic was not replaced (out-of-band marker kept)" \
   "$(topic_display "${TOPIC_ARN_1}")" "${TOPIC_MARKER}"
-# The group's readback differs on an UNCHANGED value (AWS lowercased it): it is
-# warned about, naming why, and never replaced.
 if ! grep -F -- "${GROUP_ID}.DBParameterGroupName" "${DEPLOY_LOG}" \
     | grep -qF -- "the provider is not known to report this property exactly"; then
   redact_tokens <"${DEPLOY_LOG}" | tail -40 >&2
@@ -828,18 +645,14 @@ run_cdkd ok "v11 diff --fail on an unchanged stack" "${LOCAL_DIST}" diff "${STAC
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
 assert_log_has_no_tokens "v11 diff --fail"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 5: the v10 binary refuses the v11 record"
-# ---------------------------------------------------------------------------
 VERSIONS_BEFORE_OLD="$(state_versions)"
 run_cdkd fail "v10 state show over v11" "${V10_BIN}" state show "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
 assert_log_has "v10 state show over v11" "Upgrade cdkd"
 assert_eq "the v10 binary wrote nothing" "$(state_versions)" "${VERSIONS_BEFORE_OLD}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 6: a dependent of the declared NoEcho attribute is refused (#2449)"
-# ---------------------------------------------------------------------------
 export CDKD_V11_ADD_DEPENDENT="1"
 run_cdkd fail "v11 deploy adding a dependent of Cr.Secret" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -857,9 +670,7 @@ assert_no_tokens_in_state "v11 redeploy without the dependent"
 assert_eq "the refused dependent is not in state" \
   "$(state_field '.resources.CrDependent // "absent"')" "absent"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7: rotate the token, the topic name and the group name"
-# ---------------------------------------------------------------------------
 export CDKD_V11_TOKEN="${TOKEN_ROTATED}"
 export CDKD_V11_TOPIC_NAME="${TOPIC_NAME_ROTATED}"
 export CDKD_V11_GROUP_NAME="${GROUP_NAME_ROTATED}"
@@ -872,7 +683,6 @@ fetch_state "v11 rotation deploy"
 assert_no_tokens_in_state "v11 rotation deploy"
 assert_eq "v11 rotation deploy: ${TOKEN_ID}.properties.Value" \
   "$(state_field ".resources[\"${TOKEN_ID}\"].properties.Value")" "${SECRET_MASK}"
-# Every NoEcho coordinate still holds the mask after the rotation.
 for id in "${TOKEN_ID}" "${SHORT_ID}"; do
   assert_eq "v11 rotation deploy: ${id}.attributes.Value" \
     "$(state_field ".resources[\"${id}\"].attributes.Value // \"<absent>\"")" "${SECRET_MASK}"
@@ -888,16 +698,13 @@ assert_eq "v11 rotation deploy: ${TOPIC_ID}.attributes.TopicName" \
   "$(state_field ".resources[\"${TOPIC_ID}\"].attributes.TopicName // \"<absent>\"")" "${SECRET_MASK}"
 assert_eq "v11 rotation deploy: ${TOPIC_ID}.noEchoAttributeNames" \
   "$(jq -c ".resources[\"${TOPIC_ID}\"].noEchoAttributeNames" "${STATE_FILE}")" '["TopicName"]'
-# #4656: the topic's name is proven to be reported exactly, so the rotated
-# name REPLACES it, create-first: a new ARN under the rotated name, the old
-# topic gone with its out-of-band marker.
 TOPIC_ARN_2="$(topic_arn)"
 assert_eq "v11 rotation deploy: the topic was REPLACED under the rotated name" \
   "${TOPIC_ARN_2##*:}" "${TOPIC_NAME_ROTATED}"
 assert_gone "v11 rotation deploy: the replaced topic ${TOPIC_ARN_1##*:} still exists" \
   aws sns get-topic-attributes --region "${REGION}" --topic-arn "${TOPIC_ARN_1}"
 pass "v11 rotation deploy: the old topic is gone"
-# Bare assignment: a replacement topic that does not exist fails the run here.
+# Bare assignment so a missing replacement topic fails the run here.
 DISPLAY_2="$(topic_display "${TOPIC_ARN_2}")"
 if [ "${DISPLAY_2}" = "${TOPIC_MARKER}" ]; then
   fail "v11 rotation deploy: the new topic carries the old one's out-of-band marker — it was not a real replacement"
@@ -907,8 +714,6 @@ assert_log_has "v11 rotation deploy: the replacement names its cause" \
   "${TOPIC_ID}.TopicName is a create-only property fed by a NoEcho parameter, and AWS, which reports it exactly, holds a different value: ${TOPIC_ID} is replaced."
 assert_eq "v11 rotation deploy: ${TOPIC_ID}.noEchoExactEchoLeaves (the new topic's own readback)" \
   "$(jq -c ".resources[\"${TOPIC_ID}\"].noEchoExactEchoLeaves" "${STATE_FILE}")" '[["TopicName"]]'
-# Maintainer decision 1 on #4043: the group, never proven exact, is never
-# replaced on a readback's word.
 assert_eq "v11 rotation deploy: the group was NOT replaced (old name still held)" \
   "$(group_name_in_aws "${GROUP_NAME_LOWER}")" "${GROUP_NAME_LOWER}"
 GROUP_MARKER_NOW="$(group_marker "${GROUP_NAME_LOWER}")"
@@ -918,8 +723,6 @@ assert_eq "v11 rotation deploy: no group exists under the rotated name" \
   "$(group_name_in_aws "${GROUP_NAME_ROTATED_LOWER}")" "<absent>"
 assert_eq "v11 rotation deploy: ${GROUP_ID}.properties.DBParameterGroupName" \
   "$(state_field ".resources[\"${GROUP_ID}\"].properties.DBParameterGroupName")" "${SECRET_MASK}"
-# ONE line names both the property and the remedy (the wording
-# noecho-parameter-masking's Phase 3b negative grep relies on).
 if ! grep -F -- "${GROUP_ID}.DBParameterGroupName" "${DEPLOY_LOG}" \
     | grep -F -- "the provider is not known to report this property exactly" \
     | grep -qF -- "--recreate-via-cc-api"; then
@@ -928,9 +731,7 @@ if ! grep -F -- "${GROUP_ID}.DBParameterGroupName" "${DEPLOY_LOG}" \
 fi
 pass "v11 rotation deploy: one create-only warning line names ${GROUP_ID}.DBParameterGroupName, the normalization reason and --recreate-via-cc-api"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7b: add a custom resource reading the NoEcho parameter"
-# ---------------------------------------------------------------------------
 export CDKD_V11_PARAM_CR="1"
 run_cdkd ok "v11 deploy adding ParamCr" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -945,17 +746,13 @@ assert_gone "the delete marker ${MARKER_PARAM_NAME} exists before any delete" \
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "no delete marker before ParamCr is removed"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7c: removing it skips the delete (exit 2), the record is kept"
-# ---------------------------------------------------------------------------
 export CDKD_V11_PARAM_CR=""
 run_cdkd_rc 2 "v11 deploy removing ParamCr" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# Two independent markers: the provider's skip line, and the deploy's
-# unaddressed summary.
 assert_log_has "ParamCr delete skip" "Custom resource ${PARAM_CR_ID} is recorded in state with Token holding the '***' mask"
-# The deploy's own summary wording: the skip line above already contains
-# '--allow-unaddressed', so a bare "unaddressed" would match it.
+# Match the summary wording: the skip line contains '--allow-unaddressed', so bare "unaddressed"
+# would match it.
 assert_log_has "ParamCr delete skip (summary)" "resource(s) unaddressed, so they may still exist"
 assert_log_has_no_tokens "v11 deploy removing ParamCr"
 fetch_state "v11 deploy removing ParamCr"
@@ -965,9 +762,7 @@ assert_gone "the handler received a Delete (marker ${MARKER_PARAM_NAME} written)
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "the skipped delete never reached the handler"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7d: --allow-unaddressed exits 0; the delete is skipped again"
-# ---------------------------------------------------------------------------
 run_cdkd_rc 0 "v11 deploy --allow-unaddressed" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --allow-unaddressed
 assert_log_has_no_tokens "v11 deploy --allow-unaddressed"
@@ -978,21 +773,15 @@ assert_gone "the handler received a Delete under --allow-unaddressed" \
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "the delete still never reached the handler"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7e: drop the record with cdkd state orphan --resource"
-# ---------------------------------------------------------------------------
-# ParamCr manages nothing beyond the marker it never wrote, so the manual
-# teardown the skip warning asks for is only the record.
 run_cdkd ok "state orphan --resource ${PARAM_CR_ID}" "${LOCAL_DIST}" state orphan "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --resource "${PARAM_CR_ID}" --yes
 fetch_state "after state orphan"
 assert_eq "after state orphan: ${PARAM_CR_ID} is no longer recorded" \
   "$(state_field ".resources[\"${PARAM_CR_ID}\"] // \"absent\"")" "absent"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7f: re-add ParamCr for the destroy arm of the skip"
-# ---------------------------------------------------------------------------
-# The token stays set from here on: phase 8's destroy must meet ParamCr.
+# CDKD_V11_PARAM_CR stays set from here on: phase 8's destroy must meet ParamCr.
 export CDKD_V11_PARAM_CR="1"
 run_cdkd ok "v11 deploy re-adding ParamCr" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -1003,11 +792,9 @@ assert_gone "the delete marker ${MARKER_PARAM_NAME} exists before the destroy" \
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "no delete marker before the destroy"
 
-# What the handler writes for a Token it received (lib/schema-migration-stack.ts).
 delete_marker_for() { # <token>
   printf 'delete-reached-handler:%s' "$(printf '%s' "$1" | shasum -a 256 | cut -c1-16)"
 }
-# Every custom-resource handler and role, by TYPE (CDK hashes their ids).
 record_handler_names() { # <label>
   CR_HANDLER_NAMES="$(state_field '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId] | join(" ")')"
   CR_ROLE_NAMES="$(state_field '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId] | join(" ")')"
@@ -1029,12 +816,7 @@ assert_handler_gone() { # <label>
   pass "$1: every handler role is gone"
 }
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 7g: cdkd deploy --recreate-via-cc-api ParamCr delivers the old copy's Delete (#4682)"
-# ---------------------------------------------------------------------------
-# A recreate deletes the old copy FIRST, through its recorded handler, with
-# the values the deploy re-resolved from today's template; then creates the
-# new one. The marker is written only by that Delete.
 run_cdkd ok "v11 deploy recreating ParamCr" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --recreate-via-cc-api "${PARAM_CR_ID}" --yes
@@ -1056,12 +838,8 @@ aws ssm delete-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}" >/de
 assert_gone "the delete marker ${MARKER_PARAM_NAME} survived its delete before the destroy" \
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 8: cdkd destroy with the app delivers ParamCr's Delete (#4682)"
-# ---------------------------------------------------------------------------
 record_handler_names "before the destroy"
-# The template is synthesized from the same env, so TokenParam's Default is
-# the rotated token ParamCr was last deployed with.
 run_cdkd ok "v11 destroy re-resolving ParamCr" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_log_has_no_tokens "v11 destroy re-resolving ParamCr"
@@ -1073,14 +851,11 @@ pass "v11 destroy re-resolving ParamCr: no skip line"
 MARKER_VALUE="$(aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}" \
   --query Parameter.Value --output text)" \
   || fail "the handler's Delete wrote no marker ${MARKER_PARAM_NAME} (or the read failed)"
-# Equal to the REAL token's digest: the mask (or nothing) fails it.
 assert_eq "the handler's Delete received the real rotated token (digest in ${MARKER_PARAM_NAME})" \
   "${MARKER_VALUE}" "$(delete_marker_for "${TOKEN_ROTATED}")"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 pass "the state file is gone after the destroy"
-# go-to-k/cdkd#2346 NEGATIVE CONTROL: `cdkd destroy` keeps the record's
-# earlier versions (the recovery path); only `cdkd state destroy` purges them.
 PHASE8_STATE_NONCURRENT="$(s3_count_key_versions "${STATE_BUCKET}" "${STATE_KEY}" noncurrent)" \
   || fail "could not count state.json's noncurrent versions after cdkd destroy"
 [ "${PHASE8_STATE_NONCURRENT}" -ge 1 ] \
@@ -1092,9 +867,7 @@ pass "the topic is gone after the destroy"
 assert_handler_gone "after the destroy"
 aws ssm delete-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}" >/dev/null
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 8b: a template-less cdkd state destroy keeps ParamCr's skip"
-# ---------------------------------------------------------------------------
 run_cdkd ok "v11 redeploy for the state-destroy arm" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_log_has_no_tokens "v11 redeploy for the state-destroy arm"
@@ -1105,9 +878,7 @@ assert_gone "the delete marker ${MARKER_PARAM_NAME} exists before the template-l
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "no delete marker before the template-less destroy"
 record_handler_names "before the template-less destroy"
-# The stack-destroy arm of the custom-resource skip (stackDestroy: the record
-# is KEPT and the run exits 2, as CloudFormation leaves DELETE_FAILED).
-# A template-less destroy, spelled out so the state-bucket lint sees the binary.
+# The binary is spelled out so the state-bucket lint sees it.
 run_state_destroy_rc() { # <rc> <label>
   local rc
   set +e
@@ -1130,18 +901,10 @@ assert_eq "v11 template-less destroy with ParamCr: the record is KEPT with the m
 assert_gone "the template-less skipped delete reached the handler (marker ${MARKER_PARAM_NAME} written)" \
   aws ssm get-parameter --region "${REGION}" --name "${MARKER_PARAM_NAME}"
 pass "the template-less skipped delete never reached the handler"
-# The remedy the skip names: drop the record (ParamCr manages nothing beyond
-# the marker it never wrote), then the state destroy completes.
 run_cdkd ok "state orphan --resource ${PARAM_CR_ID} after the template-less destroy" "${LOCAL_DIST}" state orphan "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --resource "${PARAM_CR_ID}" --yes
-# go-to-k/cdkd#2346: the completing state destroy below purges state.json's
-# earlier versions, so Phase 9's stack-prefix scan can no longer read them:
-# scan them HERE, while they exist. The saves the destroy itself writes are
-# purged before any scan can read them: that window is deliberately unscanned,
-# and the swept assertion below proves none of it stays readable.
+# Scan state.json history now: the state destroy below purges it before Phase 9 can read it.
 assert_no_tokens_in_versions "${STATE_KEY}" "state.json (before the template-less destroy purges it)" own
-# The premise of the purge arm: there IS history to purge (the pre-migration
-# v10 bodies, which carry the token by design, among it).
 PRE_PURGE_STATE_NONCURRENT="$(s3_count_key_versions "${STATE_BUCKET}" "${STATE_KEY}" noncurrent)" \
   || fail "could not count state.json's noncurrent versions before the template-less destroy"
 [ "${PRE_PURGE_STATE_NONCURRENT}" -ge 2 ] \
@@ -1151,16 +914,11 @@ run_state_destroy_rc 0 "v11 template-less destroy"
 assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 pass "the state file is gone"
-# go-to-k/cdkd#2346 sites 1-3: cdkd state destroy purged every earlier version
-# (bodies and old delete markers) and kept only its own current delete marker.
 s3_assert_key_versions_swept "${STATE_BUCKET}" "${STATE_KEY}" noncurrent \
   "the template-less destroy purges state.json's earlier versions (go-to-k/cdkd#2346)"
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 assert_eq "after the template-less destroy, state.json keeps exactly its current delete marker" \
   "$(s3_count_key_versions "${STATE_BUCKET}" "${STATE_KEY}" all || echo '<list failed>')" "1"
-# No sibling-key over-reach control here: no key this fixture owns is proven
-# to hold a noncurrent version at this point, so a count would certify nothing.
-# Key scoping is the shared helper's exact-key filter, fenced by its unit tests.
 for param in "${TOKEN_PARAM_NAME}" "${SHORT_PARAM_NAME}" "${PLAIN_PARAM_NAME}"; do
   assert_gone "SSM parameter ${param} still exists after destroy" \
     aws ssm get-parameter --region "${REGION}" --name "${param}"
@@ -1177,23 +935,13 @@ assert_eq "no DB parameter group exists under the rotated name after destroy" \
   "$(group_name_in_aws "${GROUP_NAME_ROTATED_LOWER}")" "<absent>"
 assert_handler_gone "after the template-less destroy"
 
-# ---------------------------------------------------------------------------
 echo "==> Phase 9: no object version written since the migration carries a value; sweep"
-# ---------------------------------------------------------------------------
-# Includes the per-resource saves of the migration deploy, written before its
-# outputs pass: those once carried the v10 outputs bag in the clear.
-# The stack prefix holds state.json, lock.json, rollback-journal.json and
-# deployments/*.jsonl; this stack has no nested child, so no `<Stack>~<Child>`
-# sibling prefix exists. The exports index and the custom-resource responses
-# are SHARED prefixes: scanned read-only for this run's window.
 assert_no_tokens_in_versions "${STATE_PREFIX}" "stack prefix" own
 assert_no_tokens_in_versions "${INDEX_KEY}" "exports index" shared
 assert_no_tokens_in_versions "${CR_RESPONSE_PREFIX}" "custom-resource responses" shared
 
 cleanup
 trap - EXIT INT TERM
-# The pre-migration versions hold the token by design (Phase 1): `all`, then
-# assert nothing survives.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
   "schema-v10-to-v11-migration state teardown"
@@ -1203,9 +951,7 @@ s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
   "schema-v10-to-v11-migration exports index"
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
-# THE EXECUTED-ASSERTION COUNT, an exact literal maintained by hand: every
-# assertion on the success path runs once, so any other count means a block
-# was skipped (or one was added without updating this line).
+# Exact count maintained by hand: update it when a success-path assertion is added or removed.
 if [ "${ASSERTIONS_RUN:-0}" -ne 165 ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly 165 — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2

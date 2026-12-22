@@ -4,20 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { parseWaitTable, readWaitTable, WAIT_TABLE_HEADING } from '../../wait-table.js';
 
-/**
- * Unit tests for the wait-table parser that `no-wait-doc-coverage.test.ts` and
- * `full-wait-doc-coverage.test.ts` both bind to.
- *
- * Those two fences answer "is every provider documented". Neither can tell
- * whether the PARSER still works: a parser that quietly matches nothing reports
- * that every provider is documented, which is the exact shape
- * `.claude/rules/testing.md` calls a vacuous pass.
- *
- * Every case below was a real defect found by review rather than an imagined
- * one — three successive fix rounds on the same parser each introduced the
- * next. That is why the parser is tested here instead of being re-probed by
- * hand each time it changes.
- */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const deployDocPath = join(repoRoot, 'docs', 'cli-deploy.md');
 
@@ -26,7 +12,6 @@ const HEADER = [
   '| --- | --- | --- | --- | --- | --- |',
 ];
 
-/** A document with `count` well-formed rows, plus whatever `extra` adds. */
 const doc = (count: number, extra = ''): string => {
   const rows = Array.from(
     { length: count },
@@ -52,7 +37,6 @@ describe('wait-table parser', () => {
       '| `AWS::RDS::DBCluster` / `AWS::RDS::DBInstance` |'
     );
     const rows = parseWaitTable(md);
-    // 9 single-type rows plus the 2 from the split row.
     expect(rows).toHaveLength(11);
     expect(rows.map((r) => r.type)).toContain('AWS::RDS::DBInstance');
   });
@@ -71,10 +55,6 @@ describe('wait-table parser', () => {
   });
 
   it('ignores a row of a DIFFERENT table in the same section', () => {
-    // The header binds to the first pipe line, so a second table's rows would
-    // otherwise be read under this table's validated column order — and a short
-    // row yields an empty `--full-wait` cell, which the full-wait filter reads
-    // as "not the default".
     const foreign = ['| Type | Note |', '| --- | --- |', '| `AWS::Foreign::Thing` | zzz |'].join(
       '\n'
     );
@@ -84,9 +64,6 @@ describe('wait-table parser', () => {
   });
 
   it('ignores a SIX-column foreign table too, not just a short one', () => {
-    // Column count is only a proxy for table identity; the parser anchors on
-    // the contiguous run instead, so a same-width table below the real one is
-    // out of reach by class rather than by shape.
     const foreign = [
       '| Resource type | `--no-wait` | Default | `--full-wait` | CloudFormation | Terraform |',
       '| --- | --- | --- | --- | --- | --- |',
@@ -120,9 +97,6 @@ describe('wait-table parser', () => {
   });
 
   it('reports an unclosed fence that swallows the table as a missing table', () => {
-    // Distinct from both other failures: there is no header to compare and no
-    // rows to count, so naming it "the columns moved, found []" would send the
-    // reader after an edit nobody made.
     const swallowed = doc(11).replace(WAIT_TABLE_HEADING, `${WAIT_TABLE_HEADING}\n\n\`\`\`text`);
     expect(() => parseWaitTable(swallowed)).toThrow(/found no table under/);
   });
@@ -146,11 +120,6 @@ describe('wait-table parser', () => {
     const fromPath = readWaitTable(deployDocPath);
     const fromText = parseWaitTable(readFileSync(deployDocPath, 'utf8'));
     expect(fromPath).toEqual(fromText);
-    // Anti-vacuity: the shipped table carries eleven rows today, and at least
-    // one of them must be a type `--full-wait` actually changes (CloudFront,
-    // and the RDS DBCluster / DBInstance row since go-to-k/cdkd#5639; ECS
-    // Service's wait is the default since go-to-k/cdkd#5571), while the rest
-    // read "same as default" — both cell shapes are parsed.
     expect(fromPath.length).toBeGreaterThanOrEqual(11);
     const changed = fromPath.filter((r) => r.fullWait.toLowerCase() !== 'same as default');
     expect(changed.map((r) => r.type)).toContain('AWS::CloudFront::Distribution');

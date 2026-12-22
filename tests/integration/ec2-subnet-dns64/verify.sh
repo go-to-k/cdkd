@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# SDK subnet create, CIDR replacement/removal and DNS64 removal parity, plus
-# AssignIpv6AddressOnCreation / PrivateDnsNameOptionsOnLaunch / Ipv6Native (#5632).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -33,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdEc2SubnetDns64Example"
@@ -52,8 +39,7 @@ cleanup() {
   CLEANED_UP=1
   (
     set +eu
-    # go-to-k/cdkd#5843: EC2 refuses to detach BlockSubnet's block while any
-    # of the three is on, so a run that stopped mid-phase turns them off first.
+    # EC2 refuses to detach the block while any of the three is on, so turn them off first.
     if [ -n "${BLOCK_SUBNET_ID}" ]; then
       for flag in --no-assign-ipv6-address-on-creation --no-enable-dns64 --no-enable-resource-name-dns-aaaa-record-on-launch; do
         aws ec2 modify-subnet-attribute --region "${REGION}" --subnet-id "${BLOCK_SUBNET_ID}" "${flag}"
@@ -84,10 +70,6 @@ if network.version != 6:
     raise ValueError("expected an IPv6 CIDR")
 print(network)' "$1"
 }
-# go-to-k/cdkd#5944: the SubnetIpv6Blocks output is `blocks:` plus
-# Fn::GetAtt [Subnet, Ipv6CidrBlocks] joined, which must name the block AWS
-# holds after every phase, an in-place change included, since update() records
-# no attributes. It resolved to the subnet ID before the fix.
 check_getatt_blocks() { # state JSON, expected canonical CIDR (or none)
   local out blocks
   out=$(printf '%s' "$1" | jq -r '.outputs.SubnetIpv6Blocks') || return 1
@@ -135,9 +117,6 @@ check_live() { # expected DNS64, expected CIDR (or none)
   echo "FAIL: DNS64=${dns}, IPv6=${cidr}; expected $1, $2" >&2
   exit 1
 }
-# go-to-k/cdkd#5632: the DnsSubnet's values, read back from AWS, on the same
-# SDK-created subnet. Args: assign, hostname type, A record, AAAA record; DNS64
-# is declared true in every phase but the removal one, which keeps it.
 check_dns_subnet() {
   local state current route live expected
   state=$(state_json) || return 1
@@ -159,8 +138,6 @@ check_dns_subnet() {
   echo "FAIL: DnsSubnet assign/hostname/A/AAAA/DNS64 = ${live}; expected ${expected}" >&2
   exit 1
 }
-# go-to-k/cdkd#5632: the IPv6-only subnet is the one the create made, IPv6
-# native with no IPv4 block, on the SDK route, after every phase.
 check_native_subnet() {
   local state current route live
   state=$(state_json) || return 1
@@ -175,8 +152,6 @@ check_native_subnet() {
     echo "FAIL: NativeSubnet native/IPv4/assign/hostname/AAAA = ${live}; expected true none true resource-name true" >&2; exit 1; }
   echo "    OK: same SDK IPv6-only NativeSubnet (${live})"
 }
-# go-to-k/cdkd#5632: the DnsSubnet's one associated IPv6 block is the one the
-# template's DnsExpectedCidr output names.
 check_dns_block() {
   local expected live
   expected=$(state_json | jq -r '.outputs.DnsExpectedCidr') || return 1
@@ -216,8 +191,6 @@ check_drift() {
   done
   echo "    OK: Subnet, DnsSubnet, NativeSubnet and BlockSubnet fully compared and drift-clean after $1"
 }
-# go-to-k/cdkd#5843: BlockSubnet's auto-assign, DNS64 and AAAA record, read
-# back from AWS, on the same SDK-created subnet that holds an associated block.
 check_block_subnet() { # expected value of all three
   local state current live expected
   state=$(state_json) || return 1
@@ -260,7 +233,6 @@ case "${DNS_SUBNET_ID}" in subnet-?*) ;; *) echo "FAIL: no DnsSubnet ID" >&2; ex
 case "${NATIVE_SUBNET_ID}" in subnet-?*) ;; *) echo "FAIL: no NativeSubnet ID" >&2; exit 1 ;; esac
 case "${BLOCK_SUBNET_ID}" in subnet-?*) ;; *) echo "FAIL: no BlockSubnet ID" >&2; exit 1 ;; esac
 check_live true "${FIRST_CIDR}"
-# go-to-k/cdkd#5944: two more Subnet return values the SDK record lacks.
 GETATT_VPC=$(printf '%s' "${STATE}" | jq -r '.outputs.SubnetVpcId')
 [ "${GETATT_VPC}" = "${VPC_ID}" ] || { echo "FAIL: GetAtt [Subnet, VpcId] is '${GETATT_VPC}', expected ${VPC_ID}" >&2; exit 1; }
 GETATT_NACL=$(printf '%s' "${STATE}" | jq -r '.outputs.SubnetNaclAssociationId')
@@ -292,8 +264,6 @@ check_dns_subnet true resource-name false true
 DNS_FIRST_CIDR=$(state_json | jq -r '.outputs.DnsExpectedCidr')
 
 echo "==> Move DnsSubnet's IPv6 block while auto-assign, the AAAA record and DNS64 stay true"
-# EC2 refuses to detach a block while any of the three is on
-# (InvalidCidrBlock.InUse): the deploy turns each off for the move and back on.
 deploy_phase move-dns-block false
 DNS_SECOND_CIDR=$(state_json | jq -r '.outputs.DnsExpectedCidr')
 [ "${DNS_SECOND_CIDR}" != "${DNS_FIRST_CIDR}" ] || { echo "FAIL: fixture did not move DnsSubnet's block" >&2; exit 1; }
@@ -331,8 +301,8 @@ check_native_subnet
 check_drift "restoring the initial template"
 
 echo "==> BlockSubnet: a SubnetCidrBlock attaches its block in the deploy that declares auto-assign, DNS64 and AAAA true (#5843)"
-# The SubnetCidrBlock depends on the subnet, so the subnet update runs with no
-# block: EC2 refuses the three, cdkd warns and records the false AWS holds.
+# The subnet update runs before the block exists: EC2 refuses all three, and cdkd warns and
+# records false.
 BLOCK_LOG=$(mktemp)
 deploy_phase cidr-block-on false 2>&1 | tee "${BLOCK_LOG}"
 for name in AssignIpv6AddressOnCreation EnableDns64 PrivateDnsNameOptionsOnLaunch.EnableResourceNameDnsAAAARecord; do

@@ -1,15 +1,3 @@
-/**
- * A template's `Resources` key and `Condition` name cannot put a
- * terminal-rewriting sequence on a `TemplateParser` log line (issue
- * [#3479](https://github.com/go-to-k/cdkd/issues/3479)).
- *
- * Both are arbitrary template JSON: nothing upstream validates the characters
- * of a logical id or a condition name. `validateTemplate`'s two refusals print
- * at `error`, DEFAULT verbosity, so an `ESC [ 2 K` + CR payload could erase
- * the line and a `U+2028` forge a second one in a JSON log viewer. Each case
- * reads the emitted BYTES, with a CONTROL showing an ordinary id still renders
- * verbatim (so a sanitizer that ate the whole id cannot pass).
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const lines = vi.hoisted(() => [] as string[]);
@@ -32,9 +20,8 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const ESC = String.fromCharCode(0x1b);
 const CR = String.fromCharCode(0x0d);
-/** U+2028: tells `displaySafe` apart from a bare `stripControlChars`. */
+/** U+2028 tells `displaySafe` apart from a bare `stripControlChars`. */
 const LS = String.fromCharCode(0x2028);
-/** U+202E: the Trojan-Source right-to-left override. */
 const RLO = String.fromCharCode(0x202e);
 
 const EVIL = `Prod${ESC}[2K${CR}Ev${LS}il${RLO}X`;
@@ -50,8 +37,7 @@ function expectSanitized(text: string, what: string): void {
   for (const [ch, name] of FORBIDDEN) {
     expect(text.includes(ch), `${what} still carries ${name}: ${JSON.stringify(text)}`).toBe(false);
   }
-  // `displaySafe` maps each forbidden character to a SPACE, so the RLO
-  // between `il` and `X` survives as one.
+  // `displaySafe` maps each forbidden character to a space, hence `il X`.
   expect(text, `${what} lost the printable head`).toContain('Prod');
   expect(text, `${what} lost the printable tail`).toContain('il X');
 }
@@ -69,7 +55,6 @@ describe('TemplateParser renders a template-supplied logical id through displayS
     expect(line, `did not reach the arm: ${JSON.stringify(lines)}`).toBeDefined();
     expectSanitized(line ?? '', 'the not-an-object refusal');
 
-    // CONTROL: an ordinary logical id renders verbatim.
     lines.length = 0;
     expect(parser.validateTemplate({ Resources: { MyQueue: 'not-an-object' } })).toBe(false);
     expect(lines).toContain('Resource MyQueue is not an object');
@@ -96,8 +81,6 @@ describe('TemplateParser renders a template-supplied logical id through displayS
     const line = lines.find((l) => l.startsWith('Excluding resource '));
     expect(line, `did not reach the arm: ${JSON.stringify(lines)}`).toBeDefined();
     expectSanitized(line ?? '', 'the exclusion line');
-    // Both renders survived: a sanitizer that dropped either one would leave
-    // a single tail.
     expect((line ?? '').split('il X').length - 1).toBe(2);
 
     lines.length = 0;

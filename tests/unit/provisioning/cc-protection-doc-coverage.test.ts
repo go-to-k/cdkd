@@ -11,16 +11,6 @@ import {
 const ROOT = join(import.meta.dirname, '../../..');
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8');
 
-/**
- * Cross-site consistency guard for the CC protection registry (issues
- * #1312 / #1314 / #1315): every registered type must ALSO appear in the
- * destroy confirm-prompt count map, both `--remove-protection` help strings,
- * and the docs/cli-destroy.md type table. These five sites are hand-synced;
- * this test is what keeps a future registry entry from silently missing one
- * of them. (README.md used to carry a sixth copy of the table; the slimmed
- * README links to the cdkd.dev page rendered from docs/cli-destroy.md
- * instead, so that entry was dropped.)
- */
 describe('CC protection registry cross-site consistency', () => {
   const types = ccProtectionRegistryTypes();
 
@@ -33,8 +23,6 @@ describe('CC protection registry cross-site consistency', () => {
     expect(missing).toEqual([]);
   });
 
-  // The two help strings render from `removeProtectionTypes()` since
-  // go-to-k/cdkd#2660, so they are read as RENDERED help, not as source text.
   for (const [label, content] of [
     ['cdkd destroy --remove-protection help', destroyRemoveProtectionHelp()],
     ['cdkd state destroy --remove-protection help', stateDestroyRemoveProtectionHelp()],

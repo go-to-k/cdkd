@@ -4,17 +4,8 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #5670: after a resource's delete fails, `cdkd destroy` must not delete
- * the resources it depends on (CloudFormation's DELETE_FAILED keeps them),
- * while it still deletes the resources unrelated to the failure.
- *
- * `FailingBucket` -> `DepParam` -> `DeeperParam` is the chain the failure must
- * keep (DependsOn edges; `DeeperParam` is reached only transitively).
- * `UnrelatedTwo` -> `UnrelatedOne` is independent; `UnrelatedOne` sits on the
- * LAST deletion level, after the failing one, so it must still be deleted.
- * verify.sh makes the bucket's delete fail by putting an object in it: the
- * bucket has no `autoDeleteObjects`, so cdkd refuses to delete it non-empty.
- *
+ * Keep FailingBucket without autoDeleteObjects so its delete fails non-empty; UnrelatedOne must
+ * sit on the last deletion level.
  * covers: AWS::S3::Bucket
  * covers: AWS::SSM::Parameter
  */

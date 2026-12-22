@@ -4,10 +4,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * A nested stack: its queue is changed out of band too, so the nested
- * record's baseline is checked as well as the root's.
- */
 class ChildStack extends cdk.NestedStack {
   constructor(scope: Construct, id: string) {
     super(scope, id);
@@ -16,13 +12,6 @@ class ChildStack extends cdk.NestedStack {
 }
 
 /**
- * A CloudFormation stack changed OUT OF BAND while CloudFormation still
- * manages it, then migrated with `cdkd import --migrate-from-cloudformation`
- * (issue #8654). The import records the properties CloudFormation deployed
- * (#6840), so the next deploy leaves the out-of-band values alone, as
- * CloudFormation does; `cdkd drift` must report them, as CloudFormation's
- * drift detection does.
- *
  * covers: AWS::SQS::Queue
  * covers: AWS::Logs::LogGroup
  * covers: AWS::IAM::ManagedPolicy

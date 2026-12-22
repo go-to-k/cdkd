@@ -1,85 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#8080.
-#
-# A Classic ELB (`AWS::ElasticLoadBalancing::LoadBalancer`) is Cloud
-# Control-routed. Its handler deletes a policy the template drops (or renames,
-# or changes, which it re-creates) while the policy is still attached to a
-# backend port, and Elastic Load Balancing refuses that with a 409 ("You
-# cannot delete policy [pp] since it is enabled or referred by other enabled
-# policy"); a dropped listener policy stayed attached. CloudFormation detaches
-# first. cdkd now detaches through the ELB API before the update.
-#
-# Phases:
-#   1. Deploy v1: `pp` (proxy protocol) on backend port 80, `st` (cookie
-#      stickiness) on listener 80. Premise: the record is Cloud Control
-#      provisioned and both are attached.
-#   1b. Deploy `bad` (v1 plus a policy of a nonexistent type) fails after
-#      cdkd detached pp; `cdkd rollback --revert-failed` restores v1: pp and
-#      st attached again (the detach is undone by the replay).
-#   2. Deploy `add` (an unattached `extra` added) exits 0; pp stays attached.
-#      Cloud Control's handler re-creates every `Policies` entry, so before
-#      the fix this unrelated change failed on pp with the same 409.
-#   3. Deploy `attr` (pp's attribute true -> false, extra dropped) exits 0;
-#      pp is re-created with the new value and still attached to port 80.
-#   4. Deploy `attrst` (st's cookie expiration 60 -> 90) exits 0; st is
-#      re-created with 90 and attached to listener 80 (before the fix the
-#      handler's create refused it: "Policy Name [st] already exists").
-#   5. Deploy `rename` (pp2, st2) exits 0; pp2 / st2 are attached, pp and st
-#      are gone (a stickiness policy was left behind before the fix).
-#   5b. Deploy `listen` (a listener on port 81 added, a `Listeners`-only
-#      change) exits 0; pp2 / st2 stay attached (go-to-k/cdkd#8138: the
-#      handler deleted the attached pp2 on a `Listeners`-only patch, 409).
-#   5c. Deploy `ckadd` (an `LBCookieStickinessPolicy` `ck` added) exits 0;
-#      st2 stays attached and ck exists (go-to-k/cdkd#8138: the read model
-#      lists st2 under that key, and the handler deleted it, 409).
-#   5d. Deploy `tcpcheck` (a `HealthCheck` set, no policy key changed) exits
-#      0; pp2 / st2 stay attached (go-to-k/cdkd#8138: a patch without
-#      `Policies` had the handler delete the attached pp2, 409).
-#   6. Deploy `none` (Policies removed) exits 0; nothing is attached to the
-#      backend port or the listener, and no policy is left.
-#   8-15 (go-to-k/cdkd#8138): `LbHttps`, an HTTPS listener 443 listing the SSL
-#      negotiation policy `ssl` and an HTTP listener 80 listing the
-#      stickiness policy `stl`, both only through `Listeners[].PolicyNames`,
-#      behind a self-signed IAM server certificate this run uploads. Elastic
-#      Load Balancing creates a default SSL policy (`ELBSecurityPolicy-*`,
-#      written DEFAULT below) with the listener; Cloud Control's handler used
-#      to delete it while attached (409), so every phase from 8b on failed.
-#   8. h1: ssl (TLS 1.2), stl 60.
-#   8b. hbad (ssl TLS 1.1, stl 90, a nonexistent policy type) fails;
-#      `rollback --revert-failed` restores ssl (TLS 1.2) and stl 60 attached.
-#   8c. (go-to-k/cdkd#8144) listener 80's stl detached out of band; `cdkd
-#      drift --revert` exits 0 (the handler re-creates the listeners, which
-#      the read model then lists in another order: "not applied by AWS" at
-#      Listeners, exit 2, before the fix) and a later `cdkd drift` is clean.
-#   8d. (go-to-k/cdkd#8146) ssl detached and deleted out of band; `cdkd drift
-#      --revert` re-creates it by its reference alone (the read model's
-#      spelling was refused, 400, before the fix): 443 holds ssl on TLS 1.2,
-#      and a later `cdkd drift` is clean.
-#   9. hssl: ssl's reference policy TLS 1.2 -> 1.1, still attached to 443.
-#   10. hst: stl 60 -> 90, re-attached to 80 after the update.
-#   11. hrename: ssl2 / stl2 listed and attached; ssl / stl gone.
-#   12. hunlist: the listeners list nothing; 443 holds DEFAULT (as under
-#      CloudFormation); ssl2 / stl2 stay declared.
-#   13. hnolistener: listener 443 removed, ssl2 back to TLS 1.2, 80 lists stl2.
-#   14. hnone: Policies removed; nothing attached, DEFAULT kept.
-#   15. Destroy + gone-probe (both load balancers, this run's certificate).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` guard stops a shell "command not found" from
+# matching it.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -100,13 +24,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdElbClassicPolicyDetachExample"
 BAD_LOG=""
-# Per run: the cleanup removes only this run's certificate, never a peer run's.
 RUN_ID="$(date +%s)-$$"
 CERT_PREFIX="cdkd-integ-elbpd-${RUN_ID}-"
 CERT_DIR=""
@@ -114,7 +36,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 delete_run_certs() { # usage: delete_run_certs <name prefix> -- every IAM server certificate under it
@@ -123,7 +44,7 @@ delete_run_certs() { # usage: delete_run_certs <name prefix> -- every IAM server
   aws iam list-server-certificates \
     --query "ServerCertificateMetadataList[?starts_with(ServerCertificateName, '${prefix}')].ServerCertificateName" \
     --output text 2>/dev/null | tr '\t' '\n' | awk 'NF' | while read -r name; do
-      # A just-deleted load balancer keeps the certificate "in use" for a little while.
+      # A just-deleted load balancer keeps the certificate "in use" for a while.
       for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
         aws iam delete-server-certificate --server-certificate-name "${name}" >/dev/null 2>&1 && break
         sleep 10
@@ -174,8 +95,8 @@ fi
 
 command -v openssl >/dev/null || { echo "FAIL: openssl is required (the self-signed certificate)" >&2; exit 1; }
 
-# A crashed run left its certificate behind; sweep those started over 2 hours
-# ago (their names carry the start time), never a live peer run's.
+# Sweep only certificates started over 2 hours ago (names carry the time), never a live peer
+# run's.
 sweep_stale_certs() {
   set +eu
   local cutoff=$(( $(date +%s) - 7200 )) name started
@@ -193,7 +114,7 @@ echo "==> Pre-run cleanup"
 sweep_stale_certs
 cleanup
 
-# Uploaded first, so IAM has propagated it by Phase 8.
+# Uploaded early so IAM has propagated it by Phase 8.
 echo "==> Uploading this run's self-signed IAM server certificate"
 CERT_DIR="$(mktemp -d)"
 CERT_NAME="${CERT_PREFIX}https"
@@ -209,8 +130,6 @@ CERT_DIR=""
 export CDKD_TEST_CERT_ARN="${CERT_ARN}"
 
 LB=""
-# The live attachments as
-# "<backend port 80 names>|<listener 80 names>|<OtherPolicies>|<LB cookie stickiness policies>".
 attachments() {
   aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${LB}" --output json |
     jq -r '.LoadBalancerDescriptions[0] |
@@ -263,8 +182,7 @@ for needle in "detaching Classic ELB policy pp from backend port 80" "NoSuchPoli
   fi
 done
 rm -f "${BAD_LOG}"
-# Measured: the handler deleted the detached pp and detached st before it
-# refused the nonexistent type.
+# The handler deletes the detached pp and detaches st before it refuses the nonexistent type.
 expect_attachments "|||st=60" "Phase 1b (after the failed update)"
 node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 expect_attachments "pp|st|pp|st=60" "Phase 1b"
@@ -313,14 +231,10 @@ echo "==> Phase 6: Policies removed"
 deploy_phase none
 expect_attachments "|||" "Phase 6"
 
-# --- go-to-k/cdkd#8138: LbHttps --------------------------------------------
 HLB=""
-# The default SSL policy's name, recorded at Phase 8: a later phase that
-# deleted it and got another created shows the raw name, never DEFAULT.
+# Recorded at Phase 8, so a deleted and re-created default SSL policy shows its raw name, never
+# DEFAULT.
 DEFAULT_NAME=""
-# LbHttps' live state as
-# "<listener 80 names>|<listener 443 names>|<OtherPolicies>|<LB cookie stickiness policies>",
-# the recorded default SSL policy written DEFAULT.
 https_state() {
   aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${HLB}" --output json |
     jq -r --arg dn "${DEFAULT_NAME}" 'def d: if . == $dn then "DEFAULT" else . end;
@@ -357,7 +271,6 @@ if [ -z "${HLB}" ] || [ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq 
   echo "FAIL: premise: LbHttps is not a Cloud Control provisioned record" >&2
   exit 1
 fi
-# Premise: Elastic Load Balancing created the default SSL policy beside ssl.
 DEFAULT_NAME="$(aws elb describe-load-balancers --region "${REGION}" --load-balancer-names "${HLB}" --output json |
   jq -r '[.LoadBalancerDescriptions[0].Policies.OtherPolicies[] | select(test("^ELBSecurityPolicy-"))] | if length == 1 then .[0] else "" end')"
 if [ -z "${DEFAULT_NAME}" ]; then
@@ -390,7 +303,6 @@ fi
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8b"
 expect_reference ssl "${TLS12}" "Phase 8b"
 
-# drift_clean <phase label>: `cdkd drift` reports nothing on the stack.
 drift_clean() {
   if ! node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
     echo "FAIL: $1: cdkd drift reports drift after the revert (go-to-k/cdkd#8144: Listeners differing by order only)" >&2
@@ -398,7 +310,6 @@ drift_clean() {
   fi
 }
 REVERT_LOG=""
-# revert_phase <phase label> [needle]: `cdkd drift --revert` exits 0 (its log holds the needle).
 revert_phase() {
   REVERT_LOG="$(mktemp)"
   if ! node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" \
@@ -420,9 +331,8 @@ echo "==> Phase 8c: drift --revert of listener 80 emptied out of band (go-to-k/c
 aws elb set-load-balancer-policies-of-listener --region "${REGION}" --load-balancer-name "${HLB}" \
   --load-balancer-port 80 --policy-names '[]'
 expect_https "|ssl|DEFAULT,ssl|stl=60" "Phase 8c premise (listener 80 emptied)"
-# The handler re-creates every listener on a Listeners change, and the read
-# model then lists them in another order (measured): the revert's re-read and
-# the next drift must compare them as a set.
+# The handler re-creates all listeners and the read model reorders them, so they must compare as a
+# set.
 revert_phase "Phase 8c"
 expect_https "stl|ssl|DEFAULT,ssl|stl=60" "Phase 8c"
 drift_clean "Phase 8c"

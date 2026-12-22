@@ -1,30 +1,6 @@
 #!/usr/bin/env bash
-# A Cloud Control DocDB cluster keeping RotateMasterUserPassword: true (#8759).
-#
-# Phases (one run-scoped stack, cluster only, no instances):
-#   1. create the cluster (RDS-managed master secret, RotateMasterUserPassword
-#      true) and move it to the Cloud Control route (--recreate-via-cc-api).
-#   2. CDKD_TEST_UPDATE=true: a tags-only update. Before #8759 every Cloud
-#      Control update of this cluster failed InvalidRequest ("A
-#      ManageMasterUserPassword value is required when MasterUserSecretKmsKeyId
-#      is specified."). The deploy succeeds, the tag lands on the same cluster,
-#      and the managed secret rotates (a new version), as CloudFormation's does.
-#   3. destroy: the cluster, its secret, the network and the state are gone.
-# Then (#8040 batch 11) remove MasterUserSecret from a cluster and an instance,
-# and StorageType from the cluster: each completes, the Cloud Control patch omits
-# the key, and AWS keeps the value, as CloudFormation does.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -108,7 +83,6 @@ deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
-# Identifiers and the route only.
 inspect() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
     jq -ce '.resources as $r |
@@ -152,7 +126,6 @@ trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 STACK_PHASE=active
 
-# --- Phase 1: create, then move the cluster to Cloud Control -----------------
 echo "==> Phase 1: create the cluster on the Cloud Control route"
 deploy
 if [ "$(inspect | jq -r .route)" = sdk ]; then
@@ -167,7 +140,6 @@ SECRET="$(jq -r .secret <<<"${BEFORE}")"
 VERSIONS="$(secret_versions "${SECRET}")"
 test "$(phase_tag "$(jq -r .arn <<<"${BEFORE}")")" = initial
 
-# --- Phase 2: a tags-only update ---------------------------------------------
 echo "==> Phase 2: change only a tag (#8759)"
 CDKD_TEST_UPDATE=true deploy --pin-cc-api Cluster
 test "$(inspect)" = "${IDS}"
@@ -185,7 +157,6 @@ if [ "${ROTATED}" != 1 ]; then
 fi
 echo "    OK: the tag landed on the same cluster and the managed secret rotated"
 
-# --- Phase 3: destroy --------------------------------------------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed

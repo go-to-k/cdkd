@@ -1,19 +1,8 @@
 #!/usr/bin/env bash
-# #8313: remove literal-ID campaign children and their onboarding together.
-# One instance per run. Connect limits creates/deletes in a rolling 30 days.
-# Never start the campaign or claim a phone number.
+# Connect limits creates/deletes in a rolling 30 days: one instance per run. Never start the
+# campaign or claim a phone number.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -34,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -51,8 +39,7 @@ assert_gone "refusing to reuse existing state" aws s3api head-object --bucket "$
 
 assert_gone "stack is locked" aws s3api head-object --bucket "$STATE_BUCKET" --key "cdkd/$STACK/$REGION/lock.json"
 sweep_logs() {
-  # This function has no logging permissions and is never invoked.
-  # Restrict any cleanup to the exact function in this run.
+  # Restrict log cleanup to the exact function of this run.
   local name group
   name="${fn##*:}"
   case "$name" in

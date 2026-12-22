@@ -1,69 +1,8 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#4606, the Lambda function arm: a fix-forward deploy deletes the
-# function an earlier failed CREATE left in AWS, once a live read
-# (`LambdaFunctionProvider.isSameResource`) proves it is not the function the
-# new state record holds, and its journaled identity (the
-# `<FunctionArn>@<LastModified epoch ms>` its `CreateFunction` answered with,
-# `LambdaFunctionProvider.resourceIdentity` on the live side) proves the
-# function under the name is still the one that CREATE made. A function whose
-# name was deleted and re-used in between is kept.
-#
-# Phases:
-#   1. Baseline deploy: `ExecRole` and `BaseFn`.
-#   1b. Measurement: each post-create call a CREATE makes changes BaseFn's
-#      value and restores it. PutFunctionRecursionConfig and
-#      PutFunctionConcurrency must leave `LastModified` where it was;
-#      PutRuntimeManagementConfig must move it (what `create` assumes when it
-#      drops CreateFunction's token after that call).
-#   2. The failed CREATE. A role is created that may create and read a
-#      function but may not delete it, set its reserved concurrency, or set
-#      the recursion config of OrphanA's or OrphanC's. A
-#      `--no-rollback` deploy run as that role with WITH_ORPHANS=true creates
-#      `OrphanA`'s, `OrphanC`'s and `OrphanD`'s functions, fails A and C on
-#      `PutFunctionRecursionConfig` (D as below), and the provider's own cleanup
-#      (`DeleteFunction`) is refused too. (The AccessDenied is retried as IAM
-#      propagation; each replayed CreateFunction collides with the first
-#      attempt's function, and the first attempt's created-function mark is
-#      carried to the journal.) `OrphanD` also declares
-#      `ReservedConcurrentExecutions`, and the role allows its
-#      PutFunctionRecursionConfig and denies PutFunctionConcurrency, so its
-#      CREATE fails on the SECOND Put, after a successful one on a still-Pending
-#      function. Asserted: the deploy failed, all three functions exist, no
-#      state record holds them, and the rollback journal carries
-#      each as a proven orphan whose identity is the ARN and `LastModified`
-#      AWS reports for it once it is Active (the premise that the Pending to
-#      Active transition does not move `LastModified`).
-#   2b. The re-used name: `OrphanC`'s function is deleted and its name created
-#      again outside the stack, with a marker tag. Asserted: it reports another
-#      identity (the premise the identity rests on).
-#   3. The fix-forward: WITH_ORPHANS=true ORPHAN_FIX_FORWARD=true keeps every
-#      orphan logical id under other names (`-b`). Asserted: `OrphanA`'s and
-#      `OrphanD`'s earlier functions are deleted (`deleting partially-created
-#      <lid>`), the re-created `OrphanC` name is kept with its marker and warned about as
-#      another function (exit 2, the warning's code), the journal is removed,
-#      and the state records hold the new functions. Before #4606 the deploy
-#      kept `OrphanA`'s and `OrphanD`'s functions too.
-#   4. The re-created `OrphanC` function (this run's, no record's) is deleted
-#      by name, then `cdkd destroy`. Every function, the execution role, the
-#      state file and the restricted role are gone, and the state prefix's
-#      object versions are swept.
-#
-# Cost: a handful of never-invoked functions. On any failure, cleanup
-# destroys the stack, deletes every function this run names and deletes the
-# restricted role.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first check matters: without it "command not found" matches the not-found signature and
+# a leak check silently passes.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -84,9 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# A DeleteFunction can take a moment to read as gone: retry the gone-probe on
-# a bounded schedule. A function that never disappears still FAILs.
 assert_gone_eventually() { # usage: assert_gone_eventually "<desc>" aws lambda get-function ...
   local desc="$1"; shift
   for _ in $(seq 1 30); do
@@ -107,10 +43,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/lambda-fix-forward-orphan"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the state bucket is
-# versioned, and the journal and state records this run writes stay readable
-# as noncurrent versions. Sourced by absolute path, before the `cd` below, so
-# the first `cleanup` already has it.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -120,7 +52,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The names the stack derives (lib/lambda-fix-forward-orphan-stack.ts).
 BASE_FN="cdkd-lffo-base"
 FN_A="cdkd-lffo-a"
 FN_A_B="cdkd-lffo-a-b"
@@ -133,19 +64,16 @@ ALL_FNS=("${BASE_FN}" "${FN_A}" "${FN_A_B}" "${FN_C}" "${FN_C_B}" "${FN_D}" "${F
 DENY_ROLE="${STACK}-no-recursion"
 DENY_POLICY_NAME="create-without-configure"
 DENY_ROLE_CREATED=""
-# The stack's execution role, read from the state record after step 1.
 EXEC_ROLE=""
-# Set once the preconditions below pass: before that, the functions or the
-# stack may belong to a concurrent or earlier run, which a failure-path delete
-# must not tear down.
+# Armed only after the preconditions pass: before that, cleanup could delete another run's
+# functions or stack.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The provider's identity token, `<FunctionArn>@<LastModified epoch ms>`
-# (lambda-function/shared.ts, `functionIdentityToken`). Fails the call on a
-# read that answers no ARN or no parseable LastModified.
+# Must match the provider's identity token (`functionIdentityToken`): `<FunctionArn>@<LastModified
+# epoch ms>`.
 fn_token() { # usage: fn_token <function>
   local out arn modified ms
   out="$(aws lambda get-function-configuration --function-name "$1" --region "${REGION}" \
@@ -187,14 +115,11 @@ cleanup() {
   fi
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # Functions first, by name, for the ones no state record holds (the
-    # orphans and the re-created name): the destroy below then deletes the
-    # execution role with nothing left using it.
     for f in "${ALL_FNS[@]}"; do
       delete_fn_by_name "${f}"
     done
-    # From the fixture directory: a failure before the script's own `cd`
-    # would otherwise synthesize whatever app the caller's cwd holds.
+    # cd first: after a failure before the script's own `cd`, destroy would synthesize whatever
+    # app the caller's cwd holds.
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
     for f in "${ALL_FNS[@]}"; do
       ( gone_probe aws lambda get-function --function-name "${f}" --region "${REGION}" ) \
@@ -206,16 +131,14 @@ cleanup() {
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # NONCURRENT only: after a failure, a live state.json may be the only record of what is still
+  # standing.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the cleanup a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -227,8 +150,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record or function left by an earlier, interrupted run would be blamed on
-# the steps below.
 if HEAD_PRE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"; then
   echo "[verify] FAIL: a state record for ${STACK} already exists at ${STATE_KEY} (left by an earlier run); destroy it first" >&2
   exit 1
@@ -256,18 +177,8 @@ EXEC_ROLE_ARN="$(aws iam get-role --role-name "${EXEC_ROLE}" --query 'Role.Arn' 
 aws lambda wait function-active-v2 --function-name "${BASE_FN}" --region "${REGION}"
 
 echo "[verify] step 1b: measure which post-create calls move LastModified"
-# The identity a failed CREATE journals is CreateFunction's LastModified, and
-# a CREATE that failed on a LATER post-create call has already made the
-# earlier ones (lambda-function/create.ts, `create`: RecursiveLoop, then
-# ReservedConcurrentExecutions, then RuntimeManagementConfig). Each is called
-# here on BaseFn with a value it does NOT have (a Put repeating the current
-# value could be a no-op), the token compared, and the value restored before
-# any FAIL. Recursion config and concurrency must not move LastModified: one
-# that did would keep every orphan failing after it as "another function".
-# Runtime management config is measured to move it (below). (Step 2's OrphanD
-# measures that a SUCCESSFUL PutFunctionRecursionConfig leaves LastModified
-# alone on a still-Pending function, through a CREATE that then failed on
-# PutFunctionConcurrency.)
+# Each probe sets a value BaseFn does not have (a same-value Put could be a no-op) and restores it
+# before any FAIL.
 probe_put_keeps_token() { # usage: probe_put_keeps_token <api label> <change cmd> <restore cmd>  (each a single string, eval'd)
   local label="$1" change="$2" restore="$3" before after
   before="$(fn_token "${BASE_FN}")" || { echo "[verify] FAIL: premise -- could not read ${BASE_FN}'s identity before ${label}" >&2; exit 1; }
@@ -291,10 +202,6 @@ fi
 probe_put_keeps_token PutFunctionRecursionConfig \
   'aws lambda put-function-recursion-config --function-name "${BASE_FN}" --recursive-loop Allow --region "${REGION}"' \
   'aws lambda put-function-recursion-config --function-name "${BASE_FN}" --recursive-loop Terminate --region "${REGION}"'
-# PutRuntimeManagementConfig is measured to MOVE LastModified, so `create`
-# drops CreateFunction's token after a successful one (a later failure then
-# journals the engine's live read). Asserted as the observed fact, so an AWS
-# change that stops moving it is noticed and the provider comment updated.
 RT_BEFORE="$(fn_token "${BASE_FN}")" || { echo "[verify] FAIL: could not read ${BASE_FN}'s identity before PutRuntimeManagementConfig" >&2; exit 1; }
 aws lambda put-runtime-management-config --function-name "${BASE_FN}" --update-runtime-on FunctionUpdate --region "${REGION}" >/dev/null
 aws lambda wait function-updated-v2 --function-name "${BASE_FN}" --region "${REGION}"
@@ -306,8 +213,6 @@ if [ "${RT_AFTER}" = "${RT_BEFORE}" ]; then
   exit 1
 fi
 echo "[verify]   PutRuntimeManagementConfig: LastModified moved (${RT_BEFORE} -> ${RT_AFTER}), as create() expects"
-# A reserved concurrency of 1 may be refused on an account whose unreserved
-# floor allows none; only that refusal skips the probe, with a NOTE.
 CONC_BEFORE="$(fn_token "${BASE_FN}")" || { echo "[verify] FAIL: premise -- could not read ${BASE_FN}'s identity before PutFunctionConcurrency" >&2; exit 1; }
 if CONC_OUT="$(aws lambda put-function-concurrency --function-name "${BASE_FN}" \
   --reserved-concurrent-executions 1 --region "${REGION}" 2>&1)"; then
@@ -330,29 +235,14 @@ BASE_TOKEN="$(fn_token "${BASE_FN}")"
 
 echo "[verify] step 2: a role that may create a function but not delete it nor complete its post-create calls"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this deploy calls: only read-only CloudFormation verbs and
-# sts:GetCallerIdentity (which takes no resource) are `*`; SSM is the CDK
-# bootstrap parameters, KMS only through S3 (the state bucket's encryption).
-# The S3 verbs on the state bucket are the state path's
-# (src/state/{s3-state-backend,lock-manager,s3-noncurrent-version-purge,
-# s3-replication-purge-gap}.ts, src/utils/aws-region-resolver.ts). On this
-# run's functions the role may: CreateFunction (with iam:PassRole on the
-# stack's execution role, and TagResource for a create carrying Tags);
-# GetFunction / GetFunctionConfiguration / ListTags (reads); iam:GetRole on
-# the execution role (a read of the unchanged record).
-# PutFunctionRecursionConfig (the first post-create configuration call) is
-# denied on OrphanA's and OrphanC's names and allowed on OrphanD's;
-# PutFunctionConcurrency (the second) is denied on every name, so OrphanD's
-# CREATE passes the first Put and fails on the second. Each CREATE thus fails
-# after Lambda made the function; DeleteFunction is denied, so the provider's
-# own cleanup cannot remove it.
+# Must deny DeleteFunction, PutFunctionRecursionConfig on A and C (not D) and
+# PutFunctionConcurrency on all, so every CREATE leaves an orphan.
 DENY_POLICY="$(node -e 'const [bucket,stack,acct,region,execRole]=process.argv.slice(1);const fns=`arn:aws:lambda:${region}:${acct}:function:cdkd-lffo-*`;const role=`arn:aws:iam::${acct}:role/${execRole}`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["lambda:CreateFunction","lambda:TagResource","lambda:GetFunction","lambda:GetFunctionConfiguration","lambda:ListTags"],Resource:fns},{Effect:"Allow",Action:["lambda:PutFunctionRecursionConfig"],Resource:`arn:aws:lambda:${region}:${acct}:function:cdkd-lffo-d*`},{Effect:"Allow",Action:["iam:PassRole","iam:GetRole"],Resource:role},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["lambda:DeleteFunction","lambda:PutFunctionConcurrency"],Resource:fns},{Effect:"Deny",Action:["lambda:PutFunctionRecursionConfig"],Resource:[`arn:aws:lambda:${region}:${acct}:function:cdkd-lffo-a*`,`arn:aws:lambda:${region}:${acct}:function:cdkd-lffo-c*`]}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}" "${REGION}" "${EXEC_ROLE}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=lambda-fix-forward-orphan >/dev/null
 DENY_ROLE_CREATED=1
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
   --policy-document "${DENY_POLICY}"
-# A new role is assumable only once IAM has propagated it.
 DENY_CREDS=""
 for _ in $(seq 1 24); do
   if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
@@ -367,13 +257,11 @@ if [ -z "${DENY_CREDS}" ]; then
   echo "[verify] FAIL: precondition -- could not assume ${DENY_ROLE} within 2 minutes" >&2
   exit 1
 fi
-# Process substitution, not a here-string: bash 3.2 backs a here-string with a
-# temp file, and these are live credentials.
+# Not a here-string: bash 3.2 backs one with a temp file, and these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Run a command as the role. A profile in the environment would win over the
-# key variables in the SDK's credential chain, so it is dropped. Exported
-# inside a subshell, so the keys never sit in a process's argv.
+# A profile would override the key variables, so unset it; export inside a subshell so keys never
+# appear in argv.
 as_deny_role() {
   (
     unset AWS_PROFILE AWS_DEFAULT_PROFILE
@@ -402,11 +290,8 @@ case "${DENY_ARN}" in
     exit 1
     ;;
 esac
-# The EXPLICIT deny must already bind: before the inline policy propagates,
-# the role is refused everything implicitly, and the deploy below would then
-# fail before any CREATE for the wrong reason. Probed on BaseFn, which EXISTS.
-# The probe cannot delete it: no statement allows DeleteFunction, so it is
-# refused implicitly before the policy binds and explicitly after.
+# Wait for the explicit Deny to bind, or the deploy fails for the wrong reason. The delete probe
+# is safe: no statement allows DeleteFunction.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws lambda delete-function --function-name "${BASE_FN}" --region "${REGION}" 2>&1)"; then
@@ -421,8 +306,6 @@ if ! grep -qi 'explicit deny' <<<"${DENY_PROBE}"; then
   echo "[verify] FAIL: precondition -- ${DENY_ROLE}'s explicit deny on DeleteFunction never bound within 2 minutes (last answer: ${DENY_PROBE:-<allowed>})" >&2
   exit 1
 fi
-# The Allow statements must bind too, or the deploy below fails for the wrong
-# reason.
 ALLOW_PROBE=""
 for _ in $(seq 1 24); do
   if ALLOW_PROBE="$(as_deny_role aws lambda get-function-configuration --function-name "${BASE_FN}" --region "${REGION}" \
@@ -444,8 +327,6 @@ as_deny_role env -u ORPHAN_FIX_FORWARD WITH_ORPHANS=true ${CLI} deploy "${STACK}
 INJECT_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/inject.log" || true
-# The role is not needed again. Still flagged until confirmed gone, so a
-# failure here leaves cleanup to retry the delete.
 delete_deny_role
 for _ in $(seq 1 12); do
   if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
@@ -463,8 +344,6 @@ for f in "${FN_A}" "${FN_C}" "${FN_D}"; do
     exit 1
   fi
 done
-# The premise of the injection, from the deploy's own account: each CREATE
-# failed on the recursion-config call, after the function was made.
 INJECT_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/inject.log" | tr '\n' ' ' | tr -s ' ')"
 for lid in OrphanA OrphanC; do
   if ! grep -qF "PutFunctionRecursionConfig failed for ${lid}" <<<"${INJECT_FLAT}"; then
@@ -476,8 +355,6 @@ if ! grep -qF "PutFunctionConcurrency failed for OrphanD" <<<"${INJECT_FLAT}"; t
   echo "[verify] FAIL: the step-2 deploy did not fail OrphanD on PutFunctionConcurrency (output above)" >&2
   exit 1
 fi
-# OrphanD's first Put went through: the journaled token below is then measured
-# after a SUCCESSFUL post-create call on a function that was still Pending.
 if grep -qF "PutFunctionRecursionConfig failed for OrphanD" <<<"${INJECT_FLAT}"; then
   echo "[verify] FAIL: the step-2 deploy failed OrphanD on PutFunctionRecursionConfig (expected it allowed, so the CREATE fails on the later PutFunctionConcurrency -- output above)" >&2
   exit 1
@@ -495,12 +372,6 @@ for lid in OrphanA OrphanC OrphanD; do
   fi
 done
 JOURNAL_2="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)"
-# go-to-k/cdkd#4655 / #4606: the journal carries the identity the settle
-# compares before deleting a name-keyed orphan: the ARN and LastModified
-# CreateFunction answered with, carried on the failure's mark. It must equal
-# what GetFunctionConfiguration reports once the function is Active: cdkd does
-# not wait for Active, so a LastModified the transition moved would never
-# prove the orphan.
 assert_journaled() { # usage: assert_journaled <logicalId> <function>
   local op want
   aws lambda wait function-active-v2 --function-name "$2" --region "${REGION}" \
@@ -522,14 +393,10 @@ assert_journaled OrphanD "${FN_D}"
 C_TOKEN="$(fn_token "${FN_C}")"
 echo "[verify] step 2 ok: ${FN_A}, ${FN_C} and ${FN_D} are in AWS, journaled with their identities, with no state record"
 
-# go-to-k/cdkd#2319: each orphan's persisted RESOURCE_FAILED event names the
-# refused post-create call by its class plus the verbose-mode pointer. AWS's
-# text for an explicit deny names this account and the deny role's ARN, and the
-# deployments/*.jsonl store outlives the run, so neither may reach it.
 EVENT_KEYS_2="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
   --prefix "${STATE_PREFIX}deployments/" --output json \
   | jq -r '.Contents // [] | .[].Key | select(endswith(".jsonl"))')"
-# Inside LOG_DIR, which `cleanup` removes on every exit: it holds AWS text.
+# Keep under LOG_DIR, which cleanup removes on every exit: it holds raw AWS text.
 FAILED_2="${LOG_DIR}/failed-events-2.jsonl"
 : > "${FAILED_2}"
 while IFS= read -r event_key || [ -n "${event_key}" ]; do
@@ -540,12 +407,10 @@ done <<< "${EVENT_KEYS_2}"
 for pair in OrphanA:RecursiveLoop OrphanC:RecursiveLoop OrphanD:ReservedConcurrentExecutions; do
   lid="${pair%%:*}"
   prop="${pair#*:}"
-  # The orphan's OWN failure: the provider wrap. A sibling-abort event says
-  # nothing about it.
   msg="$(jq -r --arg l "${lid}" 'select(.logicalId == $l) | .error.message // empty' "${FAILED_2}" \
     | grep -F "Failed to create Lambda function ${lid}:" | tail -n 1 || true)"
   if [ -z "${msg}" ]; then
-    # Only the cdkd-authored prefix and the length: the rest may be AWS's text.
+    # Print only the cdkd prefix and the length: the rest may be AWS text.
     echo "[verify] FAIL: no RESOURCE_FAILED event for ${lid} carries its provider wrap ('Failed to create Lambda function ${lid}:') under s3://${STATE_BUCKET}/${STATE_PREFIX}deployments/ after step 2: the premise no longer holds, and the #2319 checks below would pass for free. ${lid}'s RESOURCE_FAILED messages:" >&2
     jq -r --arg l "${lid}" 'select(.logicalId == $l) | .error.message // "<no message>"' "${FAILED_2}" \
       | while IFS= read -r m; do echo "  prefix '${m%%:*}', ${#m} chars" >&2; done
@@ -566,8 +431,6 @@ for pair in OrphanA:RecursiveLoop OrphanC:RecursiveLoop OrphanD:ReservedConcurre
   fi
 done
 rm -f "${FAILED_2}"
-# The refused cleanup DeleteFunction is printed by its class too: a denied
-# DeleteFunction names the caller.
 if ! printf '%s' "${INJECT_FLAT}" \
   | grep -qE "Cleanup DeleteFunction failed for OrphanD after PutFunctionConcurrency failure — function may be orphaned: [A-Za-z0-9]+\. Re-run with [-][-]verbose for AWS's own message\."; then
   echo "[verify] FAIL: OrphanD's refused cleanup DeleteFunction is not printed as '<ErrorClass>' plus the verbose-mode pointer (#2319, output above)" >&2
@@ -591,8 +454,6 @@ aws lambda create-function --function-name "${FN_C}" --runtime nodejs22.x \
   --region "${REGION}" >/dev/null
 aws lambda wait function-active-v2 --function-name "${FN_C}" --region "${REGION}"
 C_ARN="$(aws lambda get-function-configuration --function-name "${FN_C}" --region "${REGION}" --query 'FunctionArn' --output text)"
-# The premise the identity rests on: the re-created function reports ANOTHER
-# identity (its ARN repeats, its LastModified does not).
 C2_TOKEN="$(fn_token "${FN_C}")"
 if [ -z "${C2_TOKEN}" ] || [ "${C2_TOKEN}" = "${C_TOKEN}" ]; then
   echo "[verify] FAIL: premise -- the re-created ${FN_C} reports identity '${C2_TOKEN}', the deleted one '${C_TOKEN}': an identity that does not change on re-create cannot tell the two apart (go-to-k/cdkd#4606's Lambda function identity is then unsound)" >&2
@@ -607,9 +468,6 @@ env WITH_ORPHANS=true ORPHAN_FIX_FORWARD=true ${CLI} deploy "${STACK}" \
 FF_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/fix-forward.log" || true
-# 2: OrphanC's re-used name is left in place with a warning, which counts as
-# unaddressed (journaled-orphans.ts, `settleJournaledOrphansOnSuccess`). Any
-# other code is a failed deploy, or a settle that skipped the warning.
 if [ "${FF_RC}" -ne 2 ]; then
   echo "[verify] FAIL: the fix-forward deploy exited ${FF_RC} (expected 2: OrphanC's re-used name is warned about and kept -- output above)" >&2
   exit 1
@@ -618,7 +476,6 @@ assert_gone_eventually "the earlier attempt's function ${FN_A} still exists afte
   aws lambda get-function --function-name "${FN_A}" --region "${REGION}"
 assert_gone_eventually "the earlier attempt's function ${FN_D} (failed after a successful Put) still exists after the fix-forward deploy (go-to-k/cdkd#4606)" \
   aws lambda get-function --function-name "${FN_D}" --region "${REGION}"
-# The re-used name is someone else's now: kept, untouched.
 C_TAG="$(aws lambda list-tags --resource "${C_ARN}" --region "${REGION}" \
   --query 'Tags."cdkd-integ-marker"' --output text 2>&1)" || C_TAG="<list-tags failed: ${C_TAG}>"
 C3_TOKEN="$(fn_token "${FN_C}")" || C3_TOKEN="<read failed>"
@@ -626,7 +483,6 @@ if [ "${C_TAG}" != "${C_MARKER}" ] || [ "${C3_TOKEN}" != "${C2_TOKEN}" ]; then
   echo "[verify] FAIL: the re-created ${FN_C} was not left untouched by the fix-forward (marker tag '${C_TAG}', expected '${C_MARKER}'; identity '${C3_TOKEN}', expected ${C2_TOKEN})" >&2
   exit 1
 fi
-# The kept entry was warned about, so the journal goes with it.
 assert_gone "the fix-forward kept the rollback journal (expected it removed: OrphanA and OrphanD deleted, OrphanC warned about)" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 for f in "${FN_A_B}" "${FN_C_B}" "${FN_D_B}" "${BASE_FN}"; do
@@ -653,12 +509,7 @@ assert_record OrphanA "${FN_A_B}"
 assert_record OrphanC "${FN_C_B}"
 assert_record OrphanD "${FN_D_B}"
 assert_record BaseFn "${BASE_FN}"
-# The assertions above decide the step on AWS's own answers. The log lines
-# below only confirm the deploy's account of it, so a reworded line fails
-# here, never silently above.
 FF_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/fix-forward.log" | tr '\n' ' ' | tr -s ' ')"
-# The settle's keep warnings (journaled-orphans/success-rule.ts, `applySuccessRule`) open
-# with the logical id and type: none may name OrphanA.
 for lid in OrphanA OrphanD; do
   if ! grep -qF "deleting partially-created ${lid}" <<<"${FF_FLAT}"; then
     echo "[verify] FAIL: the fix-forward deploy did not delete the earlier attempt's ${lid} (output above)" >&2
@@ -669,8 +520,6 @@ for lid in OrphanA OrphanD; do
     exit 1
   fi
 done
-# Sentinel for the wording above: OrphanC's keep warning uses the same head,
-# so a reword that would blind the OrphanA / OrphanD check fails here first.
 if ! grep -qF 'OrphanC (AWS::Lambda::Function), which a failed deploy' <<<"${FF_FLAT}"; then
   echo "[verify] FAIL: the settle's keep-warning head changed (no 'OrphanC (AWS::Lambda::Function), which a failed deploy' in the output): update the OrphanA / OrphanD check above" >&2
   exit 1

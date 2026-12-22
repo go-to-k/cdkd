@@ -1,45 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Route 53 drift and auto import against real AWS.
-#
-# Phase 2 asserts a clean deploy reads back clean through `cdkd drift`.
-#
-# Phase 3 edits the zone out of band and asserts drift (#6660, #6661):
-#   - `gone` (a RecordSet) deleted      -> reported `deleted`, drift exits 1.
-#   - `g2` deleted, `g1` changed (the RecordSetGroup's two members)
-#                                       -> the group reported `drifted`.
-#   - `*` switched to an alias          -> reported `drifted`.
-#   Before #6660 both deletions read as "drift unknown", which exits 0 and
-#   hides the other member's change.
-#
-# Phase 4 runs `cdkd drift --revert` and asserts AWS holds the recorded
-# records again: `*` a simple A record (#6661 re-sent the alias), `g2`
-# re-created, `g1` restored. `gone` is re-created by hand, then drift is
-# clean.
-#
-# Phase 5 drops the stack's state and runs a plain `cdkd import` (#6662):
-# every record names the zone by `Ref`, so each is found against the zone
-# imported in the same run, by Name + Type + SetIdentifier, and recorded under
-# cdkd's composite id. Before #6662 only the zone was imported. Drift is clean
-# afterwards and a redeploy keeps every id.
-#
-# Phase 6 destroys the stack and asserts the zone and the state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -60,11 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -80,14 +40,13 @@ IMPORT_LOG=""
 
 cdkd() { node "${LOCAL_DIST}" "$@"; }
 
-# The zone this fixture names, when it is live: `ListHostedZonesByName` starts
-# AT the name, so the first entry is it or a later zone.
+# ListHostedZonesByName starts AT the name, so the first entry may be a later zone; filter on
+# Name.
 live_zone_id() {
   aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" --max-items 1 \
     --query "HostedZones[?Name=='${ZONE_NAME}.'].Id | [0]" --output text | sed 's#^/hostedzone/##'
 }
 
-# One record set as JSON (`null` when absent): name, type, optional SetIdentifier.
 record_json() {
   local zone="$1" name="$2" type="$3"
   aws route53 list-resource-record-sets --hosted-zone-id "${zone}" \
@@ -119,8 +78,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # Phase 5 drops the state before it re-imports, so a run stopped between
-  # the two leaves the zone in no state at all: delete it by its exact name.
+  # Phase 5 drops state before re-import; an interrupted run's zone is only removable here, by
+  # exact name.
   case "${ZONE_NAME}" in
     cdkd-r53di-?*.internal)
       local zone
@@ -166,7 +125,6 @@ echo "==> Pre-run cleanup"
 cleanup
 REVERT_DIR="$(mktemp -d)"
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy"
 cdkd deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -178,7 +136,6 @@ if [ -z "${ZONE_ID}" ]; then
   echo "FAIL: no hosted zone ${ZONE_NAME} in state" >&2
   exit 1
 fi
-# The logical id of the record set whose Name is `$1` (and SetIdentifier `$2`).
 record_logical_id() {
   jq -r --arg n "$1.${ZONE_NAME}." --arg s "${2:-}" \
     '.resources | to_entries[] | select(.value.resourceType == "AWS::Route53::RecordSet"
@@ -202,7 +159,6 @@ run_drift() { # usage: run_drift [extra args...]; sets DRIFT_RC, writes DRIFT_JS
   set -e
 }
 
-# --- Phase 2: drift is clean after deploy ------------------------------------
 echo "==> Phase 2: drift is clean after deploy"
 run_drift
 if [ "${DRIFT_RC}" -ne 0 ]; then
@@ -211,7 +167,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   exit 1
 fi
 
-# --- Phase 3: out-of-band edits are reported --------------------------------
 echo "==> Phase 3: delete / change / switch records out of band"
 GONE_LIVE=$(record_json "${ZONE_ID}" "gone.${ZONE_NAME}." A)
 G1_LIVE=$(record_json "${ZONE_ID}" "g1.${ZONE_NAME}." A)
@@ -254,7 +209,6 @@ if ! jq -e '.[0].notSupported | length == 0' "${DRIFT_JSON}" >/dev/null; then
   cat "${DRIFT_JSON}" >&2
   exit 1
 fi
-# The group's other member is still compared: its changed value is reported.
 if ! jq -e '.[0].drifted[] | select(.logicalId == "Group") | .changes | tostring | contains("192.0.2.99")' \
   "${DRIFT_JSON}" >/dev/null; then
   echo "FAIL: the group's changed member g1 is not reported (#6660):" >&2
@@ -263,7 +217,6 @@ if ! jq -e '.[0].drifted[] | select(.logicalId == "Group") | .changes | tostring
 fi
 echo "    OK: deleted record, group member loss + change, and alias switch reported (exit 1)"
 
-# --- Phase 4: revert ----------------------------------------------------------
 echo "==> Phase 4: drift --revert"
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-4-before" "${STACK}" "${WILDCARD_ID}" Group || exit 1
 set +e
@@ -294,7 +247,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
 fi
 echo "    OK: revert restored the simple record and the group; drift clean"
 
-# --- Phase 5: auto import ----------------------------------------------------
 echo "==> Phase 5: drop the state and re-import with no --resource (#6662)"
 EXPECTED_IDS=$(jq -cS '.resources | to_entries | map({key, value: .value.physicalId}) | from_entries' <<<"${STATE}")
 cdkd state orphan "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -302,8 +254,7 @@ IMPORT_LOG=$(mktemp)
 cdkd import "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes | tee "${IMPORT_LOG}"
 IMPORTED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -cS '.resources | to_entries | map({key, value: .value.physicalId}) | from_entries')
-# The group is no AWS object: an import names it by its logical id, where a
-# deploy generated a name. Every other id is the deployed one.
+# An import names the RecordSetGroup by its logical id, while a deploy generates a name.
 if [ "$(jq -cS --arg z "${ZONE_ID}" '.Group = $z + "|Group"' <<<"${EXPECTED_IDS}")" != "${IMPORTED}" ]; then
   echo "FAIL: the import recorded ${IMPORTED}, expected the deployed ids ${EXPECTED_IDS} (#6662)" >&2
   exit 1
@@ -314,7 +265,6 @@ if [ "${DRIFT_RC}" -ne 0 ]; then
   cat "${DRIFT_JSON}" >&2
   exit 1
 fi
-# A redeploy over the imported state replaces nothing: every id survives.
 cdkd deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 REDEPLOYED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -cS '.resources | to_entries | map({key, value: .value.physicalId}) | from_entries')
@@ -324,7 +274,6 @@ if [ "${REDEPLOYED}" != "${IMPORTED}" ]; then
 fi
 echo "    OK: every record and the group imported under the deployed ids; drift clean; redeploy kept every id"
 
-# --- Phase 6: destroy ----------------------------------------------------------
 echo "==> Phase 6: destroy"
 cdkd destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "hosted zone ${ZONE_ID} survived destroy" aws route53 get-hosted-zone --id "${ZONE_ID}"

@@ -1,26 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd sticky-CC -> SDK re-route parity integ for AWS::ApiGateway::RestApi (issue 6141).
-#
-# Admission evidence for the type's `'sdk-coverage'` sticky exemption. Phases:
-# deploy on the SDK route -> force the API onto Cloud Control
-# (--recreate-via-cc-api) -> the plan announces the return -> --pin-cc-api
-# declines it for the named API (the definition-bodied API is left untouched
-# on Cloud Control) -> redeploy with a real change: the ids are unchanged, both
-# records flipped to 'sdk', the update reached AWS, the definition-bodied API
-# kept its out-of-definition child -> no drift -> destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -41,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcToSdkRerouteRestApiExample"
@@ -51,8 +33,6 @@ LOGICAL_ID=""
 SPEC_ID=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The state record for the resource under test. A guessed key would make every
-# assertion below read `null` and pass vacuously, so an empty match hard-fails.
 record() { # usage: record <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -84,7 +64,6 @@ live_name() { # usage: live_name <rest-api-id>
 live_root() { # usage: live_root <rest-api-id>
   aws apigateway get-resources --rest-api-id "$1" --region "${REGION}" --query "items[?path=='/'].id | [0]" --output text
 }
-# The API still serves its method: the GET method on the child resource exists.
 assert_serves() { # usage: assert_serves <phase> <rest-api-id> <resource-id>
   [ "$(aws apigateway get-method --rest-api-id "$2" --resource-id "$3" --http-method GET --region "${REGION}" \
     --query 'httpMethod' --output text)" = "GET" ] || { echo "FAIL: $1: GET method missing on resource $3" >&2; exit 1; }
@@ -97,12 +76,10 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
   fi
-  # Sweep any REST API a failed run left behind, matched by the fixture's exact name.
   local rid
   for rid in $(aws apigateway get-rest-apis --region "${REGION}" \
     --query "items[?name=='cdkd-reroute-rest-api' || name=='cdkd-reroute-spec-api'].id" --output text 2>/dev/null); do
@@ -125,12 +102,9 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# `--recreate-via-cc-api` validates its argument against the template's own
-# logical ids, so the id is read from the synth template, never guessed.
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
-# Each API is selected by what only it declares (a Name / an inline Body), never by position.
 LOGICAL_ID=$(jq -r '[.Resources | to_entries[] | select(.value.Type == "AWS::ApiGateway::RestApi" and .value.Properties.Name != null and .value.Properties.Body == null) | .key] | if length == 1 then .[0] else empty end' "${TEMPLATE}")
 [ -n "${LOGICAL_ID}" ] || { echo "FAIL: not exactly one named AWS::ApiGateway::RestApi in ${TEMPLATE}" >&2; exit 1; }
 SPEC_ID=$(jq -r '[.Resources | to_entries[] | select(.value.Type == "AWS::ApiGateway::RestApi" and .value.Properties.Body != null and .value.Properties.Name == null) | .key] | if length == 1 then .[0] else empty end' "${TEMPLATE}")
@@ -155,12 +129,7 @@ env CDKD_TEST_PHASE=seed \
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: after --recreate-via-cc-api the record says provisionedBy=${LAYER1}, expected cc-api. Every assertion below would be vacuous." >&2; exit 1; }
-# IDENTITY WITNESS. The API id is AWS-minted, so a recreate MUST change it.
-# That is what lets "the id survived" in phase 5 mean "the API was never
-# replaced": a fixed-name resource could not make the claim from its id alone.
 [ "${P1}" != "${P0}" ] || { echo "FAIL: the recreate kept the API id (${P0}); it was not recreated, so the id cannot witness phase 5" >&2; exit 1; }
-# The physicalIdForm claim: Cloud Control stores the bare REST API id, as the
-# SDK provider does (it equals the id API Gateway answers with).
 [ "$(aws apigateway get-rest-api --rest-api-id "${P1}" --region "${REGION}" --query id --output text)" = "${P1}" ] || { echo "FAIL: Cloud Control recorded ${P1}, which is not the live REST API id" >&2; exit 1; }
 ROOT1=$(live_root "${P1}")
 [ -n "${ROOT1}" ] && [ "${ROOT1}" != "None" ] || { echo "FAIL: no root resource on ${P1}" >&2; exit 1; }
@@ -179,7 +148,6 @@ assert_serves "phase 2 (/from-spec)" "${S1}" "${FROM1}"
 assert_serves "phase 2 (/extra)" "${S1}" "${EXTRA1}"
 [ "$(live_name "${S1}")" = "${SPEC_TITLE}" ] || { echo "FAIL: the definition-bodied API is named $(live_name "${S1}"), expected the definition title ${SPEC_TITLE}" >&2; exit 1; }
 [ "$(live_comment "${P1}")" = "seeded-on-cc" ] || { echo "FAIL: the CC recreate did not reach AWS" >&2; exit 1; }
-# Two APIs can share a name, so the new one does not imply the old one left.
 assert_gone "REST API ${P0} survived the recreate" \
   aws apigateway get-rest-api --rest-api-id "${P0}" --region "${REGION}"
 assert_gone "REST API ${S0} survived the recreate" \
@@ -201,21 +169,14 @@ fi
 echo "    OK: plan says 'returning to SDK provider'"
 
 echo "==> Phase 4: --pin-cc-api DECLINES the flip"
-# The definition-bodied API is NOT updated here: its description stays
-# "seeded-on-cc" in this phase, so the differ leaves it alone and it reaches
-# phase 5 still on Cloud Control. Cloud Control's own RestApi handler puts the
-# Body again on EVERY update, a Description-only one included (CloudTrail: a
-# PutRestApi from cloudformation.amazonaws.com), which deletes the stack's
-# out-of-definition /extra -- CloudFormation's behavior too (cfn-lint W3660).
-# A pinned update of that API would wipe /extra before the SDK provider ever
-# saw it, so only the named API is pinned and updated here.
+# Do not update the definition-bodied API here: any Cloud Control update re-puts Body and deletes
+# /extra.
 env CDKD_TEST_PHASE=pinned \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
     --pin-cc-api "${LOGICAL_ID}" --yes
 LAYER_PINNED=$(record '.provisionedBy')
 [ "${LAYER_PINNED}" = "cc-api" ] || { echo "FAIL: --pin-cc-api did not hold the API on Cloud Control (provisionedBy=${LAYER_PINNED})" >&2; exit 1; }
 [ "$(record '.physicalId')" = "${P1}" ] || { echo "FAIL: the pinned deploy changed the API id" >&2; exit 1; }
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 [ "$(live_comment "${P1}")" = "pinned-on-cc" ] || { echo "FAIL: the pinned deploy did not reach AWS" >&2; exit 1; }
 [ "$(record_spec '.provisionedBy')" = "cc-api" ] || { echo "FAIL: the definition-bodied API left Cloud Control before phase 5" >&2; exit 1; }
 [ "$(record_spec '.physicalId')" = "${S1}" ] || { echo "FAIL: phase 4 changed the definition-bodied API id" >&2; exit 1; }
@@ -231,18 +192,12 @@ LAYER2=$(record '.provisionedBy')
 [ "${LAYER2}" = "sdk" ] || { echo "FAIL: the record did not flip back (provisionedBy=${LAYER2}, expected sdk)" >&2; exit 1; }
 [ "${P2}" = "${P1}" ] || { echo "FAIL: PHYSICAL ID CHURN across the flip: ${P1} -> ${P2}. This type must not carry an 'sdk-coverage' exemption." >&2; exit 1; }
 [ "$(live_comment "${P2}")" = "after-reroute" ] || { echo "FAIL: the update did not reach AWS through the SDK provider" >&2; exit 1; }
-# What a Cloud Control record carried must survive the SDK provider's rewrite:
-# a stack reading the API through Ref / GetAtt sees the same values.
 [ "$(record '.attributes.RootResourceId')" = "${ROOT1}" ] || { echo "FAIL: the flipped record's RootResourceId is $(record '.attributes.RootResourceId'), expected ${ROOT1}" >&2; exit 1; }
 [ "$(live_root "${P2}")" = "${ROOT1}" ] || { echo "FAIL: the live root resource moved across the flip" >&2; exit 1; }
 [ "$(output ApiRef)" = "${P2}" ] || { echo "FAIL: Ref resolved to $(output ApiRef) after the flip" >&2; exit 1; }
 [ "$(output ApiRootResourceId)" = "${ROOT1}" ] || { echo "FAIL: GetAtt RootResourceId resolved to $(output ApiRootResourceId) after the flip, expected ${ROOT1}" >&2; exit 1; }
 [ "$(output ResourceRef)" = "${RES1}" ] || { echo "FAIL: the child resource id moved across the flip" >&2; exit 1; }
 assert_serves "phase 5 (SDK update)" "${P2}" "${RES1}"
-# THE RISKY PATH: the definition-bodied API returns from Cloud Control to the
-# SDK provider on a Description-only change. The provider's overwrite put
-# would delete the out-of-definition child, so none may be sent: it keeps its
-# id, its root, /extra (the same resource id) and its definition title.
 S2=$(record_spec '.physicalId')
 [ "$(record_spec '.provisionedBy')" = "sdk" ] || { echo "FAIL: the definition-bodied API did not flip back to sdk" >&2; exit 1; }
 [ "${S2}" = "${S1}" ] || { echo "FAIL: PHYSICAL ID CHURN on the definition-bodied API: ${S1} -> ${S2}" >&2; exit 1; }
@@ -251,15 +206,12 @@ S2=$(record_spec '.physicalId')
 [ "$(record_spec '.attributes.RootResourceId')" = "${SROOT1}" ] || { echo "FAIL: the flipped record's RootResourceId for the definition-bodied API changed" >&2; exit 1; }
 assert_serves "phase 5 (/from-spec)" "${S2}" "$(live_path_id "${S2}" "/from-spec")"
 assert_serves "phase 5 (/extra, not in the definition)" "${S2}" "$(live_path_id "${S2}" "/extra")"
-# The same ids: "serves GET" alone would also pass a child deleted and re-created.
 [ "$(live_path_id "${S2}" "/from-spec")" = "${FROM1}" ] || { echo "FAIL: /from-spec was re-created across the flip" >&2; exit 1; }
 [ "$(live_path_id "${S2}" "/extra")" = "${EXTRA1}" ] || { echo "FAIL: /extra was deleted and re-created across the flip" >&2; exit 1; }
 [ "$(live_name "${S2}")" = "${SPEC_TITLE}" ] || { echo "FAIL: the definition-bodied API is named $(live_name "${S2}") after the flip, expected ${SPEC_TITLE}" >&2; exit 1; }
 echo "    OK: same id ${P2}, record flipped to sdk, update applied in place, Ref / GetAtt intact; definition-bodied ${S2} kept id, root, /extra and its title"
 
 echo "==> Phase 6: no drift on the flipped record"
-# Both: rc 0 alone would also pass a read that missed the resource, so the
-# report must place it in the clean bucket.
 DRIFT_JSON=$(mktemp)
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \

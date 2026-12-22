@@ -1,42 +1,9 @@
 #!/bin/bash
-# cdkd integration test: AWS::CodeBuild::Project `Triggers` through the webhook
-# calls (go-to-k/cdkd#5627).
-#
-# Walks one project through what CloudFormation does for each change of
-# `Triggers` (README.md has the table) and asserts the LIVE `project.webhook`
-# after every deploy:
-#
-#   1 create with filters     CreateWebhook
-#   2 filters changed         UpdateWebhook
-#   3 Triggers removed        no call, the webhook and its filters are KEPT
-#   4 filters removed         UpdateWebhook, the filters clear
-#   5 Webhook: false          DeleteWebhook
-#   6 Webhook: true           CreateWebhook on the update path
-#   7 destroy                 DeleteProject, and no hook is left on the repository
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
-#   CDKD_INTEG_WEBHOOK_REPO           - <owner>/<name>, a repository dedicated to
-#                                       this fixture; never one anything else uses.
-#                                       `gh` must be able to read its hooks
-#   CDKD_INTEG_WEBHOOK_CONNECTION_ARN - an AVAILABLE GitHub connection reaching it
-#
-# Without the last two the run FAILS: a run that checked nothing must not read
-# as a pass.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws first-arg guard matters: a "command not found" error would match the not-found signature
+# and pass silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,7 +42,6 @@ cleanup() {
       --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
     state_destroy_rc=$?
   fi
-  # `DeleteProject` also removes the project's webhook from the repository.
   aws codebuild delete-project --name "${PROJECT_NAME}" --region "${REGION}" >/dev/null 2>&1
   if [ -n "${STATE_BUCKET:-}" ]; then
     if [ "${state_destroy_rc:-1}" -eq 0 ]; then
@@ -121,8 +86,6 @@ deploy() { # usage: deploy <webhook mode>
     --yes
 }
 
-# `batch-get-projects` answers a missing project with an empty `projects`, so
-# read the field only once the project itself came back.
 project_field() { # usage: project_field <jq-path>
   aws codebuild batch-get-projects --names "${PROJECT_NAME}" --region "${REGION}" \
     --output json | jq -c "if (.projects | length) == 0 then
@@ -139,8 +102,7 @@ assert_field() { # usage: assert_field <description> <jq-path> <expected>
   echo "    ok: ${desc} = ${got}"
 }
 
-# The webhook settles after the call answers, so wait for it. `status` can read
-# CREATING first.
+# The webhook settles after the call answers, and `status` can read CREATING first.
 assert_active() { # usage: assert_active <description>
   local desc="$1" got=""
   for _ in $(seq 1 30); do
@@ -174,14 +136,13 @@ assert_repo_hooks() { # usage: assert_repo_hooks <when> <expected count>
   echo "    ok: ${got} webhook(s) on the repository ${when}"
 }
 
-# AWS fills in `excludeMatchedPattern`, so the filters are compared by what the
-# template declares, sorted: filters in a group AND together, in any order.
+# AWS fills in `excludeMatchedPattern`, so compare only declared members, sorted: filter order
+# does not matter.
 FILTERS='[.webhook.filterGroups[]? | [.[] | [.type, .pattern]] | sort] | sort'
 filters_for() { # usage: filters_for <branch>
   printf '[[["EVENT","PUSH"],["HEAD_REF","refs/heads/%s"]]]' "$1"
 }
 
-# Before any deploy: Phases 6 and 7 read the repository's hooks.
 if ! repo_hook_count >/dev/null; then
   echo "FAIL: gh cannot read the hooks of ${CDKD_INTEG_WEBHOOK_REPO}; authenticate gh with access to them" >&2
   exit 1
@@ -193,7 +154,6 @@ assert_active "webhook status after create"
 assert_field "filters after create" "${FILTERS}" "$(filters_for main)"
 PROJECT_ARN="$(project_field '.arn')"
 
-# Routing guard: a clean deploy proves nothing if the resource left the SDK path.
 PROVISIONED_BY="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
   | jq -r '[.resources[] | select(.resourceType == "AWS::CodeBuild::Project")
             | .provisionedBy // "sdk"] | join(" ")')"
@@ -203,10 +163,6 @@ if [ "${PROVISIONED_BY}" != "sdk" ]; then
 fi
 echo "    ok: provisionedBy = sdk"
 
-# go-to-k/cdkd#8510: drift reads the webhook and `Source.Auth`. Right after the
-# create it is clean (the defaults CreateWebhook fills are not drift), an
-# out-of-band filter change is reported at `Triggers.FilterGroups`, and
-# `drift --revert` puts the declared filters back.
 codebuild_drift() { # sets DRIFT_RC and CB_PATHS (the drifted CodeBuild paths)
   local report
   DRIFT_RC=0
@@ -254,7 +210,7 @@ assert_field "filters after their removal" '.webhook.filterGroups // []' '[]'
 
 echo "==> Phase 5: Webhook: false deletes it"
 deploy disabled
-# Polled like the other phases, and never `.webhook` itself: it holds urls.
+# Never print or capture `.webhook` itself: it holds urls.
 WEBHOOK_LIVE=""
 for _ in $(seq 1 30); do
   WEBHOOK_LIVE="$(project_field '.webhook != null')"
@@ -277,8 +233,6 @@ if [ "$(project_field '.arn')" != "${PROJECT_ARN}" ]; then
 fi
 echo "    ok: project ARN unchanged (in-place updates)"
 
-# Positive control for Phase 7's count, which a repository that never held a
-# hook would pass.
 assert_repo_hooks "after the re-enable" 1
 
 echo "==> Phase 7: destroy"
@@ -294,7 +248,7 @@ if [ "${NOT_FOUND_COUNT}" != "1" ]; then
   exit 1
 fi
 
-# `DeleteProject` removes the hook, a moment after it answers.
+# `DeleteProject` removes the hook a moment after it answers.
 assert_repo_hooks "after destroy" 0
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" \

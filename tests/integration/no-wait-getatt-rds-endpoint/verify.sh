@@ -1,36 +1,11 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd --no-wait and a Fn::GetAtt of an RDS instance's endpoint
-# (go-to-k/cdkd#6940, rule 1).
-#
-# Phase 1 deploys with --no-wait. The RDS instance's create returns while it
-# is `creating`, so its record lacks `Endpoint.Address` / `Endpoint.Port`. An
-# echo custom resource and an Output reference them. Asserted: the deploy
-# succeeds and prints the GetAtt's readiness wait for the instance, the
-# instance is on the SDK provider and `available`, the echoed address and port
-# and the Output equal DescribeDBInstances, and the record now holds the
-# endpoint. Before #6940 the references were refused and the deploy failed.
-#
-# Phase 2 destroys and asserts every resource and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-# Runtime: ~15 min (RDS instance create + delete).
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a "command not found" error from matching not-found and passing
+# as "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -77,9 +51,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # By name, for what no state of this run holds: the instance first, then
-  # its subnet group, then the VPC by its Name tag (RDS releases the
-  # instance's network interfaces some minutes after the delete).
+  # Delete the instance first, then its subnet group, then the VPC: RDS releases the instance's
+  # network interfaces some minutes after the delete.
   aws rds delete-db-instance --region "${REGION}" --db-instance-identifier "${DB_ID}" \
     --skip-final-snapshot --delete-automated-backups >/dev/null 2>&1
   aws rds wait db-instance-deleted --region "${REGION}" --db-instance-identifier "${DB_ID}" >/dev/null 2>&1
@@ -123,7 +96,6 @@ cleanup
 
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 
-# --- Phase 1: deploy with --no-wait ----------------------------------------
 echo "==> Phase 1: deploy --no-wait"
 DEPLOY_LOG="$(mktemp)"
 if ! node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -169,7 +141,6 @@ echo "    OK: the read after the wait is on the record"
 VPC_ID="$(jq -r '.outputs.VpcId // empty' <<<"${STATE}")"
 case "${VPC_ID}" in vpc-?*) ;; *) echo "FAIL: VpcId output '${VPC_ID}'" >&2; exit 1 ;; esac
 
-# --- Phase 2: destroy -------------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

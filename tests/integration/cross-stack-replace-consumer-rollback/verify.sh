@@ -1,46 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a consumer that fails in the same `cdkd deploy` run as its
-# producer's export replacement rolls back onto a resource that still exists
-# (go-to-k/cdkd#7012).
-#
-# Stacks (lib/stacks.ts):
-#   CdkdXsReplaceRbProd  SQS queue q1 (phase 2: renamed q2, a replacement);
-#                        CDK auto-exports its URL and ARN.
-#   CdkdXsReplaceRbCons  Lambda function with QURL = the imported queue URL,
-#                        an SQS event source mapping and the IAM grant on the
-#                        queue; with CDKD_TEST_FAIL=true also a queue AWS
-#                        refuses, created after the function.
-#
-# Steps:
-#   1. deploy both (phase 1): the function's QURL is q1's URL.
-#   2. deploy both, phase 2 + failure: exit non-zero. The producer replaced q1
-#      with q2 but kept q1 (it says so, and its state still records q1); the
-#      consumer rolled back, its QURL is q1's URL, that URL resolves, and its
-#      event source mapping reads q1.
-#   2a. diff the producer alone (go-to-k/cdkd#8666): q1 is shown kept, naming
-#      the consumer, and `--fail-on destructive` exits 0; a diff of both
-#      stacks lists q1 to delete, as a deploy of both deletes it.
-#   2b. deploy the producer alone (go-to-k/cdkd#7017) under
-#      `--require-approval destructive` with no TTY: not refused (go-to-k/cdkd#8666);
-#      q1 survives, still recorded, and a line names the consumer that still uses it.
-#   3. deploy both, phase 2 without failure: succeeds; QURL is q2's URL, q1 is
-#      gone, and the producer's state records nothing left to delete.
-#   4. destroy both; every resource and state record is gone.
-#
-# Run via: /run-integ cross-stack-replace-consumer-rollback
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard stops a forgotten description reading "command not found" as "gone" and
+# passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -131,8 +93,7 @@ fn_qurl() { # prints the function's QURL environment variable
     --query 'Environment.Variables.QURL' --output text
 }
 esm_sources() { # prints the event source ARNs of the function's mappings not being deleted
-  # A deleted mapping stays listed as `Deleting` for a while, and cdkd does not
-  # wait it out.
+  # A deleted mapping stays listed as `Deleting` for a while, and cdkd does not wait it out.
   aws lambda list-event-source-mappings --function-name "${FN}" --region "${AWS_REGION}" \
     --query "EventSourceMappings[?State!='Deleting'].EventSourceArn" --output text
 }
@@ -158,7 +119,7 @@ echo "==> Pre-run sweep"
 SWEPT_QUEUE=0
 sweep
 set -eu
-# SQS refuses a queue name deleted less than 60 s ago (QueueDeletedRecently).
+# SQS refuses to re-create a queue name deleted less than 60 s ago (QueueDeletedRecently).
 if [ "${SWEPT_QUEUE}" = "1" ]; then
   echo "    a leftover queue was deleted; waiting 61 s before re-creating it"
   sleep 61
@@ -179,10 +140,8 @@ if [ "${RC}" = "0" ]; then
   echo "FAIL: the deploy with the failing consumer resource exited 0" >&2
   exit 1
 fi
-# The producer did replace the queue: q2 exists.
 queue_url "${Q2}" >/dev/null
 assert_gone "the refused queue ${QBOOM} exists" aws sqs get-queue-url --queue-name "${QBOOM}" --region "${AWS_REGION}"
-# go-to-k/cdkd#7012: the old queue is kept, and said so.
 if gone_probe aws sqs get-queue-url --queue-name "${Q1}" --region "${AWS_REGION}"; then
   echo "FAIL: ${Q1} was deleted although the consumer that imports it failed and rolled back (go-to-k/cdkd#7012)" >&2
   exit 1
@@ -195,13 +154,11 @@ if ! grep -qxF "${Q1_URL}" <<<"$(superseded_ids)"; then
   echo "FAIL: the producer's state does not record ${Q1} as still to delete" >&2
   exit 1
 fi
-# The rolled-back consumer names a live queue.
 ROLLED_BACK_URL=$(fn_qurl)
 expect_eq "QURL after the rollback" "${ROLLED_BACK_URL}" "${Q1_URL}"
 expect_eq "the rolled-back QURL resolves" "$(queue_url "${ROLLED_BACK_URL##*/}")" "${Q1_URL}"
 expect_eq "event source after the rollback" "$(esm_sources)" \
   "arn:aws:sqs:${AWS_REGION}:${ACCOUNT_ID}:${Q1}"
-# The IAM grant the rollback restored names the live queue.
 POLICY=$(policy_resources)
 if ! grep -qxF "arn:aws:sqs:${AWS_REGION}:${ACCOUNT_ID}:${Q1}" <<<"${POLICY}"; then
   echo "FAIL: the rolled-back role policy does not grant on ${Q1}: ${POLICY}" >&2

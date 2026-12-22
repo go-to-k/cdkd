@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# #8333, #8334, #8335, #8337 and #8380. Each stack gets its own full lifecycle.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` prefix guard matters: a shell "command not found" would match the not-found signature
+# and pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 LOCAL_DIST="$(cd ../../../dist && pwd)/cli.js"
 REGION="${AWS_REGION:-us-east-1}"
@@ -89,7 +79,6 @@ check_table() {
   done
   fail "GlobalTable identity, stream, replica or write limit ${limit} in ${region}"
 }
-# Service reads compare identities as well as the property under test.
 check_values() {
   local phase=$1 value fields v
   check_id "${subject}" "${id}"
@@ -241,9 +230,8 @@ for subject in Delivery Asg Volume GlobalTable Distribution; do
   check_values updated
   drift 0
   if [ "${subject}" = Asg ]; then
-    # #8696: Cloud Control reads the singular back under the plural key. A
-    # changed singular used to stay beside the old one, a plural added beside
-    # it dropped it, and a removal was refused. `<singular>:<plural>`.
+    # Format `<singular>:<plural>`. Cloud Control reads the singular notification back under the
+    # plural key.
     for notify in LAUNCH TERMINATE TERMINATE:LAUNCH_ERROR ''; do
       echo "==> Asg: singular NotificationConfiguration '${notify}'"
       CDKD_TEST_UPDATE=true CDKD_TEST_NOTIFY="${notify}" node "${LOCAL_DIST}" deploy "${STACK}" \

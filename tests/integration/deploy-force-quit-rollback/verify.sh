@@ -1,40 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd deploy-force-quit-rollback integ (go-to-k/cdkd#6894).
-#
-# A deploy that is force-quit (a second SIGINT, as a cancelled CI job sends)
-# or hung up (SIGHUP, a closed terminal) while an operation is in flight used
-# to exit with the resources it had already updated left in their new state
-# and NO rollback journal, so `cdkd rollback` answered "Nothing to roll back".
-#
-# Two arms, each from a clean v1 stack:
-#
-#   int2: deploy v2 in the background; once the three first updates are
-#         recorded in state.json (the custom resource's 90 s update is then in
-#         flight), send SIGINT twice. Expect exit 130 and a journal whose
-#         newest segment is `interrupted`.
-#   hup:  the same with ONE SIGHUP. Expect exit 129, an `interrupted` segment
-#         that lists the in-flight custom resource as a failed operation.
-#
-# After each: `cdkd force-unlock`, `cdkd rollback --force`, and the parameter,
-# the queue's visibility timeout and the function's environment variable are
-# back to v1, with the journal gone. Then destroy and an orphan check.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../cr-log-groups.sh
@@ -73,18 +41,16 @@ QUEUE_NAME="${STACK}-queue"
 AFTER_QUEUE_NAME="${STACK}-after-queue"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Created AFTER the pre-run cleanup, which would otherwise delete it.
+# Created after the pre-run cleanup, which would otherwise delete it.
 LOG_DIR=""
 DEPLOY_PID=""
-# The node deploy itself (under `script` in the SIGHUP arm, a grandchild).
 DEPLOY_NODE_PID=""
 
-# Epoch ms, for the log-event filter and the handler wait (BSD date has no %N).
+# Epoch ms; BSD date has no %N.
 now_ms() { echo $(($(date +%s) * 1000)); }
 
-# The last time a Gate update started. Its handler sleeps 90 s and logs again
-# when it ends, which re-creates its log group after a sweep, so every sweep
-# waits that invocation out first.
+# Gate's handler logs after its 90 s sleep, re-creating a swept log group: wait it out before any
+# sweep.
 LAST_GATE_UPDATE_MS=0
 wait_out_gate_handler() {
   local wait_s
@@ -126,8 +92,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# --- readers ------------------------------------------------------------
-
 ssm_value() { # usage: ssm_value <name>
   aws ssm get-parameter --name "$1" --region "${REGION}" --query 'Parameter.Value' --output text
 }
@@ -143,7 +107,6 @@ state_body() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
 }
 
-# The physical id of the first state record whose logical id starts with $1.
 state_physical_id() { # usage: state_physical_id <logical-id prefix> <type>
   state_body | jq -r --arg p "$1" --arg t "$2" \
     '[.resources | to_entries[] | select((.key | startswith($p)) and .value.resourceType == $t) | .value.physicalId] | first'
@@ -154,9 +117,6 @@ fn_marker() { # usage: fn_marker <function name>
     --query 'Environment.Variables.FIXTURE_MARKER' --output text
 }
 
-# True once state.json records the v2 values of all three first resources:
-# a record is saved only after its operation COMPLETED, so the custom
-# resource that depends on them is dispatched next.
 first_updates_recorded() {
   local body
   body="$(state_body)" || return 1
@@ -180,15 +140,12 @@ assert_v1() { # usage: assert_v1 <label>
     echo "FAIL: $1: expected marker-v1 / 30 / fn-v1, got ${marker} / ${vis} / ${fnm}" >&2
     exit 1
   fi
-  # The resources behind the custom resource were never reached.
   if [ "${after}" != "after-v1" ] || [ "${avis}" != "30" ]; then
     echo "FAIL: $1: the resources behind the custom resource changed: ${after} / ${avis}" >&2
     exit 1
   fi
   echo "    OK: $1: parameter, queue and function are at v1"
 }
-
-# --- preconditions --------------------------------------------------------
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
@@ -208,7 +165,6 @@ echo "==> Pre-run cleanup"
 cleanup
 LOG_DIR="$(mktemp -d)"
 
-# --- Phase 1: deploy v1 ---------------------------------------------------
 echo "==> Phase 1: deploy v1"
 FIXTURE_VERSION=v1 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes
@@ -223,10 +179,6 @@ fi
 echo "    function: ${FN_NAME}; custom resource handler: ${GATE_FN_NAME}"
 assert_v1 "after the v1 deploy"
 
-# --- one interrupted v2 deploy, then the rollback --------------------------
-
-# True once the custom resource handler logged the start of an Update since
-# $1 (epoch ms): the deploy is then inside the handler's 90 s sleep.
 gate_update_started() { # usage: gate_update_started <since-ms>
   local n
   n="$(aws logs filter-log-events --log-group-name "/aws/lambda/${GATE_FN_NAME}" \
@@ -235,8 +187,7 @@ gate_update_started() { # usage: gate_update_started <since-ms>
   [ "${n}" != "0" ] && [ "${n}" != "None" ]
 }
 
-# The node deploy process under `script` (the command may run under a shell
-# that `script` started, so walk down until a `node` process is found).
+# `script` may start a shell first, so walk down to the `node` process.
 node_under() { # usage: node_under <pid>
   local pid="$1" depth=0 child
   while [ "${depth}" -lt 4 ]; do
@@ -252,14 +203,8 @@ node_under() { # usage: node_under <pid>
   return 1
 }
 
-# usage: interrupt_arm <arm> <int2|hup> <expected exit code, or - when unknowable>
-#
-# int2: a plain background deploy, sent SIGINT twice.
-# hup:  the deploy runs on a pseudo-terminal (`script`), and the terminal is
-#       closed by killing `script`: the kernel delivers the SIGHUP, and every
-#       later write to the terminal fails with EIO, which must not kill the
-#       deploy before its journal is written. Its exit code cannot be read
-#       (it is not this shell's child), so the arm asserts the journal.
+# hup: killing `script` closes the pty (SIGHUP, then EIO on writes). No exit code to read, so
+# assert the journal.
 interrupt_arm() {
   local arm="$1" mode="$2" expected="$3"
   local log="${LOG_DIR}/${arm}-deploy.log"
@@ -360,7 +305,6 @@ interrupt_arm() {
     jq '.segments[-1].operations | map(.logicalId)' <<<"${journal}" >&2
     exit 1
   fi
-  # The custom resource was still running: its outcome is unknown.
   if ! jq -e '[.segments[-1].failedOperations[]?.logicalId] | any(startswith("Gate") and (startswith("GateHandler") | not))' \
     <<<"${journal}" >/dev/null; then
     echo "FAIL: ${arm}: the in-flight custom resource is not a failed operation in the segment" >&2
@@ -368,7 +312,7 @@ interrupt_arm() {
   fi
   echo "    OK: ${arm}: the in-flight custom resource is journaled as a failed operation"
   if [ "${mode}" = "int2" ]; then
-    # A closed terminal shows nothing, so only the Ctrl-C arm reads its output.
+    # A closed terminal shows no output, so only the int2 arm checks it.
     if ! grep -q "Release with: " "${log}"; then
       echo "FAIL: ${arm}: the force-quit did not print the lock-release command" >&2
       exit 1
@@ -400,7 +344,6 @@ interrupt_arm() {
 interrupt_arm int2 int2 130
 interrupt_arm hup hup -
 
-# --- Phase 3: destroy and orphan check ------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

@@ -2,17 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ddb from 'aws-cdk-lib/aws-dynamodb';
 
-/**
- * go-to-k/cdkd#7367: one explicitly named DynamoDB table whose construct id is
- * `TableA`, or `TableB` under `CDKD_TEST_RENAME=1`. The rename keeps the
- * table name under a new logical id, so the second deploy's create of
- * `TableB` is refused by DynamoDB itself (`ResourceInUseException`, the name
- * is the stack's own `TableA`). Nothing is created, and the advice printed by
- * the deploy's rollback settle and by `cdkd rollback` must say so instead of
- * telling the operator to delete what was "partially created".
- *
- * covers: AWS::DynamoDB::Table
- */
+/** covers: AWS::DynamoDB::Table */
 export class RenamedNamedTableStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

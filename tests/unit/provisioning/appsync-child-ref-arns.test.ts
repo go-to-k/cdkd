@@ -16,11 +16,6 @@ vi.mock('@aws-sdk/client-appsync', async () => {
   };
 });
 
-// Same shape the CloudControlProvider suites use — the provider's ARN
-// reconstruction goes through the shared STS-backed resolver, and a unit test
-// must not reach STS. Hoisted so individual tests can make it REJECT (the
-// ARN-build-failure cases below) or return a different REGION (the partition
-// cases); a `vi.mock` factory cannot close over an ordinary outer binding.
 const { mockGetAccountInfo } = vi.hoisted(() => ({
   mockGetAccountInfo: vi.fn(),
 }));
@@ -29,10 +24,6 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   getAccountInfo: mockGetAccountInfo,
 }));
 
-// `vi.hoisted` so the tests can ASSERT on the child logger: a `const` declared
-// inside the mock factory is factory-scoped and invisible at module scope, and
-// a factory cannot close over an ordinary outer binding (the factory is hoisted
-// above it). The import-degradation arms below assert their warnings.
 const { childLogger } = vi.hoisted(() => ({
   childLogger: {
     debug: vi.fn(),
@@ -55,21 +46,6 @@ vi.mock('../../../src/utils/logger.js', () => ({
 
 import { AppSyncProvider } from '../../../src/provisioning/providers/appsync-provider.js';
 
-/**
- * Issue #1681 — the ARN attribute each AppSync child records.
- *
- * CloudFormation's `Ref` for `AWS::AppSync::{ApiKey,DataSource,Resolver}`
- * returns the resource ARN, and `Fn::GetAtt` serves the same value; because
- * `AppSyncProvider.getAttribute` always resolves `undefined`, the attribute
- * recorded here is the ONLY source for BOTH intrinsics. Until #1681 all three
- * were string-built as `arn:aws:appsync:*:*:...` — literal `*` in the region
- * and account positions — so every consumer of either intrinsic received an
- * ARN AWS cannot resolve.
- *
- * The assertions are on the RECORDED VALUE rather than on which SDK call was
- * made: a placeholder ARN is produced by exactly the same call sequence as a
- * real one, so only the value distinguishes the fix from the bug.
- */
 describe('AppSyncProvider records real ARNs for the child types (issue #1681)', () => {
   let provider: AppSyncProvider;
 
@@ -115,9 +91,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     expect(result.attributes?.['ResolverArn']).toBe(reported);
   });
 
-  // The fallback exists because a response is typed `dataSourceArn?: string`.
-  // It must still produce a REAL ARN, not the pre-#1681 placeholder — this is
-  // the arm a regression would most plausibly reintroduce `*:*` into.
   it.each([
     [
       'AWS::AppSync::DataSource',
@@ -144,11 +117,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     }
   );
 
-  // `CreateApiKey` reports no ARN field at all, so this one is always
-  // reconstructed. Two things are asserted at once: the real account / region,
-  // and the PLURAL `apikeys` segment CloudFormation returns for `Ref` and
-  // `Fn::GetAtt Arn` (measured on a live stack, #5540; the docs print the
-  // singular `apikey`, which #1681 followed).
   it('ApiKey reconstructs the ARN with the plural apikeys segment CloudFormation returns', async () => {
     mockSend.mockResolvedValue({ apiKey: { id: 'da2-abcdefghij' } });
 
@@ -161,10 +129,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     expect(result.attributes?.['ApiKey']).toBe('da2-abcdefghij');
   });
 
-  // The healing path. A resource created by a pre-#1681 binary keeps its
-  // placeholder ARN forever unless `update()` reports the corrected set —
-  // `create()` only re-runs on a REPLACEMENT, and the deploy engine carries the
-  // existing attributes forward when a provider reports none.
   it.each([
     [
       'AWS::AppSync::DataSource',
@@ -201,17 +165,10 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
 
       const result = await provider.update('X', physicalId, resourceType, properties, {});
 
-      // The engine REPLACES the record's map with this one rather than merging,
-      // so a partial answer would silently drop the non-ARN keys.
       expect(result.attributes).toEqual(expected);
     }
   );
 
-  // A record too malformed to rebuild from must report NO attributes, so the
-  // engine carries the existing ones forward instead of a guessed set.
-  // All three types, not just Resolver: a 4-part id also clears
-  // `updateDataSource`'s and `updateApiKey`'s own truthiness guards, so each
-  // reaches the same `return undefined` arm by its own route.
   it.each([
     ['AWS::AppSync::Resolver', 'abcd1234|a|b|c', { DataSourceName: 'changed' }],
     ['AWS::AppSync::DataSource', 'abcd1234|a|b|c', { Name: 'a', Description: 'changed' }],
@@ -224,18 +181,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     expect(result.attributes).toBeUndefined();
   });
 
-  // Issue #1710 class, settled by the PR review. An earlier cut asserted only
-  // that the failure was not MIS-LABELLED as a create failure — but the review
-  // pointed out that placement alone does not stop the orphan: `create()` still
-  // threw, and a failed CREATE journals no physicalId, so the rollback executor
-  // skips it and the resource sits in AWS untracked. That assertion is therefore
-  // superseded by this stronger one: the create must SUCCEED.
-  //
-  // PR-review finding: moving the ARN build outside the create `try` stops the
-  // failure being MIS-LABELLED, but on its own it does not stop the orphan —
-  // `create()` still throws, and a failed CREATE journals no physicalId. The
-  // resource is already real, so the ARN (bookkeeping) must never fail the
-  // create: warn, omit, and let the next update heal it.
   it.each([
     [
       'AWS::AppSync::DataSource',
@@ -269,11 +214,7 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
 
       const result = await provider.create('X', resourceType, properties);
 
-      // The create must NOT fail — that is the whole point.
       expect(result.physicalId).toBeTruthy();
-      // ...and the unusable attribute is OMITTED, not recorded as undefined:
-      // a present-but-undefined key survives a structuredClone into state and
-      // would be read back as a declared-but-empty attribute.
       expect(Object.hasOwn(result.attributes ?? {}, arnKey)).toBe(false);
       if (survivingKey) {
         expect(result.attributes?.[survivingKey]).toBeDefined();
@@ -281,17 +222,13 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     }
   );
 
-  // The PARTITION must come from the REGION, not from `getAccountInfo`'s
-  // hardcoded `'aws'`. This matters most on the UPDATE path, which rebuilds the
-  // ARN every time: without it a correct `arn:aws-cn:` recorded at create time
-  // would be overwritten with `arn:aws:` on the next in-place update.
   it.each([
     ['cn-north-1', 'aws-cn'],
     ['us-gov-west-1', 'aws-us-gov'],
     ['us-east-1', 'aws'],
   ])('rebuilds the ARN with the partition implied by region %s', async (region, partition) => {
     mockGetAccountInfo.mockResolvedValue({
-      partition: 'aws', // deliberately the hardcoded value — must NOT be used
+      partition: 'aws', // Deliberately `aws`: the partition must be derived from the region instead.
       region,
       accountId: '123456789012',
     });
@@ -310,8 +247,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     );
   });
 
-  // Whole-class fence: no recorded attribute may carry the wildcard positions
-  // again, whichever arm produced it.
   it('no child type records a wildcard-bearing ARN', async () => {
     const cases: Array<[string, Record<string, unknown>, unknown]> = [
       [
@@ -336,10 +271,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
       const arnValues = Object.entries(result.attributes ?? {}).filter(
         ([, value]) => typeof value === 'string' && value.startsWith('arn:')
       );
-      // FLOOR, so the fence cannot go dark: the wildcard check below lives
-      // inside a loop over ARN-valued attributes, so a regression that DROPPED
-      // or RENAMED the ARN attribute would run zero iterations and pass green —
-      // the fence would silently stop fencing exactly when it matters.
       expect(arnValues.length).toBeGreaterThanOrEqual(1);
       for (const [key, value] of arnValues) {
         expect(`${resourceType}.${key}=${String(value)}`).not.toContain(':*:');
@@ -347,11 +278,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
     }
   });
 
-  // The REGION must reach the ARN builder. `getAccountInfo(overrideRegion)`
-  // returns `overrideRegion || AWS_REGION || 'us-east-1'`, and the mock here
-  // answers `us-east-1` whatever it is passed — so without this assertion a
-  // regression that dropped the argument would record a us-east-1 ARN for a
-  // eu-west-1 deploy and every other test would still pass.
   it('threads the provider region into the ARN builder', async () => {
     mockSend.mockResolvedValue({ apiKey: { id: 'da2-abcdefghij' } });
 
@@ -361,15 +287,6 @@ describe('AppSyncProvider records real ARNs for the child types (issue #1681)', 
   });
 });
 
-/**
- * Issue #1728 — the residual #1681 left: `import()` recorded `attributes: {}`
- * for every child type, so an ADOPTED child had no ARN in state, the resolver's
- * `REF_RETURNS_ARN_FROM_STATE` lookup missed, and `Ref` fell back to the raw
- * compound id (the pre-#1681 behavior) until the resource's next update.
- *
- * Asserted on the RECORDED VALUE for the same reason the #1681 block above is:
- * the call sequence is identical whether the attribute is recorded or not.
- */
 describe('AppSyncProvider.import records the child ARN attributes (issue #1728)', () => {
   let provider: AppSyncProvider;
 
@@ -394,9 +311,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     });
   });
 
-  // The complete set, not just the ARN: `import` writes the record's attribute
-  // map outright, so a partial answer would leave `Name` / `ApiKey` unresolvable
-  // for an adopted resource exactly as the ARN was.
   it.each([
     [
       'AWS::AppSync::DataSource',
@@ -427,32 +341,10 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     const result = await provider.import(importInput(type, id));
 
     expect(result).toEqual({ physicalId: id, attributes: expected });
-    // The reconstruction must cost no AppSync API call — that is the whole
-    // reason it is preferred over a readback per imported child.
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  // WHY ISSUE #2847 DID NOT MASK THIS ATTRIBUTE — recorded as a MEASUREMENT so
-  // the omission reads as a decision rather than an oversight.
-  //
-  // That issue named `AppSyncProvider.import`'s `{ ApiKey: <apiKeyId> }` as its
-  // second counterexample: for AppSync the key id IS the credential (it is what
-  // a caller sends in `x-api-key`). The obvious remedy — record `***` for the
-  // `ApiKey` attribute — was rejected, because it would have CERTIFIED a site it
-  // does not protect: the same value is a segment of the composite `physicalId`,
-  // which `cdkd import` persists regardless and which no redactor touches. So
-  // masking the attribute would have removed the value from one field of
-  // `state.json` while leaving it in another, cost `Fn::GetAtt ApiKey` its
-  // resolution, and left a comment claiming a protection that was not there.
-  //
-  // This case pins the fact the rejection rests on. It goes RED if the physical
-  // id ever stops carrying the key — which is exactly when masking the attribute
-  // WOULD start buying something, and therefore when this decision should be
-  // revisited.
   it('import of AWS::AppSync::GraphQLApi records the ApiId / Arn / GraphQLUrl create() records (issue #3414)', async () => {
-    // `cdkd export` sends the recorded `Arn` as the type's CloudFormation
-    // identifier now that AWS declares the API by ARN; an adopted API used to
-    // land with `attributes: {}` and block that export until its next update.
     mockSend.mockResolvedValueOnce({
       graphqlApi: {
         apiId: 'abcd1234',
@@ -492,19 +384,10 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     );
 
     expect(result?.attributes?.['ApiKey']).toBe(apiKeyId);
-    // The load-bearing half: redacting the attribute alone cannot remove the
-    // credential from the record, because the physical id still spells it.
     expect(result?.physicalId).toContain(apiKeyId);
   });
 
-  // The recorded value must be usable, not merely present: the pre-#1681
-  // spelling would satisfy a "records an ARN" assertion while being exactly the
-  // value the resolver refuses.
-  //
-  // Asserted as a PREFIX rather than as `not.toContain(':*:')` (review
-  // finding): the negative form passes with the whole fix reverted, because
-  // `String(undefined)` is `'undefined'`, which contains no `:*:` either — an
-  // absence would have satisfied the fence it exists to be.
+  // Assert a prefix: `not.toContain(':*:')` also passes when the ARN is absent.
   it('records a real, non-wildcard ARN for an imported child', async () => {
     const result = await provider.import(
       importInput('AWS::AppSync::DataSource', 'abcd1234|myDataSource')
@@ -516,11 +399,8 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     expect(arn as string).not.toContain(':*:');
   });
 
-  // Degradation arms — each must keep the pre-#1728 answer rather than guess.
   it.each([
-    // A mis-arity id: `childRefAttributes` answers `undefined`.
     ['AWS::AppSync::Resolver', 'abcd1234|a|b|c'],
-    // A type with no ARN-`Ref` mapping at all.
     ['AWS::AppSync::GraphQLSchema', 'abcd1234'],
   ])('import of %s still adopts with an empty attribute map', async (type, id) => {
     const result = await provider.import(importInput(type, id));
@@ -528,8 +408,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     expect(result).toEqual({ physicalId: id, attributes: {} });
   });
 
-  // Adoption is worth more than the bookkeeping attribute: a failure must warn
-  // and degrade, never fail the import.
   it('import SUCCEEDS, keeping the account-independent keys, when the ARN build throws', async () => {
     mockGetAccountInfo.mockRejectedValue(new Error('sts exploded'));
 
@@ -537,8 +415,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
       importInput('AWS::AppSync::DataSource', 'abcd1234|myDataSource')
     );
 
-    // `Name` is split out of the physical id and involves no account, so it
-    // survives a failure that only costs the ARN (review finding).
     expect(result).toEqual({
       physicalId: 'abcd1234|myDataSource',
       attributes: { Name: 'myDataSource' },
@@ -548,9 +424,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     );
   });
 
-  // The production shape of an STS outage (issue #1730): `getAccountInfo`
-  // REJECTS with `AccountIdUnavailableError`. Recording NOTHING is the honest
-  // answer, and `Name` (not account-derived) is kept.
   it('import records NO ARN when STS could not name the account', async () => {
     mockGetAccountInfo.mockRejectedValue(
       new AccountIdUnavailableError('Cannot determine the AWS account id: STS unreachable.')
@@ -560,7 +433,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
       importInput('AWS::AppSync::DataSource', 'abcd1234|myDataSource')
     );
 
-    // The ARN is refused; `Name` is not account-derived and is kept.
     expect(result).toEqual({
       physicalId: 'abcd1234|myDataSource',
       attributes: { Name: 'myDataSource' },
@@ -570,11 +442,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     );
   });
 
-  // The arm the refusal actually exists for. UPDATE rebuilds the ARN on every
-  // in-place update and its attribute map REPLACES the record's wholesale, so a
-  // wrong account mid-deploy would overwrite a correct, create-time ARN —
-  // destroying a known-good value rather than failing to write a missing one.
-  // Reporting NO attributes makes the engine carry the existing ones forward.
   it('update reports NO attributes when the account is unknown', async () => {
     mockSend.mockResolvedValue({});
     mockGetAccountInfo.mockRejectedValue(
@@ -595,8 +462,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     );
   });
 
-  // The ARN must name the region the STATE RECORD is keyed by, which `import`
-  // resolves itself — not the region the provider's client happens to hold.
   it('builds the ARN from the import input region, not the client region', async () => {
     mockGetAccountInfo.mockImplementation((region?: string) =>
       Promise.resolve({ accountId: '123456789012', region: region ?? 'us-east-1', partition: 'aws' })
@@ -613,8 +478,6 @@ describe('AppSyncProvider.import records the child ARN attributes (issue #1728)'
     );
   });
 
-  // Unchanged by #1728: with no caller-supplied id there is nothing to adopt,
-  // and the child types are explicit-override only.
   it('import of a child with no known physical id still returns null', async () => {
     expect(await provider.import(importInput('AWS::AppSync::DataSource'))).toBeNull();
   });

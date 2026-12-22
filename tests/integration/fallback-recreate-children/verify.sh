@@ -1,36 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — the update-failure fallback's same-id re-create brings back the
-# children stored inside the resource (issue #4444).
-#
-# Phases: deploy a fixed-name log group (STANDARD) with a log stream ->
-# THE ARM: change only its class, which CloudWatch Logs cannot do in place, so
-# the provider refuses the update and `--replace` deletes and re-creates the
-# log group under the same name -> premises: the stream diffed NO_CHANGE, the
-# log group's creationTime moved and its class is the new one -> the log
-# stream is back in the re-created log group and recorded -> destroy.
-#
-# Before the fix the stream was never dispatched (the diff did not foresee the
-# re-create), so it stayed gone while state recorded it.
-#
-# Issue #7081, in the same arm: a second, GENERATED-name log group changes
-# class too, and the fallback's replacement takes the next name generation (a
-# NEW physical id). Its NO_CHANGE readers must follow it: an SSM parameter
-# holding its name is updated, and a log stream in it (create-only
-# LogGroupName) is replaced into the new log group. Before the fix both kept
-# the deleted log group's name.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws first-arg guard stops a shell "command not found" from matching the not-found signature
+# and passing silently.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdFallbackRecreateChildrenExample"
@@ -70,21 +42,16 @@ state_json() {
   printf '%s' "${json}"
 }
 
-# The number of log streams named STREAM_NAME in the log group; a strict
-# capture, so a probe failure aborts rather than reading as 0.
 streams() {
   aws logs describe-log-streams --log-group-name "${LOG_GROUP}" --log-stream-name-prefix "${STREAM_NAME}" \
     --region "${REGION}" --query "length(logStreams[?logStreamName=='${STREAM_NAME}'])" --output text
 }
 
-# The log group's creation time, a witness that it was re-created.
 created() {
   aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
     --query "logGroups[?logGroupName=='${LOG_GROUP}'].creationTime | [0]" --output text
 }
 
-# The logical id of the ONE state record whose id starts with $1 (CDK may
-# append a hash to a construct's id); FAILs on none or several.
 record_key() {
   local json keys n
   json=$(state_json) || exit 1
@@ -94,14 +61,12 @@ record_key() {
   printf '%s\n' "${keys}"
 }
 
-# Field $2 (a jq path) of the one state record whose logical id starts with $1.
 record_field() {
   local key
   key=$(record_key "$1") || exit 1
   state_json | jq -r --arg k "${key}" ".resources[\$k]$2 // empty"
 }
 
-# The generated-name log group's current name, for the arm and for cleanup.
 gen_group() {
   record_field GeneratedLogGroup .physicalId
 }
@@ -140,7 +105,6 @@ F0=$(streams)
 [ "${F0}" = "1" ] || { echo "FAIL: phase 1: ${F0} log stream(s) named ${STREAM_NAME} in ${LOG_GROUP}, expected 1" >&2; exit 1; }
 C0=$(created)
 [ -n "${C0}" ] && [ "${C0}" != "None" ] || { echo "FAIL: no creationTime for ${LOG_GROUP}" >&2; exit 1; }
-# Two log streams exist (the arm below adds one), so this one is named.
 STREAM_KEY=$(record_key ChildStream)
 [ -n "${STREAM_KEY}" ] || { echo "FAIL: no AWS::Logs::LogStream record after phase 1" >&2; exit 1; }
 echo "    OK: log group ${LOG_GROUP} with its log stream"
@@ -152,10 +116,7 @@ V0=$(aws ssm get-parameter --name "${GEN_PARAM}" --region "${REGION}" --query Pa
 echo "    OK: generated-name log group ${G0}, named by ${GEN_PARAM}"
 
 echo "==> Phase 2: THE ARM -- change the class; the update-failure fallback re-creates the log group"
-# PREMISE: only the class moves, so the stream diffs NO_CHANGE and only the
-# fallback's re-create can take it away. `cdkd diff` exits 0 on changes without
-# --fail, so a non-zero exit is a failed run; and the plan must name the log
-# group, or the negative check below would pass on an empty diff.
+# The plan must name the log group, or the NO_CHANGE check on the stream passes on an empty diff.
 PLAN=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
   printf '%s\n' "${PLAN}" >&2
   echo "FAIL: premise: cdkd diff failed" >&2
@@ -190,8 +151,6 @@ OUT=$(env CDKD_TEST_PHASE=reclass node "${LOCAL_DIST}" deploy "${STACK}" --state
   exit 1
 }
 printf '%s\n' "${OUT}"
-# PREMISE: the log group really was deleted and re-created (its class cannot
-# change in place).
 C1=$(created)
 [ -n "${C1}" ] && [ "${C1}" != "None" ] && [ "${C1}" != "${C0}" ] || { echo "FAIL: premise: the log group was not re-created (creationTime ${C0} -> ${C1:-<none>})" >&2; exit 1; }
 CLASS=$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" --region "${REGION}" \
@@ -203,7 +162,6 @@ HELD=$(state_json | jq -r --arg k "${STREAM_KEY}" '.resources | has($k)')
 [ "${HELD}" = "true" ] || { echo "FAIL: state no longer records ${STREAM_KEY}" >&2; exit 1; }
 echo "    OK: log group re-created under the new class; its log stream is back"
 
-# Issue #7081: the generated-name log group was replaced under a NEW name.
 G1=$(gen_group)
 printf '%s\n' "${G1}" >>"${GEN_IDS_FILE}"
 [ -n "${G1}" ] && [ "${G1}" != "${G0}" ] || { echo "FAIL: premise: the generated-name log group kept its name ${G0} across the fallback replacement; the arm needs a new id (issue #7081)" >&2; exit 1; }

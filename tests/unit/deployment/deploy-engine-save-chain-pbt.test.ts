@@ -1,32 +1,3 @@
-/**
- * Property tests of the deploy engine's per-resource save chain and the
- * force-quit flush, driven through the real `DeployEngine.deploy`, checking
- * the invariants the TLA+ model `specs/tla/dag/CdkdDag.tla` checks on its
- * abstraction:
- * - NoLostLearnedResource (CdkdDag.tla:459): when the process exits (the
- *   force-quit flush is done, or the deploy settled), every resource whose
- *   create RETURNED in-process -- with its id, or failing with an id it
- *   carries -- and that nothing deleted is in the last saved `state.json` or
- *   in a rollback-journal segment, by its physical id.
- * - SaveMonotone (CdkdDag.tla:463): until the first delete, no successful save
- *   persists fewer records than an earlier one.
- * fast-check's scheduler releases each create, each post-create await (the
- * #7525 window), each `state.json` save and the force quit in a random order,
- * over random dependency graphs, failing creates and failing saves.
- *
- * The run goes past the DAG to the success path's end (the outputs, the
- * flush's takeOver and the final save), which the model covers only under
- * `SuccessTail`. That is where this test found #7700: a record a failed
- * per-resource save left out of `state.json` was lost when the final save
- * failed too, or when a force-quit landed after the takeOver (configs
- * `dag/S10` / `dag/S10-prefix`).
- *
- * Failures print fast-check's `{ seed, path, endOnFailure: true }`. To replay
- * one, paste that object into the failing `fc.assert`'s parameters; the
- * counterexample is already shrunk. CI runs the fixed SEED below; set
- * CDKD_PBT_SEED to explore another seed and CDKD_PBT_RUNS to raise the run
- * count.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import fc from 'fast-check';
 import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
@@ -66,7 +37,6 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
 }));
 
-/** The run's scheduler, and the nodes whose post-create await it holds open (`_save-chain-hooks.ts`). */
 vi.mock('../../../src/deployment/deploy-engine/noecho.js', async (importOriginal) => {
   const actual =
     await importOriginal<typeof import('../../../src/deployment/deploy-engine/noecho.js')>();
@@ -125,8 +95,8 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
         let atExit: ReturnType<typeof snapshot> | undefined;
         let flushDone: Promise<void> | undefined;
         if (sc.forceQuit) {
-          // The second Ctrl+C lands between any two releases; the CLI exits
-          // once every flush is done, so that is when the invariant is read.
+          // The CLI exits once every force-quit flush is done, so the invariant is read at that
+          // point.
           void s.schedule(Promise.resolve(), 'force-quit').then(() => {
             flushDone = startForceQuitFlushes().done.then(() => {
               atExit = snapshot(o);
@@ -151,11 +121,8 @@ describe('deploy engine save chain and force-quit flush properties (specs/tla/da
         );
         expect(lost, 'NoLostLearnedResource: created, never deleted, in neither state.json nor the journal').toEqual([]);
 
-        // A save whose answer was lost is no failure, unless it is the LAST
-        // save call: the final save (whose error the deploy reports) or the
-        // re-save's own retry (the deploy then journals and fails although
-        // state landed, conservatively). Otherwise, with every create made and
-        // no save refused by S3 itself, the deploy succeeds.
+        // A lost save answer fails the deploy only if it was the last save call (the final save or
+        // the re-save's retry).
         const finalAnswerLost = sc.lostAck !== null && sc.lostAck === o.saveCalls - 1;
         if (
           !sc.forceQuit &&

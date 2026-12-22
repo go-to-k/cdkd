@@ -1,14 +1,4 @@
-/**
- * The child run of `event-loop-watchdog.test.ts` (go-to-k/cdkd#7042). It runs
- * only when that test spawns vitest on this file with
- * `CDKD_EVENT_LOOP_WATCHDOG_FIXTURE=1`; in the ordinary suite every case is
- * skipped.
- *
- * Each case drives the real shared RDS wait (`waitForInstanceState`) with the
- * sleep double the unit suite uses, so the starved timer is the one a provider
- * test meets. The parent runs the controls and the hang in order (the hang
- * kills the worker), then the leak case alone.
- */
+/** Skipped unless event-loop-watchdog.test.ts spawns it with CDKD_EVENT_LOOP_WATCHDOG_FIXTURE=1. */
 import type { DBInstance } from '@aws-sdk/client-rds';
 import { describe, expect, it } from 'vite-plus/test';
 
@@ -61,9 +51,7 @@ describe.runIf(process.env.CDKD_EVENT_LOOP_WATCHDOG_FIXTURE === '1')(
       SHORT_TIMEOUT_MS
     );
 
-    // Run alone (`-t leak`): it kills the worker too. The test throws before
-    // awaiting the wait, so it fails and the runner moves on while the wait
-    // keeps spinning, past every hook of the test.
+    // Run alone (`-t leak`): it kills the worker. Not awaiting the wait is deliberate.
     it('leak: a never-satisfied wait the test throws before awaiting', () => {
       const { provider } = providerReading(async () => {});
       void provider.waitForInstanceState('Db', 'db-1', () => false, 'port change');

@@ -1,28 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — AWS::ElastiCache::ReplicationGroup CC-API GetAtt endpoint
-# enrichment (failure-seeking).
-#
-# ElastiCache ReplicationGroup has NO SDK provider, so it always routes through
-# Cloud Control. Pre-fix, `Fn::GetAtt(<RG>, 'PrimaryEndPoint.Address')` fell
-# through the intrinsic resolver's constructAttribute to the physicalId (the
-# replication-group id) instead of the real Redis hostname. This fixture stores
-# that GetAtt into an SSM Parameter and asserts the stored value is the real
-# `*.cache.amazonaws.com` endpoint, NOT the RG id.
-#
-# BSD/macOS-portable (no grep -P, no date -d). Real rc captured. Explicit PASS.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws` guard stops a shell "command not found" from
+# matching it.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -43,10 +24,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
-# go-to-k/cdkd#8116: the group carries an AuthToken from a generated secret, so
-# the state prefix's object versions are swept on teardown (testing.md).
+# The group's AuthToken comes from a secret, so teardown must sweep the state prefix's object
+# versions.
 . ../s3-versions.sh
 
 STACK="CdkdElastiCacheRgExample"
@@ -55,17 +35,12 @@ ADDR_PARAM="/cdkd-integ/elasticache-rg/primary-endpoint-address"
 PORT_PARAM="/cdkd-integ/elasticache-rg/primary-endpoint-port"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
-# Named in the app (lib/elasticache-rg-stack.ts).
+# Must match the names in lib/elasticache-rg-stack.ts.
 RG_NAME="cdkd-integ-ecrg-getatt"
 SECRET_NAME="cdkd-integ/elasticache-rg/auth-token"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t ecrg-deploy.XXXXXX)"
 
-# AWS DescribeReplicationGroups + describe-parameters can throttle right after a
-# burst; let the CLI back off transparently for the assertion + cleanup calls.
 export AWS_RETRY_MODE=adaptive
 export AWS_MAX_ATTEMPTS=10
 
@@ -137,10 +112,6 @@ PORT=$(aws ssm get-parameter --name "${PORT_PARAM}" --region "${REGION}" \
   --query 'Parameter.Value' --output text)
 echo "    PrimaryEndPoint.Address = '${ADDR}'  PrimaryEndPoint.Port = '${PORT}'"
 
-# The RG id (physicalId) is the group's name; a physicalId-fallback bug
-# would store something WITHOUT the '.cache.amazonaws.com' suffix. Asserting the
-# real hostname shape definitively proves enrichment ran (the RG id can never
-# contain that suffix).
 case "${ADDR}" in
   *.cache.amazonaws.com)
     echo "    OK: PrimaryEndPoint.Address is a real ElastiCache endpoint hostname"
@@ -193,7 +164,7 @@ if [ "${CLUSTER_RG_AFTER}" != "${CLUSTER_RG_ID}" ] || [ "${MEMBERS_AFTER}" != "$
   echo "FAIL: #8739: expected the same group (${CLUSTER_RG_ID}) with its shards and members kept (${MEMBERS_BEFORE}), got ${CLUSTER_RG_AFTER} (${MEMBERS_AFTER})" >&2
   exit 1
 fi
-# Every later deploy keeps the removal, so the group sees no further change.
+# Exported so every later deploy keeps the removal.
 export CDKD_TEST_DROP_CLUSTER_REPLICAS=true
 echo "    OK: ReplicasPerNodeGroup removed in place (${CLUSTER_RG_ID}: ${MEMBERS_AFTER})"
 
@@ -308,9 +279,6 @@ if ! grep -qF 'requires replacement (immutable property changed: NumNodeGroups)'
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# The arm adds NumNodeGroups (absent -> 1) to a cluster-mode-disabled group: it
-# proves the gate, not CloudFormation's verdict for this transition (CFn was
-# measured replacing on 1 -> 2; the unit test pins the refusal's wording).
 if ! grep -qF 'stateful resource' "${DEPLOY_LOG}" \
   || ! grep -qF -- '--force-stateful-recreation' "${DEPLOY_LOG}"; then
   echo "FAIL: #7100: the refusal is not the stateful replacement gate naming --force-stateful-recreation" >&2
@@ -324,10 +292,6 @@ if [ "${RG_ID2}" != "${RG_ID}" ] || [ "${RG_STATUS2}" != "available" ]; then
 fi
 echo "    OK: refused before any call; ${RG_ID} untouched"
 
-# go-to-k/cdkd#8116: removing AuthToken. CloudFormation replaces the group on
-# this removal, and fails the update on a named group ("cannot update a stack
-# when a custom-named resource requires replacing"). Pre-fix, cdkd planned it
-# in place: exit 0, the record dropped AuthToken, and AWS kept the token.
 auth_token_enabled() {
   aws elasticache describe-replication-groups --replication-group-id "${RG_NAME}" \
     --region "${REGION}" --query 'ReplicationGroups[0].[Status,AuthTokenEnabled]' --output text
@@ -378,10 +342,6 @@ if [ "${NAMED_RC}" -eq 0 ]; then
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-# go-to-k/cdkd#8124: the replication group's ReplicationGroupId is a measured
-# name key, so the holder proof shows the old group holds the name and the
-# refusal is the PROVEN one, which offers `--replace`. The unproven refusal
-# ("cdkd has no name property to compare ...") said --replace would refuse too.
 if ! grep -qF 'requires replacement, but the create-first attempt collided with the existing resource' "${DEPLOY_LOG}" \
   || ! grep -qF -- '--replace' "${DEPLOY_LOG}"; then
   echo "FAIL: #8116/#8124: the deploy exited ${NAMED_RC} without the proven-holder collision refusal naming --replace" >&2
@@ -398,8 +358,6 @@ assert_group_kept "Step 2d"
 echo "    OK: named replacement refused, nothing deleted; ${RG_NAME} keeps its token"
 
 echo "==> Step 2e (#8124): with --replace, the named group is deleted first and re-created under its own id"
-# Pre-fix, no name key proved the old group holds ReplicationGroupId, so
-# --replace refused the same way as Step 2d's unproven refusal.
 set +e
 env -u CDKD_TEST_RESHARD CDKD_TEST_DROP_AUTH_TOKEN=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --replace \
@@ -439,10 +397,7 @@ echo "    OK: destroy exited 0"
 echo "==> Step 4: assert 0 orphans"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "SSM parameter ${ADDR_PARAM} still exists after destroy" aws ssm get-parameter --name "${ADDR_PARAM}" --region "${REGION}"
-# The destroyed secret is either gone or carries a DeletedDate (a deletion
-# Secrets Manager has accepted but not finished; describe-secret still answers
-# for a while). Only a live secret (no DeletedDate) is a leak. Then force-delete
-# it so the name is free for the next run (pattern: secret-substring-literal).
+# A deleted secret still describes, with a DeletedDate; only one without it is a leak.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" --region "${REGION}"; then
   SECRET_DELETED_DATE="GONE"
 elif ! SECRET_DELETED_DATE="$(aws secretsmanager describe-secret --secret-id "${SECRET_NAME}" \
@@ -472,7 +427,6 @@ echo "    OK: 0 orphans (state + SSM params + ReplicationGroup all gone)"
 
 trap - EXIT INT TERM
 rm -f "${DEPLOY_LOG}" 2>/dev/null || true
-# The state prefix's versions held the AuthToken reference (#8116).
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "elasticache-replicationgroup-getatt state teardown"
 

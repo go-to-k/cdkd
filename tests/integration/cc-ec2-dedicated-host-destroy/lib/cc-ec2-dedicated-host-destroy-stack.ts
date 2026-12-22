@@ -3,13 +3,6 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#8713: a Dedicated Host (Cloud Control) and an instance placed
- * on it. Once a deploy drops the instance's `HostId` / `Affinity`
- * (CDKD_TEST_PLACEMENT=released, which AWS accepts and which leaves the
- * instance on the host), nothing orders the two deletes, so the destroy sends
- * the host's while the instance is still on it. The handler then answers
- * NotFound for a host that is still allocated.
- *
  * covers: AWS::EC2::Host
  * covers: AWS::EC2::Instance
  */

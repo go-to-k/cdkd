@@ -1,16 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Issue [#5254](https://github.com/go-to-k/cdkd/issues/5254), its last site:
- * `CloudControlProvider.readCurrentState` parsed the Cloud Control resource
- * model with `JSON.parse` and rethrew V8's `SyntaxError`, which quotes a window
- * of the model, so a plaintext property value could reach `cdkd drift`'s and
- * `cdkd state refresh-observed`'s warn lines. The case first proves V8 quotes
- * the token for the body it feeds, then pins the token as absent from the
- * thrown error, its cause chain, `formatError` and every log level above
- * `debug`, and present at `debug`.
- */
-
 const { mockCloudControlSend, loggerSpies } = vi.hoisted(() => ({
   mockCloudControlSend: vi.fn(),
   loggerSpies: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -56,9 +45,6 @@ describe('CloudControlProvider.readCurrentState: an unparseable model quotes no 
       .readCurrentState('b', 'MyBucket', 'AWS::S3::Bucket')
       .catch((e: unknown) => e);
 
-    // A real `SyntaxError`: `cdkd state refresh-observed`'s catch routes that
-    // class to its class-only line (`state.ts`, pinned end to end in
-    // `state-refusal-boundary.test.ts`).
     expect(err).toBeInstanceOf(SyntaxError);
     expect((err as Error).message).toBe(
       'Cloud Control returned a resource model for AWS::S3::Bucket that is not valid JSON: ' +

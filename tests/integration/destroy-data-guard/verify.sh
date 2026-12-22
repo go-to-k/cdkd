@@ -1,43 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd destroy-data-guard integ (issue #1340).
-#
-# Exercises BOTH sides of the CloudFormation-parity destroy data guard in one
-# run:
-#
-#   Phase 1: deploy 4 resources — a guarded bucket (no opt-in) + a guarded ECR
-#            repo (no EmptyOnDelete), plus an opted-in VERSIONED bucket
-#            (aws-cdk:auto-delete-objects tag) + an opted-in repo
-#            (EmptyOnDelete: true).
-#   Phase 2: load data into ALL FOUR out of band (objects; for the versioned
-#            opt-in bucket 2 versions + a delete marker; docker-push a tiny
-#            image into both repos).
-#   Phase 3: first destroy — must FAIL (non-zero) with the guard errors for
-#            the guarded pair while the SAME run force-cleans the opted-in
-#            pair. Assertions: guarded bucket + object intact, guarded repo +
-#            image intact, opt-in bucket GONE (versions + delete marker
-#            auto-emptied), opt-in repo GONE, state file still present
-#            (partial destroy).
-#   Phase 4: AWS-native data cleanup (delete the guarded object + image),
-#            second destroy — must SUCCEED; everything + state file gone.
-#
-# Requires docker (image push into the repos) — fails fast when unavailable.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` guard matters: a shifted arg would run a missing command, whose "command not found"
+# reads as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -76,9 +41,6 @@ SEED_IMAGE="public.ecr.aws/docker/library/busybox:stable"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# empty_bucket_all_versions <bucket> — best-effort full empty (versions +
-# delete markers) for cleanup. Subshell body with set +eu per the cleanup
-# convention so a partial listing never aborts the sweep.
 empty_bucket_all_versions() { (
   set +eu
   local bucket="$1"
@@ -95,7 +57,6 @@ empty_bucket_all_versions() { (
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Empty data first so the state destroy can proceed even with the guard on.
   empty_bucket_all_versions "${GUARDED_BUCKET}"
   empty_bucket_all_versions "${OPTIN_BUCKET}"
   aws ecr batch-delete-image --repository-name "${GUARDED_REPO}" --region "${REGION}" \
@@ -108,7 +69,6 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # Belt-and-braces direct deletes in case state destroy missed them.
   aws s3api delete-bucket --bucket "${GUARDED_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   aws s3api delete-bucket --bucket "${OPTIN_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   aws ecr delete-repository --repository-name "${GUARDED_REPO}" --region "${REGION}" --force >/dev/null 2>&1
@@ -149,14 +109,12 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes
 
-# --- Phase 2: load data into all four resources out of band ----------------
 echo "==> Phase 2: loading data (objects + image pushes)"
 echo "guarded-user-data" | aws s3 cp - "s3://${GUARDED_BUCKET}/data/keep-me.txt" --region "${REGION}"
 echo "v1" | aws s3 cp - "s3://${OPTIN_BUCKET}/doc.txt" --region "${REGION}"
@@ -171,7 +129,6 @@ docker push -q "${ECR_HOST}/${GUARDED_REPO}:hunt" >/dev/null
 docker push -q "${ECR_HOST}/${OPTIN_REPO}:hunt" >/dev/null
 echo "    OK: data loaded (2 buckets with objects, 2 repos with an image)"
 
-# --- Phase 3: first destroy must FAIL on the guarded pair -------------------
 echo "==> Phase 3: destroy (expecting FAILURE on the guarded bucket + repo)"
 set +e
 DESTROY1_LOG=$(node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -196,7 +153,6 @@ if ! grep -q "still contains images" <<<"${DESTROY1_LOG}"; then
 fi
 echo "    OK: destroy failed with both guard errors (CFn DELETE_FAILED parity)"
 
-# Guarded data must be fully intact.
 aws s3api head-object --bucket "${GUARDED_BUCKET}" --key "data/keep-me.txt" --region "${REGION}" >/dev/null
 IMAGE_TAGS=$(aws ecr list-images --repository-name "${GUARDED_REPO}" --region "${REGION}" \
   --query 'imageIds[].imageTag' --output text)
@@ -206,18 +162,15 @@ if [ "${IMAGE_TAGS}" != "hunt" ]; then
 fi
 echo "    OK: guarded bucket object + guarded repo image intact"
 
-# Opted-in pair must be force-cleaned by the SAME run.
 assert_gone "opt-in bucket '${OPTIN_BUCKET}' still exists after destroy (auto-empty opt-in not honored)" \
   aws s3api head-bucket --bucket "${OPTIN_BUCKET}" --region "${REGION}"
 assert_gone "opt-in repo '${OPTIN_REPO}' still exists after destroy (EmptyOnDelete not honored)" \
   aws ecr describe-repositories --repository-names "${OPTIN_REPO}" --region "${REGION}"
 echo "    OK: opted-in bucket (versions + delete marker) and repo force-cleaned in the same run"
 
-# Partial destroy keeps the state file (guarded resources still tracked).
 aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
 echo "    OK: state file survives the partial destroy"
 
-# --- Phase 4: AWS-native cleanup, then destroy must SUCCEED -----------------
 echo "==> Phase 4: empty the guarded data manually, destroy again"
 aws s3api delete-object --bucket "${GUARDED_BUCKET}" --key "data/keep-me.txt" --region "${REGION}" >/dev/null
 aws ecr batch-delete-image --repository-name "${GUARDED_REPO}" --region "${REGION}" \

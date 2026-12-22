@@ -1,42 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd NoEcho value MACs on a RestApi Body (go-to-k/cdkd#6146).
-# The OpenAPI Body embeds a NoEcho parameter's value and is write-only, so cdkd
-# decides whether to put it again from the KMS MAC of the value it last sent.
-# A put in overwrite mode deletes every resource outside the definition, so a
-# resource added out of band is the probe: it survives a deploy that does not
-# put the Body and is deleted by one that does.
-#
-# Phase 0 records whether the region already has the MAC key. go-to-k/cdkd#7270:
-# bootstrap no longer creates it; Phase 1's deploy does when it is missing
-# (asserted by its log line), and the key is kept afterwards (the account's
-# other stacks may share it). Run in a region without the key, or whose alias
-# names a key pending deletion (replaced), to exercise the creation. Phase 1 creates the API with value A and records a MAC. Phase 2 redeploys value A with an ordinary Description
-# change: the Body is NOT put (the probe survives, no stop-gap warning).
-# Phase 3 deploys value B: the Body IS put (the probe is gone).
-#
-# go-to-k/cdkd#6209: the Body also reads the queue's Fn::GetAtt Arn, so a MAC
-# match settles it only through the input fingerprint bound to the MAC entry
-# (`cdkd:inputs`). Phase 2b redeploys the phase 2 template unchanged: no put,
-# no stop-gap warning. Before #6209 both phases fell back to the stop-gap.
-# Phase 4 keeps value B and moves only the GetAtt input the binding alone can
-# see: the queue's recorded Arn is edited out of band and the Body's #4543
-# input fingerprint dropped (as an older writer leaves it), so the deploy
-# re-baselines that one to today's inputs. The MAC matches, the binding does
-# not: the Body takes the stop-gap (the `readsOther` line, no put, never a
-# skip). A binding that ignored its inputs would settle it silently instead.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard matters: a shell "command not found" would match the not-found
+# signature and pass as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 . ../s3-versions.sh
@@ -105,8 +71,6 @@ expect_settled() { # expect_settled <phase> <log>: the Body was decided by its M
   if grep -qF 'could not compare with the value it last sent' "$2"; then
     echo "FAIL: $1 fell back to the no-MAC stop-gap" >&2; exit 1
   fi
-  # Sentinel for the line below: the MAC-match line is printed on every MAC
-  # match, so a reworded or missing one fails here instead of passing as absent.
   if ! grep -qF 'carry the NoEcho parameter values they were last sent' "$2"; then
     echo "FAIL: $1 printed no MAC match line (wording drifted, or the MAC was not compared)" >&2; exit 1
   fi
@@ -135,7 +99,7 @@ cleanup() {
   set +eu
   [ -f "${LOCAL_DIST}" ] && CDKD_TEST_NOECHO_MAC_TOKEN="${VALUE_A}" node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   local id
-  # This run's queue only, by its exact name: a concurrent run's is its own.
+  # Delete only this run's queue, by exact name: a concurrent run has its own.
   local url
   url="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
   case "${url}" in
@@ -168,8 +132,6 @@ echo "==> Phase 0: does the region have the NoEcho value MAC key yet?"
 if gone_probe aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}"; then
   KEY_CREATED_BY_RUN=true; echo "    no key: Phase 1's deploy must create it"
 elif [ "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyState --output text)" = "PendingDeletion" ]; then
-  # A key retired with its alias left in place: the deploy points the alias
-  # at a new key (go-to-k/cdkd#7270).
   KEY_CREATED_BY_RUN=true; echo "    the alias names a key pending deletion: Phase 1's deploy must replace it"
 else
   KEY_CREATED_BY_RUN=false; echo "    key exists: Phase 1 must not create another"
@@ -186,9 +148,6 @@ elif grep -qF 'Created the NoEcho value MAC key' "${LOG_DIR}/p1.log"; then
 fi
 expect_eq "MAC key spec" "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query 'KeyMetadata.[KeySpec,KeyState]' --output text | tr '\t' ' ')" "HMAC_256 Enabled"
 expect_eq "MAC key tag" "$(aws kms list-resource-tags --key-id "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyId --output text)" --region "${REGION}" --query "Tags[?TagKey=='cdkd:purpose'].TagValue | [0]" --output text)" "noecho-value-mac"
-# The key policy, on every run (a key an earlier run created is checked too):
-# the account root, administration plus kms:GenerateMac, never kms:VerifyMac,
-# kms:CreateGrant or a wildcard.
 KEY_ID="$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyId --output text)"
 ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 aws kms get-key-policy --key-id "${KEY_ID}" --policy-name default --region "${REGION}" --query Policy --output text >"${LOG_DIR}/key-policy.json"
@@ -224,15 +183,10 @@ case "${BINDING_A}" in
 esac
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${LOG_DIR}/state-1.json" --region "${REGION}" >/dev/null
 expect_no_plaintext "state.json" "${LOG_DIR}/state-1.json"
-# Positive control: the log being scanned is the deploy's, not an empty file.
 grep -qF "${STACK}" "${LOG_DIR}/p1.log" || { echo "FAIL: the phase 1 log does not name the stack" >&2; exit 1; }
 expect_no_plaintext "the phase 1 deploy log" "${LOG_DIR}/p1.log"
-# GenerateMac ran under the real key policy: the MAC above was recorded, and no
-# KMS failure line was printed.
 if grep -qF 'NoEcho value MACs unavailable' "${LOG_DIR}/p1.log"; then echo "FAIL: phase 1 could not call kms:GenerateMac" >&2; exit 1; fi
 
-# The probe: a resource the stack does not declare. Only an overwrite put of
-# the definition deletes it.
 ROOT_ID="$(aws apigateway get-resources --rest-api-id "${API_ID}" --region "${REGION}" --query "items[?path=='/'].id | [0]" --output text)"
 aws apigateway create-resource --rest-api-id "${API_ID}" --parent-id "${ROOT_ID}" --path-part probe --region "${REGION}" >/dev/null
 expect_eq "paths with the probe" "$(paths_of "${API_ID}")" "/ /probe /spec "
@@ -241,7 +195,6 @@ echo "==> Phase 2: value A again, Description changed (the Body must not be put)
 deploy_with "${VALUE_A}" true "${LOG_DIR}/p2.log"
 expect_eq "Description updated (the API was updated)" "$(aws apigateway get-rest-api --rest-api-id "${API_ID}" --region "${REGION}" --query description --output text)" "phase-2"
 expect_eq "probe survives (no Body put)" "$(paths_of "${API_ID}")" "/ /probe /spec "
-# The stop-gap's warning would mean the MAC was not used.
 expect_settled "phase 2" "${LOG_DIR}/p2.log"
 expect_eq "MAC unchanged" "$(body_mac)" "${MAC_A}"
 expect_no_plaintext "the phase 2 deploy log" "${LOG_DIR}/p2.log"
@@ -258,7 +211,6 @@ echo "==> Phase 3 preview: cdkd diff with value B names the Body (diff/deploy pa
 CDKD_TEST_NOECHO_MAC_TOKEN="${VALUE_B}" CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG_DIR}/p3-diff.log" 2>&1 \
   || { tail -40 "${LOG_DIR}/p3-diff.log" >&2; echo "FAIL: cdkd diff failed" >&2; exit 1; }
-# Sentinel: the note's second half, so a reworded note fails loudly instead of passing as absent.
 if ! grep -qF 'Api.Body read a NoEcho parameter whose value changed' "${LOG_DIR}/p3-diff.log"; then
   if grep -qF 'its recorded MAC differs' "${LOG_DIR}/p3-diff.log"; then
     echo "FAIL: the diff's MAC note was reworded; update this grep" >&2
@@ -280,7 +232,6 @@ if [ -z "${MAC_B}" ] || [ "${MAC_B}" = "${MAC_A}" ]; then
   echo "FAIL: the MAC did not move with the value" >&2; exit 1
 fi
 echo "    OK: the MAC moved with the value"
-# No log carries a MAC's bytes.
 for mac in "${MAC_A##*:}" "${MAC_B##*:}"; do
   if grep -qF -e "${mac}" "${LOG_DIR}"/p*.log; then echo "FAIL: a deploy or diff log holds a MAC" >&2; exit 1; fi
 done
@@ -309,8 +260,6 @@ node -e '
 ' "${LOG_DIR}/state-4-in.json" "${LOG_DIR}/state-4-seed.json" "-moved-${RUN_ID}"
 aws s3 cp "${LOG_DIR}/state-4-seed.json" "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --content-type application/json >/dev/null
 deploy_with "${VALUE_B}" true "${LOG_DIR}/p4.log"
-# The verdict was reached and the binding rejected: the readsOther line names
-# the Body (positive grep: a reworded line fails here), and no MAC match.
 if ! grep -qF 'also read a value their MACs do not cover' "${LOG_DIR}/p4.log"; then
   echo "FAIL: phase 4 printed no readsOther line (the binding was not rejected, or the wording drifted)" >&2; exit 1
 fi
@@ -330,9 +279,8 @@ echo "==> Destroy"
 CDKD_TEST_NOECHO_MAC_TOKEN="${VALUE_B}" node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${LOG_DIR}/destroy.log" 2>&1 \
   || { tail -40 "${LOG_DIR}/destroy.log" >&2; echo "FAIL: destroy failed" >&2; exit 1; }
 grep -qF "${STACK}" "${LOG_DIR}/destroy.log" || { echo "FAIL: the destroy log does not name the stack" >&2; exit 1; }
-# go-to-k/cdkd#7270: the key outlives the stack. The last stack of the bucket
-# using it is told how to retire it; another session's stack in this region may
-# still use it, so the note is required only for a key this run created.
+# Another session's stack may still use the key, so the retire note is required only for a key
+# this run created.
 KEY_ARN="${MAC_B#kms-hmac-sha256:}"; KEY_ARN="${KEY_ARN%:*}"
 expect_eq "MAC key kept after destroy" "$(aws kms describe-key --key-id alias/cdkd-noecho-mac --region "${REGION}" --query KeyMetadata.KeyState --output text)" "Enabled"
 if grep -qF "schedule-key-deletion --key-id ${KEY_ARN} --pending-window-in-days 7 --region ${REGION}" "${LOG_DIR}/destroy.log"; then
@@ -342,7 +290,7 @@ elif [ "${KEY_CREATED_BY_RUN}" = true ]; then
 fi
 expect_no_plaintext "the destroy log" "${LOG_DIR}/destroy.log"
 assert_gone "REST API ${API_ID} still exists after destroy" aws apigateway get-rest-api --rest-api-id "${API_ID}" --region "${REGION}"
-# DeleteQueue takes up to 60 s to take effect: poll the strict probe.
+# DeleteQueue takes up to 60 s to take effect.
 queue_gone=false
 for _ in $(seq 1 18); do
   if gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"; then queue_gone=true; break; fi

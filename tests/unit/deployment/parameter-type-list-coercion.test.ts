@@ -5,24 +5,7 @@ import {
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { isListParameterType } from '../../../src/utils/parameter-types.js';
 
-/**
- * Issue #2347: `coerceParameterTypedValue` recognised exactly two list types,
- * so every `List<AWS::...>` parameter resolved to the raw comma-joined string.
- *
- * A CLASSIFIER cannot be fenced by hand-picked cases -- its defects live in the
- * spellings nobody wrote down -- so the core of this file is a DIFFERENTIAL
- * WALK over the whole declared input space against a verbatim transcription of
- * the pre-fix behaviour, with every differing cell classified BY THE VALUE the
- * function now returns -- recomputed independently, not merely shape-checked --
- * and each class carrying an ABSOLUTE floor that does not move when the input
- * pool it guards shrinks.
- */
-
-/**
- * The pre-#2347 coercion, transcribed verbatim from
- * `git show origin/main:src/deployment/intrinsic-function-resolver.ts`
- * (commit daba7146), never from memory.
- */
+/** Verbatim transcription of the old coercion; do not update it to match current code. */
 function legacyCoerceParameterTypedValue(value: string, type: string): unknown {
   switch (type) {
     case 'Number':
@@ -37,16 +20,9 @@ function legacyCoerceParameterTypedValue(value: string, type: string): unknown {
   }
 }
 
-/**
- * The BASE types `parameters-section-structure.html` enumerates, verbatim.
- * Note `List<String>` is deliberately NOT here: the AWS page does not list it.
- */
+/** `List<String>` is deliberately absent: the AWS page does not list it. */
 const BASE_TYPES = ['String', 'Number', 'List<Number>', 'CommaDelimitedList'] as const;
 
-/**
- * The ten AWS-specific SCALAR types from
- * `cloudformation-supplied-parameter-types.html`, verbatim.
- */
 const AWS_SCALAR_TYPES = [
   'AWS::EC2::AvailabilityZone::Name',
   'AWS::EC2::Image::Id',
@@ -60,13 +36,6 @@ const AWS_SCALAR_TYPES = [
   'AWS::Route53::HostedZone::Id',
 ] as const;
 
-/**
- * The nine `List<AWS::...>` types the same page enumerates, verbatim. There is
- * no `List<AWS::EC2::KeyPair::KeyName>` in the AWS-specific list section --
- * although the Systems Manager section's own example spells
- * `AWS::SSM::Parameter::Value<List<AWS::EC2::KeyPair::KeyName>>` -- so it is
- * carried below as a doc-implied extra rather than smuggled in here.
- */
 const AWS_LIST_TYPES = [
   'List<AWS::EC2::AvailabilityZone::Name>',
   'List<AWS::EC2::Image::Id>',
@@ -79,19 +48,10 @@ const AWS_LIST_TYPES = [
   'List<AWS::Route53::HostedZone::Id>',
 ] as const;
 
-/**
- * Spellings the CDK admits (`isListType` in aws-cdk-lib's `CfnParameter` is a
- * substring test) and that a synthesized template can therefore carry into
- * cdkd, even though CloudFormation's own enumeration omits them.
- */
+/** CloudFormation does not enumerate these, but CDK admits them (`isListType` is a substring test). */
 const CDK_ADMITTED_LIST_TYPES = ['List<String>', 'List<AWS::EC2::KeyPair::KeyName>'] as const;
 
-/**
- * The Systems Manager family. The VALUE of one of these is a Parameter Store
- * KEY, never the resolved list, so NONE of them may coerce -- including the
- * `Value<List<...>>` forms, whose list-ness is a statement about what SSM
- * holds, not about the string cdkd was handed.
- */
+/** An SSM type's value is a Parameter Store key, so none may coerce, including `Value<List<...>>`. */
 const SSM_TYPES = [
   'AWS::SSM::Parameter::Name',
   'AWS::SSM::Parameter::Value<String>',
@@ -101,12 +61,6 @@ const SSM_TYPES = [
   ...AWS_SCALAR_TYPES.map((t) => `AWS::SSM::Parameter::Value<List<${t}>>`),
 ];
 
-/**
- * Malformed and adversarial spellings. None is a real CloudFormation type; the
- * point is that the classifier's answer for them is DECIDED rather than
- * incidental, and that the decision matches the pre-fix one (a scalar), which
- * is the safe direction on a path that writes state.
- */
 const MALFORMED_TYPES = [
   '',
   ' ',
@@ -126,11 +80,6 @@ const MALFORMED_TYPES = [
   'String<List>',
 ];
 
-/**
- * Nested spellings CloudFormation rejects but that are unambiguously
- * list-SHAPED, so the predicate answers them the same way it answers a real
- * list type rather than by accident of the enumeration.
- */
 const NESTED_LIST_TYPES = ['List<List<String>>', 'List<CommaDelimitedList>'];
 
 const ALL_TYPES = [
@@ -143,21 +92,11 @@ const ALL_TYPES = [
   ...NESTED_LIST_TYPES,
 ];
 
-/** Probe values chosen to expose splitting, trimming and single-element cases. */
 const PROBE_VALUES = ['subnet-a, subnet-b', 'subnet-a', '', '1,2', 'a,  b ,c'];
 
 /**
- * The classes of difference this change is ALLOWED to produce. A cell is
- * classified by the VALUE the new function returns, never by which input
- * produced it -- classifying by input would let a wrong answer for an unlisted
- * spelling hide inside a class named after the listed ones.
- *
- * The class pins the EXACT value, not its shape. An earlier revision asked only
- * `typeof before === 'string'` and `Array.isArray(after) && every(string)`,
- * which is a shape test wearing a value test's name: mutating the widened arm
- * to `return [type]` -- an answer with nothing to do with the input value --
- * still satisfied it, and the assertion stayed green. So the class recomputes
- * the split independently and requires equality.
+ * Classify by the returned value, recomputing the split exactly: a shape-only check passes wrong
+ * answers.
  */
 type DiffClass = 'string-to-comma-split-string-array';
 
@@ -194,18 +133,10 @@ describe('coerceParameterTypedValue: differential walk over the declared type sp
 
     expect(unclassified).toEqual([]);
 
-    // A type must not appear in both buckets: the class is a property of the
-    // TYPE, so a per-value split would mean the classifier is value-sensitive.
     const both = [...changedTypes].filter((t) => unchangedTypes.has(t));
     expect(both).toEqual([]);
 
-    // FLOORS, AS ABSOLUTE LITERALS. An earlier revision computed each floor
-    // from `AWS_LIST_TYPES.length + ...` -- the very arrays the loops walk --
-    // so deleting entries shrank the floor by the same amount and the fence
-    // moved with the thing it fenced: replacing `AWS_LIST_TYPES` and
-    // `NESTED_LIST_TYPES` with `[]` left this file fully GREEN. A floor derived
-    // from its own pool is not a floor. These numbers are counted from the AWS
-    // enumerations and must be edited by hand when a type is genuinely added.
+    // Keep these floors as literals: derived from the arrays they guard, they shrink with them.
     expect(BASE_TYPES.length).toBe(4);
     expect(AWS_SCALAR_TYPES.length).toBe(10);
     expect(AWS_LIST_TYPES.length).toBe(9);
@@ -216,15 +147,12 @@ describe('coerceParameterTypedValue: differential walk over the declared type sp
     expect(ALL_TYPES.length).toBe(67);
     expect(PROBE_VALUES.length).toBe(5);
 
-    // 9 AWS list types + 2 CDK-admitted + 2 nested spellings.
     expect(changedTypes.size).toBe(13);
-    // 4 base + 10 AWS scalars + 24 SSM + 16 malformed.
     expect(unchangedTypes.size).toBe(54);
 
     for (const type of [...AWS_LIST_TYPES, ...CDK_ADMITTED_LIST_TYPES, ...NESTED_LIST_TYPES]) {
       expect(changedTypes.has(type), `${type} must newly coerce to a list`).toBe(true);
     }
-    // And the complement: every type that must NOT have moved.
     for (const type of [...BASE_TYPES, ...AWS_SCALAR_TYPES, ...SSM_TYPES, ...MALFORMED_TYPES]) {
       expect(changedTypes.has(type), `${type} must keep its pre-fix behaviour`).toBe(false);
     }

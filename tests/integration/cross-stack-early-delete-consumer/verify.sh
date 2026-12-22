@@ -1,43 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a producer does not delete an old copy before the removal it
-# uses while a consumer of the same `cdkd deploy` run, which may fail and roll
-# back, still names it (go-to-k/cdkd#7204).
-#
-# Stacks (lib/stacks.ts):
-#   CdkdXsEarlyDelProd  function <prefix>-v1 with its currentVersion and alias
-#                       `live` (phase 2: renamed -v2, replacing the function and
-#                       the alias and removing the old version); CDK exports
-#                       the alias ARN.
-#   CdkdXsEarlyDelCons  function whose ALIAS_ARN environment variable imports
-#                       the alias ARN; with CDKD_TEST_FAIL=true also a queue AWS
-#                       refuses, created after the function.
-#
-# Steps:
-#   1. deploy both (phase 1): ALIAS_ARN is v1's alias.
-#   2. deploy both, phase 2 + failure: exit non-zero. The producer's whole
-#      cleanup phase waited for the consumer (go-to-k/cdkd#7209): the old
-#      alias and the removed old version it points at are both kept, and
-#      said so; the rolled-back consumer's ALIAS_ARN names that live alias.
-#   3. deploy both, phase 2 without failure: exit 0. The producer's cleanup
-#      runs once the consumer moved to v2's alias: the old alias goes before
-#      the removed old version, and the old function after them.
-#   4. deploy both again: exit 0; nothing of v1 is left, in AWS or state.
-#   5. destroy both; every resource and state record is gone.
-#
-# Run via: /run-integ cross-stack-early-delete-consumer
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The aws-first guard stops a forgotten description reading "command not found" as "gone" and
+# passing.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -156,10 +121,8 @@ if [ "${RC}" = "0" ]; then
   echo "FAIL: the deploy with the failing consumer resource exited 0" >&2
   exit 1
 fi
-# The producer did replace the function and its alias.
 alias_arn "${FN2}" >/dev/null
 assert_gone "the refused queue ${QBOOM} exists" aws sqs get-queue-url --queue-name "${QBOOM}" --region "${AWS_REGION}"
-# go-to-k/cdkd#7204 / #7209: the old alias was not deleted, and said so.
 if gone_probe aws lambda get-alias --function-name "${FN1}" --name live --region "${AWS_REGION}"; then
   echo "FAIL: the old alias was deleted although the consumer that names it failed and rolled back (go-to-k/cdkd#7204)" >&2
   exit 1
@@ -168,9 +131,7 @@ if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (importin
   echo "FAIL: no line says the producer keeps its old copies for the failed consumer" >&2
   exit 1
 fi
-# ...and the removed old version waited with it, its delete never sent.
 if ! grep -q "was removed from the template, but a stack of this run that imports this stack's outputs did not deploy" <<<"${OUT}"; then
-  # Sentinel: the version's delete line means it was sent, or the wording drifted.
   if grep -q "(AWS::Lambda::Version) deleted" <<<"${OUT}"; then
     echo "FAIL: the producer deleted the removed old version before its consumer deployed" >&2
     exit 1
@@ -186,7 +147,6 @@ if ! grep -qxF "${A1}" <<<"$(superseded_ids)"; then
   echo "FAIL: the producer's state does not record the old alias as still to delete" >&2
   exit 1
 fi
-# The rolled-back consumer names a live alias.
 expect_eq "ALIAS_ARN after the rollback" "$(cons_alias_arn)" "${A1}"
 expect_eq "the rolled-back ALIAS_ARN resolves" "$(alias_arn "${FN1}")" "${A1}"
 
@@ -195,8 +155,6 @@ RC=0
 OUT=$(env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" 2>&1) || RC=$?
 echo "${OUT}"
-# The producer's cleanup waited for the consumer, which moved off the old
-# alias first: everything of v1 goes, with no refused delete (exit 0).
 expect_eq "step 3 exit code" "${RC}" "0"
 expect_eq "ALIAS_ARN after phase 2" "$(cons_alias_arn)" "$(alias_arn "${FN2}")"
 assert_gone "the old alias survived the deploy that moved its consumer off it" \

@@ -1,75 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — a template key the type does not have is REFUSED before anything
-# is written, as CloudFormation refuses it at change-set creation (issue 7573).
-#
-# Before 7573 such a key ("unrecognized": absent from cdkd's CFn schema
-# snapshot) routed the resource through Cloud Control, which rejected it only
-# mid-deploy (issue 3713), and a key the SDK provider writes anyway
-# (`AWS::IAM::ManagedPolicy` `Tags`) was applied. Now the deploy pre-flight
-# refuses it, after confirming the type's LIVE registry schema lacks it too.
-# What stays accepted: a READ-ONLY key (CloudFormation ignores one), and a key
-# named in `--prefer-sdk-route` that the provider does not write (dropped with
-# a warn, as before). A key the provider WRITES is refused whatever the flag.
-#
-# Phases (CDKD_TEST_UPDATE tokens are cumulative; see lib/ for the template):
-#   1 base            -- deploy; the record is on the SDK route.
-#   2 typo            -- ADD CdkdIntegUnknownKey + a DisplayName change, NO flag.
-#                        THE ARM: the deploy must FAIL with the pre-flight
-#                        refusal naming the key, announce no Cloud Control
-#                        route, and leave the record and the live topic
-#                        untouched.
-#   3 prefer-sdk      -- the same template WITH --prefer-sdk-route for the key:
-#                        stays on the SDK route and applies DisplayName.
-#   3b mptags         -- PLUS a managed policy declaring Tags, the flag naming
-#                        BOTH keys: refused naming the policy's Tags only (the
-#                        provider writes Tags, so the flag cannot exempt it);
-#                        no policy, no record.
-#   4 unchanged-key   -- another DisplayName change, key unchanged, NO flag:
-#                        refused too -- a recorded key is still one
-#                        CloudFormation refuses. 4b: the same WITH the flag
-#                        deploys.
-#   5 read-only       -- ADD a TopicArn override (the topic's own ARN) + a
-#                        DisplayName change, with the flag: stays on SDK, warns
-#                        "is read-only".
-#   6 fresh-create    -- ADD a second topic carrying the typo key, NO flag:
-#                        refused naming both topics; the second topic must not
-#                        exist, have no state record, and the first topic must
-#                        be intact.
-#   6b ignored-key    -- ADD a log group carrying the typo key, with the topic's
-#                        flag: AWS::Logs::LogGroup is a type CloudFormation
-#                        IGNORES such a key on (issue 7587), so the deploy
-#                        succeeds on the SDK route (Cloud Control would refuse
-#                        the key), warns the key will NOT reach AWS, and the
-#                        live log group does not carry it.
-#   6c cc-create      -- ADD a second log group carrying the typo key AND a
-#                        ResourcePolicyDocument (SDK-unwired, so it routes
-#                        through Cloud Control for that reason; issue 7594):
-#                        the deploy succeeds with a cc-api record, warns the
-#                        key will NOT reach AWS, and the live model lacks it.
-#                        Before 7594 Cloud Control refused the key.
-#   6d cc-noop        -- the same template again: no changes.
-#   6e cc-update      -- the key changes to v2 beside a retention change: the
-#                        Cloud Control update applies the retention only.
-#   6f cc-remove      -- the key is removed beside another retention change:
-#                        never patched, so the update succeeds.
-#   7 destroy         -- both topics, both log groups and the state object gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# The `aws` first-arg guard stops a forgotten assert_gone description turning "command not found"
+# into a false "gone".
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -90,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -112,15 +45,12 @@ POLICY_NAME="${STACK}-tagged"
 PREFER_TOPIC="${TOPIC_TYPE}:${UNKNOWN_KEY}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 REPO_ROOT="${PWD}/../../.."
-# Resolved from the synth template, never hard-coded: a guessed key would make
-# every state assertion read `null` and pass vacuously.
+# Resolve logical ids from the synth template: a guessed key reads `null` and passes vacuously.
 LOGICAL_ID=""
 FRESH_LOGICAL_ID=""
 LG_LOGICAL_ID=""
 CC_LG_LOGICAL_ID=""
 POLICY_LOGICAL_ID=""
-# Set once the caller identity is known; cleanup skips the by-name deletes
-# while they are empty.
 TOPIC_ARN=""
 FRESH_ARN=""
 POLICY_ARN=""
@@ -129,8 +59,6 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Best effort, by deterministic name: a rejected CREATE should leave nothing,
-  # and a leaked topic is what this sweep exists to catch.
   [ -n "${TOPIC_ARN}" ] && aws sns delete-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${FRESH_ARN}" ] && aws sns delete-topic --topic-arn "${FRESH_ARN}" --region "${REGION}" >/dev/null 2>&1
   [ -n "${POLICY_ARN}" ] && aws iam delete-policy --policy-arn "${POLICY_ARN}" >/dev/null 2>&1
@@ -151,12 +79,10 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 
-# state_json: the whole state document. Strict: a read failure aborts.
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
 }
 
-# record <logical-id> <jq-expression-over-the-resource-object>
 record() {
   local json
   json=$(state_json) || { echo "FAIL: state.json unreadable at ${STATE_KEY}" >&2; exit 1; }
@@ -165,19 +91,15 @@ record() {
   printf '%s' "${json}" | jq -r --arg k "$1" ".resources[\$k] | $2"
 }
 
-# The live DisplayName, read from AWS rather than from cdkd's state record.
 live_display_name() {
   aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}" \
     --query 'Attributes.DisplayName' --output text
 }
 
-# Colour codes can sit inside a logger line, so every grep reads plain text.
 strip_ansi() { sed $'s/\033\[[0-9;]*m//g'; }
 
-# deploy_ok <label> <deploy command...> -- runs the command, prints cdkd's
-# output (ANSI-stripped) on stdout for the caller to inspect, and fails the run
-# on a non-zero exit. The command is spelled out at each call site, so every
-# CDKD_TEST_UPDATE mode list is a literal the mode-gating lint can read.
+# Spell the deploy command out at each call site: the mode-gating lint reads CDKD_TEST_UPDATE
+# lists only as literals.
 deploy_ok() {
   local label="$1" out
   shift
@@ -190,8 +112,6 @@ deploy_ok() {
   printf '%s' "${out}" | strip_ansi
 }
 
-# deploy_fails <label> <deploy command...> -- the inverse: a zero exit fails
-# the run.
 deploy_fails() {
   local label="$1" out
   shift
@@ -204,14 +124,6 @@ deploy_fails() {
   printf '%s' "${out}" | strip_ansi
 }
 
-# assert_refused <label> <plain-output> <logical-id> <type> <key>
-#
-# SENTINEL: the parsed marker is the per-resource line naming the logical id,
-# the type and the key; the independent marker is the refusal's header. A
-# header without the line means another resource (or key) was refused; the
-# line without the header is a wording drift. Both hard-fail with the output
-# already printed above. No "routing via Cloud Control API" line may appear:
-# the refusal must come BEFORE the routing report.
 assert_refused() {
   local label="$1" plain="$2" lid="$3" type="$4" key="$5"
   grep -qF "The following resources declare a property their type does not have" <<<"${plain}" || {
@@ -226,10 +138,6 @@ assert_refused() {
   echo "    OK (${label}): refused before routing, naming ${lid} ${key}"
 }
 
-# assert_not_routed <label> <plain-output> -- the topic stayed on the SDK route.
-# No phase routes any more (7573 refuses what used to route), so this absence
-# has no positive sibling: the record's `provisionedBy` read beside each call
-# is what proves the route.
 assert_not_routed() {
   if grep -qF "${LOGICAL_ID} (${TOPIC_TYPE}): routing via Cloud Control API" <<<"$2"; then
     echo "FAIL ($1): cdkd announced a Cloud Control route for ${LOGICAL_ID}; this phase must stay on the SDK route" >&2
@@ -237,13 +145,6 @@ assert_not_routed() {
   fi
 }
 
-# assert_warn <label> <plain-output> <phrase> -- the SDK-route drop warn for
-# the topic carries <phrase>.
-#
-# SENTINEL: the parsed marker is <phrase>; the independent marker is the warn's
-# "will NOT reach AWS" clause on a line naming the topic. The drop warn present
-# without the phrase is a wording drift (or the wrong bucket named), not an
-# absent condition, and fails as such.
 assert_warn() {
   local label="$1" plain="$2" phrase="$3" warn
   warn=$(grep -F "${LOGICAL_ID} (${TOPIC_TYPE}):" <<<"${plain}" | grep -F 'will NOT reach AWS' || true)
@@ -254,8 +155,6 @@ assert_warn() {
   echo "    OK (${label}): warn carries '${phrase}'"
 }
 
-# Step 0: the premises the fixture rests on, read from the generated coverage
-# table before any AWS call. If one dies, every arm below tests something else.
 echo "==> Step 0: premise guard"
 if ! (cd "${REPO_ROOT}" && KEY="${UNKNOWN_KEY}" TYPE="${TOPIC_TYPE}" node --input-type=module -e "
 const mod = await import('./src/provisioning/property-coverage.generated.ts');
@@ -297,7 +196,6 @@ POLICY_ARN="arn:${PARTITION}:iam::${ACCOUNT_ID}:policy/${POLICY_NAME}"
 
 echo "==> Pre-run cleanup"; cleanup
 
-# synth_modes <modes> -- synthesizes into cdk.out/ and fails loudly.
 TEMPLATE="cdk.out/${STACK}.template.json"
 synth_modes() {
   local out
@@ -308,7 +206,6 @@ synth_modes() {
   fi
   [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
 }
-# tprop <logical-id> <property> -- a property's JSON, `null` when absent.
 tprop() { jq -c --arg k "$1" --arg p "$2" '.Resources[$k].Properties[$p]' "${TEMPLATE}"; }
 
 echo "==> Template premises per mode"
@@ -333,7 +230,6 @@ synth_modes "typo,display3,readonly,loggroup"
 LG_LOGICAL_ID=$(jq -r --arg n "${LG_NAME}" '.Resources | to_entries[] | select(.value.Type == "AWS::Logs::LogGroup" and .value.Properties.LogGroupName == $n) | .key' "${TEMPLATE}")
 [ -n "${LG_LOGICAL_ID}" ] || { echo "FAIL: the loggroup template has no ${LG_TYPE} named ${LG_NAME}" >&2; exit 1; }
 [ "$(tprop "${LG_LOGICAL_ID}" "${UNKNOWN_KEY}")" = '"v1"' ] || { echo "FAIL: the log group does not carry ${UNKNOWN_KEY}" >&2; exit 1; }
-# Issue 7958: three more CloudFormation-ignoring types, each carrying the key.
 IGNORED_TYPES="AWS::WAFv2::WebACL AWS::Route53::HostedZone AWS::EC2::SecurityGroupIngress"
 IGNORED_IDS=""
 for t in ${IGNORED_TYPES}; do
@@ -494,15 +390,11 @@ for pair in ${IGNORED_IDS}; do
 done
 echo "    OK: deployed on sdk, warned, key absent live (log group); WebACL / HostedZone / SecurityGroupIngress on sdk and warned (7958)"
 
-# cc_lg_model -- the second log group's live Cloud Control model (JSON text).
 cc_lg_model() {
   aws cloudcontrol get-resource --type-name "${LG_TYPE}" --identifier "${CC_LG_NAME}" --region "${REGION}" \
     --query 'ResourceDescription.Properties' --output text
 }
 
-# assert_cc_lg <label> <expected-retention> -- the Cloud Control log group is on
-# a cc-api record, AWS holds the expected retention and its resource policy, and
-# the live model lacks the typo key.
 assert_cc_lg() {
   local label="$1" want="$2" layer model
   layer=$(record "${CC_LG_LOGICAL_ID}" '.provisionedBy')
@@ -518,9 +410,6 @@ assert_cc_lg() {
   fi
 }
 
-# assert_cc_warn <label> <plain-output> -- the Cloud Control drop warn names the
-# second log group. SENTINEL: the parsed marker is the "will NOT reach AWS"
-# line naming it; the independent marker is the Cloud Control clause.
 assert_cc_warn() {
   local warn
   warn=$(grep -F "${CC_LG_LOGICAL_ID} (${LG_TYPE}):" <<<"$2" | grep -F 'will NOT reach AWS' || true)
@@ -543,8 +432,6 @@ echo "==> Phase 6d: the same template again -- no changes"
 PLAIN6D=$(deploy_ok "phase 6d" env CDKD_TEST_UPDATE=typo,display3,readonly,loggroup,cclg \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes \
   --prefer-sdk-route "${PREFER_TOPIC}")
-# Sentinel: the deploy summary line must be present, so a reworded no-change
-# message fails loudly instead of reading as "changes were planned".
 grep -qF "Stack: ${STACK}" <<<"${PLAIN6D}" || {
   echo "FAIL (phase 6d): no deploy summary for ${STACK}; the output format changed" >&2; exit 1; }
 grep -qF "No changes detected. Stack is up to date." <<<"${PLAIN6D}" || {

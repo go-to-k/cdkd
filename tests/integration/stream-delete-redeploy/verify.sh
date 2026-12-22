@@ -1,75 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd destroy-then-immediate-redeploy of NAMED streams (issue #3872).
-#
-# Kinesis (`DeleteStream`) and Firehose (`DeleteDeliveryStream`) keep a stream's
-# NAME while it is DELETING and refuse a create of that name with the same
-# `ResourceInUseException ... already exists` text a live stream gets. Measured
-# windows (us-east-1): Kinesis 4-7s, Firehose ~103-107s. cdkd's delete()
-# returned the moment the delete call was accepted, so `cdkd destroy` followed
-# by `cdkd deploy` failed on the Firehose create; CloudFormation, which reports
-# a delete complete only once the stream is gone, converges. The fix polls
-# until the stream is gone before delete() returns.
-#
-# Phases:
-#   1. Deploy a named Kinesis stream + a named Firehose delivery stream
-#      (ExtendedS3 destination). Assert both are ACTIVE on AWS, and that the
-#      create applied FileExtension and CustomTimeZone (issue #1160). The
-#      legacy-S3 stream must read ACTIVE too: deploy waits for it (issue #5509).
-#   1b. The delivery stream's DirectPutSourceConfiguration (go-to-k/cdkd#2762):
-#      the record says the SDK provider made it (it used to route through Cloud
-#      Control), AWS and the recorded read-back both hold the hint, drift finds
-#      no change under it, and `cdkd diff` of a changed hint plans a replacement.
-#   2. Destroy. Record whether each stream is ALREADY gone the moment destroy
-#      returns (the fix's contract), then IMMEDIATELY redeploy the same stack
-#      -- the arm that failed before the fix. Fail if the redeploy failed or if
-#      either stream was still present after destroy.
-#   3. Assert both streams (and the legacy-S3 stream) are ACTIVE again (the
-#      redeploy really re-created them under the same names).
-#   3b. Redeploy with a changed delivery stream tag: an in-place update, the
-#      stream's CreateTimestamp unchanged (issue #2613).
-#   3c. Redeploy with FileExtension changed and Prefix / ErrorOutputPrefix /
-#      CustomTimeZone removed from the template (issue #1160): the change
-#      applies in place, and the removed sub-fields stay live, as a measured
-#      CloudFormation update leaves them.
-#   3d. Redeploy adding DeliveryStreamEncryptionConfigurationInput (AWS-owned
-#      key): encryption must read ENABLED the moment deploy returns (issue
-#      #5357: update() never applied it, and the transition is asynchronous).
-#   3e. Redeploy with the block removed: encryption must read DISABLED, as a
-#      measured CloudFormation update leaves it.
-#   3f. Redeploy changing BufferingHints, Prefix and CompressionFormat of the
-#      second delivery stream, whose destination is the legacy
-#      S3DestinationConfiguration (issue #5439: cdkd refused the update, while
-#      a measured CloudFormation change set updates it in place). The change
-#      must apply with the stream's CreateTimestamp unchanged.
-#   3g. Redeploy adding the encryption block under a 30s Firehose deadline,
-#      with --no-rollback: the Start is sent and the deploy fails mid-transition. The record must
-#      name the key unsettled (and `cdkd drift --json` list it); once the
-#      stream reads ENABLED, a redeploy of the unencrypted template must
-#      converge it to DISABLED and clear the name (issue #5380: the record
-#      kept the old block, so that redeploy diffed empty and sent nothing).
-#   3h. The same cut-short add WITHOUT --no-rollback (go-to-k/cdkd#5505): the
-#      automatic rollback waits for the transition and reverts it, so right
-#      after the failed deploy returns encryption reads DISABLED and the record
-#      names nothing unsettled, with no further deploy.
-#   4. Destroy, assert the streams, both buckets, the role and the cdkd state
-#      file are gone -- immediately, with no polling.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# First-arg guard: without it a forgotten description runs `lambda ...`, and "command not found"
+# passes as not-found.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -90,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -99,9 +32,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Unique per run so a leftover from an earlier run (which would itself still be
-# DELETING) can never collide with this one; stable across the run's phases so
-# the redeploy re-creates the SAME names. The stack reads it via CDKD_SRD_RUN_ID.
 RUN_ID="$(date +%s)"
 export CDKD_SRD_RUN_ID="${RUN_ID}"
 NAME="cdkd-stream-redeploy-${RUN_ID}"
@@ -110,7 +40,6 @@ ACCOUNT="$(aws sts get-caller-identity --query Account --output text)"
 BUCKET_A="cdkd-stream-redeploy-${ACCOUNT}-${RUN_ID}-a"
 BUCKET_B="cdkd-stream-redeploy-${ACCOUNT}-${RUN_ID}-b"
 
-# Phase 3h's auto-rolled-back deploy (go-to-k/cdkd#5505); removed by cleanup().
 P3H_LOG="${TMPDIR:-/tmp}/cdkd-5505-firehose-rollback.$$.log"
 
 cleanup() {
@@ -166,8 +95,6 @@ firehose_status() {
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
     --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text
 }
-# The legacy-S3 stream is the one seen still CREATING when an earlier create
-# returned (issue #5509): its status is read the moment deploy returns.
 legacy_status() {
   aws firehose describe-delivery-stream --delivery-stream-name "${LEGACY_NAME}" --region "${REGION}" \
     --query 'DeliveryStreamDescription.DeliveryStreamStatus' --output text
@@ -176,8 +103,6 @@ kinesis_status() {
   aws kinesis describe-stream-summary --stream-name "${NAME}" --region "${REGION}" \
     --query 'StreamDescriptionSummary.StreamStatus' --output text
 }
-# The consumer is named like the streams; Kinesis scopes it to the stream ARN,
-# read from the stream itself so the partition is never assumed.
 stream_arn() {
   aws kinesis describe-stream-summary --stream-name "${NAME}" --region "${REGION}" \
     --query 'StreamDescriptionSummary.StreamARN' --output text
@@ -194,7 +119,6 @@ assert_eq() { # usage: assert_eq "<what>" "<expected>" "<actual>"
   fi
 }
 
-# --- Phase 1: deploy ----------------------------------------------------
 echo "==> Phase 1: deploy named Kinesis stream + Firehose delivery stream (${NAME})"
 CDKD_SRD_PHASE=a node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -205,8 +129,6 @@ assert_eq "Kinesis status after Phase 1" "ACTIVE" "$(kinesis_status)"
 assert_eq "Kinesis consumer status after Phase 1" "ACTIVE" "$(consumer_status)"
 echo "    both streams and the stream consumer ACTIVE"
 
-# The ExtendedS3 sub-fields the create used to drop (issue #1160). One read,
-# then one field per assertion, so a failed `aws` call trips `set -e`.
 firehose_dest() { # usage: firehose_dest <ExtendedS3DestinationDescription field>
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
     --query "DeliveryStreamDescription.Destinations[0].ExtendedS3DestinationDescription.$1" --output text
@@ -217,10 +139,7 @@ P1_TZ="$(firehose_dest CustomTimeZone)"
 assert_eq "Firehose CustomTimeZone after Phase 1 (issue #1160: the create dropped it)" "Asia/Tokyo" "${P1_TZ}"
 echo "    FileExtension and CustomTimeZone applied at create"
 
-# --- Phase 1b: DirectPutSourceConfiguration on the SDK route (go-to-k/cdkd#2762)
-# Before the fix the SDK provider did not handle the property, so the stream
-# was routed through Cloud Control, which applies the hint too: the record's
-# provisionedBy is what tells the two routes apart.
+# Only provisionedBy tells the SDK route from Cloud Control, which applies the hint too.
 P1B_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 P1B_LOGICAL="$(jq -r --arg name "${NAME}" '[.resources | to_entries[]
     | select(.value.resourceType == "AWS::KinesisFirehose::DeliveryStream" and .value.physicalId == $name)
@@ -233,8 +152,7 @@ P1B_HINT="$(aws firehose describe-delivery-stream --delivery-stream-name "${NAME
 assert_eq "Firehose ThroughputHintInMBs after Phase 1 (go-to-k/cdkd#2762: the create must send DirectPutSourceConfiguration)" "7" "${P1B_HINT}"
 P1B_OBSERVED="$(jq -r '.resources.DeliveryStream.observedProperties.DirectPutSourceConfiguration.ThroughputHintInMBs // "<absent>"' <<<"${P1B_STATE}")"
 assert_eq "recorded read-back ThroughputHintInMBs after Phase 1 (go-to-k/cdkd#2762: readCurrentState must read Source.DirectPutSourceDescription)" "7" "${P1B_OBSERVED}"
-# Drift compares the stream and finds no change under the source block. Its
-# exit code reports the other resources too, so only the payload is read.
+# drift's exit code also reflects other resources, so only the payload is read.
 P1B_DRIFT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
 P1B_COMPARED="$(printf '%s' "${P1B_DRIFT}" \
   | jq -r '[.[] | (.clean[], .drifted[]) | select(.logicalId == "DeliveryStream")] | length')"
@@ -243,9 +161,7 @@ P1B_SOURCE_DRIFT="$(printf '%s' "${P1B_DRIFT}" \
   | jq -c '[.[].drifted[] | select(.logicalId == "DeliveryStream") | .changes[]
       | select(.path | startswith("DirectPutSourceConfiguration"))]')"
 assert_eq "cdkd drift changes under DirectPutSourceConfiguration after Phase 1 (go-to-k/cdkd#2762)" "[]" "${P1B_SOURCE_DRIFT}"
-# Create-only in the CloudFormation schema: a changed hint plans a
-# replacement. Diffed only: replacing this NAMED stream would collide with
-# its own name, as it would under CloudFormation.
+# Diff only: replacing this named stream would collide with its own name.
 echo "==> Phase 1b: diff a changed ThroughputHintInMBs (create-only: must plan a replacement)"
 P1B_RC=0
 P1B_DIFF="$(CDKD_SRD_PHASE=a CDKD_SRD_HINT=8 node "${LOCAL_DIST}" diff "${STACK}" \
@@ -258,14 +174,12 @@ if ! grep -qE 'AWS::KinesisFirehose::DeliveryStream [^ ]+ DeliveryStream will be
 fi
 echo "    DirectPutSourceConfiguration sent on the SDK route, read back, drift-clean, and a change plans a replacement (go-to-k/cdkd#2762)"
 
-# --- Phase 2: destroy, then IMMEDIATELY redeploy -------------------------
 echo "==> Phase 2: destroy"
 T0="$(date +%s)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 echo "    destroy took $(( $(date +%s) - T0 ))s"
 
-# Recorded, not asserted yet: the redeploy below is the user-visible arm, so a
-# pre-fix binary runs it too and the failure message carries BOTH facts.
+# Not asserted yet: the redeploy runs first so a failure message carries both facts.
 STILL_PRESENT=""
 if ! gone_probe aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}"; then
   STILL_PRESENT="${STILL_PRESENT} firehose($(firehose_status || echo gone-now))"
@@ -290,17 +204,12 @@ if [ -n "${STILL_PRESENT}" ]; then
 fi
 echo "    streams were gone when destroy returned, and the redeploy succeeded"
 
-# --- Phase 3: the redeploy really re-created both ------------------------
 assert_eq "Firehose status after the redeploy" "ACTIVE" "$(firehose_status)"
 assert_eq "legacy-S3 Firehose status after the redeploy (issue #5509)" "ACTIVE" "$(legacy_status)"
 assert_eq "Kinesis status after the redeploy" "ACTIVE" "$(kinesis_status)"
 assert_eq "Kinesis consumer status after the redeploy" "ACTIVE" "$(consumer_status)"
 echo "    both streams and the stream consumer ACTIVE again under the same names"
 
-# --- Phase 3a: remove the consumer, then re-add the same name at once (#7420)
-# A deregistered consumer stays DELETING for a few seconds and keeps its name
-# on the stream; RegisterStreamConsumer of that name is refused with
-# `already exists`. delete() must return only once it is gone.
 echo "==> Phase 3a: redeploy without the stream consumer"
 CDKD_SRD_PHASE=b CDKD_SRD_NO_CONSUMER=1 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -313,10 +222,6 @@ CDKD_SRD_PHASE=b node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_eq "Kinesis consumer status after the re-add" "ACTIVE" "$(consumer_status)"
 echo "    consumer was gone when the removal returned, and the same name re-registered"
 
-# --- Phase 3b: an in-place delivery stream update (issue #2613) ----------
-# Only the delivery stream's tag changes, so the redeploy reaches the Firehose
-# provider's update() and its recorded-region guard. CreateTimestamp pins that
-# the stream was updated, not replaced.
 firehose_created() {
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
     --query 'DeliveryStreamDescription.CreateTimestamp' --output text
@@ -325,8 +230,8 @@ firehose_tag() {
   aws firehose list-tags-for-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
     --query "Tags[?Key=='cdkd-srd'].Value | [0]" --output text
 }
-# Each read is its own assignment so a failed `aws` call trips `set -e`, rather
-# than comparing as an empty string inside assert_eq's arguments.
+# Separate assignments so a failed `aws` call trips `set -e` instead of comparing as an empty
+# string.
 PRE_TAG="$(firehose_tag)"
 assert_eq "Firehose tag cdkd-srd before Phase 3b" "base" "${PRE_TAG}"
 PRE_CREATED="$(firehose_created)"
@@ -347,10 +252,6 @@ fi
 assert_eq "Firehose CreateTimestamp after Phase 3b (issue #2613: the tag change must update the stream in place, not replace it)" "${PRE_CREATED}" "${POST_CREATED}"
 echo "    delivery stream tag updated in place, CreateTimestamp unchanged (issue #2613)"
 
-# --- Phase 3c: a destination update with removed sub-fields (issue #1160) --
-# FileExtension changes, so the redeploy reaches UpdateDestination; Prefix,
-# ErrorOutputPrefix and CustomTimeZone leave the template. A live CloudFormation
-# A/B kept every removed destination sub-field, so cdkd must too.
 P3C_PRE_EXT="$(firehose_dest FileExtension)"
 assert_eq "Firehose FileExtension before Phase 3c" ".json" "${P3C_PRE_EXT}"
 echo "==> Phase 3c: redeploy with FileExtension changed and Prefix / ErrorOutputPrefix / CustomTimeZone removed"
@@ -368,9 +269,7 @@ P3C_CREATED="$(firehose_created)"
 assert_eq "Firehose CreateTimestamp after Phase 3c (the destination change must update the stream in place)" "${PRE_CREATED}" "${P3C_CREATED}"
 echo "    FileExtension updated in place; the removed sub-fields stayed live (issue #1160)"
 
-# --- Phase 3d / 3e: server-side encryption on, then off (issue #5357) -----
-# Read once per phase, right after deploy returns and with no polling: update()
-# waits for the asynchronous ENABLING / DISABLING transition to end.
+# No polling on purpose: update() must have waited out the ENABLING / DISABLING transition.
 firehose_enc() { # usage: firehose_enc <DeliveryStreamEncryptionConfiguration field>
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}" \
     --query "DeliveryStreamDescription.DeliveryStreamEncryptionConfiguration.$1" --output text
@@ -397,8 +296,6 @@ P3E_CREATED="$(firehose_created)"
 assert_eq "Firehose CreateTimestamp after Phase 3e (encryption must be removed in place)" "${PRE_CREATED}" "${P3E_CREATED}"
 echo "    encryption disabled in place (issue #5357)"
 
-# --- Phase 3f: an in-place legacy S3 destination update (issue #5439) ------
-# Every earlier phase's env is carried, so only the legacy stream differs.
 legacy_desc() { # usage: legacy_desc <DeliveryStreamDescription JMESPath>
   aws firehose describe-delivery-stream --delivery-stream-name "${LEGACY_NAME}" --region "${REGION}" \
     --query "DeliveryStreamDescription.$1" --output text
@@ -406,8 +303,7 @@ legacy_desc() { # usage: legacy_desc <DeliveryStreamDescription JMESPath>
 legacy_s3() { # usage: legacy_s3 <S3DestinationDescription field path>
   legacy_desc "Destinations[0].S3DestinationDescription.$1"
 }
-# The ARN derives from the fixed name, so a delete + re-create keeps it;
-# CreateTimestamp is what tells an in-place update from a replacement.
+# Compare CreateTimestamp: the ARN derives from the fixed name and survives a replacement.
 P3F_PRE_CREATED="$(legacy_desc CreateTimestamp)"
 if [ -z "${P3F_PRE_CREATED}" ] || [ "${P3F_PRE_CREATED}" = None ]; then
   echo "FAIL: no CreateTimestamp for ${LEGACY_NAME} before Phase 3f (got '${P3F_PRE_CREATED}')" >&2
@@ -437,13 +333,7 @@ P3F_CREATED="$(legacy_desc CreateTimestamp)"
 assert_eq "legacy-S3 stream CreateTimestamp after Phase 3f (the update must apply in place, not replace the stream)" "${P3F_PRE_CREATED}" "${P3F_CREATED}"
 echo "    legacy S3 destination updated in place, CreateTimestamp unchanged (issue #5439)"
 
-# --- Phase 3g: an encryption change the deadline cut short (issue #5380) ---
-# The Start is sent within seconds and the ENABLING transition takes 80-95 s,
-# so a 30 s per-type deadline fails the update AFTER the irreversible call.
-# Before the fix the record kept the previous (unencrypted) block and nothing
-# else, so the redeploy of that same template below diffed empty and sent
-# nothing: the stream stayed ENABLED. Now the record names the key unsettled
-# and the redeploy reads the stream and stops encryption.
+# ENABLING takes 80-95 s, so a 30 s deadline fails the update after the irreversible Start call.
 unsettled_of_stream() { # the stream record's unsettledProperties, comma-joined
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -r --arg name "${NAME}" '[.resources[]
@@ -467,14 +357,11 @@ fi
 P3G_UNSETTLED="$(unsettled_of_stream)"
 assert_eq "stream record's unsettledProperties after the cut-short deploy (issue #5380: a failed update recorded nothing it had applied)" \
   "DeliveryStreamEncryptionConfigurationInput" "${P3G_UNSETTLED}"
-# `cdkd drift` names it too; its exit code reports the drift itself.
 P3G_DRIFT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
 P3G_DRIFT_UNSETTLED="$(printf '%s' "${P3G_DRIFT}" \
   | jq -r '[.[].unsettled // [] | .[] | .properties[]] | join(",")')"
 assert_eq "cdkd drift --json unsettled properties after Phase 3g (issue #5380)" \
   "DeliveryStreamEncryptionConfigurationInput" "${P3G_DRIFT_UNSETTLED}"
-# Let the transition AWS accepted finish, so the next phase starts from a
-# stream that holds the attempted block while the record holds none.
 P3G_SETTLED=""
 for _ in $(seq 1 40); do
   P3G_SETTLED="$(firehose_enc Status)"
@@ -495,13 +382,7 @@ P3G_CREATED="$(firehose_created)"
 assert_eq "Firehose CreateTimestamp after Phase 3g (encryption must converge in place)" "${PRE_CREATED}" "${P3G_CREATED}"
 echo "    the unsettled encryption converged on redeploy (issue #5380)"
 
-# --- Phase 3h: the automatic rollback reverts the cut-short add (go-to-k/cdkd#5505)
-# Phase 3g's add again, WITHOUT --no-rollback. The rollback waits for the
-# deadline-abandoned call and for the ENABLING transition to end, then stops
-# encryption, as CloudFormation rolls a failed update back. Before the fix
-# the stream stayed ENABLING/ENABLED and the record kept the name (Phase 3g's
-# --no-rollback run still asserts that path). CDKD_NO_WAIT / CDKD_FULL_WAIT
-# are dropped: a no-wait revert would return mid-DISABLING.
+# CDKD_NO_WAIT / CDKD_FULL_WAIT must be unset: a no-wait revert would return mid-DISABLING.
 echo "==> Phase 3h: redeploy adding encryption under a 30s Firehose deadline, with the automatic rollback"
 P3H_PRE="$(firehose_enc Status)"
 assert_eq "Firehose encryption before Phase 3h" "DISABLED" "${P3H_PRE}"
@@ -518,12 +399,11 @@ if [ "${P3H_EXIT}" -eq 0 ]; then
   echo "FAIL: Phase 3h's deploy succeeded; the 30s deadline must cut the ENABLING transition short (premise of the arm)" >&2
   exit 1
 fi
-# AWS first, the moment the deploy returned: the subject of the arm.
 P3H_STATUS="$(firehose_enc Status)"
 assert_eq "Firehose encryption right after the auto-rolled-back deploy (go-to-k/cdkd#5505: the rollback must revert the cut-short encryption)" \
   "DISABLED" "${P3H_STATUS}"
-# The record checks read "nothing unsettled" off an empty result, so first
-# prove the state file was read and holds exactly one record for the stream.
+# First prove state holds exactly one stream record, or "nothing unsettled" passes on an empty
+# result.
 P3H_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 P3H_RECORDS="$(jq -r --arg name "${NAME}" '[.resources[]
     | select(.resourceType == "AWS::KinesisFirehose::DeliveryStream" and .physicalId == $name)] | length' <<<"${P3H_STATE}")"
@@ -536,10 +416,8 @@ P3H_ITEMS="$(jq -r --arg name "${NAME}" '[.resources[]
     | select(.resourceType == "AWS::KinesisFirehose::DeliveryStream" and .physicalId == $name)
     | has("unsettledItems")] | any' <<<"${P3H_STATE}")"
 assert_eq "stream record carries unsettledItems after the automatic rollback" "false" "${P3H_ITEMS}"
-# Premise: the revert is cdkd's. Either line of the arm: the call the
-# deadline abandoned usually completes once ENABLED ("... whose call completed
-# after the deploy gave up on it, to its pre-deploy properties"), else the
-# line names what it left unsettled. The shared tail is the sentinel.
+# Either revert wording is valid (the abandoned call may or may not complete); the shared tail is
+# the sentinel.
 if ! grep -qE 'Rollback: reverting (what )?the failed UPDATE of .*to its pre-deploy properties' "${P3H_LOG}"; then
   if grep -q 'to its pre-deploy properties' "${P3H_LOG}"; then
     echo "FAIL: the rollback's revert line changed wording; update this arm's needle (go-to-k/cdkd#5505)" >&2
@@ -552,12 +430,11 @@ P3H_CREATED="$(firehose_created)"
 assert_eq "Firehose CreateTimestamp after Phase 3h (the revert must apply in place)" "${PRE_CREATED}" "${P3H_CREATED}"
 echo "    the automatic rollback reverted the cut-short encryption: DISABLED and the name cleared right after the failed deploy (go-to-k/cdkd#5505)"
 
-# --- Phase 4: destroy, everything gone at once ---------------------------
 STREAM_ARN="$(stream_arn)"
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# No polling: delete() now returns only once each stream is gone.
+# No polling on purpose: delete() returns only once each stream is gone.
 assert_gone "Firehose delivery stream ${NAME} still exists after destroy" \
   aws firehose describe-delivery-stream --delivery-stream-name "${NAME}" --region "${REGION}"
 assert_gone "Firehose delivery stream ${LEGACY_NAME} still exists after destroy" \

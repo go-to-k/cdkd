@@ -1,43 +1,9 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt RDS DBInstance DbiResourceId /
-# Endpoint.HostedZoneId / CertificateDetails (issue #6242).
-#
-# Each used to resolve to the DB instance identifier with only a warning. CDK's
-# `instanceResourceId` is `DbiResourceId`, and `grantConnect` builds its
-# `rds-db:connect` ARN from it. Asserts every output and the granted ARN match
-# `DescribeDBInstances`.
-#
-# Issue #7006: phase 2 changes the port (5432 -> 5433) and the CA certificate
-# (rds-ca-rsa2048-g1 -> rds-ca-rsa4096-g1) in place, in the default mode;
-# phase 3 changes the port again (-> 5434) under --no-wait. RDS applies both
-# after ModifyDBInstance returns (the new port sits under
-# PendingModifiedValues for about a minute), so an update recording the
-# instance from the read right after the call kept the OLD values. After each
-# update the SSM parameters reading `Endpoint.Port` and
-# `CertificateDetails.CAIdentifier` must hold what DescribeDBInstances
-# reports, as must the instance record; under --no-wait the reader waits for
-# the port change (the deferred readiness line) instead.
-#
-# Issue #7015: phase 4 seeds the record a pre-#7006 cdkd wrote after that
-# port change (the OLD `Endpoint.Port`, 5433, beside the declared 5434) and
-# deploys a NEW port reader without touching the instance: the record
-# contradicts itself, so the reader re-reads the instance and must get the
-# live 5434, and the save heals the record. Phase 5 adds another reader and
-# asserts the healed record is not re-read. Then destroys clean.
-# Runtime: ~27 min (an RDS instance create, two reboots, a delete).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error proves a resource is gone; the aws-first guard stops a shell "command not
+# found" from passing as gone.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,7 +24,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdRdsDbinstanceGetattAttributesExample"
@@ -125,8 +90,6 @@ if grep -E 'Unknown attribute (DbiResourceId|Endpoint\.HostedZoneId|CertificateD
 fi
 rm -f "${DEPLOY_LOG}"
 
-# The fix is on the SDK provider's path; a Cloud Control record carries every
-# attribute and would pass this fixture without exercising it.
 ROUTE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '[.resources[] | select(.resourceType == "AWS::RDS::DBInstance") | .provisionedBy // "sdk"] | first // empty')"
 if [ "${ROUTE}" = "cc-api" ] || [ -z "${ROUTE}" ]; then
   echo "FAIL: the DB instance was provisioned by '${ROUTE:-<none>}', not the SDK provider" >&2
@@ -143,14 +106,12 @@ expect_eq "DbiResourceId output" "$(output_of DbiResourceId)" "${LIVE_DBI}"
 expect_eq "EndpointHostedZoneId output" "$(output_of EndpointHostedZoneId)" "$(jq -r '.Endpoint.HostedZoneId' <<<"${DESCRIBED}")"
 expect_eq "CertCA output" "$(output_of CertCA)" "$(jq -r '.CertificateDetails.CAIdentifier' <<<"${DESCRIBED}")"
 
-# CloudFormation renders ValidTill as Java's Instant.toString(): UTC, `Z`,
-# no fraction when it is zero.
+# CloudFormation renders ValidTill as Java's Instant.toString(): UTC, `Z`, no fraction when zero.
 VALID_TILL="$(output_of CertValidTill)"
 LIVE_VALID_TILL="$(jq -r '.CertificateDetails.ValidTill' <<<"${DESCRIBED}")"
 EXPECTED_VALID_TILL="$(node -e 'process.stdout.write(new Date(process.argv[1]).toISOString().replace(".000Z", "Z"))' "${LIVE_VALID_TILL}")"
 expect_eq "CertValidTill output" "${VALID_TILL}" "${EXPECTED_VALID_TILL}"
 
-# The granted ARN names the resource id, not the identifier.
 POLICY_NAME="$(aws iam list-role-policies --role-name "${ROLE_NAME}" --query 'PolicyNames[0]' --output text)"
 GRANTED="$(aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name "${POLICY_NAME}" \
   --query 'PolicyDocument.Statement[?Action==`rds-db:connect`].Resource | [0]' --output text)"
@@ -168,8 +129,6 @@ record_of() { # usage: record_of <attribute key>
     jq -r --arg k "$1" '[.resources[] | select(.resourceType == "AWS::RDS::DBInstance") | .attributes[$k] // empty] | first // empty'
 }
 
-# The readers and the record against DescribeDBInstances, which must report
-# the declared values with nothing pending.
 assert_moved() { # usage: assert_moved <phase> <port> <ca>
   local described live_port live_ca pending
   described="$(aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "${DB_ID}" \
@@ -192,8 +151,6 @@ assert_moved "phase 1" 5432 rds-ca-rsa2048-g1
 echo "==> Phase 2: change the port and the CA certificate in place (default mode, issue #7006)"
 CDKD_TEST_DB_PORT=5433 CDKD_TEST_DB_CA=rds-ca-rsa4096-g1 \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# The instance must have been UPDATED in place, not replaced: a replacement
-# records a fresh instance and would pass the reader checks without the fix.
 expect_eq "phase 2: DbiResourceId kept (no replacement)" \
   "$(aws rds describe-db-instances --region "${REGION}" --db-instance-identifier "${DB_ID}" --query 'DBInstances[0].DbiResourceId' --output text)" "${LIVE_DBI}"
 assert_moved "phase 2" 5433 rds-ca-rsa4096-g1
@@ -202,9 +159,6 @@ echo "==> Phase 3: change the port again under --no-wait (issue #7006)"
 UPDATE_LOG="$(mktemp)"
 CDKD_TEST_DB_PORT=5434 CDKD_TEST_DB_CA=rds-ca-rsa4096-g1 \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-wait 2>&1 | tee "${UPDATE_LOG}"
-# The port reader resolves `Endpoint.Port`, which the update left absent while
-# the change was pending, so it waits for the change instead of reading the
-# old port.
 if ! grep -qE 'Db[0-9A-F]{8} \(AWS::RDS::DBInstance\), whose readiness wait --no-wait skipped: Fn::GetAtt' "${UPDATE_LOG}"; then
   echo "FAIL: phase 3 printed no Fn::GetAtt readiness wait for the DB instance's port change" >&2
   exit 1
@@ -212,12 +166,11 @@ fi
 rm -f "${UPDATE_LOG}"
 assert_moved "phase 3" 5434 rds-ca-rsa4096-g1
 
-# The heal's read, printed at --verbose by the deploy's attribute healer.
 REREAD_LINE='Re-read the attributes of Db[0-9A-F]{8} \(AWS::RDS::DBInstance\) from AWS'
 
 echo "==> Phase 4: a pre-#7006 record (stale Endpoint.Port) meets a NEW port reader (issue #7015)"
-# Assignments, not argument substitutions, so a failed read or jq aborts here
-# under `set -e` instead of uploading an empty state file.
+# Assignments, not argument substitutions, so a failed read or jq aborts under `set -e` instead of
+# uploading an empty state file.
 SEED_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 SEEDED=$(printf '%s' "${SEED_STATE}" | jq '.resources |= with_entries(
   if .value.resourceType == "AWS::RDS::DBInstance"
@@ -239,8 +192,6 @@ fi
 rm -f "${HEAL_LOG}"
 expect_eq "phase 4: new port reader (SSM ${NEW_PORT_PARAM_1})" "$(param_of "${NEW_PORT_PARAM_1}")" 5434
 expect_eq "phase 4: healed recorded Endpoint.Port" "$(record_of Endpoint.Port)" 5434
-# The read reconciled the record (live port == declared port), so nothing is
-# left to stamp: a stamp marks only a contradiction AWS itself still reports.
 STAMP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
   jq -r '[.resources[] | select(.resourceType == "AWS::RDS::DBInstance") | .attributesReadAfterApply // empty] | first // empty')"
 expect_eq "phase 4: attributesReadAfterApply on a reconciled record" "${STAMP}" ""

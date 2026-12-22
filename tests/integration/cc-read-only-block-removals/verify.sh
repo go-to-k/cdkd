@@ -1,33 +1,13 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd Cloud Control read-only block removals (issue #8797).
-# A Cloud Control `remove` of a top-level block whose schema holds a read-only
-# member drags that member, and Cloud Control refuses the patch. Phase 2
-# removes a measured RESET block (Lightsail instance Hardware: the extra disk
-# is detached, the ports stay) and a measured KEPT one (Customer Profiles
-# RuleBasedMatching: no op, matching stays enabled). Phase 3 removes an
-# UNMEASURED block whose read-only member the record holds (AgentCore harness
-# Memory with a managed memory ARN): refused at plan, AWS untouched. Phase 4
-# (#8811) adds Memory to a second harness beside a queue that fails to create:
-# the rollback keeps the block rather than failing on Cloud Control's refusal,
-# and phase 5, without it, is refused at plan.
 
 set -euo pipefail
 
-# An ARN printed names the account: mask it, on every stderr line too (an AWS
-# CLI error quotes the ARN it was given).
+# Mask account ids in ARNs, on stderr too: AWS CLI errors quote the ARN they were given.
 mask() { sed -E 's/:[0-9]{12}:/:<ACCOUNT_ID>:/g'; }
 exec 2> >(mask >&2)
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
+# Only a not-found error means gone; the `aws`-first guard stops a shell "command not found"
+# matching.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +28,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcReadOnlyBlockRemovalsExample"
@@ -68,17 +47,12 @@ HID=""
 RB_HID=""
 
 
-# Every page of ListHarnesses, then the id of the named harness (default: the
-# first one; empty when none). A failed call fails the run rather than reading
-# as "gone".
 harness_id() { # usage: harness_id [name]
   local out name="${1:-${HARNESS_NAME}}"
   out="$(aws bedrock-agentcore-control list-harnesses --region "${REGION}" --output json)" || return 1
   jq -r --arg n "${name}" '[.harnesses[] | select(.harnessName == $n) | .harnessId][0] // empty' <<<"${out}"
 }
 
-# wait_for <description> <expected> <command...>: re-read until the command
-# prints the expected value (a value the run just wrote may lag), at most 2 min.
 wait_for() {
   local desc="$1" want="$2" got=""
   shift 2
@@ -91,8 +65,7 @@ wait_for() {
   exit 1
 }
 
-# The cleanup deletes only what this stack's state records or this run read:
-# never a fixed name alone, so another run's resources of the same names stay.
+# Delete only what this stack's state records or this run read, never by fixed name alone.
 cleanup() {
   echo "==> Cleanup"
   set +eu
@@ -104,7 +77,6 @@ cleanup() {
   disk="$(owned ExtraDisk)"
   domain="$(owned Domain)"
   role="$(owned HarnessRoleB55BF37F)"
-  # Only the ids the state records: a name lookup could find another run's.
   harnesses=""
   for id in "$(owned Harness)" "$(owned RollbackHarness)"; do
     [ -n "${id}" ] && harnesses="${harnesses} ${id##*/}"
@@ -129,12 +101,11 @@ cleanup() {
   fi
   [ -n "${domain}" ] && aws customer-profiles delete-domain --domain-name "${domain}" --region "${REGION}" >/dev/null 2>&1
   for id in $(tr ' ' '\n' <<<"${harnesses}" | sort -u); do
-    # Its managed memory too, even when the run stopped before recording it.
     mem="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" \
       --query 'harness.memory.managedMemoryConfiguration.arn' --output text 2>/dev/null)"
     [ -n "${mem}" ] && [ "${mem}" != "None" ] && mems="${mems} ${mem##*/}"
     aws bedrock-agentcore-control delete-harness --harness-id "${id}" --region "${REGION}" >/dev/null 2>&1
-    # Wait it out, so a rerun's create does not meet a harness still deleting.
+    # Wait for the delete, so a rerun's create does not meet a harness still deleting.
     for i in $(seq 1 24); do
       out="$(aws bedrock-agentcore-control get-harness --harness-id "${id}" --region "${REGION}" 2>&1)" || break
       sleep 5
@@ -158,10 +129,7 @@ cleanup() {
 [ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
 [ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
-# The traps come only now, so a missing bucket or build above exits before
-# the cleanup runs. A leftover of an earlier run is swept only when this
-# stack's state records it; one no state records makes the deploy fail on the
-# fixed name instead of being deleted.
+# Set the traps only after the preflight checks, so an early exit never runs the cleanup.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -183,9 +151,7 @@ matching_enabled() {
   aws customer-profiles get-domain --domain-name "${DOMAIN}" --region "${REGION}" \
     --query 'RuleBasedMatching.Enabled' --output text
 }
-# Creation times: a removal applied as a replacement would change them. Each
-# read must succeed and return a value: an empty or `None` read on both sides
-# would hide a re-create.
+# An empty or `None` creation time on both reads would hide a re-create.
 created_at() { # usage: created_at <description> aws ...
   local desc="$1" out
   shift
@@ -217,7 +183,6 @@ done
 echo "    OK: Instance, Domain and Harness provisioned through Cloud Control"
 ROLE_ID="$(jq -r '.resources.HarnessRoleB55BF37F.physicalId // empty' <<<"${STATE}")"
 [ "${ROLE_ID}" = "${ROLE}" ] || { echo "FAIL: the harness role is '${ROLE_ID}', expected '${ROLE}' (the cleanup sweeps that name)" >&2; exit 1; }
-# The ids come from this stack's record, never from a name lookup alone.
 HID="$(jq -r '.resources.Harness.physicalId // empty' <<<"${STATE}")"
 HID="${HID##*/}"
 [ -n "${HID}" ] && [ "$(harness_id)" = "${HID}" ] ||
@@ -225,8 +190,6 @@ HID="${HID##*/}"
 wait_for "disk attached after phase 1" True disk_attached
 wait_for "ports after phase 1" '[22,443]' ports
 wait_for "rule-based matching after phase 1" True matching_enabled
-# The proof the phase 3 refusal rests on: the record's read model holds the
-# read-only managed memory ARN.
 MEMORY_ARN="$(jq -r '.resources.Harness.observedProperties.Memory.ManagedMemoryConfiguration.Arn // empty' <<<"${STATE}")"
 [ -n "${MEMORY_ARN}" ] || { echo "FAIL: the Harness record's observed Memory holds no managed memory ARN" >&2; exit 1; }
 MEMORY_ID="${MEMORY_ARN##*/}"
@@ -255,10 +218,7 @@ if ! jq -e '(.resources.Instance.properties | has("Hardware") | not) and
   exit 1
 fi
 echo "    OK: the record follows the template"
-# What the read model returns for the removed Hardware: the late-apply
-# confirmation and ccRemovalShownKeys read `{ Disks: [] }` (or no Disks) plus
-# read-only members as removed (showsMeasuredRemovedShape); measure it.
-# The read must have been captured: no read model would pass both checks below.
+# Require a captured read model: without one, both checks below pass.
 jq -e '.resources.Instance | (.observedCaptureMissed != true) and (.observedProperties | type == "object")' >/dev/null <<<"${STATE}" || {
   echo "FAIL: the Instance record holds no read model after phase 2" >&2
   exit 1
@@ -313,7 +273,6 @@ RC=$?
 set -e
 mask <"${LOG}"
 [ "${RC}" != "0" ] || { echo "FAIL: phase 4 deploy exited 0; the failing queue did not fail" >&2; exit 1; }
-# The queue's failed CREATE is what rolled the deploy back.
 for needle in "FailingQueue (AWS::SQS::Queue): the failed CREATE recorded no physical id" \
   "RollbackHarness (AWS::BedrockAgentCore::Harness): Memory is kept, not removed" \
   "Cloud Control would also remove the read-only Memory.ManagedMemoryConfiguration.Arn" \

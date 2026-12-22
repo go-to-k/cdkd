@@ -2,22 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import type { StackState } from '../../../src/types/state.js';
 import type { StackStateRef } from '../../../src/state/s3-state-backend.js';
 
-/**
- * Issue #2117, `cdkd state destroy` half: a multi-stack run
- * (`cdkd state destroy StackA StackB`). It was pinned through `--all` until
- * that option and its batch prompt were removed (go-to-k/cdkd#3865); the
- * prompt's Ctrl-C and non-TTY cases went with it.
- *
- * The twin of `destroy-command-sigint.test.ts`, and it mirrors that file's
- * FAILURE predicate rather than only its happy path: a signal the runner never
- * reported (`interrupted: false`) must still stop the loop, and the negative
- * control proves a clean run still walks every stack.
- *
- * `state destroy` is a separate command with its own copy of the loop, so a
- * fix applied to `destroy.ts` alone leaves this one broken — which is why it
- * gets its own suite rather than a parameter on the other.
- */
-
 const loggerMocks = vi.hoisted(() => ({
   setLevel: vi.fn(),
   debug: vi.fn(),
@@ -84,10 +68,6 @@ vi.mock('../../../src/cli/commands/destroy-runner.js', () => ({
   runDestroyForStack: mockRunDestroyForStack,
 }));
 
-// go-to-k/cdkd#2423: count the deployment-event recorders the command opens, so
-// a case can pin that a target stopped BEFORE dispatch opens none (a
-// RUN_STARTED for a stack nothing touched). The store is the only thing mocked;
-// the real `startRunRecorder` bracket runs.
 const openedRecorderStacks = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/state/deployment-events-store.js', async (importOriginal) => {
   const actual =
@@ -103,15 +83,6 @@ vi.mock('../../../src/state/deployment-events-store.js', async (importOriginal) 
   return { ...actual, DeploymentEventsStore: FakeDeploymentEventsStore };
 });
 
-/**
- * `state.ts` guards its single `forwardSigtermToSigint()` call with a catch that
- * disposes the watch before re-throwing, and that catch had no coverage:
- * deleting the `interruptWatch.dispose()` reddened nothing while leaking a
- * permanent SIGINT listener into every later command in the process.
- *
- * The override delegates to the REAL forwarder unless a case installs one, so
- * nothing else in this file is quietly turned into a test of a stub.
- */
 const forwardOverride = vi.hoisted(() => ({ fn: undefined as (() => () => void) | undefined }));
 vi.mock('../../../src/utils/interrupt-signals.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/utils/interrupt-signals.js')>();
@@ -153,7 +124,6 @@ function cleanRunResult(): Record<string, unknown> {
     retainedCount: 0,
     skippedCount: 0,
     errorCount: 0,
-    // The runner never saw the signal — the whole premise of issue #2117.
     interrupted: false,
   };
 }
@@ -182,22 +152,14 @@ async function runStateDestroy(args: string[]): Promise<void> {
 }
 
 /**
- * Emit a signal from inside the runner the way the REAL runner's tail does.
- *
- * The listener registration is load-bearing, not scenery. `runDestroyForStack`
- * has its own SIGINT handler armed by the time it reaches this point, and the
- * command watch defers to it precisely because it is there; a mock that
- * registers nothing puts the watch in its pre-registration window instead,
- * where it force-quits (correctly) and the case measures the wrong branch.
+ * Register a listener as the real runner does, or the command watch force-quits and tests the
+ * wrong branch.
  */
 function runnerTailEmitsSignal(): void {
   mockRunDestroyForStack.mockImplementationOnce(async () => {
     const runnerHandler = (): void => {};
     process.on('SIGINT', runnerHandler);
     try {
-      // The signal arrives after the runner read its own `lock.interrupted`, so
-      // it reports `false` — and before this fix nothing else carried it
-      // onward.
       process.emit('SIGINT', 'SIGINT');
     } finally {
       process.removeListener('SIGINT', runnerHandler);
@@ -260,9 +222,6 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it('stops before the FIRST stack when the signal precedes dispatch', async () => {
-    // Pins `state.ts`'s pre-dispatch guard. Blanking that line leaves every
-    // other case in this file green, because they all deliver the signal from
-    // INSIDE the runner.
     mockGetState.mockImplementationOnce(async (stackName: string) => {
       process.emit('SIGINT', 'SIGINT');
       return { state: makeStackState(stackName), etag: 'etag' };
@@ -272,19 +231,12 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
 
     expect(mockRunDestroyForStack).not.toHaveBeenCalled();
     expect(exitSpy).toHaveBeenCalledWith(2);
-    // The recorder is opened BELOW that guard: a stack stopped before dispatch
-    // must not get a RUN_STARTED that nothing finalizes (go-to-k/cdkd#2423).
     expect(openedRecorderStacks).toEqual([]);
   });
 
   /**
-   * The only shape that puts more than one ref in the per-region inner loop.
-   *
-   * Two REGIONAL refs is not it: with no `--stack-region` that is an explicit
-   * ambiguity error, and with one the filter keeps a single match. `targets`
-   * exceeds one only when a LEGACY ref (no region, pre-schema-v2 layout)
-   * survives alongside a regional one, because the filter admits
-   * `r.region === options.stackRegion || !r.region`.
+   * Only a legacy (region-less) ref beside a regional one gives the per-region loop more than one
+   * target.
    */
   function twoTargetRefs(): void {
     mockListStacks.mockResolvedValue([
@@ -294,9 +246,6 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   }
 
   it('stops the per-REGION inner loop, not just the outer stack loop', async () => {
-    // That inner guard is masked by the outer one whenever a stack has exactly
-    // one target — which is what every other case here uses, so blanking the
-    // line left the whole file green.
     twoTargetRefs();
     runnerTailEmitsSignal();
 
@@ -304,14 +253,11 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
       runStateDestroy(['destroy', 'StackA', '--yes', '--stack-region', REGION])
     ).rejects.toThrow();
 
-    // The SECOND target of the SAME stack must not be dispatched.
     expect(mockRunDestroyForStack).toHaveBeenCalledTimes(1);
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
   it('walks BOTH targets of a stack when no signal arrives', async () => {
-    // The negative control — without it, an inner loop that always broke after
-    // the first target would pass the case above.
     twoTargetRefs();
 
     await runStateDestroy(['destroy', 'StackA', '--yes', '--stack-region', REGION]);
@@ -321,13 +267,6 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it('reads no further state after the interrupt, and announces no stack it will not touch', async () => {
-    // Pins the two POST-dispatch guards, which the pre-dispatch one at the top
-    // of the region loop otherwise masks: with them blanked nothing is
-    // dispatched either (that guard catches it), so dispatch count cannot tell
-    // the difference. What DOES differ is the work done on the way — every
-    // remaining stack costs a `getState` round trip and prints a
-    // "Preparing to destroy stack ..." line for a stack the run will not touch,
-    // which reads as a teardown that is still going.
     runnerTailEmitsSignal();
 
     await expect(runStateDestroy(['destroy', ...STACKS, '--yes'])).rejects.toThrow();
@@ -342,7 +281,6 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it('reads no further TARGET of the same stack after the interrupt', async () => {
-    // The inner-loop twin of the case above.
     twoTargetRefs();
     runnerTailEmitsSignal();
 
@@ -360,18 +298,8 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it("brackets the per-stack destroy, so a second Ctrl-C is the RUNNER's to escalate", async () => {
-    // The twin of `destroy-command-sigint.test.ts`'s bracket case, which this
-    // file was missing: replacing `interruptWatch.runStack(...)` here with a
-    // plain `Promise.resolve().then(...)` reddened NOTHING. With the bracket
-    // dead, `stacksInFlight` stays 0 during a stack, so a second Ctrl-C takes
-    // the command handler's `process.exit(130)` instead of deferring — no lock
-    // release and no `cdkd force-unlock` line, which is the stranded-lock
-    // regression issues #1348 / #2053 exist to prevent.
-    //
-    // The mocked runner must REGISTER a listener the way the real one does:
-    // the deferral is conditional on a graceful owner actually being armed, so
-    // a mock that registers nothing exercises the force-quit path and pins the
-    // opposite of the intent.
+    // The mocked runner must register a listener: the watch defers only while a graceful owner is
+    // armed.
     const runnerHandler = vi.fn();
     mockRunDestroyForStack.mockImplementationOnce(async () => {
       process.on('SIGINT', runnerHandler);
@@ -386,21 +314,13 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
 
     await expect(runStateDestroy(['destroy', ...STACKS, '--yes'])).rejects.toThrow();
 
-    // The runner's handler saw BOTH signals — with the bracket inert the watch
-    // exits on the second, so the runner never sees it.
     expect(runnerHandler).toHaveBeenCalledTimes(2);
     expect(exitSpy).not.toHaveBeenCalledWith(130);
-    // ...and the run still stopped before StackB, with the interrupted-destroy
-    // exit code rather than a force-quit.
     expect(mockRunDestroyForStack.mock.calls.map((c) => c[0] as string)).toEqual(['StackA']);
     expect(exitSpy).toHaveBeenCalledWith(2);
   });
 
   it('exits 0 when the signal lands in the TAIL of a run that destroyed everything', async () => {
-    // The twin of `destroy.ts`'s tail case. The terminal throw used to read
-    // `runInterrupted()`, so a signal after the LAST stack finished cleanly
-    // reported "State preserved — re-run 'cdkd state destroy' to finish" and
-    // exited 2 over a destroy with nothing left to finish.
     mockRunDestroyForStack.mockImplementation(async (name: string) => {
       if (name === 'StackB') {
         const runnerHandler = (): void => {};
@@ -414,10 +334,8 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
       return cleanRunResult();
     });
 
-    // Must NOT throw.
     await runStateDestroy(['destroy', ...STACKS, '--yes']);
 
-    // The positive marker that the run really completed: every stack dispatched.
     expect(mockRunDestroyForStack.mock.calls.map((c) => c[0] as string)).toEqual([
       'StackA',
       'StackB',
@@ -426,16 +344,7 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it('exits 2 when the signal precedes the ONLY stack, which no later guard covers', async () => {
-    // The pre-dispatch guard sets `stoppedEarly` UNCONDITIONALLY, and nothing
-    // pinned it: blanking that line left 2907 of 2910 `tests/unit/cli` cases
-    // green. Two things mask it together — the `break` there only exits the
-    // INNER `targets` loop, so control falls into the outer guard, which
-    // re-sets the flag whenever another stack index remains; and every existing
-    // case in this file runs TWO stacks, so that outer guard always covered.
-    //
-    // With a single stack neither cover, and the regression is
-    // `cdkd state destroy` exiting 0 having destroyed NOTHING after a Ctrl-C
-    // during the last stack's `getState` S3 round-trip.
+    // One stack only: with two, the outer-loop guard masks a missing pre-dispatch guard.
     mockListStacks.mockResolvedValue([{ stackName: 'StackA', region: REGION }]);
     mockGetState.mockImplementationOnce(async (stackName: string) => {
       process.emit('SIGINT', 'SIGINT');
@@ -449,31 +358,19 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
   });
 
   it('exits 0 when every REMAINING stack would have been region-skipped anyway', async () => {
-    // `stackIndex < stackNames.length - 1` answers "does an INDEX remain",
-    // which over-claims. Under `--stack-region us-east-1`, StackB's only
-    // record is in eu-west-1, so the loop's own filter warn-and-skips it: it
-    // was never going to be destroyed. A signal after StackA therefore leaves
-    // nothing undone, and reporting exit 2 tells CI to re-run a completed
-    // destroy. Measured on the index form: exit=[[2]], dispatched=["StackA"].
     mockListStacks.mockResolvedValue([
       { stackName: 'StackA', region: REGION },
       { stackName: 'StackB', region: 'eu-west-1' },
     ]);
     runnerTailEmitsSignal();
 
-    // Must NOT throw.
     await runStateDestroy(['destroy', ...STACKS, '--yes', '--stack-region', REGION]);
 
-    // The positive marker that this is the every-target-done shape: StackA was
-    // dispatched, and StackB never was because it had no matching record.
     expect(mockRunDestroyForStack.mock.calls.map((c) => c[0] as string)).toEqual(['StackA']);
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
   it('still exits 2 when a remaining stack DOES match --stack-region', async () => {
-    // The discriminator for the case above: identical shape except StackB has
-    // a matching record, so it really is left undestroyed. Without this, a
-    // predicate that always returned false would satisfy that case.
     runnerTailEmitsSignal();
 
     await expect(
@@ -492,10 +389,7 @@ describe('cdkd state destroy <stacks...>: a Ctrl-C the runner never reported sto
 
     await expect(runStateDestroy(['destroy', ...STACKS, '--yes'])).rejects.toThrow();
 
-    // Exit 1, the generic-failure code: the throw propagated rather than being
-    // swallowed or mapped to the interrupted contract...
     expect(exitSpy).toHaveBeenCalledWith(1);
-    // ...and the listener set is back where it started, which is the guard.
     expect(process.listenerCount('SIGINT')).toBe(before);
     expect(mockRunDestroyForStack).not.toHaveBeenCalled();
   });

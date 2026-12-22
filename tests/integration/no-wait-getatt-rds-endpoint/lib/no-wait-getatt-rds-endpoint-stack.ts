@@ -7,20 +7,8 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#6940 rule (1): under `cdkd deploy --no-wait`, a `Fn::GetAtt`
- * of a value a skipped-wait resource reports only once ready waits for it.
- *
- * The RDS instance's create returns while it is `creating`, so its record has
- * no `Endpoint.Address` / `Endpoint.Port` yet. An echo custom resource and two
- * Outputs reference them. Before #6940 the references were refused at once and
- * the deploy failed; now they wait for the instance's `available` wait (one
- * shared wait), read the instance again, serve RDS's endpoint, and leave it on
- * the record.
- *
- * Nothing here declares a property the SDK provider leaves unwired, which
- * would route the instance through Cloud Control (whose create waits);
- * verify.sh asserts the route.
- *
+ * A property the SDK provider leaves unwired would route the instance through Cloud Control, whose
+ * create waits.
  * covers: AWS::RDS::DBInstance
  */
 export class NoWaitGetattRdsEndpointStack extends cdk.Stack {
@@ -28,7 +16,7 @@ export class NoWaitGetattRdsEndpointStack extends cdk.Stack {
     super(scope, id, props);
     const name = id.toLowerCase();
 
-    // A bare VPC and two subnets, found by their Name tags in cleanup.
+    // cleanup finds the VPC and subnets by these Name tags.
     const vpc = new ec2.CfnVPC(this, 'Vpc', {
       cidrBlock: '10.43.0.0/16',
       tags: [{ key: 'Name', value: `${id}-vpc` }],
@@ -48,8 +36,6 @@ export class NoWaitGetattRdsEndpointStack extends cdk.Stack {
       subnetIds: subnets.map((s) => s.ref),
     });
 
-    // AWS manages the master password; no backups, so no automated backup or
-    // snapshot is left to sweep.
     const db = new rds.CfnDBInstance(this, 'Db', {
       dbInstanceIdentifier: `${name}-db`,
       engine: 'postgres',
@@ -63,8 +49,7 @@ export class NoWaitGetattRdsEndpointStack extends cdk.Stack {
     });
     db.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
-    // The echo returns the properties it was sent as one JSON string (cdkd's
-    // synchronous path). Its role and log group are named for the sweep.
+    // The echo role and log group names are what the sweep looks for.
     const role = new iam.Role(this, 'EchoRole', {
       roleName: `${id}-echo`,
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
