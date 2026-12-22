@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-19",
+  "generatedAt": "2026-12-22",
   "deleteActions": {
     "AWS::ACMPCA::Certificate": ["acm-pca:GetCertificate"],
     "AWS::ACMPCA::CertificateAuthority": ["acm-pca:DeleteCertificateAuthority","acm-pca:DescribeCertificateAuthority"],
@@ -1463,6 +1463,7 @@
     "AWS::ResilienceHub::App": ["resiliencehub:DeleteApp","resiliencehub:ListApps","resiliencehub:UntagResource"],
     "AWS::ResilienceHub::ResiliencyPolicy": ["resiliencehub:DeleteResiliencyPolicy","resiliencehub:UntagResource"],
     "AWS::ResilienceHubV2::Policy": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:DeletePolicy","resiliencehub:GetPolicy"],
+    "AWS::ResilienceHubV2::ScoringConfiguration": ["resiliencehub:GetScoringConfiguration","resiliencehub:PutScoringConfiguration"],
     "AWS::ResilienceHubV2::Service": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:DeleteAssertion","resiliencehub:DeleteInputSource","resiliencehub:DeleteService","resiliencehub:GetService","resiliencehub:ListAssertions","resiliencehub:ListInputSources"],
     "AWS::ResilienceHubV2::ServiceFunction": ["resiliencehub:DeleteServiceFunction"],
     "AWS::ResilienceHubV2::System": ["kms:CreateGrant","kms:Decrypt","kms:DescribeKey","kms:Encrypt","kms:GenerateDataKey","kms:RetireGrant","resiliencehub:DeleteSystem","resiliencehub:GetSystem"],

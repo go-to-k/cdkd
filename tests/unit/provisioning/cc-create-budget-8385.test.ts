@@ -5,6 +5,11 @@ import { GetResourceRequestStatusCommand } from '@aws-sdk/client-cloudcontrol';
 import { resourceDeadlineBudget } from '../../../src/deployment/deploy-engine/resource-budget.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import { ccOperationBudget } from '../../../src/provisioning/slow-cc-operation-timeouts.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { abandonedRequestOf } from '../../../src/provisioning/wait-abandoned.js';
 
@@ -15,20 +20,34 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  clearResolvedResourceTimeouts();
+  vi.restoreAllMocks();
+});
+
+/** As the CLI does: an explicit bare value reaches the poll through the registry. */
+function setBare(resourceTimeoutMs: number | undefined): void {
+  setResolvedResourceTimeouts(resourceTimeoutMs === undefined ? undefined : { globalMs: resourceTimeoutMs });
+}
+
+/** The row's deadline once the Cloud Control provider raised a default one (`enterCcOperation`). */
+const rowDeadlineMs = (startMs: number, type: string, outer: 'CREATE' | 'UPDATE', explicit?: number): number =>
+  explicit === undefined ? Math.max(startMs, ccOperationBudget(type, outer).deadlineMs) : startMs;
 
 async function observeAbandonment(setupMs: number, resourceTimeoutMs?: number, outer: 'CREATE' | 'UPDATE' = 'CREATE') {
   vi.useFakeTimers();
   try {
     const type = 'AWS::EFS::FileSystem';
+    setBare(resourceTimeoutMs);
     const provider = new CloudControlProvider();
     send.mockReset().mockResolvedValue({ ProgressEvent: { OperationStatus: 'IN_PROGRESS' } });
     const budget = resourceDeadlineBudget({ providerRegistry: new ProviderRegistry(), options: { resourceTimeoutMs } }, type, outer);
+    const timeoutMs = rowDeadlineMs(budget.timeoutMs!, type, outer, resourceTimeoutMs);
     const result = withResourceDeadline(async () => {
       await new Promise((resolve) => setTimeout(resolve, setupMs));
       return provider.waitForOperation('pending-efs', 'Source', 'CREATE', type);
-    }, { ...budget, onTimeout: () => new Error('outer timeout') }).catch(abandonedRequestOf);
-    await vi.advanceTimersByTimeAsync(2_000_000);
+    }, { ...budget, timeoutMs, onTimeout: () => new Error('outer timeout') }).catch(abandonedRequestOf);
+    await vi.advanceTimersByTimeAsync(timeoutMs + 60_000);
     expect(await result).toMatchObject({ requestToken: 'pending-efs', operation: 'CREATE' });
   } finally {
     vi.useRealTimers();
@@ -44,12 +63,14 @@ it('KeepRequest: a stalled create returns its pending request to the journal bef
 
 async function observeCreate(readyMs: number, setupMs: number, resourceTimeoutMs?: number, outer: 'CREATE' | 'UPDATE' = 'CREATE') {
   const type = 'AWS::EFS::FileSystem';
+  setBare(resourceTimeoutMs);
   const provider = new CloudControlProvider();
-  const { timeoutMs } = resourceDeadlineBudget(
+  const budget = resourceDeadlineBudget(
     { providerRegistry: new ProviderRegistry(), options: { resourceTimeoutMs } },
     type,
     outer
   );
+  const timeoutMs = rowDeadlineMs(budget.timeoutMs!, type, outer, resourceTimeoutMs);
   let elapsed = 0;
   const clock = vi.spyOn(Date, 'now').mockImplementation(() => elapsed);
   vi.spyOn(provider, 'sleep').mockImplementation(async (ms) => {

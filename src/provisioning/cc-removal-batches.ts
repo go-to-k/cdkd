@@ -11,6 +11,8 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_11 } from './cc-top-level-removals-batch-11
 import { CC_TOP_LEVEL_REMOVALS_BATCH_11B } from './cc-top-level-removals-batch-11b.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_12 } from './cc-top-level-removals-batch-12.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_13 } from './cc-top-level-removals-batch-13.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_14 } from './cc-top-level-removals-batch-14.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_14B } from './cc-top-level-removals-batch-14b.js';
 
 export const LATER_REMOVAL_BATCHES = [
   CC_TOP_LEVEL_REMOVALS_BATCH_2,
@@ -26,4 +28,6 @@ export const LATER_REMOVAL_BATCHES = [
   CC_TOP_LEVEL_REMOVALS_BATCH_11B,
   CC_TOP_LEVEL_REMOVALS_BATCH_12,
   CC_TOP_LEVEL_REMOVALS_BATCH_13,
+  CC_TOP_LEVEL_REMOVALS_BATCH_14,
+  CC_TOP_LEVEL_REMOVALS_BATCH_14B,
 ] as const;

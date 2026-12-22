@@ -107,7 +107,9 @@ export function findRevertUnbaselinedAwsKeys(
     );
   }
 
-  return [...missing].sort();
+  return [...missing]
+    .filter((path) => !verbatimKeys.some((key) => path.startsWith(`${key}.`)))
+    .sort();
 }
 
 function collectMissingPaths(
@@ -158,6 +160,35 @@ function isKeyedList(value: unknown): value is Array<{ Key: string }> {
 
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The paths below `topLevelKey` of the documents nested in it. */
+export function nestedVerbatimPaths(
+  verbatimKeys: readonly string[],
+  topLevelKey: string
+): string[][] {
+  return verbatimKeys
+    .filter((key) => key.startsWith(`${topLevelKey}.`))
+    .map((key) => key.split('.').slice(1));
+}
+
+/** `merged` with each document at `paths` as `desired` holds it, so no added key survives. */
+export function withNestedVerbatim(
+  merged: unknown,
+  desired: unknown,
+  paths: readonly string[][]
+): unknown {
+  let out = merged;
+  for (const [segment, ...rest] of paths) {
+    if (segment === undefined || !isPlainRecord(out) || !isPlainRecord(desired)) continue;
+    if (!hasOwnKey(desired, segment)) continue;
+    const value =
+      rest.length === 0
+        ? desired[segment]
+        : withNestedVerbatim(out[segment], desired[segment], [rest]);
+    out = { ...out, [segment]: value };
+  }
+  return out;
 }
 
 /**

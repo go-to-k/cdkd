@@ -1,3 +1,4 @@
+import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -40,7 +41,8 @@ export function sentDiffPaths(
   >,
   resourceType: string,
   recordedProperties: Record<string, unknown>,
-  sentScalarTypes?: ScalarTypeTree
+  sentScalarTypes?: ScalarTypeTree,
+  physicalId?: string
 ): string[] {
   const keys = new Set(paths.map((p) => p.split('.', 1)[0] ?? ''));
   const sentTargets: Record<string, unknown> = {};
@@ -70,7 +72,11 @@ export function sentDiffPaths(
   const listPaths = unknownListPaths(unknown);
   return calculateResourceDrift(
     withoutUnreadWriteOnlyLeaves(canonical.baseline, {}, listPaths),
-    withoutUnreadWriteOnlyLeaves(canonical.aws, {}, listPaths),
+    withoutUnreadWriteOnlyLeaves(
+      withoutEfsAddedResource(resourceType, canonical.baseline, canonical.aws, physicalId),
+      {},
+      listPaths
+    ),
     {
       ignorePaths: unknown,
       unionWalkObjects: true,
