@@ -832,6 +832,38 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(result.leftUnsettledItems).toEqual({ [path(EAST)]: ['-'], [path(WEST)]: [] });
   });
 
+  it('an update that fails later does not name a removal that finished', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '5-10');
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (command.constructor.name === 'UpdateTimeToLiveCommand') throw denied();
+      return answer(command, region);
+    });
+    const attempted = new Map<string, readonly string[]>();
+    const ttl = { TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } };
+    await expect(
+      update({ ...template(fixed(9)), ...ttl }, template(scaled(5, 10)), {
+        markAttempted: (path, items) => attempted.set(path, items),
+      })
+    ).rejects.toThrow();
+    expect(aws.targets.has(`${WEST} table Read`)).toBe(false);
+    expect([...attempted.keys()].filter((path) => path.includes('ScalableTargets'))).toEqual([]);
+  });
+
+  it('a Delete of a replica names its targets before it is sent', async () => {
+    twoRegions();
+    const named = new Set<string>();
+    const answer = mockSend.getMockImplementation()!;
+    let before: string[] = [];
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (JSON.stringify(command.input).includes('"Delete"')) before = [...named];
+      return answer(command, region);
+    });
+    await update(template(), template(fixed(9)), { markAttempted: (path) => void named.add(path) });
+    expect(before).toEqual(['Replicas.ScalableTargets.us-west-2.All']);
+  });
+
   it('an update that fails later still hands over what AWS refused', async () => {
     twoRegions();
     aws.targets.set(`${WEST} table Write`, '3-6');
@@ -1007,9 +1039,6 @@ describe('a stop between the two writes of one target', () => {
       })
     ).rejects.toThrow('timed out');
     const path = 'Replicas.ScalableTargets.us-west-2.Read';
-    // The record of a timed-out update is saved before its work ends; a register in flight
-    // cannot be named yet, for AWS may refuse it.
-    expect(attempted.has(path)).toBe(first === 'DeleteScalingPolicy');
     await expect(work).rejects.toThrow();
     expect(attempted.get(path)).toEqual(['-']);
     expect(sent).not.toContain(`${second} ${WEST} table Read`);

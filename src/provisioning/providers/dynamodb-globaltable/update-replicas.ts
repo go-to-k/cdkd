@@ -143,15 +143,14 @@ export async function updatePhaseReplicas(
       );
     }
 
-    markUnsettled('Replicas');
-    throwIfDeadlineExpired();
-    await this.dynamoDBClient.send(
-      new UpdateTableCommand({
-        TableName: physicalId,
-        ReplicaUpdates: [{ Delete: { RegionName: region } }],
-      })
-    );
     await removeReplicaTargets(region, async () => {
+      throwIfDeadlineExpired();
+      await this.dynamoDBClient.send(
+        new UpdateTableCommand({
+          TableName: physicalId,
+          ReplicaUpdates: [{ Delete: { RegionName: region } }],
+        })
+      );
       await this.waitForReplicaGone(
         physicalId,
         region,

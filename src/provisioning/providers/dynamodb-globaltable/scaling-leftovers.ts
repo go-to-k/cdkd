@@ -78,18 +78,17 @@ function removedReplicaPath(region: string): string {
   return `Replicas.ScalableTargets.${region}.All`;
 }
 
-/** Said before the work: past `--resource-timeout` the record is saved before the work ends. */
-function oweIfUpdateFails(key: string, path: string, name: string): void {
-  markUnsettled(key);
-  markAttemptedItems(path, [name]);
-}
-
-/** After the Delete of a replica: whatever ends this early, its targets are still to be removed. */
+/**
+ * Around the Delete of a replica: whatever ends this early, its targets are still to be removed.
+ * Named first, for past `--resource-timeout` the record is saved before this ends. A retry skips
+ * the name while the replica is there.
+ */
 export async function removeReplicaTargets(
   region: string,
   run: () => Promise<void>
 ): Promise<void> {
-  oweIfUpdateFails('Replicas', removedReplicaPath(region), TABLE);
+  markUnsettled('Replicas');
+  markAttemptedItems(removedReplicaPath(region), [TABLE]);
   try {
     await run();
   } catch (error) {
@@ -130,7 +129,6 @@ export async function applyRegionalTarget(
       leaveUnsettled(key);
     }
   };
-  if (settings === undefined && previous) oweIfUpdateFails(key, path, name);
   try {
     const outcome = await provider.applyAutoScalingDiff(
       physicalId,
