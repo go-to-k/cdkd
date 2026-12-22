@@ -295,7 +295,8 @@ export class RdsAuroraStack extends cdk.Stack {
     });
     const upgradeCluster = new rds.CfnDBCluster(this, 'UpgradeCluster', {
       engine: 'aurora-postgresql',
-      engineVersion: isUpdate ? '17.9' : '16.13',
+      // RDS rolls back 16.13 -> 17.9 itself: pg_upgrade fails on `pg_attver`, under CloudFormation too.
+      engineVersion: isUpdate ? '17.12' : '16.13',
       dbClusterParameterGroupName: isUpdate
         ? 'default.aurora-postgresql17'
         : 'default.aurora-postgresql16',

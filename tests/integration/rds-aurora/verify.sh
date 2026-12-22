@@ -1201,7 +1201,7 @@ echo "    OK: phase 2: dropping BacktrackWindow kept 7200 s, dropping EnableLoca
 UPGRADE_2=""
 for _ in $(seq 1 120); do
   UPGRADE_2=$(upgrade_state) || { echo "FAIL: #5639: describing the UpgradeCluster or its writer failed" >&2; exit 1; }
-  case "${UPGRADE_2}" in "available 17.9 available "*" in-sync") break ;; esac
+  case "${UPGRADE_2}" in "available 17.12 available "*" in-sync") break ;; esac
   # A failed upgrade rolls back to `available` and says so only in events. Fail fast; a throttled
   # read just waits on.
   if ! UPGRADE_EVENTS=$(aws rds describe-events --source-type db-cluster --source-identifier "${UPGRADE_CLUSTER_ID}" \
@@ -1216,18 +1216,18 @@ for _ in $(seq 1 120); do
   fi
   sleep 30
 done
-if [ "${UPGRADE_2}" != "available 17.9 available ${UPGRADE_PARAMS17} in-sync" ]; then
-  echo "FAIL: #5639: phase 2: UpgradeCluster [status, version, writer status, writer parameter group, apply status] is '${UPGRADE_2}', want 'available 17.9 available ${UPGRADE_PARAMS17} in-sync' (ModifyDBCluster did not carry DBInstanceParameterGroupName beside the engine upgrade)" >&2
+if [ "${UPGRADE_2}" != "available 17.12 available ${UPGRADE_PARAMS17} in-sync" ]; then
+  echo "FAIL: #5639: phase 2: UpgradeCluster [status, version, writer status, writer parameter group, apply status] is '${UPGRADE_2}', want 'available 17.12 available ${UPGRADE_PARAMS17} in-sync' (ModifyDBCluster did not carry DBInstanceParameterGroupName beside the engine upgrade)" >&2
   exit 1
 fi
 UPGRADE_STATE_2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) \
   || { echo "FAIL: #5639: could not read the state file" >&2; exit 1; }
 UPGRADE_RECORD_2=$(echo "${UPGRADE_STATE_2}" | jq -r '.resources.UpgradeCluster | "\(.provisionedBy // "sdk") \(.properties.EngineVersion // "absent") \(.properties.DBInstanceParameterGroupName // "absent")"')
-if [ "${UPGRADE_RECORD_2}" != "sdk 17.9 ${UPGRADE_PARAMS17}" ]; then
-  echo "FAIL: #5639: phase 2: UpgradeCluster record [provisionedBy, EngineVersion, DBInstanceParameterGroupName] is '${UPGRADE_RECORD_2}', want 'sdk 17.9 ${UPGRADE_PARAMS17}'" >&2
+if [ "${UPGRADE_RECORD_2}" != "sdk 17.12 ${UPGRADE_PARAMS17}" ]; then
+  echo "FAIL: #5639: phase 2: UpgradeCluster record [provisionedBy, EngineVersion, DBInstanceParameterGroupName] is '${UPGRADE_RECORD_2}', want 'sdk 17.12 ${UPGRADE_PARAMS17}'" >&2
   exit 1
 fi
-echo "    OK: phase 2: UpgradeCluster upgraded to 17.9 and its writer took ${UPGRADE_PARAMS17} (#5639)"
+echo "    OK: phase 2: UpgradeCluster upgraded to 17.12 and its writer took ${UPGRADE_PARAMS17} (#5639)"
 
 ENGINE_AZ_RECORD_2=$(echo "${ENGINE_5639_STATE}" | jq -r '.resources.EngineCluster | "\(.physicalId // "") \(.provisionedBy // "sdk") \(.properties.EngineMode // "absent") \(if .properties | has("AvailabilityZones") then "declared" else "absent" end)"')
 if [ "${ENGINE_AZ_RECORD_2}" != "${ENGINE_AZ_CLUSTER_ID} sdk provisioned declared" ]; then
