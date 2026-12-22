@@ -27,6 +27,7 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 import { getStackRecords } from '../../deployment/stack-records-scope.js';
 import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import { definedAttributes } from '../attribute-map.js';
@@ -113,7 +114,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
   policyWait = {
     pollIntervalMs: 2_000,
     timeoutMs: 300_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   constructor() {
