@@ -93,7 +93,10 @@ export function startRotatedCredentialMacs(
       op.newCredentialMacs = recorded;
       op.newCredentialMacBinding = binding;
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      if (pending.get(op) === done) pending.delete(op);
+    });
   pending.set(op, done);
 }
 

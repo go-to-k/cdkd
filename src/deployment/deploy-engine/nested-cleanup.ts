@@ -67,10 +67,7 @@ export async function runCleanupPhase(
       ? []
       : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host);
   if (removals !== undefined && sendable.length < carried.length) {
-    holdRemovalsOfKeptRows(
-      carried.filter((entry) => !sendable.includes(entry)),
-      removals
-    );
+    holdRemovalsOfKeptRows(keptRowsOf(carried, sendable), removals);
   }
   const retryCarried =
     sendable.length === 0
@@ -105,6 +102,22 @@ export async function runCleanupPhase(
 function recordDependencies(entry: SupersededResourceRecord): string[] {
   const deps: unknown = entry.state.dependencies;
   return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
+}
+
+const rowKey = (entry: SupersededResourceRecord): string =>
+  JSON.stringify([entry.logicalId, entry.state.resourceType, entry.state.physicalId]);
+
+/**
+ * The carried rows the cleanup keeps. A row released from its credential hold comes back as a new
+ * object, so rows compare by resource, not reference.
+ * @internal exported for tests
+ */
+export function keptRowsOf(
+  carried: readonly SupersededResourceRecord[],
+  sendable: readonly SupersededResourceRecord[]
+): SupersededResourceRecord[] {
+  const sent = new Set(sendable.map(rowKey));
+  return carried.filter((entry) => !sent.has(rowKey(entry)));
 }
 
 /**
@@ -458,10 +471,7 @@ function sameRecord(
 
 export const PERSIST_DROPPED_ATTEMPTS = 4;
 
-/**
- * The saved row's hold after this cleanup's proofs: only ever narrowed, to the holders the cleanup
- * left, or dropped when it proved every one off; any other row's hold is left as saved.
- */
+/** The saved row's hold after this cleanup's proofs: only narrowed, or dropped once all are proven. */
 function narrowedHold(
   saved: SupersededResourceRecord['heldForCredentialReaders'],
   cleaned: SupersededResourceRecord

@@ -1887,11 +1887,14 @@ does not change it.
 
 At each later deploy's cleanup (only when such an entry exists), each holder is
 proven off the copy, concurrently, by the first of: an in-place update this
-deploy completed on the same physical id and type whose provider declared it
-wrote the value whole at the holder's position, and whose sent value there
-MACs unequal to the credential or is absent (one KMS call per such write; an
-undeclared write, a Cloud Control `remove`, a holder with no position or a
-nested stack row proves nothing); a verbatim read whose MAC differs twice;
+deploy completed on the same physical id and type through an audited SDK
+whole write covering the holder's position (Lambda `Environment`, SSM
+`Value`, Secrets Manager `SecretString`), whose whole template value reads no
+dynamic reference, cross-stack value, producer or other holder, and whose
+sent value at the position MACs unequal or is absent under a present plain
+object (one KMS call per such holder with a sent string, none for an absent
+one; a Cloud Control write, a holder with no position or a nested stack row
+proves nothing); a verbatim read whose MAC differs twice;
 AWS reporting the holder gone on two reads of its recorded route (a mix of
 the two answers proves nothing). A `mayStillApply` holder is proven only by a
 write or by being gone. A proven holder is removed from the saved entry, and

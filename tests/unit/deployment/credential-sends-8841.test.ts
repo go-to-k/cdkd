@@ -1,8 +1,7 @@
 /**
  * go-to-k/cdkd#8841: a completed in-place update proves a held credential copy's holder off it only
- * when its provider declared it wrote the holder's position whole AND the value it sent there MACs
- * unequal to the held credential (or is absent). An undeclared write, a pathless holder, another
- * type, and every key a provider or cdkd left unsent prove nothing.
+ * on an audited SDK whole write covering the holder's position, from a template value that reads
+ * no dynamic reference, producer or holder, whose sent leaf MACs unequal (or is absent).
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
@@ -19,6 +18,7 @@ vi.mock('../../../src/deployment/rotated-credential-macs.js', async (importOrigi
 });
 
 import { recordCompletedSend, sentOver } from '../../../src/deployment/deploy-engine/credential-sends.js';
+import { attachSentValues } from '../../../src/provisioning/sent-whole-values.js';
 import { recordUnsentCredentialUpdates } from '../../../src/deployment/create-only-credential-reads.js';
 
 const TYPE = 'AWS::Lambda::Function';
@@ -62,12 +62,14 @@ function engineWith(holders: object[], options: { kept?: Set<string>; held?: boo
 
 const sentWith = (k: unknown) => ({ Environment: { Variables: k === undefined ? {} : { K: k } } });
 
+// By default the template spells the sent values as literals, on the SDK route.
 function record(
   engine: ReturnType<typeof engineWith>,
   wrote: string[][] | undefined,
   sent: Record<string, unknown>,
   extra: Record<string, unknown> = {},
-  resourceType = TYPE
+  resourceType = TYPE,
+  source: { template?: unknown; route?: 'sdk' | 'cc-api' } = {}
 ): void {
   recordCompletedSend(
     engine as never,
@@ -76,7 +78,11 @@ function record(
     resourceType,
     'fn-1',
     { ...(wrote !== undefined && { wroteWholeValuesAt: wrote }), ...extra },
-    sent
+    {
+      properties: sent,
+      templateProperties: 'template' in source ? source.template : sent,
+      route: source.route ?? 'sdk',
+    }
   );
 }
 
@@ -124,6 +130,119 @@ describe('the completed-send ledger (#8841)', () => {
     const engine = engineWith([h]);
     record(engine, [['Environment']], sentWith(value));
     expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  it.each([
+    ['an absent leaf', undefined],
+    ['a value MACing unequal', 'K3'],
+  ])('%s proves nothing on the Cloud Control route (a patch can merge)', async (_label, value) => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    record(engine, [['Environment']], sentWith(value), {}, TYPE, { route: 'cc-api' });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+    expect(macCalls).toEqual([]);
+  });
+
+  it.each([
+    ['an absent leaf', undefined],
+    ['a value MACing unequal', 'K3'],
+  ])('%s proves nothing for a type whose write is not audited whole', async (_label, value) => {
+    const type = 'AWS::CodeBuild::Project';
+    const h = holderOf({ resourceType: type });
+    const engine = engineWith([h]);
+    record(engine, [['Environment']], sentWith(value), {}, type);
+    expect(await sentOver(engine as never, h, { ...ID, resourceType: type })).toBe(false);
+  });
+
+  it('a position outside the audited member proves nothing, though declared written', async () => {
+    const h = holderOf({ path: ['Description'], properties: ['Description'] });
+    const engine = engineWith([h]);
+    record(engine, [['Description']], { Description: 'K3' });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  it('the key moved to a new variable read through a dynamic reference keeps the holder', async () => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    const template = {
+      Environment: { Variables: { K2: '{{resolve:secretsmanager:arn:secret:SecretString}}' } },
+    };
+    record(engine, [['Environment']], { Environment: { Variables: { K2: 'K2' } } }, {}, TYPE, { template });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  it('a type mismatch on the way to the position is unknown, not absent', async () => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    record(engine, [['Environment']], { Environment: { Variables: 'flat' } });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  it('a missing parent is unknown, not absent', async () => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    record(engine, [['Environment']], { Environment: {} });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  describe('a Secret whose SecretString was generated', () => {
+    const SECRET = 'AWS::SecretsManager::Secret';
+    const at = { logicalId: 'Fn', physicalId: 'fn-1', resourceType: SECRET };
+    const sentGenerated = (engine: ReturnType<typeof engineWith>, value: string, generate: unknown) =>
+      recordCompletedSend(
+        engine as never,
+        'S',
+        'Fn',
+        SECRET,
+        'fn-1',
+        attachSentValues({ wroteWholeValuesAt: [['SecretString']] }, { SecretString: value }),
+        { properties: { Name: 's' }, templateProperties: { Name: 's', GenerateSecretString: generate }, route: 'sdk' }
+      );
+
+    it('MACs the value the provider sent, not the input bag', async () => {
+      const h = holderOf({ resourceType: SECRET, path: ['SecretString'], properties: ['SecretString'] });
+      const engine = engineWith([h]);
+      sentGenerated(engine, 'generated', { PasswordLength: 32 });
+      expect(await sentOver(engine as never, h, at)).toBe(true);
+      expect(macCalls.map((c) => c.value)).toEqual(['generated']);
+    });
+
+    it('a generate template embedding the producer proves nothing', async () => {
+      const h = holderOf({ resourceType: SECRET, path: ['SecretString'], properties: ['SecretString'] });
+      const engine = engineWith([h]);
+      const generate = {
+        SecretStringTemplate: { 'Fn::Join': ['', ['{"k":"', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, '"}']] },
+        GenerateStringKey: 'p',
+      };
+      sentGenerated(engine, '{"k":"K2","p":"x"}', generate);
+      expect(await sentOver(engine as never, h, at)).toBe(false);
+    });
+  });
+
+  it.each([
+    ['a dynamic reference (a JSON secret embedding the key)', '{{resolve:secretsmanager:Creds:SecretString}}'],
+    ['a GetAtt of the producer', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }],
+    ['a Ref of another holder', { Ref: 'Secret' }],
+    ['a Sub naming another holder', { 'Fn::Sub': 'x-${Secret}' }],
+    ['a Join embedding the producer', { 'Fn::Join': ['', ['a', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }]] }],
+    ['a cross-stack read', { 'Fn::ImportValue': 'Exported' }],
+    ['a malformed reference', { Ref: ['Key'] }],
+  ])('a value sent from %s proves nothing, though its MAC differs', async (_label, expression) => {
+    const h = holderOf();
+    const other = holderOf({ logicalId: 'Secret', physicalId: 'arn:s', path: ['SecretString'] });
+    const engine = engineWith([h, other]);
+    const template = { Environment: { Variables: { K: expression } } };
+    record(engine, [['Environment']], sentWith('{"secretAccessKey":"K2"}'), {}, TYPE, { template });
+    expect(await sentOver(engine as never, h, ID)).toBe(false);
+    expect(macCalls).toEqual([]);
+  });
+
+  it('a value from a reference to an unrelated resource is checked by its MAC', async () => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    const template = { Environment: { Variables: { K: { 'Fn::GetAtt': ['Queue', 'Arn'] } } } };
+    record(engine, [['Environment']], sentWith('arn:queue'), {}, TYPE, { template });
+    expect(await sentOver(engine as never, h, ID)).toBe(true);
   });
 
   it('a holder with no position is never proven by a write', async () => {

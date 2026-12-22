@@ -61,7 +61,7 @@ export function recordKeep(
 }
 
 export function keepRemedy(held: HeldCredentialReaders | undefined, verifiable: boolean): string {
-  if (held !== undefined) return safeMsg`${heldCopyRemedy()}.`;
+  if (held !== undefined) return safeMsg`${heldCopyRemedy(held.holders)}.`;
   return verifiable
     ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
     : safeMsg`${UNVERIFIED_COPY_REMEDY}.`;

@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { removalCleanup } from '../../../src/deployment/deploy-engine/execute/cleanup-removals.js';
-import { holdRemovalsOfKeptRows, runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
+import { holdRemovalsOfKeptRows, keptRowsOf, runCleanupPhase } from '../../../src/deployment/deploy-engine/nested-cleanup.js';
 import { retainedReferences } from '../../../src/analyzer/implicit-delete-deps.js';
 import {
   type CarriedOldCopy,
@@ -685,5 +685,22 @@ describe('the cleanup pass as one DagExecutor run (go-to-k/cdkd#7209)', () => {
       expect(provider.delete).not.toHaveBeenCalled();
       expect(host.supersededResources).toEqual([held]);
     });
+  });
+});
+
+describe('keptRowsOf (go-to-k/cdkd#8841)', () => {
+  const row = (logicalId: string, physicalId: string) =>
+    ({ logicalId, supersededAt: 1, state: { physicalId, resourceType: 'AWS::IAM::AccessKey', properties: {} } }) as never;
+
+  it('a row released from its hold (a new object) is not kept beside a still-held one', () => {
+    const released = row('A', 'AKIAA');
+    const held = row('B', 'AKIAB');
+    const copy = { ...(released as object), heldForCredentialReaders: undefined } as never;
+    expect(keptRowsOf([released, held], [copy])).toEqual([held]);
+  });
+
+  it('another resource of the same logical id is still kept', () => {
+    const a = row('A', 'AKIA1');
+    expect(keptRowsOf([a], [row('A', 'AKIA2')])).toEqual([a]);
   });
 });

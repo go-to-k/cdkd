@@ -258,9 +258,17 @@ export async function finishReverseReplacement(
       finalSnapshotIdentifier: supersededFinalSnapshot,
     }),
   };
-  const holdFor = (held: HeldCredentialReaders | undefined): void => {
-    if (held !== undefined)
+  // The first save's holders are provisional: the final keep replaces them with the readers
+  // still on the copy once their reverts ran.
+  let finalHold: HeldCredentialReaders | undefined;
+  const holdFor = (held: HeldCredentialReaders | undefined, final = false): void => {
+    if (final) {
+      finalHold = held === undefined ? finalHold : mergeHolds(finalHold, held);
+      if (finalHold === undefined) delete superseded.heldForCredentialReaders;
+      else superseded.heldForCredentialReaders = finalHold;
+    } else if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
+    }
   };
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
@@ -410,13 +418,20 @@ export async function finishReverseReplacement(
   const keptRemedyPlain = recordSuperseded
     ? supersededKeptRemedy('not-sent')
     : UNVERIFIED_COPY_REMEDY;
-  const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
-    holdFor(held);
-    // Holders added after the entry's first save are persisted before anything else runs.
-    if (held !== undefined && recordSuperseded) await afterOp?.(op.logicalId);
+  const keep = async (
+    reason: string,
+    held?: HeldCredentialReaders,
+    final = false
+  ): Promise<void> => {
+    const before = superseded.heldForCredentialReaders;
+    holdFor(held, final);
+    // A changed hold is persisted before anything else runs.
+    if (superseded.heldForCredentialReaders !== before && recordSuperseded) {
+      await afterOp?.(op.logicalId);
+    }
     const keptRemedy =
       verifiable && superseded.heldForCredentialReaders !== undefined
-        ? heldCopyRemedy()
+        ? heldCopyRemedy(superseded.heldForCredentialReaders.holders)
         : keptRemedyPlain;
     logger.warn(
       mask(

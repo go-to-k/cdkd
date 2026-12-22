@@ -5,7 +5,11 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { writeRollbackJournalSegment } from '../../../src/deployment/deploy-engine/rollback/journal-write.js';
 import { startForceQuitFlushes } from '../../../src/deployment/force-quit-journal.js';
-import { startRotatedCredentialMacs } from '../../../src/deployment/rotated-credential-macs.js';
+import {
+  hasPendingCredentialMacs,
+  settleRotatedCredentialMacs,
+  startRotatedCredentialMacs,
+} from '../../../src/deployment/rotated-credential-macs.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import type {
@@ -107,6 +111,18 @@ describe('the journal write and a pending credential MAC (#8841)', () => {
     ).resolves.toBe(true);
     expect(interrupted).not.toHaveBeenCalled();
     expect(appended).toHaveLength(1);
+  });
+
+  it('a MAC that settled is no longer pending: the write never asks whether the user interrupted', async () => {
+    const interrupted = vi.fn(() => false);
+    const { op, deps, answer, appended } = harness(interrupted);
+    expect(hasPendingCredentialMacs([op])).toBe(true);
+    answer();
+    await settleRotatedCredentialMacs([op]);
+    expect(hasPendingCredentialMacs([op])).toBe(false);
+    await expect(writeRollbackJournalSegment(deps, 'S', [op], [], 'no-rollback-failure', false)).resolves.toBe(true);
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(appended[0]!.operations[0]!.newCredentialMacs?.['SecretAccessKey']).toMatch(/^kms-hmac-sha256:/);
   });
 
   it('an interrupted run writes at once, without the pending MAC', async () => {

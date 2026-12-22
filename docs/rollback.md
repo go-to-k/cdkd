@@ -167,11 +167,14 @@ things are outside its reach:
   A kept copy stays in state with the readers that may hold it. While it is
   held, each later `cdkd deploy` reads those readers again the same way
   (`GenerateMac` included) and deletes the copy once every reader is proven
-  off it: that deploy completed an update whose provider reports it wrote the
-  reader's value whole where the secret sits (an SSM parameter's `Value`, a
-  Secrets Manager secret's `SecretString` when it is sent, a Lambda function's
-  `Environment`, or the paths a Cloud Control patch replaced) and the value it
-  sent there is not the key (checked against the keyed MAC), a verbatim read
+  off it: that deploy completed an update through cdkd's own provider that
+  wrote the reader's value whole where the secret sits (an SSM parameter's
+  `Value`, a Secrets Manager secret's `SecretString` when it is sent, or a
+  Lambda function's `Environment`; a Cloud Control update never counts, since
+  its patch can merge), the template builds that whole value from no
+  `{{resolve:...}}` reference, cross-stack read, or reference to the key or
+  another of its readers, and the value sent where the key sat is not the key
+  (checked against the keyed MAC) or is gone from it; a verbatim read
   shows another value twice, or AWS reports the reader gone on two reads. A
   reader proven off is dropped from the copy's record, so readers can move off
   in separate deploys. A reader whose failed update may still be landing is
@@ -179,7 +182,12 @@ things are outside its reach:
   readers. Rotating again does not work while it is held: the user then holds
   two keys, IAM's limit, and `cdkd deploy` refuses to update a reader that
   still reads the key. So change each named reader to stop reading the key and
-  deploy, which deletes the kept key; then rotate again. A reader you remove
+  deploy, which deletes the kept key; then rotate again. A reader cdkd knows
+  only as reading the key somewhere in a property (built into a longer string,
+  or recorded by an older cdkd) cannot be proven off by a rewrite: the warning
+  names it, and the way out is to remove that reader (the deploy after deletes
+  the kept key) or delete the key in IAM. The same holds for a reader on the
+  Cloud Control route. A reader you remove
   from the template counts as gone from the deploy after the one that removed
   it. Or delete the kept key in IAM yourself: the next deploy finds it gone and
   drops it from state without a delete. A reader cdkd cannot check (a parent

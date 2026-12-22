@@ -1,6 +1,8 @@
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { journaledCredentialReads } from '../credential-reads.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { shownLogicalId } from './messages.js';
+import { provableByWrite } from '../credential-whole-writes.js';
 import { mentionsMask, recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import type {
   HeldCredentialHolder,
@@ -9,15 +11,35 @@ import type {
 } from '../../types/state.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
-/** The remedy a kept copy held for its credential readers names; no trailing period. */
-export function heldCopyRemedy(): string {
+/** The holders no write can prove off: no position, or no audited SDK whole write. */
+function unprovableHolders(holders: readonly unknown[]): string[] {
+  const names = new Set<string>();
+  for (const holder of holders) {
+    const { logicalId } = (holder ?? {}) as { logicalId?: unknown };
+    if (typeof logicalId === 'string' && !provableByWrite(holder)) names.add(logicalId);
+  }
+  return [...names].sort();
+}
+
+/** The remedy a kept copy held for `holders` names, per kind of holder; no trailing period. */
+export function heldCopyRemedy(holders: readonly unknown[]): string {
   const deploy = proseQuoted(cdkdRemedy('cdkd deploy'), '`');
-  return (
-    `cdkd keeps it in state. Change each reader named so it no longer reads the key and run ` +
-    `${deploy}: a deploy that rewrites each reader, or finds it gone, deletes the kept key (a ` +
-    `reader you remove counts from the deploy after its removal); then rotate the key again for ` +
-    `a new secret. Or delete the kept key in IAM yourself, and the next deploy drops it`
-  );
+  const iam = 'Or delete the kept key in IAM yourself, and the next deploy drops it';
+  const unprovable = unprovableHolders(holders);
+  const rewrite =
+    `Change each reader named so it no longer reads the key and run ${deploy}: a deploy that ` +
+    `rewrites each reader, or finds it gone, deletes the kept key (a reader you remove counts ` +
+    `from the deploy after its removal); then rotate the key again for a new secret`;
+  if (unprovable.length === 0) return `cdkd keeps it in state. ${rewrite}. ${iam}`;
+  const names = unprovable.map(shownLogicalId).join(', ');
+  const one = unprovable.length === 1;
+  const remove =
+    `no update cdkd can check proves ${names} off the key: remove ` +
+    `${one ? 'that reader' : 'those readers'} and run ${deploy}, and the deploy after deletes ` +
+    `the kept key`;
+  return holders.some(provableByWrite)
+    ? `cdkd keeps it in state. ${rewrite}; ${remove}. ${iam}`
+    : `cdkd keeps it in state; ${remove}. ${iam}`;
 }
 
 /**
@@ -60,6 +82,8 @@ export function credentialHoldFor(
     unconfirmed?: ReadonlySet<string>;
     /** Whether a reader's failed update may still land after the rollback. */
     mayStillApply?: (failed: FailedOperation | undefined) => boolean;
+    /** The segment's completed ops: a completed reader's journaled positions. */
+    completed?: readonly CompletedOperation[];
   } = {}
 ): HeldCredentialReaders | undefined {
   const attributes = createOnlyCredentialAttributesOf(target.resourceType);
@@ -79,10 +103,14 @@ export function credentialHoldFor(
       ...(provisionedBy !== undefined && { provisionedBy }),
       ...(readers.mayStillApply?.(failed) === true && { mayStillApply: true as const }),
     };
+    // Positions come only from the journaled template reads, never from a masked recorded leaf.
+    const completed =
+      failed === undefined ? readers.completed?.find((op) => op.logicalId === id) : undefined;
+    const journaled = failed ?? completed;
     const reads =
-      failed === undefined
+      journaled === undefined
         ? undefined
-        : journaledCredentialReads(failed)?.filter((read) => read.producer === target.logicalId);
+        : journaledCredentialReads(journaled)?.filter((read) => read.producer === target.logicalId);
     if (reads !== undefined) {
       return reads.map((read) => {
         const property = read.property ?? read.path?.[0];

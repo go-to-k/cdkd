@@ -209,6 +209,8 @@ export interface CompletedOperation {
   newCredentialMacBinding?: CredentialMacBinding | undefined;
   /** Names of this stack's Outputs that read the new copy's credential (a parent stack may hold it). */
   newCredentialOutputReads?: string[] | undefined;
+  /** Where its template reads a credential this deploy rotated, positions only. ADDITIVE. */
+  credentialReads?: CredentialRead[] | undefined;
 }
 
 /**

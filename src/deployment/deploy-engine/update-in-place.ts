@@ -377,7 +377,11 @@ export async function updateInPlace(
         resourceType,
         currentResource.physicalId,
         result,
-        removal.properties
+        {
+          properties: removal.properties,
+          templateProperties: template?.Resources?.[logicalId]?.Properties,
+          route: updateDecision.provisionedBy,
+        }
       );
     }
     engine.unsettledMarks.delete(logicalId);

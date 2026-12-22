@@ -37,6 +37,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+const readScans = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../../../src/deployment/credential-reads.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/credential-reads.js')>();
+  return {
+    ...actual,
+    credentialReadsOf: (...args: Parameters<typeof actual.credentialReadsOf>) => {
+      readScans.count++;
+      return actual.credentialReadsOf(...args);
+    },
+  };
+});
 
 /** HMAC-SHA256 under a local key, standing in for kms:GenerateMac. */
 const kms = vi.hoisted(() => ({
@@ -141,6 +152,22 @@ const READERS: Record<string, ReaderSpec> = {
     desired: { Name: '/app/c', Type: 'String', Value: { 'Fn::If': ['Never', GETATT, 'plain'] } },
     prior: { Name: '/app/c', Type: 'String', Value: 'plain-old' },
   },
+  /** A reader whose update succeeds: a completed reader of the rotated key. */
+  Ok: {
+    type: 'AWS::SSM::Parameter',
+    physicalId: '/app/ok',
+    leaf: 'Value',
+    desired: { Name: '/app/ok', Type: 'String', Value: GETATT },
+    prior: { Name: '/app/ok', Type: 'String', Value: SECRET_MASK },
+  },
+  /** A resource reading no key, whose update succeeds. */
+  Plain: {
+    type: 'AWS::SSM::Parameter',
+    physicalId: '/app/plain',
+    leaf: 'Value',
+    desired: { Name: '/app/plain', Type: 'String', Value: 'new' },
+    prior: { Name: '/app/plain', Type: 'String', Value: 'old' },
+  },
   Joined: {
     type: 'AWS::SecretsManager::Secret',
     physicalId: 'arn:joined',
@@ -199,7 +226,9 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         logicalId === 'Key'
           ? // An in-place update keeps its id; the plaintext stands in for a pre-#8832 record's.
             Promise.resolve({ physicalId: 'AKIAOLDEXAMPLE', wasReplaced: false, attributes: { SecretAccessKey: NEW } })
-          : Promise.reject(new Error('RequestTimeout after apply'))
+          : logicalId === 'Ok' || logicalId === 'Plain'
+            ? Promise.resolve({ physicalId: `/app/${logicalId.toLowerCase()}`, wasReplaced: false, attributes: {} })
+            : Promise.reject(new Error('RequestTimeout after apply'))
       ),
       delete: vi.fn().mockResolvedValue(undefined),
       getAttribute: vi.fn(),
@@ -444,6 +473,15 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       kms.delayMs = 30;
       const { ops } = await journaled(['Param']);
       expect(ops[0]!.newCredentialMacs?.['SecretAccessKey']).toMatch(/^kms-hmac-sha256:arn:aws:kms:/);
+    });
+
+    it('a completed reader of the rotated key journals its template position', async () => {
+      expect(await deploy(['Param', 'Ok'], { noRollback: true })).toBeDefined();
+      const ops = segments.flatMap((seg) => seg.operations) as CompletedOperation[];
+      expect(ops.find((op) => op.logicalId === 'Ok')?.credentialReads).toEqual([
+        { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
+      ]);
+      expect(ops.find((op) => op.logicalId === 'Key')?.credentialReads).toBeUndefined();
     });
 
     it('the key op carries a MAC and the failed reader its bare position; no plaintext', async () => {
@@ -751,6 +789,32 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(kept).not.toContain('retries the delete');
     });
 
+    it('a deploy with no rotation reads no completed op for credential reads', async () => {
+      readScans.count = 0;
+      await deploy(['Plain'], { noRollback: true, rotate: false });
+      const ops = segments.flatMap((seg) => seg.operations) as CompletedOperation[];
+      expect(provider.update.mock.calls.some((c) => c[0] === 'Plain')).toBe(true);
+      expect(ops.every((op) => op.credentialReads === undefined)).toBe(true);
+      expect(readScans.count).toBe(0);
+    });
+
+    it("a completed reader's journaled position reaches the kept copy's holder", async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      laterReader(ops, state);
+      ops[0]!.credentialReads = [
+        { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
+      ];
+      const { host } = snapshottingHost();
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      const entry = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      const later = entry?.heldForCredentialReaders?.holders.find((h) => h.logicalId === 'Later');
+      expect(later?.path).toEqual(['Value']);
+    });
+
     it('a force quit right after the first save: the next deploy still keeps the copy for Later', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       await oldKeyGone(ops);
@@ -816,6 +880,51 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(deletedNewKey()).toBe(false);
       const kept = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
       expect(kept?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toContain('Later');
+    });
+
+    it('a reader held provisionally at the first save is dropped once its revert succeeds', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      const record = {
+        physicalId: '/app/later',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        properties: { Name: '/app/later', Type: 'String', Value: SECRET_MASK },
+        dependencies: ['Key'],
+      } as ResourceState;
+      ops.unshift({
+        logicalId: 'Later',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        physicalId: '/app/later',
+        // Before the deploy it read no key, so its revert restores a plain value.
+        previousState: { ...record, properties: { Name: '/app/later', Type: 'String', Value: 'plain-old' } },
+      } as CompletedOperation);
+      state['Later'] = record;
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((logicalId: string, ...rest: unknown[]) =>
+        logicalId === 'Later'
+          ? Promise.resolve({ physicalId: '/app/later', wasReplaced: false, attributes: {} })
+          : update(logicalId, ...rest)
+      );
+      const { host, firstRecorded } = snapshottingHost();
+      const persisted: Array<StackState['supersededResources']> = [];
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+        afterOp: () => {
+          persisted.push(structuredClone(host.supersededResources));
+        },
+      });
+      expect(deletedNewKey()).toBe(false);
+      const holdersIn = (entries: StackState['supersededResources']): string[] | undefined =>
+        entries
+          ?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')
+          ?.heldForCredentialReaders?.holders.map((h) => h.logicalId);
+      expect(holdersIn(firstRecorded[0])).toEqual(['Later', 'Param']);
+      expect(holdersIn(host.supersededResources)).toEqual(['Param']);
+      expect(holdersIn(persisted.at(-1))).toEqual(['Param']);
     });
 
     it('a re-created old key leaves the new one recorded held from its first record', async () => {

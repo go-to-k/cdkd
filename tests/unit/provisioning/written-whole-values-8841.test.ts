@@ -32,6 +32,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => ({ ...child, child: () => child }) };
 });
 
+import { sentValuesOf } from '../../../src/provisioning/sent-whole-values.js';
 import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
 import { SSMParameterProvider } from '../../../src/provisioning/providers/ssm-parameter-provider.js';
 import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
@@ -74,6 +75,29 @@ describe('providers declare only what their command wrote whole (#8841)', () => 
       );
       expect(inputOf(UpdateSecretCommand)['SecretString']).toBe('other');
       expect(result.wroteWholeValuesAt).toEqual([['SecretString']]);
+    });
+
+    it('the value it sent is attached off the result, for a check against a held key only', async () => {
+      const result = await new SecretsManagerSecretProvider().update(
+        'Secret',
+        'arn:s',
+        'AWS::SecretsManager::Secret',
+        { Name: 's', SecretString: 'other' },
+        { Name: 's', SecretString: 'held-key-value' }
+      );
+      expect(sentValuesOf(result)).toEqual({ SecretString: 'other' });
+      expect(JSON.stringify(result)).not.toContain('other');
+    });
+
+    it('sending no SecretString attaches nothing', async () => {
+      const result = await new SecretsManagerSecretProvider().update(
+        'Secret',
+        'arn:s',
+        'AWS::SecretsManager::Secret',
+        { Name: 's', Description: 'a', SecretString: 'held-key-value' },
+        { Name: 's', SecretString: 'held-key-value' }
+      );
+      expect(sentValuesOf(result)).toBeUndefined();
     });
   });
 

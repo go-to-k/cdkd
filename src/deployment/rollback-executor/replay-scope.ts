@@ -60,12 +60,12 @@ export interface NewCopyReaders {
   /** Failed readers that may hold the new copy's credential: nothing ruled it out. */
   readonly settledUnconfirmed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
-  /** Completed ops not yet reverted whose records still name the copy. */
-  readonly unreverted?: readonly string[] | undefined;
-  /** What a kept credential copy's entry must carry; absent for anything else. */
+  /** What a kept credential copy's entry must carry; `extra` is read only for such a copy. */
   readonly credentialHold?:
-    | ((extra?: readonly string[]) => HeldCredentialReaders | undefined)
+    | ((extra?: () => readonly string[]) => HeldCredentialReaders | undefined)
     | undefined;
+  /** Completed ops not yet reverted whose records still name the copy, read lazily. */
+  readonly unreverted?: (() => readonly string[]) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {

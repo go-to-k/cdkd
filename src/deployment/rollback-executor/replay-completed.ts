@@ -70,6 +70,7 @@ import {
   type LandedReaderVerdict,
 } from './landed-credential-readers.js';
 import { credentialHoldFor } from './credential-hold.js';
+import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
 
@@ -301,7 +302,9 @@ export async function replayRollbackUnbound(
     CompletedOperation,
     {
       finish: () => Promise<void>;
-      keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
+      keep:
+        | ((reason: string, held?: HeldCredentialReaders, final?: boolean) => Promise<void>)
+        | undefined;
     }
   >();
   // The split reversals whose re-create ran ahead, its new copy's delete
@@ -370,6 +373,20 @@ export async function replayRollbackUnbound(
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
       .map(([id]) => id);
   }
+  /** The completed ops `include` admits whose records still name `target`. */
+  function readersOf(
+    target: CompletedOperation,
+    include: (other: CompletedOperation) => boolean
+  ): string[] {
+    return operations
+      .filter(
+        (other) =>
+          other !== target &&
+          include(other) &&
+          revertReferences(other, stateResources).has(target.logicalId)
+      )
+      .map((other) => other.logicalId);
+  }
   /** What a delete or re-adopt arm reads before removing `target`'s copy. */
   function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
     const blocking = failedReadersOf(target);
@@ -384,27 +401,23 @@ export async function replayRollbackUnbound(
       settledLanded: landedReadersOf(target, 'landed'),
       settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
       recordSuperseded: options.onSuperseded,
-      unreverted: operations
-        .filter(
-          (other) =>
-            other !== target &&
-            !reversalRan.has(other.logicalId) &&
-            revertReferences(other, stateResources).has(target.logicalId)
-        )
-        .map((other) => other.logicalId),
+      unreverted: () => readersOf(target, (other) => !reversalRan.has(other.logicalId)),
       // A blocking reader's revert may never run: it holds the copy like a settled one.
-      credentialHold: (extra = []) =>
-        credentialHoldFor(
-          target,
-          [...new Set([...blocking, ...settled, ...extra])].sort(),
-          options.failedOperations,
-          stateResources,
-          {
-            unconfirmed: new Set(landedReadersOf(target, 'unconfirmed')),
-            mayStillApply: (failed) =>
-              failedUpdateMayLand(failed, options.failedUpdateUnsettled, stateResources),
-          }
-        ),
+      credentialHold: (extra) =>
+        createOnlyCredentialAttributesOf(target.resourceType).length === 0
+          ? undefined
+          : credentialHoldFor(
+              target,
+              [...new Set([...blocking, ...settled, ...(extra?.() ?? [])])].sort(),
+              options.failedOperations,
+              stateResources,
+              {
+                unconfirmed: new Set(landedReadersOf(target, 'unconfirmed')),
+                mayStillApply: (failed) =>
+                  failedUpdateMayLand(failed, options.failedUpdateUnsettled, stateResources),
+                completed: operations,
+              }
+            ),
     };
   }
   function readersAmong(
@@ -836,7 +849,8 @@ export async function replayRollbackUnbound(
             : credential.length > 0 && readers.blocking.length === 0
               ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
               : 'a resource that references it did not revert',
-          readers.credentialHold?.()
+          readers.credentialHold?.(),
+          true
         );
       } else {
         await pending?.finish();
@@ -857,14 +871,10 @@ export async function replayRollbackUnbound(
   for (const [op, pending] of pendingNewDeletes) {
     if (pending.keep !== undefined) {
       // Any op whose revert has not run may still read the new copy.
-      const unreverted = operations
-        .filter(
-          (other) => other !== op && revertReferences(other, stateResources).has(op.logicalId)
-        )
-        .map((other) => other.logicalId);
       await pending.keep(
         'the rollback was interrupted',
-        newCopyReaders(op, true).credentialHold?.(unreverted)
+        newCopyReaders(op, true).credentialHold?.(() => readersOf(op, () => true)),
+        true
       );
     } else await pending.finish();
   }

@@ -460,7 +460,11 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       // Fn now reads {{resolve:secretsmanager:Secret}}, which still answers the held key.
       const first = deployOf(host);
       recordCompletedSend(first, 'S', 'Fn', fn.resourceType, 'fn', { wroteWholeValuesAt: [['Environment']] }, {
-        Environment: { Variables: { K: NEW, MODE: 'b' } },
+        properties: { Environment: { Variables: { K: NEW, MODE: 'b' } } },
+        templateProperties: {
+          Environment: { Variables: { K: '{{resolve:secretsmanager:arn:secret}}', MODE: 'b' } },
+        },
+        route: 'sdk',
       });
       expect(await carriedNotHeldByConsumers(first, 'S', [held1], {}, host)).toEqual([]);
       expect(holdersIn(host)).toEqual(['Fn', 'Secret']);
@@ -468,8 +472,26 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       const carried = host.supersededResources[0]!;
       recordCompletedSend(second, 'S', 'Secret', secret.resourceType, 'arn:secret', {
         wroteWholeValuesAt: [['SecretString']],
-      }, { SecretString: OTHER });
+      }, { properties: { SecretString: OTHER }, templateProperties: { SecretString: OTHER }, route: 'sdk' });
       expect(await carriedNotHeldByConsumers(second, 'S', [carried], {}, host)).toEqual([]);
+      expect(holdersIn(host)).toEqual(['Fn']);
+    });
+
+    it('a JSON secret embedding the key MACs unequal but proves nothing; removing the Secret keeps the copy', async () => {
+      const held1 = entry([fn, secret]);
+      const host = { supersededResources: [held1] };
+      const first = deployOf(host);
+      recordCompletedSend(first, 'S', 'Fn', fn.resourceType, 'fn', { wroteWholeValuesAt: [['Environment']] }, {
+        properties: { Environment: { Variables: { K: `{"accessKeyId":"AKIA","secretAccessKey":"${NEW}"}` } } },
+        templateProperties: { Environment: { Variables: { K: '{{resolve:secretsmanager:arn:secret}}' } } },
+        route: 'sdk',
+      });
+      expect(await carriedNotHeldByConsumers(first, 'S', [held1], {}, host)).toEqual([]);
+      expect(holdersIn(host)).toEqual(['Fn', 'Secret']);
+      // The source Secret is removed: it is gone, Fn still holds the key inside its JSON.
+      live['arn:secret'] = RESOURCE_NOT_FOUND;
+      const second = deployOf(host);
+      expect(await carriedNotHeldByConsumers(second, 'S', [host.supersededResources[0]!], {}, host)).toEqual([]);
       expect(holdersIn(host)).toEqual(['Fn']);
     });
 
@@ -478,7 +500,9 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       const host = { supersededResources: [held1] };
       const run = deployOf(host);
       recordCompletedSend(run, 'S', 'Fn', fn.resourceType, 'fn', { wroteWholeValuesAt: [['Environment']] }, {
-        Environment: { Variables: { K: OTHER } },
+        properties: { Environment: { Variables: { K: OTHER } } },
+        templateProperties: { Environment: { Variables: { K: OTHER } } },
+        route: 'sdk',
       });
       const deleted = await carriedNotHeldByConsumers(run, 'S', [held1], {}, host);
       expect(deleted.map((e) => e.logicalId)).toEqual(['Key']);

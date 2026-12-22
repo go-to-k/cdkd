@@ -114,13 +114,22 @@
    takes an undeclared write as a proof (the `O-send-prefix` witness), and
    `SentMacCheck = FALSE` takes a declared write that re-sent the credential
    (a dynamic reference to another holder, a Cloud Control `remove` AWS kept)
-   as a proof (the `O-recarry-prefix` witness), all found in review. *)
+   as a proof (the `O-recarry-prefix` witness), `ProvenanceCheck = FALSE` takes
+   a write whose value embeds the credential (a JSON secret read through
+   `{{resolve:...}}`) as a proof (the `O-embed-prefix` witness), and
+   `PathCheck = FALSE` takes a write of a holder with no recorded position as
+   one (the `O-pathless-prefix` witness), and `RouteCheck = FALSE` takes a
+   Cloud Control write, whose patch can merge, as one (the `O-cc-prefix`
+   witness), all found in review. *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          MacCheck, HoldCheck, SaveDeferred, DeclaredOnly, SentMacCheck
+          MacCheck, HoldCheck, SaveDeferred, DeclaredOnly, SentMacCheck, ProvenanceCheck,
+          PathCheck, RouteCheck
 
 Readers == {"R1", "R2"}
+\* A holder known only to read the credential somewhere in a property: no position.
+Pathless == {"R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
           fwdFailed, landed, unreadable, held, late, saved, sent, cleared
@@ -219,15 +228,23 @@ NextDeploy ==
 \* declared carried the holding value whole moves the reader off and proves it
 \* (`declared`); an undeclared one (a skipped `SecretString`) leaves the value.
 \* `DeclaredOnly = FALSE` counts an undeclared write as a proof too.  A declared
-\* write can re-send the credential itself (`carries`); only the sent leaf's MAC
-\* tells it apart (`SentMacCheck`).
-MoveOffWrite(r, declared, carries) ==
+\* write can re-send the credential exactly, which the sent leaf's MAC tells
+\* apart (`SentMacCheck`), or embedded in a longer value, which only the value's
+\* template provenance does (`ProvenanceCheck`); a pathless holder's write has
+\* no position to check, so it proves nothing (`PathCheck`).  A Cloud Control
+\* patch can merge, leaving the old value beside the sent one (`RouteCheck`).
+MoveOffWrite(r, declared, carries, cc) ==
   /\ copy = "kept"
   \* A later deploy: the rollback has finished.
   /\ ran = Readers
   /\ on[r] = "copy"
-  /\ on' = IF declared /\ ~carries THEN [on EXCEPT ![r] = "moved"] ELSE on
-  /\ sent' = IF (declared \/ ~DeclaredOnly) /\ (~carries \/ ~SentMacCheck)
+  /\ on' = IF declared /\ carries = "none" /\ ~cc THEN [on EXCEPT ![r] = "moved"] ELSE on
+  /\ sent' = IF (declared \/ ~DeclaredOnly)
+               \* Both checks read the sent leaf at the holder's position.
+               /\ ~(carries = "exact" /\ SentMacCheck /\ r \notin Pathless)
+               /\ ~(carries = "embedded" /\ ProvenanceCheck /\ r \notin Pathless)
+               /\ ~(r \in Pathless /\ PathCheck)
+               /\ ~(cc /\ RouteCheck)
             THEN sent \cup {r} ELSE sent
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  fwdFailed, landed, unreadable, held, late, saved, cleared>>
@@ -251,8 +268,8 @@ DeleteInIam ==
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
-Next == (\E r \in Readers, d, c \in BOOLEAN :
-            Revert(r) \/ MoveOffWrite(r, d, c) \/ MoveOffUnproven(r))
+Next == (\E r \in Readers, d, cc \in BOOLEAN, c \in {"none", "exact", "embedded"} :
+            Revert(r) \/ MoveOffWrite(r, d, c, cc) \/ MoveOffUnproven(r))
           \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
 
 Spec == Init /\ [][Next]_vars

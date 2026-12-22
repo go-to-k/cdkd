@@ -65,7 +65,7 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     provider = {
       create: vi.fn(),
       update: vi.fn((_l: string, physicalId: string) =>
-        Promise.resolve({ physicalId, wasReplaced: false, wroteWholeValuesAt: [['Description']] })
+        Promise.resolve({ physicalId, wasReplaced: false, wroteWholeValuesAt: [['Value']] })
       ),
       readCurrentState: vi.fn(async () => ({})),
       delete: vi.fn().mockResolvedValue(undefined),
@@ -80,14 +80,14 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     resourceType: 'AWS::SSM::Parameter',
     physicalId: '/app/k',
     attribute: 'SecretAccessKey',
-    // Positioned: a write proves only a holder whose sent leaf can be checked (here absent).
-    path: ['Description'],
-    properties: ['Description'],
+    // Positioned at the one member the SSM provider is audited to write whole.
+    path: ['Value'],
+    properties: ['Value'],
   };
 
   async function deploy(
     holders: NonNullable<Holder>['holders'] = [PARAM_HOLDER],
-    // Undefined drops Description, so the sent leaf is absent and needs no MAC.
+    // Undefined drops Value, so the sent leaf is absent and needs no MAC.
     description: string | null | undefined = undefined,
     carried?: StackState
   ): Promise<void> {
@@ -118,7 +118,7 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
                 Type: 'AWS::SSM::Parameter',
                 Properties:
                   description === undefined
-                    ? { Name: param.Name, Type: param.Type, Value: param.Value }
+                    ? { Name: param.Name, Type: param.Type }
                     : { ...param, Description: description },
               },
             },
@@ -166,10 +166,10 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
   });
 
   it.each([
-    ['declared no write (unknown)', { wroteWholeValuesAt: undefined, sentTopLevelKeys: ['Description'] }],
-    ['declared another property', { wroteWholeValuesAt: [['Value']] }],
+    ['declared no write (unknown)', { wroteWholeValuesAt: undefined, sentTopLevelKeys: ['Value'] }],
+    ['declared another property', { wroteWholeValuesAt: [['Description']] }],
     ['sent nothing', { sentNothing: true }],
-    ['left the holding property unsettled', { leftUnsettled: ['Description'] }],
+    ['left the holding property unsettled', { leftUnsettled: ['Value'] }],
     ['finished partial', { outcome: 'partial', reason: 'r' }],
   ])('keeps the held copy when the update %s', async (_label, extra) => {
     provider.update.mockImplementation((_l: string, physicalId: string) =>

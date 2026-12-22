@@ -188,7 +188,7 @@ export async function credentialHeldCopies(
       engine.logger.warn(
         safeMsg`  ⚠ The replaced copy of ${shownLogicalId(entry.logicalId)} was not deleted: ` +
           safeMsg`${shown} may still read its credential. ` +
-          safeMsg`${uncheckable ? UNCHECKABLE_HOLDER_REMEDY : heldCopyRemedy()}.`
+          safeMsg`${uncheckable ? UNCHECKABLE_HOLDER_REMEDY : heldCopyRemedy(still)}.`
       );
     })
   );

@@ -11,6 +11,7 @@ import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../t
 import { clearTagWrites, recordTagWrite } from '../../tags-own-write-baseline.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { attachSentValues } from '../../sent-whole-values.js';
 
 export async function update(
   this: SecretsManagerSecretProvider,
@@ -170,7 +171,7 @@ export async function update(
 
     log.debug(`Successfully updated secret ${logicalId}`);
 
-    return {
+    const result: ResourceUpdateResult = {
       physicalId,
       wasReplaced: false,
       wroteWholeValuesAt: updateParams.SecretString === undefined ? undefined : [['SecretString']],
@@ -183,6 +184,10 @@ export async function update(
         ? this.retainPreviousGenerateBlock(logicalId, properties, previousProperties)
         : undefined,
     };
+    // The value a generate block produced is checked against a held credential, then dropped.
+    return updateParams.SecretString === undefined
+      ? result
+      : attachSentValues(result, { SecretString: updateParams.SecretString });
   } catch (error) {
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(

@@ -55,6 +55,7 @@ import { nameTakenCreateFields } from './name-taken-create.js';
 import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
 import {
   credentialReadsField,
+  credentialReadsOf,
   outputsReadingCredentialOf,
   templateReadsCredentialOf,
 } from '../../credential-reads.js';
@@ -458,6 +459,15 @@ export async function provisionCreateUpdateNode(
       region: engine.stackRegion,
       logger: engine.logger,
     });
+    engine.replacementRun.rotatedCredentialProducers.add(logicalId);
+  }
+  // A reader completed after a rotation it reads: its positions let a kept copy prove it off later.
+  const rotated = engine.replacementRun.rotatedCredentialProducers;
+  if (rotated.size > 0 && !rotated.has(logicalId)) {
+    const reads = credentialReadsOf(template, logicalId, evaluation)?.filter((read) =>
+      rotated.has(read.producer)
+    );
+    if (reads !== undefined && reads.length > 0) completedOp.credentialReads = reads;
   }
 
   engine.deferredReadiness.record(
