@@ -28,12 +28,6 @@ import { unchangedBehindSecretReference } from '../../secret-reference-immutable
 import { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import { stageTagPath } from './shared.js';
 
-// ─── AWS::ApiGatewayV2::Stage ─────────────────────────────────────
-/**
- * `createStage()`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * BEFORE deleting the old stage (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function stageCreatePreflight(
   logicalId: string,
   resourceType: string,
@@ -50,7 +44,6 @@ export function stageCreatePreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#5390: a malformed Tags is refused before any call.
   const tags = ApiGatewayV2Provider.desiredTags(properties['Tags'], resourceType, logicalId);
   return { apiId, stageName, tags };
 }
@@ -150,9 +143,6 @@ export async function deleteStage(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -183,36 +173,22 @@ export async function readStage(
     result['AutoDeploy'] = resp.AutoDeploy ?? false;
     result['Description'] = resp.Description ?? '';
 
-    // StageVariables / DefaultRouteSettings are user-controllable on
-    // CreateStage/UpdateStage — emit when present (no default-when-absent,
-    // matching the provider's convention). The drift comparator is
-    // state-keys-only, so emit-when-present cannot cause phantom drift.
     if (resp.StageVariables !== undefined) result['StageVariables'] = resp.StageVariables;
     if (resp.DefaultRouteSettings !== undefined) {
       result['DefaultRouteSettings'] = resp.DefaultRouteSettings;
     }
-    // Issue #609 backfill. Same emit-when-present convention: the drift
-    // comparator only descends into keys present in the recorded baseline,
-    // so a stage that never set one of these cannot drift on it.
     if (resp.AccessLogSettings !== undefined) {
       result['AccessLogSettings'] = resp.AccessLogSettings;
     }
     if (resp.ClientCertificateId !== undefined) {
       result['ClientCertificateId'] = resp.ClientCertificateId;
     }
-    // DeploymentId is emitted ONLY when the template declared it. Under
-    // `AutoDeploy: true` AWS mints a NEW deployment id on every route /
-    // integration change, so capturing it into the observed-properties drift
-    // baseline reports permanent phantom drift on an untouched stack — and
-    // `--revert` then pushes the stale id back through UpdateStage, rolling
-    // the live stage back to an old deployment. The value is a non-empty
-    // string, so `undeclaredEmptyObservedKeys` cannot skip it.
+    // Emit only if declared: AutoDeploy mints new ids, causing phantom drift and `--revert`
+    // rolling the stage back.
     if (properties?.['DeploymentId'] !== undefined && resp.DeploymentId !== undefined) {
       result['DeploymentId'] = resp.DeploymentId;
     }
     if (resp.RouteSettings !== undefined) result['RouteSettings'] = resp.RouteSettings;
-    // Tags ride on GetStage as a map, the template's shape (go-to-k/cdkd#5390),
-    // with a `{}` placeholder like readApi's; `aws:` keys are dropped.
     result['Tags'] = ApiGatewayV2Provider.observedTags(resp.Tags);
     return result;
   } catch (err) {
@@ -221,16 +197,6 @@ export async function readStage(
   }
 }
 
-/**
- * `UpdateStage` keys on `(ApiId, StageName)` — `StageName` is the
- * physicalId and immutable. Mutable fields cdkd manages:
- * `AutoDeploy` / `Description` / `StageVariables` /
- * `DefaultRouteSettings` / `AccessLogSettings` / `ClientCertificateId` /
- * `DeploymentId` / `RouteSettings`. `ApiId` is also immutable (a stage
- * cannot be moved between APIs). `AccessLogSettings` and per-key
- * `RouteSettings` can only be CLEARED through their dedicated delete APIs —
- * see {@link applyStageRemovals}.
- */
 export async function updateStage(
   this: ApiGatewayV2Provider,
   logicalId: string,
@@ -262,10 +228,8 @@ export async function updateStage(
       `ApiId is immutable on AWS::ApiGatewayV2::Stage; re-deploy with ${deployReplaceCommand()}`
     );
   }
-  // A `StageName` taken from a secret is recorded as its `{{resolve:...}}`
-  // reference and handed here resolved, so the two sides never compare
-  // equal: the physical id, which IS the stage name, decides instead
-  // (go-to-k/cdkd#4264).
+  // A secret StageName is recorded as `{{resolve:}}` but passed resolved, so compare against the
+  // physical id.
   if (
     properties['StageName'] !== undefined &&
     previousProperties['StageName'] !== undefined &&
@@ -285,7 +249,6 @@ export async function updateStage(
     );
   }
 
-  // Planned (and a malformed desired Tags refused) before any call.
   const tagDiff = this.planTags(
     properties,
     previousProperties,
@@ -298,8 +261,7 @@ export async function updateStage(
   const input: UpdateStageCommandInput = { ApiId: apiId, StageName: physicalId };
   let changed = false;
 
-  // AutoDeploy: CloudFormation RESETS it to false on removal (real CloudFormation
-  // A/B, #5004), so cdkd keeps the reset.
+  // CloudFormation resets a removed `AutoDeploy` to false.
   {
     const r = this.clearableUpdate(
       properties['AutoDeploy'] as boolean | undefined,
@@ -311,9 +273,7 @@ export async function updateStage(
       changed = true;
     }
   }
-  // Description: CloudFormation KEEPS the live value when it is removed, alone
-  // or beside another change (real CloudFormation A/B, #1160), so removal sends
-  // nothing. (UpdateStage also ignores an empty-string reset, live-probed #1160.)
+  // CloudFormation keeps the live `Description` when it is removed, so removal sends nothing.
   if (
     properties['Description'] !== undefined &&
     properties['Description'] !== previousProperties['Description']
@@ -321,12 +281,7 @@ export async function updateStage(
     input.Description = properties['Description'] as string;
     changed = true;
   }
-  // StageVariables merges on the AWS side. On a deploy CloudFormation KEEPS a
-  // key that is dropped from the template (real CloudFormation A/B, #5004), so
-  // a removed key (or the whole block) sends nothing and stays live. Only the
-  // declared map is sent, and only when it changed. `cdkd drift --revert`
-  // (`restoreFromAws`) is the opposite intent: it must remove a key added
-  // out-of-band, so it clears each dropped key with an empty-string value.
+  // CFn keeps dropped `StageVariables` keys; only a revert clears them, with an empty string.
   if (restoreFromAws) {
     const merged = this.mapWithRemovals(
       properties['StageVariables'],
@@ -342,9 +297,6 @@ export async function updateStage(
     input.StageVariables = properties['StageVariables'] as Record<string, string>;
     changed = true;
   }
-  // DefaultRouteSettings: CloudFormation KEEPS the live block when it is
-  // removed, alone or beside another change (real CloudFormation A/B, #1160),
-  // so removal sends nothing. Pass through on change only.
   if (
     properties['DefaultRouteSettings'] !== undefined &&
     !this.deepEqual(properties['DefaultRouteSettings'], previousProperties['DefaultRouteSettings'])
@@ -352,13 +304,8 @@ export async function updateStage(
     input.DefaultRouteSettings = properties['DefaultRouteSettings'] as RouteSettings;
     changed = true;
   }
-  // AccessLogSettings / RouteSettings are OBJECT-valued blocks UpdateStage
-  // MERGES, so an omitted member is a no-op — live-probed 2026-08-11: a
-  // stage keeps its AccessLogSettings verbatim through an UpdateStage that
-  // omits it. Both therefore have DEDICATED delete APIs, handled out-of-band
-  // below exactly like CorsConfiguration on ::Api. CloudFormation RESETS both on
-  // removal (real CloudFormation A/B, #5004; measured again, #7506), so cdkd
-  // keeps the deletes.
+  // UpdateStage merges these blocks; CFn resets them on removal, which needs the dedicated delete
+  // APIs.
   if (
     properties['AccessLogSettings'] !== undefined &&
     !this.deepEqual(properties['AccessLogSettings'], previousProperties['AccessLogSettings'])
@@ -376,17 +323,11 @@ export async function updateStage(
     input.RouteSettings = properties['RouteSettings'] as Record<string, RouteSettings>;
     changed = true;
   }
-  // Per-ROUTE-KEY removal: the map merges, so a key dropped from the
-  // template (or the whole block removed) survives unless it is deleted by
-  // name. Live-probed 2026-08-11: DeleteRouteSettings clears exactly one key.
-  // CloudFormation clears a dropped key too (measured, #7506).
+  // Route settings merge too: a dropped key must be deleted by name.
   const droppedRouteSettingKeys = this.droppedKeys(
     properties['RouteSettings'],
     previousProperties['RouteSettings']
   );
-  // ClientCertificateId: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['ClientCertificateId'] !== undefined &&
     properties['ClientCertificateId'] !== previousProperties['ClientCertificateId']
@@ -394,9 +335,6 @@ export async function updateStage(
     input.ClientCertificateId = properties['ClientCertificateId'] as string;
     changed = true;
   }
-  // DeploymentId points at a specific Deployment resource; it is only
-  // meaningful while AutoDeploy is off, and there is no "no deployment"
-  // sentinel — pass through on change only.
   if (
     properties['DeploymentId'] !== undefined &&
     properties['DeploymentId'] !== previousProperties['DeploymentId']
@@ -406,8 +344,6 @@ export async function updateStage(
   }
 
   if (!changed) {
-    // The out-of-band removals are their own API calls, so a template whose
-    // ONLY change is dropping one of them still has work to do here.
     if (accessLogRemoved || droppedRouteSettingKeys.length > 0 || tagDiff.changed) {
       try {
         await this.applyStageRemovals(apiId, physicalId, accessLogRemoved, droppedRouteSettingKeys);

@@ -68,29 +68,11 @@ import {
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
 
-/**
- * Default polling budget for an instance group reaching RUNNING. Adding a
- * group to an already-WAITING cluster provisions + bootstraps its EC2
- * instances (typically 2-6 minutes); a resize settles faster. Reuse the
- * EMR Cluster provider's 1-hour ceiling, inside the per-resource deadline.
- */
 const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15_000;
 
-/** Instance-group state that means "the group is up and idle/serving". */
 const READY_STATES: ReadonlySet<InstanceGroupState> = new Set<InstanceGroupState>(['RUNNING']);
 
-/**
- * Instance-group states that mean "the group will never reach the requested
- * size" — a hard error during a create/resize wait.
- *
- * `ARRESTED` means the group failed to provision; `TERMINATED`/`ENDED` mean it
- * is gone. `SUSPENDED` means a resize could not complete: the existing
- * instances keep running but AWS can no longer add or remove any, so the wait
- * would poll to the full `maxWaitMs` timeout instead of failing fast with the
- * service's own state-change reason — the exact defect fixed on the
- * instance-fleet side in issue #1092 item 2, which applies verbatim here.
- */
 const FAILED_STATES: ReadonlySet<InstanceGroupState> = new Set<InstanceGroupState>([
   'ARRESTED',
   'ENDED',
@@ -107,23 +89,17 @@ const toNumber = (v: unknown): number | undefined => {
 const jsonEqual = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Retry-safety state for `AddInstanceGroups`, which mints the instance group id and
- * carries no idempotency token (issue
- * [#2080](https://github.com/go-to-k/cdkd/issues/2080)); see
- * `orphan-report.ts`. Module-scoped: a provider instance is per
- * registry, and one process can build several.
+ * AddInstanceGroups has no idempotency token. Module-scoped because one process can build several
+ * provider instances.
  */
 const addInstanceGroupsLatch = new AmbiguousCreateLatch('emr:AddInstanceGroups');
-/** Instance groups this process created and recorded, never reported as orphan candidates. */
 const groupsCreatedByThisProcess = new RecentIdSet();
 
-/** Reset the module-scoped retry-safety state. TEST-ONLY. */
 export function resetEMRInstanceGroupCreateRetryStateForTests(): void {
   addInstanceGroupsLatch.resetForTests();
   groupsCreatedByThisProcess.resetForTests();
 }
 
-/** go-to-k/cdkd#5487: the instance group states EMR is still moving a group through. */
 const MOVING_GROUP_STATES: ReadonlySet<string> = new Set([
   'PROVISIONING',
   'BOOTSTRAPPING',
@@ -132,45 +108,8 @@ const MOVING_GROUP_STATES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * SDK Provider for `AWS::EMR::InstanceGroupConfig` (issue #1070).
- *
- * This type adds a standalone instance group (MASTER / CORE / TASK) to an
- * EXISTING EMR cluster (referenced by `JobFlowId`), rather than declaring the
- * group inline in `AWS::EMR::Cluster.Instances`. It was
- * `ProvisioningType: NON_PROVISIONABLE` when this provider landed; AWS has
- * since given it Cloud Control handlers, so a property this provider does not
- * handle routes the resource through Cloud Control.
- *
- * Lifecycle:
- *  - `create` → `AddInstanceGroups` (one group per call) + poll
- *    `ListInstanceGroups` until the new group is `RUNNING`. A failed terminal
- *    (`ARRESTED` / `TERMINATED` / `ENDED`) during the wait is a hard error.
- *  - `update` → only the two AWS-mutable properties: `InstanceCount`
- *    (`ModifyInstanceGroups`, resize; polled until settled) and
- *    `AutoScalingPolicy` (`PutAutoScalingPolicy` / `RemoveAutoScalingPolicy`).
- *    Every other property is registry-createOnly → routed through
- *    DELETE+CREATE by the replacement-detection layer; a createOnly change
- *    that reaches `update()` anyway is refused with a `--replace` pointer.
- *  - `delete` → **no standalone AWS API exists.** EMR cannot remove an
- *    instance group from a running cluster; a group's only lifecycle end is
- *    cluster termination. In the normal `cdkd destroy` the parent
- *    `AWS::EMR::Cluster` is terminated in the same run (its `TerminateJobFlows`
- *    releases every group + its EC2 instances), so this delete is a no-op that
- *    just drops cdkd state — leaving ZERO orphans. As a best effort for the
- *    less common "delete only the group, keep the cluster" case, a TASK group
- *    is scaled to 0 instances (`ModifyInstanceGroups InstanceCount: 0`) to
- *    release its instances; MASTER/CORE groups cannot be scaled to 0 and are a
- *    pure no-op. Never blocks the destroy (warn-and-continue).
- *
- * No `isSameResource` (go-to-k/cdkd#4606), deliberately: no EMR call reads a
- * group by its `ig-…` id alone (`ListInstanceGroups` needs the cluster id, which
- * that check is not given), and with no delete API a `'different'` would let a
- * successful deploy drop a journaled group that stays in its cluster. A
- * fix-forward's earlier group keeps the warning and exit 2.
- *
- * `getMinResourceTimeoutMs()` lifts the deploy engine's per-resource deadline
- * to the polling ceiling (mirrors `EMRClusterProvider`) so a slow add/resize
- * does not require `--resource-timeout`.
+ * No `isSameResource`, deliberately: with no group delete API, `'different'` would drop a
+ * journaled group that stays in its cluster.
  */
 export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   private client: EMRClient | undefined;
@@ -187,34 +126,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   /**
-   * The failure wrap the create and update catches build.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated
-   * ({@link relayedNameCollision}). A cdkd-authored or transport error, or a
-   * non-`Error` throw, keeps its text; the deploy engine masks a thrown
-   * message.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
-   */
-  /**
-   * The error a FAILED / terminal state read off a successful Describe throws
-   * (go-to-k/cdkd#2319). AWS's reason (`Status.StateChangeReason`) reaches the
-   * same persisted sink as a caught failure, and a validation reason names IAM
-   * role ARNs, so the message carries the reason's code (if any) plus the
-   * `--verbose` pointer ({@link describeAwsStatusReason}). The reason goes to
-   * `debug` through the operation's masker, and becomes the `cause` the wrap
-   * is stamped `markRedactedCause` over, so the retry classifiers still read it
-   * as they read the message before. No reason keeps cdkd's fallback text.
-   *
-   * `build` runs twice, so it must stay a side-effect-free constructor call
-   * threading `cause`.
+   * Status reasons can name role ARNs: keep them out of the message. `build` runs twice and must
+   * pass `cause`.
    */
   private wrapStatusReasonError(
     mask: MaskerFn | undefined,
@@ -230,6 +143,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     return markRedactedCause(build(m(text.summary), cause));
   }
 
+  // Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice
+  // and must pass `error` as `cause`.
   private wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -242,13 +157,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     return markRedactedCause(build(`${m(failure.summary)}${relayedNameCollision(failure.detail)}`));
   }
 
-  /**
-   * The cleanup-failure text a best-effort `warn` quotes after `head`
-   * (go-to-k/cdkd#2319). An AWS-authored failure is named by its CLASS at
-   * warn, since a denied call names the caller's assumed-role ARN; AWS's own
-   * text goes to `debug` under the same `head`, masked. A cdkd-authored or
-   * transport error keeps its text, masked.
-   */
   private cleanupFailureText(head: string, error: unknown, mask: MaskerFn | undefined): string {
     const m = maskerOrIdentity(mask);
     const failure = describeAwsFailure(error);
@@ -286,11 +194,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     return this.client;
   }
 
-  /**
-   * The client `AddInstanceGroups` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #2080). Separate so every other call
-   * keeps the full SDK retry.
-   */
   private getCreateClient(): EMRClient {
     if (!this.createClient) {
       this.createClient = withoutServerErrorRetries(
@@ -304,14 +207,11 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   getMinResourceTimeoutMs(): number {
-    // Poll ceiling PLUS one interval so the internal wait times out before the
-    // deploy engine's non-cancelling external deadline (see EMRClusterProvider).
+    // Poll ceiling plus one interval, so the internal wait times out before the engine's
+    // non-cancelling deadline.
     return this.maxWaitMs + this.pollIntervalMs;
   }
 
-  // ─── CREATE ────────────────────────────────────────────────────────
-
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -334,11 +234,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     let createdGroupId: string | undefined;
     try {
       const group = this.toInstanceGroupConfig(properties);
-      // Issue #2080: after an earlier ambiguous attempt, name the instance group
-      // it may have added before a second AddInstanceGroups is sent. Detection
-      // only -- see `orphan-report.ts`. Only a TASK instance group can
-      // be duplicated: a cluster holds at most one MASTER and one CORE, so a
-      // replay of either cannot add a second one.
+      // Only TASK groups can be duplicated: a cluster holds at most one MASTER and one CORE.
       const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
         const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
         const aws = pasteableAwsCommand(log.mask);
@@ -370,7 +266,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
                   ? item.Id
                   : undefined
             ),
-          // No call reads one instance group by id: list the cluster's.
           inspect: () =>
             aws`aws emr list-instance-groups --cluster-id ${jobFlowId}${regionArg}`.render(),
           remove: (id) =>
@@ -398,11 +293,9 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       }
       const groupId = response.InstanceGroupIds?.[0];
       if (groupId) groupsCreatedByThisProcess.add(groupId);
-      // Before the lookup below, so a throw in it still marks the group created.
+      // Record the id before the lookup below, so a throw there still marks the group created.
       createdGroupId = groupId;
-      reportCreatedResource(logicalId, resourceType, groupId ?? ''); // go-to-k/cdkd#5511
-      // Issue #4687: the SDK replayed this AddInstanceGroups inside its `send`, so
-      // an earlier attempt may have made one too. Detection only.
+      reportCreatedResource(logicalId, resourceType, groupId ?? '');
       const replayWindow = replayedSendWindow(response, attemptStartMs);
       if (replayWindow !== undefined && group.InstanceRole === 'TASK') {
         await reportOrphans(replayWindow);
@@ -424,7 +317,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
         false,
         context?.maskSecrets
       );
-      // go-to-k/cdkd#7132: a policy added with the group answers PENDING.
       if (group.AutoScalingPolicy !== undefined) {
         await this.waitForAutoScalingPolicySettled(
           jobFlowId,
@@ -454,14 +346,10 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
                   error instanceof Error ? error : undefined
                 )
             );
-      // go-to-k/cdkd#4945: a TASK group a later step (the readiness wait)
-      // failed after is scaled to 0, what delete() does (EMR has no delete
-      // API), so a transient failure stays retryable and the empty group bills
-      // nothing. MASTER / CORE cannot be scaled to 0; a replay of either
-      // collides with the one this attempt added.
+      // EMR has no group delete: scale a failed TASK group to 0 so it bills nothing; MASTER / CORE
+      // cannot be scaled to 0.
       let leftBehindGroupId = createdGroupId;
       if (leftBehindGroupId && properties['InstanceRole'] === 'TASK') {
-        // Masked like the orphan report: the cluster id is a template value.
         const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
         try {
           await this.getClient().send(
@@ -482,13 +370,9 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
           );
         }
       }
-      // go-to-k/cdkd#4583: the group exists once AddInstanceGroups returned its
-      // id (the id delete() takes); name it for --revert-failed.
       if (leftBehindGroupId) {
         markCreatedBeforeFailure(thrown, logicalId, resourceType, leftBehindGroupId);
-        // go-to-k/cdkd#4945: terminal. AddInstanceGroups sends no token, so the
-        // engine's retry would add another TASK group (or collide on a MASTER /
-        // CORE one) while the journal names one.
+        // Non-retryable: AddInstanceGroups sends no token, so a retry would add another group.
         markNonRetryable(thrown);
       }
       throw thrown;
@@ -507,13 +391,11 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       EbsConfiguration: properties['EbsConfiguration'] as
         | import('@aws-sdk/client-emr').EbsConfiguration
         | undefined,
-      // go-to-k/cdkd#7912: drops each rule's Action.Market, which EMR refuses here.
+      // EMR refuses a rule's Action.Market on instance groups; the conversion drops it.
       AutoScalingPolicy: toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']),
       CustomAmiId: properties['CustomAmiId'] as string | undefined,
     };
   }
-
-  // ─── UPDATE ────────────────────────────────────────────────────────
 
   async update(
     logicalId: string,
@@ -525,20 +407,15 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     const changed = (key: string): boolean => !jsonEqual(properties[key], previousProperties[key]);
 
-    // Only InstanceCount + AutoScalingPolicy are mutable on AWS. Every other
-    // property is registry-createOnly (routed through DELETE+CREATE before
-    // reaching here); a createOnly change that arrives anyway means the
-    // replacement layer was bypassed — refuse it with a --replace pointer.
-    // A secret-derived `Name` is recorded as its `{{resolve:...}}` reference
-    // and handed here resolved, which is no change (go-to-k/cdkd#4275).
+    // Replacement handles createOnly changes; a secret-derived `Name` recorded as
+    // `{{resolve:...}}` arrives resolved and is no change.
     const MUTABLE = new Set(['InstanceCount', 'AutoScalingPolicy']);
     for (const key of Object.keys({ ...properties, ...previousProperties })) {
       if (!changed(key)) continue;
       if (
         !MUTABLE.has(key) &&
-        // `JobFlowId` ADDRESSES the calls below by its desired value, so a secret
-        // rotated under an unchanged reference would reach another cluster:
-        // never exempted.
+        // `JobFlowId` addresses the calls by desired value, so it is never exempted: a rotated
+        // secret would reach another cluster.
         (key === 'JobFlowId' ||
           !(await unchangedBehindSecretReference({
             resourceType,
@@ -557,8 +434,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     }
 
     const instanceCountChanged = changed('InstanceCount');
-    // go-to-k/cdkd#7912: compared as sent, so a change to a rule's
-    // Action.Market alone (never sent, never stored) re-sends no identical Put.
+    // Compare as sent, so a change to Action.Market alone re-sends no identical Put.
     const autoScalingChanged = !jsonEqual(
       toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']),
       toSdkInstanceGroupAutoScalingPolicy(previousProperties['AutoScalingPolicy'])
@@ -585,27 +461,15 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
             InstanceGroups: [
               {
                 InstanceGroupId: physicalId,
-                // `?? 0` keeps the SENT count and the WAITED-FOR count (which
-                // already defaults to 0) in agreement. Without it a template
-                // that drops `InstanceCount` sends no member at all while the
-                // wait polls for `RunningInstanceCount === 0`, burning the full
-                // hour before a misleading timeout. Latent today — CFn marks
-                // `InstanceCount` required — but the sibling fleet provider hit
-                // the same send/wait mismatch for real (issue #1400).
+                // `?? 0` must match the waited-for count: omitting InstanceCount would leave the
+                // wait polling for 0 until timeout.
                 InstanceCount: toNumber(properties['InstanceCount']) ?? 0,
               },
             ],
           })
         );
-        // The resize is async; poll until the group has actually reached the
-        // new target instance count so the update does not report success
-        // while instances are still being added/removed. Waiting on group
-        // State alone is NOT enough: right after ModifyInstanceGroups the group
-        // is still in the PRE-resize RUNNING state (it has not transitioned to
-        // RESIZING yet), so a State-only wait returns instantly without waiting
-        // for the resize. Wait on RunningInstanceCount === target instead.
-        // Needs the cluster id — skip the wait if absent (a hand-written
-        // template without JobFlowId); the modify still applied.
+        // Right after ModifyInstanceGroups the group still reads RUNNING, so wait on the instance
+        // count, not State alone.
         if (jobFlowId) {
           await this.waitForGroupReady(
             jobFlowId,
@@ -613,9 +477,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
             logicalId,
             resourceType,
             toNumber(properties['InstanceCount']) ?? 0,
-            // Resize path: tolerate a stale pre-modify failed state so a
-            // deploy that RECOVERS a SUSPENDED group is not aborted by the
-            // read lag. See waitForGroupReady's docstring.
             true,
             context?.maskSecrets
           );
@@ -631,8 +492,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
             physicalId
           );
         }
-        // go-to-k/cdkd#7912: the same conversion create() sends, so a rule's
-        // Action.Market (no member of an instance group's policy) is dropped.
         const policy = toSdkInstanceGroupAutoScalingPolicy(properties['AutoScalingPolicy']);
         context?.markUnsettled?.('AutoScalingPolicy');
         if (policy) {
@@ -643,8 +502,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
               AutoScalingPolicy: policy,
             })
           );
-          // go-to-k/cdkd#7132: the Put answers PENDING; CloudFormation
-          // completes only once the policy reads ATTACHED.
           const answered = put.AutoScalingPolicy?.Status?.State;
           await this.waitForAutoScalingPolicySettled(
             jobFlowId,
@@ -658,7 +515,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
             }
           );
         } else {
-          // DETACHING -> DETACHED is not waited on (unmeasured, #7132).
+          // DETACHING -> DETACHED is deliberately not waited on.
           await this.getClient().send(
             new RemoveAutoScalingPolicyCommand({
               ClusterId: jobFlowId,
@@ -694,8 +551,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     }
   }
 
-  // ─── DELETE ────────────────────────────────────────────────────────
-
   async delete(
     logicalId: string,
     physicalId: string,
@@ -703,20 +558,10 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: DeleteContext
   ): Promise<void> {
-    // There is NO standalone "delete instance group" API in EMR. An instance
-    // group's only lifecycle end is cluster termination — the parent
-    // AWS::EMR::Cluster's delete (TerminateJobFlows) releases every group and
-    // its EC2 instances. In the normal destroy this delete therefore just
-    // drops cdkd state and leaves zero orphans.
-    //
-    // Best effort for the "delete only the group, keep the cluster" case: a
-    // TASK group is scaled to 0 to release its instances (MASTER/CORE cannot
-    // be scaled to 0). Warn-and-continue — never block the destroy.
     const role = properties?.['InstanceRole'] as string | undefined;
     const jobFlowId = properties?.['JobFlowId'] as string | undefined;
 
-    // go-to-k/cdkd#3952: see the instance-fleet provider -- a redacted
-    // JobFlowId names no cluster, so the best-effort scale-to-0 is skipped.
+    // A redacted JobFlowId names no cluster, so skip the best-effort scale-to-0.
     if (role === 'TASK' && jobFlowId && isRedactedRecordedValue(jobFlowId)) {
       this.logger.warn(
         safeMsg`EMR instance group ${logicalId}: JobFlowId is redacted in state, so the ` +
@@ -728,14 +573,11 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
         try {
           await removeScalingPolicyForDelete(this.getClient(), jobFlowId, physicalId);
         } catch (error) {
-          // A cluster or group already gone: the scale-in below meets the same
-          // InvalidRequestException and owns the region check, so stay quiet here.
           if (error instanceof InvalidRequestException) {
             this.logger.debug(
               safeMsg`EMR instance group ${physicalId} policy removal skipped (cluster/group gone)`
             );
           } else {
-            // Best effort like the scale-in below: the cluster's termination ends it too.
             const head = safeMsg`Removing the automatic scaling policy of EMR instance group ${physicalId} failed: `;
             const text = this.cleanupFailureText(head, error, context?.maskSecrets);
             this.logger.warn(maskerOrIdentity(context?.maskSecrets)(safeMsg`${head}${text}`));
@@ -754,10 +596,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
         );
       } catch (error) {
         if (error instanceof InvalidRequestException) {
-          // The cluster / group id is not valid in this region — either the
-          // cluster is already terminating/gone, or the client points at the
-          // wrong region. Guard with the state region before treating it as
-          // already-cleaned-up.
           const clientRegion = await this.getClient().config.region();
           assertRegionMatch(
             clientRegion,
@@ -787,51 +625,20 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     );
   }
 
-  // ─── Attributes ────────────────────────────────────────────────────
-
   async getAttribute(
     physicalId: string,
     _resourceType: string,
     attributeName: string
   ): Promise<unknown> {
-    // The only readOnly / GetAtt-served attribute is the instance group id,
-    // which equals the physical id. `Ref` resolves to the same value. The CFn
-    // schema renamed it `Id` -> `InstanceGroupId`; templates from an older
-    // aws-cdk-lib still read `Id` (`attrId`), so both names are served.
+    // The CFn schema renamed `Id` to `InstanceGroupId`; older aws-cdk-lib templates still read
+    // `Id`.
     if (attributeName === 'Id' || attributeName === 'InstanceGroupId') return physicalId;
     return undefined;
   }
 
-  // ─── Lifecycle polling ─────────────────────────────────────────────
-
   /**
-   * Poll until the group is `RUNNING` AND its `RunningInstanceCount` equals
-   * `expectedCount`. The count check is load-bearing on a resize: right after
-   * `ModifyInstanceGroups` the group is still in the PRE-resize `RUNNING`
-   * state (EMR has not flipped it to `RESIZING` yet), so a State-only wait
-   * would return before the resize even starts. Waiting on the running count
-   * reaching the requested target settles both create (0 -> N provisioning)
-   * and resize (M -> N add/remove) correctly.
-   *
-   * `toleratesStaleFailedState` MUST be true on the resize path and false on
-   * create. It exists for the RECOVERY case: `SUSPENDED` (a resize that could
-   * not complete) is precisely the state a user re-runs `cdkd deploy` to fix,
-   * but the same pre-resize read lag documented above means the first poll
-   * after `ModifyInstanceGroups` still reports `SUSPENDED`. Enforcing
-   * {@link FAILED_STATES} on that stale read would abort the very resize that
-   * recovers the group, on every attempt, making the state permanently
-   * unrecoverable through cdkd.
-   *
-   * So on a resize the failed-state check is suppressed until the group is
-   * observed LEAVING whatever state it started in; from then on it is enforced
-   * normally (a resize that transitions RUNNING -> RESIZING -> SUSPENDED still
-   * fails fast, which is the case #1092 item 2 is about). A group that never
-   * leaves its initial state falls through to the `maxWaitMs` timeout — the
-   * pre-fix behavior, and strictly better than an unrecoverable resource.
-   *
-   * Note the asymmetry that makes this specific to failed states: a stale
-   * pre-resize `RUNNING` is harmless because the instance-count mismatch keeps
-   * the loop polling. A stale `SUSPENDED` is terminal.
+   * A resize's first polls show stale RUNNING or SUSPENDED: ignore failed states until the state
+   * changes; enforce them on create.
    */
   private async waitForGroupReady(
     clusterId: string,
@@ -846,7 +653,7 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     const transientState = { count: 0 };
     let initialState: InstanceGroupState | undefined;
     let hasLeftInitialState = false;
-    const capMs = sdkWaitCapMs('AWS::EMR::InstanceGroupConfig', this.maxWaitMs); // #8731
+    const capMs = sdkWaitCapMs('AWS::EMR::InstanceGroupConfig', this.maxWaitMs);
     while (Date.now() - startTime < capMs) {
       const group = await this.findGroupForPoll(clusterId, groupId, transientState);
       const state = group?.Status?.State;
@@ -901,11 +708,9 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     );
   }
 
-  /** go-to-k/cdkd#7912: `emr-instance-group-config/read-state.ts`. */
   canonicalizeDriftProperties = canonicalizeGroupDriftProperties;
   getDriftReadbackKeys = getGroupReadbackKeys;
 
-  /** Drift read-back (go-to-k/cdkd#6769): `emr-instance-group-config/read-state.ts`. */
   readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -915,14 +720,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     return readGroupState.call(this, physicalId, resourceType, properties);
   }
 
-  /**
-   * go-to-k/cdkd#5487: the group's mutable properties as AWS holds them, for
-   * the engine's convergence step. `InstanceCount` is the RUNNING count — what
-   * the group effectively has, whether it settled, is moving (which
-   * `unsettledInTransition` refuses first) or is stuck in a failed state. `AutoScalingPolicy` is the attached policy's
-   * description: its presence is what a comparison with the template needs,
-   * and a re-sent Put is idempotent. A failed read throws.
-   */
   async readUnsettled(
     physicalId: string,
     logicalId: string,
@@ -950,13 +747,8 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
   }
 
   /**
-   * go-to-k/cdkd#5487: an unsettled `InstanceCount` is in transition while the
-   * group is PROVISIONING, BOOTSTRAPPING, RESIZING or RECONFIGURING. A group at
-   * rest in a failed or stuck state (SUSPENDED, ARRESTED) is not: the update
-   * runs, compares the RUNNING count with the template and re-sends the resize
-   * (the path that recovers such a group). The autoscaling policy is applied at
-   * once. No cluster id: nothing to read here, and `readUnsettled` refuses with
-   * the cause. A failed read keeps the name in transition.
+   * Failed or stuck states (SUSPENDED, ARRESTED) are not "in transition": the update must run to
+   * re-send the resize and recover.
    */
   async unsettledInTransition(
     physicalId: string,
@@ -975,20 +767,17 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
         ? new Set(['InstanceCount'])
         : new Set();
     } catch (error) {
-      // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
       rethrowIfThrottled(error);
       return new Set(['InstanceCount']);
     }
   }
 
-  /** `emr-instance-group-config/scaling-policy-wait.ts`. */
   waitForAutoScalingPolicySettled(
     ...args: Parameters<typeof waitForAutoScalingPolicySettled>
   ): ReturnType<typeof waitForAutoScalingPolicySettled> {
     return waitForAutoScalingPolicySettled.call(this, ...args);
   }
 
-  /** `emr-instance-group-config/find-group.ts`. */
   findGroupForPoll(
     clusterId: string,
     groupId: string,

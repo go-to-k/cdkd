@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#7977: `AppSyncProvider.readResourceAbsence`, one read per
- * child type keyed on its physical id: `GraphQLSchema` `<apiId>`,
- * `DataSource` `<apiId>|<name>`, `Resolver` `<apiId>|<typeName>|<fieldName>`,
- * `ApiKey` `<apiId>|<apiKeyId>`. A NotFoundException naming the API is a
- * not-found for the child too: the API id is a segment of every id.
- */
 import {
   GetDataSourceCommand,
   GetGraphqlApiCommand,
@@ -28,8 +21,6 @@ function probeFor(
   if (!API_ID.test(apiId)) return undefined;
   switch (resourceType) {
     case 'AWS::AppSync::GraphQLSchema':
-      // The schema has no existence apart from its API (its delete is a
-      // no-op): the API gone means the schema is gone, the API there means it is.
       if (parts.length !== 1) return undefined;
       return async () => {
         const resp = await client.send(new GetGraphqlApiCommand({ apiId }));
@@ -54,8 +45,7 @@ function probeFor(
       };
     case 'AWS::AppSync::ApiKey':
       if (parts.length !== 2 || !API_KEY_ID.test(second)) return undefined;
-      // No GetApiKey exists: a listed key is `false`, the API's own
-      // NotFoundException `true`; a listing that lacks the key is no proof.
+      // No GetApiKey exists; a key missing from the listing is no proof of absence.
       return async () => {
         let nextToken: string | undefined;
         do {

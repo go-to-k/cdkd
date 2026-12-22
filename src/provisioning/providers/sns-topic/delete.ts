@@ -11,9 +11,6 @@ import {
   unsubscribeTopicSubscriptions,
 } from './unsubscribe-before-delete.js';
 
-/**
- * Delete an SNS topic
- */
 export async function deleteImpl(
   this: SNSTopicProvider,
   logicalId: string,
@@ -24,8 +21,7 @@ export async function deleteImpl(
 ): Promise<void> {
   const mask = maskerOrIdentity(context?.maskSecrets);
   this.logger.debug(mask(`Deleting SNS topic ${logicalId}: ${physicalId}`));
-  // A recorded region that differs from the client's refuses before the
-  // sweep reads anything, as it would on the delete's not-found.
+  // Check the region before the subscription sweep reads anything.
   if (context?.expectedRegion) {
     const clientRegion = await this.snsClient.config.region();
     assertRegionMatch(clientRegion, context.expectedRegion, resourceType, logicalId, physicalId);
@@ -33,8 +29,8 @@ export async function deleteImpl(
   let unsubscribed = 0;
 
   try {
-    // go-to-k/cdkd#8229: DeleteTopic leaves the subscriptions live for minutes.
-    // A topic with an archive policy is refused by DeleteTopic: nothing is swept.
+    // DeleteTopic leaves subscriptions live for minutes, so unsubscribe first, unless an archive
+    // policy makes DeleteTopic refuse.
     if (!declaresArchivePolicy(properties)) {
       unsubscribed = await unsubscribeTopicSubscriptions({
         client: this.snsClient,
@@ -55,12 +51,9 @@ export async function deleteImpl(
       this.logger.debug(mask(`SNS topic ${physicalId} does not exist, skipping deletion`));
       return;
     }
-    // The topic is no longer as recorded once a subscription went: a
-    // replacement must not re-adopt it as intact (go-to-k/cdkd#4946).
-    // A sweep failing after a removal marked `error` itself, which the
-    // wrap below keeps as its cause (`isDeleteStarted` reads the chain).
+    // Once a subscription is removed, mark delete-started so a replacement does not re-adopt the
+    // topic as intact.
     const started = unsubscribed > 0;
-    // The sweep's own refusal is already worded for this topic.
     if (error instanceof ProvisioningError) throw started ? markDeleteStarted(error) : error;
     const cause = error instanceof Error ? error : undefined;
     const thrown = this.wrapCaughtError(
@@ -75,9 +68,8 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` in a message as already deleted; only the typed not-found
+    // above means that.
     const marked =
       error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
     throw started ? markDeleteStarted(marked) : marked;

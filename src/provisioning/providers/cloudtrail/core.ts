@@ -37,24 +37,8 @@ import {
 } from './shared.js';
 
 /**
- * The failure wrap the create / update / delete catches build.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug` through the
- * operation's `maskSecrets` (`mask`), and the wrap is stamped
- * `markRedactedCause`, so the retry classifiers read the withheld text on the
- * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}),
- * except from a failure after `CreateTrail` returned, which is marked
- * auxiliary on the `cause` ({@link markAuxiliaryFailure}): there "it" would
- * read as this trail (#3826). A cdkd-authored or transport error
- * keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like an
- * AWS one, unstamped (it has no chain). The delete checks `TrailNotFoundException` by type before it wraps.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * Thrown messages are persisted: withhold AWS text (it can name role ARNs). `build` runs twice, so
+ * keep it side-effect free.
  */
 export function wrapCaughtError(
   this: CloudTrailProvider,
@@ -71,12 +55,7 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the values the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old trail
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: runs before a destroy-then-create replacement deletes the old trail. */
 export function createPreflight(
   this: CloudTrailProvider,
   logicalId: string,
@@ -89,7 +68,6 @@ export function createPreflight(
   advancedEventSelectors: Array<Record<string, unknown>> | undefined;
   aggregationConfigurations: Array<Record<string, unknown>> | undefined;
 } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const s3BucketName = properties['S3BucketName'] as string | undefined;
@@ -101,9 +79,6 @@ export function createPreflight(
     );
   }
 
-  // Issue #2762: a present-but-non-array value is refused before any call
-  // (a warning that leaves it unapplied on a state replay, which the template
-  // cannot fix).
   const advancedEventSelectors =
     properties['AdvancedEventSelectors'] == null
       ? undefined
@@ -136,23 +111,11 @@ export async function create(
 
   const trailName = properties['TrailName'] as string | undefined;
   const s3KeyPrefix = emptyToUndefined(properties['S3KeyPrefix']);
-  // Booleans go through trailBoolean: a `'false'` string would otherwise
-  // reach `isLogging !== false` below and START logging.
   const isMultiRegionTrail = trailBoolean(properties['IsMultiRegionTrail']);
   const includeGlobalServiceEvents = trailBoolean(properties['IncludeGlobalServiceEvents']);
   const enableLogFileValidation = trailBoolean(properties['EnableLogFileValidation']);
   const isLogging = trailBoolean(properties['IsLogging']);
-  // `emptyToUndefined` on the create path too (issue #1565): a state replay
-  // can feed an always-emit `''` placeholder in here, and `CreateTrail` with
-  // an empty ARN is an unprobed shape. On create `''` and absent both mean
-  // "not configured".
-  //
-  // `resolveCloudWatchLogsPair` is deliberately NOT used here: there is no
-  // previous value to clear on a create, so `''` has no second meaning. A
-  // HALF-populated pair replayed through a reverse replacement therefore
-  // sends one half and AWS errors — loud is the right direction on a path
-  // that is creating the trail from scratch, where silently dropping the
-  // wiring would hand back a trail that looks configured and is not.
+  // No resolveCloudWatchLogsPair on create: a half-populated pair must reach AWS and fail loudly.
   const cloudWatchLogsLogGroupArn = emptyToUndefined(properties['CloudWatchLogsLogGroupArn']);
   const cloudWatchLogsRoleArn = emptyToUndefined(properties['CloudWatchLogsRoleArn']);
   const kmsKeyId = emptyToUndefined(properties['KMSKeyId']);
@@ -161,8 +124,6 @@ export async function create(
   const recursiveLogging = trailBoolean(properties['RecursiveLogging']);
   const eventSelectors = properties['EventSelectors'] as EventSelector[] | undefined;
   const insightSelectors = properties['InsightSelectors'] as InsightSelector[] | undefined;
-  // A replay that skipped one of them records the trail without it, since
-  // the call never went out.
   const skippedOnReplay = [
     ...(properties['AdvancedEventSelectors'] != null && advancedEventSelectors === undefined
       ? ['AdvancedEventSelectors']
@@ -172,16 +133,12 @@ export async function create(
       : []),
   ];
 
-  // Set once CreateTrail returns: a later failure is an auxiliary call's and
-  // must not classify as this trail's name collision (#3826).
+  // After CreateTrail returns, a later failure must not classify as this trail's name collision.
   let trailCreated = false;
-  // go-to-k/cdkd#4583: the created trail's ARN (delete()'s physical id).
   let createdTrailArn: string | undefined;
   try {
     const result = await this.getCreateClient().send(
       new CreateTrailCommand({
-        // go-to-k/cdkd#5095: a stack with an instance id generates the
-        // name; a legacy stack keeps the bare logical id.
         Name: trailName ?? generatedNameFor('AWS::CloudTrail::Trail', logicalId),
         S3BucketName: s3BucketName,
         S3KeyPrefix: s3KeyPrefix,
@@ -203,12 +160,8 @@ export async function create(
     trailCreated = true;
     const trailArn = result.TrailARN!;
     createdTrailArn = result.TrailARN;
-    // go-to-k/cdkd#5511: report before the selectors and StartLogging.
     if (createdTrailArn) reportCreatedResource(logicalId, resourceType, createdTrailArn);
 
-    // Apply EventSelectors / AdvancedEventSelectors if specified (one
-    // separate call carrying both lists; see `eventSelectorRequest`). With
-    // neither, the trail keeps the default a new trail has.
     const basicForCreate =
       eventSelectors && eventSelectors.length > 0
         ? (eventSelectors as unknown as Array<Record<string, unknown>>)
@@ -223,8 +176,6 @@ export async function create(
       );
     }
 
-    // Issue #2762: AggregationConfigurations ride PutEventConfiguration,
-    // sent after the selectors whose events they aggregate.
     if (aggregationConfigurations && aggregationConfigurations.length > 0) {
       this.logger.debug(
         safeMsg`Setting aggregation configurations for CloudTrail Trail ${logicalId}`
@@ -238,7 +189,6 @@ export async function create(
       );
     }
 
-    // Apply InsightSelectors if specified (requires separate API call)
     if (insightSelectors && insightSelectors.length > 0) {
       this.logger.debug(`Setting insight selectors for CloudTrail Trail ${logicalId}`);
       await this.getClient().send(
@@ -249,12 +199,7 @@ export async function create(
       );
     }
 
-    // Start logging unless the template explicitly says otherwise. Unlike
-    // update()'s branch (issue #1549), an ABSENT desired value deliberately
-    // still starts logging here: a create has no live trail whose current
-    // state could be kept, and a trail that logs nothing is the useless
-    // default — CFn / the CDK L2 both create a logging trail. So absence
-    // means "the CFn default", not "leave it alone".
+    // Unlike update(), an absent IsLogging starts logging on create, as CloudFormation does.
     if (isLogging !== false) {
       this.logger.debug(`Starting logging for CloudTrail Trail ${logicalId}`);
       await this.getClient().send(new StartLoggingCommand({ Name: trailArn }));
@@ -284,8 +229,6 @@ export async function create(
           cause
         )
     );
-    // go-to-k/cdkd#4583: the trail is live with no state record; name it for
-    // the failed-CREATE journal once CreateTrail has returned its ARN.
     if (createdTrailArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdTrailArn);
     throw thrown;
   }

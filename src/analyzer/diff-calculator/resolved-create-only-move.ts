@@ -9,30 +9,8 @@ import { onlineReshardingKeepsInPlace } from './elasticache-online-resharding.js
 import { versionUpgradeKeepsInPlace } from './version-upgrade-policy.js';
 
 /**
- * go-to-k/cdkd#8609: the replace-or-update verdict for a top-level property
- * whose RESOLVED value moved against its record, which the deploy engine asks
- * after resolution. The diff decides on values resolved against the state
- * BEFORE the deploy, so a create-only value that moves only because a
- * resource it reads was replaced (or moved an attribute) in this deploy is
- * judged here, as CloudFormation judges the resolved template it updates.
- *
- * It answers the ordinary diff's question (`compareProperties`) over the two
- * resolved bags: the registry first (a hand or conditional rule, with the
- * values and siblings), then for a property the registry does not classify
- * every schema create-only path under it, whole or nested, compared AT that
- * path. The two `UpdatePolicy` keeps (#7100, #7130) hold as in the diff: a
- * new diff pass that keeps a create-only change in place must be mirrored
- * here, or the deploy replaces what the diff kept.
- *
- * Only VALUES are judged here: a property, or a value at a path, present on
- * one side only is a template change, which the diff decided already. The
- * exception is an item added or removed under a `*` path
- * (`createOnlyPathMove`), a move, as the diff reads any change there. A
- * difference only a `***` mask or a `{{resolve:` dynamic reference could
- * explain cannot be compared, and answers `uncomparable` (never a
- * replacement); a moved leaf beside such a value is still a move. The
- * equality is `keyOrderFreeJson`, the one the engine's no-change skip and
- * ceiling lowering compare the same bags with.
+ * A new diff pass that keeps a create-only change in place must be mirrored here, or the deploy
+ * replaces what the diff kept.
  */
 export type ResolvedCreateOnlyMove =
   | { readonly verdict: 'keep' }
@@ -58,7 +36,6 @@ export function resolvedCreateOnlyMove(input: {
     return { verdict: 'keep' };
   }
   if (rules.isClassified(resourceType, key)) {
-    // A rule judges the whole property's values, which a mask hides.
     if (leafMove(current, desired) === 'uncomparable') {
       return { verdict: 'uncomparable', paths: [key] };
     }
@@ -79,12 +56,6 @@ export function resolvedCreateOnlyMove(input: {
   return { verdict: 'keep' };
 }
 
-/**
- * Did the value AT the create-only `path` (its first segment the top-level
- * key) move between the key's `current` and `desired` values? A `*` segment
- * reads every item of a list. An unresolved intrinsic on the way on either
- * side is `uncomparable` when the values differ, never a move.
- */
 export function createOnlyPathMove(
   path: readonly string[],
   current: unknown,
@@ -95,12 +66,9 @@ export function createOnlyPathMove(
   if (before === undefined || after === undefined) {
     return keyOrderFreeJson(current) === keyOrderFreeJson(desired) ? 'unmoved' : 'uncomparable';
   }
-  // An item added or removed under a `*` changes the create-only members the
-  // list holds: a move, as the diff reads any change under a `*` path.
   if (before.length !== after.length) return 'moved';
   let result: 'moved' | 'unmoved' | 'uncomparable' = 'unmoved';
   for (let i = 0; i < before.length; i++) {
-    // Present on one side only: a template change, the diff's.
     if (before[i] === undefined || after[i] === undefined) continue;
     const move = leafMove(before[i], after[i]);
     if (move === 'moved') return 'moved';
@@ -109,13 +77,6 @@ export function createOnlyPathMove(
   return result;
 }
 
-/**
- * The values at `segments` under `value`, or `undefined` when an unresolved
- * intrinsic sits on the way. A node of another shape than the path expects
- * (a scalar or list where an object is, an object where a `*` list is) holds
- * nothing at the path, as an absent container does: a presence the diff
- * judges, never a move.
- */
 function valuesAt(value: unknown, segments: readonly string[]): unknown[] | undefined {
   let level: unknown[] = [value];
   for (const segment of segments) {
@@ -138,11 +99,6 @@ function valuesAt(value: unknown, segments: readonly string[]): unknown[] | unde
   return level;
 }
 
-/**
- * Two values compared leaf by leaf: equal, a move, or a difference only a
- * mask or a dynamic reference could hide. Containers of the same shape are
- * walked, so a moved plain leaf beside a masked one is still a move.
- */
 function leafMove(a: unknown, b: unknown): 'moved' | 'unmoved' | 'uncomparable' {
   if (keyOrderFreeJson(a) === keyOrderFreeJson(b)) return 'unmoved';
   const container = (v: unknown): v is object => v !== null && typeof v === 'object';

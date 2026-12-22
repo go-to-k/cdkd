@@ -68,16 +68,12 @@ import {
   importServiceResource,
 } from './servicediscovery/import.js';
 
-/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::HttpNamespace keys readCurrentState reports whenever set. */
 const HTTP_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Tags'];
 
-/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::PrivateDnsNamespace keys readCurrentState reports whenever set. */
 const PRIVATE_DNS_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Properties', 'Tags'];
 
-/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::PublicDnsNamespace keys readCurrentState reports whenever set. */
 const PUBLIC_DNS_NAMESPACE_KEYS: readonly string[] = ['Description', 'Name', 'Properties', 'Tags'];
 
-/** go-to-k/cdkd#8234: the AWS::ServiceDiscovery::Service keys readCurrentState reports whenever set. */
 const SERVICE_KEYS: readonly string[] = [
   'Description',
   'DnsConfig',
@@ -90,22 +86,6 @@ const SERVICE_KEYS: readonly string[] = [
   'Type',
 ];
 
-/**
- * AWS Service Discovery Provider
- *
- * Implements resource provisioning for:
- * - AWS::ServiceDiscovery::PrivateDnsNamespace
- * - AWS::ServiceDiscovery::HttpNamespace
- * - AWS::ServiceDiscovery::PublicDnsNamespace
- * - AWS::ServiceDiscovery::Service
- *
- * WHY: the Create*Namespace APIs are async (they return an OperationId) but we
- * handle the polling ourselves, avoiding the CC API's generic polling overhead
- * and giving us direct control over the operation lifecycle. HttpNamespace and
- * PublicDnsNamespace are `ProvisioningType: NON_PROVISIONABLE`, so Cloud
- * Control cannot handle them at all — this SDK provider is the only route
- * (issue #1044).
- */
 export class ServiceDiscoveryProvider implements ResourceProvider {
   client?: ServiceDiscoveryClient;
   stsClient?: STSClient;
@@ -138,32 +118,14 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: each namespace kind's `Update*Namespace` change object
-   * MERGES (absent = "no change"), so a Description REMOVED from the
-   * template is reset with the `''` clear sentinel — the CFn-parity shape,
-   * live CFn A/B'd 2026-08-11 on all three kinds (PR #1537) and re-measured
-   * on the HTTP and public kinds 2026-10-30 (go-to-k/cdkd#5549):
-   * CloudFormation leaves `GetNamespace` with no Description, polled for
-   * three minutes, both when the removal is the only change and beside a Tags
-   * change — and, on the public kind, beside an SOA TTL change. `SOA.TTL` is
-   * nested, so its reset stays in {@link resolveSoaTtlChange}.
-   */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>(
     NAMESPACE_TYPES.map((type) => [type, new Map<string, unknown>([['Description', '']])])
   );
 
-  /** Issue #1160: every other namespace property, each removal handled. */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
-    // Name / Vpc are create-only; Tags are diffed; Properties carries the
-    // SOA TTL, reset by resolveSoaTtlChange.
     ['AWS::ServiceDiscovery::PrivateDnsNamespace', new Set(['Name', 'Vpc', 'Tags', 'Properties'])],
     ['AWS::ServiceDiscovery::HttpNamespace', new Set(['Name', 'Tags'])],
     ['AWS::ServiceDiscovery::PublicDnsNamespace', new Set(['Name', 'Tags', 'Properties'])],
-    // Name / NamespaceId / Type / HealthCheckCustomConfig are create-only;
-    // Tags and ServiceAttributes are diffed. A removed Description /
-    // HealthCheckConfig is cleared and a removed DnsConfig refused, as in
-    // CloudFormation; see planServiceChange.
     [
       'AWS::ServiceDiscovery::Service',
       new Set([
@@ -204,7 +166,6 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     return wrapCaughtError.call(this, mask, error, build);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -485,7 +446,6 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::ServiceDiscovery::HttpNamespace':
@@ -529,10 +489,8 @@ export class ServiceDiscoveryProvider implements ResourceProvider {
   }
 
   /**
-   * Map each namespace CFn type to its Cloud Map `Namespace.Type` value so
-   * the import walk never adopts a same-named namespace of a different kind
-   * (Cloud Map names are NOT unique across kinds; adopting the wrong one
-   * would make a later destroy delete the wrong resource).
+   * Cloud Map namespace names are not unique across kinds; adopting the wrong kind would make a
+   * later destroy delete the wrong resource.
    */
   static readonly NAMESPACE_KIND_BY_TYPE: Record<string, string> = {
     'AWS::ServiceDiscovery::PrivateDnsNamespace': 'DNS_PRIVATE',

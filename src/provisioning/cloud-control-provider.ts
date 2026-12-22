@@ -137,58 +137,23 @@ export { RESUME_COMMAND } from './cloud-control/id-log.js';
 export class CloudControlProvider implements ResourceProvider {
   cloudControlClient: CloudControlClient;
   private readonly baseLogger: Logger = getLogger().child('CloudControlProvider');
-  /**
-   * Inside `create()` / `update()` / `delete()`, that call's
-   * {@link IdScrubLog} (go-to-k/cdkd#3869), so every line this provider
-   * prints on the call's behalf, helpers included, is scrubbed of a
-   * secret-derived identifier; elsewhere the plain logger.
-   */
+  /** Logger that scrubs secret-derived identifiers inside create/update/delete; print through it. */
   get logger(): IdLogSink {
     return idLogScope.getStore() ?? this.baseLogger;
   }
   patchGenerator = new JsonPatchGenerator();
-  /**
-   * Types whose unresolvable-schema import warning has already been printed —
-   * see `maskUncertifiedModelValues`. Per-instance so a test cannot inherit
-   * another test's suppression.
-   */
   readonly warnedUnresolvableSchemaTypes = new Set<string>();
-  /**
-   * `--remove-protection` flips (the CC protection registry's types and a
-   * Cloud Control-routed EC2 instance), keyed so a re-entered delete keeps
-   * them (#2204).
-   */
   readonly protectionFlips = new ProtectionFlipRegistry();
-  /**
-   * go-to-k/cdkd#6437: the CodeDeploy deployment this process started per
-   * `AWS::Lambda::Alias` physical id, so a rollback revert stops only its own.
-   */
   readonly startedAliasDeployments = new Map<string, string>();
-  /** The CodeDeploy / Lambda clients of a `CodeDeployLambdaAliasUpdate`, in this client's region. */
   codeDeployAliasClients(): Promise<CodeDeployAliasClients> {
     return buildCodeDeployAliasClients(() => this.cloudControlClient.config.region());
   }
 
-  // Maximum time to wait for operation completion (15 minutes)
   readonly MAX_WAIT_TIME_MS = 15 * 60 * 1000;
-  // Initial poll interval (1 second) - increases with 1.5x exponential backoff
   readonly INITIAL_POLL_INTERVAL_MS = 1_000;
-  // Maximum poll interval (10 seconds)
   readonly MAX_POLL_INTERVAL_MS = 10_000;
-  /**
-   * The FIXED poll interval under `--aws-emulator` (go-to-k/cdkd#6138). A
-   * local emulator settles an operation in tens of milliseconds, so the real-AWS
-   * backoff above — tuned to spare API calls against a service that takes
-   * seconds — is most of a deploy's wall clock there. Never used against real
-   * AWS: the extra `GetResourceRequestStatus` calls would buy nothing.
-   */
   readonly EMULATOR_POLL_INTERVAL_MS = 100;
 
-  /**
-   * The `waitForOperation` poll schedule: the real-AWS exponential backoff, or
-   * {@link EMULATOR_POLL_INTERVAL_MS} while an `--aws-emulator` endpoint
-   * override is active. Asked once per wait.
-   */
   pollSchedule(): { initialMs: number; next: (previousMs: number) => number } {
     if (awsEndpointOverrideActive()) {
       const fixed = this.EMULATOR_POLL_INTERVAL_MS;
@@ -200,67 +165,23 @@ export class CloudControlProvider implements ResourceProvider {
     };
   }
   /**
-   * How long an UNBROKEN run of transient poll failures is tolerated before
-   * `waitForOperation` gives up and throws {@link CloudControlWaitAbandonedError}
-   * (issue #3236). Reset by any poll that gets an answer, so it measures one
-   * outage rather than a session's total flakiness.
-   *
-   * It is a SECOND bound INSIDE the existing wall-clock budget, never an
-   * extension of one: the `while` condition below still holds, so re-polling
-   * can only consume time the wait already had. `slow-cc-operation-timeouts.ts`
-   * couples that budget to the two outer per-resource deadlines deliberately,
-   * and a separate attempt budget able to outlive it would break the coupling.
-   *
-   * Two minutes because the failures that reach this loop have already
-   * outlasted the SDK's own three STANDARD-mode attempts, so the population is
-   * outages of seconds to minutes — a VPN reconnect, a DHCP renew, a throttle
-   * that needs more than the SDK's sub-second backoff. Waiting the FULL budget
-   * instead (up to 60 min for a slow type) would buy nothing the resume hint
-   * does not: past this point the operation is equally unreachable, and the
-   * user gets the same request token thirteen to fifty-eight minutes sooner.
+   * Bounds one unbroken run of transient poll failures, inside the wait budget, never extending
+   * it.
    */
   readonly POLL_TRANSIENT_GRACE_MS = 2 * 60 * 1000;
-  /**
-   * The grace `disableCcProtection`'s wait takes instead (issue
-   * go-to-k/cdkd#3253 item 1). Its call site carries the reasoning; the short
-   * version is that the flip is best-effort and swallowed, so a long wait there
-   * is dead wall clock on a destroy that is failing anyway.
-   */
   readonly PROTECTION_FLIP_TRANSIENT_GRACE_MS = 10_000;
 
-  /**
-   * The SDK provider per family a Cloud Control-routed RDS or Neptune delete,
-   * a cache or DocumentDB cluster's final-snapshot delete, or a
-   * `--remove-protection` delete goes through (issues #3993, #4029,
-   * go-to-k/cdkd#7915, go-to-k/cdkd#8543; see {@link deletesThroughSdkProvider},
-   * `SNAPSHOT_SDK_DELETE_FAMILIES` and `REMOVE_PROTECTION_SDK_DELETE_FAMILIES`,
-   * keyed by `sdkDeleteFamilyOf`),
-   * and the region its client is pinned to. Kept across calls, not built per call:
-   * its `--remove-protection` compensation registry latches across a
-   * re-entered delete (`deletion-protection-compensation.ts`), which a fresh
-   * provider per call would forget.
-   */
   readonly sdkDeleteDelegates = new Map<
     SdkDeleteFamily,
     { region: string; provider: ResourceProvider }
   >();
 
   /**
-   * The SDK `ASGProvider` a protected Cloud Control-routed group's delete is
-   * delegated to (issue #798), one per {@link ambientRegion} -- the region the
-   * delegate binds its clients to at construction, so a call in another region
-   * still gets a delegate of its own, as building one per call did. Kept across
-   * calls for the reason {@link sdkDeleteDelegates} is (issue #4400): its group
-   * and instance `--remove-protection` flip registries latch across a
-   * re-entered delete, which a fresh delegate per call would forget.
+   * Keep delegates across calls (one per region): their remove-protection registries must survive
+   * a re-entered delete.
    */
   readonly asgDeleteDelegates = new Map<string | undefined, ResourceProvider>();
 
-  /**
-   * Builds the AgentCore client a create's copied-tag reconcile goes through
-   * (go-to-k/cdkd#7969), pinned to the new resource's ARN region. A field so
-   * a test can answer it.
-   */
   copiedTagClientIn: CopiedTagClientFactory = agentCoreClientIn;
 
   constructor() {
@@ -268,7 +189,6 @@ export class CloudControlProvider implements ResourceProvider {
     this.cloudControlClient = awsClients.cloudControl;
   }
 
-  /** Reserve the replacement's key before giving up its old copy (#8310). */
   refuseCreate(logicalId: string, resourceType: string, properties: Record<string, unknown>): void {
     refuseHeldCreateKey(
       logicalId,
@@ -341,7 +261,6 @@ export class CloudControlProvider implements ResourceProvider {
     error: unknown,
     resourceType: string,
     logicalId: string,
-    // The create's masker, forwarded to the remnant's delete (go-to-k/cdkd#2007).
     mask: MaskerFn,
     properties?: Record<string, unknown>,
     requestToken?: string
@@ -376,7 +295,6 @@ export class CloudControlProvider implements ResourceProvider {
     );
   }
 
-  /** One Cloud Control update; `update()` adds the conflict re-send (#8748, `update-conflict-resend.ts`). */
   updateOnce(
     logicalId: string,
     physicalId: string,
@@ -405,7 +323,6 @@ export class CloudControlProvider implements ResourceProvider {
     context: UpdateContext | undefined,
     idLog: IdScrubLog
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#8477: an instance's DeleteOnTermination arming gate first.
     return gatedUpdateInIdLogScope.call(
       this,
       logicalId,
@@ -463,16 +380,8 @@ export class CloudControlProvider implements ResourceProvider {
   }
 
   /**
-   * go-to-k/cdkd#8232: what the service created for the resource, read
-   * before the delete erases the link and named after it succeeds. Here,
-   * past every region, identity, protection and skip check, so a refused or
-   * skipped delete reads nothing; every delete path (destroy, removal,
-   * replacement, rollback) reaches it. The read is kept across a retried
-   * delete (the engine's `withRetry` calls `delete()` again), so an attempt
-   * that failed after AWS deleted the resource still has its survivors named
-   * by the attempt that succeeds. An unlisted type makes no call. The
-   * failed-CREATE remnant's own sweep removes what its type's remnant row
-   * names, so none is reported for it.
+   * Read what survives before delete erases the link; only after every skip/refusal check. Keep it
+   * across retried deletes.
    */
   async deleteThroughCloudControl(
     logicalId: string,
@@ -485,15 +394,10 @@ export class CloudControlProvider implements ResourceProvider {
     properties: Record<string, unknown> | undefined
   ): Promise<void | ResourceDeleteResult> {
     const key = injectiveKey(resourceType, physicalId);
-    // A read kept by an attempt that failed is reused by the next attempt
-    // only within the retry window (`COMPANION_RETRY_REUSE_MS`), and every
-    // attempt takes it out of the cache: a success leaves none, and a last
-    // failure's entry is never reused once the window has passed.
+    // Every attempt takes the cached read out; reuse it only within the retry window.
     const kept = this.pendingDeleteCompanions.get(key);
     this.pendingDeleteCompanions.delete(key);
     let companions: CompanionCapture | undefined;
-    // go-to-k/cdkd#8546: set once a failed attempt warned, so no failed attempt
-    // warns twice and a later success points at that list instead of repeating it.
     let warned = false;
     if (kept !== undefined && Date.now() - kept.failedAt <= COMPANION_RETRY_REUSE_MS) {
       companions = kept.capture;
@@ -530,12 +434,7 @@ export class CloudControlProvider implements ResourceProvider {
         properties
       );
     } catch (error) {
-      // The engine's `withRetry` may call `delete()` again: a later attempt
-      // can find the resource already gone, and the link to what it leaves
-      // with it.
       if (companions !== undefined) {
-        // go-to-k/cdkd#8546: a delete that erases the link first (EFS drops the
-        // replication) may have done so before it failed; no re-run can read it.
         if (!warned && DELETE_COMPANION_ROWS[resourceType]?.warnIfDeleteFails === true) {
           warned = await reportFailedDeleteCompanions(
             companions,
@@ -560,7 +459,6 @@ export class CloudControlProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#8232: a failed attempt's pre-delete read, by type and id, for its retry. */
   private readonly pendingDeleteCompanions = new Map<
     string,
     { capture: CompanionCapture; failedAt: number; warned: boolean }
@@ -574,7 +472,6 @@ export class CloudControlProvider implements ResourceProvider {
     return sdkDeleteDelegateInCcRegion.call(this, resourceType, logicalId, physicalId);
   }
 
-  /** go-to-k/cdkd#8229: see `unsubscribeBeforeCcTopicDelete`. */
   unsubscribeBeforeCcTopicDelete(
     resourceType: string,
     logicalId: string,
@@ -600,7 +497,6 @@ export class CloudControlProvider implements ResourceProvider {
     return ec2ClientInCcRegion.call(this, resourceType, logicalId, physicalId);
   }
 
-  /** go-to-k/cdkd#8076: see `ResourceProvider.parentSlotMoved`. */
   async parentSlotMoved(
     physicalId: string,
     logicalId: string,
@@ -613,7 +509,6 @@ export class CloudControlProvider implements ResourceProvider {
       () => this.ccClientRegion(),
       (m) => this.logger.debug(m)
     );
-    // A parent gone is left to the existence read: re-creating onto it fails.
     return slot?.kind === 'moved';
   }
 
@@ -706,14 +601,7 @@ export class CloudControlProvider implements ResourceProvider {
     logicalId: string,
     operation: 'CREATE' | 'UPDATE' | 'DELETE',
     resourceType: string,
-    /**
-     * Per-call override of {@link POLL_TRANSIENT_GRACE_MS}. Only the
-     * `--remove-protection` flip and its compensation (`disableCcProtection`,
-     * `reEnableCcProtection`) pass one; every provisioning call site takes the
-     * default, and a new one should have to say why it does not.
-     */
     transientGraceMs: number = this.POLL_TRANSIENT_GRACE_MS,
-    /** go-to-k/cdkd#8728: see `waitForOperation` in `cloud-control/wait.ts`. */
     abandonBeforeDeadline = false
   ): Promise<ProgressEvent> {
     return waitForOperation.call(
@@ -812,41 +700,15 @@ export class CloudControlProvider implements ResourceProvider {
     return isSparseAttributeMap.call(this, attributes, physicalId);
   }
 
-  /**
-   * Unordered drift arrays of a Cloud Control-routed record: every array its
-   * registry schema marks `insertionOrder: false`, read from a committed
-   * snapshot (go-to-k/cdkd#7271; it covers `AWS::RDS::OptionGroup`'s option,
-   * setting and membership lists, #7238). Lists the schema leaves ordered stay
-   * positional.
-   */
   getDriftUnorderedPaths(resourceType: string): string[] {
     return [...registryDriftUnorderedPaths(resourceType)];
   }
 
-  /**
-   * go-to-k/cdkd#8506: members the type's read handler returns as a
-   * placeholder (`read-masked-members.ts`): AWS never shows their value, so
-   * they are not compared, as a write-only member is not.
-   */
   getDriftUnknownPaths(resourceType: string): string[] {
     return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
-  /**
-   * go-to-k/cdkd#7985: a Cloud Control read reports an EC2 CIDR in EC2's
-   * canonical spelling (host bits cleared, IPv6 lower-cased and compressed)
-   * while a baseline with no observed capture holds the template's. The same
-   * network takes the baseline's spelling on the AWS side; the baseline is
-   * never rewritten, and a different network stays drift. One table with
-   * `EC2Provider` (`EC2_DRIFT_CIDR_KEYS`), so the verdict does not depend on
-   * the route.
-   *
-   * go-to-k/cdkd#8444: a Cloud Control read of an `AWS::EC2::Instance` fills
-   * each EBS mapping with the volume's members, as the SDK read does; a
-   * baseline lacking one compares by the same read-side rule
-   * (`providers/ec2/instance-drift-ebs.ts`), against the template's
-   * `properties` (its `LaunchTemplate` is write-only, never in the read).
-   */
+  /** Canonicalize only the AWS side to the baseline's spelling; never rewrite the baseline. */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -884,36 +746,23 @@ export class CloudControlProvider implements ResourceProvider {
     return sleep.call(this, ms);
   }
 
-  /**
-   * Check if a resource type is supported by Cloud Control API
-   *
-   * This is a best-effort check. Some resource types may still fail
-   * even if they appear to be supported.
-   */
   static isSupportedResourceType(resourceType: string): boolean {
-    // Common resource types that are NOT supported by Cloud Control API
     const unsupportedTypes = new Set([
-      // IAM (most types not supported by Cloud Control; cdkd ships SDK
-      // providers for these instead).
       'AWS::IAM::Role',
       'AWS::IAM::Policy',
       'AWS::IAM::User',
       'AWS::IAM::Group',
       'AWS::IAM::InstanceProfile',
 
-      // Lambda layers
       'AWS::Lambda::LayerVersion',
 
-      // S3 bucket policies (use SDK instead)
       'AWS::S3::BucketPolicy',
 
-      // CloudFormation-specific resources
       'AWS::CloudFormation::Stack',
       'AWS::CloudFormation::WaitCondition',
       'AWS::CloudFormation::WaitConditionHandle',
       'AWS::CloudFormation::CustomResource',
 
-      // CDK-specific resources
       'AWS::CDK::Metadata',
       'Custom::CDKBucketDeployment',
       'Custom::S3AutoDeleteObjects',
@@ -923,7 +772,6 @@ export class CloudControlProvider implements ResourceProvider {
       return false;
     }
 
-    // Custom resources are never supported by Cloud Control
     if (
       resourceType.startsWith('Custom::') ||
       resourceType.startsWith('AWS::CloudFormation::CustomResource')
@@ -931,17 +779,10 @@ export class CloudControlProvider implements ResourceProvider {
       return false;
     }
 
-    // AWS-declared NON_PROVISIONABLE (provider-coverage tier3): AWS itself
-    // reports that Cloud Control cannot create/update/delete these, and cdkd
-    // has no SDK provider for them. Reject so pre-flight fails fast with an
-    // actionable message instead of letting the optimistic fallthrough below
-    // reach an opaque mid-deploy Cloud Control CreateResource failure.
     if (isNonProvisionable(resourceType)) {
       return false;
     }
 
-    // Most other AWS:: resources should be supported
-    // (This is optimistic; some may still fail)
     return resourceType.startsWith('AWS::');
   }
 
@@ -954,7 +795,6 @@ export class CloudControlProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, _properties);
   }
 
-  /** go-to-k/cdkd#7975: see `readResourceAbsence` in `cloud-control/read.ts`. */
   readResourceAbsence(
     identifier: string,
     resourceType: string,

@@ -1,31 +1,6 @@
 /**
- * Stack-tag propagation (go-to-k/cdkd#6871): a stack's `StackProps.tags`
- * (the cloud assembly manifest's `tags`) reach every taggable resource of the
- * stack, as CloudFormation does with the stack tags the AWS CDK CLI passes it.
- *
- * Behaviour measured against CloudFormation (us-east-1, 2026-11-23):
- *
- * - Every taggable resource gets the stack tags merged into its tag property,
- *   list-shaped (`[{Key, Value}]`) and map-shaped (`{key: value}`) alike.
- * - On a key the resource declares itself, the RESOURCE's value wins.
- * - A stack-tag change with an unchanged template updates the resources in
- *   place: a removed stack key is untagged, the resource's own keys stay.
- * - A type whose registry schema says `taggable: false` gets none, and so did
- *   `AWS::EC2::PlacementGroup` (`tagUpdatable: false`), even at create. That
- *   is the one `tagUpdatable: false` type measured; this module skips every
- *   such type on the strength of it.
- * - Drift's expected side includes the propagated tags, so they belong in the
- *   desired (and so the recorded) properties.
- * - `AWS::DynamoDB::GlobalTable` has no top-level tag property (its schema has
- *   no `tagging` block); its tags live per replica. CloudFormation merged the
- *   stack tags into EVERY replica's `Tags` — a replica declaring no `Tags`
- *   included — each replica's own value winning on a shared key, and drift's
- *   expected `Replicas[].Tags` held the merged list (two-region probe,
- *   us-east-1 + us-west-2, 2026-11-24, go-to-k/cdkd#6891).
- *
- * This module is the PURE half: {@link applyStackTags} takes the per-type
- * answer as a function. `stack-tag-targets.ts` resolves it from
- * `cloudformation:DescribeType`.
+ * Propagated tags belong in the desired and recorded properties: drift's expected side includes
+ * them.
  */
 
 import { isIntrinsicShaped } from './create-only-properties.js';
@@ -34,56 +9,33 @@ import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 
-/** The nested-stack row type: its tags reach the child by threading, never by its own `Tags`. */
 export const NESTED_STACK_ROW_TYPE = 'AWS::CloudFormation::Stack';
 
-/**
- * `AWS::AutoScaling::AutoScalingGroup` tag entries carry a required
- * `PropagateAtLaunch`. CloudFormation sends `true` for a stack tag, and a tag
- * the group declares itself keeps its own value (measured us-east-1,
- * 2026-11-23, go-to-k/cdkd#6871).
- */
 const PROPAGATE_AT_LAUNCH_TYPES: ReadonlySet<string> = new Set([
   'AWS::AutoScaling::AutoScalingGroup',
 ]);
 
-/** What a resource type does with stack tags. */
 export type StackTagTarget =
-  /** Merge into the top-level `property`, in that property's shape. */
   | { readonly kind: 'apply'; readonly property: string; readonly shape: 'array' | 'object' }
-  /**
-   * Merge into each `Replicas[]` entry's list-shaped `Tags`
-   * (`AWS::DynamoDB::GlobalTable`, go-to-k/cdkd#6891).
-   */
   | { readonly kind: 'replicas' }
-  /** CloudFormation applies none (not taggable, tags not updatable, no tag property). */
   | { readonly kind: 'skip' }
-  /** cdkd cannot tell how; the resource is left alone and `reason` is warned once. */
   | { readonly kind: 'unknown'; readonly reason: string };
 
 export interface ApplyStackTagsResult {
-  /** A NEW template when anything was merged; the input itself otherwise. */
   readonly template: CloudFormationTemplate;
-  /** Warnings, one per resource (or per type) stack tags were not applied to. */
   readonly warnings: string[];
 }
 
-/** True for a non-null, non-array object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** A non-empty stack-tag map, or `undefined` (the zero-cost case). */
 export function nonEmptyStackTags(
   tags: Readonly<Record<string, string>> | undefined
 ): Readonly<Record<string, string>> | undefined {
   return tags !== undefined && Object.keys(tags).length > 0 ? tags : undefined;
 }
 
-/**
- * The template resource types {@link applyStackTags} asks about: every type
- * but nested-stack rows and the schema-less ones.
- */
 export function stackTagCandidateTypes(template: CloudFormationTemplate): string[] {
   const types = new Set<string>();
   const resources = isRecord(template.Resources) ? template.Resources : {};
@@ -97,13 +49,6 @@ export function stackTagCandidateTypes(template: CloudFormationTemplate): string
   return [...types];
 }
 
-/**
- * The keys a list-shaped tag property declares. `undefined` when any entry's
- * key is unknowable (a non-literal `Key`, a non-object entry, an intrinsic
- * entry other than an `Fn::If` between literal entries / `AWS::NoValue`).
- * An `Fn::If` entry contributes its branches' keys to `conditional`: a stack
- * key among them may or may not be declared, so it is unknowable too.
- */
 function declaredListKeys(
   entries: readonly unknown[]
 ): { definite: Set<string>; conditional: Set<string> } | undefined {
@@ -130,11 +75,6 @@ function declaredListKeys(
   return { definite, conditional };
 }
 
-/**
- * The merged list: the declared entries untouched, then each stack key the
- * resource does not declare. `undefined` when a stack key's presence is
- * unknowable.
- */
 function mergeList(
   current: readonly unknown[],
   stackTags: Readonly<Record<string, string>>,
@@ -155,7 +95,6 @@ function mergeList(
   return added.length === 0 ? [...current] : [...current, ...added];
 }
 
-/** The merged map: the declared keys win, every other stack key is added. */
 function mergeMap(
   current: Record<string, unknown>,
   stackTags: Readonly<Record<string, string>>
@@ -168,12 +107,6 @@ function mergeMap(
   return merged;
 }
 
-/**
- * The merged `Replicas` list: each replica's `Tags` merged like a list-shaped
- * tag property, a replica without `Tags` getting the stack tags alone.
- * `undefined` when the list, a replica, or a replica's `Tags` is not literal
- * enough to tell which keys it declares — then no replica is touched.
- */
 function mergeReplicas(
   replicas: unknown,
   stackTags: Readonly<Record<string, string>>,
@@ -184,7 +117,6 @@ function mergeReplicas(
   for (const replica of replicas) {
     if (!isRecord(replica) || isIntrinsicShaped(replica)) return undefined;
     const declared = hasOwnKey(replica, 'Tags') ? replica['Tags'] : undefined;
-    // `Tags: {Ref: AWS::NoValue}` declares no tags, as an absent `Tags` does.
     const current = isRecord(declared) && declared['Ref'] === 'AWS::NoValue' ? undefined : declared;
     if (current !== undefined && !Array.isArray(current)) return undefined;
     const tags = mergeList(current ?? [], stackTags, resourceType);
@@ -200,17 +132,7 @@ function notApplied(logicalId: string, resourceType: string, why: string): strin
   return safeMsg`Stack tags were not applied to ${displayIdent(logicalId)} (${resourceType}): ${why}. CloudFormation would tag it; cdkd leaves its tags as the template declares them.`;
 }
 
-/**
- * Merge `stackTags` into each taggable resource's tag property, returning a
- * NEW template (the input, and any cached copy of it, is never mutated). With
- * no stack tags it returns the input itself and asks `targetOf` nothing.
- *
- * Skipped: nested-stack rows (their tags reach the child by threading),
- * custom resources and other schema-less types, and every type `targetOf`
- * answers `skip`. A resource whose tag property is an intrinsic, or holds an
- * entry whose key cdkd cannot read, is left untouched with one warning: cdkd
- * never guesses which keys it declares.
- */
+/** Never mutate the input template or any cached copy of it. */
 export function applyStackTags(
   template: CloudFormationTemplate,
   stackTags: Readonly<Record<string, string>> | undefined,
@@ -283,11 +205,6 @@ export function applyStackTags(
   };
 }
 
-/**
- * The literal tags of a nested-stack row's `Tags` (`[{Key, Value}]`), or
- * `undefined` when any entry is not a literal string pair (an intrinsic).
- * Absent / `null` is no tags.
- */
 export function literalRowTags(value: unknown): Record<string, string> | undefined {
   if (value === undefined || value === null) return {};
   if (!Array.isArray(value)) return undefined;
@@ -302,10 +219,6 @@ export function literalRowTags(value: unknown): Record<string, string> | undefin
   return tags;
 }
 
-/**
- * A nested child's effective stack tags: the parent's, with the row's own
- * `Tags` winning on a shared key (CloudFormation's nested-stack tagging).
- */
 export function childStackTags(
   parentTags: Readonly<Record<string, string>> | undefined,
   rowTags: Readonly<Record<string, string>> | undefined
@@ -316,7 +229,6 @@ export function childStackTags(
   return merged;
 }
 
-/** Two tag maps hold the same pairs. */
 export function sameTags(
   a: Readonly<Record<string, string>> | undefined,
   b: Readonly<Record<string, string>> | undefined

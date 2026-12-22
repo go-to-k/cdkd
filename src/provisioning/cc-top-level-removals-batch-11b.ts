@@ -1,9 +1,4 @@
-/**
- * #8040 batch 11, continued: the types after those in
- * `./cc-top-level-removals-batch-11.ts`, measured and recorded the same way.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-11b (dated in scripts/cfn-verdicts.ts) */
 import { KEPT_13 } from './cc-top-level-removals-batch-13.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 import {
@@ -301,8 +296,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       BackupRetentionPeriod: KEPT_11,
       CACertificateIdentifier: KEPT_11,
       CopyTagsToSnapshot: KEPT_11,
-      // A restore-time input the read model never holds: the read-back guard
-      // refused the removal; CloudFormation's update changes nothing.
       DBClusterSnapshotIdentifier: omitted11(
         "Cloud Control's model never holds the restore-time DBClusterSnapshotIdentifier, so its removal reaches nothing; CloudFormation completes the update and the restored instance is unchanged"
       ),
@@ -311,9 +304,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       DatabaseInsightsMode: KEPT_11,
       DedicatedLogVolume: KEPT_11,
       DeletionProtection: KEPT_11,
-      // Measured with Domain still declared (#8738 made the Cloud Control update complete).
-      // Removed with Domain, CloudFormation leaves the directory: that shape is
-      // unmeasured here, and the late-apply readers treat the role as kept.
       DomainIAMRoleName: KEPT_11,
       EnableCloudwatchLogsExports: RESET_11,
       EnableIAMDatabaseAuthentication: KEPT_11,
@@ -346,7 +336,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       PreferredBackupWindow: KEPT_11,
       PreferredMaintenanceWindow: KEPT_11,
       PromotionTier: KEPT_11,
-      // The removal promotes the cluster's read replica on both engines.
       SourceDBClusterIdentifier: RESET_11,
       StorageThroughput: KEPT_11,
       StorageType: KEPT_11,

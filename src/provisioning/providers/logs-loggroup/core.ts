@@ -16,28 +16,8 @@ import { chunks, isAccessDeniedError, lookupEachName, withApiLimit } from '../..
 import { isAuxiliaryFailure } from '../../auxiliary-failure.js';
 
 /**
- * The failure wrap the create / update / delete catches throw.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug` through `mask`,
- * and the wrap is stamped `markRedactedCause`, so the retry classifiers read
- * the withheld text on the `cause` chain. An "already exists" is restated
- * ({@link relayedNameCollision}), except from a create-time wiring call's
- * failure ({@link markAuxiliaryFailure}), where "it" would read as the log
- * group. A non-`Error` throw is withheld the same way, unstamped: it has no
- * chain to read.
- *
- * A cdkd-authored or transport error keeps its text, masked RAW (an AWS SDK
- * error can echo a request value such as a resolved tag value), stamped
- * exactly when the mask changed it (`wrapMaskedAwsError`, issue #4259). The
- * delete checks `ResourceNotFoundException` by type before it wraps. A
- * method, so `gen-update-wrap-coverage` sees the catch that throws it as a
- * wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * `build` must thread `error` as `cause` and runs twice, so it must stay a side-effect-free
+ * constructor call.
  */
 export function wrapCaughtError(
   this: LogsLogGroupProvider,
@@ -53,7 +33,6 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/** go-to-k/cdkd#4705: the name `create()` sends when the template names none. */
 export function generatedCreateName(
   this: LogsLogGroupProvider,
   _resourceType: string,
@@ -64,10 +43,6 @@ export function generatedCreateName(
   return generatedNameFor('AWS::Logs::LogGroup', logicalId);
 }
 
-/**
- * go-to-k/cdkd#4705: the log group's `creationTime` (epoch ms), so a kept
- * log group licenses only a holder created no later than it was kept.
- */
 export async function holderCreatedAt(
   this: LogsLogGroupProvider,
   _resourceType: string,
@@ -81,11 +56,8 @@ export async function holderCreatedAt(
 }
 
 /**
- * go-to-k/cdkd#4705: `DescribeLogGroups` by `logGroupIdentifiers` -- exact
- * names, up to 50 per call -- the chunks in parallel through one run-wide
- * limiter, so N log groups cost ceil(N/50) calls and about one round trip,
- * never serial pages. Per-name lookups when the identifiers are refused (a
- * cross-account monitoring account takes ARNs there) or not granted.
+ * logGroupIdentifiers is refused on cross-account monitoring accounts (which take ARNs) or may not
+ * be granted; fall back to per-name lookups.
  */
 export async function lookupNames(
   this: LogsLogGroupProvider,
@@ -124,8 +96,8 @@ export async function lookupNames(
       const resp = await this.logsClient.send(
         new DescribeLogGroupsCommand({ logGroupNamePrefix: logGroupName })
       );
-      // The response is ASCII-sorted, so the exact name sorts first among
-      // every name it prefixes: one page answers.
+      // The response is ASCII-sorted, so an exact name sorts first among the names it prefixes:
+      // one page answers.
       return resp.logGroups?.some((g) => g.logGroupName === logGroupName)
         ? logGroupName
         : undefined;

@@ -889,10 +889,8 @@ describe('the rewriting-types table matches every caller of generateResourceName
       .sort();
     expect(everywhere).toEqual(
       [
-        // `replacement-name-holder/*.ts` (#4463): holder.ts and rewritten.ts call
-        // it; name-keys.ts only names it in a doc comment, which the text match counts.
+        // This helper's modules (#4463).
         'deployment/replacement-name-holder/holder.ts',
-        'deployment/replacement-name-holder/name-keys.ts',
         'deployment/replacement-name-holder/rewritten.ts',
         // The generator's own module (#5835 moved it out of `resource-name.ts`,
         // which now only re-exports it).

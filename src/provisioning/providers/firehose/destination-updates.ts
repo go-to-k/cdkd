@@ -15,15 +15,6 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { omittedWhenEmpty } from './empty-structs.js';
 
-/**
- * Recover `CurrentDeliveryStreamVersionId` + `DestinationId` from
- * `DescribeDeliveryStream` and issue `UpdateDestination` with the new
- * Redshift shape. The reverse-mapper at
- * {@link mapRedshiftConfigToUpdate} produces the
- * `RedshiftDestinationUpdate` payload — only fields present in the
- * input are forwarded so omitted CFn keys don't clobber AWS-side
- * state. Mirrors {@link applyExtendedS3DestinationUpdate} (#549).
- */
 export async function applyRedshiftDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -55,15 +46,6 @@ export async function applyRedshiftDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `RedshiftDestinationConfiguration` to the
- * `RedshiftDestinationUpdate` shape used by AWS
- * `UpdateDestinationCommand` (#549). Every field is `!== undefined`
- * gated so omitted CFn keys do not clobber AWS-side state. The CFn
- * `S3Configuration` field is mapped through
- * {@link mapS3ConfigToUpdate} into the SDK-side `S3Update` slot;
- * `S3BackupConfiguration` likewise into `S3BackupUpdate`.
- */
 export function mapRedshiftConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -83,7 +65,6 @@ export function mapRedshiftConfigToUpdate(
   if (config['RetryOptions'] !== undefined) {
     result.RetryOptions = config['RetryOptions'] as RedshiftDestinationUpdate['RetryOptions'];
   }
-  // CFn property is `S3Configuration`; SDK Update shape uses `S3Update`.
   if (config['S3Configuration'] !== undefined) {
     result.S3Update = this.mapS3ConfigToUpdate(
       config['S3Configuration'] as Record<string, unknown>
@@ -97,8 +78,6 @@ export function mapRedshiftConfigToUpdate(
   if (config['S3BackupMode'] !== undefined) {
     result.S3BackupMode = config['S3BackupMode'] as RedshiftDestinationUpdate['S3BackupMode'];
   }
-  // CFn property is `S3BackupConfiguration`; SDK Update shape uses
-  // `S3BackupUpdate`. Mirrors the ExtendedS3 pattern.
   if (config['S3BackupConfiguration'] !== undefined) {
     result.S3BackupUpdate = this.mapS3ConfigToUpdate(
       config['S3BackupConfiguration'] as Record<string, unknown>
@@ -117,15 +96,6 @@ export function mapRedshiftConfigToUpdate(
   return result;
 }
 
-/**
- * Recover `CurrentDeliveryStreamVersionId` + `DestinationId` from
- * `DescribeDeliveryStream` and issue `UpdateDestination` with the new
- * Splunk shape. The reverse-mapper at
- * {@link mapSplunkConfigToUpdate} produces the
- * `SplunkDestinationUpdate` payload — only fields present in the
- * input are forwarded so omitted CFn keys don't clobber AWS-side
- * state. Mirrors {@link applyRedshiftDestinationUpdate} (#549).
- */
 export async function applySplunkDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -157,16 +127,6 @@ export async function applySplunkDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `SplunkDestinationConfiguration` to the
- * `SplunkDestinationUpdate` shape used by AWS
- * `UpdateDestinationCommand` (#549). Every field is `!== undefined`
- * gated so omitted CFn keys do not clobber AWS-side state. The CFn
- * `S3Configuration` field is mapped through
- * {@link mapS3ConfigToUpdate} into the SDK-side `S3Update` slot.
- * Splunk has no `S3BackupConfiguration` field (unlike Redshift /
- * ExtendedS3).
- */
 export function mapSplunkConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -194,7 +154,6 @@ export function mapSplunkConfigToUpdate(
   if (config['S3BackupMode'] !== undefined) {
     result.S3BackupMode = config['S3BackupMode'] as SplunkDestinationUpdate['S3BackupMode'];
   }
-  // CFn property is `S3Configuration`; SDK Update shape uses `S3Update`.
   if (config['S3Configuration'] !== undefined) {
     result.S3Update = this.mapS3ConfigToUpdate(
       config['S3Configuration'] as Record<string, unknown>
@@ -221,10 +180,6 @@ export function mapSplunkConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `AmazonopensearchserviceDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}.
- */
 export async function applyAmazonopensearchserviceDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -256,16 +211,6 @@ export async function applyAmazonopensearchserviceDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `AmazonopensearchserviceDestinationConfiguration` to the
- * `AmazonopensearchserviceDestinationUpdate` shape (#549). Every field
- * `!== undefined` gated. CFn `S3Configuration` → SDK `S3Update`.
- * `VpcConfiguration` is intentionally NOT included — the SDK Update
- * shape has no field for it (AWS treats Vpc placement as immutable
- * post-create), and the CloudFormation schema lists it as create-only,
- * so a change there plans a replacement. `S3BackupMode` has no field
- * either and is not create-only: see {@link warnUnappliedS3BackupMode}.
- */
 export function mapAmazonopensearchserviceConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -318,10 +263,6 @@ export function mapAmazonopensearchserviceConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `AmazonOpenSearchServerlessDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}.
- */
 export async function applyAmazonOpenSearchServerlessDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -353,13 +294,6 @@ export async function applyAmazonOpenSearchServerlessDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `AmazonOpenSearchServerlessDestinationConfiguration` to the
- * `AmazonOpenSearchServerlessDestinationUpdate` shape (#549). Every
- * field `!== undefined` gated. CFn `S3Configuration` → SDK `S3Update`.
- * Simpler than the service variant — no VpcConfiguration / TypeName /
- * IndexRotationPeriod / DocumentIdOptions.
- */
 export function mapAmazonOpenSearchServerlessConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -399,10 +333,6 @@ export function mapAmazonOpenSearchServerlessConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `HttpEndpointDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}.
- */
 export async function applyHttpEndpointDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -433,14 +363,6 @@ export async function applyHttpEndpointDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `HttpEndpointDestinationConfiguration` to the
- * `HttpEndpointDestinationUpdate` shape (#549). Every field
- * `!== undefined` gated. CFn `S3Configuration` → SDK `S3Update`.
- * `EndpointConfiguration` (Url / Name / AccessKey) and
- * `SecretsManagerConfiguration` are both pass-through (AWS accepts
- * either auth mode on Update).
- */
 export function mapHttpEndpointConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -492,12 +414,6 @@ export function mapHttpEndpointConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `ElasticsearchDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}. Elasticsearch is the
- * legacy variant — AWS still accepts it for stacks that pre-date the
- * Amazonopensearchservice rename.
- */
 export async function applyElasticsearchDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -528,13 +444,6 @@ export async function applyElasticsearchDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `ElasticsearchDestinationConfiguration` to the
- * `ElasticsearchDestinationUpdate` shape (#549). Every field
- * `!== undefined` gated. CFn `S3Configuration` → SDK `S3Update`.
- * Field set mirrors {@link mapAmazonopensearchserviceConfigToUpdate}
- * — Elasticsearch is the legacy variant of the same destination.
- */
 export function mapElasticsearchConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -585,10 +494,6 @@ export function mapElasticsearchConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `IcebergDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}.
- */
 export async function applyIcebergDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -619,13 +524,6 @@ export async function applyIcebergDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `IcebergDestinationConfiguration` to the SDK create shape
- * (go-to-k/cdkd#5636): the members {@link mapIcebergConfigToUpdate} sends,
- * plus `CatalogConfiguration`. CloudFormation spells the catalog ARN
- * `CatalogArn`; the SDK member is `CatalogARN`, so the block is rebuilt,
- * not forwarded.
- */
 export function mapIcebergDestinationConfiguration(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -643,21 +541,7 @@ export function mapIcebergDestinationConfiguration(
   return result;
 }
 
-/**
- * Map CFn `IcebergDestinationConfiguration` to the
- * `IcebergDestinationUpdate` shape (#549). Every field
- * `!== undefined` gated. **Quirk vs every other destination**: the
- * SDK Update shape's S3 field is `S3Configuration` (a full
- * `S3DestinationConfiguration`), NOT `S3Update`. Iceberg is a newer
- * destination type and AWS chose to keep the field name aligned with
- * the create shape; this reverse-mapper forwards it verbatim.
- *
- * CloudFormation spells the backup mode `s3BackupMode` here, unlike every
- * other destination; the SDK member is `S3BackupMode`. `CatalogConfiguration`
- * is never sent: it is create-only in the CloudFormation schema, so a
- * change plans a replacement, and `UpdateDestination` keeps what it omits
- * (go-to-k/cdkd#5636).
- */
+/** CatalogConfiguration is create-only and must not be sent; UpdateDestination keeps what it omits. */
 export function mapIcebergConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>
@@ -668,8 +552,6 @@ export function mapIcebergConfigToUpdate(
       'DestinationTableConfigurationList'
     ] as IcebergDestinationUpdate['DestinationTableConfigurationList'];
   }
-  // go-to-k/cdkd#7902: an empty struct is left out, as CloudFormation does;
-  // Firehose refuses it (`Enabled` must not be null).
   if (
     config['SchemaEvolutionConfiguration'] !== undefined &&
     !omittedWhenEmpty(
@@ -716,13 +598,8 @@ export function mapIcebergConfigToUpdate(
   if (config['AppendOnly'] !== undefined) {
     result.AppendOnly = config['AppendOnly'] as boolean;
   }
-  // Iceberg's S3 field is named `S3Configuration` on the Update shape
-  // (a full S3DestinationConfiguration), unlike the other destinations
-  // which use the partial `S3Update` shape. Route through the shared
-  // `mapS3DestinationConfiguration` helper so `BucketArn` / `RoleArn`
-  // (the CDK-emitted lowercase aliases) get renamed to `BucketARN` /
-  // `RoleARN` — verbatim forwarding would send the lowercase keys to
-  // AWS, which rejects them on the Update API.
+  // Must go through the mapper: CDK emits `BucketArn` / `RoleArn`, which AWS rejects unless
+  // renamed to `...ARN`.
   if (config['S3Configuration'] !== undefined) {
     result.S3Configuration = this.mapS3DestinationConfiguration(
       config['S3Configuration'] as Record<string, unknown>
@@ -731,10 +608,6 @@ export function mapIcebergConfigToUpdate(
   return result;
 }
 
-/**
- * Apply UpdateDestination for `SnowflakeDestinationConfiguration` (#549).
- * Mirrors {@link applyRedshiftDestinationUpdate}.
- */
 export async function applySnowflakeDestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -765,14 +638,6 @@ export async function applySnowflakeDestinationUpdate(
   );
 }
 
-/**
- * Map CFn `SnowflakeDestinationConfiguration` to the
- * `SnowflakeDestinationUpdate` shape (#549). Every field
- * `!== undefined` gated. CFn `S3Configuration` → SDK `S3Update`.
- * Snowflake carries many connector-side credential / target-table
- * fields (`AccountUrl` / `PrivateKey` / `KeyPassphrase` / `User` /
- * `Database` / `Schema` / `Table`) all pass-through.
- */
 export function mapSnowflakeConfigToUpdate(
   this: FirehoseProvider,
   config: Record<string, unknown>

@@ -8,13 +8,6 @@ import type { ResourceImportInput, ResourceImportResult } from '../../../types/r
 import { definedAttributes } from '../../attribute-map.js';
 import { listedCreationTime, logGroupIdentityToken } from './shared.js';
 
-/**
- * Adopt an existing CloudWatch Logs log group into cdkd state.
- *
- * Lookup order:
- *  1. `--resource` override or `Properties.LogGroupName` → verify via
- *     `DescribeLogGroups` (filtered by name prefix).
- */
 export async function importImpl(
   this: LogsLogGroupProvider,
   input: ResourceImportInput
@@ -25,12 +18,10 @@ export async function importImpl(
       const resp = await this.logsClient.send(
         new DescribeLogGroupsCommand({ logGroupNamePrefix: explicit })
       );
-      // One page is enough: the response is ASCII-sorted by name, so the
-      // exact name sorts first among every name it prefixes.
+      // One page is enough: the response is ASCII-sorted, so the exact name sorts first among the
+      // names it prefixes.
       const found = resp.logGroups?.find((g) => g.logGroupName === explicit);
       if (!found) return null;
-      // go-to-k/cdkd#6665: the `LogGroupIdentity` a later delete compares,
-      // from this same listing (a record lacking one acquires it).
       const arn = found.logGroupArn;
       return {
         physicalId: explicit,
@@ -51,10 +42,7 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a log
-  // group reaching here needs an explicit `--resource` override.
+  // No aws:cdk:path tag walk: AWS rejects aws:-prefixed tag writes, so that tag never exists on a
+  // real resource.
   return null;
 }

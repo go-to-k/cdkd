@@ -1,27 +1,6 @@
 /**
- * The classified positional lists (go-to-k/cdkd#7414): arrays the registry
- * schema leaves positional (no `insertionOrder: false`) while marking them
- * `uniqueItems: true`, each a list a service MAY return in its own order.
- * `uniqueItems` alone says nothing about order (`AWS::Lambda::Function`
- * `ImageConfig.Command` carries it and is a command line), so each verdict
- * here is a live measurement or a reasoned decision, never a schema rule:
- *
- * - `measured-unordered`: a live read returned the list in an order other than
- *   the one sent. `registryDriftUnorderedPaths` compares it as a set.
- * - `order-significant`: AWS acts on the order. Stays positional.
- * - `measured-kept`: live reads returned the list in the order sent (an
- *   unsorted one), through every read route; the evidence says whether a
- *   reordering update was read too. Stays positional, though an id- or
- *   ARN-shaped list is still sorted by the shared id sort (`drift-normalize.ts`).
- * - `unmeasured`: not measured yet. Stays positional, so a reorder reports
- *   drift rather than being hidden.
- *
- * A type with a row lists EVERY positional `uniqueItems` path its schema has
- * (`tests/fixtures/cfn-registry-positional-set-paths.json`, captured by the
- * weekly schema refresh); `positional-list-classification.test.ts` fails on a
- * captured path the type's row leaves out and on a row the capture no longer
- * has, so a schema change on a measured type is looked at. Paths are leaf-only,
- * in the drift normalizer's spelling. A LEAF: no imports.
+ * `uniqueItems` says nothing about order: each verdict needs a live measurement or a reasoned
+ * decision. No imports.
  */
 export type PositionalListVerdict =
   | 'measured-unordered'
@@ -31,7 +10,6 @@ export type PositionalListVerdict =
 
 export interface PositionalListRow {
   readonly verdict: PositionalListVerdict;
-  /** What a reader needs to trust the verdict: the measurement, or the reason. */
   readonly evidence: string;
 }
 
@@ -68,11 +46,6 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
     'TriggerConfigurations[]': UNMEASURED,
     'TriggerConfigurations.TriggerEvents[]': UNMEASURED,
   },
-  // go-to-k/cdkd#8442 (us-east-1, 2026-12-16): one HTTPS listener created by
-  // CreateListener then reordered by ModifyListener, one created by Cloud
-  // Control; each list read through DescribeListeners and Cloud Control
-  // GetResource. Each action's `Order` is what ELBv2 acts on, so the action
-  // list is a set whose elements stay compared whole.
   'AWS::ElasticLoadBalancingV2::Listener': {
     'Certificates[]': {
       verdict: 'unmeasured',
@@ -100,9 +73,6 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
         'go-to-k/cdkd#8442: zeta, alpha, mu and write, read, admin read as sent, and mu, zeta, alpha and admin, write, read as sent after ModifyListener, through both reads',
     },
   },
-  // go-to-k/cdkd#8442 (us-east-1, 2026-12-16): a rule created by Cloud Control,
-  // read through DescribeRules and GetResource. Its `Actions` and a weighted
-  // forward's `TargetGroups` are schema-unordered already.
   'AWS::ElasticLoadBalancingV2::ListenerRule': {
     'Actions.JwtValidationConfig.AdditionalClaims[]': {
       verdict: 'measured-kept',
@@ -132,18 +102,6 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
   },
 };
 
-/**
- * go-to-k/cdkd#8144: lists the schema leaves UNMARKED (neither
- * `insertionOrder: false` nor `uniqueItems: true`) whose order a live
- * measurement showed AWS does not keep, so drift compares them as sets. Only
- * measured rows live here, each naming what was sent, what was read and when.
- *
- * A type gets a row set here only after every unmarked array of its schema is
- * decided: `positional-list-classification.test.ts` reads the registry's
- * property-shape capture and fails on an array path of a listed type that is
- * neither a row here nor one of the test's recorded decisions (an id or tag
- * list the comparator already sorts, a list the read model never fills).
- */
 export const UNMARKED_UNORDERED_LISTS: Readonly<
   Record<string, Readonly<Record<string, PositionalListRow>>>
 > = {
@@ -186,7 +144,6 @@ export const UNMARKED_UNORDERED_LISTS: Readonly<
   },
 };
 
-/** Each type's `measured-unordered` paths, the lists drift compares as sets. */
 export function measuredUnorderedPathsOf(resourceType: string): readonly string[] {
   const out: string[] = [];
   for (const table of [POSITIONAL_LIST_CLASSIFICATION, UNMARKED_UNORDERED_LISTS]) {

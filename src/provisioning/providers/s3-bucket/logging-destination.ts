@@ -1,35 +1,14 @@
-/**
- * What a `LoggingConfiguration` without `DestinationBucketName` means
- * (go-to-k/cdkd#7873): CloudFormation logs to the bucket itself.
- */
 import { declaresNoMember } from './empty-structs.js';
 
-/** Every member the schema gives `LoggingConfiguration`. */
 const LOGGING_MEMBERS = ['DestinationBucketName', 'LogFilePrefix', 'TargetObjectKeyFormat'];
 
-/** How `parseLoggingConfiguration` reads its block. */
 export interface LoggingReadOptions {
-  /**
-   * The block comes from an AWS readback (`cdkd drift --revert`'s
-   * `desiredFromAwsReadback`), where `readLogging` spells "logging off" as
-   * `{}`. A template never means that by `{}` (go-to-k/cdkd#7873).
-   */
   readonly fromAwsReadback?: boolean;
 }
 
 /**
- * Whether a present `LoggingConfiguration` without `DestinationBucketName`
- * logs to the bucket itself, as CloudFormation does (go-to-k/cdkd#7873,
- * measured: `{}`, `{LogFilePrefix}` and `{TargetObjectKeyFormat}` alone each
- * log to the bucket itself on create and on update; only removing the block
- * turns logging off).
- *
- * A readback's `{}` (no member at all) is the one exception: `readLogging`
- * returns it for a bucket with logging off, and a bucket with logging on
- * always reads back a `DestinationBucketName`. So a readback-derived block
- * holding a prefix or a key format without a destination did not come from a
- * readback (a record with no observed baseline reverts to its template), and
- * logs to the bucket itself too.
+ * A readback's `{}` means logging is off; otherwise a block with no DestinationBucketName logs to
+ * the bucket itself, as in CloudFormation.
  */
 export function loggingLogsToItself(loggingConfig: unknown, options?: LoggingReadOptions): boolean {
   if (typeof loggingConfig !== 'object' || loggingConfig === null || Array.isArray(loggingConfig))
@@ -41,12 +20,8 @@ export function loggingLogsToItself(loggingConfig: unknown, options?: LoggingRea
 }
 
 /**
- * The refusal of `LoggingConfiguration.DestinationBucketName: ''`, or
- * `undefined` (go-to-k/cdkd#7873). CloudFormation forwards the blank name and
- * S3 answers "The specified bucket is not valid" (measured
- * 2026-12-08); cdkd used to read
- * it as "no destination" and turn logging off.
- *
+ * CloudFormation forwards a blank DestinationBucketName and S3 rejects it; never read it as "no
+ * destination".
  * cfn-verdict: s3-logging-blank-destination (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function blankLoggingDestinationRefusal(loggingConfig: unknown): string | undefined {
@@ -60,26 +35,7 @@ export function blankLoggingDestinationRefusal(loggingConfig: unknown): string |
   );
 }
 
-/**
- * `AWS::S3::Bucket`'s `canonicalizeDriftPair` (go-to-k/cdkd#7873): a
- * declared `LoggingConfiguration` with no `DestinationBucketName` logs to the
- * bucket itself, so a baseline holding it without a destination is completed
- * to what the bucket reads back once that holds.
- *
- * Two baselines lack the destination:
- *
- * - a record with no observed baseline compares against its template, which
- *   omits the destination while AWS reads back the bucket's own name;
- * - an observed baseline captured by a binary that turned such a block into
- *   "logging off", which `readLogging` spells `{}`. The bucket still has
- *   logging off, and the completion surfaces that as drift that
- *   `cdkd drift --revert` repairs (its desired bag goes through this too).
- *
- * A current baseline holds the destination the readback gave it, so nothing
- * applies. Completion takes the template's members, never the readback's, so
- * a live difference stays visible. Non-mutating; both inputs come back by
- * identity when nothing applies.
- */
+/** Complete from the template's members, never the readback's, so a live difference stays visible. */
 export function completeOwnBucketLogging(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,
@@ -100,15 +56,12 @@ export function completeOwnBucketLogging(
   const block = declared as Record<string, unknown>;
   const prefix = block[PREFIX];
   const keyFormat = block[KEY_FORMAT];
-  // COMPUTED keys: this is a comparison-side fold, not a request, and
-  // `gen-nested-key-coverage` reads a spelled-out CFn key under `s3-bucket/`
-  // as a write (`.claude/rules/provider-diff-record-folds.md`).
+  // Keep these keys computed: gen-nested-key-coverage reads a spelled-out CFn key here as a write.
   return {
     baseline: {
       ...baseline,
       [LOGGING]: {
         [DESTINATION]: bucket,
-        // The readback's spelling of an omitted prefix (measured: `""`).
         [PREFIX]: typeof prefix === 'string' ? prefix : '',
         ...(isPlainObject(keyFormat) && { [KEY_FORMAT]: keyFormat }),
       },

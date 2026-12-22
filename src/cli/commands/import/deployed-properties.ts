@@ -20,38 +20,6 @@ import { defineOwnKey } from '../../../utils/own-keys.js';
 import { logicalIdShown } from '../../../provisioning/composite-id.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 
-/**
- * go-to-k/cdkd#6840 — the properties a `--migrate-from-cloudformation` import
- * records come from the template CloudFormation last DEPLOYED, not from the
- * synthesized one.
- *
- * The Retain-policy `UpdateStack` reuses CloudFormation's own template
- * (`prepareCloudFormationStackRetirement`), so AWS keeps the configuration of
- * the last `cdk deploy`. When the CDK code changed after that deploy, recording
- * the SYNTHESIZED properties claimed the change was already applied: the next
- * `cdkd diff` said "no changes" and `cdkd deploy` never sent it, while under
- * CloudFormation the next `cdk deploy` would have. Recording the deployed
- * properties makes the next diff show, and the next deploy apply, exactly the
- * change CloudFormation would.
- *
- * Only a resource's `Properties` come from the deployed template. Everything
- * else (`DependsOn`, `DeletionPolicy`, `Metadata`, and the template's
- * `Parameters` / `Conditions` / `Mappings` / `Outputs`) stays the synthesized
- * template's, so parameter binding, the observed-baseline refusal arms and the
- * cross-stack read records are computed exactly as before. A resource keeps its
- * SYNTHESIZED properties, with a warning naming it, whenever the deployed ones
- * cannot be resolved against those sections the way CloudFormation resolved
- * them (see {@link deployedPropertiesBlocker}).
- */
-
-/**
- * Read the template a CloudFormation stack last deployed, with every transform
- * expanded (`TemplateStage: 'Processed'`, which is the submitted template for a
- * stack that declares none). `stackName` may be a stack ARN (a nested child).
- *
- * Throws on any failure, each message ending in `consequence`: what the caller
- * has and has not written at that point.
- */
 export async function readDeployedTemplate(
   cfnClient: CloudFormationClient,
   stackName: string,
@@ -77,8 +45,6 @@ export async function readDeployedTemplate(
   try {
     parsed = parseCfnTemplate(body);
   } catch (err) {
-    // `parseCfnTemplate`'s own message names only an offset and a size, never
-    // template text (issue #5254).
     throw refuse(
       safeMsg`the template CloudFormation last deployed could not be parsed: ${describeAwsFailure(err).detail}.`
     );
@@ -90,17 +56,6 @@ export async function readDeployedTemplate(
   return parsed as unknown as CloudFormationTemplate;
 }
 
-/**
- * go-to-k/cdkd#6887 — the stack tags a CloudFormation stack holds, which
- * CloudFormation propagated to every taggable resource of the stack: what a
- * migration records in each resource's tag property, since that is what AWS
- * holds (the deployed template carries the resources' own tags only). `aws:`
- * keys are CloudFormation's own and never a stack tag a template can pass.
- * `stackName` may be a stack ARN (a nested child).
- *
- * Throws on any failure, the message ending in `consequence`, as
- * {@link readDeployedTemplate} does.
- */
 export async function readDeployedStackTags(
   cfnClient: CloudFormationClient,
   stackName: string,
@@ -128,14 +83,8 @@ export async function readDeployedStackTags(
 }
 
 /**
- * go-to-k/cdkd#6887 — the stack tags a migrated nested child records on its
- * resources: its parent's (as recorded) plus each entry of the row's `Tags` in
- * the PARENT's deployed template that is a literal pair, the row's winning, as
- * CloudFormation tags a nested stack. Never the child stack's tags as AWS
- * reports them: an entry CloudFormation resolved (a `Ref` to a `NoEcho`
- * parameter, a dynamic reference) would put the plaintext value in state, so
- * such an entry, and one whose key cannot be read, is not recorded at all (the
- * next deploy then re-sends it, never a secret).
+ * Never use the child stack's tags as AWS reports them: resolved NoEcho or dynamic-reference
+ * values would land in state.
  */
 export function nestedChildStackTags(
   parentStackTags: Readonly<Record<string, string>>,
@@ -158,20 +107,12 @@ export function nestedChildStackTags(
     if (typeof value === 'string' && !mentionsDynamicReference(value)) {
       defineOwnKey(tags, key, value);
     } else {
-      // The parent's value for the key is not this stack's any more either.
       delete tags[key];
     }
   }
   return tags;
 }
 
-/**
- * go-to-k/cdkd#6900 — a migrated stack's `nestedStackTags` record: per nested
- * row, the tags its child records ({@link nestedChildStackTags}), which is
- * what the child's resources hold. Without it the next deploy reads every
- * tagged row as `{}` and re-runs its child once for nothing. A row with no
- * tags is omitted, and the field with them, as a deploy writes it.
- */
 export function migratedNestedStackTags(
   stackTags: Readonly<Record<string, string>>,
   deployedTemplate: CloudFormationTemplate | undefined,
@@ -185,10 +126,6 @@ export function migratedNestedStackTags(
   return Object.keys(field).length > 0 ? field : undefined;
 }
 
-/**
- * `state` with its `nestedStackTags` replaced by `field` (removed when
- * `undefined`): a migration rebuilds the record, so a carried field is stale.
- */
 export function withMigratedNestedStackTags<T extends { nestedStackTags?: unknown }>(
   state: T,
   field: Record<string, Record<string, string>> | undefined
@@ -198,21 +135,12 @@ export function withMigratedNestedStackTags<T extends { nestedStackTags?: unknow
   return state;
 }
 
-/** The names a properties tree refers to, by kind. */
 interface ReferencedNames {
-  /** `Ref`, `Fn::GetAtt` and `Fn::Sub` targets: a parameter, resource or pseudo parameter. */
   targets: Set<string>;
   conditions: Set<string>;
   mappings: Set<string>;
-  /** A `Fn::FindInMap` whose map name is itself an intrinsic: every mapping counts. */
   anyMapping: boolean;
-  /** `{Condition: <name>}` objects: a condition only when some template declares the name. */
   conditionKeys: Set<string>;
-  /**
-   * Intrinsic nodes whose value comes from OUTSIDE this stack's templates
-   * (`Fn::ImportValue`, `Fn::GetStackOutput`) or that the resolver does not
-   * model at all, verbatim.
-   */
   external: unknown[];
 }
 
@@ -227,11 +155,6 @@ function newNames(): ReferencedNames {
   };
 }
 
-/**
- * The intrinsics a value is resolved by from this stack's own templates, state
- * and pseudo parameters alone. Any other `Fn::` key either reads another stack
- * (`Fn::ImportValue`, `Fn::GetStackOutput`) or is not one the resolver knows.
- */
 const STACK_LOCAL_INTRINSICS: ReadonlySet<string> = new Set([
   'Fn::GetAtt',
   'Fn::Join',
@@ -249,7 +172,6 @@ const STACK_LOCAL_INTRINSICS: ReadonlySet<string> = new Set([
   'Fn::Cidr',
 ]);
 
-/** The `${X}` / `${X.Attr}` targets of a `Fn::Sub` string, minus its own variables. */
 function subTargets(text: string, localVariables: ReadonlySet<string>, out: Set<string>): void {
   for (const match of text.matchAll(/\$\{([^}]*)\}/g)) {
     const inner = match[1] ?? '';
@@ -274,8 +196,6 @@ function collectNames(value: unknown, out: ReferencedNames): void {
       return;
     }
     if (key === 'Condition' && typeof arg === 'string') {
-      // A literal `{"Condition": "x"}` (an SSM document's content, say) is not
-      // a reference; the blocker counts only a name some template declares.
       out.conditionKeys.add(arg);
       return;
     }
@@ -326,26 +246,8 @@ function collectNames(value: unknown, out: ReferencedNames): void {
 }
 
 /**
- * go-to-k/cdkd#7422 / #7431 — what a migration counts as a `NoEcho` source
- * when it reads a template bag, for {@link readsNoEchoSource}: the `NoEcho`
- * parameters either template declares, and every attribute a producer could
- * declare `NoEcho` (go-to-k/cdkd#2449), since a migration reads templates
- * before any provider has answered:
- *
- *  - any attribute of a custom resource (a handler declares its whole `Data`
- *    `NoEcho`, a fact of its response no template spells);
- *  - an `Outputs.<Key>` attribute of a nested-stack row (a child output that
- *    reads a `NoEcho` source);
- *  - an attribute echoing a property of the same name that itself reads a
- *    `NoEcho` source (an SSM parameter's `Value`), as the import's positional
- *    arm declares it.
- *
- * Fail-closed: a bag too deep to walk reads as a source. A nested child also
- * counts the parameters its parent's row fills from a secret source
- * (`inheritedNoEchoParameters`, go-to-k/cdkd#7449; `nested-noecho.ts`).
- * `producerAttributes: false` drops the first two attribute arms, leaving the
- * attributes the import's positional arm itself declares (#7449: what the
- * next deploy will also find declared).
+ * Custom-resource and nested Outputs attributes count as NoEcho: a migration reads templates
+ * before any provider answers.
  */
 export function migrationNoEchoSources(
   synthTemplate: CloudFormationTemplate,
@@ -355,8 +257,6 @@ export function migrationNoEchoSources(
 ): NoEchoPositionSources {
   const rows = [section(synthTemplate, 'Resources'), section(deployedTemplate, 'Resources')];
   const visiting = new Set<string>();
-  // A verdict is final when it is true, or when the walk that produced it was
-  // complete (a cycle cut short below it reads false only on that path).
   const known = new Map<string, boolean>();
   let cuts = 0;
   const sources: NoEchoPositionSources = {
@@ -382,8 +282,6 @@ export function migrationNoEchoSources(
           continue;
         }
         if (!hasOwn(properties as Record<string, unknown>, attribute)) continue;
-        // A cycle between rows reads nothing more.
-        // Per template: the other template's row is read too (either declares it).
         const key = JSON.stringify([index, logicalId, attribute]);
         const verdict = known.get(key);
         if (verdict === true) return true;
@@ -404,8 +302,7 @@ export function migrationNoEchoSources(
         } finally {
           visiting.delete(key);
         }
-        // A false is final when the walk below it cut no cycle short, or
-        // when it is the outermost read (a cut there only re-entered itself).
+        // Cache a false only if no cycle was cut below it, or for the outermost read.
         if (reads || outermost || cuts === cutsBefore) known.set(key, reads);
         if (reads) return true;
       }
@@ -415,7 +312,6 @@ export function migrationNoEchoSources(
   return sources;
 }
 
-/** {@link readsNoEchoSource}, reading a bag too deep to walk as a source (fail-closed). */
 export function readsMigrationNoEchoSource(node: unknown, sources: NoEchoPositionSources): boolean {
   try {
     return readsNoEchoSource(node, sources);
@@ -430,24 +326,14 @@ function isIntrinsicNode(node: object): boolean {
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
-/** What {@link literalStringsOf} adds for a bag too deep to scan: never a JSON spelling. */
 const UNREADABLE = '\u0000unreadable';
 
-/**
- * The literals a template node holds (each a JSON spelling, so a number and
- * the string of its digits differ): every string, number or boolean leaf, apart from
- * the names an intrinsic looks up (a `Ref` target, `Fn::GetAtt` operands, an
- * `Fn::If` condition) and an `Fn::Sub` string's `${...}` variables. What a
- * deployed bag could hold a pasted-in secret as.
- */
 function literalStringsOf(node: unknown, out: Set<string> = new Set(), depth = 0): Set<string> {
   if (depth > 256) {
-    // Fail-closed: a bag too deep to read holds a literal no other bag does.
     out.add(UNREADABLE);
     return out;
   }
   if (typeof node === 'string' || typeof node === 'number' || typeof node === 'boolean') {
-    // Typed: a numeric PIN is a literal too, and `1234` is not `"1234"`.
     out.add(JSON.stringify(node));
     return out;
   }
@@ -485,12 +371,8 @@ function count(counts: Map<string, number>, key: string): void {
 }
 
 /**
- * The `NoEcho` sources a template node reads, each a key counted per read: `Ref` / `${X}` of a
- * `NoEcho` parameter, `Fn::GetAtt` / `${X.Attr}` of a `NoEcho` attribute (a
- * computed attribute name counts as any). Every `Fn::If` branch counts. A node
- * too deep to scan adds {@link UNREADABLE} when `failClosed` (the synthesized
- * side: it may read anything); the deployed side adds nothing, so its depth
- * never cancels a source the synthesized side reads.
+ * Only the synthesized side fails closed: UNREADABLE on the deployed side could cancel a source
+ * the synthesized side reads.
  */
 function noEchoSourcesOf(
   node: unknown,
@@ -547,8 +429,6 @@ function noEchoSourcesOf(
         attribute(target, name);
         return out;
       }
-      // A computed attribute name may name any attribute: counted as one,
-      // whatever the target (fail-closed).
       count(out, JSON.stringify(['attribute', target, '*']));
       next(name);
       return out;
@@ -571,11 +451,6 @@ function noEchoSourcesOf(
   return out;
 }
 
-/**
- * The first path (`A.B.0`) at which the synthesized bag holds a string
- * spelling a dynamic reference while the deployed bag holds anything but such
- * a string, or `undefined`. Paths only, never values.
- */
 function dynamicReferenceDowngradePath(
   synth: unknown,
   deployed: unknown,
@@ -599,26 +474,6 @@ function dynamicReferenceDowngradePath(
   return undefined;
 }
 
-/**
- * go-to-k/cdkd#7431: the first path at which the code reads a `NoEcho` source
- * the deployed bag does not read there, while the deployed bag there could
- * hold its value as a literal, or `undefined`. Paths only, never values.
- *
- * A deployed literal counts only when the synthesized properties spell it
- * nowhere (`synthLiterals`): a value the code still spells is no secret the
- * record would add, so a shifted list element or an edited `Fn::Join` is not
- * one. A node whose `NoEcho` reads the deployed one reads too (the same
- * custom-resource attribute, an edited text around it) is never refused.
- *
- * Where the code reads a new source, the deployed side is compared:
- *  - as a whole, for an intrinsic, a list (an index may have shifted) or a
- *    node of another kind;
- *  - key by key for two objects: a key both spell is walked, and one only the
- *    synthesized side spells (a renamed key, or a value the code added) is
- *    judged against the deployed keys the code no longer spells. A deleted
- *    literal key beside an added read cannot be told from a rename, so it is
- *    refused too.
- */
 function noEchoDowngradePath(
   synth: unknown,
   deployed: unknown,
@@ -630,14 +485,9 @@ function noEchoDowngradePath(
   const synthSources = noEchoSourcesOf(synth, sources, true);
   if (synthSources.size === 0) return undefined;
   const deployedSources = noEchoSourcesOf(deployed, sources, false);
-  // Counted, not a set: the code may read the same source once more, where
-  // the deployed side held a literal.
   const added = [...synthSources].some(
     ([source, times]) => times > (deployedSources.get(source) ?? 0)
   );
-  // A value the code now builds by an intrinsic reading a source, where the
-  // deployed side held plain values: a literal beside the same read there is
-  // no template text around it.
   const collapsed =
     synthSources.size > 0 &&
     isIntrinsicNode(synth) &&
@@ -658,8 +508,6 @@ function noEchoDowngradePath(
     !isIntrinsicNode(deployed);
   if (!objects) {
     if ((added || collapsed) && newLiteral(deployed)) return here;
-    // Two lists of one length pair element by element too: a literal may sit
-    // where the code now reads a source both lists already read elsewhere.
     if (Array.isArray(synth) && Array.isArray(deployed) && synth.length === deployed.length) {
       for (const [index, child] of synth.entries()) {
         const childPath = path ? `${path}.${index}` : String(index);
@@ -705,46 +553,16 @@ export function hasOwn(record: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
-/**
- * Why the DEPLOYED `properties` of one resource cannot be resolved against the
- * synthesized template's sections the way CloudFormation resolved them, or
- * `undefined` when they can:
- *
- *  - a `Ref` / `Fn::GetAtt` / `Fn::Sub` target that is neither a pseudo
- *    parameter nor a parameter or resource the synthesized template declares
- *    (a renamed sibling, or a LegacyStackSynthesizer asset parameter whose
- *    hash changed);
- *  - a condition, reached directly or through another condition, whose
- *    definition differs between the two templates or is missing from either;
- *  - a mapping whose content differs or is missing (every mapping, for a
- *    `Fn::FindInMap` naming its map through an intrinsic).
- *
- * A parameter is checked by NAME only: its value is whatever the import binds
- * for it, the same binding the synthesized properties get (and the
- * deployed-parameter comparison of issue #2854 refuses a baseline over).
- */
 export function deployedPropertiesBlocker(
   deployedProperties: unknown,
   synthProperties: unknown,
   synthTemplate: CloudFormationTemplate,
   deployedTemplate: CloudFormationTemplate,
-  /**
-   * Resources only the deployed template declares that the migration adopts
-   * too (go-to-k/cdkd#7402): a reference to one resolves from its record.
-   */
   adoptedDeployedOnly: ReadonlySet<string> = new Set(),
-  /** {@link migrationNoEchoSources} of the two templates, built once by a caller looping over rows. */
   noEchoSources: NoEchoPositionSources = migrationNoEchoSources(synthTemplate, deployedTemplate)
 ): string | undefined {
-  // A dynamic reference the code now spells where the deployed template held
-  // something else (a literal, typically a secret pasted in before): recording
-  // the deployed bag would persist that value, and the import's redaction
-  // pairs against the bag it records, which spells no reference there. Keep
-  // the synthesized bag, whose reference the redaction does see.
-  //
-  // go-to-k/cdkd#7431: the same for a value the code now reads from a
-  // `NoEcho` parameter or attribute: the import positions its mask from the
-  // recorded bag, which would hold the deployed literal there.
+  // Recording a deployed literal where the code now has a dynamic reference or NoEcho read would
+  // persist a secret.
   const noEcho = noEchoDowngradePath(
     synthProperties,
     deployedProperties,
@@ -769,8 +587,6 @@ export function deployedPropertiesBlocker(
   const deployedParameters = section(deployedTemplate, 'Parameters');
   for (const target of names.targets) {
     if (target.startsWith('AWS::')) continue;
-    // The same logical id as a parameter on one side and a resource on the
-    // other answers `Ref` with a different kind of value.
     if (
       (hasOwn(synthParameters, target) && hasOwn(deployedResources, target)) ||
       (hasOwn(synthResources, target) && hasOwn(deployedParameters, target))
@@ -779,7 +595,6 @@ export function deployedPropertiesBlocker(
     }
     if (hasOwn(synthParameters, target)) continue;
     if (hasOwn(synthResources, target)) {
-      // A sibling whose TYPE changed answers `Ref` / `Fn::GetAtt` as the new type.
       const was = hasOwn(deployedResources, target)
         ? (deployedResources[target] as { Type?: unknown } | null)?.Type
         : undefined;
@@ -791,11 +606,6 @@ export function deployedPropertiesBlocker(
     return safeMsg`they reference ${logicalIdShown(target)}, which the synthesized template does not declare`;
   }
 
-  // A cross-stack read (or an intrinsic the resolver does not model) is
-  // vouched for only when the synthesized properties make the SAME read: the
-  // value it named may be gone (a CDK auto-export the code stopped using is
-  // removed from the producer too) and the import has nothing else to resolve
-  // it from.
   if (names.external.length > 0) {
     const synthNames = newNames();
     collectNames(synthProperties, synthNames);
@@ -829,8 +639,6 @@ export function deployedPropertiesBlocker(
     const inner = newNames();
     collectNames(deployedConditions[condition], inner);
     pending.push(...inner.conditions, ...inner.conditionKeys);
-    // A condition reading a mapping (`Fn::Equals` over `Fn::FindInMap`) makes
-    // the properties depend on that mapping too (go-to-k/cdkd#8212).
     for (const mapping of inner.mappings) names.mappings.add(mapping);
     if (inner.anyMapping) names.anyMapping = true;
   }
@@ -855,8 +663,6 @@ export function deployedPropertiesBlocker(
   return undefined;
 }
 
-// The overlay of CloudFormation's deployed properties lives beside this
-// module (size cap); re-exported so its callers keep one import.
 export {
   overlayDeployedProperties,
   deployedPropertiesOf,

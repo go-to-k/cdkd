@@ -86,14 +86,8 @@ export async function createKey(
     BypassPolicyLockoutSafetyCheck: bypassPolicyLockoutSafetyCheck,
   };
   const attemptKey = createAttemptKey('CreateKey', logicalId);
-  // A digest, not the input: the input carries the resolved key policy and
-  // tags, which may hold secret-derived values, and this memo outlives the
-  // create. It covers the follow-up switches too (rotation, `Enabled`): a
-  // resumed key keeps whatever an earlier attempt applied, and the resume
-  // path only ever turns rotation ON and the key OFF, so a later create
-  // asking for less must not inherit it. The rotation PERIOD is left out on
-  // purpose: a resume re-sends `EnableKeyRotation` with the current period.
-  // Built from literals, so the key order is fixed.
+  // Hash, don't store, the input (secrets). Include follow-up switches, since resume never undoes
+  // them; omit the rotation period, which resume re-sends.
   const inputDigest = createHash('sha256')
     .update(
       JSON.stringify({
@@ -104,8 +98,6 @@ export async function createKey(
     )
     .digest('hex');
 
-  // Set once the key exists: a later failure is an auxiliary call's, not
-  // this key's collision (#3826).
   let createdKeyId: string | undefined;
   let supersededPending = false;
   try {
@@ -129,20 +121,16 @@ export async function createKey(
       }
       keyId = result.KeyMetadata!.KeyId!;
       keyArn = result.KeyMetadata!.Arn!;
-      // Remembered BEFORE the follow-up calls below, so a failure in any of
-      // them hands the retry this key rather than a second CreateKey.
+      // Remember the key BEFORE the follow-up calls, so a retry resumes it instead of creating a
+      // second one.
       setBounded(pendingKeys, attemptKey, { keyId, keyArn, inputDigest, heldAtMs: Date.now() });
-      // Before the lookup below, so a throw in it still marks the key created.
+      // Set before the lookup below, so a throw there still marks the key created.
       createdKeyId = keyId;
       reportCreatedResource(logicalId, resourceType, keyId);
-      // go-to-k/cdkd#4945: this key replaces a held one a retry declined.
-      // Same age limit as the held key it replaced.
       const declinedAtMs = supersededAttempts.get(attemptKey);
       supersededAttempts.delete(attemptKey);
       supersededPending =
         declinedAtMs !== undefined && Date.now() - declinedAtMs <= AMBIGUOUS_LATCH_TTL_MS;
-      // Issue #4687: the SDK replayed this CreateKey, so an earlier attempt
-      // may have made a key too. Report only; the held key above is excluded.
       const replayWindow = replayedSendWindow(result, attemptStartMs);
       if (replayWindow !== undefined) {
         await this.reportPossibleOrphanKeys(logicalId, input, replayWindow);
@@ -152,7 +140,6 @@ export async function createKey(
     createdKeyId = keyId;
     reportCreatedResource(logicalId, resourceType, keyId);
 
-    // EnableKeyRotation must be called separately after key creation
     if (enableKeyRotation === true) {
       const rotationPeriodInDays = properties['RotationPeriodInDays'] as number | undefined;
       this.logger.debug(`Enabling key rotation for KMS Key ${logicalId}`);
@@ -166,7 +153,6 @@ export async function createKey(
       );
     }
 
-    // Disable key if Enabled is explicitly false
     const enabled = templateBool(properties['Enabled']);
     if (enabled === false) {
       this.logger.debug(`Disabling KMS Key ${logicalId}`);
@@ -187,10 +173,6 @@ export async function createKey(
   } catch (error) {
     if (createdKeyId !== undefined) {
       markAuxiliaryFailure(error, logicalId);
-      // The key stays remembered in `pendingKeys`, so the engine's retry of
-      // this create resumes it rather than minting another. Said at warn
-      // because if the retries run out, it is a live, billed key that no
-      // cdkd state records.
       const aws = pasteableAwsCommand();
       const region = await this.regionArg(aws);
       this.logger.warn(
@@ -210,12 +192,8 @@ export async function createKey(
           cause
         )
     );
-    // go-to-k/cdkd#4583: the key (this create's own, or one an earlier attempt
-    // of it minted and this one resumed) is left behind; name it for the journal.
     if (createdKeyId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdKeyId);
-      // The retry resumes THIS key, so `withRetry` must not read it as a
-      // second key minted over the one an earlier attempt marked.
       if (supersededPending) markSupersedesEarlierCreate(thrown);
     }
     throw thrown;
@@ -223,12 +201,8 @@ export async function createKey(
 }
 
 /**
- * The ` --region <r>` fragment for a pasteable command, from the client that
- * made or listed the key (issue #4307): without it the command runs in the
- * user's shell-default region, where a describe answers NotFound and reads as
- * "no orphan". An unreadable region renders no fragment rather than failing
- * the warning. Built with the caller's `aws` tag, since a fragment from
- * another tag withholds the command.
+ * Without --region a pasted command reports a false "no orphan". Use the caller's `aws` tag, or
+ * the command is withheld.
  */
 export async function regionArg(
   this: KMSProvider,
@@ -244,24 +218,8 @@ export async function regionArg(
 }
 
 /**
- * Hand back the key an earlier attempt at this create already made, when its
- * `CreateKey` succeeded and a follow-up call then failed (issue #2080).
- *
- * Without this the engine's retry re-ran `CreateKey` from the top: a
- * transient 5xx, a throttle or an IAM-propagation denial on
- * `EnableKeyRotation` minted a SECOND key and left the first live, billed and
- * in no state record. That was the likeliest duplicate in this provider,
- * since the follow-up calls fail in the ordinary, unambiguous way.
- *
- * Adoption is sound here where it is not after an ambiguous `CreateKey`
- * (see {@link KMSProvider.reportPossibleOrphanKeys}): the key id came back in
- * this process's own response, so there is nothing to infer. Three things
- * still gate it, each falling through to a fresh `CreateKey` with the old key
- * named at warn: the inputs must be the ones that made it, `DescribeKey` must
- * read it, and it must be in a usable state (a key somebody scheduled for
- * deletion meanwhile is not one to record). A TRANSIENT `DescribeKey` failure
- * instead rethrows with the key still remembered, so the engine's next retry
- * asks again rather than giving up on a key that is very likely fine.
+ * A transient DescribeKey failure must rethrow with the key still pending, so the next retry
+ * resumes it.
  */
 export async function resumeKeyFromFailedAttempt(
   this: KMSProvider,
@@ -272,8 +230,6 @@ export async function resumeKeyFromFailedAttempt(
   const pending = pendingKeys.get(attemptKey);
   if (!pending) return undefined;
   pendingKeys.delete(attemptKey);
-  // Same age limit as the latch: a hold from a deploy that gave up long ago
-  // in this process is not this create's retry.
   if (Date.now() - pending.heldAtMs > AMBIGUOUS_LATCH_TTL_MS) return undefined;
   const aws = pasteableAwsCommand();
   const region = await this.regionArg(aws);
@@ -313,28 +269,8 @@ export async function resumeKeyFromFailedAttempt(
 }
 
 /**
- * After a `CreateKey` whose outcome was AMBIGUOUS (in practice a 5xx, the
- * only ambiguous failure the engine retries -- AWS may have made the key
- * and lost the answer) -- or one that succeeded only after the SDK replayed
- * it inside the same `send` (issue #4687) -- name the keys that could be
- * its orphan. Detection only: this never adopts and never deletes (issue
- * #2080).
- *
- * Why not adopt: a KMS key has no name and `CreateKey` has no token, so the
- * only evidence is circumstantial -- a customer-managed key, created inside
- * the window, with the same spec, usage, origin, multi-Region flag and
- * description. Two `AWS::KMS::Key` resources with default settings in one
- * stack (or a concurrent deploy, or a console user) match each other
- * exactly, and binding the wrong one to this logical id means cdkd later
- * UPDATEs its policy and SCHEDULES ITS DELETION. An orphaned key costs a
- * monthly fee; a wrongly adopted one can cost the data it encrypts. The one
- * exact channel, tagging the key with a cdkd token on `CreateKey`, was
- * rejected: it would make `kms:TagResource` a requirement of EVERY key
- * create, collide with tag policies, and leave a cdkd tag on every key that
- * each read path then has to strip.
- *
- * Every failure here WARNS and returns: the lookup is a courtesy, and must
- * never be what fails a deploy.
+ * Detection only: never adopt or delete a candidate key, as a wrong match would schedule another
+ * key's deletion.
  */
 export async function reportPossibleOrphanKeys(
   this: KMSProvider,
@@ -373,10 +309,6 @@ export async function reportPossibleOrphanKeys(
     return;
   }
 
-  // `ListKeys` documents no order. Newest-LAST is what it has been seen to
-  // return, so the tail is described first; nothing depends on that being
-  // true, since a key the cap leaves out makes the report say it is
-  // incomplete rather than claim there is none.
   const describable = ids.slice(-MAX_ORPHAN_DESCRIBES).reverse();
   let unreadable = 0;
   const candidates: string[] = [];
@@ -387,8 +319,6 @@ export async function reportPossibleOrphanKeys(
     multiRegion: input.MultiRegion === true,
     description: input.Description ?? '',
   };
-  // Small batches: this runs on a deploy's critical path, and KMS's
-  // DescribeKey quota is shared with every other caller in the account.
   for (let i = 0; i < describable.length; i += 10) {
     const batch = describable.slice(i, i + 10);
     const results = await Promise.all(
@@ -430,8 +360,7 @@ export async function reportPossibleOrphanKeys(
   ];
   const incomplete = gaps.length > 0 ? ` The search was incomplete: ${gaps.join(', ')}.` : '';
   if (candidates.length === 0) {
-    // Said only of what was LISTED: `ListKeys` is eventually consistent, so
-    // a key made moments ago can be missing from it.
+    // ListKeys is eventually consistent: claim only that no LISTED key matched.
     const line = safeMsg`${lead}; no listed customer managed key matching it was created between ${since} and ${until}.${incomplete}`;
     if (incomplete) {
       this.logger.warn(line);
@@ -443,9 +372,8 @@ export async function reportPossibleOrphanKeys(
   const aws = pasteableAwsCommand();
   const region = await this.regionArg(aws);
   const shown = candidates.slice(0, MAX_REPORTED_ORPHANS);
-  // READ commands first. A candidate may be another stack's key with the
-  // same settings, so a deletion command leading the line would hand the
-  // user exactly the wrong-resource mistake cdkd declines to make itself.
+  // Put the read commands before the deletion commands: a candidate may be another stack's key
+  // with the same settings.
   const inspect = shown
     .map((keyId) => aws`aws kms describe-key --key-id ${keyId}${region}`.render())
     .join(' ; ');

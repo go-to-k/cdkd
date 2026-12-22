@@ -1,13 +1,8 @@
-/**
- * go-to-k/cdkd#8234: the top-level keys each Glue provider's `readCurrentState`
- * reports whenever set (see `ResourceProvider.getDriftReadbackKeys`). Tags are
- * left out: `fetchGlueTags` swallows a `GetTags` failure into `[]`.
- */
+/** Tags are left out: fetchGlueTags swallows a GetTags failure into []. */
 
 const DATABASE_KEYS = ['DatabaseInput', 'DatabaseName'] as const;
 const TABLE_KEYS = ['DatabaseName', 'TableInput'] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function glueDatabaseTableReadbackKeys(resourceType: string): readonly string[] {
   switch (resourceType) {
     case 'AWS::Glue::Database':
@@ -69,7 +64,7 @@ export const CRAWLER_KEYS = [
   'Targets',
 ] as const;
 
-// `CatalogId` is carried from the template, not read, so it is not declared.
+// CatalogId is left out: it is carried from the template, not read.
 export const CONNECTION_KEYS = ['ConnectionInput'] as const;
 
 export const TRIGGER_KEYS = [

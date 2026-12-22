@@ -7,12 +7,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * Hosted Zone context provider
- *
- * Looks up Route53 hosted zones by domain name.
- * CDK provider type: "hosted-zone"
- */
 export class HostedZoneContextProvider implements ContextProvider {
   private logger = getLogger().child('HostedZoneContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;
@@ -45,17 +39,14 @@ export class HostedZoneContextProvider implements ContextProvider {
 
       const zones = response.HostedZones ?? [];
 
-      // Filter by domain name (exact match with trailing dot)
       const normalizedDomain = domainName.endsWith('.') ? domainName : `${domainName}.`;
       const matching = zones.filter((z) => z.Name === normalizedDomain);
 
-      // Filter by private/public
       let filtered = matching;
       if (privateZone !== undefined) {
         filtered = matching.filter((z) => z.Config?.PrivateZone === privateZone);
       }
 
-      // Filter by VPC (for private zones)
       if (vpcId && filtered.length > 0) {
         const vpcFiltered = [];
         for (const zone of filtered) {
@@ -84,7 +75,6 @@ export class HostedZoneContextProvider implements ContextProvider {
       }
 
       const zone = filtered[0]!;
-      // Strip /hostedzone/ prefix from ID
       const zoneId = zone.Id!.replace('/hostedzone/', '');
 
       this.logger.debug(`Resolved hosted zone: ${zoneId} (${zone.Name})`);

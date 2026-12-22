@@ -215,14 +215,14 @@ describe('cloud-control-provider bare String() out-throw (#3309)', () => {
     expect(files).toContain('src/provisioning/cloud-control/wait.ts');
   });
 
-  it('leaves exactly the one documented exception, and no sixteenth site', () => {
+  it('leaves no live site', () => {
     const withContext = FAMILY.flatMap(({ file, source }) =>
       [...source.matchAll(BARE_STRINGIFY)].map((m) => {
         const before = source.slice(0, m.index ?? 0);
         const line = before.split('\n').length;
         const lineText = source.split('\n')[line - 1] ?? '';
-        // `//` and the ` * ` of a block comment, because this file documents the
-        // banned form in BOTH. Missing a comment shape is fail-LOUD (the mention
+        // `//` and the ` * ` of a block comment, because a comment may quote the
+        // banned form in EITHER. Missing a comment shape is fail-LOUD (the mention
         // counts as live and reds the fence rather than hiding a site), but a
         // false red on an ordinary doc edit is still a false red.
         const trimmed = lineText.trim();
@@ -231,23 +231,21 @@ describe('cloud-control-provider bare String() out-throw (#3309)', () => {
       })
     );
 
-    // ONE is inside a comment: the paragraph in the re-poll warn explaining why
-    // the bare form is wrong there, written by go-to-k/cdkd#3236. It is prose
-    // about the defect, not the defect.
-    const comments = withContext.filter((m) => m.isComment);
-    expect(comments, 'the explanatory comment should still quote the banned form').toHaveLength(1);
-
     // NONE is live. `cleanupFailedCreateRemnant`'s catch kept the bare form
     // as an unreachable carve-out until go-to-k/cdkd#5254 converted it to
     // `describeAwsFailure(cleanupError).detail`, byte-identical for every value
     // `String()` converts.
     const live = withContext.filter((m) => !m.isComment);
-    expect(live).toHaveLength(0);
+    expect(live).toEqual([]);
 
-    // Non-vacuity, and the assertion that actually buys it: the comment
-    // check above already implies a non-zero match count, so a bare
-    // `toBeGreaterThan(0)` would be dead. What a silently-stopped regex CANNOT
-    // fake is the replacement's presence.
+    // Non-vacuity: the regex still matches the banned form, wrapped or not, and
+    // the replacement is present.
+    for (const banned of [
+      'error instanceof Error ? error.message : String(error)',
+      'error instanceof Error\n      ? error.message\n      : String(error)',
+    ]) {
+      expect(banned.match(BARE_STRINGIFY), banned).toHaveLength(1);
+    }
     // Per file, so each replacement is pinned where its catch lives.
     const sourceOf = (file: string): string =>
       FAMILY.find((f) => f.file === file)?.source ?? '';

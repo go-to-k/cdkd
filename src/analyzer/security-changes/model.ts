@@ -1,15 +1,7 @@
-/**
- * The security diff's model: template equality and normalization, IAM
- * statements, managed-policy attachments, IAM Identity Center elements,
- * security-group rules, and the old/new collections they are diffed in.
- * Split out of `../security-changes.ts` (#5835).
- */
-
 import { type PropertyScrutiny, type ResourceScrutiny } from './scrutiny.js';
 
 export type Json = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-/** One resource of a template: what the security diff reads. */
 export interface SecurityTemplateResource {
   Type: string;
   Properties?: Record<string, unknown>;
@@ -20,14 +12,10 @@ export interface SecurityTemplate {
   Resources: Record<string, SecurityTemplateResource>;
 }
 
-// ---------------------------------------------------------------------------
-// Equality
-
-/** Plain structural equality (`fast-deep-equal` over JSON values). */
 function strictEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
-    return a !== a && b !== b; // NaN
+    return a !== a && b !== b;
   }
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
@@ -43,10 +31,6 @@ function strictEqual(a: unknown, b: unknown): boolean {
   );
 }
 
-/**
- * CloudFormation's equality: a string equals a boolean or number with the same
- * text, and `DependsOn` compares order-free.
- */
 function cfnEqual(lvalue: Json, rvalue: Json): boolean {
   if (lvalue === rvalue) return true;
   if (
@@ -96,8 +80,8 @@ function dependsOnEqual(lvalue: Json, rvalue: Json): boolean {
   }
   if (Array.isArray(lvalue) && Array.isArray(rvalue)) {
     if (lvalue.length !== rvalue.length) return false;
-    // As the AWS CDK CLI's loop: each element is compared with the FIRST of
-    // `rvalue`, and only a one-element list can differ.
+    // Mirrors the AWS CDK CLI: each element is compared with rvalue[0], and only a one-element
+    // list can differ.
     for (let i = 0; i < lvalue.length; i++) {
       if (!cfnEqual(lvalue[i], rvalue[0]) && lvalue.length === 1) return false;
     }
@@ -106,10 +90,6 @@ function dependsOnEqual(lvalue: Json, rvalue: Json): boolean {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Template normalization and intrinsic rendering
-
-/** `Fn::GetAtt: 'A.B'` to `['A', 'B']`, a `DependsOn` to a sorted list. In place. */
 export function normalize(template: Json): void {
   if (typeof template !== 'object' || template === null) return;
   for (const key of Object.keys(template)) {
@@ -146,11 +126,6 @@ function isNoValue(x: Json): boolean {
   return intrinsic !== undefined && intrinsic.fn === 'Ref' && intrinsic.args === 'AWS::NoValue';
 }
 
-/**
- * An intrinsic as text a reader understands: `Ref` and `Fn::GetAtt` as
- * `${Id}` / `${Id.Attr}`, an `Fn::Join` over a literal list joined, anything
- * else as its JSON; `AWS::NoValue` entries dropped.
- */
 export function renderIntrinsics(x: Json): Json {
   if (Array.isArray(x)) return x.filter((el) => !isNoValue(el)).map(renderIntrinsics);
   if (isNoValue(x)) return undefined;
@@ -181,9 +156,6 @@ export function renderIntrinsics(x: Json): Json {
   }
   return x;
 }
-
-// ---------------------------------------------------------------------------
-// IAM statements
 
 class Targets {
   readonly values: string[];
@@ -257,8 +229,7 @@ export class Statement {
       this.condition = undefined;
       this.serializedIntrinsic = statement;
     } else {
-      // The AWS CDK CLI throws here too (`in` on a non-object), and the gate
-      // fails closed on it; this message names no value, as one may be secret.
+      // The error message must not name the value: it may be secret.
       if (typeof statement !== 'object' || statement === null) {
         throw new Error('An IAM policy statement is neither an object nor a string');
       }
@@ -285,7 +256,6 @@ export class Statement {
     );
   }
 
-  /** Allow with a `Not*` target, or Deny without one. */
   get isNegativeStatement(): boolean {
     const notTarget = this.actions.not || this.principals.not || this.resources.not;
     return this.effect === 'Allow' ? notTarget : !notTarget;
@@ -310,7 +280,6 @@ export function parseStatements(x: Json): Statement[] {
   return x.map((s: Json) => new Statement(s));
 }
 
-/** The statement Lambda adds to a function's policy for an `AWS::Lambda::Permission`. */
 export function parseLambdaPermission(x: Json): Statement {
   const statement: Json = { Effect: 'Allow', Action: x.Action, Resource: x.FunctionName };
   if (x.Principal !== undefined) {
@@ -334,7 +303,6 @@ export function parseLambdaPermission(x: Json): Statement {
   return new Statement(statement);
 }
 
-/** The Condition column: the JSON without its outer braces and indent. */
 function renderCondition(condition: Json): string {
   if (!condition || Object.keys(condition).length === 0) return '';
   const lines = JSON.stringify(condition, undefined, 2).split('\n');
@@ -372,7 +340,6 @@ export class ManagedPolicyAttachment {
   }
 }
 
-/** An IAM Identity Center element, compared field by field. */
 export class SsoElement {
   readonly fields: Json;
 
@@ -384,9 +351,6 @@ export class SsoElement {
     return strictEqual(this.fields, other.fields);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Security groups
 
 type Peer =
   | { kind: 'cidr-ip'; ip: Json }
@@ -473,9 +437,6 @@ function findFirst(obj: Json, keys: string[], fn: (value: Json) => Peer): Peer |
   return undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Old/new collections
-
 interface Equatable<T> {
   equal(other: T): boolean;
 }
@@ -485,8 +446,8 @@ export class DiffableCollection<T extends Equatable<T>> {
   readonly removals: T[] = [];
   private readonly oldElements: T[] = [];
   private readonly newElements: T[] = [];
-  // The defining resource is for display only. Identical permissions still
-  // cancel out when their definition moves between resources.
+  // Sources are display only: identical permissions must still cancel when they move between
+  // resources.
   private readonly sources = new WeakMap<T, string>();
 
   add(
@@ -521,9 +482,6 @@ export class DiffableCollection<T extends Equatable<T>> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// The template diff
-
 export interface ResourceDiff {
   oldValue: SecurityTemplateResource | undefined;
   newValue: SecurityTemplateResource | undefined;
@@ -544,10 +502,6 @@ export interface ResourceScrutinyChange {
   newValue: Json;
 }
 
-/**
- * Did a resource change at all: its type, any property, or any other key, each
- * by CloudFormation's equality. A key absent on both sides is no change.
- */
 export function resourceDiffers(oldValue: Json, newValue: Json): boolean {
   if (oldValue === undefined || newValue === undefined) return true;
   if (oldValue.Type !== newValue.Type) return true;

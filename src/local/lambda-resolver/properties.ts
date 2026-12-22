@@ -9,17 +9,6 @@ import {
 import { resolveAssetCodePath } from './asset-code.js';
 import { resolveLambdaLayers } from './layers.js';
 
-/**
- * Pull the Lambda properties this command cares about out of the
- * template. Validates required fields up front so the docker-runner can
- * assume a fully-typed `ResolvedLambda`.
- *
- * Branches on `Code.ImageUri`: when set the function is a container
- * Lambda (PR 5, D5.3) and the discriminator flips to `kind: 'image'`;
- * `Runtime` / `Handler` are NOT required on this path (D5.5 — AWS
- * contract: container Lambdas don't have `Handler`; invocation is
- * driven by `ImageConfig.Command` or the image's own CMD).
- */
 export function extractLambdaProperties(
   stack: StackInfo,
   logicalId: string,
@@ -49,14 +38,10 @@ export function extractLambdaProperties(
       timeoutSec,
       props,
       imageUri,
-      // Spread-and-omit so the optional field stays optional at the
-      // callee under `exactOptionalPropertyTypes` — passing `undefined`
-      // for `ephemeralStorageMb?: number` would be a type error.
       ...(ephemeralStorageMb !== undefined && { ephemeralStorageMb }),
     });
   }
 
-  // ZIP path (D5.5): Runtime + Handler are mandatory.
   const runtime = typeof props['Runtime'] === 'string' ? props['Runtime'] : '';
   const handler = typeof props['Handler'] === 'string' ? props['Handler'] : '';
 
@@ -77,11 +62,6 @@ export function extractLambdaProperties(
     codePath = resolveAssetCodePath(stack, logicalId, resource);
   }
 
-  // PR 6 (#232): resolve same-stack `Layers` references. Out-of-scope
-  // shapes (literal ARNs, cross-stack refs, layers without an asset
-  // path) hard-error here so the user sees a clear pointer at the
-  // offending entry instead of a silently-missing `/opt/<lib>` at
-  // invoke time.
   const layers = resolveLambdaLayers(stack, logicalId, props);
 
   const architecture = extractArchitecture(props, logicalId);
@@ -103,29 +83,7 @@ export function extractLambdaProperties(
   };
 }
 
-/**
- * Parse `Properties.EphemeralStorage.Size` (issue #440). CFn shape:
- * `{ EphemeralStorage: { Size: <MiB> } }`. CDK's
- * `cdk.Size.gibibytes(N)` serializes to `N * 1024`. AWS-side range is
- * 512..10240 MiB (the deployed function rejects anything outside that
- * range at create time); cdkd rejects > 10240 here so a misconfigured
- * template fails fast at `cdkd local invoke` boot rather than hanging
- * on a `docker run` that AWS would have refused anyway. The 512 floor
- * is AWS's minimum (the default when `EphemeralStorage` is omitted is
- * also 512), but we deliberately accept values DOWN to 1 so users can
- * exercise the cap with a deliberately-small `/tmp` in local tests —
- * `--tmpfs /tmp:size=Nm` itself enforces no lower bound; the only
- * cross-check is "would AWS accept this?", which the deploy side
- * already gates upstream.
- *
- * Returns `undefined` when the property is absent, NaN, < 1, or
- * non-numeric. Hard-rejects > 10240. Intrinsic-valued sizes (the
- * `{ Ref: 'SomeParam' }` shape that's uncommon for EphemeralStorage
- * but theoretically valid) drop to `undefined` with a one-line warn
- * via the calling logger — local invoke can't resolve those without
- * the template's Parameters context the deploy engine has, and the
- * fallback (no `--tmpfs`) is safer than guessing.
- */
+/** Values below AWS's 512 MiB minimum are accepted on purpose, so local tests can use a tiny /tmp. */
 export function extractEphemeralStorageMb(
   props: Record<string, unknown>,
   logicalId: string
@@ -135,10 +93,6 @@ export function extractEphemeralStorageMb(
   if (typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const size = (raw as Record<string, unknown>)['Size'];
   if (typeof size !== 'number') {
-    // Intrinsic-valued or otherwise unresolvable. Drop silently and
-    // leave `--tmpfs` off — the deploy side enforces the real range
-    // upstream. The `logicalId` argument is kept for parity with the
-    // sibling extractors (so a future audit can grep call sites).
     void logicalId;
     return undefined;
   }
@@ -150,44 +104,9 @@ export function extractEphemeralStorageMb(
         'cap the value to <= 10240 (10 GiB) and retry.'
     );
   }
-  // CFn templates may carry fractional MiB values (unusual, but the
-  // type is `number`). docker's `--tmpfs size=...m` parser accepts
-  // integers only — round down to the nearest MiB to be safe; the
-  // worst-case effect is a slightly smaller `/tmp` than templated,
-  // which still surfaces the ENOSPC the user wants to catch.
   return Math.floor(size);
 }
 
-/**
- * Extract the `Code.ImageUri` value across the shapes CDK actually synthesizes.
- *
- * Supported shapes:
- *
- *   1. Flat string — pass through.
- *   2. `Fn::Sub` (string or `[template, vars]`) — the canonical asset
- *      shape for `lambda.DockerImageCode.fromImageAsset(...)`. The
- *      `${AWS::*}` placeholders survive and are substituted at the
- *      cdk-assets lookup site. Critical bug fix C1 from the PR 5 design
- *      doc: CDK synthesizes
- *      `{Fn::Sub: '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/cdk-hnb659fds-container-assets-${AWS::AccountId}-${AWS::Region}:<hash>'}`,
- *      NOT a flat string. The hash-extraction regex in the asset
- *      manifest loader works against the substituted form.
- *   3. `Fn::Join` (canonical CDK 2.x shape for
- *      `lambda.DockerImageCode.fromEcr(repo, { tagOrDigest })`) — see
- *      [src/local/intrinsic-image.ts](./intrinsic-image.ts), `tryResolveImageFnJoin`.
- *      For IMPORTED repositories (literal acct-id / region + `Ref:
- *      AWS::URLSuffix` + literal repo path) the resolver returns a
- *      complete ECR URI here without state. For SAME-STACK references
- *      the resolver needs cdkd state (`--from-state`) to recover the
- *      repository's account-id / region; without state we surface a
- *      clear error pointing the user at `cdkd local invoke --from-state`
- *      / `ContainerImage.fromAsset` / a public-image alternative.
- *
- * Throws `LocalInvokeResolutionError` for `Fn::Join` shapes the resolver
- * recognizes as ECR-shape-needing-state OR malformed; returns `undefined`
- * for genuinely unrecognized shapes so the caller's downstream ZIP-vs-
- * IMAGE branching can route to its existing error path.
- */
 function extractImageUri(
   value: unknown,
   logicalId: string,
@@ -200,17 +119,8 @@ function extractImageUri(
     const obj = value as Record<string, unknown>;
     const sub = obj['Fn::Sub'];
     if (typeof sub === 'string' && sub.length > 0) return sub;
-    // Fn::Sub array form: [template, vars]. The first element is the template.
     if (Array.isArray(sub) && typeof sub[0] === 'string') return sub[0];
 
-    // `Fn::Join` — try the shared ECR-URI resolver. Issue #637 plumbed
-    // region-derived pseudo parameters (`urlSuffix` / `partition` /
-    // `region`) through here so the canonical
-    // `lambda.DockerImageCode.fromImageAsset` shape (only intrinsic in
-    // the URI is `${AWS::URLSuffix}`) resolves without `--from-state`.
-    // Same-stack ECR refs still return `needs-state`; a Join that
-    // genuinely references `${AWS::AccountId}` without state returns
-    // `not-applicable` with a more specific error.
     if ('Fn::Join' in obj) {
       const pseudoParameters = derivePseudoParametersFromRegion(region);
       const joinResolved = tryResolveImageFnJoin(
@@ -234,10 +144,6 @@ function extractImageUri(
             '(delimiter "" with nested Fn::Select/Fn::Split over an ECR Repository Arn GetAtt + Ref to the repo).'
         );
       }
-      // `not-applicable` — Join couldn't reduce every element AND no
-      // same-stack ECR Repository ref. With #637's pseudo-parameter
-      // plumbing the typical remaining cause is `${AWS::AccountId}`
-      // (needs an STS call or `--from-state`) or an unknown region.
       const accountIdHint = pseudoParameters
         ? ' (likely ${AWS::AccountId}, which cdkd cannot derive without --from-state or STS)'
         : ` (cdkd could not derive AWS pseudo parameters because stack.region was undefined)`;
@@ -250,14 +156,6 @@ function extractImageUri(
   return undefined;
 }
 
-/**
- * Parse `Properties.Architectures` into the single arch cdkd threads to
- * `--platform`. CFn types it as an array, but CDK / Lambda allow exactly
- * one entry; default `x86_64` matches the AWS-side default when the
- * property is absent. Shared by BOTH the ZIP and IMAGE variants (issue
- * #768) so the ZIP container run pins `--platform` the same way the IMAGE
- * path always has.
- */
 function extractArchitecture(
   props: Record<string, unknown>,
   logicalId: string
@@ -275,11 +173,6 @@ function extractArchitecture(
   return 'x86_64';
 }
 
-/**
- * Build the IMAGE-variant `ResolvedLambda` from a Lambda template entry
- * with `Code.ImageUri`. `ImageConfig` and `Architectures` are both
- * optional in CFn — the defaults match the AWS-side defaults.
- */
 function extractImageLambdaProperties(args: {
   stack: StackInfo;
   logicalId: string;
@@ -311,10 +204,7 @@ function extractImageLambdaProperties(args: {
 
   const architecture = extractArchitecture(props, logicalId);
 
-  // PR 6 (#232): container Lambdas reject `Layers` at deploy time on
-  // the AWS side — layers are baked into the image at build time, not
-  // overlaid at runtime. We silently ignore any `Layers` property here
-  // (matches AWS behavior at invoke time) by passing an empty list.
+  // AWS does not apply Layers to container-image Lambdas, so any are ignored.
   return {
     kind: 'image',
     stack,

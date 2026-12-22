@@ -4,12 +4,6 @@ import type { RouteWithAuth } from '../../../local/authorizer-resolver.js';
 import { buildCognitoJwksUrl, buildJwksUrlFromIssuer } from '../../../local/cognito-jwt.js';
 import { type ReachedLambda, lambdaOwners, servedLambdaKey } from './served-lambdas.js';
 
-/**
- * Prefetch the JWKS for every Cognito / JWT authorizer attached to a
- * discovered route. Failures degrade to pass-through mode (verifier
- * surfaces a warn line on first hit); we still issue the prefetch so
- * the warn lands at startup rather than mid-request.
- */
 export async function prewarmJwks(
   routesWithAuth: readonly RouteWithAuth[],
   jwksCache: import('../../../local/cognito-jwt.js').JwksCache
@@ -19,10 +13,6 @@ export async function prewarmJwks(
     const auth = entry.authorizer;
     if (!auth) continue;
     if (auth.kind === 'cognito') {
-      // Multi-pool federation: pre-warm JWKS for EVERY pool in
-      // ProviderARNs[], so issuer-matched verification at request time
-      // doesn't pay a cold-start latency on the first request to each
-      // tenant's pool.
       for (const pool of auth.pools) {
         urls.add(buildCognitoJwksUrl(pool.region, pool.userPoolId));
       }
@@ -52,9 +42,6 @@ export function warnVpcConfigLambdas(
   stacks: readonly StackInfo[]
 ): void {
   const logger = getLogger();
-  // Walk every route's Lambda and Lambda authorizer once, in its route's own
-  // stack (#5181) -- unsupported / mockCors / service-integration routes
-  // included, the set this warning has always covered.
   const warned = new Set<string>();
   const reached: ReachedLambda[] = [];
   for (const { route, authorizer: auth } of routesWithAuth) {
@@ -80,17 +67,6 @@ export function warnVpcConfigLambdas(
   }
 }
 
-/**
- * Walk the discovered routes for `AuthorizationType: 'AWS_IAM'` and emit
- * a one-line warn naming the affected routes. Returns `true` when at
- * least one IAM route is present so the caller wires the SigV4
- * credentials loader. Re-runs across hot reloads are silent — the warn
- * fires only at initial boot (matches `warnVpcConfigLambdas`'s policy).
- *
- * Implementation note: signature verification only — IAM policy
- * evaluation (resource / action / condition) is NOT emulated. See
- * `src/local/sigv4-verify.ts` and the help text in `docs/cli-reference.md`.
- */
 export function warnIamRoutes(routesWithAuth: readonly RouteWithAuth[]): boolean {
   const logger = getLogger();
   const iamRoutes: string[] = [];

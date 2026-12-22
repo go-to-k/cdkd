@@ -1,9 +1,4 @@
-/**
- * #8040 batch 6, us-east-1. Each removal was tested with a cdkd Cloud
- * Control deployment and a CloudFormation change set, with service reads.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts) */
 import { RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { refused12 } from './cc-top-level-removals-batch-12.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -14,8 +9,8 @@ const BATCH_6 = { measuredOn: '2026-12-13', evidence: '#8040' } as const;
 const RESET: CcRemovalMeasurement = { ...BATCH_6, verdict: 'reset' };
 const KEPT: CcRemovalMeasurement = { ...BATCH_6, verdict: 'kept-cfn-parity' };
 
-// Tags use a separate API. Even unchanged tags cannot supply the field
-// UpdateRoom requires. An explicit empty logging list does supply one.
+// Tags use a separate API and cannot supply the field UpdateRoom requires; an explicit empty
+// logging list can.
 const ROOM_SETTINGS = [
   'LoggingConfigurationIdentifiers',
   'MaximumMessageLength',
@@ -89,8 +84,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
       MaximumMessageLength: roomRemoval('MaximumMessageLength'),
       MaximumMessageRatePerSecond: roomRemoval('MaximumMessageRatePerSecond'),
       Name: roomRemoval('Name'),
-      // CloudFormation fails on an empty UpdateRoom, but Cloud Control
-      // clears tags directly. A refusal would retain them on rollback (#8039).
+      // CloudFormation fails on an empty UpdateRoom, but Cloud Control clears tags directly. A
+      // refusal would retain them on rollback.
       Tags: RESET,
     },
   ],
@@ -141,7 +136,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  // Batch 7 added input switching and output headers.
   [
     'AWS::MediaPackageV2::Channel',
     {

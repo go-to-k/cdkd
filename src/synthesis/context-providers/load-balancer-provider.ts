@@ -7,12 +7,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * Load Balancer context provider
- *
- * Looks up ALB/NLB details.
- * CDK provider type: "load-balancer"
- */
 export class LoadBalancerContextProvider implements ContextProvider {
   private logger = getLogger().child('LoadBalancerContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;
@@ -67,12 +61,6 @@ export class LoadBalancerContextProvider implements ContextProvider {
   }
 }
 
-/**
- * Load Balancer Listener context provider
- *
- * Looks up ALB/NLB listener details.
- * CDK provider type: "load-balancer-listener"
- */
 export class LoadBalancerListenerContextProvider implements ContextProvider {
   private logger = getLogger().child('LoadBalancerListenerContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;

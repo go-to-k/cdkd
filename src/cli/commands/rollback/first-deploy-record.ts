@@ -8,24 +8,13 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { cdkdRemedy, plainOrDescribed, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safe, safeStack } from './render.js';
 
-/** The record `cdkd rollback` replays over: the loaded one, or a first deploy's empty one. */
 export interface ReplayRecord {
   state: StackState;
-  /** `undefined` only for the empty record: its first save creates `state.json`. */
+  /** `undefined` only for the empty record: its first save creates state.json. */
   etag: string | undefined;
   divergentBodyRegion?: unknown;
 }
 
-/**
- * The record a rollback replays over (go-to-k/cdkd#7421). A journal with no
- * `state.json` beside it is refused as corrupted, except when EVERY segment is
- * the stack's first deploy: a force-quit before that deploy's first state save
- * landed (its first resources all still in flight, or the save failed) leaves
- * exactly that, and the deploy prints `cdkd rollback` as the way back. Its
- * record is then the empty one the deploy started from, with the stack
- * instance id the deploy wrote ahead of its first create, so a re-create's
- * name and a later deploy derive in the same lifetime.
- */
 export async function recordForReplay(
   backend: Pick<S3StateBackend, 'readStackInstanceSibling'>,
   stateData: ReplayRecord | null,
@@ -36,11 +25,8 @@ export async function recordForReplay(
 ): Promise<ReplayRecord> {
   if (stateData) return stateData;
   if (journal.segments.length > 0 && journal.segments.every((s) => s.initialDeploy === true)) {
-    // A CREATE caught in flight with no resource reported may still have made
-    // one. The journal, the create-token ledger and the write-ahead stack
-    // instance id are then the only trace of it, and a replay would pop the
-    // first and delete the other two with the empty record. Refuse, leaving
-    // all three, so `cdkd deploy` resumes the stack and takes back what it can.
+    // An in-flight CREATE with no id may exist in AWS; replaying would drop its only traces
+    // (journal, token ledger, instance id), so refuse.
     const unknown = journal.segments.flatMap((s) =>
       (s.failedOperations ?? []).filter(
         (op) => op.changeType === 'CREATE' && (op.physicalId === undefined || op.physicalId === '')
@@ -74,11 +60,6 @@ export async function recordForReplay(
   }
   throw new Error(
     `Rollback journal exists for ${safeStack(stackName)} (${safe(region)}) but its state.json is missing ` +
-      // Rendered SEGMENT BY SEGMENT, not as one pre-joined string: this
-      // key is the operator's only route to the record the sentence says
-      // is corrupted, and joining first put the whole path under the
-      // 255-code-point identifier default -- cutting it mid-path for
-      // exactly the deep nested-stack names this file widens the cap for.
       `(keys: ${safe(prefix)}/${safeStack(stackName)}/${safe(region)}/state.json ` +
       `and .../rollback-journal.json). ` +
       `State appears corrupted — inspect the bucket manually.`

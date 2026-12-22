@@ -1,22 +1,3 @@
-/**
- * Where each resource type takes stack tags (go-to-k/cdkd#6871), read from
- * the CloudFormation registry schema's `tagging` block via
- * `cloudformation:DescribeType`: `taggable`, `tagUpdatable` and
- * `tagProperty` (`/properties/Tags` for most types, `UserPoolTags` for a
- * Cognito user pool, `FileSystemTags` for EFS), plus that property's shape —
- * a `[{Key, Value}]` list or a `{key: value}` map.
- *
- * Caching matches the sibling resolvers (`create-only-properties.ts`,
- * `write-only-properties.ts`): only a SUCCESSFUL lookup is cached per type for
- * the process; a failed one is not, so a later lookup retries live. A failed
- * lookup falls back to cdkd's bundled property-shape table when it has a
- * top-level `Tags` row for the type, and otherwise answers `unknown` — the
- * resource is left untagged with one warning. Never throws.
- *
- * Every lookup goes through the shared DescribeType limiter. None runs for a
- * stack without stack tags.
- */
-
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
@@ -35,18 +16,11 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 
 const targetCache = new Map<string, Promise<StackTagTarget>>();
 
-/**
- * Types whose tags the registry schema's `tagging` block cannot describe,
- * answered without a lookup. `AWS::DynamoDB::GlobalTable` has no `tagging`
- * block and no top-level tag property, so its schema reads as untaggable,
- * yet CloudFormation tags every replica (measured 2026-11-24,
- * go-to-k/cdkd#6891; see `stack-tags.ts`).
- */
+/** GlobalTable's schema reads as untaggable, yet CloudFormation tags every replica. */
 const FIXED_TARGETS: ReadonlyMap<string, StackTagTarget> = new Map<string, StackTagTarget>([
   ['AWS::DynamoDB::GlobalTable', { kind: 'replicas' }],
 ]);
 
-/** Clear the per-type cache. Test-only helper. */
 export function clearStackTagTargetCache(): void {
   targetCache.clear();
 }
@@ -55,7 +29,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Follow one local `$ref` (`#/definitions/<Name>`) of `schema`. */
 function deref(schema: Record<string, unknown>, node: unknown): unknown {
   if (!isRecord(node)) return node;
   const ref = node['$ref'];
@@ -66,21 +39,10 @@ function deref(schema: Record<string, unknown>, node: unknown): unknown {
   return hasOwnKey(definitions, match[1]!) ? definitions[match[1]!] : undefined;
 }
 
-/**
- * The members a list entry may need beyond `Key` / `Value`, per type: an Auto
- * Scaling group's `PropagateAtLaunch` (`stack-tags.ts` sends `true`).
- */
 const EXTRA_REQUIRED_ENTRY_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   'AWS::AutoScaling::AutoScalingGroup': ['PropagateAtLaunch'],
 };
 
-/**
- * The answer a registry schema gives. Pure; exported for tests.
- *
- * A schema with no `tagging` block takes the resource-schema defaults
- * (`taggable: true`, `tagProperty: /properties/Tags`), and is untaggable when
- * it declares no such property (`AWS::IAM::Policy`).
- */
 export function stackTagTargetFromSchema(resourceType: string, schema: unknown): StackTagTarget {
   if (!isRecord(schema)) return { kind: 'unknown', reason: 'its registry schema is not an object' };
   const tagging = schema['tagging'];
@@ -88,8 +50,7 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
     return { kind: 'unknown', reason: "its registry schema's tagging block is malformed" };
   }
   if (tagging?.['taggable'] === false) return { kind: 'skip' };
-  // CloudFormation applied no stack tag to a `tagUpdatable: false` type
-  // (`AWS::EC2::PlacementGroup`), even at create (go-to-k/cdkd#6871).
+  // CloudFormation applies no stack tag to a `tagUpdatable: false` type, even at create.
   if (tagging?.['tagUpdatable'] === false) return { kind: 'skip' };
   const pointer = tagging?.['tagProperty'] ?? '/properties/Tags';
   const match = typeof pointer === 'string' ? /^\/properties\/([^/]+)$/.exec(pointer) : null;
@@ -97,9 +58,6 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
     return { kind: 'unknown', reason: 'its tag property is not a top-level property' };
   }
   const property = match[1]!;
-  // A create-only tag property cannot take a stack tag without a
-  // replacement, which CloudFormation never does for one; such a type is
-  // `tagUpdatable: false` as well wherever it was surveyed.
   const createOnly = schema['createOnlyProperties'];
   if (Array.isArray(createOnly) && createOnly.includes(`/properties/${property}`)) {
     return { kind: 'skip' };
@@ -149,11 +107,9 @@ export function stackTagTargetFromSchema(resourceType: string, schema: unknown):
   return { kind: 'unknown', reason: `its tag property ${property} is neither a list nor a map` };
 }
 
-/** The bundled property-shape table's answer for a type whose schema could not be read. */
 function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
-  // The shape table carries no tagging flags: a type whose `Tags` is
-  // create-only (`AWS::Kinesis::StreamConsumer`, `tagUpdatable: false` live)
-  // would otherwise be tagged, and so REPLACED, on the fallback path only.
+  // The shape table has no tagging flags: tagging a create-only `Tags` here would replace the
+  // resource.
   if (
     CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some(
       (path) => path.length === 1 && path[0] === 'Tags'
@@ -172,8 +128,6 @@ function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
       // A generated row that does not parse: no fallback.
     }
   }
-  // Under --aws-emulator no permission is missing: the emulator's registry
-  // lacks the type or answers a stub (go-to-k/cdkd#6249, #8366).
   if (isAwsEmulatorRegistryMiss(error)) {
     return {
       kind: 'unknown',
@@ -188,10 +142,6 @@ function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
   };
 }
 
-/**
- * Where `resourceType` takes stack tags. Never throws; only a successful
- * lookup is cached.
- */
 export function getStackTagTarget(resourceType: string): Promise<StackTagTarget> {
   const fixed = FIXED_TARGETS.get(resourceType);
   if (fixed !== undefined) return Promise.resolve(fixed);
@@ -218,11 +168,6 @@ export function getStackTagTarget(resourceType: string): Promise<StackTagTarget>
   return entry;
 }
 
-/**
- * `template` with `stackTags` merged into each taggable resource
- * (`applyStackTags`), each warning passed to `warn`. With no stack tags it
- * returns `template` itself and makes no call. Never throws.
- */
 export async function applyStackTagsToTemplate(
   template: CloudFormationTemplate,
   stackTags: Readonly<Record<string, string>> | undefined,
@@ -243,8 +188,7 @@ export async function applyStackTagsToTemplate(
     for (const line of result.warnings) warn(line);
     return result.template;
   } catch (error) {
-    // Never rejects: a caller starts this before the lock and may never await
-    // it (a failed acquisition), so a rejection would go unhandled.
+    // Must never reject: a caller may start this before the lock and never await it.
     warn(
       `Stack tags were not applied to this stack's resources: ${describeAwsFailure(error).detail}.`
     );

@@ -1,9 +1,3 @@
-/**
- * Helpers shared by the three CloudWatch Logs delivery providers
- * (`AWS::Logs::DeliverySource`, `AWS::Logs::DeliveryDestination`,
- * `AWS::Logs::Delivery`): tag reconciliation on the resource ARN, property
- * readers that refuse a malformed template value, and the error wrap.
- */
 import {
   ListTagsForResourceCommand,
   TagResourceCommand,
@@ -27,21 +21,15 @@ import {
 } from '../../tag-list.js';
 import type { CreateContext, UpdateContext } from '../../../types/resource.js';
 
-/** Whether `error` is CloudWatch Logs' not-found answer. */
 export function isLogsNotFound(error: unknown): boolean {
   return error instanceof Error && error.name === 'ResourceNotFoundException';
 }
 
-/** A plain object (not an array, not null). */
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Whether the bag is state-borne (a rollback replay or a `drift --revert`
- * readback): a refusal there would leave the resource un-rollbackable, so the
- * readers warn and omit the value instead (provider-replay-and-refusals.md).
- */
+/** A refusal on a state-borne bag would make rollback impossible, so readers warn and omit instead. */
 export function isStateBorne(context?: CreateContext | UpdateContext): boolean {
   if (context?.replayingState === true) return true;
   return (
@@ -51,7 +39,6 @@ export function isStateBorne(context?: CreateContext | UpdateContext): boolean {
   );
 }
 
-/** Reads the delivery properties, refusing a malformed template value before any call. */
 export class PropertyReader {
   private readonly properties: Record<string, unknown>;
   private readonly what: string;
@@ -88,7 +75,6 @@ export class PropertyReader {
     throw new ProvisioningError(text, this.resourceType, this.logicalId, this.physicalId);
   }
 
-  /** A required string, refused on every path: there is no safe default. */
   requiredString(key: string): string {
     const value = this.properties[key];
     if (typeof value === 'string' && value !== '') return value;
@@ -100,14 +86,12 @@ export class PropertyReader {
     );
   }
 
-  /** An optional string; `undefined` when absent. */
   optionalString(key: string): string | undefined {
     const value = this.properties[key];
     if (value === undefined || typeof value === 'string') return value;
     return this.refuse(`${key} must be a string`);
   }
 
-  /** An optional list of strings; `undefined` when absent. */
   optionalStringList(key: string): string[] | undefined {
     const value = this.properties[key];
     if (value === undefined) return undefined;
@@ -117,7 +101,6 @@ export class PropertyReader {
     return this.refuse(`${key} must be a list of strings`);
   }
 
-  /** An optional string-to-string map; `undefined` when absent. */
   optionalStringMap(key: string): Record<string, string> | undefined {
     const value = this.properties[key];
     if (value === undefined) return undefined;
@@ -127,14 +110,12 @@ export class PropertyReader {
     return this.refuse(`${key} must be a map of string values`);
   }
 
-  /** An optional boolean (CFn spells it `true` or `"true"`); `undefined` when absent. */
   optionalBoolean(key: string): boolean | undefined {
     const refusal = configBooleanRefusal(this.properties, key, 'Properties');
     if (refusal !== undefined) return this.refuse(refusal);
     return coerceCfnBoolean(this.properties[key]);
   }
 
-  /** The validated `Tags` list, refused when malformed on every path. */
   tags(): CfnTagEntry[] {
     return refuseMalformedDesiredTags(
       this.properties['Tags'],
@@ -145,12 +126,10 @@ export class PropertyReader {
   }
 }
 
-/** A CFn tag list as the `Record<string, string>` the Logs API takes; `undefined` when empty. */
 export function tagMap(tags: CfnTagEntry[]): Record<string, string> | undefined {
   return tags.length > 0 ? Object.fromEntries(tags.map((t) => [t.Key, t.Value])) : undefined;
 }
 
-/** Apply the difference between the recorded and the desired `Tags` to `arn`. */
 export async function reconcileTags(
   client: CloudWatchLogsClient,
   logger: ConsoleLogger,
@@ -173,7 +152,6 @@ export async function reconcileTags(
   }
 }
 
-/** The live user tags of `arn` in the CFn shape (`aws:`-prefixed keys filtered out). */
 export async function readTags(
   client: CloudWatchLogsClient,
   arn: string
@@ -183,11 +161,8 @@ export async function readTags(
 }
 
 /**
- * The `ProvisioningError` a failed operation throws. AWS-authored text can
- * name the caller's assumed-role ARN and is persisted to the deploy journal,
- * so it is named by its error class plus the `--verbose` pointer, with AWS's
- * own text on `debug` and the original error as `cause` (the
- * lambda-network-connector provider's wrap). cdkd-authored text passes through.
+ * AWS-authored text can name the caller's role ARN and is persisted, so only the error class goes
+ * in the message.
  */
 export function wrapLogsError(
   logger: ConsoleLogger,
@@ -211,7 +186,6 @@ export function wrapLogsError(
   const failure = describeAwsFailure(error);
   if (!(error instanceof Error) || !failure.redacted) return build(failure.detail);
   logger.debug(build(failure.detail).message);
-  // An auxiliary call's "already exists" is not this resource's name collision.
   const relay = isAuxiliaryFailure(error) ? '' : relayedNameCollision(failure.detail);
   return markRedactedCause(build(`${failure.summary}${relay}`));
 }

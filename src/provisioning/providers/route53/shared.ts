@@ -9,33 +9,16 @@ import type { Route53Provider } from '../route53-provider.js';
 import type { ResourceRecordSet } from '@aws-sdk/client-route-53';
 import { normalizeRecordName } from './record-name.js';
 
-// The record-name canonicalizer lives in an import-free leaf so `cdkd diff`
-// can read it without this module's graph (go-to-k/cdkd#6656).
 export { UNDECODABLE_OCTAL_ESCAPES, normalizeRecordName } from './record-name.js';
 
-/**
- * True when Route 53 refused a zone mutation because the zone's
- * AcceleratedRecoveryStatus is mid-transition — the
- * "HostedZone <id> is marked disabled for mutation" rejection (issue #1467).
- * Exported for the delete-path retry in this provider and for tests; the
- * same substring is also in `RETRYABLE_ERROR_MESSAGE_PATTERNS` so the
- * generic retry net covers the create/update paths.
- */
+/** Keep this substring in sync with `RETRYABLE_ERROR_MESSAGE_PATTERNS`. */
 export function isZoneDisabledForMutationError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('is marked disabled for mutation');
 }
 
 /**
- * Whether a HostedZone's properties enable accelerated recovery. The
- * CloudFormation member is `HostedZoneFeatures.EnableAcceleratedRecovery`
- * (boolean, the schema's only member); `AcceleratedRecoveryStatus` is the
- * GetHostedZone read-side status, not a template property (issue #5465).
- *
- * `acceptReadSideKey` also reads that status, for two sides that can carry
- * it: a `drift --revert` desired side (a drift baseline recorded before #5465
- * holds the readback under it) and an update's previous side (state recorded
- * from a template that used it as an override, which the pre-#5465 provider
- * enabled). Never a deploy's desired side: it is not a template property.
+ * `acceptReadSideKey` is only for a `drift --revert` desired side or an update's previous side,
+ * never a deploy's desired side.
  */
 export function declaresAcceleratedRecovery(
   properties: Record<string, unknown>,
@@ -52,12 +35,7 @@ export function declaresAcceleratedRecovery(
   );
 }
 
-/**
- * The `AcceleratedRecoveryStatus` values `readCurrentState` reports as
- * `EnableAcceleratedRecovery: true`: settled on, on its way there, or a
- * DISABLE that failed (the feature is still on). Every other status
- * (DISABLED, a disabling phase, a failed enable) reads `false`.
- */
+/** Includes a failed DISABLE: the feature is still on. */
 export const ACCELERATED_RECOVERY_ON_STATUSES: ReadonlySet<string> = new Set([
   'ENABLED',
   'ENABLING',
@@ -65,13 +43,6 @@ export const ACCELERATED_RECOVERY_ON_STATUSES: ReadonlySet<string> = new Set([
   'DISABLE_FAILED',
 ]);
 
-/**
- * A `HostedZoneName` that resolved cleanly but matches no zone.
- *
- * Distinct from "no zone was specified": the DELETE path treats a vanished
- * zone as already-gone (the zone's records went with it) rather than surfacing
- * a misconfiguration error that would block `cdkd destroy`.
- */
 export class HostedZoneNameNotFoundError extends ProvisioningError {
   constructor(
     message: string,
@@ -82,32 +53,15 @@ export class HostedZoneNameNotFoundError extends ProvisioningError {
   ) {
     super(message, resourceType, logicalId, physicalId, cause);
     this.name = 'HostedZoneNameNotFoundError';
-    // REQUIRED: `CdkdError`'s constructor chain ends with
-    // `Object.setPrototypeOf(this, ProvisioningError.prototype)`, which erases
-    // the subclass identity — without re-setting it here, `instanceof
-    // HostedZoneNameNotFoundError` is FALSE for an instance of this class and
-    // the delete path's skip-as-gone arm silently never fires.
+    // REQUIRED: the CdkdError constructor chain resets the prototype to ProvisioningError, which
+    // breaks `instanceof` on this subclass.
     Object.setPrototypeOf(this, HostedZoneNameNotFoundError.prototype);
   }
 }
 
 /**
- * Parse cdkd's composite record-set physicalId `<hostedZoneId>|<Name>|<Type>`.
- *
- * The record NAME may itself contain `|` (issue #3890): Route 53's domain-name
- * format admits it, and CloudFormation manages such a record. The hosted zone
- * id (AWS-minted) and the type (an enum) never do, so the name is everything
- * between the FIRST and the LAST separator. A three-part id is read exactly as
- * before; a longer one is only a CANDIDATE, flagged `nameCarriesSeparator`,
- * and every caller must anchor it on the recorded `Name` and `Type`
- * (`compositeAgreesWithTemplate`) before trusting it.
- *
- * Returns `undefined` for anything with fewer than three non-empty parts. The
- * anchor is what tells the composite apart from CloudFormation's OWN
- * physicalId for this type, the record name alone (`Ref` on an
- * `AWS::Route53::RecordSet` returns the domain name): `cdkd import` stored
- * that scalar verbatim before issue #1658, so state files in the wild carry
- * BOTH shapes, and the scalar can contain `|` too.
+ * The name may contain `|`, so it spans first to last separator; anchor such a parse on the
+ * recorded Name/Type before trusting it.
  */
 export function parseRecordSetCompositeId(physicalId: string):
   | {
@@ -132,24 +86,10 @@ export function parseRecordSetCompositeId(physicalId: string):
   };
 }
 
-/** The one spelling of the `<hostedZoneId>|<Name>|<Type>` join. */
 export function recordSetCompositeId(hostedZoneId: unknown, name: unknown, type: unknown): string {
   return [hostedZoneId, name, type].map(String).join(COMPOSITE_ID_SEPARATOR);
 }
 
-/**
- * Is this value ONLY an unresolved intrinsic — `{Ref: …}` / `{Fn::If: […]}` —
- * rather than a real object with members?
- *
- * `import.ts` runs two pre-passes before calling a provider:
- * `resolvePseudoParameterIntrinsics` evaluates a `Ref` / `Fn::Join` /
- * `Fn::Sub` built only from literals and the `AWS::AccountId` /
- * `AWS::Region` / `AWS::Partition` / `AWS::URLSuffix` pseudo-parameters, and
- * `substituteOverrideRefs` replaces a `{Ref}` to an overridden resource.
- * Neither removes an `Fn::If` wrapper (`substituteOverrideRefs` only rewrites
- * an overridden `{Ref}` inside its arms), so an element behind a condition
- * still reaches `import()` in this shape.
- */
 export function isIntrinsicOnly(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const keys = Object.keys(value);
@@ -157,27 +97,8 @@ export function isIntrinsicOnly(value: unknown): boolean {
 }
 
 /**
- * Read a hosted zone's PUBLIC-vs-PRIVATE visibility off its own template
- * properties (issue #1702), for the `import()` name lookup's zone filter.
- *
- * CloudFormation has no `PrivateZone` property — visibility is implied by
- * `VPCs`: a zone associated with at least one VPC is private, one with none is
- * public. So:
- *
- * - `VPCs` ABSENT -> `false` (public). This is the CDK `PublicHostedZone`
- *   shape and by far the common one.
- * - an array carrying at least one element that is NOT purely an unresolved
- *   intrinsic -> `true` (private). Such an element proves the template
- *   attaches a VPC unconditionally, even when the `VPCId` inside it is itself
- *   a `Ref` this provider cannot resolve.
- * - anything else -> `undefined` (do not narrow), and the caller's ambiguity
- *   guard then refuses rather than adopting the wrong zone. Three shapes land
- *   here and each would otherwise be a GUESS: a non-array (an unresolved
- *   intrinsic is a truthy OBJECT); an EMPTY array (more likely a
- *   condition-collapsed value than a deliberate "public"); and — the one that
- *   is easy to miss — an array whose every element is intrinsic-only
- *   (`[{Ref: 'AWS::NoValue'}]`, the CFn spelling of a conditionally-absent
- *   element), which is non-empty yet may resolve to a PUBLIC zone.
+ * Do not narrow on an empty or all-intrinsic array (e.g. `[{Ref: 'AWS::NoValue'}]`): the zone may
+ * be public.
  */
 export function templateZoneVisibility(properties: Record<string, unknown>): boolean | undefined {
   const vpcs = properties['VPCs'];
@@ -190,56 +111,31 @@ export function templateZoneVisibility(properties: Record<string, unknown>): boo
 }
 
 /**
- * Issue #1160: a `VPCs` REMOVED whole from the template, or emptied to `[]`,
- * is not applied. CloudFormation does the same (CFn A/B us-east-1
- * 2026-10-20: a private zone with one VPC and one with two, each updated to
- * drop `VPCs`, kept every association, and the two-VPC zone updated again to
- * `VPCs: []` kept both; no update failed). Route 53 also cannot make a private
- * zone public, and refuses to disassociate its last VPC, so no reset exists.
- * {@link Route53Provider.syncVPCAssociations} returns early on either shape,
- * and `updateHostedZone` names the kept associations in one warning.
+ * Like CloudFormation, removing or emptying `VPCs` keeps the associations; Route 53 cannot make a
+ * private zone public.
  */
 export const VPCS_KEPT_ON_REMOVAL_NOTE =
   'A private hosted zone stays private and keeps at least one VPC; to change its associations, declare the VPCs you want and deploy.';
 
-/** True when a desired `VPCs` value declares no VPC: absent, null or `[]`. */
 export function declaresNoVpcs(vpcs: unknown): boolean {
   return vpcs == null || (Array.isArray(vpcs) && vpcs.length === 0);
 }
 
-/** The `VPCId`s a `VPCs` value names; a malformed value or entry names none. */
 export function declaredVpcIds(vpcs: unknown): unknown[] {
   if (!Array.isArray(vpcs)) return [];
   return vpcs.map((vpc) => (vpc as Record<string, unknown> | null)?.['VPCId']);
 }
 
-/** `text` closed as a sentence, for a wrap that continues after it. */
 export function sentence(text: string): string {
   return text.endsWith('.') ? text : `${text}.`;
 }
 
-/**
- * Route 53's refusal to CREATE a CNAME beside another record of the same DNS
- * name. Measured (us-east-1, 2026-09-26, `InvalidChangeBatch`):
- *
- *   [RRSet of type CNAME with DNS name y.<zone>. is not permitted as it
- *   conflicts with other records with the same DNS name in zone <zone>.]
- *
- * The mirror case (any other type beside a live CNAME) and a duplicate record
- * already say "already exists", which `isNameCollisionError` reads; this one
- * does not. So a rollback reversing a CNAME -> A rename (#3741) re-created the
- * CNAME, collided with the live A of the same name, and the delete-new-first
- * arm never ran. Keyed on the message because `InvalidChangeBatch` also
- * carries every non-collision batch refusal.
- */
 export function isCnameConflictRefusal(error: unknown): boolean {
   return (
     error instanceof Error &&
     error.name === 'InvalidChangeBatch' &&
     isAwsAuthoredFailure(error) &&
-    // The WHOLE message, names as non-space tokens (Route 53 escapes a space
-    // as `\040`): an unanchored match also fired on a refusal ECHOING a
-    // template value that quotes this sentence (an unquoted TXT value), and
+    // Match the WHOLE message: a refusal echoing a template value could quote this sentence, and
     // the verdict drives a delete-first.
     /^\[?RRSet of type CNAME with DNS name \S+ is not permitted as it conflicts with other records with the same DNS name in zone \S+\]?$/.test(
       error.message
@@ -247,30 +143,11 @@ export function isCnameConflictRefusal(error: unknown): boolean {
   );
 }
 
-/**
- * Placed after the logical id of a create failure `isCnameConflictRefusal`
- * recognises, ahead of the failure text so it reads cleanly after the
- * redacted class sentence (go-to-k/cdkd#2319). The
- * collision classifier reads the `markNameCollision` marker the same site
- * sets (#3816), but this text is still what `isRecreateRetryableError` sees
- * on the delete-then-re-create retry — removing it stops that retry.
- */
+/** `isRecreateRetryableError` matches this text; removing it stops the delete-then-re-create retry. */
 export const CNAME_CONFLICT_COLLISION_NOTE =
   ' (a record with the same DNS name already exists in the hosted zone)';
 
-/**
- * Whether `desired` names a DIFFERENT Route 53 record from `previous` (issue
- * #3741): Route 53 identifies a record by name, type and SetIdentifier, so a
- * change to any of them is a rename the provider must carry out as a
- * DELETE + CREATE rather than an UPSERT, which would leave the old record live.
- *
- * Names compare the way Route 53 does (trailing dot, letter case and `\\ddd`
- * escapes do not make a different name). Answers `false` — the pre-#3741
- * UPSERT — whenever the recorded side cannot be compared: a missing or
- * non-string `Name` / `Type`, or a redacted dynamic reference
- * (`redactSecretsForState` writes `{{resolve:...}}` where the desired side holds
- * the plaintext), since deleting from an identity cdkd cannot read is a guess.
- */
+/** False when the recorded side is unreadable or redacted: deleting by such an identity is a guess. */
 export function recordIdentityChanged(
   previous: Record<string, unknown>,
   desired: Record<string, unknown>
@@ -288,39 +165,23 @@ export function recordIdentityChanged(
   const prevSetIdentifier = previous['SetIdentifier'];
   const setIdentifier = desired['SetIdentifier'];
   if (prevSetIdentifier === setIdentifier) return false;
-  // Absent on one side only is a change (a simple record becoming a weighted
-  // one, or back).
-  // Present on both, or on one side only, it must be readable to compare.
   if (prevSetIdentifier === undefined) return comparable(setIdentifier);
   if (setIdentifier === undefined) return comparable(prevSetIdentifier);
   return comparable(prevSetIdentifier) && comparable(setIdentifier);
 }
 
 /**
- * A template's `HostedZoneName` as the refusals ending in a `--resource`
- * remedy print it: inside cdkd's `"..."` when plain, described otherwise
- * (go-to-k/cdkd#4226). A shell expands `$( )` inside double quotes, so a name
- * carrying one ran when the refusal was pasted. A Route 53 octal escape
- * (`\052.example.com`) is still shown: it is the spelling that reaches the
- * inconclusive-listing refusal, and a backslash before a digit is literal
- * inside double quotes in both bash and zsh.
+ * Show only a plain name: a pasted shell command expands `$( )` inside double quotes. Octal
+ * escapes are safe there.
  */
 export function zoneNameShown(name: string): string {
   return isPlainImportValue(name.replace(/\\[0-7]{3}/g, 'x')) ? `"${name}"` : VALUE_NOT_SHOWN;
 }
 
-/** A hosted zone id without the `/hostedzone/` prefix Route 53 sometimes returns. */
 export function bareHostedZoneId(id: string): string {
   return id.replace(/^\/hostedzone\//, '');
 }
 
-/**
- * Whether `desired` addresses its hosted zone differently from `previous`
- * (`HostedZoneId` / `HostedZoneName`, compared as written). The replacement
- * rules do not replace a switch between the two keys (go-to-k/cdkd#6537, as
- * CloudFormation updates it in place), so an `update()` seeing this must check
- * the new reference still names the zone the record lives in.
- */
 export function zoneReferenceChanged(
   previous: Record<string, unknown>,
   desired: Record<string, unknown>
@@ -332,14 +193,8 @@ export function zoneReferenceChanged(
 }
 
 /**
- * The zone a record (or group) with a NON-cdkd physical id was recorded in,
- * resolved from its recorded `HostedZoneId` / `HostedZoneName` for the
- * key-switch check (go-to-k/cdkd#6537). A cdkd id names its zone; an id
- * `cdkd import` adopted verbatim does not, and resolving the DESIRED side
- * there would compare the new zone with itself. Refuses (throws) rather than
- * skipping the check: a redacted value, a name matching two zones or an
- * inconclusive listing cannot confirm the switch keeps the zone, and a wrong
- * guess writes the records to another zone and orphans the old ones.
+ * Throw rather than skip if unresolvable; resolving the desired side would compare the new zone
+ * with itself.
  */
 export async function recordedZoneForSwitch(
   provider: Route53Provider,
@@ -378,14 +233,8 @@ export async function recordedZoneForSwitch(
 }
 
 /**
- * Refuse a `HostedZoneName` CloudFormation would not resolve (go-to-k/cdkd#6540):
- * CloudFormation matches the zone's stored spelling exactly, lower case with
- * the trailing dot, and fails `<zone>` or `<ZONE>.` with NotFound (measured
- * 2026-11-18),
- * while cdkd's lookup normalizes both. Template paths only: a state record
- * replayed (`replayingState`) or a drift readback cannot be edited through the
- * template, so there it warns and the normalized lookup proceeds.
- *
+ * CloudFormation needs the exact lowercase, dot-terminated zone name; state replays and drift
+ * readbacks only warn.
  * cfn-verdict: route53-hosted-zone-name-spelling (dated in scripts/cfn-verdicts.ts, #8006)
  */
 export function refuseCfnUnresolvableZoneName(
@@ -411,13 +260,8 @@ export function refuseCfnUnresolvableZoneName(
 }
 
 /**
- * `recordSet` with the template's `TTL` / `ResourceRecords` put back beside an
- * `AliasTarget` (go-to-k/cdkd#6544). `buildResourceRecordSet` drops them for
- * an alias, so Route 53 never saw the conflict it refuses for CloudFormation
- * ("Expected exactly one of [AliasTarget, all of [TTL, and ResourceRecords]
- * ...]", measured). Create and template-path update only: a DELETE carrying
- * the conflict is refused with `InvalidChangeBatch`, which fails the delete,
- * and a state record cannot be edited.
+ * Create and template-path update only, so AWS refuses the conflict; on a DELETE it would fail the
+ * delete.
  */
 export function withTemplateAliasConflicts(
   recordSet: ResourceRecordSet,
@@ -426,7 +270,6 @@ export function withTemplateAliasConflicts(
   if (!recordSet.AliasTarget) return recordSet;
   const ttl = properties['TTL'];
   const records = properties['ResourceRecords'];
-  // Declared means a value: an explicit null or an empty list is not one.
   const declaresTtl = ttl !== undefined && ttl !== null;
   const declaresRecords = Array.isArray(records) && records.length > 0;
   if (!declaresTtl && !declaresRecords) return recordSet;
@@ -442,16 +285,8 @@ export function withTemplateAliasConflicts(
 }
 
 /**
- * The record mode a `cdkd drift --revert` restores (go-to-k/cdkd#6661).
- *
- * Its desired bag is the live readback with the recorded values overlaid, so
- * when the record changed MODE out of band it carries both an alias
- * (`AliasTarget`) and a simple record (`TTL` / `ResourceRecords`), and
- * `buildResourceRecordSet` would send whichever it prefers — the alias,
- * so a record switched to one reverted to the alias it already was. The
- * overlaid mode is the one the live record (the previous side) does NOT
- * hold, so keep that and drop the other. A bag with one mode, or both on
- * both sides, is returned as is.
+ * A revert bag overlays recorded values on the live ones, so it may hold both modes; keep the one
+ * the live record does not have.
  */
 export function revertedRecordMode(
   properties: Record<string, unknown>,
@@ -472,11 +307,6 @@ export function revertedRecordMode(
   return properties;
 }
 
-/**
- * Whether a declared `SetIdentifier` can pick one record among its name + type
- * siblings: a plain string. An unresolved intrinsic or a `{{resolve:...}}`
- * reference cannot, and the record read falls back to name + type for it.
- */
 export function isMatchableSetIdentifier(value: unknown): boolean {
   return typeof value === 'string' && !value.includes('{{resolve:');
 }

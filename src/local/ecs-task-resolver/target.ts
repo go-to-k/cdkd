@@ -39,17 +39,6 @@ export function parseEcsTarget(target: string): ParsedEcsTarget {
   return { stackPattern: null, pathOrId: target, isPath: false };
 }
 
-/**
- * Resolve a parsed target against the synthesized stacks. Throws
- * `EcsTaskResolutionError` with an actionable message (listing every
- * available task definition in the matched stack) on any miss.
- *
- * Optional `context` (issue #264): when the caller can supply AWS
- * pseudo-parameter values (Tier 1) and / or cdkd state-recorded resources
- * (Tier 2), `Fn::Sub`-shaped ECR image URIs that reference
- * `${AWS::AccountId}` / `${AWS::Region}` / a same-stack
- * `AWS::ECR::Repository` are substituted before classification.
- */
 export function resolveEcsTaskTarget(
   target: string,
   stacks: StackInfo[],
@@ -107,13 +96,6 @@ export function resolveEcsTaskTarget(
   return extractTaskDefinitionProperties(stack, logicalId, resource, context);
 }
 
-/**
- * The logical id of the task definition `target` names inside `stack` (the
- * stack the CLI already picked for it), by the same rules as
- * {@link resolveEcsTaskTarget}; `undefined` when it names none or is
- * ambiguous. Pure: it scopes which task's images ask for an account
- * (go-to-k/cdkd#8440).
- */
 export function ecsTaskLogicalIdInStack(target: string, stack: StackInfo): string | undefined {
   let parsed: ParsedEcsTarget;
   try {
@@ -131,11 +113,6 @@ export function ecsTaskLogicalIdInStack(target: string, stack: StackInfo): strin
 }
 
 function pickStack(parsed: ParsedEcsTarget, stacks: StackInfo[], target: string): StackInfo {
-  // A path-form target's stack is the LONGEST display-path prefix, not the
-  // first segment, which is the Stage id for a Stage stack
-  // (go-to-k/cdkd#3953); a wildcard head such as `My*` and the colon form go
-  // through matchStacks. Two stacks sharing a physical name (a Stage deployed
-  // twice) are refused as ambiguous, never resolved to the first (#5175).
   const selection = selectTargetStack(parsed, target, stacks);
   switch (selection.kind) {
     case 'found':
@@ -191,11 +168,6 @@ function extractTaskDefinitionProperties(
     );
   }
 
-  // Issue #544 — `ProxyConfiguration` (custom App Mesh / Envoy bootstrap)
-  // is NOT honored by `cdkd local start-service` / `cdkd local run-task`
-  // in v1. Design § 2 hard-rejects custom Envoy bootstrap; locally we
-  // run the user's containers without the configured proxy and surface
-  // a warn so users aren't surprised by the missing sidecar.
   if (props['ProxyConfiguration']) {
     warnings.push(
       `Task definition '${logicalId}' declares 'ProxyConfiguration' (custom Envoy / App Mesh bootstrap), ` +
@@ -207,16 +179,12 @@ function extractTaskDefinitionProperties(
   const resources = stack.template.Resources ?? {};
 
   const subContext = buildSubstitutionContextFromImageContext(context);
-  // AWS Emulator mixed mode: the role is assumed in REAL AWS, while a record
-  // may be the emulator copy's. Every record a role expression reads (an IAM
-  // role's ARN, or any component of a `Fn::Join` / `Fn::Sub` ARN) must be
-  // PROVEN to come from real AWS (go-to-k/cdkd#8382); with IAM on the
-  // emulator side no IAM role record is used at all (go-to-k/cdkd#6189).
+  // Mixed mode: the role is assumed in real AWS, so role expressions may read only records proven
+  // to be from real AWS.
   const provenance = { realSideLogicalIds: context?.stateRealSideLogicalIds };
   const mixed = mixedModeActive();
-  // SSM-typed template parameters carry no provenance (they may be read from
-  // the emulator's SSM), so in mixed mode a role expression gets none, as
-  // cdk-local's run-task drops them (go-to-k/cdk-local#1055).
+  // SSM-typed parameters have no provenance (may come from the emulator), so mixed mode drops them
+  // for roles.
   const roleSubContext =
     subContext && (context?.ignoreStateForRoles || mixed)
       ? {
@@ -231,8 +199,6 @@ function extractTaskDefinitionProperties(
         }
       : subContext;
   const taskRole = resolveRoleArn(props['TaskRoleArn'], resources, roleSubContext);
-  // A role the full record resolves but the proven records do not reads an
-  // unproven record: the CLI assumes none (go-to-k/cdkd#8382).
   const taskRoleUnproven =
     mixed &&
     roleSubContext !== subContext &&
@@ -254,8 +220,6 @@ function extractTaskDefinitionProperties(
     parseContainerDefinition(c, idx, logicalId, resources, stack, context)
   );
 
-  // Surface per-container warnings (e.g. dropped intrinsic env vars /
-  // secrets) on the task-level `warnings` array so the CLI prints them.
   for (const ctr of containers) {
     for (const w of ctr.warnings) {
       warnings.push(`Container '${ctr.name}': ${w}`);
@@ -267,7 +231,6 @@ function extractTaskDefinitionProperties(
     ? rawVolumes.map((v, idx) => parseVolume(v, idx, logicalId, subContext))
     : [];
 
-  // dependsOn must reference an existing container name.
   const containerNames = new Set(containers.map((c) => c.name));
   for (const c of containers) {
     for (const d of c.dependsOn) {
@@ -333,10 +296,6 @@ function notFoundError(
   return new EcsTaskResolutionError(msg.trimEnd());
 }
 
-/**
- * `stack`'s resources followed by those of the CDK nested stacks deployed
- * under it, for the not-found message's candidate list.
- */
 function resourcesWithNestedStacks(
   stack: StackInfo,
   stacks: StackInfo[]
@@ -356,9 +315,6 @@ function resourcesWithNestedStacks(
   }
   for (const s of descendants) {
     for (const [logicalId, resource] of Object.entries(s.template.Resources ?? {})) {
-      // A bare ID selects `stack`'s own resource, or the one nested stack that
-      // has it; an ID two nested stacks share selects neither, so list each
-      // copy in the `<nested stack>:<LogicalId>` form that does.
       const shared = owners.get(logicalId)!;
       const bare = s === stack || shared.length === 1;
       merged[bare ? logicalId : `${s.stackName}:${logicalId}`] = resource;
@@ -367,7 +323,6 @@ function resourcesWithNestedStacks(
   return merged;
 }
 
-/** `subContext` without its SSM-typed parameters when `drop` (mixed mode). */
 function withoutParameters(subContext: SubstitutionContext, drop: boolean): SubstitutionContext {
   if (!drop) return subContext;
   const { parameters: _p, sensitiveParameters: _s, ...rest } = subContext;

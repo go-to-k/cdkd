@@ -45,10 +45,8 @@ export function parseContainerDefinition(
   const image = parseContainerImage(c['Image'], name, taskLogicalId, resources, stack, context);
 
   const subContext = buildSubstitutionContextFromImageContext(context);
-  // An argv element that does not resolve is RECORDED, not dropped: dropping
-  // it ran a different command (`--bucket` with no value, go-to-k/cdkd#6271).
-  // The CLI refuses the run via `assertEcsTaskCommandsResolved` once the
-  // cross-stack post-pass has had its chance at the element.
+  // Record unresolved argv elements instead of dropping them: dropping one runs a different
+  // command.
   const unresolvedCommandElements: UnresolvedCommandElement[] = [];
   const command = resolveArgvArray(c['Command'], 'Command', subContext, unresolvedCommandElements);
   const entryPoint = resolveArgvArray(
@@ -60,8 +58,6 @@ export function parseContainerDefinition(
   const workingDirectory = pickString(c['WorkingDirectory']);
 
   const environment: Record<string, string> = {};
-  // Keys whose value is a SecureString SSM-typed parameter (go-to-k/cdkd#6307):
-  // plaintext, so the runner passes them value-less (`-e KEY`), off the argv.
   const plaintextEnvKeys: string[] = [];
   const droppedEnvKeys: { key: string; reason: string }[] = [];
   if (Array.isArray(c['Environment'])) {
@@ -72,16 +68,9 @@ export function parseContainerDefinition(
       const value = e['Value'];
       if (!key) continue;
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-        // Own-key define (issue #3515): an env var NAMED `__proto__` becomes
-        // a key of this `{}` literal, and a plain assignment would run
-        // Object.prototype's setter and drop it silently.
         defineOwnKey(environment, key, String(value));
         continue;
       }
-      // Intrinsic-valued entry. With `--from-state` we try to substitute
-      // against state + pseudo parameters (closes #291); without it the
-      // value is dropped and a warn is surfaced via the task's
-      // `warnings` array (matches PR 1 `cdkd local invoke` semantics).
       if (subContext) {
         let sensitive = false;
         const sub = substituteAgainstState(value, {
@@ -92,9 +81,6 @@ export function parseContainerDefinition(
         });
         if (sub.kind === 'literal') {
           defineOwnKey(environment, key, String(sub.value));
-          // A value read from a secret in state (the remedy the argv refusal
-          // names) is passed value-less too, or `-e KEY=<secret>` puts it on
-          // the argv after all (go-to-k/cdkd#6330).
           if (sensitive || secretAttributeRead(value, subContext.resources) !== undefined) {
             plaintextEnvKeys.push(key);
           }
@@ -119,15 +105,10 @@ export function parseContainerDefinition(
       const sName = pickString(e['Name']);
       const valueFromRaw = e['ValueFrom'];
       if (!sName) continue;
-      // Literal string ValueFrom (pre-resolved, or fromSecretCompleteArn).
       if (typeof valueFromRaw === 'string' && valueFromRaw.length > 0) {
         secrets.push({ name: sName, valueFrom: valueFromRaw });
         continue;
       }
-      // Intrinsic-valued (`Ref` / `Fn::GetAtt` / `Fn::Join` / `Fn::Sub`).
-      // With `--from-state` substitute against deployed state + pseudo
-      // parameters; without it, drop the secret and warn — the user's
-      // workaround is `fromSecretCompleteArn` (literal ARN at synth time).
       if (subContext) {
         const reason = secretValueFromReason(valueFromRaw, subContext.resources);
         if (reason !== undefined) {
@@ -291,14 +272,6 @@ export function parseContainerDefinition(
   return out;
 }
 
-/**
- * Resolve a container argv array (`Command` / `EntryPoint` /
- * `HealthCheck.Command`). ECS resolves every element at deploy time, so an
- * intrinsic element is substituted against state as `Environment` is
- * (go-to-k/cdkd#6271). One that cannot be resolved keeps its POSITION as an
- * empty placeholder and is recorded in `unresolved`; the run is refused
- * before any container starts, so the placeholder never reaches docker.
- */
 function resolveArgvArray(
   raw: unknown,
   field: UnresolvedCommandElement['field'],
@@ -314,9 +287,6 @@ function resolveArgvArray(
       return '';
     }
     if (isCrossStackIntrinsic(element)) {
-      // The async post-pass resolves one at any depth (or replaces this
-      // reason with its own, a secret read included); the sync substitution
-      // cannot (go-to-k/cdk-local#965).
       unresolved.push({ field, index, reason: CROSS_STACK_ARGV_REASON });
       return '';
     }
@@ -341,16 +311,7 @@ function resolveArgvArray(
   });
 }
 
-/**
- * Why an argv element must not be resolved because it reads a SECRET from
- * state, or `undefined` when it reads none. State records some secrets in
- * plaintext (`AWS::IAM::AccessKey`'s `SecretAccessKey`, the attributes
- * {@link isSecretValuedAttribute} names) and a `NoEcho` custom resource's
- * attribute as the mask, and some physical ids embed one
- * ({@link secretPhysicalIdSegment}); an argv element lands on the `docker run`
- * command line, positional and unredacted, so each is refused rather than
- * served (go-to-k/cdkd#6271, go-to-k/cdkd#6330).
- */
+/** Argv is unredacted on the `docker run` command line, so secrets read from state are refused. */
 export function secretAttributeRead(
   element: unknown,
   stateResources: SubstitutionContext['resources']
@@ -369,17 +330,9 @@ export function secretAttributeRead(
   );
 }
 
-/** A Secrets Manager secret or SSM parameter ARN, as cdk-local spells it. */
 export const SECRET_POINTER_ARN =
   /^arn:aws(?:-[a-z]+)*:(?:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@!-]+(?::[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*:[A-Za-z0-9/_+=.@-]*)?|ssm:[a-z0-9-]+:\d{12}:parameter\/[A-Za-z0-9/_.-]+)$/;
 
-/**
- * The first `Fn::GetAtt` `value` reads whose value came from the
- * `--from-cfn-stack` read-back and is or may be a secret by cdk-local's rule
- * ({@link isSecretCapableGetAtt}), named `LogicalId.Attribute` (never the
- * value), or `undefined` (go-to-k/cdkd#8431). A value cdkd recorded keeps its
- * own provenance checks ({@link secretValueRead}).
- */
 export function secretCapableRead(
   value: unknown,
   stateResources: SubstitutionContext['resources']
@@ -396,13 +349,6 @@ export function secretCapableRead(
   return undefined;
 }
 
-/**
- * Why a resolved `Secrets[].ValueFrom` built from a value that is or may be a
- * secret ({@link secretCapableRead}) is not used: only a well-formed Secrets
- * Manager or SSM parameter ARN names a secret rather than holding one, as
- * cdk-local's `sensitiveValueFromReason` rules (go-to-k/cdkd#8431). The value
- * is never quoted.
- */
 export function secretCapableValueFromReason(
   valueFrom: unknown,
   stateResources: SubstitutionContext['resources'],
@@ -416,13 +362,6 @@ export function secretCapableValueFromReason(
   );
 }
 
-/**
- * Why a `Secrets[].ValueFrom` must not be resolved: one reading a secret from
- * state ({@link secretValueRead}) would resolve to that
- * secret, which the secrets resolver then names in its lookup line and its
- * refusal. A `ValueFrom` is a Secrets Manager or SSM parameter ARN, never such
- * a value (go-to-k/cdkd#6330).
- */
 export function secretValueFromReason(
   valueFrom: unknown,
   stateResources: SubstitutionContext['resources']
@@ -433,12 +372,8 @@ export function secretValueFromReason(
 }
 
 /**
- * The secret read `value` makes from state, named as `LogicalId` or
- * `LogicalId.Attribute` (never the value), or `undefined` when it reads none.
- * For a value that is a NAME or a PATH (a `ValueFrom`, a `Host.SourcePath`)
- * the attribute-name heuristic skips a nested stack's outputs, which its
- * `secretNamedAttributes` governs: CDK's nested-stack secret reaches a
- * `ValueFrom` as `Outputs.<...>Secret<hash>Ref`, an ARN.
+ * For names and paths, nested stack outputs skip the name heuristic: CDK passes a secret's ARN as
+ * `Outputs.…Secret…Ref`.
  */
 export function secretValueRead(
   value: unknown,
@@ -449,26 +384,11 @@ export function secretValueRead(
   return hit.attribute === undefined ? hit.logicalId : `${hit.logicalId}.${hit.attribute}`;
 }
 
-/**
- * Whether a recorded attribute value may carry `segment`: a string holding it,
- * or a value it cannot be checked in (unrecorded, or an object). A number or
- * boolean cannot.
- */
 function mayHoldSegment(stored: unknown, segment: string): boolean {
   if (typeof stored === 'string') return stored.includes(segment);
   return stored === undefined || stored === null || typeof stored === 'object';
 }
 
-/**
- * The first read of a secret from state, or `undefined`. An `Fn::GetAtt` (or
- * a dotted `${Id.Attr}`) counts when the attribute's type or name says it is
- * one (the name not for a nested stack's output unless `byName`), it is recorded as the mask, it is a nested stack's output the record
- * names in `secretNamedAttributes` (a child's secret passed up), or the
- * record's physical id embeds a secret ({@link secretPhysicalIdSegment}) and
- * the recorded value may hold it ({@link mayHoldSegment}) (the ApiKey's `Arn`
- * ends in the key). A `Ref` (or a dot-less `${Id}` of `Fn::Sub`) counts when
- * the physical id it resolves to embeds one (go-to-k/cdkd#6330).
- */
 function secretRead(
   element: unknown,
   stateResources: SubstitutionContext['resources'],
@@ -481,17 +401,11 @@ function secretRead(
     const recorded = record?.attributes;
     const stored = recorded && Object.hasOwn(recorded, attribute) ? recorded[attribute] : undefined;
     const segment = secretPhysicalIdSegment(record?.resourceType, record?.physicalId);
-    // cdkd's own record field; cdk-local's `ResourceState` does not declare it.
     const secretNamed = (record as { secretNamedAttributes?: unknown } | undefined)
       ?.secretNamedAttributes;
     if (
       ((options.byName || record?.resourceType !== 'AWS::CloudFormation::Stack') &&
         isSensitiveAttributeName(attribute)) ||
-      // A `--from-cfn-stack` read-back value carries no cdkd provenance (mask,
-      // `secretNamedAttributes`), so cdk-local's rule judges it: a custom
-      // resource attribute or a nested stack output may be a secret too
-      // (go-to-k/cdkd#8431). A NAME or PATH (`ValueFrom`, `Host.SourcePath`)
-      // applies it through its own check, which accepts a secret's ARN.
       (options.byName &&
         isReadBackAttribute(record, attribute) &&
         isSecretCapableGetAtt(record?.resourceType, attribute)) ||
@@ -515,13 +429,8 @@ function secretRead(
 }
 
 /**
- * Why an argv element must not go through the cross-stack post-pass because a
- * `Fn::GetAtt` logical ID / attribute name or a `Fn::Sub` template is itself
- * built from an `Fn::ImportValue` / `Fn::GetStackOutput`, or `undefined`.
- * cdk-local substitutes a nested cross-stack value BEFORE the sync pass, so
- * such an element would read whichever same-stack attribute the export names,
- * past {@link secretAttributeRead}, which sees only literal reads.
- * CloudFormation refuses both shapes (go-to-k/cdkd#6270).
+ * cdk-local substitutes nested cross-stack values first, so a computed attribute name would bypass
+ * `secretAttributeRead`.
  */
 export function computedAttributeRead(node: unknown): string | undefined {
   if (node === null || typeof node !== 'object') return undefined;
@@ -551,11 +460,6 @@ export function computedAttributeRead(node: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Every `[logicalId, attribute]` an intrinsic reads through `Fn::GetAtt`
- * (array or dotted-string form) or a `${LogicalId.Attribute}` placeholder of
- * `Fn::Sub`, at any depth.
- */
 function getAttReads(node: unknown, out: [string, string][] = []): [string, string][] {
   if (node === null || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
@@ -586,12 +490,6 @@ function getAttReads(node: unknown, out: [string, string][] = []): [string, stri
   return out;
 }
 
-/**
- * Every logical ID an intrinsic reads through `Ref` or a dot-less `${Id}`
- * placeholder of `Fn::Sub`, at any depth. Pseudo parameters (`AWS::...`),
- * an escaped `${!Literal}` and a name the array form's variable map defines
- * are no reads of a record.
- */
 function refReads(node: unknown, out: string[] = []): string[] {
   if (node === null || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
@@ -618,12 +516,6 @@ function refReads(node: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * The drop reasons when no deployed state was loaded. They name both state
- * flags: the run may already carry one (`--from-cfn-stack`) whose record was
- * missing or not read, so naming `--from-state` alone pointed at the wrong
- * remedy (go-to-k/cdkd#8406).
- */
 const NO_STATE_ENV_REASON =
   'intrinsic-valued and no deployed state was loaded: deploy the stack and pass --from-state (cdkd-deployed) or ' +
   '--from-cfn-stack (cdk-deployed) to substitute it against that state';
@@ -640,18 +532,10 @@ const CROSS_STACK_ARGV_REASON =
   'a cross-stack reference (Fn::ImportValue / Fn::GetStackOutput): it resolves only from a state source ' +
   '(--from-state / --from-cfn-stack) with the producer stack deployed';
 
-/**
- * The argv string for a substituted value, or why it cannot be one. A
- * `{{resolve:...}}` dynamic reference is refused with the runner's own remedy
- * (`ecs-task-runner.ts`): resolving it would put the secret on the
- * `docker run` argv, and passing the token would run a different command.
- */
 export function argvValue(value: unknown): { value: string } | { reason: string } {
   if (typeof value === 'number' || typeof value === 'boolean') return { value: String(value) };
   if (typeof value !== 'string') return { reason: 'resolved to a non-string value' };
   if (value === SECRET_MASK) {
-    // A masked value handed across (a producer's NoEcho output recorded as
-    // the mask) would run the command with `***` as an argument.
     return { reason: `resolved to the secret mask (${SECRET_MASK}), not the deployed value` };
   }
   if (containsDynamicReference(value)) {
@@ -665,12 +549,6 @@ export function argvValue(value: unknown): { value: string } | { reason: string 
   return { value };
 }
 
-/**
- * Refuse the run when any container argv element (`Command` / `EntryPoint` /
- * `HealthCheck.Command`) is still unresolved after the sync pass and the
- * cross-stack post-pass: running without it runs a different command than
- * the deployed task (go-to-k/cdkd#6271).
- */
 export function assertEcsTaskCommandsResolved(task: ResolvedEcsTask): void {
   const lines: string[] = [];
   for (const container of task.containers) {
@@ -687,12 +565,6 @@ export function assertEcsTaskCommandsResolved(task: ResolvedEcsTask): void {
   );
 }
 
-/**
- * Map the ECS image-resolution context's `stateResources` +
- * `pseudoParameters` into the shape `substituteAgainstState` expects
- * (closes #291). Returns `undefined` when state has not been loaded —
- * the caller falls back to the pre-PR literal-only path.
- */
 export function buildSubstitutionContextFromImageContext(
   context: EcsImageResolutionContext | undefined
 ): SubstitutionContext | undefined {
@@ -701,7 +573,6 @@ export function buildSubstitutionContextFromImageContext(
   if (context.pseudoParameters) {
     subContext.pseudoParameters = { ...context.pseudoParameters };
   }
-  // SSM-typed template parameters (go-to-k/cdkd#6307).
   if (context.stateParameters) subContext.parameters = context.stateParameters;
   if (context.stateSensitiveParameters?.length) {
     subContext.sensitiveParameters = new Set(context.stateSensitiveParameters);

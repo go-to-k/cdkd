@@ -6,20 +6,8 @@ import type {
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
- * go-to-k/cdkd#7538: what a rollback revert sends for an ECR repository's
- * `ImageScanningConfiguration` or `ImageTagMutability` that the RESTORED
- * record does not declare.
- *
- * A template that removes either sends nothing (CloudFormation keeps the
- * live value, measured: ScanOnPush true and IMMUTABLE stayed), so a record
- * without one says nothing about what AWS held before the failed deploy. The
- * revert therefore reads the restored record's `observedProperties`
- * (`UpdateContext.restoredObservedProperties`, what AWS held after that
- * record's deploy, where `readCurrentState` always emits both):
- *
- * - the snapshot holds a usable value: send it back;
- * - no snapshot, or an unusable / redacted value: send nothing and say so —
- *   `replayingState` alone never licenses changing the live setting.
+ * A redacted or missing snapshot value sends nothing: replayingState alone never licenses changing
+ * a live setting.
  */
 
 const MUTABILITY_VALUES: ReadonlySet<string> = new Set([
@@ -29,7 +17,6 @@ const MUTABILITY_VALUES: ReadonlySet<string> = new Set([
   'IMMUTABLE_WITH_EXCLUSION',
 ]);
 
-/** @returns the scanning configuration to Put, or `undefined` to send nothing. */
 export function restoredScanningConfiguration(
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined,
   warn: (message: string) => void,
@@ -49,14 +36,6 @@ export function restoredScanningConfiguration(
   return undefined;
 }
 
-/**
- * The observed `ImageTagMutability`, with its exclusion filters when the mode
- * takes them. A `*_WITH_EXCLUSION` mode without a usable filter list is
- * unusable: AWS refuses that mode without filters.
- *
- * @returns the PutImageTagMutability members to send, or `undefined` to send
- *   nothing.
- */
 export function restoredTagMutability(
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined,
   warn: (message: string) => void,
@@ -90,7 +69,6 @@ export function restoredTagMutability(
   return undefined;
 }
 
-/** A non-empty list of `{ WILDCARD, <string> }` filters in CFn shape, mapped to the SDK's. */
 function usableExclusionFilters(value: unknown): ImageTagMutabilityExclusionFilter[] | undefined {
   if (!Array.isArray(value) || value.length === 0 || isRedactedRecordedValue(value)) {
     return undefined;

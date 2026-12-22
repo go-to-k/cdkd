@@ -42,25 +42,8 @@ import { asRecord } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
- * `update()`'s customer managed key pass for a table with cross-region
- * replicas (go-to-k/cdkd#5355). DynamoDB takes such a key change only
- * through `ReplicaUpdates`, and only with EVERY region's key in the same
- * call — the table's own region as one of the entries (measured 2026-10-26:
- * `SSESpecification` with a key is refused, a one-replica `Update` is
- * refused with "KMSMasterKeyId must be specified for each replica", and an
- * `Update` per region in one call is accepted, from the AWS owned key, the
- * AWS managed key or another customer managed key alike).
- *
- * Sent when a region's declared key changed in the template, or when a
- * declared key ARN differs from the one AWS reports (a table deployed
- * before this issue sits on the AWS managed key under a record naming the
- * declared one; AWS reports every key as an ARN — measured). A region
- * without a declared key keeps the key AWS reports. A template-side change
- * that fails, or that leaves a region with neither key (DynamoDB needs
- * every region's), fails the update; a correction AWS alone asked for is
- * best-effort and reported, as {@link convergeReplicaSettings} is.
- * A table without cross-region replicas took its key through
- * `SSESpecification` already.
+ * DynamoDB changes a replicated table's CMK only via ReplicaUpdates naming EVERY region's key, the
+ * local one included, in one call.
  */
 export async function applyReplicaKeys(
   this: DynamoDBGlobalTableProvider,
@@ -70,13 +53,8 @@ export async function applyReplicaKeys(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   addedRegions: ReadonlySet<unknown>,
-  // The local key update step 3 held back for this pass, if any.
   deferredSseUpdate: UpdateTableCommandInput['SSESpecification'],
-  // Whether that held-back update is a template change (else an AWS-aware
-  // correction, best-effort like the rest of the convergence).
   deferredSseFromTemplate: boolean,
-  // Whether step 3 sent a template-driven `SSESpecification` without a key,
-  // which moved every replica to the AWS managed key.
   keylessSseFromTemplate: boolean,
   maskSecrets: SecretMasker
 ): Promise<void> {
@@ -98,9 +76,6 @@ export async function applyReplicaKeys(
     if (typeof region === 'string') declared.set(region, readReplicaKmsMasterKeyId(replica));
   }
   if ([...declared.values()].every((key) => key === undefined)) return;
-  // A cross-region replica's key changed in the template: not one this
-  // update added (its `Create` carried the key) and not one the template
-  // stopped naming. The local key's change is step 3's held-back update.
   const replicaKeyChanged = [...declared].some(
     ([region, key]) =>
       region !== currentRegion &&
@@ -121,8 +96,6 @@ export async function applyReplicaKeys(
     );
     return;
   }
-  // A held-back local update whose key AWS already reports (only the
-  // block's spelling changed) is no change.
   const templateChanged =
     replicaKeyChanged ||
     (keylessSseFromTemplate &&
@@ -130,8 +103,6 @@ export async function applyReplicaKeys(
     (deferredSseFromTemplate && declared.get(currentRegion) !== liveKeys.get(currentRegion));
   let request: UpdateTableCommandInput;
   if (liveKeys.size < 2) {
-    // The update dropped every cross-region replica: the key held back for
-    // this pass goes through `SSESpecification` after all.
     if (deferredSseUpdate === undefined) return;
     request = { TableName: tableName, SSESpecification: deferredSseUpdate };
   } else {
@@ -168,7 +139,6 @@ export async function applyReplicaKeys(
   }
 }
 
-/** The key ARN each region of `tableName` reports, the local one included. */
 export async function readLiveKeys(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -188,10 +158,6 @@ export async function readLiveKeys(
   return keys;
 }
 
-/**
- * {@link applyReplicaKeys}' `ReplicaUpdates` call for a table with
- * cross-region replicas, or `undefined` when there is nothing to send.
- */
 export function replicaKeysRequest(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -220,8 +186,6 @@ export function replicaKeysRequest(
       `The KMS keys of ${tableName} were not changed: DynamoDB takes every region's key ` +
       `in one call, and no key is declared or reported for ` +
       `${keyless.map((e) => e.Update.RegionName).join(', ')}`;
-    // A change the template asked for fails the update; a correction AWS
-    // alone asked for is reported.
     if (templateChanged) {
       throw new ProvisioningError(
         maskSecrets(`${text}. Declare a key for every replica`),
@@ -239,21 +203,6 @@ export function replicaKeysRequest(
   return { TableName: tableName, ReplicaUpdates: entries };
 }
 
-/**
- * The per-replica settings pass (go-to-k/cdkd#5365): point-in-time recovery,
- * Contributor Insights, the Kinesis streaming destination and the two
- * resource policies — none of which rides `CreateTable` or `ReplicaUpdates` —
- * for every replica the desired side declares, the local table included,
- * each through its own region.
- *
- * `previousProperties` is `undefined` on `create()`; `freshRegions` names
- * the replicas this operation created, which hold none of the settings yet.
- * A template-side change that fails fails the operation. On `update()` a
- * DECLARED setting the template did not change is also checked against AWS
- * and corrected — before this issue none was ever sent, so a replica deployed
- * then holds none of them under a record that names them — and that
- * correction is best-effort and reported, like {@link convergeReplicaSettings}.
- */
 export async function applyReplicaSettings(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -263,14 +212,8 @@ export async function applyReplicaSettings(
   previousProperties: Record<string, unknown> | undefined,
   freshRegions: ReadonlySet<unknown>,
   streamReplaced: boolean,
-  // A state replay (no template to fix): a table policy refused on a replica
-  // this operation created is reported rather than failing the replay.
   replaying: boolean,
-  // Settings whose removal arm is skipped (see `planReplicaSettingOps`).
   keepOnRemoval: ReadonlySet<ReplicaSetting>,
-  // The deploy region's stream arn BEFORE this operation, for a
-  // `StreamViewType` change: the old stream stays readable for 24 h, so a
-  // policy the template removed is deleted from it too.
   previousLocalStreamArn: string | undefined,
   warn: (message: string) => void,
   maskSecrets: SecretMasker
@@ -278,10 +221,6 @@ export async function applyReplicaSettings(
   const desired = Array.isArray(properties['Replicas'])
     ? (properties['Replicas'] as unknown[])
     : [];
-  // go-to-k/cdkd#5489: a replica's per-index Contributor Insights. On a
-  // create every index already exists, so it is sent here; `update()` runs
-  // this pass BEFORE its GSI diff, so a new index does not exist yet, and
-  // {@link applyReplicaIndexInsights} sends them all after that diff.
   const tableIndexNames =
     previousProperties === undefined
       ? new Set(indexEntriesByName(properties['GlobalSecondaryIndexes']).keys())
@@ -327,16 +266,14 @@ export async function applyReplicaSettings(
           `point. Turn it off by hand if that is intended.`
       );
     }
-    // What the template did not change but declares: checked against AWS.
     const unchanged = fresh ? new Set<ReplicaSetting>() : declaredReplicaSettings(replica);
-    // Checked by `applyReplicaIndexInsights`, after `update()`'s GSI diff.
     unchanged.delete('indexContributorInsights');
     for (const op of ops) unchanged.delete(settingOf(op));
     if (ops.length === 0 && unchanged.size === 0) continue;
 
     const client = region === currentRegion ? this.dynamoDBClient : this.getRegionalClient(region);
-    // A key, class or protection change moments earlier leaves the table
-    // (and this replica) UPDATING, and these calls are refused meanwhile.
+    // A just-changed key, class or protection leaves the table UPDATING, and these calls are
+    // refused meanwhile.
     await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
       ...(region !== currentRegion && { region }),
     });
@@ -366,10 +303,6 @@ export async function applyReplicaSettings(
           maskSecrets
         );
       } catch (error) {
-        // A table policy on a replica this operation created is refused on
-        // the template path (`replicaSettingsRefusal`, CloudFormation
-        // parity), so only a state replay reaches here: it is reported, and
-        // the next update's AWS-aware pass puts it.
         if (!replaying || !fresh || op.kind !== 'putTablePolicy' || isInterruptedWaitError(error)) {
           throw error;
         }
@@ -381,13 +314,8 @@ export async function applyReplicaSettings(
       }
     }
 
-    // A `StreamViewType` change leaves the OLD stream readable for 24 h
-    // under its old policy. When this deploy removes or changes that policy
-    // in the template, the old stream loses it too — best-effort: it may
-    // already be gone. An UNCHANGED policy stays there, so a consumer still
-    // draining the old stream keeps its access. Only the deploy region's
-    // retired stream is known here: a cross-region replica's keeps its old
-    // policy until it expires.
+    // A replaced stream stays readable for 24 h: delete its policy only if the template removed or
+    // changed it, so consumers keep access.
     const priorStreamPolicy = readStreamPolicy(previous);
     const desiredStreamPolicy = readStreamPolicy(replica);
     const streamPolicyChanged =
@@ -460,18 +388,12 @@ export async function applyReplicaSettings(
   }
 }
 
-/**
- * Send a `GlobalTableSettingsReplicationMode` change (go-to-k/cdkd#5489) in
- * its own `UpdateTable`, as CloudFormation does, and wait for the table to
- * settle. A failure fails the update: the template asked for it.
- */
 export async function sendReplicationMode(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
   logicalId: string,
   mode: string,
   maskSecrets: SecretMasker,
-  // `false` for a correction AWS alone asked for: a failure is reported.
   fromTemplate = true
 ): Promise<void> {
   this.logger.debug(
@@ -490,14 +412,7 @@ export async function sendReplicationMode(
   );
 }
 
-/**
- * `update()`'s per-index Contributor Insights pass over every replica
- * (go-to-k/cdkd#5489), run AFTER the GSI diff so an index this update
- * created exists. The template-driven calls fail the update; a declared
- * setting the template did not change is checked against AWS and corrected
- * best-effort — before this issue none was ever sent, so a replica deployed
- * then holds none of them under a record that names them.
- */
+/** Must run AFTER the GSI diff, so indexes created by this update exist. */
 export async function applyReplicaIndexInsights(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -538,7 +453,6 @@ export async function applyReplicaIndexInsights(
               : `Fix the template value and re-deploy.`)
         )
     );
-    // Declared, unchanged and on the table: checked against AWS.
     const addressed = new Set(
       ops.flatMap((op) => (op.kind === 'indexContributorInsights' ? [op.indexName] : []))
     );
@@ -552,9 +466,6 @@ export async function applyReplicaIndexInsights(
     await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
       ...(region !== currentRegion && { region }),
     });
-    // An index this update created may still be building in this region,
-    // and its rules cannot be set until it is ACTIVE. Best-effort: a wait
-    // that ends unconfirmed leaves AWS's own refusal as the backstop.
     await waitForIndexesSettled({
       tableName,
       logicalId,
@@ -563,7 +474,6 @@ export async function applyReplicaIndexInsights(
       maxAttempts: 900,
       proceedNote: `setting the index's Contributor Insights may be refused.`,
     });
-    // No op here addresses an arn.
     const describe = (): Promise<{ tableArn?: string; streamArn?: string }> => Promise.resolve({});
     for (const op of ops) {
       await this.sendReplicaSettingOp(
@@ -618,11 +528,6 @@ export async function applyReplicaIndexInsights(
   }
 }
 
-/**
- * What AWS reports for the given settings of one replica. Each read is
- * best-effort: a failure leaves that setting unknown, and an unknown setting
- * is never corrected.
- */
 export async function readLiveReplicaSettings(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -631,7 +536,6 @@ export async function readLiveReplicaSettings(
   wanted: ReadonlySet<ReplicaSetting>,
   describe: () => Promise<{ tableArn?: string; streamArn?: string }>,
   maskSecrets: SecretMasker,
-  // The desired replica entry: names the indexes whose read is wanted.
   declared?: Record<string, unknown>
 ): Promise<LiveReplicaSettings> {
   const live: LiveReplicaSettings = {};
@@ -652,7 +556,6 @@ export async function readLiveReplicaSettings(
       const out = await client.send(new DescribeContinuousBackupsCommand({ TableName: tableName }));
       const pitr = out.ContinuousBackupsDescription?.PointInTimeRecoveryDescription;
       const status = pitr?.PointInTimeRecoveryStatus;
-      // ENABLING / DISABLING are on their way: nothing to correct yet.
       if (status === 'ENABLED' || status === 'DISABLED') {
         live.pitr = {
           enabled: status === 'ENABLED',
@@ -710,7 +613,6 @@ export async function readLiveReplicaSettings(
           new DescribeContributorInsightsCommand({ TableName: tableName, IndexName: indexName })
         );
         const status = out.ContributorInsightsStatus;
-        // ENABLING / DISABLING are on their way: nothing to correct yet.
         if (status === 'ENABLED' || status === 'DISABLED') {
           perIndex.set(indexName, status === 'ENABLED');
         }

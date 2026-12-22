@@ -1,7 +1,3 @@
-/**
- * The recursive `cdkd diff` walk. The code lives in `./diff-recursive/`;
- * this module re-exports every name it exported before the split.
- */
 export type {
   DiffTreeNode,
   CcRouteUnavailableReason,

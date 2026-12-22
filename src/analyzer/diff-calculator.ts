@@ -57,18 +57,11 @@ export {
   type NoEchoCompareFn,
 } from './diff-calculator/shared.js';
 
-/**
- * Diff calculator for comparing desired state (template) with current state
- */
 export class DiffCalculator {
   logger: ConsoleLogger = getLogger().child('DiffCalculator');
   replacementRules = new ReplacementRulesRegistry();
   parser = new TemplateParser();
 
-  /**
-   * {@link ReplacementRulesRegistry.conditionalReplacementVerdict}, for the
-   * deploy engine's replacement-ceiling lowering (issue #4134).
-   */
   conditionalReplacementVerdict(
     resourceType: string,
     propertyPath: string,
@@ -295,9 +288,6 @@ export class DiffCalculator {
     return valuesEqual.call(this, a, b);
   }
 
-  /**
-   * Get summary of changes
-   */
   getSummary(changes: Map<string, ResourceChange>): {
     create: number;
     update: number;
@@ -333,23 +323,14 @@ export class DiffCalculator {
     return summary;
   }
 
-  /**
-   * Filter changes by type
-   */
   filterByType(changes: Map<string, ResourceChange>, type: ChangeType): ResourceChange[] {
     return Array.from(changes.values()).filter((change) => change.changeType === type);
   }
 
-  /**
-   * Check if there are any changes
-   */
   hasChanges(changes: Map<string, ResourceChange>): boolean {
     return Array.from(changes.values()).some((change) => change.changeType !== 'NO_CHANGE');
   }
 
-  /**
-   * Get changes that require replacement
-   */
   getReplacementChanges(changes: Map<string, ResourceChange>): ResourceChange[] {
     return Array.from(changes.values()).filter(
       (change) =>

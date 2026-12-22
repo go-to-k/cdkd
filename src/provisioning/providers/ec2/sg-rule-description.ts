@@ -6,24 +6,11 @@ import {
 } from '@aws-sdk/client-ec2';
 import { isNamedError } from './common.js';
 
-/**
- * EC2's answer when no rule on the group matches the permission sent: the
- * rule was revoked out of band.
- */
 const SG_RULE_PERMISSION_NOT_FOUND_NAMES: ReadonlySet<string> = new Set([
   'InvalidPermission.NotFound',
 ]);
 
-/**
- * Change the description of an existing security group rule in place
- * (go-to-k/cdkd#6514), as CloudFormation does: the rule keeps its `sgr-` id and
- * is never absent. AWS finds the rule by the permission's identity and sets
- * the description `permission` carries; a source entry without one CLEARS it.
- *
- * `'not-found'` when no rule on the group matches (revoked out of band): the
- * caller authorizes it, which is what the revoke-and-authorize this replaced
- * did. Any other failure throws, for the caller to wrap and mask.
- */
+/** Setting a description: a source entry without one CLEARS it. */
 export async function updateSgRuleDescription(
   client: EC2Client,
   groupId: string,

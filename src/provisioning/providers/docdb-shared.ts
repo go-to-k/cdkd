@@ -1,10 +1,3 @@
-/**
- * Helpers shared by the two DocumentDB providers, `DocDBProvider` (DB cluster
- * and instance) and `DocDBSubnetGroupProvider`. They became two classes when
- * `DocDBProvider` declared the provider-level `disableCcApiFallback` (issue
- * #3866). Both types have Cloud Control handlers today (the cluster since
- * go-to-k/cdkd#8543), so no opt-out remains.
- */
 import {
   AddTagsToResourceCommand,
   ListTagsForResourceCommand,
@@ -25,24 +18,8 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { planTagDiff, tagPlanWarning } from '../tag-list.js';
 
 /**
- * The failure wrap both DocumentDB providers' create, update and delete
- * catches throw, through a `wrapCaughtError` method of each class (so
- * `gen-update-wrap-coverage` sees the catch as a wrap).
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
- * assumed-role ARN. AWS's own text goes to `debug` through the operation's
- * masker, and the wrap is stamped `markRedactedCause`, so the retry
- * classifiers read the withheld text on the `cause` chain. An "already
- * exists" is restated ({@link relayedNameCollision}), so a create-first
- * replacement still recognises the collision. A cdkd-authored or transport
- * error keeps its text, masked, stamped only when the mask changed it
- * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like an
- * AWS one, unstamped (it has no chain).
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * Thrown messages are persisted and can name role ARNs: withhold AWS text. `build` runs twice and
+ * must thread `error` as `cause`.
  */
 export function wrapDocDBFailure(
   logger: Logger,
@@ -58,18 +35,12 @@ export function wrapDocDBFailure(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/** A list of strings, or `undefined` when unusable; absent or `null` is empty. */
 export function docdbStringList(value: unknown): string[] | undefined {
   if (value == null) return [];
   if (!Array.isArray(value)) return undefined;
   return value.every((item) => typeof item === 'string') ? (value as string[]) : undefined;
 }
 
-/**
- * The ModifyDBCluster `CloudwatchLogsExportConfiguration` taking the cluster
- * from `previous` to `desired`, or `undefined` when they name the same types.
- * ModifyDBCluster takes a delta where CreateDBCluster takes the list.
- */
 export function docdbLogExportChange(
   desired: readonly string[],
   previous: readonly string[]
@@ -89,12 +60,7 @@ function cfnCapacity(value: unknown): number | undefined {
   return Number.isFinite(capacity) ? capacity : undefined;
 }
 
-/**
- * The SDK's `ServerlessV2ScalingConfiguration`: `undefined` when absent, `null`
- * when the block is unusable. A CFn number may arrive as a numeric string;
- * anything else is no capacity (`Number` would read `''` as 0 and `true` as 1,
- * and send a value nobody declared).
- */
+/** CFn numbers may be strings; don't use bare `Number`, which reads `''` as 0 and `true` as 1. */
 export function docdbServerlessScaling(
   value: unknown
 ): { MinCapacity: number; MaxCapacity: number } | null | undefined {
@@ -107,7 +73,6 @@ export function docdbServerlessScaling(
   return { MinCapacity: min, MaxCapacity: max };
 }
 
-/** Whether a `PendingModifiedValues` holds anything: AWS answers an idle instance with `{}`. */
 export function holdsDocDBPendingValue(value: unknown): boolean {
   if (value === undefined || value === null) return false;
   if (typeof value === 'object') return Object.values(value).some(holdsDocDBPendingValue);
@@ -121,12 +86,6 @@ export function isDocDBNotFoundError(error: unknown, faultName: string): boolean
   return name === faultName || message.includes('not found') || message.includes('does not exist');
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via DocDB's
- * `AddTagsToResource` / `RemoveTagsFromResource` APIs (keyed by
- * `ResourceName=arn`). Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyDocDBTagDiff(
   client: DocDBClient,
   logger: Logger,
@@ -156,7 +115,6 @@ export async function applyDocDBTagDiff(
   }
 }
 
-/** The not-found faults of the resources {@link attachDocDBTags} reads tags for. */
 const DOCDB_TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
   'DBInstanceNotFoundFault',
   'DBClusterNotFoundFault',
@@ -164,12 +122,8 @@ const DOCDB_TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Fetch tags via `ListTagsForResource(ResourceName=arn)` and merge them
- * into the result under `Tags` (CFn shape, `aws:*` filtered out, omitted
- * when empty). Only a resource gone between the calls (its not-found fault,
- * by NAME) leaves the key out; any other failure (AccessDenied, throttling)
- * throws, so `cdkd drift` reports the resource not compared instead of never
- * comparing its Tags (go-to-k/cdkd#6759).
+ * Only the not-found fault omits `Tags`; other failures must throw, or drift silently never
+ * compares them.
  */
 export async function attachDocDBTags(
   client: DocDBClient,

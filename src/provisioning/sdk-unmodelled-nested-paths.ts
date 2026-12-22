@@ -1,32 +1,10 @@
 /**
- * Nested CFn members the SDK route cannot send, under a top-level property an
- * SDK provider handles (go-to-k/cdkd#6690): the AWS SDK client cdkd ships does
- * not model them, or the provider does not send them.
- *
- * The SDK v3 serializer drops a member its model lacks, so the SDK route would
- * deploy such a template "successfully" without the value. A declared path
- * present in a resource's properties routes that resource through Cloud
- * Control instead, which forwards the property map verbatim — the nested
- * counterpart of the top-level SDK-unwired route (#614). Read through
- * `findValueRoutedProperties` (routing and the deploy report only), and by the
- * sdk-wire harness, which exempts each declared path from its nested-coverage
- * check and fails one the schema no longer lists.
- *
- * Paths are dotted from the top-level property, array levels implicit (the
- * sdk-wire harness's label form). Declare only on a `sdk-coverage`
- * `STICKY_CC_MIGRATION_EXEMPT` type, so the sticky escape returns a routed
- * resource to the SDK provider once the entry is removed — which is due when
- * the SDK models the member and the provider sends it.
- *
- * A LEAF.
+ * The SDK serializer drops unmodelled members. Declare only on `STICKY_CC_MIGRATION_EXEMPT` types.
+ * Keep this a leaf module.
  */
 export const SDK_UNMODELLED_NESTED_PATHS: Readonly<Record<string, readonly string[]>> = {
-  // Never declare an `AWS::IAM::User` path (go-to-k/cdkd#8111): Cloud Control's
-  // handler re-sends the login profile's password on every update, which
-  // resets PasswordResetRequired, so a user is kept on its SDK provider.
-  // @aws-sdk/client-route-53 3.1175.0 models these, but the provider reads
-  // only Comment and EnableAcceleratedRecovery off the two blocks, so the SDK
-  // route would still drop them.
+  // Never add `AWS::IAM::User`: Cloud Control re-sends the login password on every update,
+  // resetting PasswordResetRequired.
   'AWS::Route53::HostedZone': [
     'HostedZoneConfig.HostedZoneTier',
     'HostedZoneFeatures.ChangeGuardrails',
@@ -36,17 +14,11 @@ export const SDK_UNMODELLED_NESTED_PATHS: Readonly<Record<string, readonly strin
   ],
 };
 
-/** Rationale of a nested-member route; `path` is the declared dotted path. */
 export function sdkUnmodelledNestedRationale(path: string): string {
-  // Also the `--prefer-sdk-route` warning's reason, so it names no route.
+  // Also the `--prefer-sdk-route` warning's reason, so it must name no route.
   return `${path} is not sent by cdkd's SDK provider`;
 }
 
-/**
- * The top-level properties whose value holds a declared path, each with the
- * first such path's rationale. A member set to `null` counts as absent, as
- * everywhere else in a resolved bag.
- */
 export function findSdkUnmodelledNestedProperties(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined

@@ -18,26 +18,14 @@ import {
 } from '../../../local/ecs-task-resolver.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 
-/**
- * Where `${AWS::AccountId}` is asked: it follows WHERE THE STACK WAS READ
- * (issue go-to-k/cdkd#5001). `--from-cfn-stack` reads it as the CALLER, and
- * CloudFormation sees only the caller's own account, so that is the caller's.
- * `--from-state` and no state source give the DEPLOY account: the `--role-arn`
- * role's when one is published, the `--profile` identity's otherwise.
- */
 interface StackAccountSource {
   region?: string | undefined;
   profile?: string | undefined;
   fromState?: boolean | undefined;
   fromCfnStack?: string | boolean | undefined;
-  /**
-   * Which STS answers, when the caller knows the side (a repository image's
-   * record, go-to-k/cdkd#8440); else the STS route `Parameters` sets.
-   */
   realAws?: boolean | undefined;
 }
 
-/** True when the stack was read through `--from-cfn-stack` (and not `--from-state`). */
 function readFromCfnStack(source: StackAccountSource): boolean {
   return (
     source.fromState !== true && source.fromCfnStack !== undefined && source.fromCfnStack !== false
@@ -62,11 +50,6 @@ function readFromCfnStack(source: StackAccountSource): boolean {
 export async function resolvePlaceholderAccount(
   arn: string,
   source: StackAccountSource,
-  /**
-   * Which STS answers (go-to-k/cdkd#6147): the one the role is then assumed
-   * in, since the emulator's account and the real one differ. Required, so a
-   * call site cannot fall back to another route by omission.
-   */
   route: { realAws: boolean }
 ): Promise<string> {
   const { region, profile } = source;
@@ -79,11 +62,9 @@ export async function resolvePlaceholderAccount(
   const { STSClient, GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
   let sts: InstanceType<typeof STSClient>;
   if (readFromCfnStack(source)) {
-    // `ignoreAssumedRole` -- under `--from-cfn-stack` the stack is read as the CALLER and
-    // CloudFormation sees only the caller's own account, so the account filled into a task-role ARN is the
-    // caller's, never a `--role-arn` assumed for cdkd's own calls (go-to-k/cdkd#5001).
+    // Under `--from-cfn-stack` use the caller's account (CloudFormation sees only that), never the
+    // `--role-arn` one.
     sts = new STSClient({
-      // Mixed mode: the account lookup follows the STS route the role is assumed through (#6150, #6147).
       ...awsClientDefaults({ profile, ignoreAssumedRole: true, realAws: route.realAws }),
       ...(region && { region }),
       ...(profile && { profile }),
@@ -94,11 +75,8 @@ export async function resolvePlaceholderAccount(
     // one deployed there, so the account filled into the task-role ARN is the DEPLOY account: asked through
     // `awsClientDefaults` as that role (go-to-k/cdkd#5001). Only the account ID is taken; the ARN it completes is assumed as the caller.
     sts = new STSClient({
-      // Mixed mode: the account lookup follows the STS route the role is assumed through (#6150, #6147).
       ...awsClientDefaults({ profile, realAws: route.realAws }),
       ...(region && { region }),
-      // `--profile` is the identity both state sources read through when no role
-      // is published, so the account must be asked as it too.
       ...(profile && { profile }),
     });
   }
@@ -113,8 +91,6 @@ export async function resolvePlaceholderAccount(
         'LOCAL_RUN_TASK_PLACEHOLDER_NO_ACCOUNT'
       );
     }
-    // The caller's ARN carries the partition the role lives in
-    // (go-to-k/cdkd#6189); `aws` when it is absent, as before.
     const partition = partitionOfArn(identity.Arn);
     return arn
       .split(TASK_ROLE_ACCOUNT_PLACEHOLDER)
@@ -123,9 +99,8 @@ export async function resolvePlaceholderAccount(
       .join(partition);
   } catch (err) {
     if (err instanceof CdkdError) throw err;
-    // The raw SDK error would reach `formatError` unsanitized, and a
-    // credential-chain failure carries a `credential_process` command line
-    // (go-to-k/cdkd#4857).
+    // Never surface the raw SDK error: a credential-chain failure can carry a `credential_process`
+    // command line.
     const rendered = describeLocalAwsFailureForWarn(err, 'STS GetCallerIdentity');
     throw new CdkdError(
       `--assume-task-role: STS GetCallerIdentity failed while resolving the task role's account: ${rendered}.`,
@@ -137,11 +112,6 @@ export async function resolvePlaceholderAccount(
   }
 }
 
-/**
- * Why the bare `--assume-task-role` falls back to the role's LOGICAL id
- * (go-to-k/cdkd#6189), as the CLI tells it: the resolver's
- * `TaskRoleUnresolvedReason`, with `no-state` split by what the CLI knows.
- */
 export type TaskRoleFallbackReason =
   | 'no-state-source'
   | 'state-not-read'
@@ -217,7 +187,6 @@ export function taskRoleNameIsLogicalIdWarning(
   }
 }
 
-/** The partition segment of an ARN, `aws` when there is none to read. */
 function partitionOfArn(arn: string | undefined): string {
   const segment = arn?.split(':')[1];
   return arn?.startsWith('arn:') && segment ? segment : 'aws';
@@ -238,19 +207,13 @@ export async function assumeTaskRole(
   roleArn: string,
   region: string | undefined,
   route: { realAws: boolean },
-  /** `--emulate-role-via <arn>` (go-to-k/cdkd#6201), for a refused assume. */
   emulateRoleVia?: string
 ): Promise<{ accessKeyId: string; secretAccessKey: string; sessionToken: string }> {
-  // Both `--assume-task-role <arn>` and the task definition's `TaskRoleArn`
-  // (a template literal, passed through verbatim) arrive here unchecked, so the
-  // shape bound is enforced at the send (issue #2348).
   assertSendableRoleArn(roleArn);
   const { STSClient } = await import('@aws-sdk/client-sts');
-  // `ignoreAssumedRole` -- this resolves the task role's credentials, served to the container by the metadata sidecar,
-  // so it must be the caller's own identity, never a `--role-arn` assumed
-  // for cdkd's own calls. See that option's JSDoc.
+  // Must use the caller's identity, never `--role-arn`: these credentials are served to the
+  // container.
   const sts = new STSClient({
-    // `--aws-emulator`: the emulator's STS unless the caller asks for the real one (#6147).
     ...awsClientDefaults({ ignoreAssumedRole: true, realAws: route.realAws }),
     ...(region && { region }),
   });
@@ -276,9 +239,6 @@ export async function assumeTaskRole(
     };
   } catch (err) {
     if (err instanceof CdkdError) throw err;
-    // The role's trust policy refused the caller: emulate its permissions with
-    // session policies instead (go-to-k/cdkd#6201). `undefined` (not a refusal,
-    // or emulation impossible — warned) keeps the refusal below.
     const emulated = await emulateRoleAfterDeniedAssume(err, {
       roleArn,
       region,
@@ -288,7 +248,6 @@ export async function assumeTaskRole(
       sessionNamePrefix: 'cdkd-local-run-task',
     });
     if (emulated) return emulated;
-    // See `resolvePlaceholderAccount` (go-to-k/cdkd#4857).
     const rendered = describeLocalAwsFailureForWarn(err, 'STS AssumeRole');
     throw new CdkdError(
       `--assume-task-role: STS AssumeRole(${displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS })}) failed: ${rendered}.`,
@@ -300,12 +259,6 @@ export async function assumeTaskRole(
   }
 }
 
-/**
- * STS `GetCallerIdentity` for the `${AWS::AccountId}` pseudo parameter. It
- * follows where the stack was read (issue go-to-k/cdkd#5001): the caller's own
- * under `--from-cfn-stack`, the DEPLOY account (the `--role-arn` role's) under
- * `--from-state` or with no state source.
- */
 export async function resolveStackAccountId(
   source: StackAccountSource
 ): Promise<string | undefined> {
@@ -313,11 +266,9 @@ export async function resolveStackAccountId(
   const { STSClient, GetCallerIdentityCommand } = await import('@aws-sdk/client-sts');
   let sts: InstanceType<typeof STSClient>;
   if (readFromCfnStack(source)) {
-    // `ignoreAssumedRole` -- under `--from-cfn-stack` the stack is read as the CALLER and
-    // CloudFormation sees only the caller's own account, so `${AWS::AccountId}` is the
-    // caller's, never a `--role-arn` assumed for cdkd's own calls (go-to-k/cdkd#5001).
+    // Under `--from-cfn-stack` use the caller's account (CloudFormation sees only that), never the
+    // `--role-arn` one.
     sts = new STSClient({
-      // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
       ...awsClientDefaults({
         profile,
         ignoreAssumedRole: true,
@@ -332,11 +283,8 @@ export async function resolveStackAccountId(
     // one deployed there, so `${AWS::AccountId}` is the DEPLOY account: asked through
     // `awsClientDefaults` as that role (go-to-k/cdkd#5001). Only the account ID is taken; no credential reaches the emulated task.
     sts = new STSClient({
-      // Mixed mode: the account lookup follows the STS route — the emulator unless `Parameters` excepts STS (#6150).
       ...awsClientDefaults({ profile, realAws: source.realAws ?? realAwsException('STS') }),
       ...(region && { region }),
-      // `--profile` is the identity both state sources read through when no role
-      // is published, so the account must be asked as it too.
       ...(profile && { profile }),
     });
   }

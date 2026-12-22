@@ -1,22 +1,4 @@
-/**
- * go-to-k/cdkd#8797: a Cloud Control `remove /<Property>` also removes every
- * read-only member AWS holds under it, and Cloud Control refuses any patch
- * that changes a read-only path (`Invalid patch update: readOnlyProperties
- * [/properties/Networking/MonthlyTransfer/GbPerMonthAllocated] cannot be
- * updated`). A MEASURED removal of such a property is delivered by its
- * `CC_TOP_LEVEL_REMOVALS` row: kept by CloudFormation, it names no op
- * (`omitRemoval`); reset, it is written as the measured shape
- * (`REMOVED_OBJECT_CARRY`). No shape follows from the schema alone: `{}`
- * plus the read-only members failed or diverged from CloudFormation on five
- * of six measured blocks.
- *
- * An UNMEASURED one is refused before any AWS call only on PROOF that Cloud
- * Control will reject it: the record's observed model (the read after
- * cdkd's own write) holds a value at one of the property's read-only member
- * paths. Without that proof the `remove` goes out as before, since AWS may
- * hold no such member. A member under an array (`*`) is not checked: the
- * measured rows with only such members were applied by Cloud Control.
- */
+/** No removal shape follows from the schema; each must be measured. */
 import { isDeepStrictEqual } from 'node:util';
 import { READ_ONLY_PATHS_SNAPSHOT } from './read-only-snapshot.generated.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
@@ -29,11 +11,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * The read-only member paths (below the property, outside arrays) of a
- * top-level `property` of `resourceType`, from the committed snapshot. Empty
- * when the property is itself read-only or holds no such member.
- */
 export function readOnlyMembersUnder(resourceType: string, property: string): string[][] {
   const paths = Object.hasOwn(Object.prototype, resourceType)
     ? undefined
@@ -45,27 +22,17 @@ export function readOnlyMembersUnder(resourceType: string, property: string): st
     .map((path) => path.slice(1));
 }
 
-/** Every read-only path of `resourceType`, dotted, as the update drops declared ones. */
 function dottedReadOnlyPaths(resourceType: string): string[] {
   if (Object.hasOwn(Object.prototype, resourceType)) return [];
   return (READ_ONLY_PATHS_SNAPSHOT.get(resourceType) ?? []).map((path) => path.join('.'));
 }
 
-/**
- * `value` of `property` without its read-only members, as the update drops
- * them from both sides of the patch (`dropDeclaredReadOnlyPaths`), or
- * `undefined` when nothing else is left.
- */
 function writablePart(resourceType: string, property: string, value: unknown): unknown {
   const bag: Record<string, unknown> = { [property]: value };
   dropDeclaredReadOnlyPaths([bag], dottedReadOnlyPaths(resourceType));
   return bag[property];
 }
 
-/**
- * Whether `value` of top-level `property` holds read-only members only: the
- * update drops them from both sides, so a removal of it sends no `remove`.
- */
 export function holdsOnlyReadOnlyMembers(
   resourceType: string,
   property: string,
@@ -74,7 +41,6 @@ export function holdsOnlyReadOnlyMembers(
   return value != null && writablePart(resourceType, property, value) === undefined;
 }
 
-/** The value at `path` under `root`, through plain objects only. */
 function valueAt(root: unknown, path: readonly string[]): unknown {
   let node = root;
   for (const segment of path) {
@@ -84,43 +50,21 @@ function valueAt(root: unknown, path: readonly string[]): unknown {
   return node;
 }
 
-/**
- * The value-independent half of {@link readOnlyRemovalNeedsProof}: `property`
- * has a read-only member, no measured removed shape, and is not write-only.
- * Asked before a value is known (a removal whose value only AWS holds).
- */
 export function readOnlyRemovalMayNeedProof(resourceType: string, property: string): boolean {
   if (readOnlyMembersUnder(resourceType, property).length === 0) return false;
   if (Object.hasOwn(removedObjectEntries(resourceType), property)) return false;
-  // A write-only key is dropped from the previous side, so no `remove` is
-  // sent; the write-only ledger decides it (`cc-write-only-removals.ts`).
   return !WRITE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some((path) => path[0] === property);
 }
 
-/**
- * Whether a removal of `property` holding `recorded` sends a `remove` that
- * could drag a read-only member: the static half of
- * {@link provenReadOnlyRemovalRefusal}, before any read model is asked
- * (go-to-k/cdkd#8811 asks it before reading AWS back).
- */
 export function readOnlyRemovalNeedsProof(
   resourceType: string,
   property: string,
   recorded: unknown
 ): boolean {
   if (!readOnlyRemovalMayNeedProof(resourceType, property)) return false;
-  // A recorded value holding only read-only members leaves both sides of the
-  // patch with them, so no `remove` is sent either.
   return writablePart(resourceType, property, recorded) !== undefined;
 }
 
-/**
- * The refusal of an unmeasured removal of `property` whose read-only member
- * the record's observed model proves AWS holds, or `undefined`. A property
- * {@link removedObjectEntries} writes as a measured shape is never refused.
- * The caller decides that the property is unmeasured, removed and routed
- * through Cloud Control.
- */
 export function provenReadOnlyRemovalRefusal(
   resourceType: string,
   property: string,
@@ -134,11 +78,7 @@ export function provenReadOnlyRemovalRefusal(
   );
 }
 
-/**
- * {@link provenReadOnlyRemovalRefusal} on a recorded value and a read model
- * given apart: a rollback proves it on AWS's read-back (go-to-k/cdkd#8811),
- * which is never written into a record's `observedProperties`.
- */
+/** AWS's read-back passed here must never be written into a record's `observedProperties`. */
 export function readOnlyRemovalRefusalOn(
   resourceType: string,
   property: string,
@@ -155,7 +95,6 @@ export function readOnlyRemovalRefusalOn(
   const memberName = [property, ...member].join('.');
   return {
     verdict: 'refuse-cc-cannot',
-    // The class's evidence (#8797's measurement), not a measurement of this pair.
     measuredOn: '2026-12-21',
     evidence: '#8797',
     onlyViaCloudControl: true,
@@ -168,15 +107,7 @@ export function readOnlyRemovalRefusalOn(
   };
 }
 
-/**
- * Whether the read model's `live` value of a REMOVED top-level `name` is the
- * state a measured removal leaves (#8797): its {@link removedObjectEntries}
- * defaults plus nothing but read-only members, which the removal carries.
- * The late-apply confirmation (`cloud-control/late-apply-settle.ts`) and
- * `ccRemovalShownKeys` read it as removed; any other value is the old one. A
- * read may omit an empty member the shape writes (`Disks: []`), so a member
- * holding nothing counts as absent on both sides.
- */
+/** A read may omit an empty member, so empty members count as absent on both sides. */
 export function showsMeasuredRemovedShape(
   resourceType: string,
   name: string,
@@ -190,7 +121,6 @@ export function showsMeasuredRemovedShape(
   );
 }
 
-/** `value` without the members holding nothing (`[]`, `{}`, `null`), at any depth. */
 function withoutEmptyMembers(value: unknown): unknown {
   if (!isPlainObject(value)) return value;
   const out: Record<string, unknown> = {};
@@ -206,15 +136,9 @@ function withoutEmptyMembers(value: unknown): unknown {
   return out;
 }
 
-/**
- * The warning row of an unmeasured removal of a block with read-only members
- * whose value is a secret (go-to-k/cdkd#8811): cdkd never reads it back, so
- * whether AWS holds such a member is unknown.
- */
 export function uncheckedReadOnlyRemoval(property: string): CcRemovalMeasurement {
   return {
     verdict: 'refuse-cc-cannot',
-    // The class's evidence (#8797's measurement), not a measurement of this pair.
     measuredOn: '2026-12-21',
     evidence: '#8797',
     onlyViaCloudControl: true,

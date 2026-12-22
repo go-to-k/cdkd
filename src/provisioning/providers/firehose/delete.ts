@@ -12,9 +12,6 @@ import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { waitForGoneAfterDelete } from '../../delete-gone-wait.js';
 import { FIREHOSE_DELETE_POLL_INTERVAL_MS, FIREHOSE_DELETE_MAX_WAIT_MS } from './shared.js';
 
-/**
- * Delete a Firehose delivery stream
- */
 export async function deleteImpl(
   this: FirehoseProvider,
   logicalId: string,
@@ -51,25 +48,18 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFoundException` in a message as already deleted; only the typed
+    // not-found above is.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 
-  // Issue #3872: the delivery stream keeps its NAME while it is DELETING
-  // (~100s measured), and a CreateDeliveryStream of that name is refused with
-  // the same `already exists` text a live stream gets, so the delete is
-  // complete only once the stream is gone. Outside the try: the wait's only
-  // throw is the DELETING_FAILED error below, which must not be re-wrapped.
+  // A DELETING stream still holds its name, so wait until gone; kept outside the try so the wait's
+  // error is not re-wrapped.
   await waitForGoneAfterDelete({
     what: `Firehose delivery stream ${physicalId}`,
     resourceType,
     describe: () => this.readDeliveryStreamStatusForDelete(physicalId),
-    // DELETING_FAILED is terminal: Firehose could not finish the delete
-    // (typically a customer-managed KMS key it can no longer use) and keeps
-    // the stream until a forced delete. Returning would drop the state
-    // record of a live stream, so this one exit throws and keeps it.
+    // DELETING_FAILED must throw: returning would drop the state record of a live stream.
     failedStatus: (status) =>
       status === 'DELETING_FAILED'
         ? new ProvisioningError(
@@ -90,7 +80,6 @@ export async function deleteImpl(
   this.logger.debug(`Successfully deleted Firehose delivery stream ${logicalId}`);
 }
 
-/** The delivery stream's status, or `undefined` once `DescribeDeliveryStream` reports it gone. */
 export async function readDeliveryStreamStatusForDelete(
   this: FirehoseProvider,
   streamName: string

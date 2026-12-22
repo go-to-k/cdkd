@@ -16,25 +16,6 @@ import {
 } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
-/**
- * go-to-k/cdkd#4606: whether the file system a failed CREATE journaled (one
- * whose wait failed and whose cleanup delete failed too) is the one the
- * record under the same logical id holds (a fix-forward that created a new
- * one there).
- *
- * The identity is the `FileSystemId` FSx generates: the physical id the
- * create, the import and every variant (Lustre / Windows / ONTAP / OpenZFS,
- * from a backup or not) record, unique per account and region and never
- * reassigned, so two distinct ids in the stack's region name two distinct
- * file systems. Any other form is `'unknown'`. Equal ids are `'same'`
- * without a read. After the region check, the record's file system must
- * read back under its own id short of `DELETING` / `FAILED`, else
- * `'unknown'`; the journaled one is then `'different'` whether it reads
- * back under its own id (in any lifecycle) or FSx reports it gone.
- *
- * The type is never Cloud Control-routed (`disableCcApiFallback`), so every
- * journaled file system reaches this method.
- */
 export async function isSameResource(
   this: FSxFileSystemProvider,
   journaledPhysicalId: string,
@@ -64,12 +45,6 @@ export async function isSameResource(
   return journaledRead?.id === record.physicalId ? 'same' : 'different';
 }
 
-/**
- * The id and lifecycle `DescribeFileSystems` reports for `fileSystemId`, or
- * `undefined` when FSx reports it gone (`FileSystemNotFound`). Any other
- * failure, and a response naming no file system, throws: "could not read"
- * never reads as "gone".
- */
 export async function readFileSystemForIdentity(
   this: FSxFileSystemProvider,
   fileSystemId: string
@@ -90,15 +65,6 @@ export async function readFileSystemForIdentity(
   return { id: fileSystems[0].FileSystemId, lifecycle: fileSystems[0].Lifecycle };
 }
 
-/**
- * Issue the polling `DescribeFileSystems` with bounded tolerance for
- * TRANSIENT errors (throttling / 5xx / connection resets): up to
- * `maxConsecutiveTransient` consecutive failures are absorbed (with the
- * normal poll delay) before the error propagates. A 5-10 minute create
- * poll at 15s intervals would otherwise turn a single throttle into a
- * spurious failure + best-effort rollback cycle. Non-transient errors
- * (incl. FileSystemNotFound) propagate immediately.
- */
 export async function describeForPoll(
   this: FSxFileSystemProvider,
   fileSystemId: string,
@@ -118,7 +84,6 @@ export async function describeForPoll(
       this.logger.debug(
         `Transient DescribeFileSystems error while polling ${fileSystemId} (${transientState.count}/${maxConsecutiveTransient}): ${msg} — retrying`
       );
-      // Signal "no data this round" — the caller's loop delay applies.
       return undefined;
     }
     throw error;
@@ -135,7 +100,6 @@ export async function waitForFileSystemAvailable(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
     const fs = await this.describeForPoll(fileSystemId, transientState);
     const lifecycle = fs?.Lifecycle;
@@ -172,27 +136,8 @@ export async function waitForFileSystemAvailable(
 }
 
 /**
- * Wait until the async `FILE_SYSTEM_UPDATE` administrative action kicked
- * off by `UpdateFileSystem` completes (and the Lifecycle is AVAILABLE).
- * `STORAGE_OPTIMIZATION` actions are intentionally ignored — they can run
- * for hours after a capacity grow, and CloudFormation does not wait for
- * them either (`UPDATED_OPTIMIZING` counts as done). A FAILED update
- * action is a hard error carrying the action's failure message.
- *
- * `actionThresholdMs` scopes the wait to THIS update's actions: FSx keeps
- * terminal (COMPLETED / FAILED) actions in the history, so only actions
- * whose `RequestTime` is at or after the threshold are considered — a
- * PAST failed update must not fail this one's retry. An action without a
- * `RequestTime` is conservatively tracked.
- *
- * `requireActionObservation` guards the eventual-consistency race: when
- * the UpdateFileSystem response confirmed a newly-created action, the
- * wait refuses to return until an in-threshold action has been observed
- * in at least one Describe response — a lagging read replica could
- * otherwise briefly show none and cause a premature return with the
- * pre-update config. Terminal actions stay in the history, so the
- * observation is guaranteed to eventually succeed (bounded by
- * `maxWaitMs`).
+ * Ignore STORAGE_OPTIMIZATION and actions before the threshold (history); Describe may lag, so
+ * require seeing a new action.
  */
 export async function waitForUpdateActionComplete(
   this: FSxFileSystemProvider,
@@ -264,14 +209,12 @@ export async function waitForFileSystemDeleted(
   const startTime = Date.now();
   const transientState = { count: 0 };
 
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   while (Date.now() - startTime < sdkWaitCapMs('AWS::FSx::FileSystem', this.maxWaitMs)) {
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
       fs = await this.describeForPoll(fileSystemId, transientState);
       if (fs === undefined && transientState.count > 0) {
-        // Transient error absorbed — not a "gone" signal.
         sawResponse = false;
       }
     } catch (error) {
@@ -289,7 +232,6 @@ export async function waitForFileSystemDeleted(
             cause
           )
       );
-      // As in `delete()`: only the typed not-found above is gone.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;

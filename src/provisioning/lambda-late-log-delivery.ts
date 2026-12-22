@@ -1,27 +1,8 @@
-/**
- * go-to-k/cdkd#7272: Lambda delivers an invocation's logs a few seconds after
- * the invoke returns, and creates the function's log group again when it is
- * gone. Measured: a log group deleted 1-3 s after an invoke came back ~3-5 s
- * later in 3 of 4 trials, and deleting the execution role first did not stop
- * it. A destroy invokes a custom resource's handler (its Delete) and deletes
- * the handler's log group seconds later.
- *
- * The window opens where cdkd INVOKES a function (`invokeLambda`), for
- * `/aws/lambda/<name>`, so a log group deleted before or after the function
- * is covered and a function nothing invoked opens none (no added wait). A
- * function writing to `LoggingConfig.LogGroup` instead carries the window to
- * that group when it is deleted, and one calling other functions (a CDK
- * `cr.Provider` framework) carries it to them. The log-group delete inside a window watches
- * for the group to come back. Process-wide, keyed by account, region and
- * name. A LEAF.
- */
+/** Lambda delivers logs seconds after an invoke returns, recreating a deleted log group. */
 
-/** How long after an invoke its late log delivery can still land. */
 export const LATE_LOG_DELIVERY_WINDOW_MS = 15_000;
 
-/** account, region, log group name -> window end. */
 const groupWindows = new Map<string, number>();
-/** account, region, function name -> the end of its invoke's window. */
 const invokedFunctions = new Map<string, number>();
 
 const key = (account: string, region: string, name: string): string =>
@@ -42,7 +23,6 @@ function openEnd(windows: Map<string, number>, k: string, now: number): number |
   return end;
 }
 
-/** Any open window for a name in this region, whatever the account (a cheap pre-check). */
 function anyOpen(windows: Map<string, number>, region: string, name: string, now: number): boolean {
   for (const [k, end] of windows) {
     const [, r, n] = JSON.parse(k) as [string, string, string];
@@ -51,10 +31,6 @@ function anyOpen(windows: Map<string, number>, region: string, name: string, now
   return false;
 }
 
-/**
- * `arn:aws:lambda:<region>:<account>:function:<name>[:<qualifier>]`, or
- * `undefined` for anything else (a bare name, an SNS topic).
- */
 export function parseLambdaFunctionArn(
   arn: string
 ): { region: string; account: string; name: string } | undefined {
@@ -67,7 +43,6 @@ export function parseLambdaFunctionArn(
   return { region, account, name };
 }
 
-/** The log group a function writes to: `LoggingConfig.LogGroup`, else `/aws/lambda/<name>`. */
 export function lambdaLogGroupName(
   functionName: string,
   properties: Record<string, unknown> | undefined
@@ -80,7 +55,6 @@ export function lambdaLogGroupName(
   return defaultGroup(functionName);
 }
 
-/** Called where cdkd invokes a function by its ARN. */
 export function noteLambdaInvoked(functionArn: string, now: number = Date.now()): void {
   const fn = parseLambdaFunctionArn(functionArn);
   if (fn === undefined) return;
@@ -89,7 +63,6 @@ export function noteLambdaInvoked(functionArn: string, now: number = Date.now())
   openWindow(groupWindows, key(fn.account, fn.region, defaultGroup(fn.name)), end);
 }
 
-/** Whether cdkd invoked this function within the window, in any account (a cheap pre-check). */
 export function wasInvoked(
   region: string,
   functionName: string,
@@ -98,13 +71,7 @@ export function wasInvoked(
   return anyOpen(invokedFunctions, region, functionName, now);
 }
 
-/**
- * Called once a function cdkd invoked is gone. Its invoke's window moves to
- * its `LoggingConfig` group, and to every function its environment names by
- * ARN: a CDK `cr.Provider` framework function calls the user's handler
- * (`USER_ON_EVENT_FUNCTION_ARN`) inside the invoke cdkd made, so that
- * handler's logs are late the same way.
- */
+/** A CDK cr.Provider framework invokes the user's handler, so the window carries to env-named ARNs. */
 export function noteLambdaFunctionDeleted(
   account: string,
   region: string,
@@ -125,7 +92,6 @@ export function noteLambdaFunctionDeleted(
   }
 }
 
-/** Whether a log-group delete needs its account resolved (a cheap pre-check). */
 export function mayHaveWindow(
   region: string,
   logGroupName: string,
@@ -134,7 +100,6 @@ export function mayHaveWindow(
   return anyOpen(groupWindows, region, logGroupName, now);
 }
 
-/** When the late delivery window for this log group ends, or `undefined` when none is open. */
 export function lateLogDeliveryWindowEnd(
   account: string,
   region: string,
@@ -144,7 +109,6 @@ export function lateLogDeliveryWindowEnd(
   return openEnd(groupWindows, key(account, region, logGroupName), now);
 }
 
-/** Tests only. */
 export function resetLateLogDeliveries(): void {
   groupWindows.clear();
   invokedFunctions.clear();

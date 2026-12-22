@@ -46,13 +46,6 @@ import {
 } from './secretsmanager-secret/read-state.js';
 import { TAGS_BASELINE_REREAD_DELAYS_MS } from '../tags-own-write-baseline.js';
 
-/**
- * AWS Secrets Manager Secret Provider
- *
- * Implements resource provisioning for AWS::SecretsManager::Secret using the Secrets Manager SDK.
- * WHY: CreateSecret is synchronous - the CC API adds unnecessary polling overhead
- * (1s->2s->4s->8s) for an operation that completes immediately.
- */
 export class SecretsManagerSecretProvider implements ResourceProvider {
   smClient: SecretsManagerClient;
   logger: ConsoleLogger = getLogger().child('SecretsManagerSecretProvider');
@@ -78,7 +71,6 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     this.smClient = awsClients.secretsManager;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -117,25 +109,8 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
   }
 
   /**
-   * The failure wrap this provider's create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's masker, and the wrap is stamped `markRedactedCause`, so the
-   * retry classifiers read the withheld text on the `cause` chain. An "already
-   * exists" (`ResourceExistsException` on a taken name) is restated
-   * ({@link relayedNameCollision}) from the create only (`relayCollision`):
-   * elsewhere "it" would read as this secret. A cdkd-authored or transport error keeps
-   * its text, masked (issue #2177), stamped only when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
-   * an AWS one, unstamped (it has no chain). The delete tests its typed
-   * not-found before it wraps. A method, so `gen-update-wrap-coverage` sees the
-   * catch that throws it as a wrap.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * AWS error text is persisted and can name role ARNs: keep it out of messages. `build` runs
+   * twice (no side effects) and must pass `error` as cause.
    */
   wrapCaughtError(
     mask: MaskerFn,
@@ -151,49 +126,15 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /**
-   * The masked sinks ONE `create()` / `update()` logs through (issue #2177),
-   * the Glue slice's shape: `createMaskedLogSinks` over the context's masker,
-   * extended by `pairs` of `[raw template value, name derived from it]`. A
-   * derived name counts when its raw value is secret-derived
-   * (`isSecretDerivedValue`: the masker changes it, it still spells a
-   * `{{resolve:` reference, or it is exactly `***`); an ARN pair names two
-   * spellings, the ARN and its name segment. Each such spelling is:
-   *
-   *  - rendered as `***` wherever a sink masks it as a WHOLE value, at any
-   *    length -- and so is a secret ARN whose name segment is one (the ARN
-   *    `CreateSecret` returns, which no pair can name up front);
-   *  - a needle for `withDerivedNameMasks`: as itself at
-   *    `SELF_NEEDLE_MIN_LENGTH` (3) or more characters, so a bare name AWS
-   *    quotes back is masked (a rotated name no bag of this deploy holds
-   *    too), and a shorter one only as `:secret:<name>-`, the shape an ARN
-   *    quotes it in, so it cannot mask letters of cdkd's own wording.
-   *
-   * The ordering against the base masker, the needle rendering, and the check
-   * that withholds a line where a recorded secret crosses or contains a name
-   * all live in `withDerivedNameMasks` (go-to-k/cdkd#4193).
-   *
-   * Accepted: the floor limits a needle masking letters of cdkd's wording,
-   * whose positions would hint at the secret, without closing it (a
-   * 3-character `ret` still masks part of `secret`), as in the Glue slice. A
-   * bare 1-2 character name AWS quotes back prints. A short secret merely
-   * embedded in a longer `Name` does not count as secret-derived at all (the
-   * masker's substring floor).
-   *
-   * Built per call, never cached: the provider is a singleton serving
-   * concurrent resources.
-   */
+  /** Built per call, never cached: the provider is a singleton serving concurrent resources. */
   operationSinks(
     maskSecrets: MaskerFn | undefined,
     pairs: ReadonlyArray<readonly [raw: unknown, name: unknown]>
   ): MaskedLogSinks {
     const logger = this.logger;
     const base = createMaskedLogSinks(logger, maskSecrets);
-    // The shortest spelling that is a needle as itself (the Glue slice's
-    // floor); a shorter one is a needle only in its quoted-ARN shape.
     const SELF_NEEDLE_MIN_LENGTH = 3;
-    // The name segment of a secret ARN, minus the 6-character suffix Secrets
-    // Manager appends to it.
+    // Secrets Manager appends a 6-character suffix to the name in a secret ARN.
     const arnName = (text: string): string | undefined =>
       /^arn:[^:]+:secretsmanager:[^:]*:[^:]*:secret:(.+)-[A-Za-z0-9]{6}$/.exec(text)?.[1];
     const secretNames = new Set<string>();
@@ -266,7 +207,6 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return generateSecretString.call(this, config, options);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(): string[] {
     return ['Description', 'KmsKeyId', 'Name', 'ReplicaRegions', 'Tags', 'Type'];
   }
@@ -281,7 +221,6 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties, context);
   }
 
-  /** Re-read schedule of the post-write `Tags` capture (#6609); tests zero it. */
   tagsBaselineRereadDelaysMs: readonly number[] = TAGS_BASELINE_REREAD_DELAYS_MS;
 
   settleSecretTags(
@@ -290,13 +229,7 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return settleSecretTags.call(this, ...args);
   }
 
-  /**
-   * `SecretString` and `GenerateSecretString` are set on create but
-   * `DescribeSecret` does not return the secret value (that lives behind
-   * `GetSecretValue`, which we deliberately never call to avoid surfacing
-   * plaintext through drift). Tell the drift comparator to skip both keys
-   * so they don't fire guaranteed false-positive drift on every clean run.
-   */
+  /** Never call GetSecretValue for drift: it would surface plaintext. */
   getDriftUnknownPaths(): string[] {
     return ['SecretString', 'GenerateSecretString'];
   }
@@ -305,11 +238,7 @@ export class SecretsManagerSecretProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether no secret is at the ARN `physicalId`
-   * (`DescribeSecret` ResourceNotFoundException). One scheduled for deletion
-   * is still there (restorable, its name held), so it reads `false`.
-   */
+  /** A secret scheduled for deletion still exists (restorable, name held), so it reads false. */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

@@ -40,13 +40,6 @@ import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
 
-/**
- * A deploy's cleanup phase, after its creates, updates and outputs: the
- * replaced resources' deferred deletes (go-to-k/cdkd#4900, #6374), the ones
- * an earlier deploy recorded (go-to-k/cdkd#5111) and the resources removed
- * from the template, in one `DagExecutor` pass ordered by each node's own
- * record (go-to-k/cdkd#7209), as CloudFormation's cleanup phase.
- */
 export async function runCleanupPhase(
   engine: DeployEngine,
   {
@@ -65,21 +58,14 @@ export async function runCleanupPhase(
     host: Pick<StackState, 'supersededResources'>;
     carried: readonly SupersededResourceRecord[];
     resources: Record<string, ResourceState>;
-    /** go-to-k/cdkd#5111: whether a carried delete waits out an "in use" refusal. */
     releasedSomething: boolean;
-    /** go-to-k/cdkd#7209: the deploy's removals; `held` is filled here. */
     removals?: CleanupRemovals & { held: Map<string, string> };
   }
 ): Promise<void> {
-  // go-to-k/cdkd#5111: an earlier deploy's; one a consumer still names stays
-  // (go-to-k/cdkd#7017). It reads only other stacks' records, and only for an
-  // entry held for consumers, so it is asked before the pass starts.
   const sendable =
     carried.length === 0
       ? []
       : await carriedNotHeldByConsumers(engine, stackName, carried, resources);
-  // go-to-k/cdkd#7204: a removed resource an old copy kept for a consumer
-  // uses stays with it, its delete unsent.
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(
       carried.filter((entry) => !sendable.includes(entry)),
@@ -116,7 +102,6 @@ export async function runCleanupPhase(
   }
 }
 
-/** A superseded record's own `dependencies`, the string ones (it is read from state). */
 function recordDependencies(entry: SupersededResourceRecord): string[] {
   const deps: unknown = entry.state.dependencies;
   return Array.isArray(deps) ? deps.filter((dep): dep is string => typeof dep === 'string') : [];
@@ -147,8 +132,8 @@ export function holdRemovalsOfKeptRows(
               typesDeletedBefore(removal.resourceType).includes(row.state.resourceType)
             )
             .map((removal) => removal.logicalId);
-    // An old VPC Lambda's ENI holds the subnets and groups its VpcConfig
-    // names, named or not in its dependencies (go-to-k/cdkd#7888).
+    // An old VPC Lambda's ENI holds the VpcConfig subnets and groups even when its dependencies
+    // omit them.
     const vpcNames = lambdaVpcNames(row.state);
     const retained = retainedReferences(row.state);
     for (const removal of removals.removals) {
@@ -159,12 +144,6 @@ export function holdRemovalsOfKeptRows(
   }
 }
 
-/**
- * go-to-k/cdkd#2631: the ops were journaled with the FIRST failure's verdict;
- * a retry that failed differently (a waiter that gave up) must not leave a
- * later rollback re-adopting on the first one — nor a retry pass that threw
- * before returning.
- */
 export function restampReplacedVerdicts(
   engine: DeployEngine,
   completedOperations: CompletedOperation[]
@@ -172,33 +151,15 @@ export function restampReplacedVerdicts(
   for (const op of completedOperations) {
     if (op.changeType !== 'UPDATE') continue;
     const verdict = engine.replacementRun.replacedOldMaySurvive.get(op.logicalId);
-    // A retry that deleted it dropped the verdict: so does the op.
     if (verdict !== undefined) op.oldResourceMaySurvive = verdict;
     else delete op.oldResourceMaySurvive;
-    // go-to-k/cdkd#6621: the generation rides only beside `'deferred'`.
     if (verdict !== 'deferred') delete op.oldResourceIdentity;
   }
 }
 
 /**
- * The cleanup hand-offs of a deploy whose creates, updates and outputs all
- * landed; answers whether this engine's own pass was queued (the caller runs
- * it otherwise).
- *
- * go-to-k/cdkd#6398: the ROOT runs its descendants' queued passes first, in
- * the order they finished, then its own: a child's old resource goes before
- * the parent's old resource it used (an old instance before the old subnet a
- * parameter handed it), dependents first as within a stack. A nested child's
- * own pass waits for the ROOT deploy's success instead.
- *
- * go-to-k/cdkd#7012: a root given a `consumerCleanupQueue` (a producer whose
- * outputs a later stack of the same `cdkd deploy` run imports) hands both to
- * that queue, children first, and the CLI runs it once every such stack
- * deployed. Deleting now would leave a consumer that fails and rolls back
- * naming a deleted resource. CloudFormation never gets here (it refuses to
- * update an export while another stack imports it); cdkd lets the run change
- * it (go-to-k/cdkd#6088), so it keeps the old copy until the consumers are
- * done. A deploy with nothing to delete queues nothing and pays nothing.
+ * Descendants' queued cleanups run before the root's own: a child's old resource may use the
+ * parent's old one.
  */
 export async function runOrQueueCleanups(
   engine: DeployEngine,
@@ -207,11 +168,8 @@ export async function runOrQueueCleanups(
   nestedCleanups: NestedCleanupQueue | undefined,
   actualCounts: { updatePartial: number; nestedUpdatePartial: number; deleteSkipped: number },
   pass: CleanupPass,
-  /** go-to-k/cdkd#7209: this deploy's removals, deleted in the pass. */
   removals?: RemovalCleanup,
-  /** The ROOT's records: a nested row whose child's removals settled drops its pending mark. */
   rootRecords?: Record<string, ResourceState>,
-  /** go-to-k/cdkd#7209: descendants' removals queued for the root (`ProvisionCounts.queuedRemovals`). */
   queuedBelow = 0
 ): Promise<boolean> {
   const held =
@@ -219,7 +177,6 @@ export async function runOrQueueCleanups(
   if (nestedCleanups !== undefined && held !== undefined && nestedCleanups.size > 0) {
     nestedCleanups.drainInto(held);
   } else if (nestedCleanups !== undefined) {
-    // go-to-k/cdkd#7209: side by side up to `--concurrency`, children first.
     const { updatePartial, nestedUpdatePartial, deleteSkipped } = await nestedCleanups.runAll(
       {
         interrupted: () => engine.interrupted,
@@ -240,11 +197,6 @@ export async function runOrQueueCleanups(
   });
 }
 
-/**
- * The pass a deploy queues: `stillOwed` answers whether a recorded superseded
- * entry is still owed, `counts` are the pass's own, and `queued` collects its
- * removal deletes (go-to-k/cdkd#7209).
- */
 export type CleanupPass = (
   stillOwed: (entry: SupersededResourceRecord) => boolean,
   counts: ProvisionCounts,
@@ -252,12 +204,8 @@ export type CleanupPass = (
 ) => Promise<void>;
 
 /**
- * go-to-k/cdkd#7243: the old copies a nested child's state still owes a
- * delete (listed in `supersededResources`, held by no record), counted with
- * its pending child deletes (`PENDING_CHILD_DELETES_KEY`). The parent runs no
- * child engine for an unchanged row, and only that engine retries them; the
- * count makes the row change, so the next deploy re-runs the child until they
- * are gone. A held entry is not counted: no retry deletes it.
+ * Added to pending child deletes so the next deploy re-runs an otherwise unchanged child; held
+ * entries are never retried.
  */
 export function owedOldCopies(
   host: Pick<StackState, 'supersededResources'>,
@@ -266,14 +214,6 @@ export function owedOldCopies(
   return supersededResourcesOf(host).filter((entry) => !isSupersededHeld(entry, resources)).length;
 }
 
-/**
- * go-to-k/cdkd#7209: a nested child records its queued removals on its row in
- * the parent (`PENDING_CHILD_DELETES_KEY`), so a removal its root's cleanup
- * keeps, or never reaches, is retried by the next deploy. Once a queued pass
- * settled `settled` of them, the root's row takes them back off here, in
- * memory; a queued ancestor's row does in that ancestor's own pass
- * (`rowsSettled`).
- */
 function settleChildRemovals(
   rootRecords: Record<string, ResourceState>,
   rootStack: string,
@@ -289,23 +229,8 @@ function settleChildRemovals(
 }
 
 /**
- * go-to-k/cdkd#6398: a NESTED child engine's cleanup phase waits for the
- * ROOT deploy's success, as CloudFormation runs a nested stack's cleanup at
- * the end of the whole stack tree's update. Queues `pass` on the root's
- * queue and answers `true`; `false` (the caller runs the pass itself) for a
- * root engine (one with a `consumerCleanupQueue` queues into it instead,
- * go-to-k/cdkd#7012), with no root engine on the stack, or once the root
- * drained or abandoned its queue.
- *
- * The child's state was already saved with every superseded entry and every
- * removed resource still listed, and its journal segment with each deferred
- * op's `'deferred'` verdict, so a root that fails never sends these deletes:
- * its rollback reverts the child from that journal and takes the old
- * resources back, and has no operation for the removed ones, which stay.
- *
- * `pass` receives `stillOwed`: whether a recorded entry is still listed in
- * the child's persisted state and held by none of its records. The deferred
- * deletes of entries it rejects are dropped before `pass` runs.
+ * Nested cleanup waits for ROOT success: deleting earlier leaves a root rollback nothing to
+ * restore.
  */
 export function queueNestedCleanup(
   engine: DeployEngine,
@@ -313,20 +238,11 @@ export function queueNestedCleanup(
   host: Pick<StackState, 'supersededResources'>,
   pass: CleanupPass,
   removals?: RemovalCleanup,
-  /**
-   * Removals of descendants queued for the root: a stack with one queues its
-   * own pass even with nothing to delete, so the pass takes their pending
-   * counts off its rows once they settled (go-to-k/cdkd#7209).
-   */
   queuedBelow = 0,
-  /** Told how many removals a pass abandoned before it was queued keeps. */
   onKept?: (kept: number) => void
 ): boolean {
   const nested = engine.options.parentStackInfo !== undefined;
-  // go-to-k/cdkd#7012: a ROOT engine queues only into its producer hold.
   if (!nested && engine.options.consumerCleanupQueue === undefined) return false;
-  // Nothing to delete: no queue entry, so a deploy whose children replaced
-  // nothing pays no lock round-trip or state read per child at the root.
   if (
     (engine.replacementRun.deferredReplacedDeletes?.size ?? 0) === 0 &&
     supersededResourcesOf(host).length === 0 &&
@@ -337,19 +253,14 @@ export function queueNestedCleanup(
   }
   const queue = nested ? getNestedCleanupQueue() : engine.options.consumerCleanupQueue;
   if (queue === undefined) return false;
-  // go-to-k/cdkd#7012: a producer's pass runs after its deploy returned, in
-  // the async context its own cleanup phase would have run in (the stack's
-  // name scope, AWS clients and producer regions). A child's runs in the
-  // root's, as before.
+  // A producer's pass runs after its deploy returned, so restore its async context (name scope,
+  // AWS clients, regions).
   const inDeployScope = nested ? undefined : AsyncLocalStorage.snapshot();
-  // go-to-k/cdkd#7017: the producer's entries say they wait for consumers,
-  // so a later deploy of it alone keeps one a consumer still names.
   if (!nested) markHeldForConsumers(host);
   const runPass = (context: NestedCleanupContext): Promise<NestedCleanupOutcome> =>
     runQueuedNestedCleanup(engine, stackName, host, pass, context, removals);
   const abandon = (why: CleanupAbandonCause): number => {
     warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), why);
-    // A failed run's rollback leaves the removed resources as they are.
     return why === 'failed' ? 0 : (removals?.keepAll(why) ?? 0);
   };
   if (
@@ -364,9 +275,6 @@ export function queueNestedCleanup(
   ) {
     return true;
   }
-  // go-to-k/cdkd#7209: the root failed or was interrupted before this child
-  // finished (a sibling still running then). Its pass is abandoned as a
-  // queued one was, never run here: a failed deploy deletes no removal.
   const abandonedWith = queue.abandonedWith;
   if (abandonedWith === undefined) return false;
   warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), abandonedWith);
@@ -374,13 +282,6 @@ export function queueNestedCleanup(
   return true;
 }
 
-/**
- * A queued pass that could not run although the root succeeded: every
- * deferred delete it left warns, and counts as a partial update (exit 2), and
- * every removal is kept (`deleteSkipped`, exit 2). The carried entries and the
- * removed resources stay recorded in the child's state, retried by its next
- * deploy.
- */
 function passCouldNotRun(engine: DeployEngine, removals?: RemovalCleanup): NestedCleanupOutcome {
   const left = engine.replacementRun.deferredReplacedDeletes?.size ?? 0;
   warnUnretriedReplacedDeletes(engine.replacementRun, engine.replacementDeps(), 'cleanup-failed');
@@ -388,13 +289,8 @@ function passCouldNotRun(engine: DeployEngine, removals?: RemovalCleanup): Neste
 }
 
 /**
- * Runs a queued child pass from the root: under the CHILD's stack lock (the
- * child's deploy released it), against a fresh read of the child's state, and
- * writes back the drop of every superseded entry the pass removed — a
- * conditional write on the read's ETag, removing only those entries — and of
- * every removed resource's record it deleted (go-to-k/cdkd#7209). An entry
- * left listed after its resource is gone would have a later run send a delete
- * for a name someone else may hold by then.
+ * Drop deleted entries from child state (conditionally): a stale one later deletes a name someone
+ * else may hold.
  */
 async function runQueuedNestedCleanup(
   engine: DeployEngine,
@@ -406,10 +302,7 @@ async function runQueuedNestedCleanup(
 ): Promise<NestedCleanupOutcome> {
   const region = engine.stackRegion;
   const display = displayStackName(stackName);
-  // go-to-k/cdkd#7012: a held producer's pass runs this too, as a top-level stack.
   const kind = engine.options.parentStackInfo === undefined ? 'stack' : 'nested stack';
-  // The child's own SIGINT handler went with its deploy: the root's flag
-  // seeds it, and a Ctrl-C during the pass stops it as it would the root's.
   const onSigint = (): void => {
     engine.interrupted = true;
     engine.interruptCause ??= 'user';
@@ -465,14 +358,8 @@ async function runQueuedNestedCleanup(
               record.resourceType === entry.resourceType
           )
         ) {
-          // go-to-k/cdkd#6445: an in-memory deferral has no superseded entry for
-          // the re-read to vouch for, and the child's lock was released since
-          // its deploy. A record of the child's own type naming the id now (a
-          // rollback or another deploy took it back) is a live resource: never
-          // deleted. A record of another type naming the same string (a queue
-          // policy recorded under the queue URL, or a role and a function both
-          // named `foo`) was deferred with it (go-to-k/cdkd#6712) and does not
-          // hold it, as the top-level cleanup pass never asks.
+          // Never delete an id a same-type record now names (it is live); a different-type record
+          // with that string does not hold it.
           run.deferredReplacedDeletes?.delete(logicalId);
           engine.logger.warn(
             safeMsg`  ⚠ Old ${logicalId} of ${kind} ${display} (${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not deleted: a record of that stack names its physical id again, and cdkd never deletes an id a record names`
@@ -480,10 +367,6 @@ async function runQueuedNestedCleanup(
         }
       }
       const before = supersededResourcesOf(host);
-      // go-to-k/cdkd#7209: seeded with one row per deferred delete, so a
-      // skipped delete moves a row out of `updated` as the inline pass does
-      // (its `Math.max(0, …)` clamp is never reached), and the outcome says
-      // how many moved.
       const seeded = run.deferredReplacedDeletes?.size ?? 0;
       const counts: ProvisionCounts = {
         created: 0,
@@ -494,8 +377,6 @@ async function runQueuedNestedCleanup(
         updatePartial: 0,
         nestedUpdatePartial: 0,
       };
-      // go-to-k/cdkd#7209: a removed resource is deleted only while the fresh
-      // read still records it as this deploy left it (#6445's re-read rule).
       const queued: QueuedRemovalMode = {
         counts,
         owed: (logicalId, record) => sameRecord(read.state.resources, logicalId, record),
@@ -503,9 +384,8 @@ async function runQueuedNestedCleanup(
         notOwed: [],
       };
       await pass(stillOwed, counts, queued);
-      // By key, not identity: a delete whose owed snapshot was taken before it
-      // failed swaps its row for one owing none (go-to-k/cdkd#6463), which is
-      // kept, and written back so the child's next deploy takes no second.
+      // Compare by key, not identity: a delete that failed may swap its row for one without the
+      // owed snapshot.
       const after = supersededResourcesOf(host);
       const dropped = before.filter((entry) => !after.some((row) => sameSuperseded(row, entry)));
       const replaced = after.filter(
@@ -527,17 +407,11 @@ async function runQueuedNestedCleanup(
               rowsSettled
             )
           : { superseded: 0, removals: 0 };
-      // go-to-k/cdkd#7243: of the old copies owed when this pass started
-      // (`owedOldCopies` against the fresh read, which holds the records the
-      // child saved when it counted them), the ones no longer owed: deleted
-      // and unlisted, or no longer listed.
-      // A drop that could not be written leaves every dropped entry listed.
       const listedAfter = unrecorded.superseded > 0 ? before : after;
       const copiesOwed = owedOldCopies({ supersededResources: before }, read.state.resources);
       const copiesLeft = before.filter(
         (entry) => stillOwed(entry) && listedAfter.some((row) => sameSuperseded(row, entry))
       ).length;
-      // The row in the parent takes back each removal and old copy settled for good.
       context.removalsSettled?.(
         stackName,
         queued.deleted.length -
@@ -549,8 +423,6 @@ async function runQueuedNestedCleanup(
         updatePartial: counts.updatePartial + unrecorded.superseded,
         updatedToPartial: seeded - counts.updated,
         deleted: counts.deleted,
-        // A deleted removal whose record could not be dropped is deleted again
-        // by the next deploy: not a clean one.
         deleteSkipped: counts.deleteSkipped + unrecorded.removals,
       };
     } finally {
@@ -569,10 +441,6 @@ async function runQueuedNestedCleanup(
 
 const sameSuperseded = sameSupersededEntry;
 
-/**
- * Whether `resources` records `logicalId` as `record` (same physical id and
- * type), read by own key: a logical id comes from a state file.
- */
 function sameRecord(
   resources: Record<string, ResourceState>,
   logicalId: string,
@@ -588,29 +456,15 @@ function sameRecord(
   );
 }
 
-/** Conditional writes `persistDropped` makes before it gives up on conflicts. */
 export const PERSIST_DROPPED_ATTEMPTS = 4;
 
-/**
- * Remove `dropped` from the child's persisted `supersededResources`, and each
- * of `removed` from its `resources` while the read still records it as it was
- * deleted (go-to-k/cdkd#7209: never a record a rollback or another deploy
- * wrote since), on the ETag of `fresh`; on a conflict it re-reads and
- * re-filters, up to {@link PERSIST_DROPPED_ATTEMPTS} writes in all. A dropped
- * removal's name generation is retired, as the inline delete does, and each
- * nested row in `rowsSettled` takes its settled count off its pending mark.
- * Every other field is written back as read. Answers how many of each it could NOT drop:
- * they stay listed, and the child's next deploy sends their deletes again.
- */
 async function persistDropped(
   engine: DeployEngine,
   stackName: string,
   fresh: { state: StackState; etag: string },
   dropped: readonly SupersededResourceRecord[],
-  /** go-to-k/cdkd#6463: rows whose owed snapshot was taken; the persisted row of the same key drops its mark. */
   replaced: readonly SupersededResourceRecord[] = [],
   removed: ReadonlyArray<{ logicalId: string; record: ResourceState }> = [],
-  /** go-to-k/cdkd#7209: per nested row, the descendants' removals settled. */
   rowsSettled: ReadonlyMap<string, number> = new Map()
 ): Promise<{ superseded: number; removals: number }> {
   const region = engine.stackRegion;
@@ -618,7 +472,6 @@ async function persistDropped(
   for (let attempt = 1; ; attempt++) {
     const rows = current.state.supersededResources;
     let changed = false;
-    // A malformed list is written back as read.
     const kept = !Array.isArray(rows)
       ? undefined
       : rows
@@ -629,7 +482,6 @@ async function persistDropped(
           )
           .map((row) => {
             if (!isSupersededResourceRecord(row)) return row;
-            // Only the owed-snapshot mark goes: the persisted row stays as read.
             const replacement = replaced.find((entry) => sameSuperseded(row, entry));
             if (
               replacement === undefined ||
@@ -676,12 +528,8 @@ async function persistDropped(
       lastModified: Date.now(),
     };
     let failure: unknown;
-    // go-to-k/cdkd#7110: `next` keeps the read's `outputs` bag, so the
-    // choke point carries the read's `outputReferenceProvenance` with it.
     carryReadOutputs(current.state);
     try {
-      // Through the persist choke point, as every engine save: the read is
-      // already redacted, and redacting it again changes nothing.
       await engine.stateBackend.saveState(stackName, region, engine.withParentInfo(next), {
         expectedEtag: current.etag,
       });
@@ -711,8 +559,6 @@ async function persistDropped(
           safeMsg`  ⚠ Could not record in the state of ${kind} ${displayStackName(stackName)} (region ${region}) that these resources were deleted: ${ids}: ${why}. They stay listed there, and its next deploy sends their deletes again`
         );
       }
-      // go-to-k/cdkd#7209: a row whose pending count was not taken off keeps
-      // it, so the next deploy re-runs that nested stack once.
       if (rowsChanged) {
         engine.logger.warn(
           safeMsg`  ⚠ Could not record in the state of ${kind} ${displayStackName(stackName)} (region ${region}) that its nested stacks' removed resources were deleted: ${why}. Its next deploy re-runs those nested stacks once`
@@ -724,7 +570,6 @@ async function persistDropped(
   }
 }
 
-/** A conditional write that lost, as `saveState` reports it (wrapped, with the S3 error as cause). */
 function isEtagConflict(error: unknown): boolean {
   for (let link = error, depth = 0; link !== undefined && link !== null && depth < 5; depth++) {
     if (isConditionFailure(link)) return true;

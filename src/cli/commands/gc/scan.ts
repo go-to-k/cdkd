@@ -20,14 +20,9 @@ import {
   collectSignalReferences,
 } from './wait-condition-signals.js';
 
-/** A destroy's kept-resources record, a `state.json` sibling (go-to-k/cdkd#4705). */
 const RETAINED_FILE_SUFFIX = '/retained.json';
 
-/**
- * The refusal for a state document the signal arm cannot walk. Names the key
- * and the container, never a value: the document is untrusted and may hold
- * secrets.
- */
+/** Name the key and container, never a value: the state document is untrusted and may hold secrets. */
 function signalScanRefusal(key: string, reason: string): CdkdError {
   return new CdkdError(
     `${displayIdent(key, { maxCodePoints: STATE_KEY_MAX_CODE_POINTS })} cannot be read for ` +
@@ -38,11 +33,6 @@ function signalScanRefusal(key: string, reason: string): CdkdError {
   );
 }
 
-/**
- * Add the handles in every `retained.json` in the bucket (any prefix, the same
- * whole-bucket rule as the state listing). A body that is not JSON or not a
- * retained record aborts, like a state file.
- */
 async function collectRetainedReferences(
   stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
   bucket: string,
@@ -62,7 +52,7 @@ async function collectRetainedReferences(
     try {
       parsed = JSON.parse(body);
     } catch {
-      // No cause: V8's SyntaxError quotes the body (issue #5247).
+      // No cause: V8's SyntaxError quotes the body.
       throw signalScanRefusal(key, 'not valid JSON');
     }
     const malformed = collectRetainedSignalReferences(parsed, bucket, referenced);
@@ -71,34 +61,14 @@ async function collectRetainedReferences(
 }
 
 /**
- * Scan every state file in the state bucket and collect the referenced
- * asset keys / image tags / digests for the marker's bucket + repo (none
- * without a marker), and, when `signals` is passed, the wait condition signal
- * keys every handle references (go-to-k/cdkd#6699).
- *
- * Fail safe: a state file that fails to JSON-parse aborts the whole run —
- * a reference we could not read is a reference we would otherwise delete.
- * A state key that disappeared between the listing and the read (destroy
- * completed concurrently) is skipped: its references are legitimately gone.
+ * An unparseable state file must abort the run: a reference that is not read is a live asset
+ * deleted.
  */
 export async function scanReferencedAssets(
   stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
   marker: BootstrapMarker | null,
   logger: Logger,
-  /**
-   * The run's `--profile` and the state bucket this scan reads (go-to-k/cdkd#4648),
-   * for the corrupt-record inspect command. The PREFIX comes from the key the
-   * record was found at ({@link keyPrefixOf}): this command takes no
-   * `--state-prefix` and lists the whole bucket.
-   */
   account: { profile?: string | undefined; stateBucket: string },
-  /**
-   * go-to-k/cdkd#6699: also collect the wait condition signal keys every
-   * handle references, in the SAME pass (one read of each state file serves
-   * both arms). Set only when the signal arm has candidates; a malformed
-   * container it cannot walk then aborts, while the asset arm alone keeps its
-   * parse-failure-only rule.
-   */
   signals?: { referenced: Set<string> }
 ): Promise<AssetReferences> {
   const refs: AssetReferences = {
@@ -126,47 +96,12 @@ export async function scanReferencedAssets(
     try {
       parsed = JSON.parse(body);
     } catch (error) {
-      // Issue go-to-k/cdkd#3179 section C. This builds a command we TELL THE
-      // OPERATOR TO RUN out of an S3 key nobody validated, so it gets two
-      // things the previous version had neither of.
-      //
-      // The parts come from `parseStateKey` rather than from a regex over
-      // `describeStateKey`'s rendered output. That re-parse read its own
-      // display string, so it could not survive the display string being
-      // sanitised — and it was already wrong: `\S` excludes `\r`, so a planted
-      // carriage return took the no-match branch and put the ENTIRE rendered
-      // string, control characters and all, where the stack name goes.
-      //
-      // And the command is offered ONLY when both parts are pasteable. A name
-      // outside that set is not quoted into the command, because quoting does
-      // not fix the case this is really about: every character of
-      // `--state-bucket=attacker` survives `displaySafe`, so it renders EXACTLY
-      // — and it is still an option when pasted, silently pointing the
-      // inspection at another bucket. `isPasteableIdent` is what refuses it
-      // (the leading `-`, and the `=`). When either part fails, the operator
-      // gets the KEY — which is what they need to find the object anyway.
+      // Offer the command only for pasteable names: quoting does not stop a name like
+      // `--state-bucket=x` acting as an option.
       const { stack, region } = parseStateKey(key, STATE_FILE_SUFFIX, DEFAULT_STATE_PREFIX);
       const pasteable =
         isPasteableIdent(stack) && (region === undefined || isPasteableIdent(region));
-      // Built by the SHARED gate since go-to-k/cdkd#3436's fold-in, and printed
-      // on a labelled line rather than inside the sentence's `'...'`. This site
-      // is why the fence keys on a SHAPE: before the fold-in its own gate was
-      // `isPasteableIdent` alone, it never called `pasteableCommand`, and it
-      // carried no ` with: ` label — so NEITHER of go-to-k/cdkd#3436's two
-      // derivation greps returned it, and it was found by reading.
-      //
-      // `isPasteableIdent` stays IN CONJUNCTION with the shared gate rather
-      // than being replaced by it, because it is the STRICTER of the two: the
-      // gate's exactness admits `=`, a space and a quote (each renders exactly
-      // and each reshapes a pasted line or splits a flag value), and
-      // `isPasteableIdent` refuses them. The gate refuses the leading `-`
-      // too; dropping the stricter predicate here would be changing a
-      // security predicate while moving a string.
-      // The account flags (go-to-k/cdkd#4648): the run's `--profile`, the bucket
-      // this scan read, and the prefix the record was FOUND under -- `cdkd gc`
-      // takes no `--state-prefix` and scans every prefix, so the key is the
-      // only source. A key the parse cannot reproduce gives no prefix, and the
-      // command then names none (`accountArgs` omits an absent prefix).
+      // Keep isPasteableIdent with the shared gate: the gate alone admits `=`, spaces and quotes.
       const recovery = {
         ...account,
         statePrefix: keyPrefixOf(key, stack, region),
@@ -182,9 +117,6 @@ export async function scanReferencedAssets(
             ...accountArgs(recovery),
           ]).command
         : undefined;
-      // Profile and bucket holes take the shared sentence ("the value you passed
-      // this run"); a PREFIX hole cannot, since this command takes no
-      // `--state-prefix`: its value is part of the KEY (go-to-k/cdkd#4648 review).
       const accountClause =
         inspectHint === undefined
           ? ''
@@ -197,8 +129,6 @@ export async function scanReferencedAssets(
             ]
               .filter((part) => part !== '')
               .join(' ');
-      // The KEY is an S3 key too, so it is sanitised on its own account — it is
-      // named here whether or not a command could be offered.
       const inspect =
         inspectHint === undefined
           ? `its stack name is not safe to paste into a command, so inspect the ` +
@@ -215,10 +145,7 @@ export async function scanReferencedAssets(
           (accountClause === '' ? '' : ` ${accountClause}`) +
           (inspectHint === undefined ? '' : `\nInspect it with: ${inspectHint}`),
         'GC_STATE_UNREADABLE'
-        // NO `cause`, deliberately (issue #5247): V8's `SyntaxError` quotes a
-        // window of this state body, which before `cdkd scrub` holds plaintext
-        // values, and `formatError` prints a cause on its `Caused by:` line.
-        // V8's text goes to `debug` only, below.
+        // No `cause`: V8's SyntaxError quotes the state body, which can hold plaintext secrets.
       );
     }
     if (marker !== null) collectAssetReferences(parsed, marker, refs);
@@ -238,22 +165,11 @@ export async function scanReferencedAssets(
   return refs;
 }
 
-/**
- * The prefix a state `key` was found under, given the `stack` / `region` its
- * parse produced: what is left once `/{stack}[/{region}]/state.json` is taken
- * off the end (go-to-k/cdkd#4648). `undefined` when the key does not end that
- * way, so no prefix is claimed for a key the parse could not reproduce.
- */
 function keyPrefixOf(key: string, stack: string, region: string | undefined): string | undefined {
   const tail = `/${stack}${region === undefined ? '' : `/${region}`}/${STATE_FILE_SUFFIX.replace(/^\//, '')}`;
   return key.endsWith(tail) ? key.slice(0, -tail.length) : undefined;
 }
 
-/**
- * The sentence for a key-derived prefix the shared gate printed as a hole, or
- * `''` when it named it (or there is none). Says where the value comes from:
- * the printed KEY, since `cdkd gc` has no `--state-prefix` to repeat.
- */
 function keyPrefixHoleSentence(prefix: string | undefined): string {
   const withheld = pasteableCommand('cdkd', accountArgs({ statePrefix: prefix })).withheld;
   const reason = withheld.find((w) => w.hole === 'prefix')?.reason;

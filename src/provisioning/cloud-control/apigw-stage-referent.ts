@@ -7,20 +7,6 @@ import {
 } from '../providers/apigateway/stage-referent-detach.js';
 import { CloudControlOperationFailedError } from './shared.js';
 
-/**
- * go-to-k/cdkd#7538: what the Cloud Control delete of an
- * `AWS::ApiGateway::ClientCertificate` does after the handler refused it
- * because a stage references it (`stage-referent-detach.ts`):
- *
- * - `'retry'`: a stage of this stack held it as a kept removal and is now
- *   detached, so the delete is sent once more;
- * - `{ remedy }`: no such stage (or the retry was refused again), so the
- *   refusal stands, extended with the remedy;
- * - `undefined`: not that refusal.
- *
- * The API Gateway client must target the Cloud Control client's region, or
- * nothing is detached.
- */
 export async function clientCertificateRefusal(
   error: unknown,
   physicalId: string,
@@ -49,7 +35,6 @@ export async function clientCertificateRefusal(
   try {
     return (await detachStackStages(apiGateway, referent, log)) > 0 ? 'retry' : remedy;
   } catch {
-    // The detach failing leaves the original refusal to be reported.
     log.warn(
       `Could not detach the client certificate's stage before deleting it; see the delete error.`
     );

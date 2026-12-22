@@ -33,10 +33,8 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
   const props = properties ?? {};
-  // go-to-k/cdkd#3952: DeregisterDBProxyTargets names the proxy, the group
-  // and each target from the record, and the NotFound faults below read as
-  // "already gone" -- a redacted one would DROP the record over live targets.
-  // The physicalId is the target group ARN, which names none of them.
+  // NotFound below reads as "already gone", so a redacted name would drop the record over live
+  // targets.
   const redactedSkip = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -49,10 +47,8 @@ export async function deleteImpl(
     })
   );
   if (redactedSkip) return redactedSkip;
-  // A non-string name is read as absent, not cast: the SDK sends `{}` as
-  // `[object Object]`, and the NotFound arm below would then read the miss as
-  // "already gone" and drop the record over the live targets. `default` is
-  // the only group name CloudFormation accepts.
+  // Don't cast: the SDK sends `{}` as `[object Object]`, whose NotFound reads as "already gone".
+  // CFn accepts only `default` as group name.
   const dbProxyName = readProxyName(props['DBProxyName']);
   const targetGroupName = requireConfigString(
     props['TargetGroupName'],
@@ -60,17 +56,10 @@ export async function deleteImpl(
     'AWS::RDS::DBProxyTargetGroup TargetGroupName',
     { onUnusable: (message) => this.logger.warn(message) }
   );
-  // go-to-k/cdkd#3945: a recorded list that is not a list of identifiers is
-  // skipped before any call rather than guessing which targets it names: the
-  // SDK sends no list for a string, so the Deregister below would name no
-  // target, and returning after it drops the record over the still-registered
-  // real one.
   const targets = readTargetLists({
     DBClusterIdentifiers: props['DBClusterIdentifiers'],
     DBInstanceIdentifiers: props['DBInstanceIdentifiers'],
   });
-  // A well-formed record naming no target has nothing to deregister, whatever
-  // its proxy or group name says: it finishes before either name is needed.
   if (
     targets.malformed.length === 0 &&
     targets.lists.DBClusterIdentifiers.length === 0 &&
@@ -80,13 +69,8 @@ export async function deleteImpl(
     return;
   }
 
-  // CloudFormation accepts only `default` here, so any other recorded name
-  // addresses no group this resource made: a NotFound for it proves nothing
-  // about the real `default` group's targets, and reading it as "already
-  // gone" (the Deregister catch below) would drop the record over them.
-  // Checked BEFORE the missing-DBProxyName remedy, which would otherwise
-  // paste the bogus name into a command. A parent proxy that is itself gone
-  // still finishes.
+  // A non-default group name makes NotFound meaningless; check this before the remedy below pastes
+  // the name into a command.
   if (targetGroupName !== 'default') {
     if (
       dbProxyName &&
@@ -108,14 +92,6 @@ export async function deleteImpl(
   }
 
   if (!dbProxyName) {
-    // No way to deregister without DBProxyName. This shouldn't happen
-    // when cdkd state was populated by this provider's create(), but
-    // could occur on an imported / hand-edited state. Surface as a real
-    // error rather than silently no-op so the user knows to clean up
-    // manually. The group name is state-borne, so the command goes through
-    // `pasteableAwsCommand` (go-to-k/cdkd#3136). Only `default` reaches here
-    // — any other recorded name took the skip above — so the command never
-    // pastes a record-chosen name.
     const aws = pasteableAwsCommand();
     const command =
       aws`aws rds deregister-db-proxy-targets --db-proxy-name '<proxy-name>' --target-group-name ${targetGroupName}`.render();
@@ -130,10 +106,6 @@ export async function deleteImpl(
   }
 
   if (targets.malformed.length > 0) {
-    // Exhaust the live source before skipping: a proxy or group already
-    // gone (deleted earlier in this run, or by CASCADE) is a finished delete,
-    // not a skip that would repeat on every destroy. Any other probe outcome
-    // — the group exists, or the probe failed — keeps the skip.
     if (
       await this.proxyConfirmedGone(
         dbProxyName,
@@ -154,10 +126,6 @@ export async function deleteImpl(
   const dbClusterIdentifiers = targets.lists.DBClusterIdentifiers;
   const dbInstanceIdentifiers = targets.lists.DBInstanceIdentifiers;
 
-  // Every identifier here passed `readTargetLists` after the redacted-address
-  // skip, so none is a reference or a mask, but one can be a plaintext an
-  // in-process rollback resolved: masked with the caller's masker
-  // (go-to-k/cdkd#2007).
   const mask = maskerOrIdentity(context?.maskSecrets);
   this.logger.debug(
     mask(
@@ -177,11 +145,6 @@ export async function deleteImpl(
       })
     );
   } catch (error) {
-    // Idempotent success when the parent DBProxy, the TargetGroup, or
-    // any individual target is already gone — typically because a sibling
-    // cdkd delete or AWS-side CASCADE already removed them. Region-match
-    // guard prevents silently masking a wrong-region destroy that would
-    // otherwise leave the actual AWS resources orphaned.
     if (
       error instanceof DBProxyNotFoundFault ||
       error instanceof DBProxyTargetGroupNotFoundFault ||
@@ -197,9 +160,6 @@ export async function deleteImpl(
       return;
     }
     const thrown = this.wrapError(error, 'DELETE', resourceType, logicalId, physicalId, mask);
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFound` in a message as "already deleted": only the typed
-    // not-founds above mean this registration is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

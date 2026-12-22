@@ -98,75 +98,55 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'A custom-named replacement collision is template semantics, not a handler verdict.',
   },
   'src/deployment/deploy-engine/create.ts': {
-    hits: 6,
+    hits: 4,
     reason: 'A taken log group name is a safety check against taking over a resource cdkd does not own.',
   },
   'src/deployment/deploy-engine/update-policy.ts': {
-    hits: 4,
+    hits: 2,
     reason: 'UpdatePolicy and custom-named replacement semantics, not a handler verdict.',
   },
   'src/deployment/intrinsic-resolver/string-functions.ts': {
-    hits: 4,
+    hits: 2,
     reason: 'Fn::Select and Fn::Split are template-language semantics.',
   },
   'src/deployment/intrinsic-resolver/sub.ts': {
-    hits: 3,
+    hits: 1,
     reason: 'Fn::Sub variable typing is template-language semantics.',
   },
   'src/provisioning/providers/lambda-event-invoke-config-provider.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'The Lambda API itself needs at least one setting; no default exists.',
   },
-  'src/provisioning/providers/logs-delivery-source-provider.ts': {
-    hits: 1,
-    reason: 'Safety guard: the only success is taking over a source another stack owns.',
-  },
   'src/provisioning/providers/s3-bucket-policy-provider.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'Safety guard: creating over an existing policy would overwrite statements cdkd does not own.',
-  },
-  'src/utils/error-handler/deploy-errors.ts': {
-    hits: 1,
-    reason: 'An export still imported by another stack is template semantics.',
-  },
-  'src/cli/commands/retire-cfn-stack/failure-text.ts': {
-    hits: 1,
-    reason: 'Describes retire-cfn-stack failures, not a cdkd refusal.',
   },
   'src/deployment/deploy-engine/rollback/perform.ts': {
     hits: 1,
     reason: 'Describes what CloudFormation rollback does, not a refusal.',
   },
-  'src/provisioning/providers/appsync/api-config.ts': {
-    hits: 1,
-    reason: 'AppSync itself refuses UpdateGraphqlApi without the config block.',
-  },
   'src/provisioning/providers/appsync/update-children.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'AppSync cannot move a schema to another API; a service limit.',
   },
   'src/provisioning/providers/cognito/update.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'UpdateUserPool has no member for a create-only property; a service limit.',
   },
   'src/provisioning/providers/dynamodb-globaltable/update.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
   },
   'src/provisioning/providers/dynamodb-table/update.ts': {
     hits: 1,
     reason: 'DynamoDB cannot change a local secondary index on an existing table; a service limit.',
   },
-  'src/provisioning/providers/ec2/instance-create.ts': {
-    hits: 1,
-    reason: 'A volume held by another instance fails the attach in EC2 itself.',
-  },
   'src/provisioning/providers/ec2/nat-gateway.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'EC2 refuses to release the last address of a regional NAT gateway; a service limit.',
   },
   'src/provisioning/providers/kms/key-update.ts': {
-    hits: 4,
+    hits: 2,
     reason: 'KMS fixes these properties at creation and refuses a rotation change on a disabled key; service limits.',
   },
   'src/provisioning/providers/rds-dbproxy/update.ts': {
@@ -174,23 +154,11 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'RDS requires Auth while DefaultAuthScheme is NONE or unset; a service requirement with no default.',
   },
   'src/provisioning/providers/s3-bucket/adopt.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'Safety guard: an explicit bucket name already taken must not be adopted.',
   },
-  'src/provisioning/providers/s3-bucket/apply-core.ts': {
-    hits: 1,
-    reason: 'S3 Tables cannot change the encryption of an existing table; a service limit.',
-  },
-  'src/analyzer/replacement-rules/evidence-baseline.ts': {
-    hits: 1,
-    reason: 'A measured replacement rule cdkd applies to a diff; cdkd neither refuses nor fails on it.',
-  },
-  'src/deployment/export-change-guard.ts': {
-    hits: 1,
-    reason: 'An export still imported by another stack is template semantics.',
-  },
   'src/deployment/output-value-preflight.ts': {
-    hits: 1,
+    hits: 2,
     reason: 'An Output evaluating to AWS::NoValue is Outputs template semantics.',
   },
   'src/deployment/parameter-constraints.ts': {
@@ -198,65 +166,20 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Parameter constraints are template-language semantics.',
   },
   'src/deployment/template-rules.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'The template Rules section is template-language semantics.',
   },
-  'src/provisioning/data-delete-intent.ts': {
-    hits: 1,
-    reason: 'Safety guard: the delete of a non-empty bucket or repository would destroy data.',
-  },
-  'src/provisioning/final-snapshot.ts': {
-    hits: 1,
-    reason: 'DeletionPolicy Snapshot support is template semantics, and its refusal is a data-loss guard.',
-  },
-  'src/provisioning/foreign-create-holder.ts': {
-    hits: 1,
-    reason: 'Safety guard: a create must not take over an object another owner holds.',
-  },
   'src/synthesis/macro-expander.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'The CreateChangeSet capability requirement and a placeholder warning are API requirements, not a refusal of a measured input.',
-  },
-  'src/analyzer/replacement-rules/evidence.ts': {
-    hits: 1,
-    reason: 'A measured replacement-rule evidence note applied to a diff; cdkd neither refuses nor fails on it.',
-  },
-  'src/deployment/intrinsic-resolver/cfn-fallback.ts': {
-    hits: 1,
-    reason: 'Names the CloudFormation DescribeStacks call that failed; not a verdict.',
   },
   'src/deployment/intrinsic-resolver/getatt-construct-core.ts': {
     hits: 1,
     reason: 'An Fn::GetAtt of an attribute the schema does not define is template-language semantics.',
   },
-  'src/deployment/intrinsic-resolver/getatt-refusals.ts': {
-    hits: 4,
-    reason:
-      'An Fn::GetAtt of an attribute the schema does not define is template-language semantics; the other hits describe the getatt-cfn-rejected-attributes set, marked at its declaration and its check.',
-  },
-  'src/deployment/intrinsic-resolver/params-conditions.ts': {
-    hits: 1,
-    reason: 'Fn::Select out of bounds is template-language semantics.',
-  },
-  'src/deployment/rollback-executor/replay-retry.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation rollback does, not a refusal.',
-  },
-  'src/deployment/secret-redaction/cross-stack.ts': {
-    hits: 1,
-    reason: 'A malformed Fn::Sub shape is template-language semantics.',
-  },
-  'src/deployment/secret-redaction/off-template-echo.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation refuses; cdkd resolves the shape, so it refuses nothing.',
-  },
   'src/local/ecs-task-resolver/container.ts': {
     hits: 2,
     reason: 'A cross-stack Fn::GetAtt / Fn::Sub is template-language semantics.',
-  },
-  'src/provisioning/cloud-control/update.ts': {
-    hits: 1,
-    reason: 'RDS refuses a non-modifiable option setting itself; a service limit.',
   },
   'src/provisioning/providers/gamelift-game-server-group-provider.ts': {
     hits: 1,
@@ -266,18 +189,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Schema typing of a policy value (an object only); cdkd treats a string as unusable.',
   },
-  'src/types/resource/contexts.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation does with an empty rule list; cdkd skips it and succeeds.',
-  },
-  'src/utils/error-handler/refusal-errors.ts': {
-    hits: 1,
-    reason: 'Fn::Select out of bounds is template-language semantics.',
-  },
-  'src/cli/commands/destroy-runner/types.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation DELETE_FAILED keeps, not a refusal.',
-  },
   'src/cli/commands/drift/baseline-keys.ts': {
     hits: 1,
     reason: 'A drift baseline note on a value shape; cdkd refuses nothing here.',
@@ -286,16 +197,8 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
-  'src/cli/commands/export/composite-id-shapes.ts': {
-    hits: 2,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
   'src/cli/commands/export/composite-id-splitters.ts': {
     hits: 1,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/cli/commands/export/composite-physical-id.ts': {
-    hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/import-plan.ts': {
@@ -303,32 +206,12 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/parameters.ts': {
-    hits: 4,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/cli/commands/export/per-stack-phases.ts': {
-    hits: 1,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/cli/commands/export/sg-ingress-rule-id.ts': {
     hits: 1,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
   'src/cli/commands/export/template-overlay.ts': {
     hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/cli/commands/export/type-schema.ts': {
-    hits: 2,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
-  'src/cli/commands/scrub/producer-expression.ts': {
-    hits: 1,
-    reason: 'A malformed Fn::If is template-language semantics.',
-  },
-  'src/deployment/deploy-engine/deploy-flow/conditions.ts': {
-    hits: 1,
-    reason: 'An Output evaluating to AWS::NoValue is Outputs template semantics.',
   },
   'src/deployment/deploy-engine/outputs/resolve.ts': {
     hits: 1,
@@ -339,16 +222,8 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'UpdatePolicy UseOnlineResharding is template semantics; the text describes CloudFormation.',
   },
   'src/deployment/deploy-engine/update-replace/create-first.ts': {
-    hits: 2,
-    reason: 'Custom-named replacement is template semantics.',
-  },
-  'src/deployment/rollback-executor/plan/failed-ops.ts': {
-    hits: 2,
-    reason: 'Describes what CloudFormation does with DeletionPolicy on a failed create, not a refusal.',
-  },
-  'src/provisioning/cloud-control/write-only-delete-parameters/final-snapshot-deletes.ts': {
     hits: 1,
-    reason: 'DeletionPolicy Snapshot support is template semantics.',
+    reason: 'Custom-named replacement is template semantics.',
   },
   'src/provisioning/providers/apigateway/stage-referent-detach.ts': {
     hits: 1,
@@ -359,27 +234,15 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'The API refuses a service integration without its subtype; a service requirement.',
   },
   'src/provisioning/providers/asg/update.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'UpdatePolicy semantics (two instance-refresh policies declared together).',
-  },
-  'src/provisioning/providers/dynamodb-globaltable/drift.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation refuses; cdkd refuses nothing here.',
-  },
-  'src/provisioning/providers/dynamodb-globaltable/gsi-diff.ts': {
-    hits: 1,
-    reason: 'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
-  },
-  'src/provisioning/providers/dynamodb-globaltable/stream-removal.ts': {
-    hits: 1,
-    reason: 'DynamoDB itself refuses disabling the stream of a global table replica; a service limit.',
   },
   'src/provisioning/providers/dynamodb-globaltable/update-indexes.ts': {
     hits: 1,
     reason: 'DynamoDB cannot modify an existing index KeySchema or Projection; a service limit.',
   },
   'src/provisioning/providers/dynamodb-globaltable/update-plan.ts': {
-    hits: 2,
+    hits: 1,
     reason: 'DynamoDB itself refuses replica updates without an auto-scaled write side; a service limit.',
   },
   'src/provisioning/providers/dynamodb-globaltable/update-replicas.ts': {
@@ -390,41 +253,9 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Explains why a disabled TTL read is omitted; no refusal.',
   },
-  'src/provisioning/providers/dynamodb-table/update-billing.ts': {
-    hits: 1,
-    reason: 'DynamoDB itself requires ProvisionedThroughput on a flip to PROVISIONED; cdkd refuses nothing.',
-  },
-  'src/provisioning/providers/ec2/instance-build.ts': {
-    hits: 1,
-    reason: 'Points at refusals of shapes AWS itself refuses every time; the verdict rows are at their own sites.',
-  },
   'src/provisioning/providers/ec2/security-group.ts': {
     hits: 1,
     reason: 'Explains which rule shape sends SourceSecurityGroupName; cdkd refuses nothing here.',
-  },
-  'src/provisioning/providers/ec2/subnet.ts': {
-    hits: 1,
-    reason: 'Describes what CloudFormation does; cdkd gave way and converges.',
-  },
-  'src/provisioning/providers/kinesis/shared.ts': {
-    hits: 1,
-    reason: 'The text constant of a refusal whose verdicts are the kinesis create / update rows.',
-  },
-  'src/provisioning/providers/logs-loggroup/create.ts': {
-    hits: 1,
-    reason: 'Safety guard: a log group already holding the name is not taken over.',
-  },
-  'src/provisioning/providers/route53/record-set-group.ts': {
-    hits: 1,
-    reason: 'Zone-name ambiguity: cdkd cannot choose between two hosted zones; no default exists.',
-  },
-  'src/provisioning/providers/s3-directory-bucket/delete.ts': {
-    hits: 1,
-    reason: 'Safety guard: the delete of a non-empty bucket would destroy data.',
-  },
-  'src/provisioning/providers/secretsmanager-secret/secret-value.ts': {
-    hits: 1,
-    reason: 'A template declaring both secret members is template semantics.',
   },
   'scripts/gen-sdk-create-defaults.ts': {
     hits: 16,
@@ -446,16 +277,8 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Refresh guidance naming a measured set; the verdict is dated at its consumer.',
   },
-  'src/deployment/intrinsic-resolver/ref-values.ts': {
-    hits: 1,
-    reason: 'Describes CloudFormation rejecting a masked parameter value; cdkd refuses nothing here.',
-  },
-  'src/cli/commands/export/stack-tree.ts': {
-    hits: 1,
-    reason: 'Stack-name syntax is CloudFormation API semantics, not a handler verdict.',
-  },
   'src/provisioning/providers/s3-bucket/sub-config.ts': {
-    hits: 2,
+    hits: 4,
     reason: 'cdkd warns and skips an empty rules collection; it refuses and fails nothing.',
   },
   'scripts/measure-property-shape.ts': {

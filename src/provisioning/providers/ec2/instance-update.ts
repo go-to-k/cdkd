@@ -66,28 +66,10 @@ export async function updateInstance(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Immutable properties (ImageId, SubnetId, KeyName, ...) and the
-  // replacing shapes of SecurityGroupIds / BlockDeviceMappings are handled
-  // by the deployment engine's replacement detection. InstanceType,
-  // UserData, IamInstanceProfile, SecurityGroupIds and a
-  // DeleteOnTermination-only BlockDeviceMappings change are applied here
-  // (issue #5446; see planInstanceMemberUpdates).
-  // Tags plus four of the five security-focused backfill props (#609) —
-  // DisableApiTermination / Monitoring / MetadataOptions /
-  // CreditSpecification — are mutable in-place, so they are diffed
-  // against previousProperties and modified here. The diff guard keeps the
-  // `cdkd drift --revert` no-op round-trip (`update(state, state)`) free of
-  // any mutating SDK call. The fifth, EbsOptimized, can only be changed on a
-  // STOPPED instance, so it goes out in the member plan's stop -> modify ->
-  // start window (go-to-k/cdkd#7023; see planInstanceEbsOptimized).
   this.logger.debug(`Updating EC2 Instance ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#7946 / #8016: a Monitoring / DisableApiTermination /
-  // CreditSpecification it cannot read.
   this.guardInPlaceMemberShapes(logicalId, physicalId, resourceType, properties, context);
-  // Issue #5446: decided (and every refusal raised) before any mutating
-  // call, so a refused update applies nothing.
+  // Every refusal must be raised before any mutating call, so a refused update applies nothing.
   const memberPlan = this.planInstanceMemberUpdates(
     logicalId,
     physicalId,
@@ -100,7 +82,6 @@ export async function updateInstance(
 
   const mask = maskerOrIdentity(context?.maskSecrets);
   try {
-    // Reads and refusals, before the first mutating call below.
     await this.prepareInstanceMemberUpdates(logicalId, physicalId, resourceType, memberPlan);
 
     await this.applyTagDiff(
@@ -119,8 +100,7 @@ export async function updateInstance(
 
     await this.applyInstanceMemberUpdates(logicalId, physicalId, resourceType, memberPlan, mask);
 
-    // go-to-k/cdkd#5630: after the members above, an IamInstanceProfile
-    // change included, which the association needs.
+    // Must follow the member updates: the SSM association needs the new IamInstanceProfile.
     if (memberPlan.ssmAssociation !== undefined) {
       await this.applyInstanceSsmAssociationChange(
         logicalId,
@@ -132,14 +112,6 @@ export async function updateInstance(
       );
     }
 
-    // Refresh attributes. The map REPLACES the record's (the engine does
-    // not merge it with the previous one), and that is the right answer
-    // (issue #3077): a public address disappears only on a real event — a
-    // stop, an EIP change — where the previously recorded value is dead,
-    // and carrying it forward would hand a downstream reference an address
-    // the instance no longer has. `describedInstanceAttributes` records
-    // the settled instance's public pair as the KNOWN empty CloudFormation
-    // reports, and omits it only while the instance is still `pending`.
     const describeResponse = await this.ec2Client.send(
       new DescribeInstancesCommand({ InstanceIds: [physicalId] })
     );
@@ -154,13 +126,8 @@ export async function updateInstance(
       }),
     };
   } catch (error) {
-    // Issue #5446: the stop/start waits throw their own non-retryable
-    // ProvisioningError, and Ctrl-C an InterruptedWaitError; both pass
-    // through unwrapped so the engine sees what they are.
-    // A CdkdError here is cdkd-authored (a refusal, a wait's own error) and
-    // carries no AWS text, so skipping wrapCaughtError's masking is safe for
-    // every helper this try calls today; a helper that rethrows a CdkdError
-    // built from AWS text must mask it itself.
+    // CdkdError skips masking because it carries no AWS text; a helper building one from AWS text
+    // must mask it itself.
     if (error instanceof CdkdError || isInterruptedWaitError(error)) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -179,27 +146,8 @@ export async function updateInstance(
 }
 
 /**
- * Apply in-place modifications for four of the five security-focused
- * backfill props (#609). Each is diffed against `previousProperties` so a
- * no-drift round-trip (`update(state, state)`) issues zero mutating calls
- * (the `cdkd drift --revert` invariant). Each maps to a distinct EC2
- * modify API:
- *   - DisableApiTermination -> ModifyInstanceAttribute
- *   - Monitoring            -> MonitorInstances / UnmonitorInstances
- *   - MetadataOptions       -> ModifyInstanceMetadataOptions
- *   - CreditSpecification   -> ModifyInstanceCreditSpecification
- * EbsOptimized is NOT here: it can only be changed on a STOPPED instance, so
- * it goes out with a stop and a start (`planInstanceEbsOptimized`).
- *
- * Removal (issue #1160, real CloudFormation A/B in us-east-1): CloudFormation
- * resets a removed `Monitoring` to off, which arrives here as the `false`
- * from `removalDefaults`. It KEEPS a removed `MetadataOptions` and a removed
- * `CreditSpecification` (`HttpTokens: required` / hop limit 3 and
- * `CPUCredits: standard` stayed), so a removed one sends nothing. A removed
- * `DisableApiTermination` arrives as the `false` from `removalDefaults`
- * (go-to-k/cdkd#8006), sent only when the previous template had `true`.
- * go-to-k/cdkd#7132: the Monitoring and
- * MetadataOptions calls answer `pending`, so each waits for its settled state.
+ * update(state, state) must make no mutating call. CloudFormation keeps a removed MetadataOptions
+ * or CreditSpecification, so send nothing.
  */
 export async function updateInstanceSecurityProps(
   this: EC2Provider,
@@ -214,9 +162,6 @@ export async function updateInstanceSecurityProps(
     instanceId: physicalId,
     debug: (m: string) => this.logger.debug(m),
   };
-  // DisableApiTermination — ModifyInstanceAttribute.
-  // `coerceCfnBoolean`: the same reading `guardInPlaceMemberShapes` accepts
-  // (go-to-k/cdkd#8016: `'True'` used to read as nothing and was skipped).
   const newDisableApiTermination = coerceCfnBoolean(properties['DisableApiTermination']);
   const oldDisableApiTermination = coerceCfnBoolean(previousProperties['DisableApiTermination']);
   if (
@@ -231,13 +176,6 @@ export async function updateInstanceSecurityProps(
     );
   }
 
-  // EbsOptimized is not modified here: AWS only accepts
-  // `ModifyInstanceAttribute { EbsOptimized }` against a STOPPED instance
-  // (a running instance returns IncorrectInstanceState), so it rides the
-  // member plan's stop and start (go-to-k/cdkd#7023).
-
-  // Monitoring — MonitorInstances (enable) / UnmonitorInstances (disable).
-  // `coerceCfnBoolean`: the same reading `guardInPlaceMemberShapes` accepts.
   const newMonitoring = coerceCfnBoolean(properties['Monitoring']);
   const oldMonitoring = coerceCfnBoolean(previousProperties['Monitoring']);
   if (newMonitoring !== undefined && newMonitoring !== oldMonitoring) {
@@ -249,9 +187,6 @@ export async function updateInstanceSecurityProps(
     await settle.waitForInstanceMonitoringSettled(site, newMonitoring);
   }
 
-  // MetadataOptions — ModifyInstanceMetadataOptions. Diff the built request
-  // shape (post-coercion) so a string/number round-trip is not flagged as a
-  // change.
   const newMetadata = this.buildMetadataOptions(properties);
   const oldMetadata = this.buildMetadataOptions(previousProperties);
   if (newMetadata !== undefined && !this.shallowEqual(newMetadata, oldMetadata)) {
@@ -264,7 +199,6 @@ export async function updateInstanceSecurityProps(
     await settle.waitForInstanceMetadataOptionsSettled(site, newMetadata);
   }
 
-  // CreditSpecification — ModifyInstanceCreditSpecification.
   const newCpuCredits = this.readCpuCredits(properties['CreditSpecification']);
   const oldCpuCredits = this.readCpuCredits(previousProperties['CreditSpecification']);
   if (newCpuCredits !== undefined && newCpuCredits !== oldCpuCredits) {
@@ -277,78 +211,8 @@ export async function updateInstanceSecurityProps(
 }
 
 /**
- * Issue #5446: decide which of `InstanceType`, `UserData`,
- * `IamInstanceProfile`, `SecurityGroupIds` and a
- * `BlockDeviceMappings[].Ebs.DeleteOnTermination`-only change this update
- * applies, and raise every refusal, before any mutating call.
- *
- * What CloudFormation does, MEASURED (us-east-1, 2026-10-28, a t3.nano):
- *  - `InstanceType`, `UserData`: in place with a stop and a start (same
- *    instance, new launch time). A removed `UserData` clears it, also with
- *    a stop and start. A removed `InstanceType` FAILS the update ("No
- *    attributes specified"), so it is refused here: its default is no
- *    single value.
- *  - `IamInstanceProfile`: in place, no interruption; removed, the profile
- *    is disassociated.
- *  - `SecurityGroupIds` with a `SubnetId`: in place, no interruption; removed,
- *    the instance gets its VPC's `default` group. (Without a `SubnetId`
- *    CloudFormation replaces; the replacement rule routes that.)
- *  - `BlockDeviceMappings`: only a `DeleteOnTermination` change is in place;
- *    everything else is routed to replacement. A removed
- *    `DeleteOnTermination` FAILS the update (go-to-k/cdkd#7905), so it is
- *    refused; see `planDeleteOnTerminationFlips`.
- *  - `InstanceInitiatedShutdownBehavior` (go-to-k/cdkd#5630, measured
- *    2026-11-04): in place, no interruption. A removal resets it to `stop`,
- *    the `removalDefaults` value (go-to-k/cdkd#8006), although
- *    CloudFormation's own update errors on it.
- *  - `SourceDestCheck` (go-to-k/cdkd#5630, measured 2026-11-04): in place,
- *    no interruption; a removal sets it back to `true`.
- *  - `PlacementGroupName`, `PrivateIpAddress` (go-to-k/cdkd#5630): any
- *    change, a removal or an addition replaces the instance, so only
- *    `cdkd drift --revert` brings one here, where it is refused.
- *  - `Tenancy` (go-to-k/cdkd#5630): a recorded value changed to or from
- *    `default` (a removal included) replaces. A value the record lacks is
- *    compared with the live tenancy (no call when it matches, refused when
- *    not); a `dedicated` <-> `host` change is unmeasured and refused.
- *  - `PropagateTagsToVolumeOnCreation` (go-to-k/cdkd#5630, measured
- *    2026-11-04): applied at launch only; a change sends nothing.
- *  - `AdditionalInfo` (go-to-k/cdkd#5630, measured 2026-11-04): adding it
- *    to a running instance completes with no change, so a change sends
- *    nothing (EC2 refuses it at launch).
- *  - `Ipv6AddressCount`, `Ipv6Addresses` (go-to-k/cdkd#5630): create-only,
- *    like `PrivateIpAddress`. So is `NetworkInterfaces` (go-to-k/cdkd#8510),
- *    which drift reads back.
- *  - `PrivateDnsNameOptions` (go-to-k/cdkd#5630, measured 2026-11-04): see
- *    `planPrivateDnsNameOptions`; a HostnameType change stops and starts.
- *  - `LaunchTemplate` (go-to-k/cdkd#5630, measured 2026-11-06): create-only;
- *    a Version change creates a new instance.
- *  - `Volumes` (go-to-k/cdkd#5630, measured 2026-11-06): attached and
- *    detached in place; see `planInstanceVolumes`.
- *  - `LicenseSpecifications` (go-to-k/cdkd#5630): create-only; any change
- *    creates a new instance.
- *  - `SsmAssociations` (go-to-k/cdkd#5630): deleted and re-created in
- *    place; see `planInstanceSsmAssociations`.
- *  - `EnclaveOptions`, `HostResourceGroupArn` (go-to-k/cdkd#5630):
- *    create-only in the schema, unmeasured.
- *  - `Affinity`, `HostId`, `KernelId`, `RamdiskId` (go-to-k/cdkd#5630,
- *    unmeasured): a stop and a start, as CloudFormation documents; see
- *    `planInstanceStoppedMembers`.
- *  - `EbsOptimized` (go-to-k/cdkd#7023, measured 2026-11-26): in place with a
- *    stop and a start; a removal is refused here (its default depends on the
- *    instance type, and resetting it needs a stop). See
- *    `planInstanceEbsOptimized`.
- *
- * A member is CHANGED per the engine's `changedProperties` when it is set
- * (a redacted state value cannot be compared to a resolved one), else per
- * the two bags. A member is REMOVED per `removedProperties`, else per the
- * two bags; `drift --revert` names none, and a key its readback lacks
- * (`UserData`) is therefore never cleared there.
- *
- * Refused before any call: a value the deploy cannot send (a
- * `{{resolve:...}}` token or the redaction mask, which a state record holds
- * in place of a secret) and a removed `InstanceType`. A stop on an
- * instance-store-backed instance is refused by
- * `prepareInstanceMemberUpdates`, also before any mutating call.
+ * Trust changedProperties over comparing bags: a redacted state value cannot be compared to a
+ * resolved one.
  */
 export function planInstanceMemberUpdates(
   this: EC2Provider,
@@ -372,13 +236,7 @@ export function planInstanceMemberUpdates(
     if (context?.changedProperties !== undefined && !context.changedProperties.has(key)) {
       return false;
     }
-    // Byte-equal sides are no change, stand-ins included (a rollback revert
-    // compares two state records redacted alike). Otherwise two equivalent
-    // values are no change unless one is a stand-in: a redacted record
-    // cannot say whether the value behind it moved.
     if (isDeepStrictEqual(before, after)) {
-      // Two stand-ins alike on a rollback revert: whether the value behind
-      // them moved is unknowable, so the member keeps its live value; say so.
       if (context?.replayingState === true && isRecordedStandIn(after)) {
         this.logger.warn(
           safeMsg`${logicalId} (${resourceType}): both sides of the rollback record ${key} as a stand-in (an unresolved {{resolve:...}} reference or the redaction mask), so cdkd cannot tell whether it changed; the rollback leaves ${key} at its current AWS value.`
@@ -389,9 +247,6 @@ export function planInstanceMemberUpdates(
     const comparable = !isRecordedStandIn(before) && !isRecordedStandIn(after);
     return !(comparable && same(before, after));
   };
-  // A stand-in cannot be sent. A forward update refuses it; a rollback
-  // revert (a state record on one side) keeps that member's live value
-  // and warns, so the revert of the other members still runs.
   const standInSkips = (key: string): boolean => {
     if (!isRecordedStandIn(properties[key])) return false;
     if (context?.replayingState === true) {
@@ -410,7 +265,6 @@ export function planInstanceMemberUpdates(
     );
   };
 
-  // InstanceType: a removal fails in CloudFormation.
   // cfn-verdict: ec2-instance-type-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (changed('InstanceType', (a, b) => a === b)) {
     if (properties['InstanceType'] === undefined) {
@@ -437,11 +291,6 @@ export function planInstanceMemberUpdates(
     }
   }
 
-  // INSTANCE_CREATE_ONLY_SENT (CpuOptions, HibernationOptions,
-  // PlacementGroupName, PrivateIpAddress, ...; go-to-k/cdkd#5630): the engine replaces the instance on a
-  // change, as CloudFormation does, and only `cdkd drift --revert` brings
-  // one here. None changes on a running instance, so the update is refused
-  // before any call rather than reported as reverted.
   const createOnlyChanged = INSTANCE_CREATE_ONLY_SENT.filter((key) =>
     changed(key, (a, b) => sameInstanceCreateOnlySent(key, a, b))
   );
@@ -455,8 +304,6 @@ export function planInstanceMemberUpdates(
     );
   }
 
-  // Tenancy (go-to-k/cdkd#5630; `instanceTenancyChangeReplaces` decides
-  // which changes the engine replaces for).
   if (changed('Tenancy', (a, b) => a === b) && !standInSkips('Tenancy')) {
     const before = previousProperties['Tenancy'];
     const after = properties['Tenancy'];
@@ -472,9 +319,6 @@ export function planInstanceMemberUpdates(
       );
     }
     if (before == null && typeof after === 'string') {
-      // The record lacks it: an earlier cdkd under --prefer-sdk-route
-      // dropped a declared Tenancy, so AWS may already hold this value.
-      // Checked against the live tenancy before any mutating call.
       plan.tenancyAddition = { value: after, replaying: context?.replayingState === true };
     } else if (
       typeof before === 'string' &&
@@ -482,11 +326,6 @@ export function planInstanceMemberUpdates(
       before !== 'default' &&
       after !== 'default'
     ) {
-      // UNMEASURED: a change between two non-default tenancies
-      // (dedicated <-> host) needs a Dedicated Host to measure.
-      // CloudFormation may apply it in place (a stop and
-      // ModifyInstancePlacement) rather than replace, so cdkd neither
-      // replaces nor applies it.
       if (context?.replayingState === true) {
         this.logger.warn(
           safeMsg`${logicalId} (${resourceType}): the rollback would change Tenancy ${before} -> ${after}, which cdkd does not apply; the instance keeps its current tenancy.`
@@ -501,17 +340,10 @@ export function planInstanceMemberUpdates(
         );
       }
     } else if (context?.replayingState === true) {
-      // A rollback revert: a record that adopted Tenancy on the failed
-      // deploy carries it on the previous side and not on the desired one,
-      // so the revert reads it as a removal. Leave the tenancy and revert
-      // the other members.
       this.logger.warn(
         safeMsg`${logicalId} (${resourceType}): the rollback would change Tenancy (${before === undefined ? 'unset' : before} -> ${after === undefined ? 'unset' : after}), which needs a new instance; the instance keeps its current tenancy.`
       );
     } else {
-      // To or from `default`, or a removal: the engine replaces the instance,
-      // as CloudFormation does, so only `cdkd drift --revert` (or a direct
-      // call) brings one here. No call changes it on a running instance.
       throw refusedBeforeApplying(
         new ResourceUpdateNotSupportedError(
           resourceType,
@@ -544,11 +376,6 @@ export function planInstanceMemberUpdates(
     standInSkips
   );
 
-  // InstanceInitiatedShutdownBehavior (go-to-k/cdkd#5630): changed in place
-  // with no interruption, both ways. A removal arrives as the `stop` from
-  // `removalDefaults` (go-to-k/cdkd#8006: EC2's default, set on a running
-  // instance, measured 2026-12-10); a removal handed over without it (a
-  // caller-set `removedProperties` with nothing injected) means the same.
   if (
     changed('InstanceInitiatedShutdownBehavior', (a, b) => a === b) &&
     !standInSkips('InstanceInitiatedShutdownBehavior')
@@ -560,12 +387,6 @@ export function planInstanceMemberUpdates(
     );
   }
 
-  // SourceDestCheck (go-to-k/cdkd#5630): CloudFormation changes it in place
-  // with no interruption, and a removal sets it back to `true` (measured
-  // us-east-1, 2026-11-04); the engine hands a removal over as the `true`
-  // from `removalDefaults`, and a direct call's bare removal means the same.
-  // An absent side is the default `true`; a malformed one is no boolean, so
-  // it never compares equal to a readable side and reaches the refusal.
   const sourceDestCheckOf = (v: unknown): boolean | undefined =>
     v === undefined ? true : coerceCfnBoolean(v);
   if (
@@ -607,7 +428,7 @@ export function planInstanceMemberUpdates(
     standInSkips
   );
 
-  // UserData: a removal clears it.
+  // A removed UserData must be cleared on the instance: plan empty bytes, do not skip it.
   if (changed('UserData', (a, b) => a === b)) {
     const userData = properties['UserData'];
     if (userData === undefined) {
@@ -623,16 +444,10 @@ export function planInstanceMemberUpdates(
           )
         );
       }
-      // CloudFormation's UserData is base64 text. ModifyInstanceAttribute's
-      // blob is the RAW bytes (the SDK base64-encodes it on the wire), so the
-      // template value is decoded once here; sending its text would store
-      // base64 as the user data.
       plan.userData = new Uint8Array(Buffer.from(userData, 'base64'));
     }
   }
 
-  // IamInstanceProfile: compared by profile name (state carries the
-  // template's name, a drift readback the ARN).
   if (changed('IamInstanceProfile', (a, b) => instanceProfileKey(a) === instanceProfileKey(b))) {
     if (properties['IamInstanceProfile'] === undefined) {
       plan.profile = { kind: 'remove' };
@@ -652,7 +467,6 @@ export function planInstanceMemberUpdates(
     }
   }
 
-  // SecurityGroupIds: compared as sets (the readback's order is AWS's).
   if (changed('SecurityGroupIds', (a, b) => sameStringSet(a, b))) {
     const groups = properties['SecurityGroupIds'];
     if (groups === undefined) {
@@ -679,13 +493,6 @@ export function planInstanceMemberUpdates(
     }
   }
 
-  // go-to-k/cdkd#6754: `SecurityGroups` (group NAMES) is create-only in the
-  // schema, so the engine replaces the instance for a template change and only
-  // `cdkd drift --revert` brings one here. When `SecurityGroupIds` changes in
-  // the same update (an observed baseline holds both), its
-  // ModifyInstanceAttribute sets the same groups by id; otherwise nothing here
-  // can apply the names, so the update is refused before any call rather than
-  // reported as reverted.
   if (
     plan.securityGroups === undefined &&
     changed('SecurityGroups', (a, b) => sameStringSet(a, b))
@@ -699,13 +506,6 @@ export function planInstanceMemberUpdates(
     );
   }
 
-  // BlockDeviceMappings: only a DeleteOnTermination-only change reaches an
-  // in-place update; anything else the replacement rule routes away, and
-  // what is left here (a readback bag, a direct call) has no API. An omitted
-  // member is never sent as a default (go-to-k/cdkd#7905). A drift revert
-  // pairs by device the read as its comparison sees it (`revertRead`) and
-  // the baseline, and sets a flag true only on the identity of the volume
-  // the drift read found (go-to-k/cdkd#8463, `withholdUnprovenArming`).
   const beforeBdm = previousProperties['BlockDeviceMappings'];
   const afterBdm = properties['BlockDeviceMappings'];
   if (revertRead === false) plan.deleteOnTerminationWithheld = unreadVolumeReason();
@@ -766,23 +566,6 @@ export function planInstanceMemberUpdates(
   return plan;
 }
 
-/**
- * go-to-k/cdkd#5630: plan an `Affinity`, `HostId`, `KernelId` or `RamdiskId`
- * change. The schema leaves all four mutable, and CloudFormation's
- * documentation marks each "Update requires: Some interruptions": EC2 changes
- * them only on a stopped instance, so they go out in the stop -> modify ->
- * start window an InstanceType change takes (ModifyInstancePlacement for
- * Affinity / HostId, ModifyInstanceAttribute Kernel / Ramdisk for the
- * others).
- *
- * UNMEASURED against CloudFormation: Affinity and HostId need a Dedicated
- * Host, and KernelId / RamdiskId a paravirtual AMI, which current instance
- * types cannot launch. cdkd follows the documented update behavior.
- *
- * A removal is refused before any call (a rollback revert keeps the live
- * value and warns): EC2 has no call that clears a kernel, a RAM disk or a
- * host, and what CloudFormation does on a removal is not documented.
- */
 export function planInstanceStoppedMembers(
   this: EC2Provider,
   logicalId: string,
@@ -816,7 +599,6 @@ export function planInstanceStoppedMembers(
     if (standInSkips(key)) continue;
     const refusal = instanceIdMemberRefusal(properties, key, resourceType);
     if (refusal !== undefined) {
-      // A rollback revert keeps the live value, as for every member.
       if (context?.replayingState === true) {
         this.logger.warn(
           safeMsg`${logicalId} (${resourceType}): ${refusal}; the rollback leaves ${key} at its current AWS value.`
@@ -840,20 +622,6 @@ export function planInstanceStoppedMembers(
   }
 }
 
-/**
- * go-to-k/cdkd#5630: plan an `SsmAssociations` change. CloudFormation
- * (measured us-east-1) completes only "absent -> one entry" in place; a
- * parameter change, a document change and a removal all fail the update
- * after its handler has deleted the association. cdkd applies them in place
- * instead (a deliberate deviation, see `applyInstanceSsmAssociationChange`):
- * delete the recorded association, then create the desired one.
- *
- * Refused before any call, on every path: a malformed desired list (read as
- * empty it would delete the association) and the shapes AWS refuses every
- * time (two or more entries, an entry with no `IamInstanceProfile`). A
- * desired stand-in parameter is refused on a forward update and keeps the
- * live association on a rollback revert, like every other member.
- */
 export function planInstanceSsmAssociations(
   this: EC2Provider,
   logicalId: string,
@@ -884,10 +652,6 @@ export function planInstanceSsmAssociations(
   const recorded = previousProperties['SsmAssociations'];
   const recordedUsable = instanceSsmAssociationsRefusal(recorded, resourceType) === undefined;
   const previous = recordedUsable ? instanceSsmAssociationEntries(recorded) : [];
-  // An unreadable record: which association is this resource's is
-  // unknowable, so none is deleted (an instance takes one document, and
-  // Systems Manager's own refusal then names a leftover one).
-  // `applyInstanceSsmAssociationChange` warns, naming the remedy.
   plan.ssmAssociation = {
     documentNames: previous.map((e) => e.DocumentName),
     recordUnreadable: !recordedUsable,
@@ -895,20 +659,6 @@ export function planInstanceSsmAssociations(
   };
 }
 
-/**
- * go-to-k/cdkd#5630: plan a `Volumes` change. What CloudFormation does,
- * MEASURED (us-east-1, 2026-11-06, a t3.nano): adding an entry attaches the
- * volume, removing one detaches it, a Device change detaches the volume and
- * attaches it at the new device, and removing the property detaches every
- * volume it listed, all on the same running instance. Entries compare as
- * `{ Device, VolumeId }` pairs, in any order.
- *
- * A malformed desired list is refused on every path, a rollback replay too:
- * read as empty it would detach every volume the record lists. A malformed
- * RECORDED list only hides what to detach, so the declared volumes are
- * attached (an attach finding the volume already here is a no-op) and none
- * is detached, with a warning.
- */
 export function planInstanceVolumes(
   this: EC2Provider,
   logicalId: string,
@@ -953,7 +703,6 @@ export function planInstanceVolumes(
   if (detach.length > 0 || attach.length > 0) plan.volumes = { detach, attach };
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const instanceUpdateMethods = {
   updateInstance,
   updateInstanceSecurityProps,

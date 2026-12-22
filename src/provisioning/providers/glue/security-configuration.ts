@@ -29,7 +29,6 @@ import { buildEncryptionConfiguration, mapEncryptionConfigurationToCfn } from '.
 import { securityConfigurationReadResourceAbsence } from './absence.js';
 import { SECURITY_CONFIGURATION_KEYS } from './readback-keys.js';
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function securityConfigurationWrapMaskedError(
   this: GlueSecurityConfigurationProvider,
   mask: MaskerFn,
@@ -50,7 +49,6 @@ export function securityConfigurationGetClient(
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function securityConfigurationGetCreateClient(
   this: GlueSecurityConfigurationProvider
 ): GlueClient {
@@ -58,7 +56,6 @@ export function securityConfigurationGetCreateClient(
   return this.createClient as GlueClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function securityConfigurationCreatePreflight(
   this: GlueSecurityConfigurationProvider,
   logicalId: string,
@@ -95,7 +92,6 @@ export async function securityConfigurationCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -116,8 +112,6 @@ export async function securityConfigurationCreate(
     await this.getCreateClient().send(
       new CreateSecurityConfigurationCommand({
         Name: name,
-        // Read off the bag here (the pre-flight refused an absent one), where
-        // `gen-nested-key-coverage` follows its nested keys.
         EncryptionConfiguration: buildEncryptionConfiguration(
           properties['EncryptionConfiguration'] as Record<string, unknown>
         ),
@@ -152,14 +146,8 @@ export async function securityConfigurationUpdate(
   _previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#2613: this update sends nothing, but the refusal below is a
-  // `ResourceUpdateNotSupportedError`, which `update-in-place.ts` turns into a
-  // DELETE + CREATE under `--replace`. The physical id is the configuration
-  // NAME, so with a client in another region than the state record that
-  // replacement would act on a same-named configuration cdkd does not manage.
-  // Refused first, so the error names the region rather than steering toward
-  // a replacement. The client's region is resolved only when there is one to
-  // compare with.
+  // Check the region first: under --replace the refusal below becomes DELETE + CREATE of a
+  // same-named configuration elsewhere.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -168,11 +156,6 @@ export async function securityConfigurationUpdate(
     physicalId,
     'pre-update'
   );
-  // SecurityConfiguration is immutable per AWS — no `UpdateSecurity*`
-  // command exists. `cdkd drift --revert` and replacement-detection
-  // both end up here; the latter expects the CREATE→DELETE replacement
-  // layer to handle it. Surface the error so revert reports a clean
-  // "could not revert" outcome instead of silently succeeding.
   throw new ResourceUpdateNotSupportedError(
     resourceType,
     logicalId,
@@ -189,11 +172,8 @@ export async function securityConfigurationDelete(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting Glue SecurityConfiguration ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would delete a same-named
-  // security configuration cdkd does not manage. Refuse before any call,
-  // not only on NotFound; the client's region is resolved only when there
-  // is one to compare with.
+  // The physical id is a NAME: check the region before any call, or a same-named configuration
+  // elsewhere gets deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -228,9 +208,8 @@ export async function securityConfigurationDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFoundException` in a message as already deleted; only the typed
+    // not-found above means gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -248,19 +227,7 @@ export async function securityConfigurationGetAttribute(
   return undefined;
 }
 
-/**
- * Read AWS-current SecurityConfiguration shape via
- * `GetSecurityConfiguration`. Always emits the three CFn-modeled
- * sub-configs (`S3Encryptions: []`, `CloudWatchEncryption: {}`,
- * `JobBookmarksEncryption: {}`) per PR #145 even when AWS reports
- * nothing — closes the "console-side encryption enable on a previously
- * default config" detection gap on the v3 baseline.
- *
- * `DataQualityEncryption` is silently dropped: the CFn schema for
- * `AWS::Glue::SecurityConfiguration` does not model it, so surfacing it
- * would fire false drift on every clean run for a key cdkd state can
- * never carry.
- */
+/** DataQualityEncryption is not in the CFn schema, so reading it back would be false drift. */
 export async function securityConfigurationReadCurrentState(
   this: GlueSecurityConfigurationProvider,
   physicalId: string,
@@ -301,21 +268,10 @@ export async function securityConfigurationImport(
     }
   }
 
-  // Nothing left to look up. SecurityConfiguration is not taggable at all
-  // (the type has no ARN to hand to `GetTags`), so it never had even the
-  // now-removed `aws:cdk:path` walk to fall back on — and without an
-  // explicit name there is no other key to match a candidate against.
-  // Import users must pass `--resource <logicalId>=<name>` for this type.
-  //
-  // This previously paginated all of `GetSecurityConfigurations` into a
-  // loop whose body was an explicit no-op, burning a full listing on every
-  // call to reach the same `null` (issue #1134).
   return null;
 }
 
-/** Installed on the provider's prototype (`installMethods`). */
 export const securityConfigurationMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => SECURITY_CONFIGURATION_KEYS,
   refuseCreate: securityConfigurationCreatePreflight,
   readResourceAbsence: securityConfigurationReadResourceAbsence,

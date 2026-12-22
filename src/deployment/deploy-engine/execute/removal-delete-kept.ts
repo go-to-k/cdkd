@@ -1,19 +1,6 @@
 /**
- * A template-removal DELETE that fails, kept instead of failing the deploy
- * (go-to-k/cdkd#6969).
- *
- * CloudFormation deletes a removed resource in its cleanup phase: a refused
- * delete there is `DELETE_FAILED`, the update stays applied and the stack ends
- * `UPDATE_COMPLETE`. So the deploy keeps the record (the next deploy retries the
- * delete, as it does a skipped one), counts it under `deleteSkipped` (exit 2)
- * and leaves every other change applied. Everything the kept resource depends
- * on is kept with it rather than deleted from under it, as `cdkd destroy` keeps
- * a failed delete's dependencies (go-to-k/cdkd#5670).
- *
- * go-to-k/cdkd#7209: the removal deletes run in the cleanup pass, once the
- * deploy succeeded, and CloudFormation neither cancels a cleanup nor rolls a
- * failed one back. So an interrupt or a fired `--resource-timeout` keeps the
- * removal too: nothing is rolled back, and the next deploy retries it.
+ * A failed removal delete keeps the record and what it depends on; it never fails or rolls back
+ * the deploy.
  */
 import type { DeployEngine, ProvisionCounts } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState } from '../../../types/state.js';
@@ -25,25 +12,14 @@ import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { formatResourceLine } from '../../../utils/resource-line.js';
 
 export class RemovalDeletesKept {
-  /** Kept logical id -> the failed delete that keeps it (itself for that one). */
   private readonly keptBy = new Map<string, string>();
 
-  /**
-   * @param heldForOldCopies go-to-k/cdkd#7204: each removed resource an old
-   *   copy kept for a consumer (go-to-k/cdkd#7017) uses, to that old copy. Its
-   *   delete is not sent: AWS would refuse it while the old copy uses it.
-   */
   constructor(heldForOldCopies: ReadonlyMap<string, string> = new Map()) {
     this.heldForOldCopies = heldForOldCopies;
   }
 
   private readonly heldForOldCopies: ReadonlyMap<string, string>;
 
-  /**
-   * Keeps a removed resource before its delete is sent, when a held old copy
-   * uses it (`keepHeld`) or a resource whose delete had to come first was kept
-   * (`keepBlocked`). Answers whether it was kept.
-   */
   keepUnsent(
     engine: DeployEngine,
     node: {
@@ -68,12 +44,6 @@ export class RemovalDeletesKept {
     return true;
   }
 
-  /**
-   * Keep `logicalId`, a removed resource `oldCopy` uses, without sending its
-   * delete: a stack importing this stack's outputs still names the old copy
-   * (go-to-k/cdkd#7204). Counted and warned like a failed delete, so what it
-   * uses is kept with it.
-   */
   private keepHeld(
     engine: DeployEngine,
     logicalId: string,
@@ -104,14 +74,6 @@ export class RemovalDeletesKept {
     });
   }
 
-  /**
-   * Keep `logicalId` after its template-removal delete threw `error`.
-   * `provisionResource` already printed it and recorded `RESOURCE_FAILED`;
-   * this adds the warning and the count. The state record is still in
-   * `resources`: the delete threw before it dropped it. A delete AWS refused
-   * for the resource's deletion protection says so (go-to-k/cdkd#7635): the
-   * retry the warning promises fails the same way while the flag is on.
-   */
   keepFailure(
     engine: DeployEngine,
     logicalId: string,
@@ -135,10 +97,6 @@ export class RemovalDeletesKept {
     );
   }
 
-  /**
-   * The failed delete keeping this resource, when one of the resources whose
-   * delete had to come first (`dependencies`, its dependents) was kept.
-   */
   private blockerOf(dependencies: Iterable<string>): string | undefined {
     for (const dependency of dependencies) {
       const blocker = this.keptBy.get(dependency);
@@ -147,7 +105,6 @@ export class RemovalDeletesKept {
     return undefined;
   }
 
-  /** Keep `logicalId` untouched because `blocker`'s delete failed. */
   private keepBlocked(
     engine: DeployEngine,
     logicalId: string,
@@ -180,12 +137,6 @@ export class RemovalDeletesKept {
   }
 }
 
-/**
- * go-to-k/cdkd#7209: keep removed resources whose delete was never sent, for
- * `why`: each is warned about, recorded as `RESOURCE_SKIPPED` and answered in
- * the count (`deleteSkipped`, exit 2). Their records stay, and the next deploy
- * deletes them.
- */
 export function keepRemovalsUnsent(
   engine: DeployEngine,
   stackName: string,

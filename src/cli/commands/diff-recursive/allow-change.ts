@@ -19,7 +19,6 @@ import type { DiffTreeNode, StackDiffResult } from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/** Keep the original changes inside the same closure for both security and allowance checks. */
 export function changeChecks(
   stackName: string,
   changes: ReadonlyMap<string, ResourceChange>,
@@ -48,8 +47,6 @@ export function changeChecks(
       const path = constructPathOf(template, id) ?? recorded;
       return typeof path === 'string' ? shownName(shortConstructPath(path)) : undefined;
     },
-    // Both tables pass through the node's provenance checks. References
-    // in a remaining row still have to account for pre-approved updates.
     securityDiff: (allowance) =>
       allowance
         ? diffSecurity({
@@ -61,9 +58,6 @@ export function changeChecks(
     checkChanges: (allowance, check, checkedChildren) => {
       allowance.recordResources(records, template);
       const { changes: remaining, allowed } = project(allowance, check);
-      // go-to-k/cdkd#8589: as the deploy's approval does, an update of a
-      // nested-stack row stands for its child's changes, which the child's
-      // own node checks. Its Outputs may still read the child's.
       const counted =
         check === 'any-change' && checkedChildren?.size
           ? remaining.filter((change) => !standsForCheckedChild(change, checkedChildren, records))
@@ -78,8 +72,6 @@ export function changeChecks(
           ...(row.property !== undefined && { property: shownName(row.property) }),
         })),
         hasResourceChanges: counted.length > 0,
-        // A failed Outputs preview can omit a whole section when the raw
-        // plan already contains a change. Keep that signal after filtering.
         outputsUncertain:
           check === 'any-change' &&
           (allowed.length > 0 || counted.length < remaining.length) &&
@@ -95,7 +87,6 @@ export function changeChecks(
   };
 }
 
-/** The deploy asks a nested child about the changes of a row like this one. */
 function standsForCheckedChild(
   change: ResourceChange,
   checked: ReadonlySet<string>,
@@ -104,7 +95,6 @@ function standsForCheckedChild(
   return (
     change.changeType === 'UPDATE' &&
     change.resourceType === NESTED_STACK_TYPE &&
-    // A row whose recorded type differs replaces another resource.
     Object.hasOwn(records, change.logicalId) &&
     records[change.logicalId]?.resourceType === NESTED_STACK_TYPE &&
     !change.attributeChanges?.length &&
@@ -112,7 +102,6 @@ function standsForCheckedChild(
   );
 }
 
-/** The nested-stack rows whose child is a node of this diff tree. */
 function checkedChildrenOf(node: DiffTreeNode): Set<string> {
   const prefix = `${node.stackName}~`;
   return new Set(
@@ -122,7 +111,6 @@ function checkedChildrenOf(node: DiffTreeNode): Set<string> {
   );
 }
 
-/** Visit every selected node before warning about unmatched CLI rules. */
 export function checkAllowedChanges(
   nodes: DiffTreeNode[],
   allowance: ChangeAllowance,

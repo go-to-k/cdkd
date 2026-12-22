@@ -221,10 +221,8 @@ export async function applyUpdate(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Firehose delivery stream ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#8845: UpdateDestination keeps an omitted member, so a revert
-  // names the clearing value of each member set outside cdkd. Its previous
-  // side is the live read. Never on a deploy or a rollback, which keep a
-  // removed member as CloudFormation does (#1160).
+  // UpdateDestination keeps an omitted member. Only a drift revert clears one: a deploy or a
+  // rollback keeps it, as CloudFormation does.
   const properties =
     context?.desiredFromAwsReadback === true
       ? withClearedMembersForRevert(

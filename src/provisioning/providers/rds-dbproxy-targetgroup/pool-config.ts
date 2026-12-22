@@ -2,19 +2,8 @@ import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 import type { UpdateContext } from '../../../types/resource.js';
 
 /**
- * The `ConnectionPoolConfig` an update of an `AWS::RDS::DBProxyTargetGroup`
- * sends, or `undefined` to send none.
- *
- * - A declared block that changed is sent as declared.
- * - A block REMOVED from the template sends nothing: CloudFormation keeps the
- *   live pool settings (go-to-k/cdkd#7538, real A/B: MaxConnectionsPercent 50,
- *   MaxIdleConnectionsPercent 10, ConnectionBorrowTimeout 60, InitQuery and the
- *   pinning filter all read back unchanged, and CloudTrail recorded no
- *   `ModifyDBProxyTargetGroup` for the removal). cdkd used to send `{}`.
- * - Only a rollback revert sends anything for a removal: what AWS held after
- *   the RESTORED record's deploy, from its `observedProperties`
- *   (`readCurrentState` always emits the block). No snapshot, or a malformed
- *   or redacted member: send nothing and say so.
+ * A removed block sends nothing (CloudFormation keeps the live pool); only a rollback revert
+ * restores observed values.
  */
 export function connectionPoolConfigForUpdate(
   desired: unknown,

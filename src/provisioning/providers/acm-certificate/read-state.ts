@@ -20,25 +20,6 @@ import type {
 } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 
-/**
- * Read the AWS-current certificate properties in CFn-property shape.
- *
- * Coverage:
- *  - `DomainName`, `SubjectAlternativeNames`, `KeyAlgorithm` straight from
- *    `DescribeCertificate.Certificate.*`.
- *  - `RootHierarchyType` / `CertificateUsage` straight from the certificate,
- *    present for an Amazon N2 certificate only.
- *  - `CertificateTransparencyLoggingPreference` extracted from the nested
- *    `Options` field and flattened to match CFn shape.
- *  - `Tags` via `ListTagsForCertificate`, with the `aws:cdk:path` etc.
- *    auto-tags filtered out by `normalizeAwsTagsToCfn`.
- *  - `ValidationMethod` / `DomainValidationOptions` from
- *    `DescribeCertificate.Certificate.DomainValidationOptions`, compared only
- *    where the template declares them (go-to-k/cdkd#8510); see
- *    {@link declaredValidation}.
- *
- * Returns `RESOURCE_NOT_FOUND` when the cert is gone (`ResourceNotFoundException`).
- */
 export async function readCurrentState(
   this: ACMCertificateProvider,
   physicalId: string,
@@ -74,9 +55,8 @@ export async function readCurrentState(
   if (cert.Options?.Export !== undefined) {
     result['CertificateExport'] = cert.Options.Export;
   }
-  // Amazon N2 certificates only (go-to-k/cdkd#6799): ACM omits both for any
-  // other certificate, and reports CertificateUsage CLIENT_AND_SERVER_AUTH for
-  // an N2 one requested without it.
+  // ACM reports CertificateUsage CLIENT_AND_SERVER_AUTH for an N2 certificate requested without
+  // it.
   if (cert.RootHierarchyType !== undefined) result['RootHierarchyType'] = cert.RootHierarchyType;
   if (cert.CertificateUsage !== undefined) result['CertificateUsage'] = cert.CertificateUsage;
   Object.assign(result, declaredValidation(cert.DomainValidationOptions, properties));
@@ -98,17 +78,11 @@ type Bag = Record<string, unknown>;
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** A declared `ValidationMethod` the comparison can use: a plain string. */
 function declaredMethod(properties: Bag | undefined): string | undefined {
   const value = properties?.['ValidationMethod'];
   return typeof value === 'string' && !carriesDynamicReference(value) ? value : undefined;
 }
 
-/**
- * A declared `DomainValidationOptions` the comparison can use: a non-empty
- * list of objects, each naming its `DomainName` as a string, with no dynamic
- * reference anywhere in it.
- */
 function declaredOptions(properties: Bag | undefined): Bag[] | undefined {
   const value = properties?.['DomainValidationOptions'];
   if (!Array.isArray(value) || value.length === 0 || carriesDynamicReference(value)) {
@@ -119,26 +93,6 @@ function declaredOptions(properties: Bag | undefined): Bag[] | undefined {
     : undefined;
 }
 
-/**
- * go-to-k/cdkd#8510: the certificate's `ValidationMethod` and
- * `DomainValidationOptions` in CloudFormation shape, each only where the
- * template (`properties`) declares it. `DescribeCertificate` returns one
- * `DomainValidationOptions` entry per name on the certificate, each with its
- * `ValidationMethod` and `ValidationDomain` (measured, us-east-1: a
- * DNS-validated request with a declared `ValidationDomain` reads back with it,
- * an undeclared one with the domain name AWS fills in), plus status and
- * record members CloudFormation has no property for. Its `HostedZoneId` is
- * never returned: that member stays drift-unknown
- * (`ACMCertificateProvider.getDriftUnknownPaths`).
- *
- * - `ValidationMethod`: the method every entry names, when they agree.
- * - `DomainValidationOptions`: the declared entries in declared order, each
- *   matched to AWS's entry for its `DomainName` (DNS names compare without
- *   case) and carrying that entry's `ValidationDomain` only where declared.
- *   ACM refuses a request naming a domain the certificate does not hold, so
- *   a declared entry AWS does not list means the list is not populated yet
- *   (it fills in after `RequestCertificate` returns): the key is left out.
- */
 function declaredValidation(
   options: readonly DomainValidation[] | undefined,
   properties: Bag | undefined
@@ -161,14 +115,10 @@ function declaredValidation(
       );
       if (found === undefined) return out;
       const entry: Bag = { DomainName: name };
-      // A declared ValidationDomain the entry does not carry yet is not
-      // comparable, like a domain not listed yet: the key is left out.
       if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain !== 'string') {
         return out;
       }
       if (hasOwnKey(want, 'ValidationDomain') && typeof found.ValidationDomain === 'string') {
-        // Compared without case, as DomainName is: the declared spelling of
-        // the same name is kept.
         const declared = want['ValidationDomain'];
         entry['ValidationDomain'] =
           typeof declared === 'string' &&
@@ -184,27 +134,8 @@ function declaredValidation(
 }
 
 /**
- * go-to-k/cdkd#8510: `baseline` completed at `ValidationMethod` /
- * `DomainValidationOptions` with the template's value where the baseline
- * lacks the key, the template declares a usable value, and the readback
- * (`aws`) holds one. A baseline captured before the read returned them lacks
- * both, and so does one captured while AWS had not yet listed the
- * certificate's validation entries; drift compares no top-level key the
- * baseline lacks. Both are fixed at request time (no ACM call changes either),
- * so the declared value is what the certificate was requested with.
- *
- * The other way round, a key the readback lacks leaves the baseline too: the
- * read leaves one out only where it cannot compare it (the template does not
- * declare it usably, or ACM has not listed every declared domain yet), so a
- * baseline holding it (the template itself, on a record with no capture) is
- * not reported as a removal.
- *
- * Each `DomainValidationOptions` entry's `HostedZoneId` leaves the baseline:
- * `DescribeCertificate` never returns it, so the read cannot compare it. It is
- * stripped here rather than declared drift-unknown, because a declared
- * unknown nested write-only member is what `drift --revert` fills in from the
- * template and announces, and ACM's update never sends the list. Returns
- * `baseline` by identity when nothing applies; never mutates it.
+ * HostedZoneId is never returned; strip it here, not as drift-unknown, or `drift --revert` would
+ * fill it from the template.
  */
 function withValidationBaseline(
   resourceType: string,
@@ -233,7 +164,6 @@ function withValidationBaseline(
   return withoutHostedZoneIds(out);
 }
 
-/** `bag` with no `HostedZoneId` in its `DomainValidationOptions` entries; identity when none holds one. */
 function withoutHostedZoneIds(bag: Bag): Bag {
   const options = bag['DomainValidationOptions'];
   if (!Array.isArray(options) || !options.some((o) => isBag(o) && hasOwnKey(o, 'HostedZoneId'))) {
@@ -248,7 +178,6 @@ function withoutHostedZoneIds(bag: Bag): Bag {
   return { ...bag, DomainValidationOptions: stripped };
 }
 
-/** `ACMCertificateProvider.canonicalizeDriftPair`: the baseline completed and stripped, the readback as read. */
 export function canonicalizeDriftPair(
   this: ACMCertificateProvider,
   resourceType: string,
@@ -262,12 +191,6 @@ export function canonicalizeDriftPair(
   });
 }
 
-/**
- * Adopt an existing certificate into cdkd state.
- *
- * Lookup order:
- *  1. `--resource` override (must be an ARN — ACM has no other unique id).
- */
 export async function importImpl(
   this: ACMCertificateProvider,
   input: ResourceImportInput
@@ -275,9 +198,6 @@ export async function importImpl(
   if (input.knownPhysicalId) {
     const arn = input.knownPhysicalId;
     if (!arn.startsWith('arn:')) {
-      // Names the `--resource` flag, so the logical id and the supplied id
-      // are shown only when plain (go-to-k/cdkd#4273): inside cdkd's own
-      // `'...'`, a `'` in the id closed the quote and the rest ran when pasted.
       throw new Error(
         `--resource override for ${logicalIdShown(input.logicalId)} must be an ARN (got ${isPlainImportValue(arn) ? `'${arn}'` : VALUE_NOT_SHOWN}). ACM certificates have no human-readable physical id.`
       );
@@ -291,10 +211,6 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a
-  // certificate reaching here needs an explicit `--resource` override.
+  // No aws:cdk:path tag lookup: AWS rejects aws:-prefixed tag writes, so the tag never exists.
   return null;
 }

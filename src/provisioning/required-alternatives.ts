@@ -1,82 +1,19 @@
 /**
- * Pre-flight rule: a property block whose members are ALTERNATIVES — "declare
- * exactly one of" (a schema `oneOf` whose arms each `require` a member set) or
- * "declare at least one of" (`anyOf`), at ANY depth (issue
- * [#7942](https://github.com/go-to-k/cdkd/issues/7942)).
- *
- * The nested and at-least-one twin of {@link ./mutually-exclusive-properties},
- * which covers top-level "at most one" only. CloudFormation refuses a block that
- * matches no alternative; a provider that cannot build such a block used to drop
- * it and report success (`AWS::AutoScaling::AutoScalingGroup.LaunchTemplate`
- * with only `Version`), or forwarded it for the service to refuse after earlier
- * writes had landed. Same layer as {@link ./nested-required} and for the same
- * reason: pre-flight runs on every deploy, not only when the provider is called.
- *
+ * Refuse only what CloudFormation was measured to refuse; a schema `oneOf` alone is not proof, and
+ * any doubt passes.
  * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
- *
- * ## Refuse only what CloudFormation refuses
- *
- * Every rule in {@link REQUIRED_ALTERNATIVES} was MEASURED. A schema `oneOf` is
- * not proof by itself: an `AWS::ElasticLoadBalancingV2::Listener` action's
- * `AuthenticateOidcConfig` declaring neither `anyOf` member passed early
- * validation. `tests/unit/provisioning/required-alternatives-coverage.test.ts`
- * holds every schema combinator of a registered type to this table or to its
- * unmeasured list, so a schema refresh adding one fails until it is measured.
- *
- * - "None": refused when NO arm can be satisfied. A member behind an unresolved
- *   intrinsic, or `null`, may still resolve to a value, so it counts as
- *   possibly present — every doubt passes.
- * - "Several": refused only for a rule whose two-arm case was measured
- *   (`refuseSeveral`), and only when two or more arms are satisfied by
- *   members with concrete values.
- * - A block that is absent, or is itself an unresolved intrinsic, is skipped,
- *   as is everything below an intrinsic on the path. Arrays are transparent.
- *
- * ## No override flag, by design
- *
- * The violation is in the TEMPLATE, CloudFormation rejects it too, and the
- * remedy (declare one alternative) is always available.
- *
  * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
  */
 import { hasOwnKey } from '../utils/own-keys.js';
 
-/** One block whose arms are alternatives. */
 export interface RequiredAlternativesRule {
-  /** Dotted path of the block, arrays transparent; `''` is the resource's own properties. */
+  /** Dotted path, arrays transparent; `''` means the resource's own properties. */
   readonly path: string;
-  /** Each arm lists the members that must ALL be present for it to match, sorted. */
   readonly arms: readonly (readonly string[])[];
-  /** Two or more satisfied arms were measured to be refused too ("exactly one"). */
   readonly refuseSeveral: boolean;
 }
 
-/**
- * Measurement for every schema-derived row (#7942, 2026-12-10, us-west-2): a
- * CREATE change set per block, refused by early validation
- * (`AWS::EarlyValidation::PropertyValidation`) with "Required property [X] not
- * found" naming every arm for the none-case, and "2 subschemas matched instead
- * of one" or "Unsupported property [X]" for the two-arm case. A row with
- * `refuseSeveral: false` on a `oneOf` had an inconclusive two-arm probe.
- *
- * The AutoScalingGroup rows are not in the schema (its `LaunchTemplateSpecification`
- * says "not both" only in prose): a `{Version}`-only block was refused by
- * CloudFormation at UPDATE execution ("Exactly one of LaunchTemplateId and
- * LaunchTemplateName must be specified") at each path; the two-arm case was not
- * measured.
- *
- * Route53 RecordSet `GeoProximityLocation` sits under a definition the
- * registry schema declares but no property reaches (fixture section
- * `orphanRequiredAlternatives`, #7953). Measured 2026-12-10 in us-east-1, one
- * CREATE change set per case, none executed: `{Bias: 10}` was refused at early
- * validation naming all three arms ("Required property [AWSRegion] /
- * [LocalZoneGroup] / [Coordinates] not found"); `AWSRegion` + `LocalZoneGroup`
- * and `AWSRegion` + `Coordinates` were each refused there too (naming the
- * remaining arm), while `AWSRegion` alone and `LocalZoneGroup` alone were
- * `CREATE_COMPLETE`.
- *
- * cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006)
- */
+/** cfn-verdict: required-alternatives (dated in scripts/cfn-verdicts.ts, #8006) */
 export const REQUIRED_ALTERNATIVES: ReadonlyMap<string, readonly RequiredAlternativesRule[]> =
   new Map<string, readonly RequiredAlternativesRule[]>([
     [
@@ -261,19 +198,14 @@ export const REQUIRED_ALTERNATIVES: ReadonlyMap<string, readonly RequiredAlterna
     ],
   ]);
 
-/** One block matching no alternative, or (for a `refuseSeveral` rule) more than one. */
 export interface RequiredAlternativesViolation {
   readonly resourceType: string;
-  /** Where the block sits, array elements indexed (`Overrides[0].LaunchTemplateSpecification`); `''` = top level. */
   readonly path: string;
   readonly rule: RequiredAlternativesRule;
-  /** `none`: no arm matches. `several`: these arms all match. */
   readonly kind: 'none' | 'several';
-  /** For `several`, the arms that matched. */
   readonly matched: readonly (readonly string[])[];
 }
 
-/** A single-key `Ref` / `Fn::*` object: an intrinsic pre-flight cannot resolve. */
 function isUnresolvedIntrinsic(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const keys = Object.keys(value);
@@ -289,7 +221,6 @@ function isConcreteObject(value: unknown): value is Record<string, unknown> {
   );
 }
 
-/** Check one block; `display` is its indexed path. */
 function checkBlock(
   resourceType: string,
   rule: RequiredAlternativesRule,
@@ -311,10 +242,6 @@ function checkBlock(
   }
 }
 
-/**
- * Find every block of this resource that violates a rule. `rules` defaults to
- * the type's {@link REQUIRED_ALTERNATIVES} row; tests pass their own.
- */
 export function findRequiredAlternativesViolations(
   resourceType: string,
   templateProperties: Record<string, unknown> | undefined,
@@ -345,7 +272,6 @@ export function findRequiredAlternativesViolations(
 
 const spellArm = (arm: readonly string[]): string => arm.join(' + ');
 
-/** Render one violation as a per-resource error line. */
 export function buildRequiredAlternativesMessage(
   logicalId: string,
   violation: RequiredAlternativesViolation

@@ -3,12 +3,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * AMI context provider
- *
- * Searches for the most recent AMI matching filters.
- * CDK provider type: "ami"
- */
 export class AmiContextProvider implements ContextProvider {
   private logger = getLogger().child('AmiContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;

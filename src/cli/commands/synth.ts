@@ -32,30 +32,14 @@ import {
 } from '../../utils/assembly-path.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 
-/**
- * Count deployable resources in a synth template.
- *
- * Excludes `AWS::CDK::Metadata` (CDK-injected construct-tree marker; cdkd deploy
- * also filters this out, so the two commands stay in sync — see
- * deploy-engine.ts `validateResourceTypes` call site).
- */
 export function countDeployableResources(template: CloudFormationTemplate): number {
   return Object.values(template.Resources ?? {}).filter((r) => r.Type !== 'AWS::CDK::Metadata')
     .length;
 }
 
 /**
- * Where `cdkd synth --verbose` writes one stack's template, refusing a path
- * that leaves `outputDir` (issue
- * [#3489](https://github.com/go-to-k/cdkd/issues/3489)).
- *
- * `stackName` is the assembly manifest's own `properties.stackName`, falling
- * back to the artifact id, so it is chosen by whoever wrote the assembly — and
- * here cdkd turns such a string into a path it WRITES. A
- * `../../../..`-bearing name would put attacker-chosen JSON outside the output
- * directory, clobbering whatever `<name>.template.json` it can reach.
- *
- * Exported for unit testing.
+ * stackName comes from the assembly manifest (untrusted) and becomes a written path; refuse one
+ * that leaves outputDir.
  */
 export function resolveVerboseTemplatePath(outputDir: string, stackName: string): string {
   const resolved = resolveAssemblyPath(outputDir, `${stackName}.template.json`);
@@ -66,21 +50,13 @@ export function resolveVerboseTemplatePath(outputDir: string, stackName: string)
     );
   }
 
-  // Then ask the KERNEL, because this is the only site that creates a file.
-  //
-  // `resolveAssemblyPath` is exact for a path that fully resolves and a MODEL
-  // for one that does not (its doc comment names the `..`-inside-a-link-target
-  // edge). A write is always in the second case — the file does not exist yet
-  // — and `writeFileSync` FOLLOWS a symbolic link, so every refinement of that
-  // model is one more shape to be argued around. `lstat` ends the argument:
-  // it does not follow the link, so a symbolic link here is refused whatever
-  // it points at, dangling or not. A CDK assembly has none at this path, and a
-  // re-run over a regular file is unaffected.
+  // writeFileSync follows symlinks, so refuse any symlink (dangling too) with lstat; path
+  // resolution is only a model for a not-yet-existing file.
   let linked = false;
   try {
     linked = lstatSync(resolved.path).isSymbolicLink();
   } catch {
-    // Nothing there yet: the ordinary case for a file about to be created.
+    // Not there yet: the ordinary case.
   }
   if (linked) {
     throw new SynthesisError(
@@ -95,14 +71,6 @@ export function resolveVerboseTemplatePath(outputDir: string, stackName: string)
   return resolved.path;
 }
 
-/**
- * Synth command implementation.
- *
- * Exported for the wiring test that pins `--verbose` writing through
- * {@link resolveVerboseTemplatePath} rather than a bare `path.join`
- * (go-to-k/cdkd#3489): the guard has its own cases, but reverting the CALL
- * SITE left the suite green.
- */
 export async function synthCommand(
   stackPatterns: string[],
   options: {
@@ -124,40 +92,13 @@ export async function synthCommand(
     logger.setLevel('debug');
   }
 
-  // Issue #2410: on `cdkd synth`, stdout MEANS "the CloudFormation template"
-  // and nothing else — matching `cdk synth`, which prints only the template
-  // there and routes every log line to stderr. Unlike the issue-#2280 sites
-  // this reservation is UNCONDITIONAL: the payload has no `--json` flag to
-  // key off, so the default output contract itself moves. Claimed before the
-  // `Synthesizing CDK app...` line below and before synthesis runs at all —
-  // `app-executor.ts` re-emits the CDK app's stderr (bundling progress,
-  // warnings) at INFO, so a DEFAULT run put prose inside the document with no
-  // `--verbose` involved. This was necessary but not sufficient for
-  // `cdkd synth | yq`: the stream was clean while the DOCUMENT on it was
-  // still invalid, because `toYaml` left YAML indicator characters unquoted
-  // and a template containing `"*"` emitted a bare `- *` a parser rejects.
-  // That half is fixed too, in
-  // [#2421](https://github.com/go-to-k/cdkd/issues/2421) — `toYaml` now
-  // delegates its quoting to the `yaml` package, so the two halves together
-  // are what make the pipe work.
-  //
-  // Accepted consequence, stated because it is a real behavior change rather
-  // than an oversight: in the MULTI-stack case nothing at all is written to
-  // stdout (the template is emitted only for a single stack, below) and the
-  // whole `Synthesis complete!` summary block goes to stderr. stdout on
-  // `synth` is the template or it is empty; the summary is never a payload.
-  // Lines are MOVED, not suppressed — a terminal shows exactly what it did
-  // before, and `2>&1` restores the old single-stream view.
+  // stdout is the template or empty (cdk synth parity): reserve it before synthesis, which
+  // re-emits the app's stderr at INFO.
   reserveStdoutForPayload();
 
-  // Resolve --role-arn / CDKD_ROLE_ARN before any AWS call.
-  // Issue #2065 - fold `--region` ONCE, at the boundary, so no raw spelling
-  // reaches an SDK client, an ARN segment or a state key. Rationale (and why
-  // this is per-command rather than per-consumer) in `src/cli/region-options.ts`.
   foldRegionOption(options);
   await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });
 
-  // Resolve --app from CLI, env, or cdk.json
   const app = resolveApp(options.app);
   if (!app) {
     throw new Error(
@@ -170,11 +111,9 @@ export async function synthCommand(
   logger.debug('App command:', options.app);
   logger.debug('Output directory:', options.output);
 
-  // Create synthesizer
   const synthesizer = new Synthesizer();
   const assemblyReader = new AssemblyReader();
 
-  // Synthesize CDK app
   const context = parseContextOptions(options.context);
   const synthOptions: SynthesisOptions = {
     app: options.app,
@@ -189,16 +128,8 @@ export async function synthCommand(
   const result = await synthesizer.synthesize(synthOptions);
   const { stacks: allStacks, assemblyDir } = result;
 
-  // SELECTION HAPPENS AFTER SYNTHESIS, NEVER BEFORE, and that is upstream's
-  // shape rather than a convenience (issue
-  // [#3550](https://github.com/go-to-k/cdkd/issues/3550)). Measured in
-  // `aws-cdk@2.1142.0`: `Toolkit.synth` calls `synthAndMeasure(...)` and only
-  // then `assembly.selectStacks(...)`, and the context-resolution loop in
-  // `cxapp/cloud-executable.ts` takes no selector at all — it reads
-  // `assembly.manifest.missing` for the WHOLE assembly. So a stack argument
-  // does NOT narrow which `cdk.context.json` lookups run, and narrowing
-  // synthesis here would diverge from `cdk` in a way nothing would report.
-  // Every selected stack, two sharing a physical name included (#5176).
+  // Synthesize every stack and select afterwards (cdk parity): a stack argument must not narrow
+  // cdk.context.json lookups.
   const selected =
     stackPatterns.length > 0
       ? matchStacks(allStacks, stackPatterns, { dedupe: 'identity' })
@@ -208,56 +139,27 @@ export async function synthCommand(
   }
   const stacks = selected;
 
-  // CDK CLI parity (issue #1228): surface Annotations messages — print
-  // warnings/infos, refuse to emit a template when any stack carries an
-  // error annotation (`cdk synth` fails with "Found errors" too).
-  // #1230: `--strict` also fails on warnings; `--ignore-errors` never fails.
   processStackMessages(stacks, logger, {
     strict: options.strict === true,
     ignoreErrors: options.ignoreErrors === true,
   });
-  // A failed lookup no stack carries as an annotation (a construct reading the
-  // context itself) is invisible to the check above: refuse it here, whatever
-  // the selection (go-to-k/cdkd#5807).
   refuseFailedLookups([], allStacks, result.failedLookups);
 
-  // Print the template to stdout when the SELECTION is one stack — not when
-  // the assembly happens to hold one. That distinction is the whole of
-  // go-to-k/cdkd#3550: the gate used to read `allStacks.length === 1`, so on a
-  // multi-stack app there was NO way to get a single template onto stdout,
-  // and the selector that would have narrowed it was refused as an excess
-  // argument. `cdk synth MyStack` prints exactly this.
   if (stacks.length === 1) {
     const template = stacks[0]!.template;
     process.stdout.write(toYaml(template));
   } else {
-    // Whenever the SELECTION is not exactly one, and listing the SELECTED
-    // ids rather than every id in the assembly. Both halves are upstream's,
-    // and both were wrong in the first draft of this: it gated the hint on
-    // "no pattern was given", so `cdkd synth 'My*'` matching three stacks
-    // printed neither a template nor a way to get one, and it listed the
-    // whole assembly, which is the wrong set to narrow from.
-    // `describeStack`, not a raw `stackName`: this prints on a NORMAL run, and
-    // `.claude/rules/layout-synthesis.md` requires an identifier in cdkd prose
-    // go through the display helper. It also renders the DISPLAY PATH, which
-    // is what upstream's own `Supply a stack id` lists and what the user has
-    // to type back.
     logger.info(
       `Supply a stack id (${stacks.map(describeStack).join(', ')}) to display its template.`
     );
   }
 
-  // Count the SELECTION against the assembly when a pattern narrowed it.
-  // `Found 1 stack(s)` on a three-stack app is false: every stack was
-  // synthesized, only one is being reported on.
   const found =
     stacks.length === allStacks.length
       ? `Found ${stacks.length} stack(s):`
       : `Found ${stacks.length} of ${allStacks.length} stack(s):`;
   logger.info(`\n${green('✓')} ${bold('Synthesis complete!')} ${found}`);
 
-  // Two Stages deployed to different regions may share a physical name; their
-  // lines name the CDK path and their `--verbose` files the region (#5176).
   const sharedNames = new Set(
     stacks.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
   );
@@ -284,9 +186,6 @@ export async function synthCommand(
   logger.info(`\nOutput: ${assemblyDir}`);
 }
 
-/**
- * Create synth command
- */
 export function createSynthCommand(): Command {
   const cmd = new Command('synth')
     .description('Synthesize CDK app to CloudFormation template')
@@ -296,7 +195,6 @@ export function createSynthCommand(): Command {
     )
     .action(withErrorHandling(synthCommand));
 
-  // Add options
   [...commonOptions, ...appOptions, ...contextOptions, ...annotationMessageOptions].forEach((opt) =>
     cmd.addOption(opt)
   );

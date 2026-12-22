@@ -1,18 +1,9 @@
-/**
- * go-to-k/cdkd#6705: how a template's user data calls `cfn-init` /
- * `cfn-signal`, by the resource each call names, for the signal receiver's
- * fail-safe candidate rule (`signal-receiver.ts`'s `signalPlanOf`).
- */
-
-/** How the template's user data calls `cfn-init` / `cfn-signal` for one resource. */
 export interface BootstrapCalls {
   signedSignal: boolean;
   signedInit: boolean;
-  /** A call naming the resource without credentials (`--role` etc.). */
   unsigned: boolean;
 }
 
-/** Every `cfn-init` / `cfn-signal` call in the template's user data, by the resource it names. */
 export function bootstrapCallsByResource(
   resources: Record<string, unknown>
 ): Map<string, BootstrapCalls> {
@@ -38,7 +29,6 @@ export function bootstrapCallsByResource(
 const TOKEN_PLACEHOLDER = '__CDKD_TOKEN__';
 const CREDENTIAL_FLAGS = new Set(['--role', '--access-key', '--credential-file', '-f']);
 
-/** Every `UserData` value in the template (instances, launch templates, launch configurations), as script text. */
 function userDataScriptsOf(resources: Record<string, unknown>): string[] {
   const out: string[] = [];
   const walk = (value: unknown, depth: number): void => {
@@ -60,7 +50,6 @@ function userDataScriptsOf(resources: Record<string, unknown>): string[] {
   return out;
 }
 
-/** The text a user-data value renders to; every unresolved reference becomes a placeholder. */
 function renderScript(value: unknown, topLevel = false): string {
   if (typeof value === 'string') {
     if (topLevel && /^[A-Za-z0-9+/=\s]+$/.test(value) && value.length >= 8) {
@@ -90,7 +79,6 @@ function renderScript(value: unknown, topLevel = false): string {
   return TOKEN_PLACEHOLDER;
 }
 
-/** The script's commands: line continuations joined, split at newlines and `;` `&&` `||` `|`. */
 function commandsOf(script: string): string[] {
   return script
     .replace(/\\\r?\n/g, ' ')
@@ -99,11 +87,6 @@ function commandsOf(script: string): string[] {
     .filter((c) => c.length > 0);
 }
 
-/**
- * A `cfn-init` / `cfn-signal` (Linux path or `.exe`) or `aws cloudformation
- * signal-resource` command: which resource it names and whether it passes
- * credentials. `undefined` for anything else, or one naming no resource.
- */
 export function parseBootstrapCall(
   command: string
 ): { kind: 'init' | 'signal'; resource: string; signed: boolean } | undefined {

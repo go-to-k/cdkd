@@ -137,7 +137,7 @@ The `imports` sibling for `Fn::GetStackOutput`: one entry per **same-account** r
 
 ## `observedBaselineRefused` (v10+)
 
-`cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused. AUTHORITY: the field's JSDoc in `src/types/state.ts`.
+`cdkd import` DECLINED an `observedProperties` baseline here, so no observed-state writer (deploy auto-refresh, `state refresh-observed`, `drift --accept` / `--revert`) may synthesize one from `properties`. `undefined` = NOT refused.
 
 `observedBaselineRefusalReason` (no bump, #3462) never appears without the marker. `'unverifiable-parameter'`: the resource reads a parameter not provably deployed at the `Default` import and deploy bind, so `updateInPlace`'s rebuild carries both, NO readback. Only a replacement / CREATE clears them, a re-import that HAD a deployed-parameter source ARM 4 did not name, or `state refresh-observed --accept-refused` judged against `--template` (#3466); `buildStackState` carries both across a re-import on an unchanged physical id. Other arms record `'incomplete-resolution'`. ABSENT (older binary, #3468) is read FAIL CLOSED via `resourcesNamingDeclaredParameter` (`src/analyzer/parameter-dependence.ts`, "yes" on an unreadable template): `stampReasonlessParameterRefusals` stamps it at deploy start, before any readback, `buildStackState` carries it; a definition naming no declared parameter clears on UPDATE. "Is a baseline refused?" tests the marker alone; the pair via `hasUnverifiableParameterRefusal`, a template-less REMEDY through `refusedBaselineRemedy` (#3465).
 

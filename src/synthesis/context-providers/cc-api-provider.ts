@@ -15,12 +15,8 @@ import {
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
 /**
- * Parse a Cloud Control resource model WITHOUT echoing it on failure (issue
- * [#5254](https://github.com/go-to-k/cdkd/issues/5254)). V8's `SyntaxError`
- * quotes a window of the model, which can hold a plaintext property value,
- * and the raw error used to reach the context provider's `error` line and the
- * error value handed back to the CDK app. The rethrow names only the type and
- * the failure's offset and size, with no cause; V8's text goes to `debug`.
+ * V8's SyntaxError quotes the model, which can hold plaintext values: never echo it or attach it
+ * as a cause.
  */
 function parseResourceModel(body: string, typeName: string): ResourceModel {
   try {
@@ -39,12 +35,8 @@ function parseResourceModel(body: string, typeName: string): ResourceModel {
 const CC_API_CONTEXT_KEY_PREFIX = 'cc-api-provider:';
 
 /**
- * Drop `cdk.context.json` entries an older cdkd wrote for a `cc-api-provider`
- * lookup as a bare object (issue
- * [#6542](https://github.com/go-to-k/cdkd/issues/6542)). The CDK CLI only ever
- * stores an array there (a result or an array `dummyValue`), so a non-array
- * value is that old shape; dropping it makes the app report the key missing,
- * and the fresh lookup overwrites the entry. Never mutates `context`.
+ * The CDK CLI stores only arrays for `cc-api-provider` keys; drop non-arrays so they are looked up
+ * again. Must not mutate `context`.
  */
 export function withoutStaleCcApiContext(
   context: Record<string, unknown>
@@ -63,25 +55,12 @@ export function withoutStaleCcApiContext(
   return kept;
 }
 
-/**
- * No resource matched the query. Only this miss returns `dummyValue` under
- * `ignoreErrorOnMissingContext`; every other failure is raised.
- */
+/** Only this miss may return `dummyValue` under `ignoreErrorOnMissingContext`. */
 class NoResultsFoundError extends Error {}
 
 /**
- * Cloud Control API context provider
- *
- * Generic provider that uses Cloud Control API to lookup any resource type.
- * CDK provider type: "cc-api-provider"
- *
- * Used by CDK for lookups like IAM Roles, ECR repositories, RDS instances, etc.
- *
- * Mirrors the AWS CDK CLI's provider (toolkit-lib `cc-api-provider.ts`, issue
- * [#6542](https://github.com/go-to-k/cdkd/issues/6542)): the value is ALWAYS an
- * array with one object per match, each carrying the requested properties plus
- * `Identifier`, because aws-cdk-lib's `fromLookup` methods read `response[0]` /
- * `response.length`. An unset `expectedMatchCount` validates nothing.
+ * The value is always an array, even for one match: aws-cdk-lib `fromLookup` reads `response[0]` /
+ * `response.length`.
  */
 export class CcApiContextProvider implements ContextProvider {
   private logger = getLogger().child('CcApiContextProvider');
@@ -161,9 +140,6 @@ export class CcApiContextProvider implements ContextProvider {
     }
   }
 
-  /**
-   * Get a single resource by identifier. Returns exactly one resource or throws.
-   */
   private async getResource(
     client: CloudControlClient,
     typeName: string,
@@ -196,10 +172,6 @@ export class CcApiContextProvider implements ContextProvider {
     return [this.foundResource(response.ResourceDescription, identifier, typeName)];
   }
 
-  /**
-   * List resources of a type matching `propertyMatch`, enforcing
-   * `expectedMatchCount` (unset: any number, zero included).
-   */
   private async listResources(
     client: CloudControlClient,
     typeName: string,
@@ -229,7 +201,6 @@ export class CcApiContextProvider implements ContextProvider {
 
       nextToken = response.NextToken;
 
-      // Fail before consuming the remaining pages.
       if (
         (expectedMatchCount === 'at-most-one' || expectedMatchCount === 'exactly-one') &&
         found.length > 1
@@ -264,12 +235,7 @@ export class CcApiContextProvider implements ContextProvider {
     };
   }
 
-  /**
-   * Check if resource matches property filter. Strict equality, as the CDK
-   * CLI's `propertyMatchesFilter`, so an object or array filter value never
-   * matches; a resource lacking the path is a non-match where the CDK CLI
-   * throws.
-   */
+  /** Strict equality, as in the CDK CLI: object or array filter values never match. */
   private matchesProperties(
     resource: ResourceModel,
     propertyMatch: Record<string, unknown>
@@ -282,11 +248,6 @@ export class CcApiContextProvider implements ContextProvider {
     return true;
   }
 
-  /**
-   * Get nested property value using dot notation, stepping into primitives
-   * too (`Name.length`), as the CDK CLI's `findJsonValue` does. A missing
-   * path is `undefined` where the CDK CLI throws.
-   */
   private getNestedProperty(obj: Record<string, unknown>, path: string): unknown {
     const parts = path.split('.');
     let current: unknown = obj;
@@ -299,10 +260,6 @@ export class CcApiContextProvider implements ContextProvider {
     return current;
   }
 
-  /**
-   * The requested properties plus `Identifier`, as the CDK CLI's `getResultObj`
-   * builds it.
-   */
   private extractProperties(
     resource: ResourceModel,
     identifier: string,

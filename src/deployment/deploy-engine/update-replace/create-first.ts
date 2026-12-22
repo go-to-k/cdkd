@@ -51,13 +51,6 @@ import type { ReplacementArmInput } from './arm-input.js';
 import { ownNameHolderAdvice } from '../../own-name-holder.js';
 import { refusedBeforeApplyingUnlessReplayed } from '../../own-name-holder.js';
 
-/**
- * `updateByReplacement`'s property-driven create-first arm
- * (`update-replace.ts`), split out of it (go-to-k/cdkd#5835): its name
- * collision and name-idempotent refusals, the `--replace` delete-first
- * fallbacks, and the old resource's cleanup delete. Returns the replacement's
- * create result.
- */
 export async function replaceCreateFirst(
   engine: DeployEngine,
   {
@@ -84,26 +77,12 @@ export async function replaceCreateFirst(
   }: ReplacementArmInput & {
     lostWithParent: string | undefined;
     nameChange: ReplacementNameChange | undefined;
-    /**
-     * go-to-k/cdkd#6437, an `AutoScalingReplacingUpdate`: the new group's
-     * create waits for its instances to be in service (`CreateContext
-     * .awaitInService`), so the old group is deleted only once the new one
-     * serves. A new group routed to Cloud Control, whose create cannot
-     * wait, is refused before anything is created (the plan refuses it
-     * first: `findUpdatePolicyReplacementRefusals`).
-     */
     awaitInService?: boolean;
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- shape varies by ResourceProvider impl
 ): Promise<any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- shape varies by ResourceProvider impl
   let createResult: any;
-  // Property-driven replacement: create-then-destroy (CFn
-  // safe-replacement order — keeps the old alive if CREATE
-  // fails so the deploy can roll back to it cleanly).
-  // The old group goes only once the new one serves, and only the SDK
-  // provider's create can wait for that: a Cloud Control-routed new group is
-  // refused before anything is created, rather than replaced without capacity.
   if (awaitInService === true && replaceDecision.provisionedBy !== 'sdk') {
     throw markRefusedBeforeApplying(
       markNonRetryable(
@@ -114,16 +93,8 @@ export async function replaceCreateFirst(
       )
     );
   }
-  // go-to-k/cdkd#6958: AWS lets the old copy of these links block the new one
-  // (one gateway per VPC, one route table association per subnet, one
-  // association per Elastic IP: `delete-first-replacement-types.ts`), so they
-  // are replaced delete-first, as
-  // CloudFormation replaces them. Through the `--replace` helper, so the
-  // journal records `oldDeletedBeforeCreate` and a failed deploy's rollback
-  // deletes the new copy, then re-creates the old one. `UpdateReplacePolicy:
-  // Retain` keeps the old copy, so it keeps the create-first order below (AWS
-  // refuses the new one wherever the old still holds the link); a link that
-  // went with its re-created parent is already gone.
+  // AWS lets the old link block the new one, so delete first; via the --replace helper so rollback
+  // can re-create the old one.
   if (
     lostWithParent === undefined &&
     updateReplacePolicy !== 'Retain' &&
@@ -151,9 +122,8 @@ export async function replaceCreateFirst(
       { typedPayloadLeaves, customResourceStackId }
     );
   }
-  // A create can itself consume the old link (#8236). Surface deterministic
-  // snapshot refusals before that write. Leave live reads and snapshot timing
-  // on the cleanup path, including when a collision switches to delete-first.
+  // A create can itself consume the old link, so surface snapshot refusals before it; live reads
+  // and snapshot timing stay on the cleanup path.
   if (
     lostWithParent === undefined &&
     updateReplacePolicy === 'Snapshot' &&
@@ -169,17 +139,12 @@ export async function replaceCreateFirst(
         mechanism === 'refuse-cc-routed'
           ? ccRoutedFinalSnapshotError
           : unsupportedFinalSnapshotError;
-      // No attempted properties in the journal: nothing has been sent.
       throw markRefusedBeforeApplying(
         markNonRetryable(refusal(logicalId, oldResourceType, '--skip-final-snapshot'))
       );
     }
   }
   engine.logger.info(safeMsg`  Creating new ${logicalId}...`);
-  // go-to-k/cdkd#4411: a resource stored inside a parent that was just
-  // destroyed and re-created is already gone, exactly as after the
-  // delete-first fallback: nothing to delete, and an equal physical id
-  // names the fresh resource, not a name-idempotent hand-back of the old.
   let deletedOldFirst = lostWithParent !== undefined;
   if (lostWithParent !== undefined) {
     engine.replacementRun.oldDeletedBeforeCreate.add(logicalId);
@@ -188,8 +153,6 @@ export async function replaceCreateFirst(
     );
   }
   try {
-    // go-to-k/cdkd#5064 phase 2: under a new generated name the create is
-    // checked as a plain create is (a name-adopting type's holder lookup).
     createResult = await guardedReplacementCreate(
       engine,
       {
@@ -223,50 +186,21 @@ export async function replaceCreateFirst(
           undefined,
           undefined,
           replaceProvider,
-          // Went with its parent: the old copy is gone, so only the user's
-          // interrupt stops this re-create (go-to-k/cdkd#5118).
           lostWithParent !== undefined,
-          // go-to-k/cdkd#7141: an idempotent create replays a socket reset.
           resourceType
         )
     );
   } catch (createError) {
-    // The AWS text every refusal below quotes: masked FIRST (the
-    // create was handed resolved values), then rendered display-safe
-    // and bounded, since an AWS message can echo a template value.
-    // go-to-k/cdkd#2319: every refusal below is persisted, so an
-    // AWS-authored collision (a raw SDK or Cloud Control error) is quoted
-    // by its class plus the `--verbose` pointer, its text in `debug`. A
-    // provider's own wrap keeps its text.
+    // Mask first (the create got resolved values), then make display-safe: AWS text can echo
+    // template values, and refusals are persisted.
     const createFailure = describeAwsFailure(createError);
     const createAwsMsg = displayAwsMessage(maskSecretsInText(createFailure.detail, updateSecrets));
     const createMsg = createFailure.redacted
       ? displaySafe(maskSecretsInText(createFailure.summary, updateSecrets))
       : createAwsMsg;
-    // For the refusals that close it with their own `. `: a provider's
-    // redacted summary ends in a period (go-to-k/cdkd#2319), and so does
-    // most AWS text.
     const createSentence = createMsg.endsWith('.') ? createMsg.slice(0, -1) : createMsg;
-    // A custom-named resource cannot be safely replaced: the
-    // create-first attempt collides with the old resource still
-    // holding the name. CloudFormation refuses this same shape
-    // ("cannot update a stack when a custom-named resource
-    // requires replacing"); surface an equally clear error —
-    // with a working one-command escape hatch CFn lacks —
-    // instead of the raw AlreadyExists (issue #960 follow-up).
-    //
-    // NOTE: the detection is a HEURISTIC — an "already
-    // exists" raised by something other than the replaced
-    // resource's own name (e.g. an externally-owned sibling)
-    // also matches. So delete-first fires only under the explicit
-    // --replace opt-in, targets only the state-recorded old
-    // physicalId, after the stateful guard, and only once
-    // `replacementOldHoldsSentName` proves that old resource holds
-    // the name the create sent (issue #3979).
-    // Reads the ERROR, not the rendered message: ELBv2 states the
-    // collision in prose the message matcher cannot see and must not
-    // be widened to see, and the name is dropped by the provider wrap
-    // (issue go-to-k/cdkd#3208).
+    // "Already exists" detection is heuristic: delete-first only under --replace and once the old
+    // resource is proven to hold the sent name.
     const nameCollision = isNameCollisionErrorFrom(createError, logicalId);
     if (!nameCollision) throw createError;
     if (createFailure.redacted) {
@@ -274,26 +208,13 @@ export async function replaceCreateFirst(
         safeMsg`${maskSecretsInText(logicalId, updateSecrets)}: the create-first attempt collided: ${asIsMessage(createAwsMsg)}`
       );
     }
-    // Retain pins the old resource (and its name) in place, so a
-    // same-name replacement can never proceed under any flag.
-    // (Snapshot is not special-cased HERE — the old resource is
-    // still deleted so the name frees up; the delete-first helper
-    // takes its final snapshot first, issue #1354.)
     const nameOrigin = replacementNameOrigin(
       logicalId,
       currentResource.physicalId,
       currentResource.resourceType
     );
-    // Issue #2668: across a Type change the old resource can hold the
-    // name only where the two types share a name space; every other
-    // pair is refused by the #3979 holder proof below, whose
-    // diagnosis names both types.
-    // Issue #3808: every message below, and the `--replace`
-    // delete-first retry, presume the old resource holds the name.
-    // When the template's explicit name says otherwise, the holder
-    // is another resource: refuse under every flag and policy, since
-    // deleting the old resource first would only destroy it and hit
-    // the same collision. Nothing has been deleted at this point.
+    // If the template's name differs, another resource holds it: refuse under every flag, since
+    // deleting the old one would only destroy it.
     const nameHeldElsewhere = replacementRequestsDifferentName({
       oldResourceType,
       newResourceType: resourceType,
@@ -303,9 +224,6 @@ export async function replaceCreateFirst(
       physicalId: currentResource.physicalId,
     });
     if (nameHeldElsewhere !== undefined) {
-      // Marked: a template value and a recorded name decide it, and
-      // the message quotes the create's collision text, which the
-      // recreate retry classifier treats as retryable.
       throw refusedBeforeApplyingUnlessReplayed(
         createError,
         markNonRetryable(
@@ -320,7 +238,6 @@ export async function replaceCreateFirst(
                   : ` — so \`cdkd deploy --replace\` would delete this resource and still ` +
                     `collide.`) +
               ` ` +
-              // go-to-k/cdkd#8751: a holder this stack's own state records.
               (ownNameHolderAdvice(
                 engine.replacementRun.supersededHost,
                 stackName,
@@ -331,32 +248,17 @@ export async function replaceCreateFirst(
                 `Choose a name no other resource holds, or delete the resource holding it if ` +
                   `it is yours.`),
             'NAMED_REPLACEMENT_COLLISION',
-            // Chained like the fallback twin, so the persisted event
-            // names the AWS rejection; safe because the refusal is
-            // marked, which the retry classifiers read first.
             createError instanceof Error ? createError : undefined
           )
         )
       );
     }
-    // Issue #3979: the check above refuses only a KNOWN different
-    // explicit name. With no name in the template, or one a
-    // rewriting provider (IAM, ELBv2) sends under this deploy's
-    // stack scope and prefix flag, the collision may be with an
-    // orphan of an earlier attempt, a replayed create or a
-    // squatter — and deleting the old resource then destroys a live
-    // resource that never held the name, and collides again. So
-    // prove the old resource holds the name the create SENT, here in
-    // the create's own async scope, and refuse when it is not proven.
-    // Ahead of the Retain and no-flag refusals too: both presume
-    // the old resource holds the name, and the no-flag one advises
-    // the `--replace` this check would then refuse.
+    // Prove the old resource holds the name the create SENT (in the create's async scope), else
+    // --replace could delete a resource that never held it.
     const holder = replacementOldHoldsSentName({
       createType: resourceType,
       holderType: oldResourceType,
       requested: replaceProps,
-      // A nameless SDK create: the name the provider mints, trusted
-      // only for a type audited to mint cdkd's rule verbatim.
       generated: applyDefaultNameForFallback(logicalId, resourceType, resolvedProps, 'omit'),
       recorded: currentResource.properties,
       observed: currentResource.observedProperties,
@@ -378,8 +280,6 @@ export async function replaceCreateFirst(
               `same way rather than delete it.`;
       throw markNonRetryable(
         new CdkdError(
-          // Masked at construction: the create's collision text can
-          // echo a resolved value.
           maskSecretsInText(
             `${displaySafe(logicalId)} (${displaySafe(resourceType)}) requires ` +
               `replacement, but the create-first attempt collided: ${holder.diagnosis} — ` +
@@ -403,7 +303,6 @@ export async function replaceCreateFirst(
                 change: nameChange,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
-                // The printing bag too: the old name can be secret-derived.
                 mask: (value) =>
                   maskSecretsInText(
                     value,
@@ -417,8 +316,6 @@ export async function replaceCreateFirst(
             updateSecrets
           ),
           'NAMED_REPLACEMENT_COLLISION',
-          // Chained like the #3808 refusal above: marked, so the
-          // retry classifiers never read the collision text.
           createError instanceof Error ? createError : undefined
         )
       );
@@ -447,14 +344,6 @@ export async function replaceCreateFirst(
         'NAMED_REPLACEMENT_COLLISION'
       );
     }
-    // --replace opt-in: the user accepts delete-first semantics
-    // (the stateful guard for this property-driven replacement
-    // already ran above). Delete the old holder — proven above —
-    // then re-create.
-    // "named" not "custom-named": the name may be cdkd's own
-    // derivation, and this line PRINTS the physical id, so a user
-    // reading it against a template that declares no such name was
-    // being told it was theirs (issue #1636).
     engine.logger.info(
       `  Create-first collided with the existing resource's name and --replace is ` +
         safeMsg`set — deleting old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) first...`
@@ -479,25 +368,8 @@ export async function replaceCreateFirst(
     );
   }
 
-  // Issue #1238: a name-idempotent Create API (e.g. SQS
-  // CreateQueue with an unchanged QueueName) does NOT collide
-  // when the template carries an explicit physical name — it
-  // silently returns the OLD resource's physicalId as the "new"
-  // one. The "new" resource IS the old one, so the delete-old
-  // step below would destroy the very resource the deploy just
-  // reported as created, and state would keep pointing at a
-  // deleted resource (observed live with a FIFO queue). Mirror
-  // the create-first collision handling above: hard-fail under
-  // Retain, fail with the rename / --replace remediation without
-  // the opt-in, and fall back to delete-first + re-create under
-  // --replace. Skipped when the old resource was already deleted
-  // (delete-first fallback) — there, re-acquiring the same
-  // physical id under the same name is the expected outcome. Skipped
-  // too when `equalIdIsSameResource` is false (issue #2668): across
-  // two types an equal id is two resources (custom resources
-  // excepted), so the "new" one is NOT the old one and the delete-old
-  // step below is aimed — through the OLD type's provider — at the
-  // right one.
+  // A name-idempotent Create (e.g. SQS) returns the OLD resource as new, so deleting old would
+  // destroy it. An equal id across types is not the same one.
   if (
     equalIdIsSameResource &&
     !deletedOldFirst &&
@@ -508,11 +380,8 @@ export async function replaceCreateFirst(
       currentResource.physicalId,
       currentResource.resourceType
     );
-    // go-to-k/cdkd#7084: the create minted another AWS id than the record's,
-    // so it made a NEW resource the property compare could not tell apart (an
-    // ingress rule whose source is masked). It is deleted by its own id before
-    // the refusal (and before `--replace` deletes the old one first, so the
-    // re-create is a fresh one), so a refused deploy leaves nothing untracked.
+    // A create that minted another id made a new resource: delete it before refusing (and before
+    // --replace deletes the old), leaving nothing untracked.
     const createdAnotherNote = await retireCreatedAnother(engine, {
       logicalId,
       resourceType,
@@ -553,15 +422,9 @@ export async function replaceCreateFirst(
         'NAMED_REPLACEMENT_IDEMPOTENT_CREATE'
       );
     }
-    // go-to-k/cdkd#7084: under --replace no refusal carries the note, so a
-    // rule left in place is named here.
     if (createdAnotherNote !== '' && !createdAnotherNote.includes('deleted again')) {
       engine.logger.warn(safeMsg`  ⚠ ${logicalId}:${asIsMessage(createdAnotherNote)}`);
     }
-    // --replace opt-in: same delete-first fallback as the
-    // collision path — the "created" resource is the old one, so
-    // deleting the old physical id releases the name, and the
-    // re-create applies the new properties for real.
     engine.logger.info(
       `  Create-first returned the existing resource (name-idempotent Create API) ` +
         safeMsg`and --replace is set — deleting old ${logicalId} ` +
@@ -590,30 +453,14 @@ export async function replaceCreateFirst(
   if (deletedOldFirst) {
     // Old resource is already gone (delete-first fallback above).
   } else if (updateReplacePolicy === 'Retain') {
-    // Issue #2603: same record as the `--recreate-via-*` arm above —
-    // the cleanup delete is skipped, so the rollback must re-adopt
-    // rather than re-create.
     engine.replacementRun.retainedOldOnReplacement.add(logicalId);
-    // go-to-k/cdkd#4438: as on the `--recreate-via-*` arms above.
     await noteRetainedResource(oldResourceType, logicalId);
     engine.logger.info(
       safeMsg`  Retaining old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) - UpdateReplacePolicy: Retain`
     );
   } else {
-    // `UpdateReplacePolicy: Snapshot` (issue #1354): snapshot the
-    // old resource before the post-replacement cleanup delete. A
-    // `PRE_DELETE_SNAPSHOT_TYPES` member's snapshot is taken by that
-    // delete itself, right before it is sent (go-to-k/cdkd#6463), so a
-    // delete deferred to the cleanup phase takes it there.
-    // Two failure classes, deliberately handled differently:
-    //   - a REFUSAL (`FINAL_SNAPSHOT_UNSUPPORTED` — cc-api routing
-    //     or a type cdkd cannot snapshot) is a CONFIGURATION error
-    //     the user must resolve, so it propagates and fails the
-    //     resource, matching CloudFormation failing the update.
-    //   - a transient snapshot failure / timeout degrades to this
-    //     site's existing warn-and-continue policy, but SKIPS the
-    //     delete: the old resource stays alive (leaked, warned)
-    //     rather than being deleted without its promised snapshot.
+    // Snapshot refusals propagate; a transient snapshot failure warns and SKIPS the delete, never
+    // deleting without the promised snapshot.
     let cleanupFinalSnapshotId: string | undefined;
     let snapshotBlockedDelete = false;
     try {
@@ -623,8 +470,6 @@ export async function replaceCreateFirst(
         oldResourceType,
         currentResource,
         updateReplacePolicy,
-        // The cleanup delete's masker (`deleteReplacedAfterCreate`),
-        // go-to-k/cdkd#2319.
         createUnionSecretMasker([updateSecrets, secretNameBagFor(engine.secretsRun, logicalId)])
       );
     } catch (snapshotError) {
@@ -635,8 +480,6 @@ export async function replaceCreateFirst(
         throw snapshotError;
       }
       snapshotBlockedDelete = true;
-      // go-to-k/cdkd#2631: the delete was never sent, so the old resource
-      // is whole and a rollback may re-adopt it.
       engine.replacementRun.replacedOldMaySurvive.set(logicalId, 'kept');
       engine.logger.warn(
         safeMsg`  ⚠ Final snapshot for old ${logicalId} (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) ` +
@@ -667,13 +510,7 @@ export async function replaceCreateFirst(
   return createResult;
 }
 
-/**
- * go-to-k/cdkd#7084: delete the resource a create-first attempt made under the
- * record's physical id when its AWS-minted id proves it is not the recorded
- * one, and say what happened, for the refusal that follows. Never when another
- * live record of the stack holds that id (the create adopted ITS resource), or
- * when that cannot be told (no records view): there it is named, not deleted.
- */
+/** Never delete an id another live state record holds, or when that cannot be told. */
 async function retireCreatedAnother(
   engine: DeployEngine,
   input: {
@@ -684,7 +521,6 @@ async function retireCreatedAnother(
     replaceProvider: ResourceProvider;
     replaceProps: Record<string, unknown>;
     updateSecrets: Parameters<typeof withPrintingSecrets>[0];
-    /** go-to-k/cdkd#7400: the StackId the create was handed (no record yet). */
     customResourceStackId?: string | undefined;
   }
 ): Promise<string> {
@@ -707,8 +543,6 @@ async function retireCreatedAnother(
     }
   }
   try {
-    // go-to-k/cdkd#8038: every delete bag goes through the one helper (this
-    // one is the deploy's converted bag already), under the masker's bags.
     const sentProps = await convertDeleteBag(resourceType, input.replaceProps, [
       input.updateSecrets,
       secretNameBagFor(engine.secretsRun, logicalId),
@@ -730,7 +564,6 @@ async function retireCreatedAnother(
     return ' The resource this create made under the same id was deleted again.';
   } catch (error) {
     const detail = maskSecretsInText(describeAwsFailure(error).summary, input.updateSecrets);
-    // go-to-k/cdkd#7635: cdkd's own clause, after the mask.
     return leftNote(
       safeMsg`its delete failed (${asIsMessage(detail)})` +
         protectionRefusalNote(error, createResult.physicalId)

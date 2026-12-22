@@ -30,8 +30,10 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
   );
 }
 
-/** A failed update's accepted additions can appear after the engine's
- * settleUnsettledPrevious read. Include just those live keys in a resend. */
+/**
+ * A failed update's accepted tag additions can appear after settleUnsettledPrevious reads, so
+ * resend just those live keys.
+ */
 export function segmentTagBaseline(previous: Model, live: Model, context?: UpdateContext): Model {
   const attempted = context?.unsettledItems?.get('Tags');
   if (!attempted?.size) return previous;
@@ -47,7 +49,6 @@ export function segmentTagBaseline(previous: Model, live: Model, context?: Updat
     : previous;
 }
 
-/** Include removed keys in the confirmation, but never compare unrelated tags. */
 export function segmentTagsHeld(previous: unknown, desired: unknown, live: unknown): boolean {
   const wanted = readTagList(desired, 'desired');
   const actual = readTagList(live, 'recorded');
@@ -60,10 +61,8 @@ export function segmentTagsHeld(previous: unknown, desired: unknown, live: unkno
 }
 
 /**
- * #8242: GetResource fills in both mutually exclusive Dimension members.
- * Even a tag-only patch then fails validation. SegmentGroups is create-only,
- * so the patch cannot repair it. Use the service for just this update, only
- * when the live model has that conflict. A source-only segment needs no read.
+ * Use the service only if the live model holds both exclusive Dimension members: even a tag-only
+ * patch then fails, and SegmentGroups is create-only.
  */
 export async function applySegmentTags(input: {
   logicalId: string;
@@ -103,8 +102,8 @@ export async function applySegmentTags(input: {
   )
     return undefined;
 
-  // On rollback these adds restore settings that AWS never removed. On a
-  // genuine change CloudFormation applies only the tags, even for an add.
+  // On rollback these adds restore settings AWS never removed; on a real change CloudFormation
+  // applies only the tags.
   for (const op of patch) {
     const key = op.path.slice(1);
     if (key === 'Tags' || isDeepStrictEqual(op.value, before[key])) continue;
@@ -136,7 +135,6 @@ export async function applySegmentTags(input: {
   }
   // Never diff against all live tags: the segment can have other owners.
   const plan = planTagDiff(previous['Tags'], tags);
-  // Honor #8098 even if a prior read and the desired value agree.
   if (context?.unsettledProperties?.has('Tags'))
     for (const tag of tags) plan.set.set(tag.Key, tag.Value);
   const warning = tagPlanWarning(plan, SEGMENT_TYPE, logicalId);
@@ -183,8 +181,8 @@ export async function applySegmentTags(input: {
   }
   const message =
     'Customer Profiles did not confirm the segment tag changes. Check the current tags and retry the deploy.';
-  // Only the failure path saves newly attempted keys (#5498). Losing those
-  // names on a stale read would strand them if the next template omits them.
+  // Only the failure path saves attempted tag keys; passing on a stale read would strand them if
+  // the next template omits them.
   if (!after || added.length || context?.desiredFromAwsReadback || context?.replayingState)
     return fail(message);
   input.warn(message);

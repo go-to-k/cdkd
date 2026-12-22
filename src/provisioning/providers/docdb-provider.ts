@@ -98,128 +98,56 @@ import {
 } from './docdb/shared.js';
 export { DOCDB_CLUSTER_KEPT_ON_REMOVAL } from './docdb/shared.js';
 
-/**
- * AWS DocumentDB Provider
- *
- * Implements resource provisioning for DocumentDB resources:
- * - AWS::DocDB::DBCluster
- * - AWS::DocDB::DBInstance
- *
- * `AWS::DocDB::DBSubnetGroup` has its own provider,
- * `DocDBSubnetGroupProvider` (issue #3866).
- *
- * WHY a dedicated SDK provider (instead of CC API fallback):
- *   1. Owns the `--remove-protection` flip-off for `AWS::DocDB::DBCluster`.
- *      DocDB inherits the RDS-shaped `DeletionProtection` boolean on the
- *      cluster (NOT on the instance — DocDB DBInstance has no
- *      DeletionProtection field per the AWS SDK), and the bypass logic
- *      lives in per-type SDK providers, not in `cloud-control-provider.ts`.
- *   2. Direct SDK calls avoid CC API polling overhead. DocDB cluster /
- *      instance creation still takes time (1–5 min), so we poll
- *      `DescribeDBClusters` / `DescribeDBInstances` until status flips to
- *      `available`.
- *
- * DocDB's API shapes mirror the RDS API exactly (the AWS team copied them
- * across); see `rds-provider.ts` and its `rds/` directory for the structural
- * template.
- */
 export class DocDBProvider implements ResourceProvider {
   docdbClient?: DocDBClient;
   createClient?: DocDBClient;
-  /** go-to-k/cdkd#8510: resolves a declared alias of the managed secret's key, for drift only. */
   kmsClient?: KMSClient;
   readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('DocDBProvider');
 
   /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * final-snapshot delete hand-off (go-to-k/cdkd#8543) passes its OWN
-   * client's region, which is the one its recorded-region pre-flight vetted.
+   * `region` pins the client: the Cloud Control final-snapshot delete hand-off passes its own
+   * vetted region.
    */
   constructor(options?: { region?: string }) {
     this.providerRegion = options?.region ?? ambientRegion();
   }
-  /**
-   * What a `--remove-protection` flip did, per resource, across the outer
-   * retry loop's re-entries (issue #2204; the mechanism is
-   * `./deletion-protection-compensation.ts`).
-   */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every handled
-   * property of both types, each removal handled by `update()`, so the shared
-   * caller warns about none of them.
-   *
-   * No `removalDefaults` (issue #5004): ModifyDBCluster / ModifyDBInstance
-   * merge (an absent field means "no change"), and a real CloudFormation A/B
-   * showed CloudFormation KEEPS the live value of every removal listed under
-   * `*_KEPT_ON_REMOVAL`, which `update()` names in its own warning. The one
-   * DocDB reset CloudFormation was measured to make, a removed cluster `Port`,
-   * is computed locally (`clusterPortToSend`), and a removed
-   * `GlobalClusterIdentifier` detaches the cluster in place, as a real
-   * CloudFormation A/B measured (go-to-k/cdkd#5628, `planGlobalClusterUpdate`).
-   * Four entries are listed without an A/B, because no reset value exists: a
-   * removed `MasterUserPassword` (a secret with no default), the per-call
-   * `RotateMasterUserPassword` and `CertificateRotationRestart`, and the
-   * instance `AutoMinorVersionUpgrade` (inert on DocDB, see
-   * `updateDBInstance`). The UNMEASURED cluster list is named in a warning that
-   * claims no parity.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::DocDB::DBCluster',
       new Set([
-        // Create-only: a removal replaces.
         'AvailabilityZones',
         'DBClusterIdentifier',
         'DBSubnetGroupName',
         'KmsKeyId',
         'MasterUsername',
         'StorageEncrypted',
-        // Reset to 27017 (`clusterPortToSend`), as CloudFormation resets it.
         'Port',
-        // Diffed (AddTagsToResource / RemoveTagsFromResource).
         'Tags',
-        // Not measured: a secret with no default to reset to, so a removal
-        // sends nothing and the cluster keeps its password.
         'MasterUserPassword',
-        // A request, not a setting: nothing to reset.
         'RotateMasterUserPassword',
-        // go-to-k/cdkd#5628: a removal detaches in place (CFn A/B).
         'GlobalClusterIdentifier',
-        // go-to-k/cdkd#5628: what the cluster was made from. The identifiers
-        // are create-only (a removal replaces); the point-in-time keys are read
-        // by the create alone, and CloudFormation's update of one sends nothing
-        // for it (measured), so there is nothing to reset.
         'SnapshotIdentifier',
         'SourceDBClusterIdentifier',
         'RestoreToTime',
         'RestoreType',
         'UseLatestRestorableTime',
-        // Left in place, as CloudFormation leaves them (CFn A/B), and named in
-        // update()'s own warning.
         ...DOCDB_CLUSTER_KEPT_ON_REMOVAL,
-        // Left in place and named in the warning claiming no parity.
         ...DOCDB_CLUSTER_UNMEASURED_ON_REMOVAL,
       ]),
     ],
     [
       'AWS::DocDB::DBInstance',
       new Set([
-        // Create-only (a removal replaces) or required (DBInstanceClass).
         'DBInstanceIdentifier',
         'DBClusterIdentifier',
         'AvailabilityZone',
         'DBInstanceClass',
-        // Diffed (AddTagsToResource / RemoveTagsFromResource).
         'Tags',
-        // Not measured: inert on DocDB (see updateDBInstance), no value to reset.
         'AutoMinorVersionUpgrade',
-        // Rides a CACertificateIdentifier change only: nothing to reset.
         'CertificateRotationRestart',
-        // Left in place, as CloudFormation leaves it (CFn A/B 2026-10-30,
-        // #5543), and named in update()'s own warning.
         ...DOCDB_INSTANCE_KEPT_ON_REMOVAL,
       ]),
     ],
@@ -254,7 +182,6 @@ export class DocDBProvider implements ResourceProvider {
         'RotateMasterUserPassword',
         'ServerlessV2ScalingConfiguration',
         'StorageType',
-        // go-to-k/cdkd#5628: a restore (`readDocDBClusterRestore`).
         'RestoreToTime',
         'RestoreType',
         'SnapshotIdentifier',
@@ -264,11 +191,6 @@ export class DocDBProvider implements ResourceProvider {
     ],
     [
       'AWS::DocDB::DBInstance',
-      // DocDB DBInstance does NOT support DeletionProtection (verified
-      // against the @aws-sdk/client-docdb CreateDBInstanceMessage type —
-      // the field is absent). Cluster-level DeletionProtection covers the
-      // common case anyway; instance deletes are gated by the cluster's
-      // protection flag in normal use.
       new Set([
         'DBInstanceIdentifier',
         'DBInstanceClass',
@@ -301,7 +223,6 @@ export class DocDBProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -849,7 +770,6 @@ export class DocDBProvider implements ResourceProvider {
     return importImpl.call(this, input);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): string[] {
     return getDriftReadbackKeys.call(this, resourceType);
   }

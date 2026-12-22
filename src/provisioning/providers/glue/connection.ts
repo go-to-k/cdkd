@@ -68,7 +68,6 @@ import {
 } from './connection-passwords.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 
-/** {@link GlueProvider}'s `wrapMaskedError` (issue #4244). */
 export function connectionWrapMaskedError(
   this: GlueConnectionProvider,
   mask: MaskerFn,
@@ -88,12 +87,6 @@ export function connectionGetStsClient(this: GlueConnectionProvider): STSClient 
   return this.stsClient;
 }
 
-/**
- * The connection ARN `TagResource` / `UntagResource` / `GetTags` address. A
- * connection lives in a Data Catalog, and the ARN's account is the catalog's
- * owner, so a usable `CatalogId` names it; otherwise the caller's account
- * (the catalog `CatalogId` omitted means) is resolved through STS.
- */
 export function connectionResourceArn(
   this: GlueConnectionProvider,
   name: string,
@@ -117,13 +110,11 @@ export function connectionGetClient(this: GlueConnectionProvider): GlueClient {
   return this.client;
 }
 
-/** The main create's client (issue #4639); see {@link newGlueClients}. */
 export function connectionGetCreateClient(this: GlueConnectionProvider): GlueClient {
   this.getClient();
   return this.createClient as GlueClient;
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function connectionCreatePreflight(
   this: GlueConnectionProvider,
   logicalId: string,
@@ -139,9 +130,7 @@ export function connectionCreatePreflight(
       logicalId
     );
   }
-  // go-to-k/cdkd#4073: a malformed Tags is refused before any call.
   const tags = desiredGlueTags(properties['Tags'], resourceType, logicalId);
-  // go-to-k/cdkd#5095, as the Glue job's create.
   const name =
     (connectionInput['Name'] as string | undefined) ??
     generatedNameFor('AWS::Glue::Connection', logicalId);
@@ -156,7 +145,6 @@ export async function connectionCreate(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation, every bag value masked RAW.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -207,7 +195,6 @@ export async function connectionUpdate(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // Issue #2177 -- the recorded name is a needle too after a rotated secret.
   const log = glueOperationSinks(
     this.logger,
     context?.maskSecrets,
@@ -215,9 +202,8 @@ export async function connectionUpdate(
   );
   const { value: v } = log;
   log.debug(`Updating Glue Connection ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#8439: a revert never replays a template credential (no read
-  // returns one): the read's `SecretArn` keeps the one AWS stores. Nor does it
-  // send the read's empty physical-requirements placeholder, which AWS refuses.
+  // A revert must not replay template credentials or send the empty physical-requirements
+  // placeholder AWS refuses.
   const sentProperties =
     context?.desiredFromAwsReadback === true
       ? withoutEmptyPhysicalRequirements(withoutConnectionCredentials(properties))
@@ -231,7 +217,6 @@ export async function connectionUpdate(
       physicalId
     );
   }
-  // Exact comparison: Glue documents no case folding for connection names.
   refuseNestedRename({
     resourceType,
     logicalId,
@@ -259,10 +244,7 @@ export async function connectionUpdate(
     debug: log.debug,
     mask: log.mask,
   });
-  // go-to-k/cdkd#8439: a revert that AWS would refuse, or that would need a
-  // credential no read returns, is refused before any write.
   if (context?.desiredFromAwsReadback === true) {
-    // go-to-k/cdkd#8490: nor one that would clear a password the template declares.
     const refusal =
       connectionRevertRefusal(connectionInput, previousProperties?.['ConnectionInput']) ??
       connectionPasswordRevertRefusal(
@@ -280,22 +262,18 @@ export async function connectionUpdate(
       );
     }
   }
-  // go-to-k/cdkd#4073: a malformed desired Tags is refused before any call,
-  // so a half-applied update never untags on the strength of it.
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   const catalogId = updateCatalogId(properties['CatalogId']);
   try {
     await this.getClient().send(
       new UpdateConnectionCommand({
-        // `!== undefined`, not truthiness: a falsy unusable value (NaN, '')
-        // must reach AWS and be rejected, not silently drop to the default
-        // catalog (issue #3756).
+        // `!== undefined`: a falsy unusable CatalogId must reach AWS and fail, not fall to the
+        // default catalog.
         ...(catalogId !== undefined && { CatalogId: catalogId }),
         Name: physicalId,
         ConnectionInput: buildConnectionInput(connectionInput, physicalId),
       })
     );
-    // `UpdateConnection` carries no tags (go-to-k/cdkd#2762).
     await applyGlueTagDiff(
       this.getClient(),
       () => this.resourceArn(physicalId, properties['CatalogId']),
@@ -331,14 +309,10 @@ export async function connectionDelete(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  // go-to-k/cdkd#2007: the name can be secret-derived.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   log.debug(`Deleting Glue Connection ${logicalId}: ${log.value(physicalId)}`);
-  // go-to-k/cdkd#2613: the physical id is a NAME, so a client in another
-  // region than the state record would delete a same-named
-  // connection cdkd does not manage. Refuse before any call, not only
-  // on NotFound; the client's region is resolved only when there is one
-  // to compare with.
+  // The physical id is a name: check the region before any call, or a same-named connection could
+  // be deleted.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -347,12 +321,7 @@ export async function connectionDelete(
     physicalId,
     'pre-delete'
   );
-  // Same catalog-scoping rule as the Table / Database deletes — see
-  // {@link deleteCatalogId} (issue #1675). This call already forwarded
-  // `CatalogId`, but through a bare cast that would have sent an unresolved
-  // intrinsic OBJECT to the API.
-  // go-to-k/cdkd#3952: a redacted CatalogId names no catalog, and the
-  // NotFound arm below reads a miss as "already deleted".
+  // A redacted CatalogId names no catalog, and NotFound below would read as "already deleted".
   const redactedSkip = redactedDeleteAddressSkip(
     this.logger,
     logicalId,
@@ -394,9 +363,8 @@ export async function connectionDelete(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found means gone; other errors naming NotFound must not read as "already
+    // deleted".
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -415,16 +383,13 @@ export async function connectionGetAttribute(
 }
 
 /**
- * go-to-k/cdkd#8427 / #8428: the two create-time validation flags, which
- * `GetConnection` never returns (they are `ConnectionInput` members only). Left
- * out of both comparison sides; a revert fills them back into the
- * `ConnectionInput` that `UpdateConnection` replaces whole.
+ * GetConnection never returns ValidateCredentials or ValidateForComputeEnvironments, so both are
+ * left out of the drift comparison.
  */
 export function connectionDriftUnknownPaths(_resourceType: string): string[] {
   return [
     'ConnectionInput.ValidateCredentials',
     'ConnectionInput.ValidateForComputeEnvironments',
-    // go-to-k/cdkd#8490: read with `HidePassword`.
     ...CONNECTION_PASSWORD_PATHS,
   ];
 }
@@ -436,12 +401,9 @@ export async function connectionReadCurrentState(
   _resourceType: string,
   properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-  // Shared guard, not a bare cast — same reasoning as the Database / Table
-  // `readCurrentState` above (issue #1675).
   const catalogId = catalogIdForApi(properties?.['CatalogId']);
   let conn;
   try {
-    // go-to-k/cdkd#8490: never the password (`connection-passwords.ts`).
     const resp = await this.getClient().send(
       new GetConnectionCommand({
         Name: physicalId,
@@ -469,7 +431,6 @@ export async function connectionReadCurrentState(
       ? pickDefined(conn.PhysicalConnectionRequirements as Record<string, unknown>)
       : {},
   };
-  // go-to-k/cdkd#8439: `UpdateConnection` refuses a connection holding one without it.
   const auth = authenticationConfigurationAsCfn(conn.AuthenticationConfiguration);
   if (auth !== undefined) ci['AuthenticationConfiguration'] = auth;
   const name = conn.Name ?? physicalId;
@@ -499,9 +460,6 @@ export async function connectionImport(
       | string
       | undefined);
   if (!explicitName) return null;
-  // `import()` runs against the RAW template, so this is exactly the shape
-  // `importableString` exists for — the Table / Database import paths have
-  // used it since #1651 and this one was the straggler (issue #1675).
   const catalogId = catalogIdForApi(input.properties['CatalogId']);
   try {
     await this.getClient().send(
@@ -517,8 +475,6 @@ export async function connectionImport(
     throw err;
   }
 }
-
-// ─── helpers shared by GlueConnectionProvider ───────────────────────────
 
 function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string): ConnectionInput {
   const result: ConnectionInput = {
@@ -559,22 +515,16 @@ function buildConnectionInput(ci: Record<string, unknown>, fallbackName: string)
   return result;
 }
 
-/** Installed on the provider's prototype (`installMethods`). */
-/** go-to-k/cdkd#8456: what the Connection read returns since a later release than its first. */
 const CONNECTION_LATE_READ_PATHS: readonly string[] = [
   'ConnectionInput.AuthenticationConfiguration',
 ];
 
 export const connectionMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: (): readonly string[] => CONNECTION_KEYS,
   getDriftUnknownPaths: connectionDriftUnknownPaths,
-  /** go-to-k/cdkd#8490: a revert sends the template's passwords back. */
   getDriftSendOnlyPaths: (): readonly string[] => CONNECTION_PASSWORD_PATHS,
-  /** go-to-k/cdkd#8439: the authentication block's credential members, in no read. */
   canonicalizeDriftProperties: (_resourceType: string, properties: Record<string, unknown>) =>
     withoutConnectionCredentials(properties),
-  /** go-to-k/cdkd#8456: the authentication block, read since #8439. */
   getDriftLateReadPaths: (): readonly string[] => CONNECTION_LATE_READ_PATHS,
   refuseCreate: connectionCreatePreflight,
 };

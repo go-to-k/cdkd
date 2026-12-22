@@ -7,12 +7,6 @@ import type { ContextProvider, ContextProviderAwsConfig } from './index.js';
 import { getLogger } from '../../utils/logger.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
-/**
- * SSM Parameter context provider
- *
- * Reads SSM parameter values.
- * CDK provider type: "ssm"
- */
 export class SSMContextProvider implements ContextProvider {
   private logger = getLogger().child('SSMContextProvider');
   private awsConfig: ContextProviderAwsConfig | undefined;
@@ -34,11 +28,8 @@ export class SSMContextProvider implements ContextProvider {
     const client = new SSMClient({ ...ambientClientDefaults(), ...(region && { region }) });
 
     try {
-      // `GetParameter` reports an absent parameter by THROWING
-      // `ParameterNotFound`, not by an empty response, so it is read as one
-      // here, as the AWS CDK CLI's `getSsmParameterValue` does; otherwise
-      // `ignoreErrorOnMissingContext` + `dummyValue` were never honoured for a
-      // real miss (go-to-k/cdkd#5805). Every other failure still throws.
+      // `GetParameter` throws `ParameterNotFound` for an absent parameter; treat it as a miss so
+      // `dummyValue` is honoured.
       let response: GetParameterCommandOutput;
       try {
         response = await client.send(new GetParameterCommand({ Name: parameterName }));
@@ -48,7 +39,6 @@ export class SSMContextProvider implements ContextProvider {
       }
 
       if (!response.Parameter || response.Parameter.Value === undefined) {
-        // Check if we should suppress this error
         const suppressError = props['ignoreErrorOnMissingContext'] === true;
         if (suppressError && 'dummyValue' in props) {
           this.logger.debug(`SSM parameter not found, returning dummy value`);

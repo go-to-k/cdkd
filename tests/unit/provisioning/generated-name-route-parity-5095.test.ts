@@ -552,7 +552,7 @@ describe('every SDK provider names an un-named resource through the rule (#5095)
     // could swap two calls' types and keep every type called: the nearest
     // `properties['X']` read before each call must be that type's property.
     // CodeBuild reads its `Name` inside `mapProperties` (its provider test pins it).
-    // Three read the name into a variable (or a nested object) first: each is
+    // These read the name into a variable (or a nested object) first: each is
     // pinned to its exact read and fallback below instead.
     const VIA_VARIABLE: Record<string, { file: string; read: RegExp; fallback: RegExp }> = {
       'AWS::CloudTrail::Trail': {
@@ -565,6 +565,12 @@ describe('every SDK provider names an un-named resource through the rule (#5095)
         read: /const deliveryStreamName = properties\['DeliveryStreamName'\] as string \| undefined;/,
         fallback:
           /DeliveryStreamName:\s+deliveryStreamName \|\| generatedNameFor\('AWS::KinesisFirehose::DeliveryStream', logicalId\)/,
+      },
+      'AWS::Budgets::Budget': {
+        file: 'budgets-budget/create.ts',
+        read: /const rawBudget = \(properties\['Budget'\] \?\? \{\}\) as Record<string, unknown>;\s+const rawName = rawBudget\['BudgetName'\];/,
+        fallback:
+          /typeof rawName === 'string' && rawName\.length > 0\s+\? rawName\s+: generatedNameFor\('AWS::Budgets::Budget', logicalId\);/,
       },
       'AWS::Glue::Connection': {
         file: 'glue/connection.ts',

@@ -13,13 +13,8 @@ import { type NestedStackRow } from './stack-tree.js';
 import { phase2UpdateNeeded } from './template-overlay.js';
 
 /**
- * Remove an exported stack's cdkd record, then (go-to-k/cdkd#4705) write its
- * empty `retained.json` -- the tombstone that ends an older cdkd's history
- * license, so a later `cdkd deploy` under this prefix never takes back a
- * resource CloudFormation now owns (review m1) -- then release its registry
- * marker when it is a top-level stack, so "a marker exists" keeps meaning "a
- * record exists under its prefix". The tombstone and the release are
- * non-fatal (warnings); the record's delete throws as before.
+ * Order: delete record, write empty retained.json (stops older cdkd re-adopting CFn-owned
+ * resources), release marker; last two non-fatal.
  */
 export async function removeExportedStackRecord(
   stateBackend: Pick<
@@ -39,10 +34,6 @@ export async function removeExportedStackRecord(
   await releaseRegistryMarkerQuietly(stateBackend, stackName, region, logger);
 }
 
-/**
- * One cdkd stack's plan within a `runPerStackImportLoop` run, built in
- * its pre-flight and consumed by `runPerStackImportPhases`.
- */
 export interface PerStackPlan {
   cdkdName: string;
   cfnName: string;
@@ -53,16 +44,10 @@ export interface PerStackPlan {
   phase1Imports: ImportPlanEntry[];
   phase2Creates: Phase2CreateEntry[];
   recreateBeforePhase2: RecreateBeforePhase2Entry[];
-  /** go-to-k/cdkd#7491: the bucket rules taken off right before its phase 2. */
   releases: BucketNotificationRelease[];
   nestedStackRows: NestedStackRow[];
 }
 
-/**
- * Whether a stack of the tree runs phase 2 (go-to-k/cdkd#7436): resources to
- * create, or anything its Phase 1A / 1B templates leave out. Shared with the
- * failure messages, so a stack is told to run phase 2 exactly when it would.
- */
 export function stackNeedsPhase2(plan: PerStackPlan): boolean {
   return phase2UpdateNeeded({
     template: plan.template,

@@ -51,11 +51,6 @@ import {
 const TYPE = 'AWS::Lambda::Alias';
 type Bag = Record<string, unknown>;
 
-/**
- * `RoutingConfig` as the API takes it: CloudFormation's list of
- * `{FunctionVersion, FunctionWeight}` becomes the `AdditionalVersionWeights`
- * map. `undefined` when absent.
- */
 export function routingConfig(value: unknown): AliasRoutingConfiguration | undefined {
   if (value == null) return undefined;
   const config = requireConfigObject(value, 'RoutingConfig');
@@ -80,7 +75,6 @@ export function routingConfig(value: unknown): AliasRoutingConfiguration | undef
   return { AdditionalVersionWeights: weights };
 }
 
-/** The API's routing map in CloudFormation's list shape, or `undefined` when it routes nothing. */
 function routingConfigToCfn(config: AliasRoutingConfiguration | undefined): Bag | undefined {
   const entries = Object.entries(config?.AdditionalVersionWeights ?? {});
   if (entries.length === 0) return undefined;
@@ -92,20 +86,7 @@ function routingConfigToCfn(config: AliasRoutingConfiguration | undefined): Bag 
   };
 }
 
-/**
- * `AWS::Lambda::Alias` on AWS Emulator only (go-to-k/cdkd#8357). The
- * emulator's Cloud Control accepts the type and returns an id, but creates no
- * alias. This provider does what CloudFormation's handler does: `CreateAlias`
- * then the alias's provisioned concurrency (waiting for `READY`);
- * `UpdateAlias` for `FunctionVersion`, `Description` and `RoutingConfig`
- * (`FunctionName` and `Name` are create-only, so a change is a replacement);
- * `DeleteAlias` on delete. A removed `Description` is kept and a removed
- * `RoutingConfig` or provisioned concurrency is cleared, as CloudFormation
- * does (`cc-top-level-removals.ts`). Under `--update-policy`, a
- * `CodeDeployLambdaAliasUpdate` shifts `FunctionVersion` through CodeDeploy
- * first, as on the Cloud Control route. `Ref` and `Fn::GetAtt AliasArn` are
- * the alias ARN (the physical id). Real AWS keeps the Cloud Control route.
- */
+/** AWS Emulator only: its Cloud Control accepts the type and returns an id but creates no alias. */
 export class EmulatorLambdaAliasProvider implements ResourceProvider {
   static isActive(): boolean {
     return awsEndpointOverrideActive();
@@ -127,7 +108,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
 
   private readonly logger = getLogger().child('EmulatorLambdaAliasProvider');
 
-  /** go-to-k/cdkd#6437: the CodeDeploy deployments this process started, per alias ARN. */
   private readonly startedAliasDeployments = new Map<string, string>();
 
   private client(): LambdaClient {
@@ -166,10 +146,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   }
 
   /**
-   * The declared request. A malformed optional block is refused on the
-   * template path; a state-borne bag (a rollback replay, `drift --revert`)
-   * cannot be fixed by editing the template, so there it is warned about and
-   * left out (on an update, the alias keeps what it has there).
+   * Malformed optional blocks throw on the template path, but only warn for state-borne bags,
+   * which a template edit cannot fix.
    */
   private read(
     logicalId: string,
@@ -182,7 +160,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     description: string | undefined;
     routing: { usable: boolean; value: AliasRoutingConfiguration | undefined };
     concurrency: { usable: boolean; value: number | undefined };
-    /** The state-borne keys left out as unusable. */
     skipped: string[];
   } {
     const functionName = requireConfigString(p['FunctionName'], '', 'FunctionName');
@@ -225,9 +202,8 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   }
 
   /**
-   * Creates the alias, then its provisioned concurrency. A failure after
-   * `CreateAlias` deletes the alias again (`CreateAlias` fails on an existing
-   * one, so it is this create's) and throws the original error.
+   * Deleting on a later failure is safe: CreateAlias fails on an existing alias, so this one is
+   * ours.
    */
   async create(
     logicalId: string,
@@ -277,7 +253,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
               safeMsg`${logicalId}: the alias was created but setting it up did not finish, and deleting it failed too (${describeAwsFailure(cleanup).summary}). The failed deploy records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}, or delete it by hand.`
             )
           );
-          // The alias exists and nothing records it: name it for --revert-failed (#4583).
           markCreatedBeforeFailure(wrapped, logicalId, TYPE, created);
         }
       }
@@ -308,8 +283,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     const req = this.read(logicalId, p, stateBorne);
     const mask = maskerOrIdentity(context?.maskSecrets);
     try {
-      // go-to-k/cdkd#6437: under `--update-policy`, CodeDeploy owns a
-      // `FunctionVersion` change; `UpdateAlias` then carries the rest.
       const shifted =
         (await shiftAliasThroughCodeDeploy(this.codeDeployHost(), {
           logicalId,
@@ -352,7 +325,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
           await deleteProvisionedConcurrency(this.client(), split.functionArn, split.qualifier);
         }
       }
-      // A skipped block was not sent: the alias keeps what it held.
       const effectiveProperties = recordedWithSkipped(
         p,
         req.skipped,
@@ -369,12 +341,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * What the alias still holds for each skipped key: the previous record's
-   * value when it is usable, else the live reading (a record whose own value
-   * is unusable would otherwise record the junk again); an absent previous
-   * drops the key.
-   */
   private async keptValues(
     physicalId: string,
     skipped: readonly string[],
@@ -404,7 +370,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     return kept;
   }
 
-  /** `DeleteAlias`; an alias or function already gone is deleted. */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -461,12 +426,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     ];
   }
 
-  /**
-   * An alias with no routing or provisioned concurrency reads back without
-   * the key, and `update()` clears either on removal, as CloudFormation does:
-   * an out-of-band addition is drift that `drift --revert` removes, while the
-   * template declares neither.
-   */
   getDriftAbsentMeansDefaultKeys(_type: string, properties: Bag): readonly string[] {
     return ['RoutingConfig', 'ProvisionedConcurrencyConfig'].filter((k) => properties[k] == null);
   }
@@ -475,11 +434,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     return ['RoutingConfig.AdditionalVersionWeights'];
   }
 
-  /**
-   * The alias. `FunctionName` is the recorded spelling (a name or an ARN of
-   * the same function); `Description` is reported when set or declared, and
-   * `RoutingConfig` / provisioned concurrency when the alias has them.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -516,7 +470,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#7977: the alias, read by its ARN in the stack's region. */
   async readResourceAbsence(
     physicalId: string,
     type: string,
@@ -544,7 +497,6 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
     );
   }
 
-  /** Adopts an alias named by its ARN (`--resource`), or by the template's `FunctionName` and `Name`. */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const id = resolveExplicitPhysicalId(input, null);
     let functionName: string | undefined;

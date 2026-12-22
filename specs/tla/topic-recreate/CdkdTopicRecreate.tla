@@ -15,7 +15,7 @@
 
    The engine re-creates a child stored in a parent it re-created under the
    same physical id WITHOUT deleting the old one
-   (src/deployment/child-of-recreated-parent.ts:162, mode `recreate`), so
+   (src/deployment/child-of-recreated-parent.ts:51, mode `recreate`), so
    before the fix the old subscription stayed live and untracked.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):

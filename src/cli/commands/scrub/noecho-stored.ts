@@ -29,28 +29,21 @@ import {
 } from './noecho.js';
 import type { UnpositionedMaskCounts } from './unpositioned.js';
 
-/** A record `state.resources` does not hold: a rollback orphan or a superseded one. */
 export interface StoredNoEchoRow {
-  /** `orphanSecrets`' key: the orphan's index, or `superseded:<index>`. */
+  /** Key format matches `orphanSecrets`: the orphan's index, or `superseded:<index>`. */
   readonly key: string;
   readonly kind: 'orphan record' | 'superseded record';
   readonly logicalId: string;
   readonly state: ResourceState;
 }
 
-/** A stored record whose `NoEcho` positions no evidence names (go-to-k/cdkd#7191). */
 export interface UnverifiableNoEchoRecord {
-  /** The row's {@link StoredNoEchoRow.key}, which `--mask-unpositioned` rewrites by. */
   readonly key: string;
   readonly kind: StoredNoEchoRow['kind'];
   readonly logicalId: string;
   readonly resourceType: string;
 }
 
-/**
- * The orphan and superseded rows, keyed as `orphanSecrets` is. The caller
- * hands both containers in, read below its own guards.
- */
 export function storedNoEchoRows(
   orphans: StackState['orphans'] | undefined,
   supersededResources: StackState['supersededResources'] | undefined
@@ -87,48 +80,17 @@ export function storedNoEchoRows(
 const persisted = (value: unknown): boolean =>
   holdsMaskLeaf(value) || (typeof value === 'string' && isSingleDynamicReferenceToken(value));
 
-/** Whether a bag holds a string leaf that is neither empty nor already the mask or a token. */
 function holdsUnmaskedLeaf(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(holdsUnmaskedLeaf);
   if (value !== null && typeof value === 'object') {
     return Object.values(value as Record<string, unknown>).some(holdsUnmaskedLeaf);
   }
-  // A string only: a `NoEcho` parameter serves a string (or a list of them).
   return typeof value === 'string' && value !== '' && !persisted(value);
 }
 
 /**
- * Plan the `NoEcho` arms of every rollback-orphan and superseded record
- * (go-to-k/cdkd#7191), which `planScrubNoEcho` leaves out: it positions only
- * `state.resources`. The coordinates come from the first evidence that names
- * them, never from a value match:
- *
- * 1. the record's own `noEchoLeaves`, when it names a position (a v11+
- *    writer recorded them);
- * 2. else today's template, where it still declares the logical id as the
- *    record's type, read over the STORED properties (as for a live record);
- * 3. else the live record of the same logical id and type, when its
- *    `noEchoLeaves` name a position (a v11+ deploy positioned that type there);
- * 4. else the record's own EMPTY `noEchoLeaves` (go-to-k/cdkd#7194): a writer
- *    evaluated the record and found no position, so it is positioned, with
- *    none. A live record's empty field is no evidence for this one: it
- *    describes another generation of the logical id.
- *
- * A record none of them positions, that holds an unmasked leaf, in a stack
- * with any `NoEcho` evidence at all, is UNVERIFIABLE: a pre-v11 record whose
- * logical id has left the template keeps no trace of which leaf a `NoEcho`
- * parameter served, so scrub must not call it clean. It is not masked by
- * value: a short value would rewrite unrelated literals.
- *
- * Fn::If is read on both branches (`sources` carries no condition verdicts):
- * the verdicts that wrote an old record are unknown, and masking the other
- * branch's position is the safe direction for state at rest. For the same
- * reason a TEMPLATE coordinate is a migration needle only when a `NoEcho`
- * source fills it under EVERY verdict of its `Fn::If` conditions (an
- * `AWS::NoValue` branch counting as the other branch); the live record's
- * positions, taken as they are, stay needles. Under a verdict that fills it
- * from a public value, the stored value may be that value, and a needle would
- * mask its copies elsewhere in the record by value.
+ * NoEcho positions come from recorded evidence or the template, never value matching: a short
+ * value would rewrite unrelated literals.
  */
 export function planScrubStoredNoEcho(
   state: Pick<StackState, 'resources'>,
@@ -184,9 +146,8 @@ export function planScrubStoredNoEcho(
       });
       needleAt = (coordinate) => needles.has(JSON.stringify(coordinate));
     } else if (live && liveLeaves !== undefined && liveLeaves.length > 0) {
-      // The superseded record may order its Method responses differently
-      // from the live one. An ambiguous list is masked, but its public
-      // members are not evidence for masking copies elsewhere by value.
+      // A superseded record may order Method responses differently, so widened list members must
+      // not become needles.
       const widened = new Set<string>();
       leaves = canonicalCoordinates(
         liveLeaves.flatMap((leaf) => {
@@ -259,16 +220,11 @@ export function planScrubStoredNoEcho(
   return { byKey, changesAny, unverifiable };
 }
 
-/** Past this many `Fn::If` condition names, no position reached through one is a needle. */
 const MAX_NEEDLE_CONDITIONS = 6;
 
 /**
- * The coordinates (JSON keys) a `NoEcho` source fills under EVERY verdict of
- * the `Fn::If` conditions in `properties`: a position some verdict fills from
- * a public value (a literal, a public parameter, an attribute) is no needle.
- * An `AWS::NoValue` branch of a whole value (not a list item) takes the other
- * branch, as that verdict leaves the property absent and the record holds a
- * value there.
+ * A position any Fn::If verdict fills from a public value must not be a needle; NoValue on a whole
+ * value takes the other branch.
  */
 function needleCoordinatesOf(
   properties: unknown,
@@ -302,12 +258,6 @@ function needleCoordinatesOf(
   return needles!;
 }
 
-/**
- * `node` with an `Fn::If` one of whose branches is `{ Ref: 'AWS::NoValue' }`
- * replaced by its other branch where it is a whole value (not a list item);
- * every condition name an `Fn::If` reads is added to `names`, and one that
- * names none by a string is dropped (`null`).
- */
 function collapseNoValueBranches(node: unknown, names: Set<string>, asValue = true): unknown {
   if (Array.isArray(node)) return node.map((item) => collapseNoValueBranches(item, names, false));
   if (node === null || typeof node !== 'object') return node;
@@ -320,8 +270,8 @@ function collapseNoValueBranches(node: unknown, names: Set<string>, asValue = tr
       branch !== null &&
       typeof branch === 'object' &&
       (branch as Record<string, unknown>)['Ref'] === 'AWS::NoValue';
-    // Only a whole value: in a list the NoValue verdict drops the element and
-    // the record holds the rest, so the branch stays to be enumerated.
+    // Collapse NoValue only for a whole value: in a list it drops the element, so that branch must
+    // still be enumerated.
     if (asValue && noValue(whenFalse)) return collapseNoValueBranches(whenTrue, names);
     if (asValue && noValue(whenTrue)) return collapseNoValueBranches(whenFalse, names);
     names.add(condition);
@@ -340,7 +290,6 @@ function collapseNoValueBranches(node: unknown, names: Set<string>, asValue = tr
   return out;
 }
 
-/** The per-record warning for an {@link UnverifiableNoEchoRecord}. Names no value. */
 export function unverifiableNoEchoRecordWarning(
   shownStack: string,
   record: UnverifiableNoEchoRecord
@@ -348,14 +297,9 @@ export function unverifiableNoEchoRecordWarning(
   return safeMsg`The ${record.kind} ${record.logicalId} (${record.resourceType}) in ${shownStack} names no NoEcho positions, and today's template no longer declares its logical id as that type: if a cdkd older than state schema v11 wrote it, a NoEcho value may sit in its properties in plaintext, and scrub cannot tell which leaf, so this stack is not reported clean and --fail exits non-zero. ${UNPOSITIONED_REMEDY}`;
 }
 
-/**
- * The remedy every unverifiable-record warning names (go-to-k/cdkd#7194):
- * the option, what it does and what it costs.
- */
 export const UNPOSITIONED_REMEDY =
   "Re-run scrub with --mask-unpositioned to mask every string value in that record (its properties, observed properties and attributes) and record those positions as NoEcho, which clears this finding. The cost: those values are lost from state, so a later adoption of the record compares and re-sends without them, and a delete that reads its address or payload from the record's properties (a custom resource, a Route 53 record set, a Lambda permission, and others) is skipped, keeping the record while the resource stays in AWS.";
 
-/** The `--dry-run --mask-unpositioned` line for one such record. Counts only, never a value or a key. */
 export function unpositionedMaskPlanNote(
   shownStack: string,
   record: UnverifiableNoEchoRecord,
@@ -364,7 +308,6 @@ export function unpositionedMaskPlanNote(
   return safeMsg`--mask-unpositioned would mask, in the ${record.kind} ${record.logicalId} (${record.resourceType}) in ${shownStack}, ${String(counts.properties)} string value(s) in properties, ${String(counts.observed)} in the readback (observed properties) and ${String(counts.attributes)} in attributes (--dry-run, nothing written).`;
 }
 
-/** The `--mask-unpositioned` line for one record it masked. Counts only, never a value or a key. */
 export function unpositionedMaskDoneNote(
   shownStack: string,
   record: UnverifiableNoEchoRecord,
@@ -373,13 +316,6 @@ export function unpositionedMaskDoneNote(
   return safeMsg`--mask-unpositioned: masked, in the ${record.kind} ${record.logicalId} (${record.resourceType}) in ${shownStack}, ${String(counts.properties)} string value(s) in properties, ${String(counts.observed)} in the readback (observed properties) and ${String(counts.attributes)} in attributes, and recorded those positions as NoEcho.`;
 }
 
-/**
- * One orphan or superseded record's rewrite (go-to-k/cdkd#2943 / #5111 /
- * #7191): this run's `needles` by value, then its `NoEcho` plan, the plaintext
- * found at a position a needle of a second pass over this record alone (the
- * live arm's migration rule). `finish` is the stored-record finisher bound to
- * the record as read.
- */
 export function scrubStoredRecord(
   state: ResourceState,
   needles: RecordedSecretValues,
@@ -398,11 +334,8 @@ export function scrubStoredRecord(
   if (plan === undefined) {
     return finish(needles.size > 0 ? keepHeldTokenProvenance(next) : next, needles);
   }
-  // The finish FIRST, over the record as read (its values) and handed the
-  // plan's positions: a pre-v11 record names none, and the finish learns a
-  // value too short for a needle only at `noEchoLeaves` (#7188), while the
-  // plan's mask would hide that value from the attribute-key drop. The plan
-  // then masks, keeping every attribute name the finish declared.
+  // Run finish before the plan's mask: it learns short values at `noEchoLeaves` and needs them
+  // unmasked to drop attribute keys.
   const positioned =
     plan.leaves.length > 0
       ? { ...next, noEchoLeaves: plan.leaves.map((coordinate) => [...coordinate]) }

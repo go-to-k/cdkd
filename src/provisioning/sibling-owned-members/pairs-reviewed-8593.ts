@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#8593: unreviewed sibling-writer candidates (#8241) between
- * everyday services, reviewed and found not to write the parent key. Each
- * evidence names the parent read on both routes, as in `pairs.ts`. A pair
- * that does write the parent, or whose evidence is uncertain, stays in
- * `scripts/sibling-owned-unreviewed-baseline.txt` and keeps its refusal.
- */
 export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
   child: string,
   parent: string,

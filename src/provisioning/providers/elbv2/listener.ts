@@ -56,15 +56,6 @@ import {
 
 const LISTENER_TYPE = 'AWS::ElasticLoadBalancingV2::Listener';
 
-// ─── AWS::ElasticLoadBalancingV2::Listener ─────────────────────────
-
-/**
- * Does a listener already sit on `port` of `loadBalancerArn`? The listener
- * twin of the by-name lookups (go-to-k/cdkd#4403): a listener has no name,
- * and its port is what CreateListener hands an existing listener back on.
- * Pages through every listener; a page loop that does not end throws, so
- * the caller reads it as `unknown`.
- */
 export async function listenerPortHeld(
   this: ELBv2Provider,
   loadBalancerArn: string,
@@ -73,10 +64,6 @@ export async function listenerPortHeld(
   return (await listenerOnPort.call(this, loadBalancerArn, port)) !== undefined;
 }
 
-/**
- * The ARN of the listener on `port` of `loadBalancerArn`, or `undefined` when
- * none sits there (go-to-k/cdkd#7433). Pages like {@link listenerPortHeld}.
- */
 export async function listenerOnPort(
   this: ELBv2Provider,
   loadBalancerArn: string,
@@ -98,17 +85,6 @@ export async function listenerOnPort(
   throw new Error('DescribeListeners did not finish paging');
 }
 
-/**
- * Refuse a listener CREATE whose port another owner's listener holds
- * (go-to-k/cdkd#7433; `foreign-create-holder.ts`). A free port, an
- * unreadable load balancer (the create then answers for itself), a listener
- * another record of this stack holds, or this logical id's own leftover lets
- * the create go ahead; a denied read warns and goes ahead too, and any other
- * failed read is thrown for the engine's retry. Answers whether the port was
- * held before the create, for the wiring-failure cleanup (#4403). `replaced`,
- * the listener a destroy-then-create replacement is about to delete, is this
- * stack's own too (go-to-k/cdkd#7656).
- */
 export async function refuseForeignListener(
   this: ELBv2Provider,
   logicalId: string,
@@ -116,7 +92,6 @@ export async function refuseForeignListener(
   properties: Record<string, unknown>,
   maskSecrets: SecretMasker | undefined,
   replayingState: boolean,
-  /** The listener a destroy-then-create replacement deletes next: this stack's own. */
   replaced?: string
 ): Promise<NameHeldBefore> {
   const loadBalancerArn = properties['LoadBalancerArn'];
@@ -133,9 +108,6 @@ export async function refuseForeignListener(
       );
       return 'unknown';
     }
-    // A throttle or 5xx is left to the engine's retry; nothing was sent by
-    // this attempt, so its bag is no evidence, unless an earlier create of
-    // this dispatch may have landed.
     const readFailure = error instanceof Error ? error : new Error(safeStringify(error));
     throw getPriorAttempts(logicalId)?.possiblyLanded() === true
       ? readFailure
@@ -168,13 +140,6 @@ export async function refuseForeignListener(
   );
 }
 
-/**
- * `createListener()`'s refusal of a port another owner's listener holds,
- * before a destroy-then-create replacement's delete (`refuseCreateAfterReads`,
- * go-to-k/cdkd#7656): the same read and check, with the same message, and no
- * write. The listener the replacement is about to delete
- * (`replacedPhysicalId`) is this stack's own.
- */
 export async function refuseListenerCreateAfterReads(
   this: ELBv2Provider,
   logicalId: string,
@@ -190,8 +155,7 @@ export async function refuseListenerCreateAfterReads(
       properties,
       context?.maskSecrets,
       context?.replayingState === true,
-      // Only a copy of this type: an id a
-      // Type change hands over could name any object.
+      // Same type only: an id handed over by a Type change could name any object.
       context?.replacedResourceType === resourceType ? context?.replacedPhysicalId : undefined
     );
   } catch (error) {
@@ -199,7 +163,6 @@ export async function refuseListenerCreateAfterReads(
   }
 }
 
-/** The error `createListener()` throws for `error`, masked. */
 function wrapListenerCreateError(
   provider: ELBv2Provider,
   maskSecrets: SecretMasker | undefined,
@@ -207,9 +170,7 @@ function wrapListenerCreateError(
   logicalId: string,
   resourceType: string
 ): ProvisioningError {
-  // `cause` carries the ORIGINAL error untouched (issue #2050): the
-  // classifier walks it for `$metadata`, so only the human-readable
-  // message is masked.
+  // Keep the original error as `cause` (classifiers read its `$metadata`); mask only the message.
   const cause = error instanceof Error ? error : undefined;
   return provider.wrapCaughtError(
     maskerOrIdentity(maskSecrets),
@@ -226,9 +187,8 @@ function wrapListenerCreateError(
 }
 
 /**
- * `createListener()`'s pre-flight: every check it makes on the bag before any
- * AWS call. It makes no call, so a destroy-then-create replacement runs it
- * before deleting the old listener (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old
+ * listener.
  */
 export function listenerCreatePreflight(
   logicalId: string,
@@ -236,22 +196,11 @@ export function listenerCreatePreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): { tags: Tag[] } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
-  // go-to-k/cdkd#8399: a replayed create (a rollback re-creating the
-  // listener, as the pre-flight before a delete-first delete) refuses on AWS
-  // Emulator a default action that carries no OIDC secret.
   if (context?.replayingState === true) refuseSecretlessOidcOnEmulator(logicalId, '', properties);
   return { tags };
 }
 
-/**
- * go-to-k/cdkd#8399: on AWS Emulator only, refuse sending a state-borne
- * `authenticate-oidc` default action without its client secret
- * (`elbv2/oidc-secret.ts`). On AWS a secret-less one fails the single
- * `CreateListener` / `ModifyListener` call itself, writing nothing, so cdkd
- * adds no refusal and no call there.
- */
 function refuseSecretlessOidcOnEmulator(
   logicalId: string,
   physicalId: string,
@@ -283,12 +232,9 @@ export async function createListener(
     replayingState ? { replayingState: true } : undefined
   );
 
-  // go-to-k/cdkd#4583: set only when the wiring-failure cleanup could not
-  // delete the listener this call created.
   let leftBehindArn: string | undefined;
-  // go-to-k/cdkd#7433: set once CreateListener is sent, so a failure with no
-  // definite answer is recorded as a create that may have landed: an engine
-  // retry then meets this listener on the port and must take it back.
+  // Set once CreateListener is sent: a failure with no definite answer may still have created the
+  // listener.
   let createSent = false;
   try {
     const defaultActions = this.convertActions(
@@ -303,11 +249,8 @@ export async function createListener(
       | MutualAuthenticationAttributes
       | undefined;
 
-    // Whether the cleanup below may delete what CreateListener returns: on
-    // identical settings it hands back the listener already on this port
-    // (go-to-k/cdkd#4403). go-to-k/cdkd#7433: that read also refuses a port
-    // another owner's listener holds, as CloudFormation does ("... already
-    // exists"), since this stack would record it and its destroy delete it.
+    // On identical settings CreateListener returns the listener already on the port; cleanup must
+    // not delete that one.
     const listenerAttributes = this.normalizeAttributes(properties['ListenerAttributes']);
     const heldBefore: NameHeldBefore = await this.refuseForeignListener(
       logicalId,
@@ -332,8 +275,6 @@ export async function createListener(
       })
     );
 
-    // The create answered: a later failure is a wiring step's, and whatever
-    // it left is known by its ARN, not by a create that may have landed.
     createSent = false;
     const listener = response.Listeners?.[0];
     if (!listener || !listener.ListenerArn) {
@@ -342,24 +283,10 @@ export async function createListener(
     const listenerArn = listener.ListenerArn;
 
     this.logger.debug(`Successfully created Listener ${logicalId}: ${listenerArn}`);
-    // go-to-k/cdkd#5511: only a listener the port was free for.
     if (heldBefore === 'free') reportCreatedResource(logicalId, resourceType, listenerArn);
 
-    // CreateListener does NOT accept ListenerAttributes (e.g.
-    // `tcp.idle_timeout.seconds`, `routing.http.response.server.enabled`) —
-    // they ride on a separate post-create `ModifyListenerAttributes`
-    // control-plane call. CreateListener has already committed the listener
-    // on AWS, so a failure here would strand a half-configured listener (the
-    // throw aborts before the success-return, cdkd state is NOT written, and
-    // the next deploy plans CREATE again — but the LB already has a listener
-    // on this port, which AWS rejects with `DuplicateListener`). Wrap the
-    // attributes call in an inner try/catch that issues a best-effort
-    // `DeleteListener` before re-throwing the original error (atomicity),
-    // mirroring the LoadBalancer create path above.
     try {
       if (listenerAttributes.length > 0) {
-        // Interruptible (issue #2053): without the watch a Ctrl-C here sits
-        // out the whole backoff schedule before anything responds.
         const watch = startInterruptWatch(`ELBv2 Listener ${logicalId} attributes`);
         try {
           await withRetry(
@@ -371,10 +298,6 @@ export async function createListener(
                 })
               ),
             logicalId,
-            // NOT `this.logger` (issue #2050): `Attributes` here is
-            // `properties['ListenerAttributes']`, already RESOLVED, and an AWS
-            // rejection quotes the offending value back into the message
-            // `withRetry` interpolates.
             {
               logger: this.maskedRetryLogger(maskSecrets),
               isInterrupted: watch.isInterrupted,
@@ -389,24 +312,8 @@ export async function createListener(
         );
       }
     } catch (innerError) {
-      // An interrupt takes the SAME cleanup as any other attributes-wiring
-      // failure. That is not symmetry for its own sake, and the tempting
-      // opposite — "a Ctrl-C must not delete what the user just made" — was
-      // written here first and is WRONG, because it assumes this listener is
-      // tracked. It is not: `create()` is throwing, so `newResources[logicalId]`
-      // is never set, and only a cleanup that FAILS below marks the ARN for
-      // the rollback journal (go-to-k/cdkd#4583). Nothing else holds it.
-      //
-      // So the choice is not "delete vs preserve" but "delete vs ORPHAN
-      // FOREVER". A preserved listener fails the next deploy with
-      // `DuplicateListener` — permanently, since `cdkd rollback` skips it and
-      // `cdkd destroy` has no record of it — while the engine prints "run
-      // deploy again to resume, `cdkd rollback` to revert, or destroy to
-      // clean up", all three of which would be false.
-      //
-      // The handle is printed BEFORE the delete is attempted, at default
-      // verbosity, so a process that dies mid-cleanup still leaves the user
-      // something to act on. Silent orphan is the one unacceptable outcome.
+      // An interrupt must clean up too: the listener is not in state yet, so keeping it orphans
+      // it.
       if (heldBefore !== 'free') {
         this.logger.warn(
           maskerOrIdentity(maskSecrets)(
@@ -422,11 +329,6 @@ export async function createListener(
         throw markAuxiliaryFailure(innerError, logicalId);
       }
       if (isInterruptedWaitError(innerError)) {
-        // Routed through the masked sink like every other line in this catch.
-        // The three interpolated values are safe on their own — an AWS-minted
-        // ARN and a CFn logical id — but the sibling `warn` two lines down
-        // argues the discipline directly: an unmasked line sitting beside
-        // masked ones is what a later author copies.
         this.logger.warn(
           maskerOrIdentity(maskSecrets)(
             `Interrupted after creating Listener ${logicalId} (${listenerArn}) but before its ` +
@@ -447,16 +349,12 @@ export async function createListener(
         leftBehindArn = listenerArn;
         const listenerCleanupHead = `Failed to clean up partially-created Listener ${logicalId} (${listenerArn}): `;
         this.logger.warn(
-          // Masked for the same reason as the TargetGroup cleanup above
-          // (issue #2050).
           `${listenerCleanupHead}${this.cleanupFailureText(listenerCleanupHead, cleanupError, maskSecrets)} Outside a rollback's re-create, the failed deploy's rollback ` +
             `journal records it for ${proseQuoted(cdkdRemedy('cdkd rollback', '--revert-failed'), '`')}; otherwise delete it yourself ` +
             `before the next deploy: ` +
             `${pasteableAwsCommand(maskSecrets)`aws elbv2 delete-listener --listener-arn ${listenerArn}`.render()}`
         );
       }
-      // The resource itself was created: an "already exists" from its wiring
-      // is an auxiliary object's, not this resource's name collision (#3826).
       throw markAuxiliaryFailure(innerError, logicalId);
     }
 
@@ -490,23 +388,11 @@ export async function updateListener(
   const maskSecrets = context?.maskSecrets;
   const fromReadback = context?.desiredFromAwsReadback === true;
   this.logger.debug(`Updating Listener ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#8399: every update sends `DefaultActions` whole, a port-only
-  // revert included, so a state-borne one (a rollback replay, `drift
-  // --revert`, whose read-back never holds the secret) is refused on AWS
-  // Emulator before any write when it would send an OIDC action without it.
   if (context?.replayingState === true || fromReadback) {
     refuseSecretlessOidcOnEmulator(logicalId, physicalId, properties);
   }
 
-  // Issue #1160: a removed property ModifyListener is not sent stays live,
-  // as CloudFormation leaves it (LISTENER_LEFT_IN_PLACE_ON_REMOVAL).
-  // Exempt: SslPolicy / Certificates on an HTTPS -> HTTP or TLS -> TCP
-  // change, which AWS drops itself. Named once, and only after the update
-  // SUCCEEDED (the shared caller's warning has the same timing). Not on
-  // `drift --revert`: its previous side is an AWS readback, so a key the
-  // desired side lacks was never removed from a template.
   const removed = context?.removedProperties;
   const desiredProtocol = properties['Protocol'];
   const previousProtocol = previousProperties['Protocol'];
@@ -543,34 +429,12 @@ export async function updateListener(
         SslPolicy: properties['SslPolicy'] as string | undefined,
         ...(defaultActions && { DefaultActions: defaultActions }),
         ...(certificates && { Certificates: certificates }),
-        // AlpnPolicy is a TLS-listener-only field; only forward it
-        // when the diff actually carries values (CFn template-side it
-        // is an array of one entry). An empty array would be rejected
-        // by AWS on non-TLS listeners.
         ...(alpnPolicy && alpnPolicy.length > 0 && { AlpnPolicy: alpnPolicy }),
-        // MutualAuthentication is HTTPS-listener-only. Forward when
-        // the user templated it; AWS will reject on non-HTTPS.
         ...(mutualAuth !== undefined && { MutualAuthentication: mutualAuth }),
       })
     );
 
-    // ─── ListenerAttributes ──────────────────────────────────────────
     const removedMisleadingKeys: string[] = [];
-    // ModifyListenerAttributes replaces ONLY the listed attrs — keys not
-    // in the request are left untouched. Only added / changed keys are
-    // sent; a removed key keeps its live value, as CloudFormation leaves it
-    // (RETAIN_REMOVED_ATTRIBUTE). No listener attribute names an external
-    // destination (they are response-header, request-header-name and
-    // timeout settings), but a kept CORS key or request-header rename can
-    // mislead a client or the backend (MISLEADING_IF_KEPT_ATTRIBUTE).
-    // CloudFormation keeps those too (CFn A/B us-east-1 2026-10-18 on the
-    // CORS keys), so they are kept and warned about, naming the keys (never
-    // values). Skip the call entirely when nothing changed so
-    // the no-drift round-trip is a clean no-op. A failure here
-    // THROWS (caught by the outer try/catch and re-wrapped as a
-    // ProvisioningError) so cdkd state is not written as-if-applied — the
-    // next deploy retries. `drift --revert` sends no removal at all
-    // (go-to-k/cdkd#4147).
     const submittedAttrs = this.diffAttributeBag(
       'ListenerAttributes',
       logicalId,
@@ -584,7 +448,6 @@ export async function updateListener(
       maskSecrets
     );
     if (submittedAttrs.length > 0) {
-      // Interruptible for the same reason as the create path (issue #2053).
       const watch = startInterruptWatch(`ELBv2 Listener ${logicalId} attributes`);
       try {
         await withRetry(
@@ -596,9 +459,6 @@ export async function updateListener(
               })
             ),
           logicalId,
-          // Masked for the same reason as the create path (issue #2050) — the
-          // submitted diff is built from `properties` / `previousProperties`,
-          // both RESOLVED.
           {
             logger: this.maskedRetryLogger(maskSecrets),
             isInterrupted: watch.isInterrupted,
@@ -613,7 +473,6 @@ export async function updateListener(
       );
     }
 
-    // Apply tag diff. ELBv2 uses AddTags / RemoveTags with [arn].
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -650,8 +509,6 @@ export async function updateListener(
       },
     };
   } catch (error) {
-    // `cause` carries the ORIGINAL error untouched (issue #2050) — see the
-    // create path above.
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
       maskerOrIdentity(maskSecrets),
@@ -677,10 +534,8 @@ export async function deleteListener(
 ): Promise<void> {
   this.logger.debug(`Deleting Listener ${logicalId}: ${physicalId}`);
 
-  // go-to-k/cdkd#7372: on identical settings `CreateListener` hands back the
-  // listener already on the port, so a construct renamed (its new logical id
-  // created before this one is deleted) leaves two records of one listener.
-  // Deleting it would remove the listener the surviving record describes.
+  // CreateListener can give two logical ids one listener: never delete one that another record
+  // holds.
   const holder = survivingHolderOfPhysicalId(resourceType, logicalId, physicalId);
   if (holder !== undefined) {
     this.logger.info(
@@ -718,9 +573,7 @@ export async function deleteListener(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // The wrap names the error class; a `*NotFound*` name here must not read as "already deleted".
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

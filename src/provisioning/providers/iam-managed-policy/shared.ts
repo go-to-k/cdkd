@@ -5,22 +5,8 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { readPrincipalLists } from '../../iam-policy-targets.js';
 
 /**
- * go-to-k/cdkd#6232: the `Fn::GetAtt` attributes a managed policy records —
- * `PolicyArn`, plus the `PolicyId` (`ANPA…`) and `DefaultVersionId` (`v1`,
- * `v2`, …) IAM reported for it. Neither can be built from the ARN, so one
- * the response did not carry is left ABSENT (`definedAttributes`): the
- * resolver then re-reads it rather than serving a placeholder.
- *
- * go-to-k/cdkd#6242: also `AttachmentCount` / `PermissionsBoundaryUsageCount`
- * (numbers), `IsAttachable` (boolean) and `CreateDate` / `UpdateDate`, all
- * from the same `Policy` IAM returned. The counts are as of that read, so a
- * caller hands in the policy as IAM reports it AFTER its own attach / detach
- * calls (`AttachmentCount` was 1 with one role attached, measured on real
- * CloudFormation 2026-11-14). The dates are IAM's ISO text
- * (`2026-11-14T07:49:22Z`): CloudFormation answers
- * `Optional[2026-11-14T07:49:22Z]` for both (measured 2026-11-14, a Java
- * `Optional` printed into the value); cdkd serves the date itself, the
- * maintainer's decision, so this is a deliberate divergence.
+ * Attributes missing from the response stay absent so the resolver re-reads; pass the policy as
+ * read AFTER attach/detach calls.
  */
 export function managedPolicyAttributes(
   policyArn: string,
@@ -41,7 +27,6 @@ export function managedPolicyAttributes(
   });
 }
 
-/** The `Policy` members `managedPolicyAttributes` reads (IAM's `GetPolicy` / `CreatePolicy` shape). */
 export type ManagedPolicyReadBack = Pick<
   Policy,
   | 'PolicyId'
@@ -53,7 +38,6 @@ export type ManagedPolicyReadBack = Pick<
   | 'UpdateDate'
 >;
 
-/** The attribute keys IAM's `Policy` read-back supplies beyond `PolicyArn`. */
 export const MANAGED_POLICY_READ_BACK_KEYS = [
   'PolicyId',
   'DefaultVersionId',
@@ -67,28 +51,22 @@ export const MANAGED_POLICY_READ_BACK_KEYS = [
 const countOrUndefined = (value: number | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-/** A bag's three principal lists, read by literal key (see `readPrincipalLists`). */
 export const principalsOf = (bag: Record<string, unknown>) =>
   readPrincipalLists({ Groups: bag['Groups'], Roles: bag['Roles'], Users: bag['Users'] });
 export const PRINCIPAL_NAMES = 'group / role / user names';
 
-/** The principals a record declares, each name lowercased: IAM compares them ignoring case. */
 export type DeclaredPrincipals = Readonly<
   Record<'Groups' | 'Roles' | 'Users', ReadonlySet<string>>
 >;
 
-/** A principal attached to the policy that its record does not declare (go-to-k/cdkd#7117). */
 export interface UndeclaredPrincipal {
   readonly kind: keyof DeclaredPrincipals;
   readonly name: string;
 }
 
 /**
- * go-to-k/cdkd#7117: the principals a delete may detach, read from the record's
- * `Groups` / `Roles` / `Users`; an absent list declares none. `undefined` when
- * the bag is absent or a list is unreadable (malformed, or a secret reference
- * state keeps as `{{resolve:` / `***`): the record cannot tell its own
- * principals from others then, and the delete detaches every one, as before.
+ * undefined (no bag, or a list is unreadable or redacted) means own principals are unknown, so
+ * delete detaches every one; an absent list declares none.
  */
 export function declaredPrincipalsOf(
   bag: Record<string, unknown> | undefined
@@ -105,39 +83,15 @@ export function declaredPrincipalsOf(
   };
 }
 
-/**
- * go-to-k/cdkd#4606 / #4655: a managed policy's identity token is its
- * `PolicyId` (`ANPA…`). IAM assigns it at `CreatePolicy` and never changes
- * it; one deleted and re-created under the same name gets another (IAM User
- * Guide, "IAM identifiers" → "Unique identifiers"; the
- * `iam-profile-policy-fix-forward-orphan` fixture measures the re-create).
- * The attach calls a CREATE makes afterwards do not touch it. `undefined` for
- * a missing or empty one.
- */
 export function policyIdentityToken(id: string | undefined): string | undefined {
   return typeof id === 'string' && id !== '' ? id : undefined;
 }
 
-/**
- * go-to-k/cdkd#6242: the policy as IAM reports it once this operation's
- * attach / detach / version calls are done, for {@link managedPolicyAttributes}.
- * `CreatePolicy`'s (or the pre-update) read-back holds the counts from BEFORE
- * those calls (`AttachmentCount: 0` on a policy this create then attaches to
- * a role), so a caller that changed an attachment or the default version
- * re-reads. Measured on real IAM (2026-11-14): a `GetPolicy` issued right
- * after `AttachRolePolicy` / `DetachRolePolicy` / `CreatePolicyVersion`
- * already reported the new `AttachmentCount` / `UpdateDate`.
- *
- * The operation itself succeeded, so a failed (or mismatched) read does not
- * fail it: `fallback` is used with the `stale` keys — those this operation
- * moved — dropped, and the resolver's heal re-reads them on a later deploy.
- */
 export async function policyAfterWiring(
   getPolicy: (policyArn: string) => Promise<Policy | undefined>,
   policyArn: string,
   fallback: ManagedPolicyReadBack | undefined,
   stale: readonly ('AttachmentCount' | 'UpdateDate')[],
-  /** A MASKED debug sink; no message names the policy (its ARN embeds the template's name). */
   debug: (message: string) => void
 ): Promise<ManagedPolicyReadBack | undefined> {
   try {

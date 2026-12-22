@@ -1,12 +1,6 @@
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { CreateContext } from '../../../types/resource.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call; returns the parent cluster id. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE removing the old group
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function createPreflight(
   logicalId: string,
   resourceType: string,

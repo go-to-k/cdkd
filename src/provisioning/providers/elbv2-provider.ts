@@ -145,35 +145,10 @@ const LISTENER_READBACK_KEYS = [
 
 export { capacityReservationDelays, loadBalancerProtectionSite } from './elbv2/shared.js';
 
-/**
- * AWS ELBv2 Provider
- *
- * Implements resource provisioning for ELBv2 resources:
- * - AWS::ElasticLoadBalancingV2::LoadBalancer
- * - AWS::ElasticLoadBalancingV2::TargetGroup
- * - AWS::ElasticLoadBalancingV2::Listener
- *
- * WHY: ELBv2 Create* APIs are synchronous - the CC API adds unnecessary polling
- * overhead for operations that complete immediately. This SDK provider eliminates
- * that polling.
- *
- * "The API is synchronous" is NOT the same claim as "the resource is ready",
- * and an earlier version of this comment conflated the two. TargetGroup and
- * Listener genuinely are ready on return; a LoadBalancer comes back with
- * `State.Code: provisioning` and is not servable for another 90-180s. So
- * createLoadBalancer waits for `active` (skippable with --no-wait) while the
- * other two do not.
- */
-
 export class ELBv2Provider implements ResourceProvider {
   elbv2Client?: ElasticLoadBalancingV2Client;
 
   readonly providerRegion: string | undefined;
-  /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * `--remove-protection` delete hand-off (go-to-k/cdkd#8543) passes its OWN
-   * client's region, the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     this.providerRegion = options?.region ?? ambientRegion();
   }
@@ -188,7 +163,6 @@ export class ELBv2Provider implements ResourceProvider {
     return wrapCaughtError.call(this, mask, error, build);
   }
 
-  /** `--remove-protection` flips per load balancer, kept across `delete()` re-entry (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -234,10 +208,7 @@ export class ELBv2Provider implements ResourceProvider {
         'TargetControlPort',
         'TargetGroupAttributes',
         'Targets',
-        // Sent by CreateTargetGroup; create-only (no modify API).
         'QuicCidEncryptionEnabled',
-        // Every member is read-only (the secret ELB creates when
-        // QuicCidEncryptionEnabled is true): there is nothing to send.
         'QuicCidEncryption',
       ]),
     ],
@@ -253,32 +224,18 @@ export class ELBv2Provider implements ResourceProvider {
         'AlpnPolicy',
         'MutualAuthentication',
         'ListenerAttributes',
-        // Sent by CreateListener, diffed by update's applyTagDiff and read back
-        // by readListener. Undeclared, a tagged listener (any CDK app with
-        // stack tags) routed via the slower Cloud Control path
-        // (go-to-k/cdkd#2085).
         'Tags',
       ]),
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every property of
-   * the three types, each removal handled by `update()`, so the shared caller
-   * warns about none of them. A removal `update()` leaves in place is listed
-   * only where a CloudFormation A/B showed CloudFormation leaves it too.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::ElasticLoadBalancingV2::LoadBalancer',
       new Set([
-        // Create-only: a removal replaces.
         'Name',
         'Scheme',
         'Type',
-        // Full-replace calls (SetSubnets / SetSecurityGroups), a diff
-        // (AddTags / RemoveTags), a reset (IpAddressType -> ipv4), or a
-        // dedicated removal (RemoveIpamPools / ResetCapacityReservation).
         'Subnets',
         'SubnetMappings',
         'SecurityGroups',
@@ -286,9 +243,8 @@ export class ELBv2Provider implements ResourceProvider {
         'IpAddressType',
         'Ipv4IpamPoolId',
         'MinimumLoadBalancerCapacity',
-        // A wait flag with no live value.
         'EnableCapacityReservationProvisionStabilize',
-        // Left in place, as CloudFormation leaves them (CFn A/B 2026-10-17).
+        // Left in place on removal, as CloudFormation leaves them.
         'LoadBalancerAttributes',
         'EnablePrefixForIpv6SourceNat',
         'EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic',
@@ -297,8 +253,6 @@ export class ELBv2Provider implements ResourceProvider {
     [
       'AWS::ElasticLoadBalancingV2::TargetGroup',
       new Set([
-        // Create-only (a removal replaces), or replaced by update() itself
-        // (TargetControlPort has no modify API).
         'Protocol',
         'Port',
         'VpcId',
@@ -308,15 +262,11 @@ export class ELBv2Provider implements ResourceProvider {
         'IpAddressType',
         'TargetControlPort',
         'QuicCidEncryptionEnabled',
-        // Read-only members only: a removal has nothing to undo.
         'QuicCidEncryption',
-        // Reset (HealthCheckPort -> traffic-port) or diffed (Register /
-        // DeregisterTargets, AddTags / RemoveTags).
         'HealthCheckPort',
         'Targets',
         'Tags',
-        // Left in place, as CloudFormation leaves them (CFn A/B 2026-08-10
-        // and 2026-10-17).
+        // Left in place on removal, as CloudFormation leaves them.
         'HealthCheckProtocol',
         'HealthCheckPath',
         'HealthCheckEnabled',
@@ -331,16 +281,12 @@ export class ELBv2Provider implements ResourceProvider {
     [
       'AWS::ElasticLoadBalancingV2::Listener',
       new Set([
-        // Create-only (a removal replaces), or required.
         'LoadBalancerArn',
         'DefaultActions',
-        // Diffed: RemoveTags for a removed tag; a removed attribute key is
-        // left in place, as CloudFormation leaves it (CFn A/B 2026-10-17).
         'ListenerAttributes',
         'Tags',
-        // Cleared by AWS on an HTTPS -> HTTP / TLS -> TCP change, otherwise
-        // left in place, as CloudFormation leaves them (CFn A/B 2026-10-20),
-        // and named in updateListener's own warning (no reset).
+        // Left in place on removal as CloudFormation does, unless AWS clears them on a protocol
+        // change.
         ...LISTENER_LEFT_IN_PLACE_ON_REMOVAL,
       ]),
     ],
@@ -394,7 +340,6 @@ export class ELBv2Provider implements ResourceProvider {
     return logDeleteTargetGone.call(this, context, what, physicalId, logicalId, debugText);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -404,11 +349,6 @@ export class ELBv2Provider implements ResourceProvider {
     return createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s read-then-refuse check, before a destroy-then-create
-   * replacement's delete (go-to-k/cdkd#7656): a Listener's port held by
-   * another owner. Reads only; the other types refuse nothing after a read.
-   */
   async refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
@@ -711,8 +651,6 @@ export class ELBv2Provider implements ResourceProvider {
     logicalId: string,
     oldTagsRaw: unknown,
     newTagsRaw: unknown,
-    // A load balancer ARN carries its `Name`, which can be secret-derived
-    // (go-to-k/cdkd#4275); absent means unmasked.
     maskSecrets?: SecretMasker
   ): Promise<void> {
     return applyTagDiff.call(
@@ -736,7 +674,6 @@ export class ELBv2Provider implements ResourceProvider {
     return convertCertificates.call(this, certificates);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::ElasticLoadBalancingV2::LoadBalancer':

@@ -16,29 +16,8 @@ import {
 } from './refusals.js';
 
 /**
- * go-to-k/cdkd#7089: `cdkd diff --replace-resource`, the preview of the plan
- * `cdkd deploy --replace-resource` makes (`refuseUnsafePlan`, `plan-checks.ts`).
- * The same `planReplaceResourceTargets` turns each target's UPDATE row into
- * the replacement the deploy plans (its readers were promoted by the diff,
- * which took the targets as forced replacements), and prints the same warning
- * for a target it does not replace.
- *
- * Returns the deploy's plan refusals of a target as `blocking` reasons (exit
- * 3: the deploy refuses to start), as the diff previews the deploy's other
- * plan refusals. The stateful refusals are lifted by
- * `--force-stateful-recreation`, which `cdkd diff` does not take, so they are
- * WARNINGS: a stack always deployed with that flag would otherwise exit 3 on
- * every diff (the reason `findUnwrittenCreateOnlyRefusals` warns).
- *
- * Each target is judged on its own, so every refused target is named (the
- * deploy stops at the first), and each refusal goes through
- * `partitionByCondition` (go-to-k/cdkd#8152): a target on a condition this
- * diff could not settle is pruned by the deploy when it is false (a DELETE,
- * which the deploy only warns it does not replace), so its refusal is a
- * hedged warning and the plan goes on without it.
- *
- * Mutates `changes` in place, as the deploy's plan does, and only when no
- * target blocks.
+ * Stateful refusals are only warnings: `cdkd diff` has no `--force-stateful-recreation` to lift
+ * them.
  */
 export async function previewReplaceResourceTargets(input: {
   changes: Map<string, ResourceChange>;
@@ -46,9 +25,7 @@ export async function previewReplaceResourceTargets(input: {
   stackName: string;
   state: StackState;
   template: CloudFormationTemplate;
-  /** The condition verdicts this diff knows; an unknown one reads both `Fn::If` arms. */
   conditions: Readonly<Record<string, boolean>>;
-  /** Where each target's `Condition` is read, and whether this diff settled it. */
   scope: ConditionScope;
   warn: (message: string) => void;
 }): Promise<{ blocking: string[]; hedged: string[] }> {
@@ -66,10 +43,9 @@ export async function previewReplaceResourceTargets(input: {
   }
   const { blocking, warnings } = partitionByCondition(refused, input.scope);
   for (const warning of warnings) input.warn(warning);
-  // A blocking target leaves every target unplanned, as the deploy shows no plan then.
   if (blocking.length > 0) return { blocking, hedged: [] };
   const hedged = refused.map(([id]) => id!);
-  // Planned on a copy: a throw must not leave an earlier target shown replaced.
+  // Plan on a copy: a throw must not leave an earlier target shown replaced.
   const draft = copy();
   const plan = planReplaceResourceTargets(
     draft,
@@ -92,7 +68,6 @@ export async function previewReplaceResourceTargets(input: {
       state: input.state,
       template: input.template,
       forceStatefulRecreation: false,
-      // `cdkd diff` takes no `--replace` (go-to-k/cdkd#8125).
       replace: false,
     })
   );
@@ -109,18 +84,6 @@ export async function previewReplaceResourceTargets(input: {
   return { blocking: [], hedged };
 }
 
-/**
- * The diff, `settle` (the deploy's next step on the rows), then the plan
- * above. The diff promotes each target's readers as a planned replacement's
- * (`forcedReplacements`), as the deploy's does. When a target is refused the
- * deploy shows no plan at all, so the rows are diffed again UNSEEDED: no
- * reader is left shown as a replacement the deploy never plans. The verdict
- * itself is the seeded diff's, as the deploy's is. When a target is only
- * HEDGED (refused on a condition this diff could not settle, go-to-k/cdkd#8152)
- * the rows are diffed again seeded with the other targets, so none of its
- * readers is shown replaced. A second pass prints no warning: the first
- * printed each already.
- */
 export async function previewReplaceResourcePlan<T>(
   input: Omit<Parameters<typeof previewReplaceResourceTargets>[0], 'changes'> & {
     diff: (
@@ -155,7 +118,6 @@ export async function previewReplaceResourcePlan<T>(
   return { changes: unseeded, settled: await settle(unseeded), blocking: again.blocking };
 }
 
-/** `calculator` with its warnings dropped, for a pass repeating one already printed. */
 export function withoutWarnings<C extends { logger: ConsoleLogger }>(calculator: C): C {
   const logger = Object.create(calculator.logger, {
     warn: { value: () => undefined },

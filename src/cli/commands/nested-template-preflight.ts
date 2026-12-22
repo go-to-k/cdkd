@@ -9,41 +9,14 @@ import {
   renderNestedTemplateTreeDefect,
 } from '../../utils/nested-template-cycle.js';
 
-/** The two `StackInfo` fields the pre-flight reads. */
 export interface NestedTemplatePreflightStack {
   stackName: string;
   nestedTemplates?: Readonly<Record<string, string>> | undefined;
 }
 
 /**
- * Refuse a malformed nested-template tree (a cycle, an absolute
- * `aws:asset:path` below the top level, a chain too deep or a tree too large
- * to deploy) for every SELECTED stack, before `cdkd deploy` does anything a
- * refusal would have to undo (issue go-to-k/cdkd#3449).
- *
- * `NestedStackProvider` runs the same walk per nested-stack row
- * (go-to-k/cdkd#3247), which is the earliest point the provider owns: by then
- * the stack's assets are published, its lock is held, and any root resource
- * that does not depend on the nested row may already be created and must be
- * rolled back. Everything the walk reads is on disk as soon as synth returns,
- * so the CLI asks first and the deploy never starts. The provider call stays
- * as the guard for a context this command did not build.
- *
- * Read-only and synchronous: a few file reads per nested template, none at all
- * for a stack without nested-stack rows. One walk covers all of a stack's
- * top-level rows, so the walker's row budget is per STACK here and per row in
- * the provider; no CDK-generated assembly comes near either.
- *
- * The root template's own path is not seeded into the walk (`StackInfo` does
- * not carry it). Detection does not depend on the seed: a child that points
- * back at the root template is followed once around and refused when the walk
- * re-enters the first nested template it saw.
- *
- * `SynthesisError` because the defect is in the synthesized assembly, like the
- * absolute-path refusal `AssemblyReader` raises for a top-level row.
- * `markNonRetryable` because the message carries template-controlled text the
- * substring-matching retry classifier must never read, wherever the error ends
- * up being caught.
+ * `markNonRetryable`: the template-controlled message must not reach the substring-matching retry
+ * classifier.
  */
 export function refuseMalformedNestedTemplateTrees(
   stacks: readonly NestedTemplatePreflightStack[]
@@ -64,18 +37,14 @@ export function refuseMalformedNestedTemplateTrees(
   }
 }
 
-/** The three `StackInfo` fields the remote-template pre-flight reads. */
 export interface RemoteNestedStackPreflightStack extends NestedTemplatePreflightStack {
   template: unknown;
 }
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
-/** The suffix `AWS::SecretsManager-2024-09-16` appends to a rotation schedule's id. */
 const HOSTED_ROTATION_SUFFIX = 'HostedRotationLambda';
-/** Ancestor rows rendered in full before the middle of a deep owner is elided. */
 const MAX_RENDERED_OWNER_IDS = 8;
 
-/** `Object.entries` over a template's `Resources`, whatever its container shape. */
 function resourceEntries(template: unknown): Array<[string, Record<string, unknown>]> {
   if (template === null || typeof template !== 'object') return [];
   const resources = (template as { Resources?: unknown }).Resources;
@@ -91,12 +60,10 @@ function readTemplateFile(templatePath: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(templatePath, 'utf-8'));
   } catch {
-    // The site that loads the template reports an unreadable one, with its own message.
     return undefined;
   }
 }
 
-/** `Root~A~B`, elided in the middle like the tree refusal's owner. */
 function renderOwner(stackName: string, ancestorIds: readonly string[]): string {
   if (ancestorIds.length <= MAX_RENDERED_OWNER_IDS) {
     return displayStackName([stackName, ...ancestorIds].join('~'));
@@ -107,12 +74,6 @@ function renderOwner(stackName: string, ancestorIds: readonly string[]): string 
   return `${head}~...${ancestorIds.length - 2 * keep} more...~${tail}`;
 }
 
-/**
- * The hosted-rotation shape: `AWS::SecretsManager-2024-09-16` expands a
- * `HostedRotation.*` into `<schedule id>HostedRotationLambda`, a nested stack
- * whose `TemplateURL` is an AWS-hosted Serverless Application Repository
- * template, beside the `AWS::SecretsManager::RotationSchedule` it serves.
- */
 function hostedRotationScheduleId(
   logicalId: string,
   rows: ReadonlyMap<string, Record<string, unknown>>
@@ -125,34 +86,8 @@ function hostedRotationScheduleId(
 }
 
 /**
- * Refuse an `AWS::CloudFormation::Stack` with no local template (a remote
- * `TemplateURL`, or a `cdk.NestedStack` synthesized with asset metadata
- * disabled) anywhere in a SELECTED stack's tree, before `cdkd deploy`
- * publishes or provisions anything (issue go-to-k/cdkd#6385).
- *
- * `NestedStackProvider` deploys a nested stack only from the template file
- * `Metadata['aws:asset:path']` names, so such a row always fails at its own
- * create, after every sibling that does not depend on it has been created and
- * then rolled back. The commonest route is a CDK `HostedRotation.*`: its row
- * exists only after the `AWS::SecretsManager-2024-09-16` transform expands, so
- * this runs AFTER macro expansion, unlike `refuseMalformedNestedTemplateTrees`
- * — whose earlier walk also guarantees the tree followed here is acyclic and
- * contained. The provider's own refusal stays as the backstop for a context
- * this command did not build.
- *
- * The top level is judged against `nestedTemplates` (what the provider looks
- * up); a child level against its rows' `aws:asset:path`, which is what the
- * provider indexes a grandchild by. Nested templates are not macro-expanded,
- * so a child template's row is judged as synthesized.
- *
- * A row carrying a `Condition`, and everything below it, is left to the
- * backstop: when the condition is false the row (and so its subtree) is never
- * created and the deploy succeeds today, so refusing it here would turn a
- * working deploy into a refusal. `onConditionalRow` hears one line per such
- * row that has no local template.
- *
- * Read-only and synchronous; no file read for a stack without nested rows,
- * and each child template is read once however many rows reach it.
+ * Run after macro expansion (HostedRotation rows appear only then). Conditional rows are left to
+ * the provider.
  */
 export function refuseRemoteNestedStackRows(
   stacks: readonly RemoteNestedStackPreflightStack[],
@@ -182,13 +117,11 @@ export function refuseRemoteNestedStackRows(
           const assetPath = meta?.['aws:asset:path'];
           if (typeof assetPath === 'string' && assetPath.length > 0) {
             const resolved = resolveAssemblyPath(templateDir, assetPath);
-            // An uncontained path was refused by the tree pre-flight already.
             if (!resolved.contained) continue;
             childPath = resolved.path;
           }
         }
         if (row['Condition'] !== undefined) {
-          // Not descended either: a false condition creates nothing below it.
           // Not marked visited, so a later unconditional row still walks it.
           if (childPath === undefined) {
             onConditionalRow?.(conditionalRowNote(stack.stackName, ancestorIds, logicalId));
@@ -221,9 +154,6 @@ function renderRemoteNestedStack(
     ancestorIds.length === 0
       ? `stack ${displayStackName(stackName)}`
       : `nested stack ${renderOwner(stackName, ancestorIds)} (under stack ${displayStackName(stackName)})`;
-  // The row is judged by its MISSING metadata only; TemplateURL is never read.
-  // So the plain arm names both causes: a remote template, or a real
-  // cdk.NestedStack synthesized with asset metadata turned off.
   const base =
     `${NESTED_STACK_TYPE} ${displayIdent(logicalId)} in ${where} has no template in the cloud ` +
     `assembly (no Metadata['aws:asset:path']), and cdkd deploys a nested stack only from the ` +

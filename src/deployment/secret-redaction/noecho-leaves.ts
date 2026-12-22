@@ -13,50 +13,18 @@ import { carriesSecretMask } from './mask-only.js';
 import { maskWholeValue } from './mask-whole-value.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
-/**
- * The POSITIONAL arm of `NoEcho` redaction (go-to-k/cdkd#4043, Phase B): which
- * leaves of a resolved bag a `NoEcho: true` template PARAMETER, or an attribute
- * declared `NoEcho` (go-to-k/cdkd#2449), served, read off the TEMPLATE bag that
- * produced it.
- *
- * The value arm (a mask-only needle keyed by plaintext) cannot answer this for
- * three shapes, which is why this arm exists: a value under
- * `MIN_NEEDLE_LENGTH`, a `Number` / `List<Number>` / boolean leaf (the needle map
- * is string-keyed), and a value no needle can spell once it is embedded
- * through a non-literal route. Position needs no value at all, so the same
- * answer serves a template-only save (an untouched record of a migration
- * deploy) and the diff.
- *
- * A coordinate is a SEGMENT ARRAY, never a dotted string: a dotted key is legal
- * in a property bag.
- */
 export type NoEchoCoordinate = readonly (string | number)[];
 
-/** What counts as a `NoEcho` source when reading a template bag. */
 export interface NoEchoPositionSources {
-  /** Scopes the identities of service-specific lists. */
   readonly resourceType?: string;
-  /** This bag is the resolver's own output, before any provider reordering. */
   readonly resolverOrder?: boolean;
-  /** The `NoEcho: true` parameters of the template the bag came from. */
   readonly parameters: ReadonlySet<string>;
-  /**
-   * Whether `Fn::GetAtt` of `attribute` on `logicalId` serves a value its
-   * producer declared `NoEcho` (a custom resource's whole-bag declaration, a
-   * nested stack's named outputs, or an attribute echoing a parameter value).
-   */
   readonly attributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
-  /**
-   * The condition verdicts the resolution used. An `Fn::If` whose condition is
-   * named here positions ONLY the branch it selected; one whose verdict is
-   * unknown (the diff of a condition it cannot evaluate) is read as a whole.
-   */
   readonly conditions?: Readonly<Record<string, boolean>>;
 }
 
 const SUB_VARIABLE = /\$\{([^}!][^}]*)\}/g;
 
-/** As the resolver dispatches it, a multi-key node included (go-to-k/cdkd#7847 review). */
 function intrinsicKeyOf(node: Record<string, unknown>): string | undefined {
   return dispatchedIntrinsicKeyOf(node);
 }
@@ -81,7 +49,6 @@ function getAttReadsNoEcho(argument: unknown, sources: NoEchoPositionSources): b
     return false;
   }
   if (typeof target !== 'string') return false;
-  // A computed attribute name: read whatever it might be, conservatively.
   if (typeof attribute !== 'string') return readsNoEchoSource(attribute, sources);
   return sources.attributeIsNoEcho(target, attribute);
 }
@@ -102,13 +69,6 @@ function subStringReadsNoEcho(
   return false;
 }
 
-/**
- * Does the template node READ a `NoEcho` source anywhere beneath it? A `Ref`
- * to a `NoEcho` parameter, an `Fn::Sub` variable naming one (or a declared
- * attribute), an `Fn::GetAtt` of a declared attribute, or any intrinsic whose
- * operands do. An `Fn::If` with a known verdict reads only the branch it
- * selected. Plain strings outside `Fn::Sub` reference nothing.
- */
 export function readsNoEchoSource(node: unknown, sources: NoEchoPositionSources): boolean {
   const seen = new Set<object>();
   const walk = (value: unknown): boolean => {
@@ -153,25 +113,6 @@ function literalIndex(index: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * The coordinates, within `resolved`, of every leaf whose TEMPLATE source in
- * `template` reads a `NoEcho` source ({@link readsNoEchoSource}).
- *
- * The two bags are walked together: a plain object descends by its own keys, a
- * literal array pairs element by element when the lengths agree (an
- * `AWS::NoValue` omission can shift indexes). A known `Fn::If` or literal
- * `Fn::Select` follows its selected operand. Other intrinsics are read whole.
- * A leaf the resolution dropped is no coordinate.
- *
- * `onCoordinate` also hands each coordinate's TEMPLATE node to a caller that
- * re-resolves it (go-to-k/cdkd#4682); the returned list is unchanged by it.
- *
- * `embedded.maskedAt` (go-to-k/cdkd#7189), the bag as PERSISTED: a leaf that
- * EMBEDS a declared `NoEcho` attribute is positioned too, but only where that
- * bag already holds it wholly as the mask (the value arm's containment rule
- * masked it). A leaf it spared stays unpositioned, so nothing new is masked.
- * `embedded.only` returns those coordinates alone.
- */
 export function noEchoCoordinatesOf(
   template: unknown,
   resolved: unknown,
@@ -199,8 +140,6 @@ export function noEchoCoordinatesOf(
     carriesSecretMask(masked) && readsNoEchoSource(node, { ...sources, parameters: new Set() });
   const embedsMasked = (node: unknown, masked: unknown): boolean =>
     masked !== undefined && isWhollyMask(masked) && readsNoEchoSource(node, sources);
-  // A leaf a parameter or a bare declared `GetAtt` positions, else one the
-  // containment rule masked (`embedsMasked`).
   const pushIfReads = (
     path: NoEchoCoordinate,
     node: unknown,
@@ -230,9 +169,6 @@ export function noEchoCoordinatesOf(
         const keys = statusCodeKeyedListAt(sources.resourceType, path);
         const sameLength = Array.isArray(value) && value.length === source.length;
         if (keys.length && !(sources.resolverOrder && sameLength)) {
-          // AWS::NoValue can shift a nested GetAtt. A previous generation
-          // or effectiveProperties can reorder even an equal-length list.
-          // Without a pairing any masked leaf could embed the attribute.
           const positions = responsePositionsFor(value, source);
           if (!positions) {
             push(path, source, maskedAttribute(source, masked));
@@ -277,7 +213,6 @@ export function noEchoCoordinatesOf(
             walk(verdict ? argument[1] : argument[2], value, path, masked);
             return;
           }
-          // Export can lack the verdict for a partially masked response list.
           if (
             embedded?.only &&
             sources.resourceType === 'AWS::ApiGateway::Method' &&
@@ -288,8 +223,6 @@ export function noEchoCoordinatesOf(
             for (const branch of argument.slice(1)) walk(branch, value, path, masked);
             return;
           }
-          // Unknown verdict: either branch being a bare declared GetAtt
-          // positions the leaf.
           if (isBareDeclaredGetAtt(argument[1]) || isBareDeclaredGetAtt(argument[2])) {
             push(path, source);
             return;
@@ -307,13 +240,8 @@ export function noEchoCoordinatesOf(
           }
         }
       }
-      // A declared `NoEcho` ATTRIBUTE positions only a leaf that IS its
-      // `Fn::GetAtt`: there the value arm already masks the whole leaf, and
-      // position adds the values it cannot key (a `Number`, one under the
-      // needle floor). A leaf that embeds one (`Fn::Join`, `Fn::Sub`) is left
-      // to the value arm's containment rule, which spares an echoed PUBLIC
-      // value (the region, the stack name) that position cannot tell apart;
-      // `maskedAt` positions it where that rule DID mask it (#7189).
+      // Position a `NoEcho` attribute only at a bare `Fn::GetAtt` or where the value arm already
+      // masked: an embedding leaf may just echo a public value like the region.
       if (intrinsic === 'Fn::GetAtt') {
         if (getAttReadsNoEcho(record['Fn::GetAtt'], sources)) push(path, source);
         return;
@@ -327,12 +255,6 @@ export function noEchoCoordinatesOf(
   return coordinates;
 }
 
-/**
- * The TEMPLATE node at each coordinate of `shape` that `templateProperties`
- * serves from a `NoEcho` PARAMETER (never a declared attribute, which has no
- * template value), keyed by `canonicalJson(coordinate)`. An `Fn::If` whose
- * verdict `conditions` does not name is read whole.
- */
 export function noEchoParameterNodesAt(
   templateProperties: unknown,
   shape: unknown,
@@ -349,28 +271,7 @@ export function noEchoParameterNodesAt(
   return nodes;
 }
 
-/**
- * What a STORED record holds where a `NoEcho` parameter served it
- * (go-to-k/cdkd#3869), as LOG-ONLY needles of a fresh bag, for judging which
- * names it prints: a name taken from such a value whose parameter has since
- * CHANGED is no longer any value this run binds, and a short or `Number` value
- * is under the needle floor even unchanged. So each scalar leaf the record
- * holds at those coordinates is a needle WHOLE (`topic-42` from
- * `Fn::Sub topic-${P}`), whatever the value it came from.
- *
- * The coordinates are today's template's (`templateProperties` read with
- * `noEchoParameterNames` and `conditions`) unioned with the record's own
- * `noEchoLeaves` (where a post-v11 deploy positioned one). A leaf that is the
- * mask or spells a `{{resolve:` reference holds no plaintext and is skipped.
- * An `Fn::If` of unknown verdict is read on both branches: over-masking is the
- * accepted direction. Known bounds: a pre-v11 record (no `noEchoLeaves`)
- * has no coordinate left to read when its parameter WAS `NoEcho` but no longer
- * is, when the template no longer declares the resource (a template DELETE)
- * or declares it as another type, and when the caller holds no template (a
- * destroy that synthesizes none).
- *
- * Print-only: never persisted, compared or sent.
- */
+/** Print-only needles: never persist, compare or send them. */
 export function recordedNoEchoValuesOf(
   templateProperties: unknown,
   record: { readonly properties?: unknown; readonly noEchoLeaves?: unknown } | undefined,
@@ -401,7 +302,6 @@ export function recordedNoEchoValuesOf(
     } else if (typeof leaf === 'number') {
       recordLogOnlyValue(bag, String(leaf));
     }
-    // A boolean is left out: `true` would mask every line saying it.
   };
   const seen = new Set<object>();
   const walk = (value: unknown): void => {
@@ -435,15 +335,10 @@ function readAt(bag: unknown, coordinate: NoEchoCoordinate): { found: boolean; v
   return { found: true, value: node };
 }
 
-/** The value at `coordinate` in `bag`, or `undefined` where the path does not exist. */
 export function valueAtCoordinate(bag: unknown, coordinate: NoEchoCoordinate): unknown {
   return readAt(bag, coordinate).value;
 }
 
-/**
- * Is `value` the mask at every leaf (a scalar `***`, or a list / object of
- * nothing but masks, as `maskWholeValue` writes a list parameter)?
- */
 export function isWhollyMask(value: unknown): boolean {
   if (value === SECRET_MASK) return true;
   if (Array.isArray(value)) return value.length > 0 && value.every(isWhollyMask);
@@ -454,13 +349,6 @@ export function isWhollyMask(value: unknown): boolean {
   return false;
 }
 
-/**
- * go-to-k/cdkd#7050 review: is the record's `NoEcho` leaf at `coordinate`
- * STALE? The record holds it wholly as the mask, and `today` (the bag compared
- * with the record, its live `NoEcho` positions masked) holds a value there
- * that carries no mask: the leaf's `NoEcho` source is gone. The plan and the
- * deploy both read "stale" through this one predicate.
- */
 export function isStaleNoEchoLeaf(
   recorded: unknown,
   today: unknown,
@@ -477,12 +365,6 @@ function cloneContainer(node: unknown): unknown {
   return node;
 }
 
-/**
- * A copy of `bag` with the leaf at each coordinate replaced by
- * {@link maskWholeValue} of itself. Only the containers on a coordinate's path
- * are copied; `bag` itself is never mutated. A coordinate that does not exist
- * in `bag` is skipped.
- */
 export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordinate[]): T {
   if (coordinates.length === 0) return bag;
   let root: unknown = bag;
@@ -506,12 +388,7 @@ export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordin
   return root as T;
 }
 
-/**
- * A copy of `bag` with the leaf at each entry's coordinate replaced by its
- * `value` (go-to-k/cdkd#4682: a custom resource's `Delete` payload). Only the
- * containers on a coordinate's path are copied, keys are DEFINED (a
- * `__proto__` key stays a key), and a coordinate `bag` lacks is skipped.
- */
+/** Keys are defined, not assigned, so a `__proto__` key stays a key. */
 export function replaceAtCoordinates<T>(
   bag: T,
   entries: readonly { readonly coordinate: NoEchoCoordinate; readonly value: unknown }[]
@@ -543,12 +420,8 @@ export function replaceAtCoordinates<T>(
 }
 
 /**
- * Mask an AWS READBACK (`observedProperties`) at the coordinates `properties`
- * names (go-to-k/cdkd#4043 B4). A readback's lists may come back REORDERED, so
- * a numeric segment never addresses the readback by bare index: the element
- * is found by the identity field the two lists share ({@link readbackIdentityKeyFor}),
- * and where no such field pairs them the WHOLE readback list is masked. A key
- * the readback lacks has nothing to mask.
+ * AWS readback lists can be reordered: pair elements by identity field, never by bare index, else
+ * mask the whole list.
  */
 export function maskReadbackAtCoordinates(
   readback: Record<string, unknown>,
@@ -564,14 +437,6 @@ export function maskReadbackAtCoordinates(
   return result;
 }
 
-/**
- * The readback path `coordinate` of `properties` maps to (see
- * {@link maskReadbackAtCoordinates}). A path SHORTER than `coordinate` names
- * the whole node the walk could not enter: a list no identity field paired,
- * or a present value that is not an object where a key was expected (a JSON
- * string); `undefined`, a key the readback lacks. The rollback replay reads AWS's value through it
- * (go-to-k/cdkd#4043 Phase C) and accepts only a full-length path.
- */
 export function readbackPathFor(
   readback: unknown,
   properties: unknown,
@@ -589,7 +454,6 @@ export function readbackPathFor(
         : undefined;
       const element = Array.isArray(desired) ? (desired[segment] as unknown) : undefined;
       if (key === undefined || !isPlainObject(element)) return path;
-      // A marked identity cannot anchor the list in the persisted baseline.
       if (
         key === 'StatusCode' &&
         (coordinate.length === path.length + 1 || coordinate[path.length + 1] === key)
@@ -597,16 +461,12 @@ export function readbackPathFor(
         return path;
       const identity = element[key];
       const index = live.findIndex((item) => isPlainObject(item) && item[key] === identity);
-      // Not found (AWS may normalize the identity value): mask the whole list.
       if (index < 0) return path;
       path.push(index);
       live = live[index];
       desired = element;
       continue;
     }
-    // A present value that is not an object (a JSON string, a list) cannot be
-    // walked to the leaf, so the whole node is masked, as the numeric arm
-    // masks a value that is not a list. An ABSENT key has nothing to mask.
     if (!isPlainObject(live)) return path.length === 0 ? undefined : path;
     if (!Object.hasOwn(live, segment)) return undefined;
     path.push(segment);
@@ -616,11 +476,6 @@ export function readbackPathFor(
   return path;
 }
 
-/**
- * Sort and de-duplicate coordinates, dropping one that another contains (the
- * outer coordinate masks the inner leaf already), so the persisted field is
- * canonical whatever order the walk found them in.
- */
 export function canonicalCoordinates(
   coordinates: readonly NoEchoCoordinate[]
 ): (string | number)[][] {
@@ -636,10 +491,6 @@ export function canonicalCoordinates(
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
-/**
- * Read a persisted `noEchoLeaves` field, tolerating a malformed one as ABSENT
- * (an older binary never wrote it; a hand-edited record is not trusted).
- */
 export function noEchoLeavesOf(record: { noEchoLeaves?: unknown }): NoEchoCoordinate[] | undefined {
   const field = record.noEchoLeaves;
   if (!Array.isArray(field)) return undefined;
@@ -655,10 +506,6 @@ export function noEchoLeavesOf(record: { noEchoLeaves?: unknown }): NoEchoCoordi
   return out;
 }
 
-/**
- * Is `coordinate` one of `marked`, or inside one? The drift report and the
- * rollback refusal ask this of a path they meet.
- */
 export function isMarkedCoordinate(
   coordinate: NoEchoCoordinate,
   marked: readonly NoEchoCoordinate[]
@@ -669,21 +516,6 @@ export function isMarkedCoordinate(
   );
 }
 
-/**
- * The MIGRATION WITNESS (go-to-k/cdkd#4043 §4.1 step 4, review B2): a record
- * written before v11 carries no `noEchoLeaves`, so where this deploy persists
- * `***` the record may still hold the plaintext it last SENT. That plaintext is
- * an exact witness: comparing it with what the persist walk would have written
- * WITHOUT the `NoEcho` arms (`today`, the dynamic-reference form) says whether
- * the value moved, with no readback.
- *
- * Returns a copy of `stored` in which every leaf `v11` masks, and that `stored`
- * holds as the same value `today` holds, is replaced by the mask, so the
- * ordinary comparison against `v11` reads it as unchanged. A leaf `stored`
- * already holds as the mask, or does not hold at all, is not a witness and is
- * left as it is. `confirmed` / `differing` name the leaf coordinates either
- * way.
- */
 export function witnessNormalize(
   stored: unknown,
   today: unknown,
@@ -692,9 +524,6 @@ export function witnessNormalize(
   const confirmed: NoEchoCoordinate[] = [];
   const differing: NoEchoCoordinate[] = [];
   const walk = (s: unknown, t: unknown, v: unknown, path: (string | number)[]): unknown => {
-    // A shape the mask no longer lines up with (a list that changed length, a
-    // list where a string stood) is compared WHOLE, so a differing stored
-    // value is reported as differing and never shown leaf by leaf.
     const shapeMoved =
       v !== SECRET_MASK &&
       containsMask(v) &&
@@ -713,8 +542,6 @@ export function witnessNormalize(
       return s;
     }
     if (v === SECRET_MASK) {
-      // Absent, or already the mask (a v11 write, or the custom-resource
-      // class): no witness here.
       if (s === undefined || containsMask(s)) return s;
       if (jsonEqual(s, t)) {
         confirmed.push(path);
@@ -764,7 +591,6 @@ function jsonEqual(a: unknown, b: unknown): boolean {
   return canonicalJson(a) === canonicalJson(b);
 }
 
-/** Key-order-free JSON, the equality the engine's comparisons use. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, node: unknown) => {
     if (node === null || typeof node !== 'object' || Array.isArray(node)) return node;
@@ -775,15 +601,8 @@ export function canonicalJson(value: unknown): string {
   });
 }
 
-/** The literal text a witness that DIFFERS shows in place of the old value. */
 export const PREVIOUS_NOECHO_VALUE = '(previous NoEcho value)';
 
-/**
- * The names of the `NoEcho` parameters a template bag reads
- * ({@link readsNoEchoSource}, parameter by parameter). Declared attributes are
- * not consulted: the answer is a list of PARAMETER names. Also the positional
- * `Export.Name` verdict (go-to-k/cdkd#4657), which names them in its refusal.
- */
 export function noEchoParametersReadBy(node: unknown, sources: NoEchoPositionSources): string[] {
   return [...sources.parameters].filter((name) =>
     readsNoEchoSource(node, {
@@ -793,32 +612,10 @@ export function noEchoParametersReadBy(node: unknown, sources: NoEchoPositionSou
   );
 }
 
-/**
- * The comparison twin of the persist side (go-to-k/cdkd#4043 §4.1), for the
- * deploy's diff and `cdkd diff`: given a resource's template bag, its
- * resolved desired bag and its recorded bag, return the two bags to compare.
- *
- * - The desired side is masked at every `NoEcho` position, and every string
- *   leaf equal to or containing (from `MIN_NEEDLE_LENGTH`) the value of a
- *   `NoEcho` parameter the resource reads becomes `***`, which is what the
- *   persist walk writes.
- * - The recorded side is read through {@link witnessNormalize} against the
- *   unmasked desired side, whatever the record's `noEchoLeaves`: where it
- *   still holds a plaintext the desired side masks (a record no v11 binary
- *   wrote, or a leaf a `NoEcho` declaration reaches only since its write,
- *   go-to-k/cdkd#4831), an equal stored plaintext compares as unchanged, and a
- *   different one shows {@link PREVIOUS_NOECHO_VALUE} rather than the old
- *   value.
- */
 export function noEchoComparison(options: {
   sources: NoEchoPositionSources;
-  /** The bound value of each `NoEcho` parameter, by name. */
   values: Readonly<Record<string, unknown>>;
   minNeedleLength: number;
-  /**
-   * Values state holds in the clear (the region, the stack name): the
-   * persist side keeps them out of the CONTAINMENT arm, so does this.
-   */
   publicTokens?: ReadonlySet<string>;
 }): (input: {
   resourceType?: string;
@@ -853,9 +650,6 @@ export function noEchoComparison(options: {
       const walk = (node: unknown): unknown => {
         if (typeof node === 'string') {
           if (node === SECRET_MASK) return node;
-          // As the persist side: a whole equal leaf, or one CONTAINING a
-          // needle outside every `{{resolve:...}}` span, where the needle is
-          // not a public token.
           const outside = node.replace(DYNAMIC_REFERENCE_TOKEN_SCAN, '');
           return needles.some(
             (needle) =>
@@ -883,11 +677,8 @@ export function noEchoComparison(options: {
       };
       masked = walk(masked) as Record<string, unknown>;
     }
-    // Every record, a MARKED one too (go-to-k/cdkd#4831): a leaf the record
-    // already holds as `***` is no witness and stays as it is, while one it
-    // still holds in plaintext where today's template masks (a parameter
-    // declared `NoEcho` since that write) is compared exactly like a pre-v11
-    // record's.
+    // Run on records with `noEchoLeaves` too: they can hold plaintext where a parameter became
+    // `NoEcho` since the write.
     const witnessed = witnessNormalize(current, desired, masked);
     const shown = maskAtCoordinatesWith(
       witnessed.current as Record<string, unknown>,
@@ -919,12 +710,6 @@ function maskAtCoordinatesWith<T>(
   return root as T;
 }
 
-/**
- * Every coordinate of `bag` whose leaf is the whole mask `***`. A readback
- * installed beside a record (an observed baseline) is masked at these AND at
- * `noEchoLeaves`: a pre-v11, imported or scrubbed record names no coordinate
- * for a value it holds only as the mask.
- */
 export function maskedLeafCoordinatesOf(bag: unknown): NoEchoCoordinate[] {
   const coordinates: NoEchoCoordinate[] = [];
   const ancestors = new Set<object>();
@@ -946,12 +731,8 @@ export function maskedLeafCoordinatesOf(bag: unknown): NoEchoCoordinate[] {
 const passedNoEchoParameters = new WeakMap<object, ReadonlySet<string>>();
 
 /**
- * go-to-k/cdkd#4043 (review round 9): for a nested-stack row, the child
- * parameters its `Parameters` fills from a `NoEcho` source, read off the
- * PARENT's template and recorded on the bag the provider call is bound to
- * (the child engine's `inheritedSecrets`). The child declares them plain, and
- * a value under the needle floor carries no fresh mark, so this is how the
- * child engine knows to position them.
+ * The child declares these parameters plain, so this record is how it knows to mask values too
+ * short to be needles.
  */
 export function recordPassedNoEchoParameters(
   bag: object,
@@ -964,12 +745,10 @@ export function recordPassedNoEchoParameters(
       if (readsNoEchoSource(value, sources)) names.add(name);
     }
   }
-  // An empty set clears what an earlier recording on this bag left.
   if (names.size > 0) passedNoEchoParameters.set(bag, names);
   else passedNoEchoParameters.delete(bag);
 }
 
-/** The names {@link recordPassedNoEchoParameters} recorded on `bag`. */
 export function passedNoEchoParametersOf(bag: object | undefined): ReadonlySet<string> | undefined {
   return bag === undefined ? undefined : passedNoEchoParameters.get(bag);
 }

@@ -141,22 +141,6 @@ export type {
   RetainedResource,
 } from './s3-state-backend/shared.js';
 
-/**
- * S3-based state backend using conditional writes for optimistic locking.
- *
- * State keys are region-scoped (`{prefix}/{stackName}/{region}/state.json`)
- * to prevent two regions of the same stackName from overwriting each other's
- * state. Legacy `{prefix}/{stackName}/state.json` keys (schema `version: 1`)
- * are still readable; the next `saveState` for that stack auto-migrates by
- * writing the new key and deleting the legacy one.
- *
- * The state bucket can live in a different AWS region from the rest of the
- * cdkd CLI's resource provisioning. Before the first state operation, this
- * backend resolves the bucket's actual region via `GetBucketLocation` and,
- * if it differs from the client's configured region, rebuilds the S3Client
- * for that region. Provisioning clients are unaffected — only the
- * state-bucket S3 client is region-corrected.
- */
 export class S3StateBackend {
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   logger = getLogger().child('S3StateBackend');
@@ -172,10 +156,8 @@ export class S3StateBackend {
   scanClient: S3Client | undefined;
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   resolveInFlight: Promise<void> | null = null;
-  /** Journal keys `loadRollbackJournal` found absent, untouched since. */
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly journalsReadAbsent = new Set<string>();
-  /** Per journal key, how many times a non-read access asked for it. */
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly journalTouches = new Map<string, number>();
   /**
@@ -185,10 +167,8 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   readonly pendingStackInstanceSiblings = new Map<string, string>();
-  /** {@link prefetchStackInstanceSibling}'s reads, by sibling key; each taken once. */
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly siblingPrefetches = new Map<string, Promise<StackInstanceIdentity | null>>();
-  /** The version each sibling this process wrote got, by sibling key (go-to-k/cdkd#5200). */
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly siblingVersionsWritten = new Map<string, string>();
 
@@ -199,23 +179,8 @@ export class S3StateBackend {
   }
 
   /**
-   * Read-only accessor for the S3 key prefix this backend writes under
-   * (defaults to `cdkd`). Used by the cross-account `Fn::GetStackOutput`
-   * resolver when it constructs an ephemeral state backend pointed at
-   * the producer account's bucket — the producer's prefix should match
-   * the consumer's prefix (both sides almost always default to `cdkd`,
-   * but `--state-prefix` overrides at the consumer side propagate
-   * cleanly).
-   */
-  /**
-   * Release the S3 client this backend currently holds.
-   *
-   * The backend OWNS its client and may destroy and REPLACE it
-   * (`ensureClientForBucket` rebuilds when the bucket turns out to live in
-   * another region). So a caller that keeps its own reference and destroys
-   * that instead destroys the dead original and leaks the live replacement —
-   * which is exactly what a short-lived probe backend does in the cross-region
-   * case. Callers that construct a throwaway backend use this instead.
+   * The backend may replace its client, so callers must destroy through this, not their own
+   * reference.
    */
   destroyClient(): void {
     this.s3Client.destroy();
@@ -260,9 +225,8 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   getRollbackJournalKey(stackName: string, region: string): string {
-    // Every journal access but `loadRollbackJournal` comes through here, so a
-    // writer -- present or future -- voids the "read absent" fact by asking
-    // for the key.
+    // All journal access except `loadRollbackJournal` must go through here, which voids the "read
+    // absent" fact.
     const key = this.rollbackJournalKey(stackName, region);
     this.journalsReadAbsent.delete(key);
     this.journalTouches.set(key, (this.journalTouches.get(key) ?? 0) + 1);
@@ -274,13 +238,6 @@ export class S3StateBackend {
     return `${this.config.prefix}/${stackName}/${region}/rollback-journal.json`;
   }
 
-  /**
-   * Whether this backend's last `loadRollbackJournal` of the stack found NO
-   * journal and nothing has touched the key through this backend since. A
-   * deploy reads the journal under the stack lock, so for the rest of that
-   * deploy `true` means there is still none: its success settle has nothing
-   * to act on or delete.
-   */
   rollbackJournalReadAbsent(stackName: string, region: string): boolean {
     return this.journalsReadAbsent.has(this.rollbackJournalKey(stackName, region));
   }
@@ -289,12 +246,6 @@ export class S3StateBackend {
     return warmConnections.call(this, stackName, region, count);
   }
 
-  /**
-   * Purge the noncurrent versions of the stack's journal key -- the purge
-   * {@link deleteRollbackJournal} runs, without its DeleteObject, for a
-   * journal already absent (an earlier delete whose purge did not finish
-   * leaves readable bodies behind). Never throws.
-   */
   async purgeRollbackJournalVersions(stackName: string, region: string): Promise<void> {
     await this.purgeNoncurrentVersions([this.rollbackJournalKey(stackName, region)], {
       objectDescription: ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
@@ -321,16 +272,6 @@ export class S3StateBackend {
     return ensureClientForBucket.call(this);
   }
 
-  /**
-   * Verify that the configured state bucket exists.
-   *
-   * Called early in deploy/destroy to fail fast before expensive work
-   * (asset publishing, Docker builds) runs against a missing bucket.
-   *
-   * Errors are routed through `normalizeAwsError` so the AWS SDK v3
-   * synthetic `UnknownError` (e.g. cross-region HEAD) becomes a concrete
-   * "Bucket does not exist" / "Access denied" / "different region" message.
-   */
   /**
    * `ExpectedBucketOwner` spread for every state-bucket S3 call — S3 itself
    * rejects the call (403) when the bucket is owned by another account,
@@ -361,11 +302,6 @@ export class S3StateBackend {
     return rawObjectExists.call(this, key);
   }
 
-  /**
-   * `options.readOnly` (go-to-k/cdkd#6440): the caller never saves this
-   * record, so a newer one that names a `minReaderVersion` this binary reads
-   * is returned, marked read-only, instead of refused.
-   */
   getState(
     stackName: string,
     region: string,
@@ -374,20 +310,8 @@ export class S3StateBackend {
     state: StackState;
     etag: string;
     migrationPending?: boolean;
-    /**
-     * The `region` the BODY carried, present only when the region-scoped
-     * record named one that is not the key's — i.e. exactly when
-     * {@link adoptKeyRegion} replaced it. Never `undefined` when the key is
-     * present, so `!== undefined` is the divergence test.
-     *
-     * Typed `unknown` because the body is unvalidated past its root: the
-     * value reaching here has been a number and an object, not only a
-     * region-shaped string. It is RAW — a consumer that renders it owes it
-     * the same `displaySafe` every other body-derived value in this file
-     * takes.
-     */
+    /** Raw, unvalidated body value: sanitize with `displaySafe` before rendering. */
     divergentBodyRegion?: unknown;
-    /** `options.retainBodyText`: the text `state` was parsed from (go-to-k/cdkd#7687). */
     bodyText?: string;
   } | null> {
     return getState.call(this, stackName, region, options);
@@ -406,10 +330,6 @@ export class S3StateBackend {
     return saveState.call(this, stackName, region, state, options);
   }
 
-  /**
-   * go-to-k/cdkd#7523: whether the record still holds a body this process
-   * wrote — the only case a failure path's 412 retry may overwrite it.
-   */
   readOwnStateWrite(stackName: string, region: string): Promise<OwnStateWriteRead> {
     return readOwnStateWrite.call(this, stackName, region);
   }
@@ -444,17 +364,8 @@ export class S3StateBackend {
   }
 
   /**
-   * What `prefix` (another prefix of this bucket) holds for the stack in
-   * `region` (go-to-k/cdkd#4705). First ONE listing of `<prefix>/<stack>/`
-   * (`MaxKeys: 1`): nothing there is `absent`, the common case, at one request.
-   * Otherwise the region-scoped record, the legacy region-less record and the
-   * rollback journal are read in parallel, STRICTLY, unlike {@link stateExists}:
-   * a 404 is "not there", and every other answer (a 403, a 5xx, a body that
-   * will not parse, a zero-byte object cdkd never writes) throws a
-   * `CrossPrefixReadError` naming the key, so the scan can tell "nothing there"
-   * from "could not look". A legacy record counts only for its own region, by the
-   * read gate `getState` applies. What was found is then classified by
-   * `recordCanOwnResources`.
+   * Strict reads: only 404 means absent; any other failure must throw, never read as "nothing
+   * there".
    */
   async recordUnderPrefix(
     prefix: string,
@@ -488,8 +399,7 @@ export class S3StateBackend {
         throw new CrossPrefixReadError(key, error);
       }
       if (body === null) return null;
-      // cdkd never writes an empty object: it proves nothing, so it is a
-      // failure that names the key (and refuses), never an "empty" record.
+      // cdkd never writes an empty object, so one is a failure, not an empty record.
       if (body.trim() === '') {
         throw new CrossPrefixReadError(
           key,
@@ -500,12 +410,8 @@ export class S3StateBackend {
       try {
         value = JSON.parse(body);
       } catch (error) {
-        // A snippet-free STAND-IN, not the raw error (issue #5247): V8's
-        // `SyntaxError` quotes a window of this body, which a chain walker
-        // (scrub's `describeFailure` prints every link) would render. The
-        // readers key only on the CLASS name and `$metadata`
-        // (`errorName`, `isAccessDenied`, `isNotImplemented`), so the
-        // stand-in keeps the name and carries no `$metadata`, as V8's did not.
+        // Do not pass the raw `SyntaxError` on: its message quotes the body, which may hold
+        // secrets.
         const standIn = new Error(describeJsonParseFailure(error, utf8ByteLength(body)));
         standIn.name = error instanceof Error && error.name ? error.name : 'SyntaxError';
         throw new CrossPrefixReadError(key, standIn);
@@ -524,15 +430,10 @@ export class S3StateBackend {
     if (scoped !== null) {
       record = scoped;
     } else if (legacy !== null) {
-      // `tryGetLegacy`'s gate: a falsy region is readable from any region, a
-      // string one only from its own.
       const bodyRegion = legacy['region'];
       if (!bodyRegion || bodyRegion === region) record = legacy;
     }
     if (record === undefined && journal === null) return 'absent';
-    // The record as read: a missing, null or non-object `resources` proves
-    // nothing and classifies as a holder. Only a journal with NO record stands
-    // in for an empty one.
     return recordCanOwnResources(record ?? { resources: {} }, journal) ? 'holder' : 'empty';
   }
 
@@ -555,7 +456,6 @@ export class S3StateBackend {
     return earlierStateResources.call(this, stackName, region, max);
   }
 
-  /** The key of a stack's retained-resource record (go-to-k/cdkd#4705). */
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   getRetainedKey(stackName: string, region: string): string {
     return `${this.config.prefix}/${stackName}/${region}/retained.json`;
@@ -582,19 +482,8 @@ export class S3StateBackend {
   }
 
   /**
-   * The bucket-root key of a stack's registry marker (go-to-k/cdkd#4705):
-   * `_cdkd-registry/<region>/<stack>.json`, holding `{ "prefix": "<p>" }`, the
-   * one state prefix of this bucket the stack and region belong to. Outside
-   * every prefix, so no `--state-prefix` can address it.
-   */
-  /**
-   * `{prefix}/_refactor/pending.json` (go-to-k/cdkd#5212): the moves a
-   * `cdkd refactor` has started between stacks of this prefix and not yet
-   * finished. Written BEFORE the first state write of a move and removed
-   * after the last, so a run interrupted anywhere in between leaves it; every
-   * `cdkd deploy` / `cdkd destroy` reads it once per run (beside its own state
-   * read) and refuses a stack a listed move involves. Ids only. Not a
-   * `state.json`, so state listings and gc skip it.
+   * Written before a refactor's first state write and removed after its last. Not named
+   * `state.json`, so listings and gc skip it.
    */
   refactorMarkerKey(): string {
     return `${this.config.prefix}/_refactor/pending.json`;
@@ -668,28 +557,8 @@ export class S3StateBackend {
   }
 
   /**
-   * Delete the noncurrent versions of EVERY key under `keyPrefix` in the state
-   * bucket, keeping each key's current version (issue
-   * [#2624](https://github.com/go-to-k/cdkd/issues/2624)).
-   *
-   * For a caller that empties a prefix it alone owns, where
-   * {@link purgeNoncurrentVersions}' key list cannot name everything: a key
-   * deleted earlier (by an older release, or by a delete whose purge failed)
-   * sits behind a delete marker, is absent from {@link listRawKeys}, and keeps
-   * every earlier version readable. Today's one caller is
-   * `DeploymentEventsReader.pruneRuns({ all: true })` on a stack's
-   * `deployments/` directory. Never point it at a SHARED prefix (the
-   * custom-resource response prefix, `_index/`): the `IsLatest` filter keeps a
-   * concurrent writer's current object, but every other owner's history would
-   * go.
-   *
-   * `keyPrefix` must end in `/` (enforced by the helper, which then purges
-   * nothing and warns), so a stack whose name is a prefix of another's is
-   * never reached. NEVER THROWS, for the reason {@link purgeNoncurrentVersions}
-   * gives. Returns how many noncurrent BODY versions it deleted (delete
-   * markers are removed but not counted) and whether it
-   * finished without a failure, so a caller can tell an empty prefix (a
-   * mistyped region) from a purge.
+   * Only for a prefix the caller solely owns, never a shared one: other owners' history would be
+   * deleted.
    */
   async purgeNoncurrentVersionsUnderPrefix(
     keyPrefix: string,
@@ -709,9 +578,6 @@ export class S3StateBackend {
       );
     } catch (error) {
       const prefixShown = displayIdent(keyPrefix, { maxCodePoints: STACK_REF_MAX_CODE_POINTS });
-      // Built with `safeMsg` throughout. The prefix embeds a stack name, so it
-      // takes the identifier guard and no hand-written quote around it
-      // (go-to-k/cdkd#3950).
       const describing = options.objectDescription ? ` (${options.objectDescription})` : '';
       this.logger.warn(
         safeMsg`Could not purge noncurrent versions under the prefix ${prefixShown} in bucket ${this.config.bucket}: the purge could not be started. Their previous versions survive and remain readable via GetObject with a VersionId${describing}. Grant s3:ListBucketVersions and s3:DeleteObjectVersion on the state bucket, or purge the prefix by hand. Underlying error: ${errorDetail(error)}`
@@ -936,8 +802,6 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   displayName(stackName: string): string {
-    // Bare when plain, otherwise one JSON string: callers write NO quotes of
-    // their own around it (go-to-k/cdkd#3617).
     return displayStackName(stackName);
   }
 

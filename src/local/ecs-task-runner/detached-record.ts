@@ -36,7 +36,6 @@ export interface TaskRecord extends TaskIdentity {
   network: string;
   volumes: string[];
   profileDir?: string;
-  /** Temp dirs of the AWS wiring the containers mount (CA bundle, trust store, sidecar config). */
   wiringDirs?: string[];
 }
 
@@ -56,14 +55,11 @@ export function newTaskIdentity(
 
 const taskPattern = /^[a-f0-9]{32}$/;
 
-/** A local task ID: 32 lowercase hex characters. */
 export function isTaskId(value: string): boolean {
   return taskPattern.test(value);
 }
 const dockerId = /^[a-f0-9]{64}$/;
 const volumeName = /^cdkd-local-[a-zA-Z0-9_.-]+-[a-f0-9]{8}$/;
-// `mkdtemp(<tmpdir>/<product>-<kind>-)` as cdk-local's wiring names them; its
-// removeKeptWorkloadTempDir checks the product, the parent and the kept marker.
 const wiringDirName = /^[a-z0-9-]+-(?:ca|truststore|resign)-[a-zA-Z0-9]{6}$/;
 
 function directory(): string {
@@ -115,7 +111,7 @@ function validate(value: unknown, id: string): TaskRecord {
   return r;
 }
 
-/** Publish only complete records, with no await between the snapshot and handoff. */
+/** No await between the state snapshot and the record handoff. */
 export function recordTask(
   identity: TaskIdentity,
   state: EcsRunState,
@@ -188,13 +184,11 @@ export function forgetTask(id: string): void {
   }
 }
 
-/** Only the generated file, never a recursive deletion based on data read from disk. */
+/** Delete only the generated file; never recurse on a path read from disk. */
 export function removeProfile(record: TaskRecord): void {
   const dir = record.profileDir;
   if (!dir) return;
   try {
-    // keep-running normally disposed of this directory during foreground
-    // teardown. Only require the original TMPDIR if there is work to do.
     if (!lstatSync(dir).isDirectory())
       throw new Error('Unexpected credentials directory. Refusing to follow a link.');
     if (dirname(dir) !== resolve(tmpdir())) {
@@ -211,16 +205,10 @@ export function removeProfile(record: TaskRecord): void {
   }
 }
 
-/**
- * go-to-k/cdkd#8401: the wiring dirs the task kept past cdkd's exit. cdk-local
- * removes only a dir its wiring created AND handed over (marker, real dir under
- * `tmpdir()`, owned by this user), unlinking only the files it wrote.
- */
 export function removeWiringDirs(record: TaskRecord): void {
   const failures: string[] = [];
   for (const dir of record.wiringDirs ?? []) {
     try {
-      // Gone already (an earlier partial stop): done, whatever TMPDIR says now.
       lstatSync(dir);
     } catch (err) {
       if (missing(err)) continue;

@@ -1,8 +1,3 @@
-/**
- * The `AWS::S3::BucketPolicy` baseline captured right after cdkd's own write
- * (`ReadCurrentStateContext.afterOwnWrite`, go-to-k/cdkd#6609). A sibling of
- * `s3-bucket-policy-provider.ts`, which sits near the source file size cap.
- */
 import { type ResourceNotFound, RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import type { ReadCurrentStateContext } from '../../types/resource.js';
 import {
@@ -15,24 +10,11 @@ import {
 
 type BucketPolicyRead = Record<string, unknown> | ResourceNotFound | undefined;
 
-/** Stands for "no baseline" in {@link settleDeclaredMember}'s kept-declared arm. */
 const NO_BASELINE: Record<string, unknown> = {};
 
 /**
- * The bucket policy to record. `first` is one read as AWS gave it; on the
- * capture right after cdkd's own write, with a declared `PolicyDocument`, a
- * first answer that is not the declared document is re-read
- * (`PutBucketPolicy` / `DeleteBucketPolicy` are eventually consistent):
- *
- *  - settled: recorded as read;
- *  - still no policy after the schedule: no baseline (the policy IS the
- *    resource, so drift compares against the template, A1's queue-policy
- *    arm), never `RESOURCE_NOT_FOUND`, which would read as the policy gone;
- *  - another document: recorded as read;
- *  - a deterministic re-read failure ends the schedule, a transient one keeps
- *    the newest answer.
- *
- * Every other read (drift, import, `state refresh-observed`) takes `first`.
+ * After cdkd's own write, a policy still missing after the re-reads means no baseline, never
+ * RESOURCE_NOT_FOUND; every other read takes `first` as is.
  */
 export async function settleBucketPolicyRead(
   first: BucketPolicyRead,
@@ -42,7 +24,6 @@ export async function settleBucketPolicyRead(
     properties: Record<string, unknown> | undefined;
     context: ReadCurrentStateContext | undefined;
     delaysMs: readonly number[];
-    /** The bucket's partition, for the account id / root ARN fold (go-to-k/cdkd#6854). */
     partition?: string | undefined;
     logger: { warn: (message: string) => void };
   }

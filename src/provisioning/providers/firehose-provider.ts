@@ -537,7 +537,6 @@ export class FirehoseProvider implements ResourceProvider {
     return withoutSnowflakeCredentials(properties);
   }
 
-  /** go-to-k/cdkd#8845 / #7019: a cleared member or disabled block reads as unset. */
   spellUnsetAsBaseline(
     _resourceType: string,
     baseline: Record<string, unknown>,

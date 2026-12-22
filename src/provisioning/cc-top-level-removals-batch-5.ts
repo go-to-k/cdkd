@@ -1,10 +1,4 @@
-/**
- * #8040 batch 5, us-east-1. Each property was removed separately through
- * cdkd and a CloudFormation change set, with before/after service reads.
- * Batch::JobDefinition stays with its other measurements in batch 2.
- *
- * cfn-verdict: cc-top-level-removal-refusals-batch-5 (dated in scripts/cfn-verdicts.ts)
- */
+/** cfn-verdict: cc-top-level-removal-refusals-batch-5 (dated in scripts/cfn-verdicts.ts) */
 import { RESET_13, refused13 } from './cc-top-level-removals-batch-13.js';
 import { requiredInBatch8 } from './cc-top-level-removals-batch-8.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -41,7 +35,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_5: ReadonlyArray<
   ['AWS::Route53Resolver::FirewallDomainList', { Tags: RESET }],
   ['AWS::Route53Resolver::FirewallRuleGroup', { FirewallRules: RESET, Tags: RESET }],
   ['AWS::SageMaker::Action', { Description: KEPT, Properties: RESET, Status: KEPT, Tags: RESET }],
-  // Batch 7 added Code Editor and JupyterLab.
   [
     'AWS::SageMaker::AppImageConfig',
     {

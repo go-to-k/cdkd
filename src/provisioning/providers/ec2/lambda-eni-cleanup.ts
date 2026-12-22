@@ -7,34 +7,18 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/** Minimal logger surface used here. */
 type CleanupLogger = { debug(message: string): void };
 
-/** The scope a cleanup lists in: the security group or subnet being deleted. */
 export type LambdaEniScope = { readonly name: 'group-id' | 'subnet-id'; readonly id: string };
 
 /**
- * The `RequesterId` of an interface Lambda creates for an event source
- * mapping in a VPC: the function's execution role's id (`AROA...`) and the
- * session Lambda assumes it under (go-to-k/cdkd#7934, measured us-west-2:
- * self-managed Kafka and MSK mappings; the role id matched the stack's role).
- * Such an interface's `Description` is a bare hash, so the description glob
- * below never finds it.
+ * Event source mapping ENIs have a hash Description (the description glob misses them) and this
+ * RequesterId.
  */
 export const LAMBDA_ENI_PROVISIONING_REQUESTER = /^AROA[A-Z0-9]+:eni-provisioning-session$/;
 
-/** The description Lambda gives a function's VPC interfaces (and a DocumentDB mapping's). */
 export const LAMBDA_VPC_ENI_DESCRIPTION_GLOB = 'AWS Lambda VPC ENI-*';
 
-/**
- * Whether a listed interface is a mapping's interface Lambda left behind:
- * `available`, attached to nothing, and created under Lambda's ENI
- * provisioning session. Lambda deletes such an interface itself while the
- * execution role it was created under exists; once that role is deleted it
- * stays `available` for good (go-to-k/cdkd#7934: 19+ minutes measured) and
- * blocks the delete of its security group and subnet. An interface in use,
- * attached, or made by anyone else is never selected.
- */
 export function isStrandedLambdaProvisionedEni(ni: NetworkInterface): boolean {
   return (
     ni.Status === 'available' &&
@@ -56,7 +40,6 @@ async function describe(
       new DescribeNetworkInterfacesCommand({ Filters: filters, NextToken: nextToken })
     );
     out.push(...(resp.NetworkInterfaces ?? []));
-    // A token seen before (A -> B -> A) would loop forever.
     nextToken = resp.NextToken;
     if (nextToken !== undefined && seen.has(nextToken)) nextToken = undefined;
     if (nextToken !== undefined) seen.add(nextToken);
@@ -64,23 +47,6 @@ async function describe(
   return out;
 }
 
-/**
- * Best-effort: delete the Lambda interfaces that keep a security group or
- * subnet from being deleted, then return; the caller retries its delete.
- *
- * Two kinds are selected, each listed inside `scope` only (the scope and
- * each selecting field are re-checked on the listed interface):
- *  - a function's VPC interfaces, by Lambda's description (any status: an
- *    in-use one simply refuses the delete and is retried next round);
- *  - an event source mapping's interface Lambda can no longer remove
- *    ({@link isStrandedLambdaProvisionedEni}), checked on every field of the
- *    listed interface, not only by the server-side filters.
- *
- * A failed listing or delete is logged at debug and swallowed: the caller's
- * own delete reports what still blocks it. Answers how many selected
- * interfaces are left (their delete refused: one still in use, or a failed
- * call); a failed listing counts none.
- */
 export async function cleanupLambdaEnisInScope(
   ec2: EC2Client,
   logger: CleanupLogger,
@@ -89,12 +55,13 @@ export async function cleanupLambdaEnisInScope(
 ): Promise<number> {
   const where = { Name: scope.name, Values: [scope.id] };
   const found = new Map<string, string>();
-  // The scope is re-checked on the listed interface, not trusted to the filter.
+  // Deletion safety: re-check the scope on each listed interface; do not trust the server-side
+  // filter.
   const inScope = (ni: NetworkInterface): boolean =>
     scope.name === 'group-id'
       ? (ni.Groups ?? []).some((g) => g.GroupId === scope.id)
       : ni.SubnetId === scope.id;
-  // Each listing on its own: a throttled one must not cost the other's deletes.
+  // List separately: one throttled listing must not cost the other's deletes.
   const list = async (
     filters: Array<{ Name: string; Values: string[] }>,
     keep: (ni: NetworkInterface) => boolean

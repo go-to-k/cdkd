@@ -27,17 +27,6 @@ import {
   groupStackName,
 } from './served-lambdas.js';
 
-/**
- * Print the discovered route table to stdout. Format mirrors the spec
- * doc's example so verify.sh / users can read it at a glance.
- *
- * Routes with `unsupported` or `mockCors` are annotated so the user can
- * tell at a glance which routes will dispatch to a Lambda vs which
- * return 501 / 204 directly:
- *   - normal:        `GET /items to Handler  (HTTP API)`
- *   - mockCors:      `OPTIONS /items to [MOCK CORS preflight]  (REST v1, stage 'prod')`
- *   - unsupported:   `POST /admin to [501 Not Implemented]  (HTTP API)`
- */
 function printRouteTable(routes: readonly RouteWithAuth[]): void {
   const flat = routes.map((r) => r.route);
   const sorted = [...flat].sort((a, b) => {
@@ -70,12 +59,6 @@ function printRouteTable(routes: readonly RouteWithAuth[]): void {
   process.stdout.write('\n');
 }
 
-/**
- * Format the route-table label for a REST v1 non-AWS_PROXY integration.
- * `MOCK` / `HTTP` / `HTTP_PROXY` show their integration kind directly;
- * `AWS` (Lambda non-proxy) shows the Lambda logical id with an `[AWS]`
- * suffix so it's distinguishable from AWS_PROXY rows. Closes #457.
- */
 function formatRestV1IntegrationLabel(
   integration: NonNullable<DiscoveredRoute['restV1Integration']>
 ): string {
@@ -109,8 +92,6 @@ export function attachStageContextPerStack(
     const stageMap: Map<string, ResolvedStage> = buildStageMap(stack.template, stageOverride);
     const own = routes.filter((r) => routeStackName(r, stacks) === stack.stackName);
     if (stageOverride) {
-      // HTTP API v2 / REST v1 routes whose API had no Stage with the
-      // override name. One entry per such API, deduplicated.
       for (const r of own) {
         if (!r.apiLogicalId || stageMap.has(r.apiLogicalId)) continue;
         missingApis.add(
@@ -197,9 +178,6 @@ export function filterSpecsForGroup(
   group: ApiServerGroup,
   material: Pick<NextStateMaterial, 'specs' | 'stacks'>
 ): Map<string, ContainerSpec> {
-  // The pool is keyed by the bare id the server dispatches on; one server is
-  // one API of one stack, so the id is unique within it. The spec is looked
-  // up by the route's own stack (#5181).
   const out = new Map<string, ContainerSpec>();
   const add = (stackName: string | undefined, logicalId: string): void => {
     if (out.has(logicalId)) return;
@@ -254,11 +232,6 @@ export function corsConfigForGroup(
   );
 }
 
-/**
- * Print one route table per server, with the server's display name as
- * the section header. Replaces the pre-issue #260 single flat table —
- * users now see exactly which routes belong to which API + port.
- */
 export function printPerServerRouteTables(servers: readonly BootedApiServer[]): void {
   for (const { group, server } of servers) {
     process.stdout.write(
@@ -268,14 +241,6 @@ export function printPerServerRouteTables(servers: readonly BootedApiServer[]): 
   }
 }
 
-/**
- * Surface every `unsupported` route (deferred 501) as a startup warn so
- * the user sees what isn't reachable BEFORE they try to curl it. One
- * warn line per route — the route's `unsupported.reason` already names
- * the offender + the underlying limitation, so we just prefix with
- * method + path. Returns the number of unsupported routes so the caller
- * can emit a single-line summary header above the list.
- */
 export function warnUnsupportedRoutes(
   routes: readonly DiscoveredRoute[],
   logger: ReturnType<typeof getLogger>
@@ -291,17 +256,6 @@ export function warnUnsupportedRoutes(
   return unsupported.length;
 }
 
-/**
- * Surface every WebSocket API tagged as unsupported at discovery as a
- * startup warn. The boot loop above skips attaching the server for
- * these APIs, so no upgrade requests are ever accepted on them —
- * mirrors `warnUnsupportedRoutes`'s shape but for the WebSocket axis.
- * Typical trigger: a Route declaring `AuthorizationType !== 'NONE'` on
- * `$connect` (cdkd v1 does not emulate WebSocket authorizers; closing
- * this gap structurally rather than silently admitting
- * unauthenticated clients matches the security-by-default precedent
- * PR #514 set for HTTP API v2 service integrations).
- */
 export function warnUnsupportedWebSocketApis(
   apis: readonly DiscoveredWebSocketApi[],
   logger: ReturnType<typeof getLogger>
@@ -317,15 +271,6 @@ export function warnUnsupportedWebSocketApis(
   return unsupported.length;
 }
 
-/**
- * Surface a one-line warn per HTTP / HTTP_PROXY integration whose
- * `Integration.Uri` points at a well-known internal address space
- * (AWS IMDS, loopback, link-local, RFC1918). PR #505 / issue #457
- * follow-up: cdkd does NOT block these — warn-and-proceed matches the
- * cognito JWKS pass-through pattern — but the user should see the
- * destination at boot so a malicious / typo'd template Uri does not
- * silently exfiltrate credentials in CI. Deduplicated per-Uri.
- */
 export function warnSsrfRiskyIntegrations(
   routes: readonly DiscoveredRoute[],
   logger: ReturnType<typeof getLogger>
