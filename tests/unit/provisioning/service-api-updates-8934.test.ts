@@ -502,6 +502,33 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(sends).toBe(resent ? 2 : 1);
   });
 
+  it('is not failed by a read from before the last send', async () => {
+    use(PROVIDER, { Name: 'n', Status: 'READY', Tags: tag('1') });
+    fakeClock();
+    setResolvedResourceTimeouts({ globalMs: 120_000 });
+    const applied = service.getMockImplementation()!;
+    let sends = 0;
+    service.mockImplementation(async (command) => {
+      if ((command as Command).constructor.name === 'UpdateCredentialProviderCommand') sends += 1;
+      model['Status'] = sends === 2 ? 'UPDATING' : 'READY';
+      const answer = await applied(command);
+      model['Tags'] = tag('1');
+      return answer;
+    });
+    const pause = provider.sleep;
+    const start = Date.now();
+    provider.sleep = (ms) => {
+      // One FAILED read, in the pass that sends again.
+      if (sends === 1 && Date.now() - start >= 58_000) model['Status'] = 'FAILED';
+      return pause(ms);
+    };
+    const { leftUnsettled } = await update(bag('n', key('two'), tag('2')), bag('n', key('one'), tag('1')), {
+      unsettledProperties: new Set(['Tags']),
+    });
+    expect(sends).toBe(2);
+    expect(leftUnsettled).toEqual(['ProviderConfigurationInput', 'Tags']);
+  });
+
   it('names the grant types AWS keeps, and only when the update drops them', async () => {
     use(PROVIDER, { Name: 'n' });
     const warn = vi.spyOn(provider['logger'], 'warn').mockImplementation(() => undefined);

@@ -223,6 +223,8 @@ export async function confirmLateApplyRevert(
     );
   const progressOf = (live: Record<string, unknown> | undefined) =>
     live && service?.progress?.(live);
+  /** What the last read since the last send showed. */
+  let failing = false;
   const failed = (live: Record<string, unknown> | undefined) =>
     serviceNames().length > 0 && progressOf(live) === 'failed';
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
@@ -281,7 +283,8 @@ export async function confirmLateApplyRevert(
     }
     const t = now();
     // Right after the send, a read can still show the failure of an earlier update.
-    if (service && failed(live) && t - lastSend >= LATE_APPLY_STABLE_MS) {
+    failing = failed(live);
+    if (service && failing && t - lastSend >= LATE_APPLY_STABLE_MS) {
       throw failedUpdate(service, serviceNames(), input);
     }
     if (off.length === 0) {
@@ -319,6 +322,7 @@ export async function confirmLateApplyRevert(
                 )
           );
           lastSend = now();
+          failing = false;
           attachmentsProven = false;
         } catch (error) {
           if (!isRefusedBeforeSend(error)) throw error;
@@ -335,7 +339,7 @@ export async function confirmLateApplyRevert(
       throw new InterruptedWaitError('the update confirmation');
     }
   }
-  if (service && failed(lastLive)) {
+  if (service && failing) {
     throw failedUpdate(service, serviceNames(), input);
   }
   const unproven =
