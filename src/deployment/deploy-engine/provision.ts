@@ -28,7 +28,8 @@ import { ProvisioningError, ResourceTimeoutError } from '../../utils/error-handl
 import { resourceDeadlineBudget } from './resource-budget.js';
 import { getLiveRenderer } from '../../utils/live-renderer.js';
 import { updateReplacesForCertain } from '../../analyzer/replacement-certainty.js';
-import { formatWarnElapsed, withResourceDeadline } from '../resource-deadline.js';
+import { withOptionalResourceDeadline } from '../optional-resource-deadline.js';
+import { formatWarnElapsed } from '../resource-deadline.js';
 import {
   maskSecretsInError,
   maskSecretsInText,
@@ -51,6 +52,7 @@ import { secretNamesStoredIn } from '../secret-name-needles.js';
 import { type ReportedDeleteGuard, collectDeleteGuards } from '../delete-guard-scope.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deriveLabelRouting } from '../label-routing.js';
 import { peekRoutingForLabel, recreateDirectionFor } from './routing.js';
 import { orphanedNameCollisionAdvice } from './name-collision.js';
 import { provisionDelete } from './delete.js';
@@ -110,7 +112,12 @@ export async function provisionResource(
         ? 'DELETE'
         : 'UPDATE';
 
-  const { warnAfterMs, timeoutMs } = resourceDeadlineBudget(engine, resourceType, operationKind);
+  const { warnAfterMs, timeoutMs } = resourceDeadlineBudget(
+    engine,
+    resourceType,
+    operationKind,
+    mayRunThroughCloudControl(engine, change, stateResources[logicalId], labelRouting)
+  );
 
   const eventOp: DeploymentResourceOperation = operationKind;
   const resourceStartedAt = Date.now();
@@ -155,7 +162,7 @@ export async function provisionResource(
   const deleteGuards: ReportedDeleteGuard[] = [];
   try {
     await withPrintingSecrets(printingRegistry, () =>
-      withResourceDeadline(
+      withOptionalResourceDeadline(
         trackInFlightBody(engine, logicalId, async () => {
           try {
             const { value: bodyResult, unaddressed } = await collectDeleteGuards(deleteGuards, () =>
@@ -237,7 +244,7 @@ export async function provisionResource(
               engine.stackRegion,
               elapsedMs,
               operationKind,
-              timeoutMs
+              timeoutMs ?? elapsedMs
             ),
         }
       )
@@ -366,6 +373,26 @@ export async function provisionResource(
   } finally {
     renderer.removeTask(logicalId);
   }
+}
+
+/**
+ * The deadline starts before the route is final: an UPDATE may delete a record Cloud Control made,
+ * or create a replacement through it.
+ */
+function mayRunThroughCloudControl(
+  engine: DeployEngine,
+  change: ResourceChange,
+  recorded: ResourceState | undefined,
+  labelRouting: 'sdk' | 'cc-api' | undefined
+): boolean {
+  if (labelRouting === 'cc-api' || recorded?.provisionedBy === 'cc-api') return true;
+  if (change.changeType === 'CREATE') return false;
+  if (change.changeType === 'DELETE' && labelRouting !== undefined) return false;
+  // Routed as a new resource, which is also the route of a record that names none.
+  return (
+    deriveLabelRouting({ ...change, changeType: 'CREATE' }, undefined, engine.providerRegistry) ===
+    'cc-api'
+  );
 }
 
 function trackInFlightBody<T>(

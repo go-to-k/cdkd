@@ -39,15 +39,29 @@
    the record it replaces (execute/provision-node.ts), and the settle turns
    it into that replacement's orphan.
    Further cited file:
-     src/deployment/deploy-engine/execute/provision-node.ts *)
+     src/deployment/deploy-engine/execute/provision-node.ts
+
+   #8869: with no --resource-timeout, every Cloud Control type polls for
+   Derived ticks (ccOperationBudget: the registry handler's own timeout,
+   absent = 120 min, at most 120 min), and the caller's deadline is 90 ticks
+   above it. X runs it with Bound = 285, the slowest measured create
+   (47.5 min, AWS::MSK::Cluster); E-prefix (Derived = 0) is the flat cap
+   every type outside the hand-written table had.
+   Further cited files:
+     src/provisioning/handler-timeouts.generated.ts
+     src/provisioning/cloud-control/handler-settle.ts *)
 EXTENDS Naturals
 
 CONSTANTS Bound, Floor, CallerFloor, Headroom, GlobalBudgets, Explicits, Fixed, Guard,
-          Replacements, JournalsReplacement
+          Replacements, JournalsReplacement, Derived
 VARIABLES ready, setup, global, explicit, elapsed, status, rollback, replacement
 vars == <<ready, setup, global, explicit, elapsed, status, rollback, replacement>>
 
-Init == /\ ready \in (0..Bound) \cup {181}
+Max(a, b) == IF a > b THEN a ELSE b
+\* A create that outlives every poll cap: one tick past the longest.
+Stalled == Max(180, Max(Floor, Derived)) + 1
+
+Init == /\ ready \in (0..Bound) \cup {Stalled}
         /\ setup \in 0..2
         /\ global \in GlobalBudgets
         /\ explicit \in Explicits
@@ -56,10 +70,12 @@ Init == /\ ready \in (0..Bound) \cup {181}
         /\ rollback = "none"
         /\ replacement \in Replacements
 
-Max(a, b) == IF a > b THEN a ELSE b
-\* wait.ts (innerWaitCapMs) and resource-budget.ts respectively.
-PollCap == IF Fixed THEN Max(Max(90, Floor), explicit) ELSE Max(90, Floor)
-CallerBudget == IF explicit > 0 THEN explicit ELSE Max(global, CallerFloor + Headroom)
+\* An explicit value replaces the derived budget, never a floor.
+DerivedPoll == IF explicit = 0 THEN Derived ELSE 0
+DerivedCaller == IF explicit = 0 /\ Derived > 0 THEN Derived + 90 ELSE 0
+\* wait.ts (ccPollCapMs) and resource-budget.ts respectively.
+PollCap == IF Fixed THEN Max(Max(90, Floor), Max(explicit, DerivedPoll)) ELSE Max(90, Floor)
+CallerBudget == IF explicit > 0 THEN explicit ELSE Max(Max(global, CallerFloor + Headroom), DerivedCaller)
 PollExpired == elapsed >= PollCap
 CallerExpired == setup + elapsed >= CallerBudget
 \* wait.ts createDeadlineHeadroomMs: after the first poll only.
@@ -96,7 +112,7 @@ TypeOK == /\ status \in {"polling", "observed", "abandoned", "lost"}
           /\ elapsed \in 0..ready
           /\ rollback \in {"none", "blocked", "followed"}
 KeepRequest == status # "lost"
-ObserveBoundedCreate == /\ (ready <= Bound => status \notin {"abandoned", "lost"})
+ObserveBoundedCreate == /\ (explicit = 0 /\ ready <= Bound => status \notin {"abandoned", "lost"})
                         /\ (status = "observed" => elapsed = ready)
 \* #8728: a create that ends inside the user's explicit budget, less setup
 \* and the guard, is observed.

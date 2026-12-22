@@ -29,7 +29,9 @@ import {
 } from '../../../provisioning/final-snapshot.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { keptForRetainedRecord } from '../../../deployment/retained-readoption.js';
-import { slowCcOperationTimeoutMs } from '../../../provisioning/slow-cc-operation-timeouts.js';
+import { resolvedResourceTimeoutMs } from '../../../provisioning/resource-timeout-registry.js';
+import { withOptionalResourceDeadline } from '../../../deployment/optional-resource-deadline.js';
+import { defaultOrBareDeadlineMs } from '../../../provisioning/slow-cc-operation-timeouts.js';
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { extractDeploymentEventError } from '../../../types/deployment-events.js';
@@ -38,7 +40,6 @@ import {
   enclosingDeadlineExpired,
   formatWarnElapsed,
   sleepUntil,
-  withResourceDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
@@ -273,10 +274,10 @@ export async function deleteStackResource(
       }
     }
 
-    const provider = destroyProviderRegistry.getProviderFor({
+    const { provider, provisionedBy: deleteRoute } = destroyProviderRegistry.getProviderFor({
       resourceType: resource.resourceType,
       provisionedBy: resource.provisionedBy,
-    }).provider;
+    });
 
     const handOffContext: DeleteContext = {
       ...(ctx.removeProtection === true && { removeProtection: true }),
@@ -305,11 +306,17 @@ export async function deleteStackResource(
       ctx.resourceWarnAfterByType?.[resource.resourceType] ??
       ctx.resourceWarnAfterMs ??
       DEFAULT_RESOURCE_WARN_AFTER_MS;
-    const globalTimeoutMs = ctx.resourceTimeoutMs ?? DEFAULT_RESOURCE_TIMEOUT_MS;
-    const slowTypeMinTimeoutMs = slowCcOperationTimeoutMs(resource.resourceType, 'DELETE');
     const timeoutMs =
       ctx.resourceTimeoutByType?.[resource.resourceType] ??
-      Math.max(providerMinTimeoutMs, slowTypeMinTimeoutMs, globalTimeoutMs);
+      defaultOrBareDeadlineMs({
+        resourceType: resource.resourceType,
+        operation: 'DELETE',
+        viaCloudControl: deleteRoute === 'cc-api',
+        // A deploy that removes a nested stack passes no timeout through the context.
+        explicitMs: ctx.resourceTimeoutMs ?? resolvedResourceTimeoutMs(resource.resourceType),
+        defaultMs: DEFAULT_RESOURCE_TIMEOUT_MS,
+        providerMinMs: providerMinTimeoutMs,
+      });
 
     let deleteResult: ResourceDeleteResult | undefined;
     let childLeftInAws = 0;
@@ -325,7 +332,7 @@ export async function deleteStackResource(
           }
         : undefined;
 
-    await withResourceDeadline(
+    await withOptionalResourceDeadline(
       async () => {
         const maxAttempts = provider.disableOuterRetry ? 0 : 3;
         // NoEcho values are re-resolved inside the deadline (may call SSM/STS) and are never
@@ -454,7 +461,7 @@ export async function deleteStackResource(
             stackRegion,
             elapsedMs,
             'DELETE',
-            timeoutMs
+            timeoutMs ?? elapsedMs
           ),
       }
     );

@@ -1,0 +1,327 @@
+/**
+ * go-to-k/cdkd#8869 through the REAL `DeployEngine` and `NestedStackProvider`,
+ * on fake timers: a slow Cloud Control create finishes at default settings, at
+ * the top level and inside nested stacks whose operations add up to hours, and
+ * an explicit `--resource-timeout` still ends each.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
+import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import {
+  type NestedStackProviderContext,
+  withNestedStackContext,
+} from '../../../src/provisioning/nested-stack-context.js';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
+import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
+import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
+import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+import { getLogger } from '../../../src/utils/logger.js';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = {
+    setLevel: vi.fn(),
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    child: () => fns,
+  };
+  return { getLogger: () => fns };
+});
+
+vi.mock('../../../src/utils/live-renderer.js', () => ({
+  getLiveRenderer: () => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    addTask: vi.fn(),
+    removeTask: vi.fn(),
+    updateTaskLabel: vi.fn(),
+    printAbove: (write: () => void) => write(),
+  }),
+}));
+
+// The calculator's create-only lookup (`DescribeType`) fails fast:
+// registry-only classification, as in the other real-calculator suites.
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudFormation: {
+      send: vi.fn(() =>
+        Promise.reject(
+          Object.assign(new Error('not authorized to perform: cloudformation:DescribeType'), {
+            name: 'AccessDeniedException',
+            $metadata: { httpStatusCode: 403 },
+          })
+        )
+      ),
+    },
+    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+  }),
+}));
+
+vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+
+// Loaded up front: a nested destroy builds a registry.
+await loadProviderClasses();
+
+const MIN = 60_000;
+const REGION = 'us-east-1';
+const ROW = 'AWS::CloudFormation::Stack';
+const MSK = 'AWS::MSK::Cluster';
+const MWAA = 'AWS::MWAA::Environment';
+const TOPIC = 'AWS::SNS::Topic';
+const MINUTES: Record<string, number> = { [MSK]: 47, [MWAA]: 38, [TOPIC]: 47 };
+
+let dir: string;
+let states: Map<string, StackState>;
+/** Minutes the enclosing deadline left each operation as it started. */
+let left: Record<string, number>;
+
+beforeEach(() => {
+  // Real `setImmediate`: the engine's real file reads and lazy imports settle between steps.
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+  });
+  vi.clearAllMocks();
+  dir = mkdtempSync(join(tmpdir(), 'cdkd-8869-'));
+  states = new Map();
+  left = {};
+});
+afterEach(() => {
+  clearResolvedResourceTimeouts();
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const slow = (id: string, type: string): Promise<void> => {
+  left[id] = enclosingDeadlineRemainingMs() / MIN;
+  return new Promise((resolve) => setTimeout(resolve, MINUTES[type]! * MIN));
+};
+const leaf = {
+  create: vi.fn(async (id: string, type: string) => {
+    await slow(id, type);
+    return { physicalId: `${id}-id`, attributes: {} };
+  }),
+  update: vi.fn(),
+  delete: vi.fn(async (id: string, _physicalId: string, type: string) => {
+    await slow(id, type);
+  }),
+  getAttribute: vi.fn(),
+  readCurrentState: async () => undefined,
+} as unknown as ResourceProvider;
+
+/** A chain: each resource depends on the one before it. */
+const chain = (...types: string[]): CloudFormationTemplate => ({
+  Resources: Object.fromEntries(
+    types.map((Type, i) => [
+      `R${i}`,
+      { Type, Properties: {}, ...(i > 0 && { DependsOn: `R${i - 1}` }) },
+    ])
+  ),
+});
+const row = (path: string): CloudFormationTemplate => ({
+  Resources: {
+    Child: {
+      Type: ROW,
+      Properties: { TemplateURL: 'https://s3.amazonaws.com/a/child.json' },
+      Metadata: { 'aws:asset:path': path },
+    },
+  },
+});
+
+interface Flags {
+  globalMs?: number;
+  perTypeMs?: Record<string, number>;
+}
+
+async function deploy(
+  template: CloudFormationTemplate,
+  flags?: Flags,
+  nestedTemplates: Record<string, string> = {}
+): Promise<Error | undefined> {
+  setResolvedResourceTimeouts(flags);
+  const nested = new NestedStackProvider() as unknown as ResourceProvider;
+  const providerRegistry = {
+    getProvider: vi.fn((type: string) => (type === ROW ? nested : leaf)),
+    getProviderFor: vi.fn((input: { resourceType: string }) =>
+      input.resourceType === ROW
+        ? { provider: nested, provisionedBy: 'sdk' }
+        : { provider: leaf, provisionedBy: input.resourceType === TOPIC ? 'sdk' : 'cc-api' }
+    ),
+    getRegisteredTypes: vi.fn().mockReturnValue([]),
+    validateResourceTypes: vi.fn(),
+    validateResourceProperties: vi.fn(),
+    ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
+  };
+  const stateBackend = {
+    getState: vi.fn(async (name: string) => {
+      const state = states.get(name);
+      return state ? { state: structuredClone(state), etag: `etag-${name}` } : null;
+    }),
+    saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
+      states.set(name, structuredClone(state));
+      return `etag-${name}`;
+    }),
+    deleteState: vi.fn(async (name: string) => void states.delete(name)),
+    loadCreateTokenLedger: vi.fn(async () => null),
+    stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue('3f2c1d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f'),
+    loadRollbackJournal: vi.fn().mockResolvedValue(null),
+    purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+    rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
+    warmConnections: vi.fn().mockResolvedValue(undefined),
+    saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
+    appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
+    deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+  };
+  const lockManager = {
+    acquireLock: vi.fn().mockResolvedValue(true),
+    acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    releaseLock: vi.fn().mockResolvedValue(undefined),
+  };
+  const exportIndexStore = {
+    updateForStack: vi.fn().mockResolvedValue(undefined),
+    removeStack: vi.fn().mockResolvedValue(undefined),
+    prefetch: vi.fn().mockResolvedValue(undefined),
+    lookup: vi.fn().mockResolvedValue(null),
+    patchEntry: vi.fn().mockResolvedValue(undefined),
+  };
+  const dagBuilder = new DagBuilder();
+  const diffCalculator = new DiffCalculator();
+  const options = {
+    dryRun: false,
+    concurrency: 4,
+    noRollback: true,
+    ...(flags?.globalMs !== undefined && { resourceTimeoutMs: flags.globalMs }),
+    ...(flags?.perTypeMs && { resourceTimeoutByType: flags.perTypeMs }),
+  };
+  const engine = new DeployEngine(
+    stateBackend as never,
+    lockManager as never,
+    dagBuilder,
+    diffCalculator,
+    providerRegistry as never,
+    options,
+    REGION,
+    exportIndexStore as never
+  );
+  const ctx: NestedStackProviderContext = {
+    stateBackend: stateBackend as never,
+    lockManager: lockManager as never,
+    providerRegistry: providerRegistry as never,
+    parentStackName: 'P',
+    parentRegion: REGION,
+    accountId: '123456789012',
+    awsClients: {} as never,
+    stateBucket: 'cdkd-state-test',
+    exportIndexStore: exportIndexStore as never,
+    nestedTemplates,
+    dagBuilder,
+    diffCalculator,
+    options,
+  };
+  let settled = false;
+  const done = withNestedStackContext(ctx, () => engine.deploy('P', template))
+    .then(
+      () => undefined,
+      (e: Error) => e
+    )
+    .finally(() => (settled = true));
+  for (let i = 0; i < 1200 && !settled; i++) {
+    await vi.dynamicImportSettled();
+    for (let j = 0; j < 5; j++) await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(MIN / 4);
+  }
+  expect(settled, 'the deploy never settled').toBe(true);
+  return done;
+}
+
+/** The parent template and its `nestedTemplates`, `levels` nested stacks above the chain. */
+function nest(leafTemplate: CloudFormationTemplate, levels = 1): [CloudFormationTemplate, Record<string, string>] {
+  writeFileSync(join(dir, 'l0.json'), JSON.stringify(leafTemplate));
+  for (let i = 1; i < levels; i++) {
+    writeFileSync(join(dir, `l${i}.json`), JSON.stringify(row(`l${i - 1}.json`)));
+  }
+  const top = `l${levels - 1}.json`;
+  return [row(top), { Child: join(dir, top) }];
+}
+
+const chainText = (error: Error | undefined): string => {
+  const parts: string[] = [];
+  for (let c: unknown = error; c instanceof Error; c = c.cause) parts.push(c.message);
+  return parts.join(' | ');
+};
+
+describe('a slow Cloud Control create at the top level (#8869)', () => {
+  it('finishes at default settings past both the 15- and the 30-minute limit', async () => {
+    expect(await deploy(chain(MSK))).toBeUndefined();
+    expect(left['R0']).toBe(135);
+  });
+
+  it('is ended by an explicit bare or per-type value', async () => {
+    expect(chainText(await deploy(chain(MSK), { globalMs: 10 * MIN }))).toContain('timed out after 10m');
+    expect(chainText(await deploy(chain(MSK), { perTypeMs: { [MSK]: 20 * MIN } }))).toContain(
+      'timed out after 20m'
+    );
+  });
+
+  it('leaves an SDK-routed type on the 30-minute default', async () => {
+    expect(chainText(await deploy(chain(TOPIC)))).toContain('timed out after 30m');
+    expect(left['R0']).toBe(30);
+  });
+});
+
+describe('nested stacks have no overall default deadline (#8869)', () => {
+  it.each([1, 2])('a chain past any single limit finishes %d level(s) down', async (levels) => {
+    // 47 + 38 + 38 + 47 = 170 minutes.
+    expect(await deploy(...withFlags(nest(chain(MSK, MWAA, MWAA, MSK), levels)))).toBeUndefined();
+    // Each resource gets its own whole budget: no row's deadline is charged.
+    expect(left).toEqual({ R0: 135, R1: 135, R2: 135, R3: 135 });
+    const warns = vi.mocked(getLogger().warn).mock.calls.map((c) => String(c[0]));
+    const rowWarning = warns.find((w) => w.includes(ROW));
+    expect(rowWarning).toContain('has been creating for 5m');
+    expect(rowWarning).not.toMatch(/time ?out|limit|--resource-timeout/i);
+  });
+
+  it('a child resource past its OWN deadline still fails the row', async () => {
+    const [template, templates] = nest(chain(TOPIC));
+    expect(chainText(await deploy(template, undefined, templates))).toContain('timed out after 30m');
+  });
+
+  it.each([
+    ['bare', { globalMs: 60 * MIN }],
+    ['per-type', { perTypeMs: { [ROW]: 60 * MIN } }],
+  ] as const)('an explicit %s value bounds the whole row', async (_kind, flags) => {
+    const [template, templates] = nest(chain(MSK, MWAA));
+    const error = await deploy(template, flags, templates);
+    expect(chainText(error)).toContain(`(${ROW}) in ${REGION} timed out after 1h`);
+  });
+
+  it('a deploy that removes a nested stack waits out its deletes', async () => {
+    const [template, templates] = nest(chain(MSK, MWAA));
+    MINUTES[MSK] = 29; // its delete handler states 30 minutes
+    try {
+      expect(await deploy(template, undefined, templates)).toBeUndefined();
+      left = {};
+      expect(await deploy(chain(MSK))).toBeUndefined();
+    } finally {
+      MINUTES[MSK] = 47;
+    }
+    expect(states.has('P~Child')).toBe(false);
+    // The removed child's MWAA delete, in a destroy that is handed no timeout.
+    expect(left['R1']).toBe(135);
+  });
+});
+
+function withFlags(
+  nested: [CloudFormationTemplate, Record<string, string>]
+): [CloudFormationTemplate, undefined, Record<string, string>] {
+  return [nested[0], undefined, nested[1]];
+}

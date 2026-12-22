@@ -1,7 +1,7 @@
 /**
- * Single source for both the Cloud Control poll cap (default 15 min) and the outer deadline; keep
- * them in step.
+ * Single source for both the Cloud Control poll cap and the outer deadline; keep them in step.
  */
+import { HANDLER_TIMEOUT_MINUTES } from './handler-timeouts.generated.js';
 import { resolvedResourceTimeoutMs } from './resource-timeout-registry.js';
 
 export type ResourceOperation = 'CREATE' | 'UPDATE' | 'DELETE';
@@ -107,6 +107,84 @@ export function slowCcOperationTimeoutMs(
     case 'DELETE':
       return entry.delete ?? 0;
   }
+}
+
+/** What the registry gives a handler that states no `timeoutInMinutes`: most slow types state none. */
+const REGISTRY_DEFAULT_TIMEOUT_MINUTES = 120;
+/** Some schemas state 36 h; a stuck operation must not hold a stack that long. */
+const CC_TIMEOUT_CEILING_MINUTES = 120;
+/** Some schemas state 2 min; never wait less than cdkd always has. */
+const CC_TIMEOUT_FLOOR_MINUTES = 15;
+/** Setup, the sibling operation of a replacement, and reporting, on top of the poll. */
+const CC_DEADLINE_HEADROOM_MS = 15 * MINUTE_MS;
+
+function defaultCcPollMs(resourceType: string, operation: ResourceOperation): number {
+  const stated =
+    HANDLER_TIMEOUT_MINUTES.get(resourceType)?.[
+      operation.toLowerCase() as Lowercase<ResourceOperation>
+    ] ?? REGISTRY_DEFAULT_TIMEOUT_MINUTES;
+  const minutes = Math.max(CC_TIMEOUT_FLOOR_MINUTES, Math.min(stated, CC_TIMEOUT_CEILING_MINUTES));
+  return Math.max(minutes * MINUTE_MS, slowCcOperationTimeoutMs(resourceType, operation));
+}
+
+/**
+ * How long a Cloud Control operation may run when the user set no `--resource-timeout`: the poll
+ * cap, and the per-resource deadline, always above it. An UPDATE's deadline also covers the CREATE
+ * and DELETE of a replacement, which is not known when the deadline starts.
+ */
+export function ccOperationBudget(
+  resourceType: string,
+  operation: ResourceOperation
+): { pollMs: number; deadlineMs: number } {
+  const pollMs = defaultCcPollMs(resourceType, operation);
+  const longestMs =
+    operation === 'UPDATE'
+      ? Math.max(
+          pollMs,
+          defaultCcPollMs(resourceType, 'CREATE'),
+          defaultCcPollMs(resourceType, 'DELETE')
+        )
+      : pollMs;
+  return { pollMs, deadlineMs: longestMs + CC_DEADLINE_HEADROOM_MS };
+}
+
+/**
+ * The Cloud Control status poll's cap. An explicit `--resource-timeout` replaces the default
+ * budget, never the table's floors.
+ */
+export function ccPollCapMs(
+  resourceType: string,
+  operation: ResourceOperation,
+  ownCapMs: number
+): number {
+  return resolvedResourceTimeoutMs(resourceType) === undefined
+    ? Math.max(ownCapMs, ccOperationBudget(resourceType, operation).pollMs)
+    : innerWaitCapMs(resourceType, operation, ownCapMs);
+}
+
+/**
+ * The per-resource deadline when the type has no `TYPE=DURATION` value. `explicitMs` is a bare
+ * `--resource-timeout`; it replaces the default, never a floor. Undefined is no deadline: a nested
+ * stack's row encloses a whole deploy, whose every resource has its own.
+ */
+export function defaultOrBareDeadlineMs(input: {
+  resourceType: string;
+  operation: ResourceOperation;
+  viaCloudControl: boolean;
+  explicitMs: number | undefined;
+  defaultMs: number;
+  providerMinMs: number;
+}): number | undefined {
+  const { resourceType, operation, viaCloudControl, explicitMs, defaultMs, providerMinMs } = input;
+  if (resourceType === 'AWS::CloudFormation::Stack' && explicitMs === undefined) return undefined;
+  return Math.max(
+    providerMinMs,
+    slowCcOperationTimeoutMs(resourceType, operation, 'deadline'),
+    explicitMs ?? defaultMs,
+    viaCloudControl && explicitMs === undefined
+      ? ccOperationBudget(resourceType, operation).deadlineMs
+      : 0
+  );
 }
 
 /**

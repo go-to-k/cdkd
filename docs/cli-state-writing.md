@@ -192,7 +192,7 @@ the exit codes are therefore the same, and
 | `--skip-final-snapshot` | off | Delete `DeletionPolicy: Snapshot` resources without taking the final snapshot. |
 | `--allow-unsupported-types <types>` | — | Comma-separated types to attempt through Cloud Control although cdkd reports them unsupported. |
 | `--resource-warn-after <duration>` or `<TYPE>=<duration>` | `5m` | Warn when one resource operation runs longer than this. Repeatable. |
-| `--resource-timeout <duration>` or `<TYPE>=<duration>` | `30m` | Abort one resource operation that exceeds this. Repeatable. |
+| `--resource-timeout <duration>` or `<TYPE>=<duration>` | [`30m`, longer through Cloud Control](cli-deploy-tuning.md#which-limit-applies-to-a-resource) | Abort one resource operation that exceeds this. Repeatable. |
 | `--stack-region <region>` | — | Act on the record in this region. |
 
 [cdkd deploy: tuning](cli-deploy-tuning.md) documents the two duration flags.

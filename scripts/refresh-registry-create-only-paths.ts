@@ -63,6 +63,10 @@ export const PRIMARY_IDENTIFIERS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-primary-identifiers.json'
 );
+export const HANDLER_TIMEOUTS_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-handler-timeouts.json'
+);
 const bundleUrl = (region: string): string =>
   `https://schema.cloudformation.${region}.amazonaws.com/CloudformationSchema.zip`;
 const BUNDLE_URL = bundleUrl('us-east-1');
@@ -319,6 +323,33 @@ export function buildPrimaryIdentifiersSnapshot(
   ]);
 }
 
+/** Only the operations whose handler states a valid `timeoutInMinutes`; `{}` for a type with none. */
+export function extractHandlerTimeouts(schemaJson: string): Record<string, number> {
+  const handlers = (JSON.parse(schemaJson) as { handlers?: Record<string, { timeoutInMinutes?: unknown }> })
+    .handlers;
+  const out: Record<string, number> = {};
+  for (const operation of ['create', 'update', 'delete']) {
+    const minutes = handlers?.[operation]?.timeoutInMinutes;
+    if (typeof minutes === 'number' && Number.isFinite(minutes) && minutes > 0) {
+      out[operation] = minutes;
+    }
+  }
+  return out;
+}
+
+export function buildHandlerTimeoutsSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, number>> {
+  return buildCapture(entries, fallbacks, extractHandlerTimeouts, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the timeoutInMinutes its create,`,
+    'update and delete handlers state ({} for none: the registry default is 120). The source of',
+    'HANDLER_TIMEOUT_MINUTES (scripts/gen-handler-timeouts.ts, go-to-k/cdkd#8869). Refresh:',
+    '`vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
 export function buildPropertyShapesSnapshot(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
@@ -405,6 +436,7 @@ async function main(): Promise<void> {
     [TOP_LEVEL_DEFAULTS_SNAPSHOT_PATH, buildTopLevelDefaultsSnapshot(entries, fallbacks)],
     [TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH, buildTopLevelDeprecatedSnapshot(entries, fallbacks)],
     [PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, buildPrimaryIdentifiersSnapshot(entries, fallbacks)],
+    [HANDLER_TIMEOUTS_SNAPSHOT_PATH, buildHandlerTimeoutsSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
     const tmp = `${path}.tmp`;
@@ -413,7 +445,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated and primary-identifier captures)\n`
+      `(create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated, primary-identifier and handler-timeout captures)\n`
   );
 }
 

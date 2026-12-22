@@ -97,8 +97,8 @@ describe('the Cloud Control status poll and --resource-timeout (#8728)', () => {
   const poll = (op: 'CREATE' | 'UPDATE' | 'DELETE'): Promise<unknown> =>
     provider.waitForOperation('tok-8728', 'Ep', op, TYPE, undefined, true);
 
-  it('stops at the 15-minute cap with no explicit value (unchanged)', async () => {
-    wire(20 * MINUTE_MS);
+  it('stops at the 2-hour default with no explicit value (#8869)', async () => {
+    wire(125 * MINUTE_MS);
     await expect(poll('CREATE')).rejects.toBeInstanceOf(CloudControlWaitAbandonedError);
   });
 

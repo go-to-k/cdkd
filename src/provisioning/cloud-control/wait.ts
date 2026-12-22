@@ -14,8 +14,12 @@ import { withPasteableAwsProfile } from '../../utils/pasteable-aws-profile.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import { getTopLevelDeployAttributeNames } from '../read-only-properties.js';
 import { isInterruptedWaitError } from '../interrupt-watch.js';
-import { innerWaitCapMs } from '../slow-cc-operation-timeouts.js';
-import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
+import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
+import { raiseTimeoutHint, resolvedResourceWarnAfterMs } from '../resource-timeout-registry.js';
+import {
+  enclosingDeadlineRemainingMs,
+  formatWarnElapsed,
+} from '../../deployment/resource-deadline.js';
 import type { CreateContext, ResourceCreateResult } from '../../types/resource.js';
 import {
   CloudControlOperationFailedError,
@@ -40,6 +44,31 @@ function createDeadlineHeadroomMs(operation: 'CREATE' | 'UPDATE' | 'DELETE'): nu
   return Math.min(CREATE_DEADLINE_HEADROOM_MS, Math.floor(remaining / 4));
 }
 
+const STILL_WAITING_INTERVAL_MS = 10 * 60_000;
+
+/** One line per interval, and none before the deadline's own warning (5 min by default). */
+function stillWaitingNotice(
+  startTime: number,
+  logicalId: string,
+  operation: 'CREATE' | 'UPDATE' | 'DELETE',
+  resourceType: string,
+  limitMs: number
+): () => string | undefined {
+  const warnAfterMs = resolvedResourceWarnAfterMs(resourceType) ?? 0;
+  let nextMs = STILL_WAITING_INTERVAL_MS;
+  while (nextMs <= warnAfterMs) nextMs += STILL_WAITING_INTERVAL_MS;
+  return () => {
+    const elapsedMs = Date.now() - startTime;
+    if (elapsedMs < nextMs) return undefined;
+    while (nextMs <= elapsedMs) nextMs += STILL_WAITING_INTERVAL_MS;
+    return (
+      safeMsg`Still waiting for the ${operation} of ${logicalId} (${resourceType}) after ` +
+      `${formatWarnElapsed(elapsedMs)}; cdkd stops waiting at ${formatWarnElapsed(limitMs)}` +
+      raiseTimeoutHint(displaySafe(resourceType))
+    );
+  };
+}
+
 export async function waitForOperation(
   this: CloudControlProvider,
   requestToken: string,
@@ -62,10 +91,17 @@ export async function waitForOperation(
   let transientOutageStartedAt: number | undefined;
   let lastTransientError: unknown;
 
-  const maxWaitMs = innerWaitCapMs(resourceType, operation, this.MAX_WAIT_TIME_MS);
+  const maxWaitMs = ccPollCapMs(resourceType, operation, this.MAX_WAIT_TIME_MS);
   const deadlineHeadroomMs = abandonBeforeDeadline
     ? createDeadlineHeadroomMs(operation)
     : undefined;
+  const stillWaiting = stillWaitingNotice(
+    startTime,
+    logicalId,
+    operation,
+    resourceType,
+    Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - (deadlineHeadroomMs ?? 0))
+  );
   const pause = (ms: number): Promise<void> =>
     this.sleep(
       deadlineHeadroomMs === undefined
@@ -91,6 +127,8 @@ export async function waitForOperation(
       );
     }
     attempts++;
+    const notice = stillWaiting();
+    if (notice !== undefined) this.logger.info(notice);
 
     let statusResponse: GetResourceRequestStatusCommandOutput;
     try {
@@ -234,7 +272,7 @@ export async function waitForOperation(
     operation,
     resourceType,
     lastSeenIdentifier,
-    `${operation} timeout for ${logicalId} after ${maxWaitMs / 1000}s`,
+    `${operation} timeout for ${logicalId} after ${maxWaitMs / 1000}s${raiseTimeoutHint(displaySafe(resourceType))}`,
     lastTransientError
   );
 }

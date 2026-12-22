@@ -2280,6 +2280,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
         "cc-to-sdk-reroute-ecs-service",
@@ -2438,6 +2439,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -2798,6 +2802,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -2953,6 +2958,9 @@
           "literal"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3342,6 +3350,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -3493,6 +3502,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -3838,6 +3850,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -3991,6 +4004,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -4338,6 +4354,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
@@ -4443,6 +4460,9 @@
         ],
         "cc-rds-omissions": [
           "l1"
+        ],
+        "cc-slow-create-default-timeout": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -4769,6 +4789,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-4",
         "cc-to-sdk-reroute-ecs-service",
@@ -4963,6 +4984,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5411,6 +5435,7 @@
         "cc-handler-default-name",
         "cc-protection-flip-eks",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -5559,6 +5584,9 @@
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -5901,6 +5929,7 @@
         "cc-rds-omissions",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -6109,6 +6138,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -6614,6 +6646,7 @@
         "cc-protection-flip-eks",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-ecs-service",
         "cc-to-sdk-reroute-mount-target",
@@ -6771,6 +6804,9 @@
           "l1"
         ],
         "cc-scheduled-action-rhp-revert": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types-11": [
@@ -14641,6 +14677,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -14696,6 +14733,9 @@
           "l2"
         ],
         "cc-rds-omissions": [
+          "l2"
+        ],
+        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -15281,6 +15321,7 @@
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
+    "AWS::Timestream::InfluxDBInstance",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::Rule",
