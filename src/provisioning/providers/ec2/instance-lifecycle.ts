@@ -213,7 +213,10 @@ export async function waitForVolumeAttachment(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await sleepWithinDeadline(VOLUME_ATTACHMENT_POLL_MS, (ms) => this.sleep(ms));
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs())),
+        (ms) => this.sleep(ms)
+      );
     }
   } finally {
     watch.dispose();
@@ -251,7 +254,10 @@ export async function waitForFailedLaunchTerminated(
       }
       if (state === 'terminated' || state === undefined) return 'terminated';
       if (watch.isInterrupted()) return 'interrupted';
-      await sleepWithinDeadline(INSTANCE_STATE_POLL_MS, (ms) => this.sleep(ms));
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs())),
+        (ms) => this.sleep(ms)
+      );
     }
   } finally {
     watch.dispose();

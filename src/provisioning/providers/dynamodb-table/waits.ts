@@ -174,7 +174,9 @@ export async function waitForTableSseSettled(
         return table;
       }
       if (poll === KINESIS_DESTINATION_SETTLE_POLLS) break;
-      await sleepWithinDeadline(KINESIS_DESTINATION_SETTLE_POLL_MS);
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
+      );
     }
   } finally {
     watch.dispose();

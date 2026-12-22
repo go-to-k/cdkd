@@ -98,7 +98,7 @@ export async function waitForRoute53ChangeInsync(
         );
       }
       if (poll === maxPolls) break;
-      await sleepWithinDeadline(pollMs);
+      await sleepWithinDeadline(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

@@ -137,7 +137,7 @@ export async function waitForKinesisDisableSettled(
       // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
       if (delayMs > 0) {
-        await sleepWithinDeadline(delayMs);
+        await sleepWithinDeadline(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())));
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let unsettled: string | undefined;

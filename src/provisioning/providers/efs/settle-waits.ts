@@ -104,7 +104,7 @@ async function pollUntilSettled<T>(
       if (verdict === 'settled') return;
       if (verdict instanceof Error) throw markNonRetryable(verdict);
       if (poll === maxPolls) break;
-      await sleepWithinDeadline(pollMs);
+      await sleepWithinDeadline(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
     }
   } finally {
     watch.dispose();

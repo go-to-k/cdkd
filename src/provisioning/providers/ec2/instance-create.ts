@@ -716,7 +716,9 @@ export async function ensureIamInstanceProfileAssociated(
     }
   };
   const pause = async (ms: number): Promise<void> => {
-    await sleepWithinDeadline(ms, (t) => this.sleep(t));
+    await sleepWithinDeadline(Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs())), (t) =>
+      this.sleep(t)
+    );
   };
   const maxAttempts = 10;
   try {

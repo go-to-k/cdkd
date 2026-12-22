@@ -256,7 +256,9 @@ export async function waitForEncryption(
         throw terminal;
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await sleepWithinDeadline(ENCRYPTION_POLL_INTERVAL_MS);
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(ENCRYPTION_POLL_INTERVAL_MS, enclosingDeadlineRemainingMs()))
+      );
     }
     throw markNonRetryable(
       new ProvisioningError(

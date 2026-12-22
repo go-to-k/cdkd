@@ -434,7 +434,10 @@ export async function waitForClusterSettled(
         }
       }
       if (poll === maxPolls) break;
-      await sleepWithinDeadline(pollMs, (ms) => clusterAttachmentsWait.sleep(ms));
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())),
+        (ms) => clusterAttachmentsWait.sleep(ms)
+      );
     }
   } finally {
     watch.dispose();

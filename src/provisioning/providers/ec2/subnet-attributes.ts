@@ -12,6 +12,7 @@ import {
 import {
   deadlineSleep,
   enclosingDeadlineExpired,
+  enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
@@ -213,7 +214,11 @@ export async function waitForSubnetIpv6Association(
           physicalId
         );
       }
-      if (attempt < 29) await sleepWithinDeadline(1000, (ms) => this.sleep(ms));
+      if (attempt < 29)
+        await sleepWithinDeadline(
+          Math.max(0, Math.min(1000, enclosingDeadlineRemainingMs())),
+          (ms) => this.sleep(ms)
+        );
     }
     throw markNonRetryable(
       new ProvisioningError(

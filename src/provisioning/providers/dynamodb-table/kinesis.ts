@@ -240,7 +240,9 @@ export async function waitForKinesisDisableSettled(
       if (!pending) return;
       last = pending.DestinationStatus ?? 'unknown';
       if (poll === KINESIS_DISABLE_SETTLE_POLLS) break;
-      await sleepWithinDeadline(KINESIS_DISABLE_SETTLE_POLL_MS);
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
+      );
     }
   } finally {
     watch.dispose();
@@ -355,7 +357,9 @@ export async function waitForKinesisDestinationSettled(
   );
   let last: KinesisDataStreamDestination | undefined;
   const sleep = async (): Promise<void> => {
-    await sleepWithinDeadline(KINESIS_DESTINATION_SETTLE_POLL_MS);
+    await sleepWithinDeadline(
+      Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
+    );
   };
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
