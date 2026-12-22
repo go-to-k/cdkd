@@ -127,7 +127,7 @@ const REVIEWED_PATHS: Readonly<Record<string, string>> = {
   'AWS::EC2::VPCCidrBlock AWS::EC2::VPC CidrBlock':
     "a secondary block; the VPC's CidrBlock is its primary block, which the VPC read emits alone",
   'AWS::EC2::Instance AWS::EC2::Volume MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[]':
-    "measured (#8792): attaching a multi-AZ volume to an instance in its standby zone, then in its active zone, left the active zone and the standby zones unchanged",
+    "measured (#8865): attaching a multi-AZ volume to an instance in its standby zone, then in its active zone, left the active zone and the standby zones unchanged",
   'AWS::EC2::VolumeAttachment AWS::EC2::Instance PropagateTagsToVolumeOnCreation':
     'name match on Volume; an attachment never sets the flag',
   'AWS::EMR::InstanceFleetConfig AWS::EMR::Cluster Instances.CoreInstanceFleet':
@@ -296,23 +296,23 @@ const REVIEWED: Readonly<Record<string, { readonly paths: string; readonly why: 
   },
   'AWS::EC2::CapacityReservation AWS::EC2::Volume': {
     paths: 'MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[]',
-    why: "shared zone shape (#8792); a reservation writes no volume's standby zone",
+    why: "shared zone shape (#8865); a reservation writes no volume's standby zone",
   },
   'AWS::EC2::ClientVpnTargetNetworkAssociation AWS::EC2::Volume': {
     paths: 'MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[]',
-    why: "shared zone shape (#8792); an association writes no volume's standby zone",
+    why: "shared zone shape (#8865); an association writes no volume's standby zone",
   },
   'AWS::EC2::Subnet AWS::EC2::Volume': {
     paths: 'MultiAvailabilityZoneConfiguration.StandbyAvailabilityZones[]',
-    why: "shared zone shape (#8792); a subnet writes no volume's standby zone",
+    why: "shared zone shape (#8865); a subnet writes no volume's standby zone",
   },
   'AWS::RolesAnywhere::CRL AWS::RolesAnywhere::TrustAnchor': {
     paths: 'AliasName',
-    why: "each resource's own alias, unique per type (#8792); a CRL names its anchor by TrustAnchorArn only",
+    why: "each resource's own alias, unique per type (#8865); a CRL names its anchor by TrustAnchorArn only",
   },
   'AWS::BackupExternal::ApplianceNode AWS::BackupExternal::Appliance': {
     paths: 'NodeFaultTolerance',
-    why: "the appliance's own create-only setting (#8792); a verified node changes only its read-only status",
+    why: "the appliance's own create-only setting (#8865); a verified node changes only its read-only status",
   },
   'AWS::EC2::NetworkInterface AWS::EC2::Instance': {
     paths: 'NetworkInterfaces[]',

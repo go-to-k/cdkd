@@ -159,15 +159,15 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'AWS::RedshiftServerless::Workgroup AWS::RedshiftServerless::ExpressConfiguration':
     'an ordinary workgroup is independent of the service-managed express-default endpoint. Deleting ExpressConfiguration resets its settings only (Redshift Serverless Express guide).',
   'AWS::BackupExternal::ApplianceNode AWS::BackupExternal::Appliance':
-    'an appliance ARN ends in a service-generated 36-character id (ApplianceId, read-only in the CFn schema), so a re-created appliance never keeps it; the create-only ApplianceArn changes, an ordinary replacement (#8792)',
+    'an appliance ARN ends in a service-generated 36-character id (ApplianceId, read-only in the CFn schema), so a re-created appliance never keeps it; the create-only ApplianceArn changes, an ordinary replacement, so no same-id re-create exists to probe (#8865)',
   'AWS::BackupExternal::ResourceProvider AWS::BackupExternal::Appliance':
-    'the re-created appliance gets a new service-generated ARN, so the create-only ApplianceArn changes, an ordinary replacement; DeleteAppliance leaves providers in SYNC_FAILED (AWS Backup guide, deleting an appliance) (#8792)',
+    'the re-created appliance gets a new service-generated ARN, so the create-only ApplianceArn changes, an ordinary replacement; DeleteAppliance leaves providers in SYNC_FAILED (AWS Backup guide, deleting an appliance); no same-id re-create exists to probe (#8865)',
   'AWS::CloudFormation::HookTypeConfig AWS::CloudFormation::TypePolicy':
-    "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so a hook config never names a policy's type (#8792)",
+    "TypeArn is a shared spelling only: the CFn schemas pin a hook config's to `type/hook/` and a type policy's to `type/resource/`, so a hook config never names a policy's type and is never stored in one; nothing to probe (#8865)",
   'AWS::DSQL::Stream AWS::DSQL::Cluster':
-    'a cluster identifier is service-generated (CreateCluster takes none), so a re-created cluster never keeps it; the create-only ClusterIdentifier changes, an ordinary replacement. Measured (#8792): DeleteCluster also deletes its streams',
+    'a cluster identifier is service-generated (CreateCluster takes none), so a re-created cluster never keeps it; the create-only ClusterIdentifier changes, an ordinary replacement. Measured (#8865): DeleteCluster also deletes its streams',
   'AWS::Lambda::Function AWS::Lambda::Layer':
-    'measured (#8792): the function survives DeleteLayer and the layer re-created under the name, still invoking with its deleted version listed in Layers',
+    'measured (#8865): the function survives DeleteLayer and the layer re-created under the name, still invoking with its deleted version listed in Layers',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Function':
     'measured (#8229): survives DeleteFunction and stays on the function re-created under the name',
   'AWS::Lambda::EventInvokeConfig AWS::Lambda::Version':

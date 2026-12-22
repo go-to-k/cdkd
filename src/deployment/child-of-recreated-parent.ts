@@ -49,7 +49,7 @@ const CHILD_STORED_IN_PARENT: Readonly<Record<string, ChildEntry>> = {
     parentTypes: [LAMBDA_FUNCTION],
   },
   'AWS::Lambda::LayerVersion': {
-    measured: { issue: 'go-to-k/cdkd#8792', verdict: 'deleted-by-aws' },
+    measured: { issue: 'go-to-k/cdkd#8865', verdict: 'deleted-by-aws' },
     properties: ['LayerName'],
     parentTypes: ['AWS::Lambda::Layer'],
   },
@@ -383,6 +383,16 @@ function namesPhysicalId(value: unknown, physicalId: string): boolean {
   if (physicalId === '') return false;
   if (typeof value === 'string') {
     if (value === physicalId) return true;
+    const parent = physicalId.split(':');
+    // A layer's id is its ARN; its versions may record the bare layer name.
+    if (
+      parent.length === 7 &&
+      parent[0] === 'arn' &&
+      parent[2] === 'lambda' &&
+      parent[5] === 'layer'
+    ) {
+      return value === parent[6];
+    }
     const parts = value.split(':');
     if (parts[0] === 'arn' && (parts.length === 7 || parts.length === 8)) {
       return parts[2] === 'lambda' && parts[5] === 'function' && parts[6] === physicalId;

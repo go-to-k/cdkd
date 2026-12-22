@@ -52,7 +52,7 @@ describe('childLostWithRecreatedParent', () => {
     expect(ask('AWS::IAM::RolePolicy', { RoleName: { Ref: 'Role' } })?.mode).toBe('recreate');
   });
 
-  it('re-creates a layer version whose layer was re-created: DeleteLayer took every version (#8792)', () => {
+  it('re-creates a layer version whose layer was re-created: DeleteLayer took every version (#8865)', () => {
     for (const LayerName of [{ Ref: 'Layer' }, { 'Fn::GetAtt': ['Layer', 'Arn'] }]) {
       expect(ask('AWS::Lambda::LayerVersion', { LayerName })).toEqual({
         parent: 'Layer',
@@ -224,6 +224,29 @@ describe('lostChildActions (go-to-k/cdkd#4443)', () => {
 
   it('forgets every unwritten child whose record names the recreated parent, by id or function ARN', () => {
     expect(forgotten(act(records, templateResources))).toEqual(['ByArn', 'ByName', 'Policy']);
+  });
+
+  it('forgets a layer version whose record names the re-created layer by its ARN or its bare name', () => {
+    const layerArn = 'arn:aws:lambda:us-east-1:123:layer:my-layer';
+    const run = (recordedLayerName: string) =>
+      lostChildActions({
+        templateResources: {
+          Layer: { Type: 'AWS::Lambda::Layer' },
+          Version: { Type: 'AWS::Lambda::LayerVersion', Properties: { LayerName: { Ref: 'Layer' } } },
+        },
+        records: {
+          Layer: rec('AWS::Lambda::Layer', layerArn),
+          Version: rec('AWS::Lambda::LayerVersion', `${layerArn}:1`, { LayerName: recordedLayerName }),
+        },
+        recreatedUnderSameId: new Set(['Layer']),
+        written: new Set(),
+      });
+    const forgetVersion = [{ logicalId: 'Version', parent: 'Layer', action: 'forget' }];
+    expect(run(layerArn)).toEqual(forgetVersion);
+    expect(run('my-layer')).toEqual(forgetVersion);
+    // Another layer's version keeps its record.
+    expect(run('other-layer')).toEqual([]);
+    expect(run('arn:aws:lambda:us-east-1:123:layer:other-layer')).toEqual([]);
   });
 
   it('forgets a scaling policy whose record names the re-created target by its compound id (go-to-k/cdkd#4706)', () => {
