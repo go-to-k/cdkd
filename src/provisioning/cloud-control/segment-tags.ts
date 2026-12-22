@@ -5,12 +5,8 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
-import {
-  planTagDiff,
-  readTagList,
-  refuseMalformedDesiredTags,
-  tagPlanWarning,
-} from '../tag-list.js';
+import { planTagDiff, readTagList } from '../tag-list.js';
+import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 export const SEGMENT_TYPE = 'AWS::CustomerProfiles::SegmentDefinition';
@@ -75,8 +71,8 @@ export async function applySegmentTags(input: {
   live: UpdateLiveModel;
   region: () => Promise<string | undefined>;
   warn: (message: string) => void;
-}): Promise<{ model: Model; sent: boolean; unsettled?: boolean } | undefined> {
-  const { logicalId, physicalId, previous, desired, live, patch, context } = input;
+}): Promise<ServiceTagsResult | undefined> {
+  const { logicalId, physicalId, desired, live, patch, context } = input;
   if (!dimensionsMatch(desired, () => true)) return undefined;
   if (
     patch.some(
@@ -113,10 +109,6 @@ export async function applySegmentTags(input: {
     input.unapplied.push([key]);
   }
   if (!patch.some((op) => op.path === '/Tags')) return { model: before, sent: false };
-  const tags = refuseMalformedDesiredTags(desired['Tags'], SEGMENT_TYPE, logicalId, physicalId);
-  if (new Set(tags.map((t) => t.Key)).size !== tags.length) {
-    return fail('Duplicate segment tag keys. Declare each Tags key only once.');
-  }
   const resourceArn = before['SegmentDefinitionArn'];
   const region = canonicalizeRegion((await input.region())?.trim());
   const domain = before['DomainName'];
@@ -133,59 +125,20 @@ export async function applySegmentTags(input: {
       'Cannot identify the segment for tagging. Check its Cloud Control identifier, ARN and stack region before retrying.'
     );
   }
-  // Never diff against all live tags: the segment can have other owners.
-  const plan = planTagDiff(previous['Tags'], tags);
-  if (context?.unsettledProperties?.has('Tags'))
-    for (const tag of tags) plan.set.set(tag.Key, tag.Value);
-  const warning = tagPlanWarning(plan, SEGMENT_TYPE, logicalId);
-  if (warning) input.warn(warning);
-  if (!plan.set.size && !plan.remove.length) return { model: before, sent: false };
-  const recorded = readTagList(previous['Tags'], 'recorded');
-  const held = readTagList(before['Tags'], 'recorded');
-  const added =
-    recorded.kind === 'tags' && held.kind === 'tags'
-      ? [...plan.set.keys()].filter(
-          (key) =>
-            !recorded.tags.some((t) => t.Key === key) && !held.tags.some((t) => t.Key === key)
-        )
-      : [];
-
-  const { CustomerProfilesClient, TagResourceCommand, UntagResourceCommand } =
-    await import('@aws-sdk/client-customer-profiles');
-  const client = new CustomerProfilesClient({ ...ambientClientDefaults(), region });
-  try {
-    context?.markUnsettled?.('Tags');
-    if (plan.set.size) {
-      await client.send(
-        new TagResourceCommand({ resourceArn, tags: Object.fromEntries(plan.set) })
-      );
-      if (added.length) context?.markAttempted?.('Tags', added);
-    }
-    if (plan.remove.length) {
-      await client.send(new UntagResourceCommand({ resourceArn, tagKeys: plan.remove }));
-    }
-  } finally {
-    live.invalidate();
-    client.destroy();
-  }
-
-  const after = await live.readRequired('confirm the segment tag update');
-  const actual = readTagList(after?.['Tags'], 'recorded');
-  if (after && actual.kind === 'tags') {
-    const values = new Map(actual.tags.map((t) => [t.Key, t.Value]));
-    if (
-      [...plan.set].every(([key, value]) => values.get(key) === value) &&
-      plan.remove.every((key) => !values.has(key))
-    )
-      return { model: after, sent: true };
-  }
-  const message =
-    'Customer Profiles did not confirm the segment tag changes. Check the current tags and retry the deploy.';
-  // Only the failure path saves attempted tag keys; passing on a stale read would strand them if
-  // the next template omits them.
-  if (!after || added.length || context?.desiredFromAwsReadback || context?.replayingState)
-    return fail(message);
-  input.warn(message);
-  input.unapplied.push(['Tags']);
-  return { model: after, sent: true, unsettled: true };
+  return applyServiceTags({
+    ...input,
+    resourceType: SEGMENT_TYPE,
+    noun: 'segment',
+    service: 'Customer Profiles',
+    before,
+    open: async () => {
+      const { CustomerProfilesClient, TagResourceCommand, UntagResourceCommand } =
+        await import('@aws-sdk/client-customer-profiles');
+      const client = new CustomerProfilesClient({ ...ambientClientDefaults(), region });
+      return serviceTagClient(client, {
+        tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
+        untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
+      });
+    },
+  });
 }

@@ -224,20 +224,7 @@ function pointerSegment(name: string): string {
 export function showsDesired(desired: unknown, live: unknown): boolean {
   if (desired === undefined || live === undefined) return true;
   if (holdsStandIn(desired) || holdsStandIn(live)) return true;
-  const shown = withoutSystemTags(desired, live);
-  return normalized(cut(desired, desired, shown)) === normalized(cut(shown, desired, shown));
-}
-
-/** AWS's own `aws:` tags stay on a resource whatever tags the template sends. */
-function withoutSystemTags(desired: unknown, live: unknown): unknown {
-  if (!Array.isArray(desired) || !Array.isArray(live)) return live;
-  // Only a bare key/value pair is a tag: S3 documents and tag filters have a `Key` as well.
-  const systemKey = (entry: unknown): boolean =>
-    isObject(entry) &&
-    Object.keys(entry).length === 2 &&
-    ['Value', 'value', 'TagValue'].some((name) => Object.hasOwn(entry, name)) &&
-    ['Key', 'key', 'TagKey'].some((name) => String(entry[name]).startsWith('aws:'));
-  return desired.some(systemKey) ? live : live.filter((entry) => !systemKey(entry));
+  return normalized(cut(desired, desired, live)) === normalized(cut(live, desired, live));
 }
 
 export function sameUncutValue(a: unknown, b: unknown): boolean {
@@ -245,7 +232,7 @@ export function sameUncutValue(a: unknown, b: unknown): boolean {
   return normalized(a) === normalized(b);
 }
 
-function holdsStandIn(value: unknown): boolean {
+export function holdsStandIn(value: unknown): boolean {
   return valueMentionsDynamicReference(value) || mentionsMaskedIdSegment(value);
 }
 
