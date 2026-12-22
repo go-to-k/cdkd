@@ -42,6 +42,8 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
     super(scope, id, props);
 
     const root = { AWS: `arn:${cdk.Aws.PARTITION}:iam::${cdk.Aws.ACCOUNT_ID}:root` };
+    // CloudWatch Logs refuses an ARN as a policy principal.
+    const account = { AWS: cdk.Aws.ACCOUNT_ID };
     // Omit `Version` on purpose: if the service fills one in on its own, it shows here as phantom
     // drift.
     const doc = (statement: Record<string, unknown>) => ({ Statement: statement });
@@ -172,7 +174,7 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       logGroupName,
       resourcePolicyDocument: doc({
         Effect: 'Deny',
-        Principal: root,
+        Principal: account,
         Action: 'logs:PutLogEvents',
         Resource: `arn:${cdk.Aws.PARTITION}:logs:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:log-group:${logGroupName}:*`,
       }),
@@ -187,7 +189,7 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
         deliveryDestinationName: destinationName,
         deliveryDestinationPolicy: doc({
           Effect: 'Deny',
-          Principal: root,
+          Principal: account,
           Action: 'logs:CreateDelivery',
           Resource: `arn:${cdk.Aws.PARTITION}:logs:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:delivery-destination:${destinationName}`,
         }),

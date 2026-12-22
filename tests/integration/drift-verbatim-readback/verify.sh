@@ -527,6 +527,7 @@ echo "    OK: template-only baseline clean"
 
 COND="{\"StringEquals\":{\"aws:PrincipalAccount\":\"${ACCOUNT}\"}}"
 ROOT="{\"AWS\":\"arn:${PARTITION}:iam::${ACCOUNT}:root\"}"
+ACCT="{\"AWS\":\"${ACCOUNT}\"}"
 stmt() { # $1 = Effect, $2 = Principal JSON or "", $3 = Action, $4 = Resource or ""
   local p="" r=""
   [ -n "$2" ] && p=",\"Principal\":$2"
@@ -570,10 +571,10 @@ aws ec2 modify-vpc-endpoint --vpc-endpoint-id "${ENDPOINT_ID}" --region "${REGIO
   --policy-document "$(stmt Allow "${ROOT}" s3:GetObject 'arn:aws:s3:::cdkd-dvr-none/*')" >/dev/null
 LOG_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:log-group:${LOG_GROUP}"
 aws logs put-resource-policy --resource-arn "${LOG_ARN}" --region "${REGION}" \
-  --policy-document "$(stmt Deny "${ROOT}" logs:PutLogEvents "${LOG_ARN}:*")" >/dev/null
+  --policy-document "$(stmt Deny "${ACCT}" logs:PutLogEvents "${LOG_ARN}:*")" >/dev/null
 DEST_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:delivery-destination:${DEST}"
 aws logs put-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" \
-  --delivery-destination-policy "$(stmt Deny "${ROOT}" logs:CreateDelivery "${DEST_ARN}")" >/dev/null
+  --delivery-destination-policy "$(stmt Deny "${ACCT}" logs:CreateDelivery "${DEST_ARN}")" >/dev/null
 TABLE_ARN="arn:${PARTITION}:dynamodb:${REGION}:${ACCOUNT}:table/${TABLE}"
 aws dynamodb put-resource-policy --resource-arn "${TABLE_ARN}" --region "${REGION}" \
   --policy "$(stmt Deny "${ROOT}" dynamodb:DeleteItem "${TABLE_ARN}")" >/dev/null
