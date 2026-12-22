@@ -18,7 +18,7 @@ interface StackAccessKeys {
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
 
-/** When the journal segment a replay reverts was written: no rollback of it created a key before. */
+/** When the journal segment a replay reverts was written: no rollback of it made a key earlier. */
 const replaySegmentStart = new AsyncLocalStorage<number>();
 
 export function withReplaySegmentStart<T>(writtenAtMs: number, fn: () => T): T {

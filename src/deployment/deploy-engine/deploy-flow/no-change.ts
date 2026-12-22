@@ -48,6 +48,7 @@ import { withTemplateDependencies } from '../record-shape.js';
 import { type LoadedRecordSnapshot, recordRewrittenSinceLoad } from './record-rewrites.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { heldKeyOwnerRecorded } from '../credential-held-superseded.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { DeployResult } from '../options.js';
 import type { buildConditionVerdictRecord } from '../../condition-verdicts.js';
@@ -349,7 +350,8 @@ export async function deployWithoutChanges(
       healedAttributesPending ||
       readsAdded ||
       journalStampPending ||
-      holdsPlaintextCreateOnlyCredential(currentState)
+      holdsPlaintextCreateOnlyCredential(currentState) ||
+      (await heldKeyOwnerRecorded(engine))
     ) {
       await resolveStackInstanceId();
       try {

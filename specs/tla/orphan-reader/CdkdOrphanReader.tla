@@ -28,6 +28,7 @@
      src/deployment/deploy-engine/credential-held-superseded.ts
      src/deployment/held-copy-gone.ts
      src/provisioning/providers/iam-access-key-provider.ts
+     src/provisioning/providers/iam-access-key/held-read.ts
      src/deployment/rollback-executor/readopt-keep.ts
      src/deployment/stack-access-keys.ts
      src/provisioning/held-key-delete-guard.ts
@@ -115,21 +116,25 @@
    `LeftoverCheck = FALSE` lets a re-run create another key beside the unsaved one
    (the `O-third-prefix` witness), and `DeleteLeftover = TRUE` deletes every
    unrecorded newer key first, another process's included (the
-   `O-unattributed-prefix` witness). *)
+   `O-unattributed-prefix` witness).  `BoundCapture = FALSE` records the UserId of
+   whatever user holds the key's name, its listing unseen, so a later listing miss
+   on that user drops a live key (the `O-unbound-prefix` witness). *)
 EXTENDS FiniteSets, Naturals
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          StartedKeeps, HoldCheck, StripRule, IdentityCheck, LeftoverCheck, DeleteLeftover
+          StartedKeeps, HoldCheck, StripRule, IdentityCheck, LeftoverCheck, DeleteLeftover,
+          BoundCapture
 
 Readers == {"R1", "R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
           rotation, fwdFailed, landed, held,
-          reused, iamDeleted, made, madeRecorded, foreign, recreate
+          reused, iamDeleted, made, madeRecorded, foreign, recreate, boundTo
 
 \* The kept key's identity (`reused`: its recorded user name now names a newer user)
 \* and the rollback's re-create of an old key (`made`: keys it created in IAM).
-keyVars == <<reused, iamDeleted, made, madeRecorded, foreign, recreate>>
+\* `boundTo`: whose UserId the record holds as the key's owner.
+keyVars == <<reused, iamDeleted, made, madeRecorded, foreign, recreate, boundTo>>
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
           rotation, fwdFailed, landed, held, keyVars>>
@@ -161,6 +166,7 @@ Init ==
   \* Another process's key on the user, created after the reverted deploy.
   /\ foreign \in {"none", "live"}
   /\ recreate = "ready"
+  /\ boundTo = "none"
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -213,6 +219,8 @@ NextDeploy ==
   \* A listing miss on a newer user holding the name proves nothing: unknown, kept.
   /\ copy' = IF copy = "gone" THEN (IF IdentityCheck /\ reused THEN "gone" ELSE "dropped")
              ELSE IF ~IdentityCheck /\ reused THEN "dropped"
+             \* The bound user's listing lacks a key it never held.
+             ELSE IF boundTo = "reuser" THEN "dropped"
              ELSE IF HoldCheck /\ held # {} THEN "kept" ELSE "deleted"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
@@ -263,7 +271,7 @@ DeleteInIam ==
   /\ iamDeleted' = TRUE
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED <<reused, made, madeRecorded, foreign, recreate>>
+  /\ UNCHANGED <<reused, made, madeRecorded, foreign, recreate, boundTo>>
 
 \* The owning user is renamed (the key lives on) and a new user takes the old name.
 ReuseName ==
@@ -273,7 +281,19 @@ ReuseName ==
   /\ reused' = TRUE
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
                  rotation, fwdFailed, landed, held>>
-  /\ UNCHANGED <<iamDeleted, made, madeRecorded, foreign, recreate>>
+  /\ UNCHANGED <<iamDeleted, made, madeRecorded, foreign, recreate, boundTo>>
+
+\* A deploy's start read records the owner's UserId once; bound, only a user whose
+\* listing holds the key.
+Capture ==
+  /\ rotation
+  /\ copy = "kept"
+  /\ boundTo = "none"
+  /\ boundTo' = IF ~reused THEN "owner" ELSE IF BoundCapture THEN "none" ELSE "reuser"
+  /\ boundTo' # "none"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+                 rotation, fwdFailed, landed, held>>
+  /\ UNCHANGED <<reused, iamDeleted, made, madeRecorded, foreign, recreate>>
 
 ReplayVars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
                 rotation, fwdFailed, landed, held, reused, iamDeleted>>
@@ -290,7 +310,7 @@ ReCreate ==
        THEN /\ made' = 1 /\ recreate' = "created"
             /\ foreign' = IF foreign = "live" THEN "deleted" ELSE foreign
        ELSE /\ made' = made + 1 /\ recreate' = "created" /\ UNCHANGED foreign
-  /\ UNCHANGED <<madeRecorded>>
+  /\ UNCHANGED <<madeRecorded, boundTo>>
   /\ UNCHANGED ReplayVars
 
 \* The state save after the re-create lands, or fails and the rollback runs again.
@@ -298,13 +318,13 @@ SaveRecreate ==
   /\ recreate = "created"
   /\ \/ (madeRecorded' = TRUE /\ recreate' = "done")
      \/ (recreate' = "ready" /\ UNCHANGED madeRecorded)
-  /\ UNCHANGED <<made, foreign>>
+  /\ UNCHANGED <<made, foreign, boundTo>>
   /\ UNCHANGED ReplayVars
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
 Next == (\E r \in Readers : Revert(r) \/ MoveOff(r) \/ RemoveReader(r))
-          \/ Remove \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ ReCreate \/ SaveRecreate \/ Done
+          \/ Remove \/ NextDeploy \/ DeleteInIam \/ ReuseName \/ Capture \/ ReCreate \/ SaveRecreate \/ Done
           \/ (\E op \in {"owner", "other", "none", "ownerDestroy"} : UserCascade(op))
 
 Spec == Init /\ [][Next]_vars
@@ -320,6 +340,7 @@ TypeOK ==
   /\ reused \in BOOLEAN /\ iamDeleted \in BOOLEAN /\ made \in 0..2
   /\ madeRecorded \in BOOLEAN /\ foreign \in {"none", "live", "deleted"}
   /\ recreate \in {"ready", "created", "done", "refused"}
+  /\ boundTo \in {"none", "owner", "reuser"}
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"

@@ -75,10 +75,26 @@ export function supersededDeleteDependencies<T extends SupersededResourceRecord>
     if (entry.state.resourceType !== 'AWS::IAM::AccessKey') return;
     for (const userIndex of literalUsersOfAccessKeyRecord(records, String(index))) {
       const user = entries[Number(userIndex)]!;
-      if (!dependencies.get(user)!.has(entry)) dependencies.get(entry)!.add(user);
+      // Recorded dependencies win: never add an edge closing a cycle through them.
+      if (!reaches(dependencies, user, entry)) dependencies.get(entry)!.add(user);
     }
   });
   return dependencies;
+}
+
+function reaches<T>(dependencies: Map<T, Set<T>>, from: T, to: T): boolean {
+  const seen = new Set<T>([from]);
+  const pending = [from];
+  while (pending.length > 0) {
+    for (const next of dependencies.get(pending.pop()!) ?? []) {
+      if (next === to) return true;
+      if (!seen.has(next)) {
+        seen.add(next);
+        pending.push(next);
+      }
+    }
+  }
+  return false;
 }
 
 export function supersededDependentsFirst<T extends SupersededResourceRecord>(

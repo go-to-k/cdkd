@@ -19,8 +19,9 @@
 #   6b a rotation onto a second user created in the same failed deploy keeps the
 #      key and that user; the key deleted in IAM, the next deploy drops the record
 #      and deletes the user.
-#   6c --no-rollback, then cdkd rollback in a fresh process keeps the key; the
-#      journal marks the rotation with the readers that started; --orphan Key refuses.
+#   6c --no-rollback, then cdkd rollback in a fresh process keeps the new key as the
+#      stack's key (the secret's revert is refused); --orphan Secret then restores the
+#      old key and holds the new one; the journal marks the started readers; --orphan Key refuses.
 #   6d removing the user owning the kept key refuses its delete (exit 2, user,
 #      key and record kept), as CloudFormation's DeleteConflict; once the key is
 #      deleted in IAM, the next deploy drops the record and deletes the user.
@@ -250,7 +251,7 @@ state_version_id() {
   printf '%s' "${out}"
 }
 
-run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
+run_cdkd() { # <expect: ok|fail|partial (0 or 2)> <label> <binary> <args...>
   local expect="$1" label="$2" bin="$3" rc
   shift 3
   set +e
@@ -261,6 +262,10 @@ run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   if [ "${expect}" = "ok" ] && [ "${rc}" -ne 0 ]; then
     tail -40 "${DEPLOY_LOG}" >&2
     fail "${label}: exited ${rc}"
+  fi
+  if [ "${expect}" = "partial" ] && [ "${rc}" -ne 0 ] && [ "${rc}" -ne 2 ]; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "${label}: exited ${rc}, expected 0 or 2"
   fi
   if [ "${expect}" = "fail" ] && [ "${rc}" -eq 0 ]; then
     tail -40 "${DEPLOY_LOG}" >&2
@@ -520,18 +525,28 @@ pass "journal: the rotation names a new key"
 run_cdkd fail "local cdkd rollback --orphan Key" "${LOCAL_DIST}" rollback "${STACK}" --orphan Key \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_line "local cdkd rollback --orphan Key: refused" "cdkd will not orphan Key" "Nothing was changed"
-# The secret's revert cannot restore the discarded old secret: the rollback reports a failure.
+# The secret holds the new key's secret and its old one is not stored: its revert is refused, so
+# the new key stays the stack's key (the old key is not restored) and the rollback fails.
 run_cdkd fail "local cdkd rollback" "${LOCAL_DIST}" rollback "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-assert_line "local cdkd rollback: the plan keeps the new key" \
-  "KEEP the new key" "aws iam delete-access-key --user-name ${USER_NAME} --access-key-id ${KEY_5}"
+assert_line "local cdkd rollback: the plan keeps the new key as the stack's key" \
+  "KEEP the new key as the stack's key and do not restore the old one: Secret" "cannot be rolled back (it may hold the new key's"
 fetch_state "local cdkd rollback"
-assert_version "local cdkd rollback" "19"
-assert_eq "local cdkd rollback: the kept key is the new one" \
+assert_eq "local cdkd rollback: the new key stays the stack's key" \
+  "$(state_field '.resources.Key.physicalId // ""')" "${KEY_5}"
+assert_eq "local cdkd rollback: nothing is held yet" "$(held_count)" "0"
+# The plan's other way out: leave the secret as the deploy made it; the old key is restored and
+# the new one kept for its readers.
+# The function's failed update stays journaled without --revert-failed.
+run_cdkd partial "local cdkd rollback --orphan Secret" "${LOCAL_DIST}" rollback "${STACK}" --orphan Secret \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+fetch_state "local cdkd rollback --orphan Secret"
+assert_version "local cdkd rollback --orphan Secret" "19"
+assert_eq "local cdkd rollback --orphan Secret: the kept key is the new one" \
   "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .state.physicalId][0] // ""')" "${KEY_5}"
-assert_eq "local cdkd rollback: the completed secret is a holder" \
+assert_eq "local cdkd rollback --orphan Secret: the completed secret is a holder" \
   "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .heldForCredentialReaders.holders[] | .logicalId] | sort | join(",")')" "Fn,Secret"
-assert_eq "local cdkd rollback: both keys are live" "$(user_keys)" "$(printf '%s\n' "${KEY_4}" "${KEY_5}" | sort | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "local cdkd rollback --orphan Secret: both keys are live" "$(user_keys)" "$(printf '%s\n' "${KEY_4}" "${KEY_5}" | sort | tr '\n' ' ' | sed 's/ $//')"
 # A third key is refused by IAM; the warning comes first, with the kept key's id.
 deploy_env CDKD_TEST_SERIAL=6
 run_cdkd fail "local rotation over the kept key" "${LOCAL_DIST}" deploy "${STACK}" \
@@ -616,7 +631,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=92
+EXPECTED_ASSERTIONS=95
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2

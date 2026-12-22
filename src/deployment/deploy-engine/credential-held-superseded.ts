@@ -25,6 +25,7 @@ const isHeld = (entry: SupersededResourceRecord): boolean =>
 
 /** Per deploy: the held rows IAM reported gone at its start, by logical and physical id. */
 const goneAtStart = new WeakMap<object, Promise<Set<string>>>();
+const ownerRecorded = new WeakSet<object>();
 
 const rowKey = (entry: SupersededResourceRecord): string =>
   JSON.stringify([entry.logicalId, entry.state?.physicalId ?? null]);
@@ -47,12 +48,12 @@ function readGone(
     engine,
     {
       ownerUserId: ownerUserIdOf(entry),
-      heldSinceMs: Number.isFinite(entry.supersededAt) ? entry.supersededAt : undefined,
       // Recorded on the row in place: the deploy's next save persists it.
       onOwnerSeen: (userId) => {
         const held = entry.heldForCredentialReaders;
         if (held !== null && typeof held === 'object' && ownerUserIdOf(entry) === undefined) {
           held.ownerUserId = userId;
+          ownerRecorded.add(engine);
         }
       },
     }
@@ -97,11 +98,17 @@ async function readHeld(
         safeMsg`${heldCopyReaderNames(readers?.holders)} may still read its secret. ` +
         safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.` +
         (entry.state?.resourceType === 'AWS::IAM::AccessKey' && ownerUserIdOf(entry) === undefined
-          ? ` cdkd could not confirm which IAM user owns it, so it keeps the record even if the key is gone. Check the user now holding that name and its keys: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}.`
+          ? ` cdkd has not seen it on its user's key listing, so it cannot tell which IAM user owns it (the name may now be another user's) and keeps the record even if the key or that user is deleted. Check: ${keptKeyOwnerCheckCommands(entry.state).join(' and ')}. A later deploy that finds the key on that user records its owner, after which deleting the key drops the record; a record whose key is already gone stays until the stack is destroyed.`
           : '')
     );
   });
   return gone;
+}
+
+/** Whether this deploy's start read recorded a kept key's owner, which only a save persists. */
+export async function heldKeyOwnerRecorded(engine: object): Promise<boolean> {
+  await goneAtStart.get(engine);
+  return ownerRecorded.has(engine);
 }
 
 /**

@@ -180,6 +180,22 @@ describe('an old user and an old key both superseded', () => {
   });
 });
 
+describe('old rows whose recorded dependencies order the user before the key through another row', () => {
+  it.each([
+    ['user row first', ['User', 'Mid', 'Key']],
+    ['key row first', ['Key', 'Mid', 'User']],
+  ])('keep the recorded order (%s)', (_l, rowOrder) => {
+    const rec = (id: string, r: ResourceState, deps: string[]) => ({ logicalId: id, supersededAt: 1, state: { ...r, dependencies: deps } });
+    const rows = {
+      User: rec('User', record('alice', USER, { UserName: 'alice' }), ['Mid']),
+      Mid: rec('Mid', record('https://sqs.example/mid', 'AWS::SQS::Queue', {}), ['Key']),
+      Key: rec('Key', record('AKIAOLD', KEY, { UserName: 'alice' }), []),
+    } as Record<string, ReturnType<typeof rec>>;
+    const ordered = supersededDependentsFirst(rowOrder.map((id) => rows[id]!));
+    expect(ordered.map((r) => r.logicalId)).toEqual(['User', 'Mid', 'Key']);
+  });
+});
+
 describe('a rollback undoing a user replacement and a key create, no dependencies recorded', () => {
   it.each([
     ['user op first', true],
@@ -200,5 +216,52 @@ describe('a rollback undoing a user replacement and a key create, no dependencie
     const steps = orderReplaySteps(userFirst ? [userOp, keyOp] : [keyOp, userOp], state, new Set(), () => false);
     expect(steps.map((s) => s.op.logicalId)).toEqual(['Key', 'User']);
   });
-});
 
+  it.each([
+    ['user op first', true],
+    ['key op first', false],
+  ])('deletes the key before a delete-first reversal of its same-name user (%s)', (_l, userFirst) => {
+    const state: Record<string, ResourceState> = {
+      User: record('alice', USER, { UserName: 'alice', Path: '/new/' }),
+      Key: record('AKIANEW', KEY, { UserName: 'alice' }),
+    };
+    const userOp: CompletedOperation = {
+      logicalId: 'User',
+      changeType: 'UPDATE',
+      resourceType: USER,
+      physicalId: 'alice',
+      oldDeletedBeforeCreate: true,
+      previousState: record('alice', USER, { UserName: 'alice', Path: '/old/' }),
+    };
+    const keyOp: CompletedOperation = { logicalId: 'Key', changeType: 'CREATE', resourceType: KEY, physicalId: 'AKIANEW' };
+    const warn = vi.fn();
+    const steps = orderReplaySteps(userFirst ? [userOp, keyOp] : [keyOp, userOp], state, new Set(), () => false, { warn });
+    expect(steps.map((s) => s.op.logicalId)).toEqual(['Key', 'User']);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('orders a rotated key and a delete-first user reversal without a cycle', () => {
+    const state: Record<string, ResourceState> = {
+      User: record('alice', USER, { UserName: 'alice', Path: '/new/' }),
+      Key: record('AKIANEW', KEY, { UserName: 'alice', Serial: 2 }),
+    };
+    const userOp: CompletedOperation = {
+      logicalId: 'User',
+      changeType: 'UPDATE',
+      resourceType: USER,
+      physicalId: 'alice',
+      oldDeletedBeforeCreate: true,
+      previousState: record('alice', USER, { UserName: 'alice', Path: '/old/' }),
+    };
+    const keyOp: CompletedOperation = {
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: KEY,
+      physicalId: 'AKIANEW',
+      previousState: { ...record('AKIAOLD', KEY, { UserName: 'alice', Serial: 1 }), dependencies: ['User'] },
+    };
+    const warn = vi.fn();
+    orderReplaySteps([userOp, keyOp], state, new Set(), () => false, { warn });
+    expect(warn).not.toHaveBeenCalled();
+  });
+});

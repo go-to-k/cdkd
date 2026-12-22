@@ -11,6 +11,7 @@ import { RESOURCE_NOT_FOUND } from '../../../src/types/resource/read-state.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { NestedCleanupQueue } from '../../../src/deployment/nested-cleanup-scope.js';
 
 // No real AWS client: the create-only DescribeType prefetch reads the
 // process-global client factory (see _inert-cloudformation-client.ts).
@@ -53,7 +54,7 @@ describe('the kept-key read at the deploy start', () => {
   const readKey = vi.fn();
   const calculateDiff = vi.fn();
 
-  function makeEngine() {
+  function makeEngine(options: object = {}) {
     const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn(), readCurrentState: readKey, readHeldKey: (id: string, props: unknown) => readKey(id, 'Key', 'AWS::IAM::AccessKey', props) };
     return new DeployEngine(
       {
@@ -84,7 +85,7 @@ describe('the kept-key read at the deploy start', () => {
         validateResourceProperties: vi.fn(),
         ccRouteUnavailableReason: vi.fn().mockReturnValue(undefined),
       } as never,
-      {} as never,
+      options as never,
       'us-east-1',
       {
         updateForStack: vi.fn().mockResolvedValue(undefined),
@@ -110,15 +111,16 @@ describe('the kept-key read at the deploy start', () => {
   };
   const template = { Resources: { Thing: { Type: TYPE, Properties: { Name: 'a' } } } } as unknown as CloudFormationTemplate;
 
-  function load(rows: SupersededResourceRecord[]): void {
+  function load(rows: SupersededResourceRecord[], settled = false): void {
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       region: 'us-east-1',
       stackName: STACK,
       resources: {
-        Thing: { physicalId: 't', resourceType: TYPE, properties: { Name: 'a' }, attributes: {}, dependencies: [] },
+        Thing: { physicalId: 't', resourceType: TYPE, properties: { Name: 'a' }, attributes: {}, dependencies: [], ...(settled && { observedProperties: { Name: 'a' } }) },
       },
       outputs: {},
+      ...(settled && { exportNames: [] }),
       lastModified: 0,
       ...(rows.length > 0 && { supersededResources: structuredClone(rows) }),
     };
@@ -164,6 +166,24 @@ describe('the kept-key read at the deploy start', () => {
     expect(keyReads()).toBe(1);
     const saved = saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
     expect(saved?.supersededResources?.map((r) => r.state.physicalId) ?? ['AKIAHELDEXAMPLE']).toEqual(['AKIAHELDEXAMPLE']);
+  });
+
+  it("a no-change deploy saves a kept key's owner its start read bound, and saves nothing otherwise", async () => {
+    const marked: SupersededResourceRecord = { ...heldKey, heldForConsumers: true };
+    // Answers after the plan, as a slow IAM read does.
+    const keyRead = (key: object) =>
+      readKey.mockImplementation((id: string) =>
+        id === 'AKIAHELDEXAMPLE' ? new Promise((resolve) => setTimeout(() => resolve(key), 30)) : Promise.resolve({ Name: 'a' })
+      );
+    keyRead({ UserName: 'u' });
+    load([marked], true);
+    await makeEngine({ consumerCleanupQueue: new NestedCleanupQueue() }).deploy(STACK, template);
+    expect(saveState).not.toHaveBeenCalled();
+    keyRead({ UserName: 'u', ownerUserId: 'AIDAOWNER' });
+    load([marked], true);
+    await makeEngine({ consumerCleanupQueue: new NestedCleanupQueue() }).deploy(STACK, template);
+    const saved = saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
+    expect(saved?.supersededResources?.[0]?.heldForCredentialReaders?.ownerUserId).toBe('AIDAOWNER');
   });
 
   it('the warning prints though the deploy then fails before the read answers', async () => {

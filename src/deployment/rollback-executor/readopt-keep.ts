@@ -1,4 +1,7 @@
 import { safeMsg } from '../../utils/display-safe.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { markNonRetryable } from '../retryable-errors.js';
 import { type NewCopyReaders } from './replay-scope.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { heldCopyRemedy } from './credential-hold.js';
@@ -41,7 +44,30 @@ export function keepRemedy(
     : safeMsg`${UNVERIFIED_COPY_REMEDY}.`;
 }
 
-/** A Retain-left new key a started reader may hold stays tracked; `undefined` if not recorded. */
+/** Refuses, before anything changes, letting go of a Retain-left key a started reader may hold. */
+export function refuseUnrecordableRetainedKey(
+  readers: NewCopyReaders | undefined,
+  logicalId: string,
+  current: ResourceState
+): void {
+  const started = readers?.settledStarted ?? [];
+  if (started.length === 0) return;
+  if (readers!.recordSuperseded !== undefined && canRecordSuperseded(current, {})) return;
+  throw markNonRetryable(
+    new CdkdError(
+      safeMsg`Not letting go of the new ${shownLogicalId(logicalId)} (${String(displayPhysicalId(current.resourceType, current.physicalId))}): ` +
+        safeMsg`${started.map(shownLogicalId).join(', ')} may still read it, and cdkd cannot record it as kept. ` +
+        `State and the rollback journal keep the new resource: ` +
+        safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to go forward with it.`,
+      'ROLLBACK_NEW_COPY_IN_USE'
+    )
+  );
+}
+
+/**
+ * A Retain-left new key a started reader may hold stays tracked, else the rollback refuses;
+ * `undefined` if no reader started or its copy cannot be verified.
+ */
 export async function holdRetainedNewKey(
   ctx: Pick<RollbackExecutorContext, 'providerRegistry' | 'region'>,
   readers: NewCopyReaders | undefined,
@@ -49,7 +75,7 @@ export async function holdRetainedNewKey(
   current: ResourceState
 ): Promise<string | undefined> {
   if (readers === undefined || (readers.settledStarted?.length ?? 0) === 0) return undefined;
-  if (readers.recordSuperseded === undefined || !canRecordSuperseded(current, {})) return undefined;
+  refuseUnrecordableRetainedKey(readers, logicalId, current);
   const { verifiable, recorded } = await keptCopyIdentity(
     ctx,
     current.resourceType,

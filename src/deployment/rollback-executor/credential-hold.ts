@@ -140,8 +140,8 @@ export function heldKeysOfUser<
 }
 
 /**
- * Each rotated key's owner's UserId, read once before any arm runs for the keys a reader may hold:
- * a later deploy proves the key deleted only from that user's listing. Unread is absent.
+ * Each rotated key's owner's UserId, read once before any arm runs, only where that user's full
+ * listing holds the key: a later deploy proves the key gone only against it. Unread is absent.
  */
 export async function readHeldKeyOwnerIds(
   ctx: Pick<RollbackExecutorContext, 'providerRegistry'>,
@@ -151,7 +151,9 @@ export async function readHeldKeyOwnerIds(
   const ids = new Map<string, string>();
   const keys = ops.filter((op) => op.resourceType === 'AWS::IAM::AccessKey');
   if (keys.length === 0) return ids;
-  let reader: { readUserId?: (userName: string) => Promise<string | undefined> } | undefined;
+  let reader:
+    | { readKeyOwnerId?: (userName: string, accessKeyId: string) => Promise<string | undefined> }
+    | undefined;
   try {
     reader = ctx.providerRegistry.getProviderFor({
       resourceType: 'AWS::IAM::AccessKey',
@@ -160,15 +162,17 @@ export async function readHeldKeyOwnerIds(
   } catch {
     return ids;
   }
-  if (typeof reader?.readUserId !== 'function') return ids;
+  if (typeof reader?.readKeyOwnerId !== 'function') return ids;
   await Promise.all(
     keys.map(async (op) => {
       const record = Object.hasOwn(stateResources, op.logicalId)
         ? stateResources[op.logicalId]
         : undefined;
       const userName = userNameOf(record ?? { properties: op.properties });
-      if (typeof userName !== 'string' || userName === '') return;
-      const id = await reader!.readUserId!(userName);
+      if (typeof userName !== 'string' || userName === '' || typeof op.physicalId !== 'string') {
+        return;
+      }
+      const id = await reader!.readKeyOwnerId!(userName, op.physicalId).catch(() => undefined);
       if (id !== undefined) ids.set(op.logicalId, id);
     })
   );

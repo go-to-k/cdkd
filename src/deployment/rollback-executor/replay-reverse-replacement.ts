@@ -48,6 +48,7 @@ import {
 import { resolveReplayProps, refuseMaskedReplayBaseline } from './replay-props.js';
 import { refuseMarkedNoEchoRecreate } from './replay-noecho.js';
 import { refuseRemovingOrphanReadersCopy, type ReplayOpScope } from './replay-scope.js';
+import { refuseUnrecordableRetainedKey } from './readopt-keep.js';
 import { replayReadopt } from './replay-revert.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import {
@@ -356,6 +357,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     !keepsHeldNewKey;
   if (!rollbackRetainsNewResource(current)) {
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
+  } else {
+    refuseUnrecordableRetainedKey(s.readersOnNewCopy?.(true), op.logicalId, current);
   }
   logger.info(
     `  Rollback: Reversing replacement of ${safe(op.logicalId)} ` +

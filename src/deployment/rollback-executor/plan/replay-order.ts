@@ -247,7 +247,9 @@ export function orderReplaySteps(
     const from = leaveNewOf(first);
     for (const node of nodesOf(then)) {
       const at = indexOf.get(node)!;
-      if (node.deletesNew && from !== undefined && from !== at) edge(from, at, false);
+      if (from === undefined || from === at) continue;
+      // A delete-first reversal deletes the new user too.
+      if (node.deletesNew || node.op.oldDeletedBeforeCreate === true) edge(from, at, false);
     }
   }
 

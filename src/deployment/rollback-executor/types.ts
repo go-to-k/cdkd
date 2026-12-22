@@ -204,6 +204,8 @@ export interface RollbackPlanItem extends PlannedRoute {
   retainsNewResource: boolean;
   /** Set when a reader's op of the failed deploy started: the new key is kept, never deleted. */
   keptNewKeyCommand?: string;
+  /** Readers whose revert is refused for the new key's secret: the new key stays the record. */
+  keyStaysForReaders?: string[];
 }
 
 /**

@@ -270,6 +270,19 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
     item.keptNewKeyCommand !== undefined &&
     (action === 'reverse-replacement' || action === 'reverse-replacement-readopt')
   ) {
+    const stays = item.keyStaysForReaders ?? [];
+    if (stays.length > 0) {
+      const named = stays.map((id) => safe(id)).join(', ');
+      return (
+        `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
+        `[KEEP the new key as the stack's key and do not restore the old one: ${named} ` +
+        `cannot be rolled back (${stays.length === 1 ? 'it' : 'each'} may hold the new key's ` +
+        `secret, and cdkd never stores the old one), so this rollback fails for ` +
+        `${stays.length === 1 ? 'it' : 'them'}. Fix forward with ` +
+        `${proseQuoted(cdkdRemedy('cdkd deploy'), '`')}, which finishes the rotation, or re-run ` +
+        `with --orphan ${named} to restore the old key and keep the new one for its readers]`
+      );
+    }
     return (
       `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
       `[restore the old key; KEEP the new key, which a resource this deploy started updating ` +

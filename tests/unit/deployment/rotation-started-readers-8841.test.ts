@@ -9,6 +9,8 @@ import {
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
+import { planRollback } from '../../../src/deployment/rollback-executor.js';
+import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
 import {
@@ -204,7 +206,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     const withHeld = <T extends Record<string, ReturnType<typeof vi.fn>>>(p: T) =>
       Object.assign(p, {
         readHeldKey: (id: string, props: unknown) => (p['readCurrentState'] as unknown as (...a: unknown[]) => unknown)(id, 'Key', 'AWS::IAM::AccessKey', props),
-        readUserId: vi.fn(async (name: string) => (name === 'u' ? 'AIDAOWNERU' : undefined)),
+        readKeyOwnerId: vi.fn(async (name: string, keyId: string) =>
+          name === 'u' && keyId === 'AKIANEWEXAMPLE' ? 'AIDAOWNERU' : undefined
+        ),
       });
     provider = withHeld(make());
     ccProvider = withHeld(make());
@@ -629,6 +633,21 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(segments.length).toBeGreaterThan(0);
     });
 
+    it('a held key neither the save nor the journal records names no journal recovery', async () => {
+      backend.saveState.mockImplementation((_s: string, _r: string, state: StackState) =>
+        JSON.stringify(state).includes('heldForCredentialReaders')
+          ? Promise.reject(new Error('SlowDown'))
+          : (saves.push(structuredClone(state)), Promise.resolve('etag-new'))
+      );
+      backend.appendRollbackJournalSegment.mockRejectedValue(new Error('SlowDown'));
+      expect(await deploy(['Param'])).toBeDefined();
+      const line = logs.lines.find((l) => l.includes('the rollback kept for its readers is NOT recorded'));
+      expect(line, logs.lines.join('\n')).toBeDefined();
+      expect(line).not.toContain('the rollback journal is kept');
+      expect(line).toContain('No rollback journal was written either');
+      expect(line).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
+    });
+
     it('a completed reader keeps the new key, held, though its revert succeeds', async () => {
       await deploy(['Switch', 'Cond']);
       expect(provider.update.mock.calls.filter((c) => c[0] === 'Switch')).toHaveLength(2);
@@ -693,6 +712,30 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       }
       expect(deletedNewKey()).toBe(false);
       expect(h).toBe(true);
+    });
+
+    it.each([
+      ['re-adopting the old key', false],
+      ['re-creating the old key', true],
+    ])('a Retain-left new key it cannot record refuses before any change, %s', async (_l, gone) => {
+      const { ops, failed, state } = await journaled(['Param']);
+      if (gone) await oldKeyGone(ops);
+      state['Key']!.updateReplacePolicy = 'Retain';
+      state['Key']!.noEchoLeaves = [['UserName']];
+      const before = JSON.stringify(state['Key']);
+      upFront.refuses = false;
+      let error: unknown;
+      try {
+        await inScope(() => replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed }));
+      } catch (e) {
+        error = e;
+      } finally {
+        upFront.refuses = true;
+      }
+      const text = String(error ?? logs.lines.join('\n'));
+      expect(text).toContain('Not letting go of the new Key');
+      expect(JSON.stringify(state['Key'])).toBe(before);
+      expect(deletedNewKey()).toBe(false);
     });
 
     it.each([
@@ -839,6 +882,40 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
   });
 
   describe('cdkd rollback from the journal', () => {
+    it('a completed reader whose revert is refused keeps the new key as the record, as the plan says; --orphan of it holds the key', async () => {
+      await deploy(['Ok', 'Param'], { noRollback: true });
+      const ops = segments.flatMap((s) => s.operations) as CompletedOperation[];
+      const failed = segments.flatMap((s) => s.failedOperations ?? []) as FailedOperation[];
+      expect(ops.map((o) => o.logicalId).sort()).toEqual(['Key', 'Ok']);
+      const state = structuredClone(saves.at(-1)!.resources);
+      const orphaned = structuredClone(state);
+      const keyItem = planRollback(ops, state).find((item) => item.op.logicalId === 'Key')!;
+      expect(keyItem.keyStaysForReaders).toEqual(['Ok']);
+      const label = actionLabel(keyItem, false);
+      expect(label).toContain("KEEP the new key as the stack's key and do not restore the old one: Ok");
+      expect(label).toContain('cdkd deploy');
+      expect(label).not.toContain('restore the old key;');
+      logs.lines.length = 0;
+      const kept = await replay(ops, state, failed);
+      expect(deletedNewKey()).toBe(false);
+      expect(state['Key']!.physicalId).toBe('AKIANEWEXAMPLE');
+      expect(heldEntry(kept.supersededResources)).toBeUndefined();
+      const deferred = logs.lines.find((l) => l.includes('Not re-adopting the surviving old Key'))!;
+      // Each reader is named once.
+      expect(deferred, logs.lines.join('\n')).toContain('old Key yet: Ok, Param did not revert');
+      // The plan's other way out: --orphan of the refused reader holds the new key.
+      const orphanPlan = planRollback(ops, orphaned, new Set(['Ok']));
+      expect(orphanPlan.find((item) => item.op.logicalId === 'Key')!.keyStaysForReaders).toBeUndefined();
+      const host: Pick<StackState, 'supersededResources'> = {};
+      await replayRollback(ops, orphaned, STACK, replayCtx(), {
+        failedOperations: failed,
+        orphanLogicalIds: new Set(['Ok']),
+        ...segmentCleanupOptions(true, host),
+      });
+      expect(orphaned['Key']!.physicalId).toBe('AKIAOLDEXAMPLE');
+      expectKept(host.supersededResources, ['Ok', 'Param']);
+    });
+
     it('a failed reader keeps the new key, with and without --revert-failed', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);

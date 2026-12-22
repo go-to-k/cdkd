@@ -145,7 +145,7 @@ export function holdRemovalsOfKeptRows(
       if (namesVpcTarget(vpcNames, removal.logicalId, removal)) uses.push(removal.logicalId);
       if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
     }
-    // Deleting an IAM user deletes every access key it owns.
+    // A user owning a kept key is not deleted while that key exists.
     for (const userName of heldKeyUserNames([row])) {
       for (const removal of removals.removals) {
         if (

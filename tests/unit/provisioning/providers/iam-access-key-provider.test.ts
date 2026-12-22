@@ -7,6 +7,7 @@ import {
   ListAccessKeysCommand,
   GetAccessKeyLastUsedCommand,
   GetUserCommand,
+  ListUsersCommand,
   NoSuchEntityException,
 } from '@aws-sdk/client-iam';
 
@@ -159,11 +160,36 @@ describe('IAMAccessKeyProvider', () => {
       });
 
       it.each([
+        ['a truncated page with no marker', { AccessKeyMetadata: [], IsTruncated: true }],
+        ['an entry with no key id', { AccessKeyMetadata: [{ CreateDate: new Date(SINCE + 60_000) }], IsTruncated: false }],
+      ])('refuses on an incomplete listing: %s', async (_l, page) => {
+        iam([]);
+        const base = mockSend.getMockImplementation()!;
+        mockSend.mockImplementation(async (command: unknown) => (command instanceof ListAccessKeysCommand ? page : base(command)));
+        await expect(replay()).rejects.toThrow('could not list the keys');
+        expect(callsOf(CreateAccessKeyCommand)).toHaveLength(0);
+      });
+
+      it.each([
         ['src/cli/commands/rollback/replay.ts', 'withReplaySegmentStart(segment.timestamp, () =>\n                inSegmentScope('],
         ['src/deployment/nested-child-journal.ts', 'withReplaySegmentStart(segment.timestamp, () =>\n                withNestedRevertRun('],
         ['src/deployment/deploy-engine/rollback/perform.ts', 'withReplaySegmentStart(Date.now(), () =>\n    outsideEnclosingDeadlines(() => performRollbackBody('],
       ])('every rollback driver binds the segment start around its replay: %s', (file, wrap) => {
         expect(readFileSync(file, 'utf8')).toContain(wrap);
+      });
+
+      it('the pre-delete hook of a delete-first reversal runs the same check, before any delete', async () => {
+        iam([{ AccessKeyId: 'AKIALEFTOVER', CreateDate: new Date(SINCE + 60_000) }]);
+        const hook = (context: object) =>
+          withStackAccessKeys(false, () =>
+            withReplaySegmentStart(SINCE, () =>
+              provider.refuseCreateAfterReads('CiKey', TYPE, { UserName: 'ci-user' }, context as never)
+            )
+          );
+        await expect(hook({ replayingState: true })).rejects.toThrow('AKIALEFTOVER');
+        await expect(hook({})).resolves.toBeUndefined();
+        expect(callsOf(CreateAccessKeyCommand)).toHaveLength(0);
+        expect(callsOf(DeleteAccessKeyCommand)).toHaveLength(0);
       });
 
       it('a key this process created earlier in the replay is not a leftover', async () => {
@@ -493,207 +519,143 @@ describe('IAMAccessKeyProvider', () => {
       await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).resolves.toBe(RESOURCE_NOT_FOUND);
     });
 
-    it("a current record's key absent from its existing user's full listing, the id denied, is deleted", async () => {
-      mockSend
-        .mockResolvedValueOnce({
-          AccessKeyMetadata: [{ AccessKeyId: 'AKIAOTHER', Status: 'Active' }],
-          IsTruncated: true,
-          Marker: 'page2',
-        })
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toBe(RESOURCE_NOT_FOUND);
-      expect(callsOf(ListAccessKeysCommand).map((c) => c['UserName'])).toEqual(['ci-user', 'ci-user']);
+    it('propagates AccessDenied on the id read (drift reports it not compared), whatever is recorded', async () => {
+      mockSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).rejects.toThrow('denied');
+      expect(callsOf(ListAccessKeysCommand)).toHaveLength(0);
     });
 
-    it('a current record with no listing evidence stays unknown on AccessDenied', async () => {
-      mockSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE, {})).rejects.toThrow('denied');
-      mockSend.mockReset();
-      // The recorded user is gone: no listing proves the key's absence.
+    it('answers unknown for a truncated page without a marker, and never reads a later-page NoSuchEntity as gone', async () => {
       mockSend
-        .mockRejectedValueOnce(notFound())
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).rejects.toThrow('denied');
+        .mockResolvedValueOnce({ UserName: 'ci-user' })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true });
+      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).resolves.toBeUndefined();
+      mockSend
+        .mockResolvedValueOnce({ UserName: 'ci-user' })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true, Marker: 'p2' })
+        .mockRejectedValueOnce(notFound());
+      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).rejects.toBeInstanceOf(NoSuchEntityException);
     });
 
     describe('a held key (its user name may be reused while it is kept)', () => {
-      const HELD_AT = Date.parse('2026-06-01T00:00:00Z');
-      const iam = (opts: {
-        listed?: string[];
-        user?: { UserId: string; CreateDate?: Date } | Error;
+      const denied = () => Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      type Iam = {
+        listed?: Record<string, string[]>;
+        users?: Record<string, string | Error>;
         idOwner?: string | Error;
-        ownerListed?: string[];
-      }) =>
+        allUsers?: { UserName: string; UserId: string }[] | Error;
+      };
+      const iam = (opts: Iam) =>
         mockSend.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
+          const name = String(command.input?.['UserName']);
           if (command instanceof GetUserCommand) {
-            if (opts.user instanceof Error) throw opts.user;
-            return { User: opts.user };
+            const user = opts.users?.[name];
+            if (user === undefined) throw notFound();
+            if (user instanceof Error) throw user;
+            return { User: { UserName: name, UserId: user } };
           }
           if (command instanceof GetAccessKeyLastUsedCommand) {
-            const owner = opts.idOwner ?? Object.assign(new Error('denied'), { name: 'AccessDenied' });
+            const owner = opts.idOwner ?? denied();
             if (owner instanceof Error) throw owner;
             return { UserName: owner };
           }
-          const keys = command.input?.['UserName'] === 'ci-user' ? (opts.listed ?? []) : (opts.ownerListed ?? []);
+          if (command instanceof ListUsersCommand) {
+            if (opts.allUsers instanceof Error) throw opts.allUsers;
+            return { Users: opts.allUsers ?? [], IsTruncated: false };
+          }
+          const keys = opts.listed?.[name];
+          if (keys === undefined) throw notFound();
           return { AccessKeyMetadata: keys.map((id) => ({ AccessKeyId: id })), IsTruncated: false };
         });
-      const read = (owner: { ownerUserId?: string; heldSinceMs?: number }) =>
+      const read = (owner: { ownerUserId?: string }) =>
         provider.readHeldKey(KEY_ID, { UserName: 'ci-user' }, owner);
-      const denied = () => Object.assign(new Error('denied'), { name: 'AccessDenied' });
 
-      it('a recorded UserId: gone on that same user, unknown on another or an unreadable user', async () => {
-        iam({ user: { UserId: 'AIDAOWNER' } });
+      it('a bound UserId: gone when that same user lacks the key', async () => {
+        iam({ users: { 'ci-user': 'AIDAOWNER' }, listed: { 'ci-user': [] } });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);
         expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+      });
+
+      it('a bound UserId whose user is deleted: gone only on a complete ListUsers naming no such id', async () => {
+        iam({ allUsers: [{ UserName: 'other', UserId: 'AIDAOTHER' }] });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);
         mockSend.mockReset();
-        iam({ user: { UserId: 'AIDAREUSED' } });
+        iam({ allUsers: denied() });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
         mockSend.mockReset();
-        iam({ user: denied() });
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof ListUsersCommand) return { Users: [], IsTruncated: true };
+          throw notFound();
+        });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
       });
 
-      it('no UserId yet: a user created no later than the hold is the owner, so the id read decides', async () => {
-        iam({ user: { UserId: 'AIDAOWNER', CreateDate: new Date(HELD_AT - 1000) } });
-        await expect(read({ heldSinceMs: HELD_AT })).resolves.toBe(RESOURCE_NOT_FOUND);
+      it('a bound owner renamed (its old name reused or free): read under its new name', async () => {
+        const renamed = { allUsers: [{ UserName: 'renamed', UserId: 'AIDAOWNER' }] };
+        iam({ ...renamed, users: { 'ci-user': 'AIDAREUSED', renamed: 'AIDAOWNER' }, listed: { 'ci-user': [], renamed: [KEY_ID] } });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toEqual({ UserName: 'renamed' });
         mockSend.mockReset();
-        iam({ user: { UserId: 'AIDAOWNER', CreateDate: new Date(HELD_AT) } });
-        await expect(read({ heldSinceMs: HELD_AT })).resolves.toBe(RESOURCE_NOT_FOUND);
+        iam({ ...renamed, users: { renamed: 'AIDAOWNER' }, listed: { renamed: [] } });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBe(RESOURCE_NOT_FOUND);
         mockSend.mockReset();
-        // The id still names another (renamed) owner holding it: never gone.
-        iam({ user: { UserId: 'AIDAOWNER', CreateDate: new Date(HELD_AT - 1000) }, idOwner: 'renamed', ownerListed: [KEY_ID] });
-        await expect(read({ heldSinceMs: HELD_AT })).resolves.toEqual({ UserName: 'renamed' });
+        iam({ ...renamed, users: { 'ci-user': denied() }, listed: { 'ci-user': [] } });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
       });
 
-      it.each([
-        ['a user created after the hold (the name was reused)', { UserId: 'AIDAREUSED', CreateDate: new Date(HELD_AT + 1000) }, HELD_AT],
-        ['a user with no creation date', { UserId: 'AIDAOWNER' }, HELD_AT],
-        ['an unreadable user', denied(), HELD_AT],
-        ['a row with no hold time', { UserId: 'AIDAOWNER', CreateDate: new Date(HELD_AT - 1000) }, undefined],
-      ])('no UserId yet: unknown for %s', async (_l, user, heldSinceMs) => {
-        iam({ user: user as never });
-        await expect(read({ ...(heldSinceMs !== undefined && { heldSinceMs }) })).resolves.toBeUndefined();
+      it('a name or owner swapped between the reads around a listing miss is unknown', async () => {
+        let n = 0;
+        iam({ listed: { 'ci-user': [] }, allUsers: denied() });
+        const base = mockSend.getMockImplementation()!;
+        mockSend.mockImplementation(async (command: { input?: Record<string, unknown> }) =>
+          command instanceof GetUserCommand ? { User: { UserId: n++ === 0 ? 'AIDAREUSED' : 'AIDAOWNER' } } : base(command)
+        );
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
+        mockSend.mockReset();
+        iam({
+          allUsers: [{ UserName: 'renamed', UserId: 'AIDAOWNER' }],
+          users: { 'ci-user': 'AIDAREUSED', renamed: 'AIDAOTHER' },
+          listed: { 'ci-user': [], renamed: [] },
+        });
+        await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toBeUndefined();
       });
 
-      it("a present key reports its user's UserId until one is recorded", async () => {
-        iam({ listed: [KEY_ID], user: { UserId: 'AIDAOWNER' } });
-        await expect(read({ heldSinceMs: HELD_AT })).resolves.toEqual({ UserName: 'ci-user', ownerUserId: 'AIDAOWNER' });
+      it('no bound UserId: a listing miss or a deleted user is unknown, never gone', async () => {
+        iam({ users: { 'ci-user': 'AIDAOWNER' }, listed: { 'ci-user': [] } });
+        await expect(read({})).resolves.toBeUndefined();
         mockSend.mockReset();
-        iam({ listed: [KEY_ID], user: { UserId: 'AIDAOWNER' } });
+        iam({});
+        await expect(read({})).resolves.toBeUndefined();
+        expect(callsOf(ListUsersCommand)).toHaveLength(0);
+      });
+
+      it("a present key reports its user's UserId, read on both sides of the listing, until one is bound", async () => {
+        iam({ listed: { 'ci-user': [KEY_ID] }, users: { 'ci-user': 'AIDAOWNER' } });
+        await expect(read({})).resolves.toEqual({ UserName: 'ci-user', ownerUserId: 'AIDAOWNER' });
+        expect(callsOf(GetUserCommand)).toHaveLength(2);
+        mockSend.mockReset();
+        let n = 0;
+        iam({ listed: { 'ci-user': [KEY_ID] } });
+        const base = mockSend.getMockImplementation()!;
+        mockSend.mockImplementation(async (command: { input?: Record<string, unknown> }) =>
+          command instanceof GetUserCommand ? { User: { UserId: n++ === 0 ? 'AIDAOWNER' : 'AIDAREUSED' } } : base(command)
+        );
+        await expect(read({})).resolves.toEqual({ UserName: 'ci-user' });
+        mockSend.mockReset();
+        iam({ listed: { 'ci-user': [KEY_ID] }, users: { 'ci-user': 'AIDAOWNER' } });
         await expect(read({ ownerUserId: 'AIDAOWNER' })).resolves.toEqual({ UserName: 'ci-user' });
-        expect(callsOf(GetUserCommand)).toHaveLength(0);
+        expect(callsOf(GetUserCommand)).toHaveLength(1);
+      });
+
+      it('readKeyOwnerId binds only a user whose full listing holds the key', async () => {
+        iam({ listed: { 'ci-user': [KEY_ID] }, users: { 'ci-user': 'AIDAOWNER' } });
+        await expect(provider.readKeyOwnerId('ci-user', KEY_ID)).resolves.toBe('AIDAOWNER');
+        mockSend.mockReset();
+        iam({ listed: { 'ci-user': [] }, users: { 'ci-user': 'AIDAOWNER' } });
+        await expect(provider.readKeyOwnerId('ci-user', KEY_ID)).resolves.toBeUndefined();
       });
     });
 
-    it.each([
-      ['renamed', { UserName: 'renamed-user' }, { UserName: 'renamed-user', Status: 'Active' }],
-      ['the same user (two reads disagree)', { UserName: 'CI-USER' }, undefined],
-      ['no owner name', {}, undefined],
-    ])('a key absent from the recorded user that the id names under %s is never gone', async (_l, owner, read) => {
-      mockSend
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
-        .mockResolvedValueOnce(owner)
-        .mockResolvedValueOnce({ AccessKeyMetadata: [{ AccessKeyId: KEY_ID, Status: 'Active' }], IsTruncated: false });
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toEqual(read);
-    });
-
-    it('a renamed owner whose listing lacks the key is unknown, never gone', async () => {
-      mockSend
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
-        .mockResolvedValueOnce({ UserName: 'renamed-user' })
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toBeUndefined();
-    });
-
-    it('a throttled owner read after a listing miss is never gone', async () => {
-      mockSend
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
-        .mockRejectedValueOnce(Object.assign(new Error('slow'), { name: 'Throttling' }));
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).rejects.toThrow('slow');
-    });
-
-    it('reads a present key off the recorded user', async () => {
-      mockSend.mockResolvedValueOnce({
-        AccessKeyMetadata: [{ AccessKeyId: KEY_ID, Status: 'Active' }],
-        IsTruncated: false,
-      });
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toEqual({ UserName: 'ci-user', Status: 'Active' });
-    });
-
-    it('treats the recorded user gone as gone only when IAM names no owner for the id', async () => {
-      mockSend.mockRejectedValueOnce(notFound()).mockRejectedValueOnce(notFound());
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toBe(RESOURCE_NOT_FOUND);
-      // AccessDenied backs "gone" only beside a successful full listing: the user may be renamed.
-      mockSend
-        .mockRejectedValueOnce(notFound())
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).rejects.toThrow('denied');
-    });
-
-    it('never reads NoSuchEntity on a later page as gone (the listing is incomplete)', async () => {
-      mockSend
-        .mockResolvedValueOnce({
-          AccessKeyMetadata: [{ AccessKeyId: 'AKIAOTHER', Status: 'Active' }],
-          IsTruncated: true,
-          Marker: 'page2',
-        })
-        .mockRejectedValueOnce(notFound());
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).rejects.toBeInstanceOf(NoSuchEntityException);
-    });
-
-    it('answers unknown for a truncated page without a marker', async () => {
-      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true });
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).resolves.toBeUndefined();
-    });
-
-    it('never reads AccessDenied (an unknown key id) as gone', async () => {
-      mockSend
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }))
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).rejects.toThrow('denied');
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
-      ).rejects.toThrow('denied');
-    });
-
-    it.each([
-      ['a redaction', '***'],
-      ['a dynamic reference', '{{resolve:ssm:/u}}'],
-      ['an intrinsic', { Ref: 'User' }],
-      ['an invalid name', 'a b'],
-    ])('falls back to GetAccessKeyLastUsed when the recorded UserName is %s', async (_l, value) => {
-      mockSend
-        .mockResolvedValueOnce({ UserName: 'ci-user' })
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
-      await expect(
-        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: value })
-      ).resolves.toBe(RESOURCE_NOT_FOUND);
-      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(1);
-      expect(callsOf(ListAccessKeysCommand)[0]!['UserName']).toBe('ci-user');
-    });
-
-    it("lets the held-copy gone check drop a key only from its owner's listing, never on AccessDenied", async () => {
+    it("lets the held-copy gone check drop a key only from its bound owner's listing, never on AccessDenied", async () => {
       setGoneRereadDelayMs(0);
       const registry = { getProviderFor: () => ({ provider }) } as never;
       const held = {
@@ -703,29 +665,22 @@ describe('IAMAccessKeyProvider', () => {
         provisionedBy: 'sdk' as const,
         properties: { UserName: 'ci-user' },
       };
-      const iam = (userId: string, ownerByName: Record<string, string[]>) =>
+      const iam = (userId: string, ownerByName: Record<string, string[]>, allUsers: { UserName: string; UserId: string }[] = []) =>
         mockSend.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
-          if (command instanceof GetUserCommand) return { User: { UserId: userId } };
+          if (command instanceof GetUserCommand) return { User: { UserId: command.input?.['UserName'] === 'ci-user' ? userId : 'AIDAOWNER' } };
           if (command instanceof GetAccessKeyLastUsedCommand) throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+          if (command instanceof ListUsersCommand) return { Users: allUsers, IsTruncated: false };
           const keys = ownerByName[String(command.input?.['UserName'])] ?? [];
           return { AccessKeyMetadata: keys.map((id) => ({ AccessKeyId: id })), IsTruncated: false };
         });
       iam('AIDAOWNER', {});
       await expect(resourceGone(held, { providerRegistry: registry }, { ownerUserId: 'AIDAOWNER' })).resolves.toBe(true);
-      // The owner was renamed and another user took its old name: the key lives on.
       mockSend.mockReset();
-      iam('AIDAREUSED', { renamed: [KEY_ID] });
+      iam('AIDAREUSED', { renamed: [KEY_ID] }, [{ UserName: 'renamed', UserId: 'AIDAOWNER' }]);
       await expect(resourceGone(held, { providerRegistry: registry }, { ownerUserId: 'AIDAOWNER' })).resolves.toBe(false);
-      // No recorded owner identity: cannot tell, kept.
       mockSend.mockReset();
       iam('AIDAOWNER', {});
       await expect(resourceGone(held, { providerRegistry: registry })).resolves.toBe(false);
-      // A route-independent read: a Cloud Control record of a key is read the same way.
-      mockSend.mockReset();
-      iam('AIDAREUSED', {});
-      await expect(
-        resourceGone({ ...held, provisionedBy: 'cc-api' }, { providerRegistry: registry }, { ownerUserId: 'AIDAOWNER' })
-      ).resolves.toBe(false);
     });
   });
 
@@ -737,32 +692,16 @@ describe('IAMAccessKeyProvider', () => {
   });
 
   describe('import', () => {
-    it('returns null for an override absent from the recorded user listing', async () => {
-      mockSend
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
-        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
-      await expect(
-        provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: { UserName: 'ci-user' }, knownPhysicalId: KEY_ID })
-      ).resolves.toBeNull();
-      // No recorded owner to list: an AccessDenied id read stays an error, never absent.
+    it('imports on a readable id without listing keys; AccessDenied stays an error', async () => {
       mockSend.mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
       await expect(
-        provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: {}, knownPhysicalId: KEY_ID })
-      ).rejects.toThrow('denied');
-    });
-
-    it('returns null when presence is unconfirmed (a truncated listing without a marker)', async () => {
-      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true });
-      await expect(
         provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: { UserName: 'ci-user' }, knownPhysicalId: KEY_ID })
-      ).resolves.toBeNull();
+      ).rejects.toThrow('denied');
+      expect(callsOf(ListAccessKeysCommand)).toHaveLength(0);
     });
 
-
-    it('verifies an explicit override via GetAccessKeyLastUsed and the owner listing', async () => {
-      mockSend
-        .mockResolvedValueOnce({ UserName: 'ci-user' })
-        .mockResolvedValueOnce({ AccessKeyMetadata: [{ AccessKeyId: KEY_ID }], IsTruncated: false });
+    it('verifies an explicit override via GetAccessKeyLastUsed', async () => {
+      mockSend.mockResolvedValueOnce({ UserName: 'ci-user' });
 
       await expect(
         provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: {}, knownPhysicalId: KEY_ID })

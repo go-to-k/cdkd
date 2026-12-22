@@ -62,7 +62,10 @@ export async function resourceGone(
   }
 }
 
-/** An access key is read by its owner's identity, whatever route created it (its id is account-unique). */
+/**
+ * An access key is read by its owner's identity, whatever route created it: its id is
+ * account-unique.
+ */
 function heldReader(
   resource: Parameters<typeof resourceGone>[0],
   scope: { providerRegistry: ProviderRegistry },
@@ -75,10 +78,7 @@ function heldReader(
     });
     const readHeldKey = (provider as { readHeldKey?: HeldKeyRead }).readHeldKey?.bind(provider);
     if (readHeldKey === undefined) return undefined;
-    const known = {
-      ...(owner.ownerUserId !== undefined && { ownerUserId: owner.ownerUserId }),
-      ...(owner.heldSinceMs !== undefined && { heldSinceMs: owner.heldSinceMs }),
-    };
+    const known = owner.ownerUserId !== undefined ? { ownerUserId: owner.ownerUserId } : {};
     return () => readHeldKey(resource.physicalId, resource.properties, known);
   }
   const { provider } = scope.providerRegistry.getProviderFor({
@@ -99,12 +99,11 @@ function heldReader(
 type HeldKeyRead = (
   accessKeyId: string,
   properties: Record<string, unknown> | undefined,
-  owner: { ownerUserId?: string; heldSinceMs?: number }
+  owner: { ownerUserId?: string }
 ) => Promise<unknown>;
 
 /** A held key's owner evidence, and where a read that sees the key reports its user's UserId. */
 export interface HeldKeyOwner {
   ownerUserId?: string | undefined;
-  heldSinceMs?: number | undefined;
   onOwnerSeen?: (userId: string) => void;
 }

@@ -3,6 +3,10 @@ import type { Logger } from '../../types/config.js';
 import { type CompletedOperation, type RollbackPlanItem } from './types.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { deleteKeptKeyCommand } from '../stack-access-keys.js';
+import {
+  discardedNoEchoProducers,
+  unrestorableCredentialProducers,
+} from './unrestorable-credential.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import {
@@ -74,6 +78,15 @@ export function planRollback(
     listed.add(step.op);
     ordered.push(step.op);
   }
+  const producers = discardedNoEchoProducers(operations, stateResources);
+  // Read before any op rewrites a record, as the replay does.
+  const refusedReaders = new Map<string, string[]>();
+  for (const reader of operations) {
+    if (orphanLogicalIds.has(reader.logicalId)) continue;
+    for (const id of unrestorableCredentialProducers(reader, stateResources, producers)) {
+      refusedReaders.set(id, [...(refusedReaders.get(id) ?? []), reader.logicalId]);
+    }
+  }
   return ordered.map((op) => {
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
@@ -84,6 +97,9 @@ export function planRollback(
         keptNewKeyCommand: deleteKeptKeyCommand({
           physicalId: op.physicalId,
           properties: stateResources[op.logicalId]?.properties,
+        }),
+        ...(refusedReaders.has(op.logicalId) && {
+          keyStaysForReaders: [...new Set(refusedReaders.get(op.logicalId))].sort(),
         }),
       }),
       op,

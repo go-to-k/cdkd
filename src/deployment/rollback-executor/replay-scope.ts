@@ -58,7 +58,7 @@ export interface NewCopyReaders {
   readonly settledOrphaned?: readonly string[] | undefined;
   /** Readers whose op started after a rotated credential's new copy existed: never deleted. */
   readonly settledStarted?: readonly string[] | undefined;
-  /** Kept rotated keys owned by this IAM user: deleting it deletes them. */
+  /** Kept rotated keys owned by this IAM user, which its delete refuses over. */
   readonly settledHeldKeys?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */

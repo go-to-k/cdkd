@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { NoSuchEntityException } from '@aws-sdk/client-iam';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
-// A deleted access key: IAM answers GetAccessKeyLastUsed with AccessDenied for its id, so only the
-// full listing of its existing recorded user proves it gone. Real `cdkd drift`, real key provider.
+// A deleted access key: IAM answers GetAccessKeyLastUsed with AccessDenied for its id, and the
+// user's name may be another user's by now, so drift reports it not compared, never deleted.
 
 const logged = vi.hoisted(() => ({ lines: [] as string[] }));
 vi.mock('../../../src/utils/logger.js', () => {
@@ -97,7 +98,6 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   },
 }));
 
-
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
 
@@ -160,13 +160,28 @@ afterEach(() => {
 });
 
 describe('cdkd drift on an access key deleted in IAM', () => {
-  it("reports it deleted: its existing user's full listing lacks it, and IAM denies the deleted id", async () => {
+  it('reports it not compared, never deleted, when IAM denies the id', async () => {
     iamSend.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'ListAccessKeysCommand') {
         return { AccessKeyMetadata: [{ AccessKeyId: 'AKIAOTHEREXAMPLE' }], IsTruncated: false };
       }
       if (cmd.constructor.name === 'GetAccessKeyLastUsedCommand') {
         throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      }
+      return {};
+    });
+    const [report] = JSON.parse(await runDrift(['--json'])) as Array<{
+      deleted: unknown[];
+      notCompared: Array<{ logicalId: string }>;
+    }>;
+    expect(report!.deleted).toEqual([]);
+    expect(report!.notCompared.map((d) => d.logicalId)).toEqual(['Key']);
+  });
+
+  it('reports it deleted when IAM says the id does not exist', async () => {
+    iamSend.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'GetAccessKeyLastUsedCommand') {
+        throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
       }
       return {};
     });
@@ -180,7 +195,7 @@ describe('cdkd drift on an access key deleted in IAM', () => {
     iamSend.mockReset().mockImplementation(async (cmd: { constructor: { name: string } }) =>
       cmd.constructor.name === 'ListAccessKeysCommand'
         ? { AccessKeyMetadata: [{ AccessKeyId: KEY_ID, Status: 'Active' }], IsTruncated: false }
-        : {}
+        : { UserName: 'ci-user' }
     );
     const [report] = JSON.parse(await runDrift(['--json'])) as Array<{
       deleted: unknown[];

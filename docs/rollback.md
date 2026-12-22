@@ -177,16 +177,17 @@ things are outside its reach:
      (the warning prints the command with both values filled in).
   3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
      record, sending no delete. A key counts as gone when IAM reports its id
-     unknown, or when the complete `iam:ListAccessKeys` listing of its owner
-     lacks it. The owner is the user whose IAM user ID cdkd recorded for the
-     key (when the rollback kept it, or at the first deploy that saw the key
-     on that user), so a new user given the old name never counts. Before an
-     ID is recorded, the user holding the name counts as the owner only if IAM
-     created it no later than the key was kept. A failed or partial read never
-     counts as gone; when cdkd cannot tell the owner, the warning prints the
-     `aws iam get-user` and `aws iam list-access-keys` commands to check by
-     hand. The IAM user it kept for the key is deleted by the deploy after
-     that, unless the template still declares it.
+     unknown, or when its owner's complete `iam:ListAccessKeys` listing lacks
+     it, or when its owner no longer exists. The owner is the IAM user ID
+     cdkd records once that user's key listing is seen to hold the key: when
+     the rollback keeps it, or at the first later deploy that sees it. A new
+     user given the old name never counts; a renamed owner is read under its
+     new name. A failed or partial read never counts as gone. Until an owner
+     is recorded, the warning says so and prints the `aws iam get-user` and
+     `aws iam list-access-keys` commands to check by hand: deleting the key or
+     its user then leaves the record until the stack is destroyed. The IAM
+     user it kept for the key is deleted by the deploy after that, unless the
+     template still declares it.
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
 
@@ -227,7 +228,8 @@ things are outside its reach:
   A rollback that saves a new kept key fails, keeping its journal step, when
   that save does not land.
 
-  A rollback that re-creates an old key first lists the user's keys. When the
+  A rollback that re-creates an old key first lists the user's keys, before it
+  deletes the new key when the deploy deleted the old key first. When the
   user has a key created since the reverted deploy that no state records, an
   earlier attempt of the rollback may have created it and then failed to save
   state (its secret is then lost), or another process may have created it.
@@ -236,10 +238,12 @@ things are outside its reach:
   key's `aws iam delete-access-key` command: confirm the key is not used
   elsewhere, move every reader off it, delete it, then run the rollback again.
 
-  `cdkd import` refuses an access key that any stack in the same state bucket
-  keeps for readers, naming that stack. It reads the other stacks' state only
-  when an access key is imported, and refuses when one of them cannot be read.
-  Stacks recorded in another state bucket are not checked.
+  `cdkd import` refuses an access key that another stack in the same state
+  bucket records, under any state prefix: as a resource, as a replaced copy,
+  or kept for readers. It names that stack, reads the other stacks' state only
+  when an access key is imported, and refuses when one of them cannot be read,
+  naming it and the `cdkd state show` command to inspect it. Stacks recorded
+  in another state bucket are not checked.
 
 ### Resources with a `DeletionPolicy`
 

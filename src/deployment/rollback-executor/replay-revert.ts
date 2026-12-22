@@ -193,7 +193,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     readers.recordSuperseded !== undefined &&
     canRecordSuperseded(current, {});
   const holders =
-    readers === undefined ? [] : [...readers.blocking, ...(keepAsSuperseded ? [] : settled)];
+    readers === undefined
+      ? []
+      : [...new Set([...readers.blocking, ...(keepAsSuperseded ? [] : settled)])];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const orphaned = new Set(readers?.settledOrphaned ?? []);
