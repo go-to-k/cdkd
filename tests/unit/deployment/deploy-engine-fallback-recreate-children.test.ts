@@ -524,23 +524,43 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
       });
     });
 
-    it('follows the chain: a reader of the promoted reader is updated with the new value too', async () => {
-      const t = withVersion((state, template) => {
-        state.resources['Chained'] = rec('chained', PARAM_TYPE, { Name: 'chained', Type: 'String', Value: V1 }, ['VParam']);
-        template.Resources['Chained'] = {
-          Type: PARAM_TYPE,
-          Properties: { Name: 'chained', Type: 'String', Value: { 'Fn::GetAtt': ['VParam', 'Value'] } },
-        };
+    /** `Chained` reads VParam's Value attribute, which moves with VParam's Value property. */
+    function addChained(state: StackState, template: CloudFormationTemplate): void {
+      state.resources['Chained'] = rec('chained', PARAM_TYPE, { Name: 'chained', Type: 'String', Value: V1 }, ['VParam']);
+      template.Resources['Chained'] = {
+        Type: PARAM_TYPE,
+        Properties: { Name: 'chained', Type: 'String', Value: { 'Fn::GetAtt': ['VParam', 'Value'] } },
+      };
+    }
+
+    /**
+     * AWS answers VParam's Value with what its update last wrote, so a reader sees the new value
+     * only when it resolves after VParam's update.
+     */
+    function trackVParamValue(): () => string {
+      let vpValue = V1;
+      sdk.update.mockImplementation((logicalId: string, physicalId: string, _type: string, props: Record<string, unknown>) => {
+        if (logicalId === 'Fn') return Promise.reject(new ResourceUpdateNotSupportedError(FN_TYPE, 'Fn', 'Runtime cannot change'));
+        if (logicalId === 'VParam') vpValue = String(props['Value']);
+        return Promise.resolve({ physicalId, wasReplaced: false });
       });
       sdk.getAttribute.mockImplementation((physicalId: string, _type: string, attr: string) =>
-        Promise.resolve(physicalId === 'vp' && attr === 'Value' ? V2 : undefined)
+        Promise.resolve(physicalId === 'vp' && attr === 'Value' ? vpValue : undefined)
       );
+      return () => vpValue;
+    }
+
+    it('follows the chain: a reader of the promoted reader is updated with the new value too', async () => {
+      const t = withVersion(addChained);
+      const vpValue = trackVParamValue();
 
       await makeEngine().deploy(STACK, t);
 
+      expect(vpValue()).toBe(V2);
       const chained = callsFor(sdk.update, 'Chained');
       expect(chained).toHaveLength(1);
       expect((chained[0]![3] as Record<string, unknown>)['Value']).toBe(V2);
+      expect(saved('Chained')?.properties?.['Value']).toBe(V2);
     });
 
     it('updates a reader the plan already updates once, and a reader that is itself a lost child is only re-created', async () => {
@@ -589,7 +609,7 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
       expect(callsFor(sdk.update, 'ReaderFn')).toHaveLength(1);
     });
 
-    // ReaderOnLiveChild, CdkdLostChildReaders.tla:106, over every route, child id and own change.
+    // ReaderOnLiveChild, CdkdLostChildReaders.tla:108, over every route, child id and own change, with R2 reading R1.
     const cases = (['planned', 'fallback'] as const).flatMap((route) =>
       [false, true].flatMap((newId) =>
         [false, true].flatMap((paramOwn) =>
@@ -599,6 +619,7 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
     );
     it.each(cases)('leaves every reader on the child\'s live id, written at most once: %o', async ({ route, newId, paramOwn, fnOwn }) => {
       const t = withVersion((state, template) => {
+        addChained(state, template);
         if (paramOwn) {
           template.Resources['VParam']!.Properties!['Value'] = { 'Fn::Join': ['', [{ Ref: 'Ver' }, '#own']] };
         }
@@ -620,16 +641,87 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
           ? { recreateTargets: { stackName: STACK, viaCcApi: new Set<string>(), viaSdkProvider: new Set(['Fn']) } }
           : {};
 
+      const vpValue = trackVParamValue();
+
       await makeEngine(options).deploy(STACK, t);
 
       const live = saved('Ver')?.physicalId;
       expect(live).toBe(newId ? V2 : V1);
       expect(saved('VParam')?.properties?.['Value']).toBe(`${live}${paramOwn ? '#own' : ''}`);
+      // R2 of the model: it reads what VParam's update actually wrote.
+      expect(vpValue()).toBe(`${live}${paramOwn ? '#own' : ''}`);
+      expect(saved('Chained')?.properties?.['Value']).toBe(vpValue());
       expect(saved('ReaderFn')?.properties?.['Environment']).toEqual({ Variables: { VERSION: live } });
-      for (const id of ['VParam', 'ReaderFn']) {
+      for (const id of ['VParam', 'ReaderFn', 'Chained']) {
         expect(callsFor(sdk.update, id).length, id).toBeLessThanOrEqual(1);
         expect(callsFor(sdk.create, id), id).toHaveLength(0);
       }
+    });
+
+    it('updates the unchanged readers of a lost child whose own template change is in place', async () => {
+      const aliasArn = 'arn:aws:lambda:us-east-1:123456789012:function:my-fn:live';
+      const aliasArn2 = `${aliasArn}-2`;
+      const t = withVersion((state, template) => {
+        state.resources['Alias'] = rec(
+          aliasArn,
+          'AWS::Lambda::Alias',
+          { FunctionName: 'my-fn', FunctionVersion: '$LATEST', Name: 'live', Description: 'old' },
+          ['Fn']
+        );
+        template.Resources['Alias'] = {
+          Type: 'AWS::Lambda::Alias',
+          Properties: { FunctionName: { Ref: 'Fn' }, FunctionVersion: '$LATEST', Name: 'live', Description: 'new' },
+        };
+        state.resources['AParam'] = rec('ap', PARAM_TYPE, { Name: 'ap', Type: 'String', Value: aliasArn }, ['Alias']);
+        template.Resources['AParam'] = { Type: PARAM_TYPE, Properties: { Name: 'ap', Type: 'String', Value: { Ref: 'Alias' } } };
+      });
+      const base = sdk.create.getMockImplementation() as (logicalId: string) => Promise<unknown>;
+      sdk.create.mockImplementation((logicalId: string) =>
+        logicalId === 'Alias' ? Promise.resolve({ physicalId: aliasArn2, attributes: {} }) : base(logicalId)
+      );
+
+      await makeEngine().deploy(STACK, t);
+
+      const alias = callsFor(sdk.create, 'Alias');
+      expect(alias).toHaveLength(1);
+      expect((alias[0]![2] as Record<string, unknown>)['Description']).toBe('new');
+      expect(saved('Alias')?.physicalId).toBe(aliasArn2);
+      const param = callsFor(sdk.update, 'AParam');
+      expect(param).toHaveLength(1);
+      expect((param[0]![3] as Record<string, unknown>)['Value']).toBe(aliasArn2);
+      expect(saved('AParam')?.properties?.['Value']).toBe(aliasArn2);
+    });
+
+    it('updates the unchanged reader of a lost child a NoEcho-fed create-only change replaces at deploy time', async () => {
+      const t = withVersion((state, template) => {
+        template.Parameters = { Desc: { Type: 'String', NoEcho: true, Default: 'desc-rotated-0002' } };
+        template.Resources['Ver']!.Properties!['Description'] = { Ref: 'Desc' };
+        state.resources['Ver'] = {
+          ...rec(V1, 'AWS::Lambda::Version', { FunctionName: 'my-fn', Description: '***' }, ['Fn'], { Version: '1' }),
+          noEchoLeaves: [['Description']],
+          noEchoExactEchoLeaves: [['Description']],
+        };
+      });
+      // AWS reports the description exactly, and holds a different one.
+      Object.assign(sdk, {
+        readCurrentState: vi.fn((physicalId: string) =>
+          Promise.resolve(physicalId === V1 ? { FunctionName: 'my-fn', Description: 'desc-old-0001' } : undefined)
+        ),
+      });
+
+      // A Version is stateful: its create-only change is replaced only on this flag.
+      await makeEngine({ forceStatefulRecreation: true }).deploy(STACK, t);
+
+      const warned = vi.mocked(getLogger().warn).mock.calls.map((c) => String(c[0]));
+      expect(warned).toContain(
+        'Ver.Description is a create-only property fed by a NoEcho parameter, and AWS, which reports it exactly, holds a different value: Ver is replaced.'
+      );
+      expect(callsFor(sdk.create, 'Ver')).toHaveLength(1);
+      expect(saved('Ver')?.physicalId).toBe(V2);
+      const param = callsFor(sdk.update, 'VParam');
+      expect(param).toHaveLength(1);
+      expect((param[0]![3] as Record<string, unknown>)['Value']).toBe(V2);
+      expect(saved('VParam')?.properties?.['Value']).toBe(V2);
     });
 
     it('leaves the readers of a lost child that keeps its physical id untouched', async () => {

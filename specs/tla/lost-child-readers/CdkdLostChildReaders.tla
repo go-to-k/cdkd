@@ -20,7 +20,7 @@
    Code map:
      Lose        lost-children.ts:24: the fallback turns the child's
                  unchanged row into an UPDATE
-     ReChild     update-replace.ts:334: a child lost with its parent and not
+     ReChild     update-replace.ts:337: a child lost with its parent and not
                  planned as replaced, back under another id, is marked
                  (`Mark`); provision-node.ts:440 then promotes its unchanged
                  readers, transitively, before any of them dispatches
@@ -30,6 +30,8 @@
                  what it reads; an unchanged row writes nothing
 
    ASSUMPTIONS: one parent, one child, a chain of two readers (R2 reads R1);
+   R2 reads the attribute of R1 that moves with R1's update, the only kind
+   of chained reader ReChild promotes (fallback-replaced-readers.ts:159);
    the promotion runs before any reader dispatches (provision-node.ts:440
    awaits it before the child's node completes); a reader's own template
    change makes its row an UPDATE from the plan. *)

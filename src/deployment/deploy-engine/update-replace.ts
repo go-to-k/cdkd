@@ -326,10 +326,13 @@ export async function updateByReplacement(
   if (equalIdIsSameResource && createResult.physicalId === currentResource.physicalId) {
     engine.replacementRun.recreatedUnderSameId.add(logicalId);
   }
-  // The plan promoted no reader of a child it never planned to replace.
+  // The plan promoted no reader of a child it never planned to replace; a NoEcho-fed
+  // replacement is raised only at deploy time, so its readers were not promoted either.
   if (
     lostWithParent !== undefined &&
-    !(change.propertyChanges ?? []).some((pc) => pc.requiresReplacement)
+    !(change.propertyChanges ?? []).some(
+      (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true
+    )
   ) {
     markReplacedFromInPlaceRow(engine.replacementRun, {
       logicalId,
