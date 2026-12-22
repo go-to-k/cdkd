@@ -579,8 +579,13 @@ function keySilent(bag: Bag): Record<string, string> {
   ]);
 }
 
-const BILLING_DEFAULT = `an absent BillingMode is PAY_PER_REQUEST on create (requireConfigString's default), the declared value, and an update keeps the live mode (go-to-k/cdkd#7538)`;
-const BILLING_KEPT = `a removed BillingMode keeps the live mode, as CloudFormation keeps a PROVISIONED table PROVISIONED (CloudFormation A/B, go-to-k/cdkd#7538, billing-removal.ts)`;
+const BILLING_DEFAULT = `an absent BillingMode is PROVISIONED on create, the declared value, as CloudFormation creates it (CloudFormation A/B, go-to-k/cdkd#8877)`;
+const BILLING_LIVE = `an added BillingMode is compared with the live mode, which already holds the declared value`;
+const BILLING_KEPT = `a removed PROVISIONED keeps the live mode, as CloudFormation keeps the table PROVISIONED (CloudFormation A/B, go-to-k/cdkd#7538, billing-removal.ts)`;
+const BILLING_NEEDS_CAPACITY: Throw = {
+  why: `an absent BillingMode is PROVISIONED, on create and when a declared PAY_PER_REQUEST is removed, and CloudFormation refuses it without the capacity that mode needs (CloudFormation A/B, go-to-k/cdkd#8877, undeclared-billing.ts)`,
+  says: /no BillingMode is declared, which means PROVISIONED \(CloudFormation's default\), and a PROVISIONED table needs WriteProvisionedThroughputSettings/,
+};
 const STREAM_FORCED = `a table with more than one replica needs a NEW_AND_OLD_IMAGES stream, so create() enables it without the block and update() cannot turn it off (go-to-k/cdkd#1723, ${S}:999-1030)`;
 const STREAM_VIEW_DEFAULT = `an absent StreamViewType is NEW_AND_OLD_IMAGES (${S}:952-993), the declared value`;
 const GSI_READ_SHADOWED = `the index-level read throughput is only the fallback of the deploy-region replica's own GlobalSecondaryIndexes entry, which this bag declares and which wins (${S}:10612-10618, 10770-10772, 10856); CFn precedence unmeasured`;
@@ -646,6 +651,7 @@ const PROVISIONED_SILENT: Record<string, string> = {
   ...pick(PROVISIONED_BAG, [
     [VARY_ON_UPDATE, /^LocalSecondaryIndexes\./, LSI_VARY],
     [/^(create|create-vary|update-vary)$/, /SeedCapacity$/, SEED],
+    [/^create$/, /^BillingMode$/, BILLING_DEFAULT],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
     // The emptied block is refused (INDEX_READ_EMPTIED); the removed one falls back to the replica index's.
     [/^(?!update-remove$)/, /^GlobalSecondaryIndexes\.0\.ReadProvisionedThroughputSettings/, GSI_READ_SHADOWED],
@@ -664,6 +670,7 @@ const PROVISIONED_SILENT: Record<string, string> = {
 const ON_DEMAND_THROWS: Record<string, Throw> = {
   ...keyThrows(ON_DEMAND_BAG),
   ...pick(ON_DEMAND_BAG, [
+    [/^(create|update-remove)$/, /^BillingMode$/, BILLING_NEEDS_CAPACITY],
     [/^create$/, /^Replicas\.0(\.Region)?$/, {
       why: `without the deploy-region entry (or its Region) the table has a single replica, and DynamoDB applies DisassociationProtectionEnabled only to a replica of a multi-Region global table (InternalFailure 500 on a single-Region one, integ 2026-10-30), so the declared value is refused before any call (${S}, disassociationProtectionRefusal; go-to-k/cdkd#5570)`,
       says: /only to a replica of a multi-Region \(MREC\) global table/,
@@ -683,7 +690,7 @@ const ON_DEMAND_THROWS: Record<string, Throw> = {
 const ON_DEMAND_SILENT: Record<string, string> = {
   ...keySilent(ON_DEMAND_BAG),
   ...pick(ON_DEMAND_BAG, [
-    [/^(create|update-add|update-remove)$/, /^BillingMode$/, BILLING_DEFAULT],
+    [/^update-add$/, /^BillingMode$/, BILLING_LIVE],
     [/^create$/, /^StreamSpecification$/, STREAM_FORCED],
     [REMOVE, /^StreamSpecification$/, STREAM_FORCED],
     [/^create$/, /^StreamSpecification\.StreamViewType$/, STREAM_VIEW_DEFAULT],
@@ -696,6 +703,7 @@ const ON_DEMAND_SILENT: Record<string, string> = {
 const SINGLE_REGION_THROWS: Record<string, Throw> = {
   ...keyThrows(SINGLE_REGION_BAG),
   ...pick(SINGLE_REGION_BAG, [
+    [/^(create|update-remove)$/, /^BillingMode$/, BILLING_NEEDS_CAPACITY],
     [/^(create|update-remove)$/, /PolicyDocument$/, {
       why: `a replica ResourcePolicy without its PolicyDocument is refused before any call (${RS}:132)`,
       says: /PolicyDocument must be a policy object or a JSON string/,
@@ -706,7 +714,7 @@ const SINGLE_REGION_THROWS: Record<string, Throw> = {
 const SINGLE_REGION_SILENT: Record<string, string> = {
   ...keySilent(SINGLE_REGION_BAG),
   ...pick(SINGLE_REGION_BAG, [
-    [/^(create|update-add|update-remove)$/, /^BillingMode$/, BILLING_DEFAULT],
+    [/^update-add$/, /^BillingMode$/, BILLING_LIVE],
     [/^create$/, /^StreamSpecification\.StreamViewType$/, STREAM_VIEW_DEFAULT],
     // A removed whole entry still sends one call: the recorded replication
     // mode is reset to DISABLED (go-to-k/cdkd#5489).
@@ -738,6 +746,7 @@ const WARM_KEPT = `a removed WarmThroughput sends nothing: DynamoDB refuses a de
 const TABLE_LEVEL_THROWS: Record<string, Throw> = {
   ...keyThrows(TABLE_LEVEL_BAG),
   ...pick(TABLE_LEVEL_BAG, [
+    [/^(create|update-remove)$/, /^BillingMode$/, BILLING_NEEDS_CAPACITY],
     [/^(create|update-remove)$/, /^Replicas(\.0(\.GlobalTableSettingsReplicationMode)?)?$/, TABLE_LEVEL_READ_NEEDS_MODE],
     [UPD, /^VectorIndexes\.0\.(?!IndexName)/, VECTOR_SHAPE_REFUSED],
     [REMOVE, /^VectorIndexes\.0\.IndexName$/, {
@@ -749,7 +758,7 @@ const TABLE_LEVEL_THROWS: Record<string, Throw> = {
 const TABLE_LEVEL_SILENT: Record<string, string> = {
   ...keySilent(TABLE_LEVEL_BAG),
   ...pick(TABLE_LEVEL_BAG, [
-    [/^(create|update-add|update-remove)$/, /^BillingMode$/, BILLING_DEFAULT],
+    [/^update-add$/, /^BillingMode$/, BILLING_LIVE],
     [/vary$/, /^Replicas\.0\.GlobalTableSettingsReplicationMode$/, MODE_VARY],
     [UPD, /^Replicas\.0\.Region$/, NO_REGION_ENTRY],
     [REMOVE, /^WarmThroughput(\..*)?$/, WARM_KEPT],
@@ -772,6 +781,7 @@ const TABLE_LEVEL_PROVISIONED_SILENT: Record<string, string> = {
   ...pick(TABLE_LEVEL_PROVISIONED_BAG, [
     [/vary$/, /^Replicas\.0\.GlobalTableSettingsReplicationMode$/, MODE_VARY],
     [UPD, /^Replicas\.0\.Region$/, NO_REGION_ENTRY],
+    [/^create$/, /^BillingMode$/, BILLING_DEFAULT],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
     [REMOVE, /^WriteProvisionedThroughputSettings(\..*)?$/, WRITE_CAPACITY_REMOVED],
     [VARY_ON_UPDATE, /^Replicas\.0\.Region$/, `the varied Region reads as a region added to a literal write side, refused before any call (go-to-k/cdkd#5604), so the vary sees no wire`],
@@ -789,6 +799,7 @@ const LOCAL_REPLICA_READ_SILENT: Record<string, string> = {
   ...keySilent(LOCAL_REPLICA_READ_BAG),
   ...pick(LOCAL_REPLICA_READ_BAG, [
     [/^(create|create-vary|update-vary)$/, /SeedCapacity$/, SEED],
+    [/^create$/, /^BillingMode$/, BILLING_DEFAULT],
     [REMOVE, /^BillingMode$/, BILLING_KEPT],
     [REMOVE, /^Replicas(\.0(\.Region)?)?$/, LOCAL_READ_REMOVED],
   ]),
