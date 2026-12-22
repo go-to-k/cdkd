@@ -453,7 +453,7 @@ importers:
         version: 8.0.0
       cdk-local:
         specifier: ^0.174.1
-        version: 0.174.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
+        version: 0.174.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
       commander:
         specifier: ^15.1.0
         version: 15.1.0
@@ -492,8 +492,8 @@ importers:
         specifier: ^2.187.9
         version: 2.187.9(@aws-sdk/client-cloudformation@3.1189.0)
       '@iconify-json/lucide':
-        specifier: ^1.2.165
-        version: 1.2.165
+        specifier: ^1.2.168
+        version: 1.2.168
       '@ox-content/islands':
         specifier: 3.15.0
         version: 3.15.0
@@ -528,11 +528,11 @@ importers:
         specifier: ^8.18.1
         version: 8.18.2
       '@vizejs/vite-plugin':
-        specifier: ^0.878.0
-        version: 0.878.0(rolldown@1.3.4)(vite-plus@1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@7.0.2))
+        specifier: ^0.907.0
+        version: 0.907.0(rolldown@1.5.1)(vite-plus@1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@7.0.2))
       aws-cdk-lib:
-        specifier: ^2.260.0
-        version: 2.278.0(constructs@10.8.1)
+        specifier: ^2.279.0
+        version: 2.279.0(constructs@10.8.1)
       constructs:
         specifier: ^10.5.0
         version: 10.8.1
@@ -558,11 +558,11 @@ importers:
         specifier: ^1.10.0
         version: 1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
       vitest-pool-fastforks:
-        specifier: ^0.1.6
-        version: 0.1.6(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2)
+        specifier: ^0.1.8
+        version: 0.1.8(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2)
       vize:
-        specifier: ^0.878.0
-        version: 0.878.0(vue@3.5.47(typescript@7.0.2))
+        specifier: ^0.907.0
+        version: 0.907.0(vue@3.5.47(typescript@7.0.2))
       vue:
         specifier: ^3.5.47
         version: 3.5.47(typescript@7.0.2)
@@ -572,8 +572,8 @@ packages:
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
 
-  '@aws-cdk/asset-awscli-v1@2.2.297':
-    resolution: {integrity: sha512-8Fqkqn0ddOQoZHg3nTzwJ+ZZn9sogXy6G9JQO8lH3nbU8ZNSPXwfL+1yXFjwnchuL8AOfU5qrWaLl4JYcN40ZA==}
+  '@aws-cdk/asset-awscli-v1@2.2.298':
+    resolution: {integrity: sha512-RdZtjdGvEU2LXxjtXWKpWgaacFELzUzr/dLv+a7CdlfVqEtieDPDJi29XhxRlNkLk0pKt3N23dBFLE1ELZkbLA==}
 
   '@aws-cdk/asset-node-proxy-agent-v6@2.1.3':
     resolution: {integrity: sha512-98We1QWfin9vtuuQtNFhIIAEWb8CreyYTAP0Vn8HqSBoNiFJM9nZgifJeQawT9Wq0NX1HCNFlxCyTccIrK1PSA==}
@@ -609,6 +609,13 @@ packages:
 
   '@aws-cdk/cloud-assembly-schema@55.6.0':
     resolution: {integrity: sha512-gvgzQtc0ZEcYc8WXMyCfbwJ1xlGWM/X6rG5gEiCSqT8c7e31c4tVQ5nhdgztKJ+E0UL4BCsVN0s/3YP62NJ/yg==}
+    engines: {node: '>= 18.0.0'}
+    bundledDependencies:
+      - jsonschema
+      - semver
+
+  '@aws-cdk/cloud-assembly-schema@55.7.0':
+    resolution: {integrity: sha512-sgGkFDggs9mKQgUrpnMgCDq/suZ6mVpT1925rpemR1M8wempVtVtbT6WeEWsS15jZoxKY9a9xqSQbyG+BdT5aA==}
     engines: {node: '>= 18.0.0'}
     bundledDependencies:
       - jsonschema
@@ -1389,8 +1396,8 @@ packages:
   '@dimforge/rapier3d-compat@0.12.0':
     resolution: {integrity: sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow==}
 
-  '@iconify-json/lucide@1.2.165':
-    resolution: {integrity: sha512-S0nKm59gQlAkDFmda2PTUMWJG+QytmeEUULwhlGKTCxdm4Q8S9/bnNN9GF26GR253h/u5RUEWaYkR0WclW3AcA==}
+  '@iconify-json/lucide@1.2.168':
+    resolution: {integrity: sha512-wxyPaFU/mjTz+3AKZN+bgXshr1bV/t+sHOz4F84NeKDB8w6zkVQPTTefnHuT08DaJL/xWbZGbXPjZ6jc8etIfA==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -2759,64 +2766,64 @@ packages:
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
 
-  '@vizejs/native-darwin-arm64@0.878.0':
-    resolution: {integrity: sha512-X6r2aXheOUYBHeeSeaOZ7f9BOilgLQUBINsr69Md+b4e1UGrZnTK21zrUnMraEHUwt3pL88BD4nrwJXakq7vqQ==}
+  '@vizejs/native-darwin-arm64@0.907.0':
+    resolution: {integrity: sha512-g062fKv1SkQ1e2jp8CqkwW7DnxE7yPNNeHq8UB5d/RhSj+seQNZW9Zii9mCmiUKh1qIRAvA1VjZaJoyg74LjGg==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [darwin]
 
-  '@vizejs/native-darwin-x64@0.878.0':
-    resolution: {integrity: sha512-+A+1k894Zo3thWE6SPDIZO5Qzc9M9YYVdkIEbH7pIXBpzLXVMIhAdx6Tyv6WFbjPgom7Ls9Qg9AkYJ3x3Ci/UQ==}
+  '@vizejs/native-darwin-x64@0.907.0':
+    resolution: {integrity: sha512-kDRcX0YXMWd/hT/TrEHnjnHM8u+WG+nLnHdOybxfvp4UeDz4lOjQbN0wCMb8Tbe94skRtctgYpj2SxMyet6ZmQ==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [darwin]
 
-  '@vizejs/native-linux-arm64-gnu@0.878.0':
-    resolution: {integrity: sha512-83Fp+hudGsgptgZBxUfawzYlpoty50Zpfh9akmAe6zxTuewNOGNlfsG/JDm73lNGcci4j+CHzQos0FNvrq+eGA==}
+  '@vizejs/native-linux-arm64-gnu@0.907.0':
+    resolution: {integrity: sha512-Y4XS0bFcsHZljMzxaieCYMymYY299A9/9RggRApPr/IRcOX+UrwKzPcnEkwteIkYwy9D1RnalITceuEzVMadfA==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@vizejs/native-linux-arm64-musl@0.878.0':
-    resolution: {integrity: sha512-MCrCe4vzo5jy3PVqb5JFvx0MuCIt6fwtfchlU/jgAr+geQzoepKs5WvS0zYOhJdV8AE7syMGNDPkVr+A/np0dw==}
+  '@vizejs/native-linux-arm64-musl@0.907.0':
+    resolution: {integrity: sha512-YenNLchKtZ2sJlwb3ZHO+N1LBK/iRSevStsyqAvI+Cw2hnp59X3i0wbuR+L3NKzSRwyHUNJkDbxPA/4161mphQ==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@vizejs/native-linux-x64-gnu@0.878.0':
-    resolution: {integrity: sha512-zkOH5QeBJRQ0rIi9YJNWRGsGPwDloJv6Uxv4gm8Kd0hFspWgc18p5MSDqAt7ZvQnJrkaKuHDn+mNBYkVrtUuEg==}
+  '@vizejs/native-linux-x64-gnu@0.907.0':
+    resolution: {integrity: sha512-EvXAaB7Q0+HuTp8h9q4PR+2jOcsJwmgq9CWDoFyoPwMa9bfuKnGCw0KM8vGTHIZhgNR88AolpJSjmq+WM0nDeA==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@vizejs/native-linux-x64-musl@0.878.0':
-    resolution: {integrity: sha512-frNczcnQ8YgYjfRO8ZrBm5oDwNps651NJavAjxHhSyCX/E/1nNv7Zb0t6CuVt0uNMZWMS3h+nTlH4VeGRisswA==}
+  '@vizejs/native-linux-x64-musl@0.907.0':
+    resolution: {integrity: sha512-H5mqlj1T+cZsETiS7bwc9Z9iDURayh0IvYWlObVqUbVRl/LmR8KENgb843PbfC8tAMVVnnWpzfDmr5hQV748gw==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@vizejs/native-win32-arm64-msvc@0.878.0':
-    resolution: {integrity: sha512-6ga0cz8XrQ6P/hu7f/caVn2gS6ujke5fp1+m7CP5ROZcWKOeoIwp5Y68uyONj01XY/IhvszEz2jPdgPuM5GsfA==}
+  '@vizejs/native-win32-arm64-msvc@0.907.0':
+    resolution: {integrity: sha512-VwcEbkZtqqohpGGlL02KB1iLRp+JCmzv3xqUr82PwWe1/Ppt+lVBrnRLC6HX7dFFsX5oiY2/p0FiMCkK43fArw==}
     engines: {node: '>=22'}
     cpu: [arm64]
     os: [win32]
 
-  '@vizejs/native-win32-x64-msvc@0.878.0':
-    resolution: {integrity: sha512-hN7LAuPTAAeBEbshE+NfmSEkjKUO6vWMnGJjSSlve23fNJGQy6Zj/FF4EuT8/nNtZe3BMiKmcsLTIGYvuwkiaA==}
+  '@vizejs/native-win32-x64-msvc@0.907.0':
+    resolution: {integrity: sha512-zulQwhooHy7QJZj71vsmkRHjfej0IpggnbAYkBUQRbFZojWR0MmwQ/cqh/Evd0RDsXB6O6w5tewfHAzNWgjJqg==}
     engines: {node: '>=22'}
     cpu: [x64]
     os: [win32]
 
-  '@vizejs/native@0.878.0':
-    resolution: {integrity: sha512-Zy6IRLEWyClQSh/UyxR+2W6enOTqII5/vOgmQ6LoUCwENLtFhEkXY+H79VdrirGfEoDyTe8qlyw/L49zYh7kUw==}
+  '@vizejs/native@0.907.0':
+    resolution: {integrity: sha512-e/uwJnwBIIPYo4Ci/1Q96NnaOkWEyGSTX7D/WxngYnJupB/ai1KWoOevzg5Y2LfWGTwf5+xNXGJ553IxOkJA/Q==}
     engines: {node: '>=22'}
 
-  '@vizejs/unplugin@0.878.0':
-    resolution: {integrity: sha512-d7gExKDmjF78o8jBGKuzdPVHDkWRc7NasvZbN36/lr1SovZAOxwjIM7mit2W/W5uIxT+woWWAbigagMMEkPMIQ==}
+  '@vizejs/unplugin@0.907.0':
+    resolution: {integrity: sha512-rlmvA2T10Bkjl1oW/ICOe56jlsShxJJjAIc11+3iFEpKMpkLbGUeTHT2dlzJYfuPtXD2Uf8Q5chtkvyNl35Q0Q==}
     engines: {node: '>=22'}
     peerDependencies:
       webpack: ^4.46.0 || ^5.0.0
@@ -2824,8 +2831,8 @@ packages:
       webpack:
         optional: true
 
-  '@vizejs/vite-plugin@0.878.0':
-    resolution: {integrity: sha512-GXcAg9fM7LQZ2XvKIDkoTG+0EfwtHRPkQIiQ+s2DOjhOit1IVfneN9FRhbAOpLNkU9fxR5/+k1qFgF0ksR5dUg==}
+  '@vizejs/vite-plugin@0.907.0':
+    resolution: {integrity: sha512-FZkB0f6PcQXV5c8AGmxLWbXHLjR5X3ABSrjs3NcFyaSQI5y/jy9nTiby+G4qxXyoY4ZZqPJHT6S+6FrmhXJjew==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -3079,8 +3086,8 @@ packages:
   async@3.2.6:
     resolution: {integrity: sha512-htCUDlxyyCLMgaM3xXg0C0LW2xqfuQ6p05pCEIsXuyQ+a1koYKTuBMzRNwmybfLgvJDMd0r1LTn4+E0Ti6C2AA==}
 
-  aws-cdk-lib@2.278.0:
-    resolution: {integrity: sha512-E5OfaAeWGpZk9TWUodhsNLLCPzM8ObydK5BewEgfOGwYt6UA+8po/+SyLLuFr4DoSjw17vMZg9eCNP6nlymNJg==}
+  aws-cdk-lib@2.279.0:
+    resolution: {integrity: sha512-beYzen9rzw7GAtLypYJAC3jEGlH9jLtI0bx/dHt2EP74nZhvd3dJGSsUGSfxYRPzMo1ZngxMQKQEd/7/opUDNg==}
     engines: {node: '>= 20.0.0'}
     peerDependencies:
       constructs: ^10.5.0
@@ -4671,8 +4678,8 @@ packages:
       yaml:
         optional: true
 
-  vitest-pool-fastforks@0.1.6:
-    resolution: {integrity: sha512-HUjwmP2vQZjjqFohjalpu4tfXh5ddahY90zGdrV/7KLow3uf2EiKIzik/BGc2MRpV79xGkyULcTNIyjxrrR2Og==}
+  vitest-pool-fastforks@0.1.8:
+    resolution: {integrity: sha512-jtg3tZLkS11QVmkOVccShBUbI4/wLM4KY0axQ6XPEH1/3UqVmK/zCrCXUsjeKLh0w9DZNxdeULMB3u2QORPShQ==}
     engines: {node: '>=20'}
     peerDependencies:
       vitest: '>=4.0.10 <6.0.0'
@@ -4718,8 +4725,8 @@ packages:
       jsdom:
         optional: true
 
-  vize@0.878.0:
-    resolution: {integrity: sha512-QZ5QWT+aGpjrlTWq3PVnxJ9O5B0ocJiRY8yH7QSEyNB5rzvRN9hsCGHZOGbsmFzYwxA/BwGi2IN6sb2miCcg7Q==}
+  vize@0.907.0:
+    resolution: {integrity: sha512-yb14wTZDGblhHXDub510NjZlksx2uJZcZdMNWFPKlrpmwm/N6NzmVKvX3VWGuvvR3svmQeYUPSxdPQ7G+IFNKg==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
@@ -4846,7 +4853,7 @@ snapshots:
       package-manager-detector: 1.8.0
       tinyexec: 1.3.1
 
-  '@aws-cdk/asset-awscli-v1@2.2.297': {}
+  '@aws-cdk/asset-awscli-v1@2.2.298': {}
 
   '@aws-cdk/asset-node-proxy-agent-v6@2.1.3': {}
 
@@ -4897,6 +4904,8 @@ snapshots:
       semver: 7.8.6
 
   '@aws-cdk/cloud-assembly-schema@55.6.0': {}
+
+  '@aws-cdk/cloud-assembly-schema@55.7.0': {}
 
   '@aws-cdk/cloudformation-diff@2.187.9(@aws-sdk/client-cloudformation@3.1189.0)':
     dependencies:
@@ -6429,7 +6438,7 @@ snapshots:
 
   '@dimforge/rapier3d-compat@0.12.0': {}
 
-  '@iconify-json/lucide@1.2.165':
+  '@iconify-json/lucide@1.2.168':
     dependencies:
       '@iconify/types': 2.0.0
 
@@ -7458,46 +7467,46 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
-  '@vizejs/native-darwin-arm64@0.878.0':
+  '@vizejs/native-darwin-arm64@0.907.0':
     optional: true
 
-  '@vizejs/native-darwin-x64@0.878.0':
+  '@vizejs/native-darwin-x64@0.907.0':
     optional: true
 
-  '@vizejs/native-linux-arm64-gnu@0.878.0':
+  '@vizejs/native-linux-arm64-gnu@0.907.0':
     optional: true
 
-  '@vizejs/native-linux-arm64-musl@0.878.0':
+  '@vizejs/native-linux-arm64-musl@0.907.0':
     optional: true
 
-  '@vizejs/native-linux-x64-gnu@0.878.0':
+  '@vizejs/native-linux-x64-gnu@0.907.0':
     optional: true
 
-  '@vizejs/native-linux-x64-musl@0.878.0':
+  '@vizejs/native-linux-x64-musl@0.907.0':
     optional: true
 
-  '@vizejs/native-win32-arm64-msvc@0.878.0':
+  '@vizejs/native-win32-arm64-msvc@0.907.0':
     optional: true
 
-  '@vizejs/native-win32-x64-msvc@0.878.0':
+  '@vizejs/native-win32-x64-msvc@0.907.0':
     optional: true
 
-  '@vizejs/native@0.878.0':
+  '@vizejs/native@0.907.0':
     optionalDependencies:
-      '@vizejs/native-darwin-arm64': 0.878.0
-      '@vizejs/native-darwin-x64': 0.878.0
-      '@vizejs/native-linux-arm64-gnu': 0.878.0
-      '@vizejs/native-linux-arm64-musl': 0.878.0
-      '@vizejs/native-linux-x64-gnu': 0.878.0
-      '@vizejs/native-linux-x64-musl': 0.878.0
-      '@vizejs/native-win32-arm64-msvc': 0.878.0
-      '@vizejs/native-win32-x64-msvc': 0.878.0
+      '@vizejs/native-darwin-arm64': 0.907.0
+      '@vizejs/native-darwin-x64': 0.907.0
+      '@vizejs/native-linux-arm64-gnu': 0.907.0
+      '@vizejs/native-linux-arm64-musl': 0.907.0
+      '@vizejs/native-linux-x64-gnu': 0.907.0
+      '@vizejs/native-linux-x64-musl': 0.907.0
+      '@vizejs/native-win32-arm64-msvc': 0.907.0
+      '@vizejs/native-win32-x64-msvc': 0.907.0
 
-  '@vizejs/unplugin@0.878.0(rolldown@1.3.4)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))':
+  '@vizejs/unplugin@0.907.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
-      '@vizejs/native': 0.878.0
+      '@vizejs/native': 0.907.0
       oxc-transform: 0.157.0
-      unplugin: 3.7.0(rolldown@1.3.4)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))
+      unplugin: 3.7.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@rsbuild/core'
@@ -7509,16 +7518,16 @@ snapshots:
       - unloader
       - vite
 
-  '@vizejs/vite-plugin@0.878.0(rolldown@1.3.4)(vite-plus@1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@7.0.2))':
+  '@vizejs/vite-plugin@0.907.0(rolldown@1.5.1)(vite-plus@1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1))(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@7.0.2))':
     dependencies:
       '@rolldown/pluginutils': 1.0.1
-      '@vizejs/native': 0.878.0
-      '@vizejs/unplugin': 0.878.0(rolldown@1.3.4)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))
+      '@vizejs/native': 0.907.0
+      '@vizejs/unplugin': 0.907.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))
       jsonc-parser: 3.3.1
       picomatch: 4.0.7
       tinyglobby: 0.2.17
       vite: 8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1)
-      vize: 0.878.0(vue@3.5.47(typescript@7.0.2))
+      vize: 0.907.0(vue@3.5.47(typescript@7.0.2))
     optionalDependencies:
       vite-plus: 1.10.0(@types/node@26.6.12)(@vitest/ui@5.1.2)(playwright@1.66.0)(terser@5.51.4)(typescript@7.0.2)(yaml@2.9.1)
     transitivePeerDependencies:
@@ -7737,11 +7746,11 @@ snapshots:
 
   async@3.2.6: {}
 
-  aws-cdk-lib@2.278.0(constructs@10.8.1):
+  aws-cdk-lib@2.279.0(constructs@10.8.1):
     dependencies:
-      '@aws-cdk/asset-awscli-v1': 2.2.297
+      '@aws-cdk/asset-awscli-v1': 2.2.298
       '@aws-cdk/asset-node-proxy-agent-v6': 2.1.3
-      '@aws-cdk/cloud-assembly-schema': 55.6.0
+      '@aws-cdk/cloud-assembly-schema': 55.7.0
       constructs: 10.8.1
 
   b4a@1.8.0: {}
@@ -7827,7 +7836,7 @@ snapshots:
 
   cdk-from-cfn@0.340.0: {}
 
-  cdk-local@0.174.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.278.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
+  cdk-local@0.174.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@55.6.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
     dependencies:
       '@aws-cdk/cloud-assembly-api': 3.0.1(@aws-cdk/cloud-assembly-schema@55.6.0)
       '@aws-cdk/toolkit-lib': 1.46.1(@aws-cdk/cli-plugin-contract@2.182.2)
@@ -7866,7 +7875,7 @@ snapshots:
       proxy-from-env: 2.1.0
       ws: 8.23.2
     optionalDependencies:
-      aws-cdk-lib: 2.278.0(constructs@10.8.1)
+      aws-cdk-lib: 2.279.0(constructs@10.8.1)
       constructs: 10.8.1
     transitivePeerDependencies:
       - '@aws-cdk/cli-plugin-contract'
@@ -9358,14 +9367,14 @@ snapshots:
 
   universalify@2.0.1: {}
 
-  unplugin@3.7.0(rolldown@1.3.4)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1)):
+  unplugin@3.7.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@rolldown/pluginutils': 1.0.1
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
-      rolldown: 1.3.4
+      rolldown: 1.5.1
       vite: 8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1)
 
   util-deprecate@1.0.2: {}
@@ -9462,7 +9471,7 @@ snapshots:
       terser: 5.51.4
       yaml: 2.9.1
 
-  vitest-pool-fastforks@0.1.6(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2):
+  vitest-pool-fastforks@0.1.8(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))(vitest@5.1.2):
     dependencies:
       vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.4(@types/node@26.6.12)(terser@5.51.4)(yaml@2.9.1))
     transitivePeerDependencies:
@@ -9514,9 +9523,9 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  vize@0.878.0(vue@3.5.47(typescript@7.0.2)):
+  vize@0.907.0(vue@3.5.47(typescript@7.0.2)):
     dependencies:
-      '@vizejs/native': 0.878.0
+      '@vizejs/native': 0.907.0
       oxc-transform: 0.157.0
     optionalDependencies:
       '@typescript/typescript-darwin-arm64': 7.0.2
