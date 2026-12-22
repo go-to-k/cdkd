@@ -18,25 +18,6 @@ import type { RedactedAttributeRead } from '../../../src/deployment/intrinsic-re
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8832: the plan-time check over every input that can carry a
-// create-only credential read, and every consumer change kind.
-//
-// Intrinsic forms (expected verdict for a masked, untouched producer):
-//   GetAtt array / string form ............ read
-//   GetAtt attribute = Ref bound param .... read of the bound name (Id: none)
-//   GetAtt attribute = unbound intrinsic .. read (conservative)
-//   Fn::Sub "${Key.SecretAccessKey}" ...... read; "${!...}" literal: none
-//   Fn::Sub var map defining that name .... none (the variable wins)
-//   Fn::Sub var map VALUE reading it ...... read
-//   Fn::If, evaluated condition ........... the chosen branch only
-//   Fn::If, unknown condition ............. both branches
-//   nested (Join, Base64, Select) ......... read
-//   Ref Key (the access key id) ........... none
-// Consumer change kinds: CREATE / UPDATE / replacement / --recreate-via
-// target (NO_CHANGE or UPDATE): refused; NO_CHANGE / DELETE: none; the one
-// allowed UPDATE: a Secret's whole-value SecretString read, unchanged with
-// both fingerprints, on the SDK route.
-
 const KEY_TYPE = 'AWS::IAM::AccessKey';
 const PARAM_TYPE = 'AWS::SSM::Parameter';
 const SECRET_TYPE = 'AWS::SecretsManager::Secret';

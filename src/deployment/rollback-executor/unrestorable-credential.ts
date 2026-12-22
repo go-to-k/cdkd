@@ -1,22 +1,6 @@
 /**
- * go-to-k/cdkd#8832: a revert that cannot give a reader back a credential
- * the rollback is about to discard.
- *
- * A record holds a create-only credential (an `AWS::IAM::AccessKey`'s
- * `SecretAccessKey`) only as `***`, in
- * its own `attributes` and at every reader's `noEchoLeaves` coordinate. A
- * reader revert fills such a leaf from an AWS readback
- * (`substituteMarkedNoEchoLeaves`), and AWS holds what the failed deploy
- * wrote: the value minted by the producer's NEW copy. When the same rollback
- * discards that copy (reverses its replacement, or deletes what it created),
- * the readback hands the reader a credential that no longer exists, and the
- * old value is nowhere: cdkd never stored it. The classifier would also read
- * `***` against `***` as already reverted.
- *
- * Such a revert is refused before anything is sent, as a failure: the
- * replay's new-copy guard (`readersOnNewCopy`) then keeps the producer's new
- * copy, recorded, for the reader that still uses it. A re-run refuses the same
- * way, so the refusal names the way forward, never a re-run.
+ * Create-only credentials are stored only as ***: refuse a reader revert if the rollback discards
+ * the producer's new copy, as the old value is unrecoverable.
  */
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../secret-redaction.js';
@@ -33,23 +17,11 @@ import type { CompletedOperation, RollbackExecutorContext } from './types.js';
 
 export const ROLLBACK_CREDENTIAL_UNRESTORABLE = 'ROLLBACK_CREDENTIAL_UNRESTORABLE';
 
-/**
- * A create-only credential producer only (by type: in process the forward's
- * record carries `noEchoAttributeNames` only once a save positioned it). A
- * custom resource's `NoEcho` response is NOT counted: its copy being
- * discarded does not void a value a reader holds, and counting it refused
- * unrelated readers whose masked leaf came from a `NoEcho` parameter.
- */
+/** Create-only credential types only; counting custom-resource NoEcho refuses unrelated readers. */
 function declaresNoEchoAttribute(record: ResourceState | undefined): boolean {
   return record !== undefined && createOnlyCredentialAttributesOf(record.resourceType).length > 0;
 }
 
-/**
- * The producers among `operations` whose current copy the rollback discards
- * (a replacement it reverses, a resource it created) and whose record
- * declares a `NoEcho` attribute: that copy minted a value its readers may
- * now hold.
- */
 export function discardedNoEchoProducers(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>
@@ -67,12 +39,6 @@ export function discardedNoEchoProducers(
   return ids;
 }
 
-/**
- * The producers of `producers` whose discarded copy `op`'s in-place revert
- * cannot undo: `op` reads one (its records' dependencies) and its baseline
- * holds a marked `NoEcho` leaf only as the mask. Empty when the revert can
- * proceed.
- */
 export function unrestorableCredentialProducers(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
@@ -81,12 +47,8 @@ export function unrestorableCredentialProducers(
   if (producers.size === 0 || op.changeType !== 'UPDATE' || isReplacementOp(op)) return [];
   const baseline = op.previousState;
   if (baseline === undefined) return [];
-  // Any mask in the baseline, not only at a `noEchoLeaves` coordinate: a
-  // read whose attribute name a parameter chooses is masked with no
-  // coordinate recorded, and a mask-to-mask match there would pass the revert
-  // and leave the reader on a key the rollback deletes. Fails closed: a
-  // reader holding an unrelated mask beside a discarded producer is refused
-  // too.
+  // Any mask counts, not only noEchoLeaves coordinates: a parameter-chosen attribute name records
+  // none. Fails closed.
   const maskedMarked =
     (noEchoLeavesOf(baseline) ?? []).some((coordinate) =>
       holdsMaskLeaf(valueAtCoordinate(baseline.properties, coordinate))
@@ -97,7 +59,6 @@ export function unrestorableCredentialProducers(
     .sort();
 }
 
-/** The refusal for {@link unrestorableCredentialProducers}' non-empty answer. */
 export function unrestorableCredentialRefusal(
   logicalId: string,
   producerIds: readonly string[],
@@ -122,7 +83,6 @@ export function unrestorableCredentialRefusal(
   );
 }
 
-/** Whether `error` is {@link unrestorableCredentialRefusal}'s. */
 export function isUnrestorableCredentialRefusal(error: unknown): boolean {
   return (
     error instanceof CdkdError &&
