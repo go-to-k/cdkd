@@ -114,8 +114,8 @@ export function isSupersededResourceRecord(row: unknown): row is SupersededResou
 }
 
 /**
- * An id held under any type counts, since deleting it could delete a live resource. The only
- * exception is the entry's own row under another type.
+ * An id held under any type counts, since deleting it could delete a live resource. Exceptions:
+ * the entry's own row under another type, and a same-type record `namesSameResource` tells apart.
  */
 export function isSupersededHeld(
   entry: SupersededResourceRecord,

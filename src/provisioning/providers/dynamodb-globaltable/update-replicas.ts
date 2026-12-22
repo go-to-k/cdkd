@@ -357,6 +357,8 @@ export async function updatePhaseReplicas(
     keylessSseFromTemplate,
     maskSecrets
   );
+  // Absence here is no removal: a read-back omits a member whose read failed, and a rollback replay
+  // must not turn recovery off.
   const replicaKeepOnRemoval = new Set<ReplicaSetting>(
     context?.desiredFromAwsReadback === true
       ? [

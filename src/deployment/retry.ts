@@ -70,8 +70,8 @@ export const NAME_COOLDOWN_TOTAL_BUDGET_MS = 64_000;
 
 export interface WithRetryOptions {
   /**
-   * Set only for the operation the resource deadline times; cleanup of a failed create must keep
-   * retrying past it.
+   * Starts no new attempt once the enclosing resource deadline has fired. Leave unset for cleanup
+   * that must finish past it.
    */
   stopAtResourceDeadline?: boolean;
   /** Setting this or any other schedule knob opts out of the dense IAM and name-cooldown schedules. */

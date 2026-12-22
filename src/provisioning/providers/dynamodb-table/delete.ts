@@ -368,6 +368,7 @@ export async function deleteTableResource(
       this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       return;
     }
+    // Don't release the delete budget on a throw: a re-entered delete() must keep spending it.
     const cause = error instanceof Error ? error : undefined;
     const thrown = this.wrapCaughtError(
       context?.maskSecrets,

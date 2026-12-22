@@ -415,8 +415,6 @@ export async function constructAttributeForComputeTypes(
         }
       };
       let observedRead = await read();
-      // The resource deadline races rather than aborts, so this wait is bounded only by its own
-      // cap.
       if (observedRead.value === undefined && observedRead.state === 'pending') {
         const watch = startInterruptWatch(`NAT gateway ${logicalId} attribute wait`);
         try {
