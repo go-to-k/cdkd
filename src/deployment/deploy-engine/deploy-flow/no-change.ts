@@ -1,5 +1,8 @@
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
-import { maskCreateOnlyCredentialCopies } from '../../secret-redaction/create-only-credential-copies.js';
+import {
+  holdsPlaintextCreateOnlyCredential,
+  maskCreateOnlyCredentialCopies,
+} from '../../secret-redaction/create-only-credential-copies.js';
 import { owedOldCopies, queueNestedCleanup } from '../nested-cleanup.js';
 import {
   carriedNotHeldByConsumers,
@@ -474,7 +477,10 @@ export async function deployWithoutChanges(
       carriedNoEchoPending ||
       healedAttributesPending ||
       readsAdded ||
-      journalStampPending
+      journalStampPending ||
+      // go-to-k/cdkd#8832: a record an older cdkd wrote with a create-only
+      // credential in the clear is saved once, through the masking save.
+      holdsPlaintextCreateOnlyCredential(currentState)
     ) {
       // A first deploy with nothing to create still writes its record here.
       await resolveStackInstanceId();

@@ -1,5 +1,6 @@
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { maskCreateOnlyCredentialValues } from '../../secret-redaction/create-only-credential-copies.js';
 import type { ResourceState } from '../../../types/state.js';
 import { DeployEngine, EMPTY_SECRETS } from '../../deploy-engine.js';
 import { EXPORT_NAME_SCOPE, handleOutputResolutionFailure } from './failure.js';
@@ -684,7 +685,10 @@ export function buildDisplayOutputs(
     const v = resolvedOutputs[key];
     if (v !== undefined) display[key] = v;
   }
-  return display;
+  // go-to-k/cdkd#8832: a bag carried from a legacy record can hold a
+  // create-only credential the positional masks never saw; the deploy result
+  // reaches stdout and `--outputs-file`.
+  return maskCreateOnlyCredentialValues(display);
 }
 
 /**

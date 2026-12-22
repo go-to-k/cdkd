@@ -1,5 +1,6 @@
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
+import { maskCreateOnlyCredentialCopiesCounted } from '../../../deployment/secret-redaction/create-only-credential-copies.js';
 import { withoutLapsedStaleShapeStamp } from '../../../deployment/intrinsic-resolver/getatt-stale-shape.js';
 import { isSupersededResourceRecord } from '../../../deployment/superseded-resources.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -370,7 +371,13 @@ export async function scrubStackRewritePass({
       );
     });
 
+  // go-to-k/cdkd#8832: copies of a create-only credential (an access key's
+  // secret) an older cdkd stored: embedded, base64, in orphans or superseded
+  // copies. The load noted every plaintext one as a needle (`getState`), and
+  // the save masks each copy, so they only need counting here.
+  const credentialCopies = maskCreateOnlyCredentialCopiesCounted(state).masked;
   const totalSecrets =
+    credentialCopies +
     outputSecrets.size +
     [...perResourceSecrets.values()].reduce((n, m) => n + m.size, 0) +
     // Orphan needles count (issue go-to-k/cdkd#2943). Without this term a
@@ -911,6 +918,7 @@ export async function scrubStackRewritePass({
     }
   }
   if (outputsChanged) recordsChanged++;
+  if (credentialCopies > 0) recordsChanged++;
 
   if (recordsChanged > 0 && !opts.dryRun) {
     // `skippedOutputs` (issue #2740) is dropped, as every writer that

@@ -5,6 +5,7 @@
  * `S3StateBackend` class keeps one `f.call(this, ...)` delegator per moved method.
  */
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { noteAndMaskCreateOnlyCredentials, noteCreateOnlyCredentials } from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { timePhase, timePhaseSync } from '../../utils/phase-timings.js';
 import {
@@ -255,6 +256,9 @@ export async function getState(
     // records for a `{{resolve:` token (`token-free-state.ts`). Marked on the
     // object returned, which `adoptKeyRegion` may have copied.
     if (!bodyMayCarryReferences(bodyString)) markTokenFreeState(state);
+    // go-to-k/cdkd#8832: a legacy record's plaintext credential (this stack's
+    // or a producer's) is a needle for every later write of this process.
+    noteCreateOnlyCredentials(state);
     this.logger.debug(
       `Retrieved state: ${shownStackName} (${shownRegionName}), ETag: ${response.ETag}`
     );
@@ -298,6 +302,7 @@ export async function getState(
       `Loaded legacy state for stack ${shownStackName} from ${shownKey}. ` +
         `It will be migrated to the region-scoped layout on next save.`
     );
+    noteCreateOnlyCredentials(legacy.state);
     return { ...legacy, migrationPending: true };
   }
 
@@ -451,14 +456,16 @@ export async function saveState(
   // the version it stamps, so the oldest reader is that version, which is
   // what an ABSENT field means (go-to-k/cdkd#6440).
   const { minReaderVersion: _minReaderVersion, ...stateFields } = state;
-  const body: StackState = {
+  // go-to-k/cdkd#8832: every state write masks the create-only credentials
+  // this process has seen (noted from this body too: a legacy record).
+  const body: StackState = noteAndMaskCreateOnlyCredentials({
     ...stateFields,
     ...stackInstanceIdCarriedFrom(state),
     // go-to-k/cdkd#6146 / #6824: 17 only for NoEcho value MACs, 18 only for a version attestation.
     version: stateSchemaVersionFor(state),
     stackName,
     region,
-  };
+  });
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
 
