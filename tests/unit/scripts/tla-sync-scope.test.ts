@@ -3,17 +3,6 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/**
- * The `tla-sync` markgate gate (.markgate.yml) must cover every file the TLA+
- * models in specs/tla/ cite, or a change to a cited file merges without the
- * sync review `.claude/hooks/tla-sync-gate.sh` exists to require.
- *
- * A model cites code two ways: a "Cited files" block of repo-relative paths in
- * its header, and short `file.ts:line` citations in its body. Checked here:
- * every listed path exists and is matched by an include glob; every short
- * citation resolves to a listed path of the same model; the models themselves
- * are in scope. Globs and files only -- no wording is read.
- */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SPECS = join(repoRoot, 'specs', 'tla');
 
@@ -40,9 +29,7 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-/** Repo-relative paths a model lists (its "Cited files" block and any other full path). */
 const LISTED = /(?<![\w./-])((?:src|docs|tests)\/[\w./-]+\.(?:ts|md))/g;
-/** A short `path.ts:<line>` citation. */
 const SHORT = /(?<![\w./-])([\w./-]+\.ts):\d/g;
 
 describe('tla-sync gate scope covers every file the TLA+ models cite', () => {

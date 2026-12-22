@@ -40,15 +40,15 @@
 (*     succeeds (EngineFinish).                                            *)
 (*  A5 The approval hold (#7312) and lost-child enqueue are not modelled.  *)
 (*  A6 The force-quit exit budget (5 s) firing before the journal write    *)
-(*     is a documented limitation (deploy/helpers.ts:145-150); gated by    *)
+(*     is a documented limitation (deploy/helpers.ts:109-114); gated by    *)
 (*     constant BudgetExit.                                                *)
 (*  A8 FlushRechecks: the flush's last re-check that finds nothing new and *)
 (*     the process exit are one step (A1): the flusher returns, and        *)
 (*     startForceQuitFlushes' `done` and exitAfterAbortingUploads' `finish`*)
 (*     chain on promises with no I/O between them. Exceptions: an upload   *)
-(*     abort still in flight (deploy/helpers.ts:155-162), and another      *)
+(*     abort still in flight (deploy/helpers.ts:119-126), and another      *)
 (*     stack's flush still writing (`done` waits for every flusher,        *)
-(*     force-quit-journal.ts:139-145). The re-check's 3-round cap and its  *)
+(*     force-quit-journal.ts:87-93). The re-check's 3-round cap and its  *)
 (*     stop on a failed write are not modelled (3 nodes: at most 3 adds).  *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
@@ -59,15 +59,15 @@ CONSTANTS
   C,            \* --concurrency
   Reports,      \* provider reports its create to the sink (A3)
   Window,       \* awaits exist between "record in newResources + clear sink"
-                \* (create.ts:453) and completedOperations.push (provision-node.ts:477)
+                \* (create.ts:345) and completedOperations.push (provision-node.ts:377)
   PostFail,     \* a node can fail AFTER completedOperations.push without
-                \* setting engine.interrupted (provision-node.ts:570-586)
+                \* setting engine.interrupted (provision-node.ts:436-444)
   BudgetExit,   \* A6
   FlushReadsRecords, \* TRUE on main (#7525's fix, #7530): the force-quit flush
                      \* also records a running node's live newResources entry
   HaltOnFailure,     \* TRUE on main (#7540's fix): the executor stops new
                      \* dispatch at the first rejection it records
-                     \* (dag-executor.ts:244-246, 309), not only on cancelled()
+                     \* (dag-executor.ts:159-160, 209), not only on cancelled()
   FlushRechecks, \* TRUE on main (#7528's fix): once its segment is written,
                  \* the flush checks again and adds what settled meanwhile
   SuccessTail,   \* model the success path's end step by step (A4)
@@ -86,7 +86,7 @@ VARIABLES
   interrupted, \* engine.interrupted (DagExecutor cancelled())
   sigs,      \* SIGINTs received (bounded 0..2)
   fq,        \* force-quit flusher: "none" | "wait" | "snap" | "written" | "done"
-  reg,       \* flusher registered (force-quit-journal.ts:84)
+  reg,       \* flusher registered (force-quit-journal.ts:39)
   journal,   \* ids journaled WITH a physical id
   persisted, \* ids in state.json on S3
   queued,    \* queuedSave !== undefined (execute.ts:163)
@@ -129,9 +129,9 @@ Init ==
 -----------------------------------------------------------------------------
 (* DAG executor *)
 
-\* dag-executor.ts:289-296 (deps completed), 309-313 (!halted, active<C).
+\* dag-executor.ts:194-201 (deps completed), 209-213 (!halted, active<C).
 \* halted() = cancelled() (interrupted) or, with HaltOnFailure, a recorded
-\* rejection (:244-246). A failed node never leaves "failed", so AnyFailed is
+\* rejection (:159-160). A failed node never leaves "failed", so AnyFailed is
 \* "some rejection was recorded". The deploy phase modelled here passes no
 \* continueAfterFailure (destroy and the cleanup pass do; not modelled).
 CanDispatch(n) ==
@@ -149,7 +149,7 @@ Dispatch(n) ==
   /\ UNCHANGED <<saveFailed, aws, sink, mem, compl, failedId, interrupted, sigs, fq, reg,
                  journal, persisted, queued, saving, snap, regress, run, exited, snapKnown, exitKind>>
 
-\* dag-executor.ts:262-284
+\* dag-executor.ts:168-190
 CanSkip(n) == st[n] = "pending" /\ \E d \in Deps[n] : st[d] \in {"failed", "skipped"}
 Skip(n) ==
   /\ Live /\ run = "exec" /\ CanSkip(n)
@@ -172,17 +172,17 @@ CallOK(n) ==
 
 \* Create fails (made or did not make the resource), or a post-create wait
 \* inside provisionResource fails. Catch sets interrupted synchronously
-\* (provision-node.ts:188) and journals failedOp with the marked id
-\* (provision-node.ts:299, 370) -- A3.
+\* (provision-node.ts:164) and journals failedOp with the marked id
+\* (provision-node.ts:238, 290) -- A3.
 Fail(n) ==
   /\ Live /\ st[n] = "running"
   \* from "recorded": newResources holds the id, so failedOp.physicalId is
-  \* set (provision-node.ts:222, 299).
+  \* set (provision-node.ts:186, 238).
   /\ \E made \in (IF ph[n] \in {"called", "recorded"} THEN {TRUE} ELSE BOOLEAN) :
        /\ aws' = [aws EXCEPT ![n] = made]
        /\ failedId' = [failedId EXCEPT ![n] = made]
   /\ st' = [st EXCEPT ![n] = "failed"]
-  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:181)
+  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:160)
   /\ interrupted' = TRUE
   /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
@@ -190,7 +190,7 @@ Fail(n) ==
 \* saveStateAfterResource (execute.ts:244-264): join a queued save or queue one.
 Enqueue == queued' = TRUE
 
-\* create.ts:419 newResources[id] = ...; create.ts:453 clearCreatedReport().
+\* create.ts:321 newResources[id] = ...; create.ts:345 clearCreatedReport().
 Record(n) ==
   /\ Live /\ Window /\ st[n] = "running" /\ ph[n] = "called"
   /\ ph' = [ph EXCEPT ![n] = "recorded"]
@@ -199,8 +199,8 @@ Record(n) ==
   /\ UNCHANGED <<saveFailed, st, aws, compl, failedId, interrupted, sigs, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* provision-node.ts:477 completedOperations.push, :570 saveStateAfterResource,
-\* dag-executor.ts:325 state = 'completed'. Without Window, fused with Record.
+\* provision-node.ts:377 completedOperations.push, :436 saveStateAfterResource,
+\* dag-executor.ts:225 state = 'completed'. Without Window, fused with Record.
 Complete(n) ==
   /\ Live /\ st[n] = "running"
   /\ IF Window THEN ph[n] = "recorded" ELSE ph[n] = "called"
@@ -213,8 +213,8 @@ Complete(n) ==
                  saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
 \* PostFail: the node already pushed completedOperations and queued its save,
-\* then a later await throws (provision-node.ts:570-586) -- DAG marks it
-\* failed (dag-executor.ts:327-329). Modelled as a completed node flipping.
+\* then a later await throws (provision-node.ts:436-444) -- DAG marks it
+\* failed (dag-executor.ts:227-229). Modelled as a completed node flipping.
 PostRecordFail(n) ==
   /\ Live /\ PostFail /\ st[n] = "completed" /\ compl[n]
   /\ ~(\E m \in Nodes : n \in Deps[m] /\ st[m] # "pending")  \* before dependents could start
@@ -249,7 +249,7 @@ SaveEnd ==
 -----------------------------------------------------------------------------
 (* Drain and the engine's own exit path *)
 
-\* dag-executor.ts:338-367: active === 0 and nothing more to dispatch/skip.
+\* dag-executor.ts:238-261: active === 0 and nothing more to dispatch/skip.
 Drain ==
   /\ Live /\ run = "exec" /\ Running = {}
   /\ \A n \in Nodes : ~CanDispatch(n) /\ ~CanSkip(n)
@@ -262,8 +262,8 @@ Succeeded == ~interrupted /\ ~AnyFailed
 
 \* execute.ts:454-458 await saveChain; then on failure/interrupt the
 \* pre-rollback save of newResources (execute.ts:521-562), takeOver
-\* (execute.ts:568) and the journal write (rollback-after-failure.ts:163-196),
-\* synchronous up to trackJournalWrite (journal-write.ts:102). On success the
+\* (execute.ts:568) and the journal write (rollback-after-failure.ts:104-134),
+\* synchronous up to trackJournalWrite (journal-write.ts:73). On success the
 \* final save records everything. Waits for a started flush (takeOver).
 EngineFinish ==
   /\ Live /\ run = "drained" /\ ~queued /\ ~saving
@@ -323,16 +323,16 @@ FinalSave ==
 -----------------------------------------------------------------------------
 (* Signals *)
 
-\* deploy-engine/deploy-flow.ts:115-126
+\* deploy-engine/deploy-flow.ts:96-105
 Sigint1 ==
   /\ Live /\ sigs = 0
   /\ sigs' = 1 /\ interrupted' = TRUE
   /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, fq, reg, journal,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
 
-\* cli/commands/deploy/helpers.ts:254 forceQuit -> startForceQuitFlushes
-\* (force-quit-journal.ts:125-131); flusher sets interrupted
-\* (force-quit-flush.ts:134). With no flusher registered, only in-flight
+\* cli/commands/deploy/helpers.ts:181 forceQuit -> startForceQuitFlushes
+\* (force-quit-journal.ts:76-79); flusher sets interrupted
+\* (force-quit-flush.ts:98). With no flusher registered, only in-flight
 \* journal writes are awaited, which EngineFinish made atomic -> exit.
 Sigint2 ==
   /\ Live /\ sigs = 1
@@ -343,7 +343,7 @@ Sigint2 ==
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
   /\ exitKind' = IF reg THEN exitKind ELSE "engine"
 
-\* force-quit-flush.ts:141-154: wait for the save chain OR 1 s.
+\* force-quit-flush.ts:105-118: wait for the save chain OR 1 s.
 FlushWaitDone ==
   /\ Live /\ fq = "wait"
   /\ \/ ~queued /\ ~saving
@@ -354,20 +354,20 @@ FlushWaitDone ==
                  run, exited, snapKnown, exitKind>>
 
 \* What the flush journals with an id (journaledFailedOperations,
-\* force-quit-flush.ts:223-265): the engine's failed ops (a deadline-failed
+\* force-quit-flush.ts:170-209): the engine's failed ops (a deadline-failed
 \* create's pending report settled on a copy), and the in-flight ops
-\* (inFlightOperationsAsFailed :35-82, a CREATE with no physical id)
-\* completed by settleInFlightCreates (:353-429: the sink, and --
+\* (inFlightOperationsAsFailed :21-67, a CREATE with no physical id)
+\* completed by settleInFlightCreates (:262-328: the sink, and --
 \* FlushReadsRecords, #7525's fix -- a node whose live record names the
-\* resource, unrecordedPhysicalId :86). A node that completes after the
+\* resource, unrecordedPhysicalId :74). A node that completes after the
 \* snapshot carries its id in compl (the re-check reads its record).
 FlushSet ==
   {n \in Nodes : compl[n] \/ failedId[n]
                 \/ (st[n] = "running" /\ sink[n])
                 \/ (FlushReadsRecords /\ st[n] = "running" /\ mem[n])}
 
-\* force-quit-flush.ts:157-203: the flush waits for one more save of the
-\* live records (:141-152), then writes FlushSet + completed ops as one
+\* force-quit-flush.ts:120-162: the flush waits for one more save of the
+\* live records (:105-116), then writes FlushSet + completed ops as one
 \* segment. A node can settle while that write is in flight.
 FlushWrite ==
   /\ Live /\ fq = "snap"
@@ -377,7 +377,7 @@ FlushWrite ==
   /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, exited, exitKind>>
 
-\* #7528's fix, journalLateOutcomes (force-quit-flush.ts:287-321): build
+\* #7528's fix, journalLateOutcomes (force-quit-flush.ts:214-248): build
 \* FlushSet again; with something new, replace the segment's failed ops in
 \* place (one more write, during which more can settle); with nothing new,
 \* the flush returns and the process exits in the same step (A8).
@@ -391,7 +391,7 @@ FlushRecheck ==
   /\ UNCHANGED <<saveFailed, st, ph, aws, sink, mem, compl, failedId, interrupted, sigs, reg,
                  persisted, queued, saving, snap, regress, dispAfterFail, run, snapKnown>>
 
-\* deploy/helpers.ts:155-162 exit after flush; :145-150 budget exit (A6).
+\* deploy/helpers.ts:119-126 exit after flush; :109-114 budget exit (A6).
 FQExit ==
   /\ Live
   /\ \/ fq = "done"
@@ -432,19 +432,19 @@ TypeOK ==
   /\ fq \in {"none", "wait", "snap", "written", "done"}
   /\ sigs \in 0..2
 
-\* P1 dag-executor.ts:18 "dispatches a node as soon as ALL of its
-\* dependencies are completed".
+\* P1 dag-executor.ts:194-201 dispatches a node once ALL of its
+\* dependencies are completed.
 DepsBeforeStart ==
   \A n \in Nodes : st[n] \in {"running", "completed"} =>
      \A d \in Deps[n] : st[d] = "completed"
 
-\* P2 dag-executor.ts:311 / architecture.md "Bounded by --concurrency".
+\* P2 dag-executor.ts:211 / architecture.md "Bounded by --concurrency".
 ConcurrencyBound == Cardinality(Running) <= C
 
-\* P3a dag-executor.ts:24-30 "no new dispatch after first failure".
+\* P3a dag-executor.ts:159-160 no new dispatch after the first failure.
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:5-12 / execute.ts:521-524: at exit, every
+\* P3b force-quit-journal.ts:39 / execute.ts:521-524: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).

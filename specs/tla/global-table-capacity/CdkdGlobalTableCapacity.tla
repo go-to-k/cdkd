@@ -13,13 +13,13 @@
      src/provisioning/providers/dynamodb-globaltable/gsi-diff.ts
 
    Code map:
-   - Register: update-table.ts:681, autoscaling.ts:208. Successful
+   - Register: update-table.ts:418, autoscaling.ts:208. Successful
      registration only. No other writers and no change of billing mode.
    - Adjust, Activate, SettlePeer: asynchronous service steps. Even ACTIVE can still
      report the old write capacity immediately after Register.
-   - Observe: update-table.ts:704 and replica-ops.ts:570. Wait for ACTIVE,
+   - Observe: update-table.ts:438 and replica-ops.ts:570. Wait for ACTIVE,
      settled replicas and a value in range. Old and new stand for either direction.
-   - Read: update-table.ts:731 pairs the observed write with the new read
+   - Read: update-table.ts:455 pairs the observed write with the new read
      on a local table (including dropping the last other replica); a table
      staying replicated sends a read override without a write value.
    - NextUpdate: the next operation, e.g. adding/removing a replica after

@@ -59,90 +59,90 @@
    snapshot) and whether P is in `unsettledProperties`.
 
    CODE MAP (main):
-     CREATE   Init.  The create's capture (create.ts:483) is drained on the
-              success path (deploy-flow.ts:777, observed-capture.ts:257-325),
+     CREATE   Init.  The create's capture (create.ts:373) is drained on the
+              success path (deploy-flow.ts:554, observed-capture.ts:180-220),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
-              is the record at deploy start (provision-node.ts:91, :488).
+              is the record at deploy start (provision-node.ts:86, :382).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:398, observed-capture.ts:403) and drained on
+              (deploy-flow.ts:275, observed-capture.ts:256) and drained on
               success only.
-       UPDATE  (update-in-place.ts:429) the provider's write of P:
+       UPDATE  (update-in-place.ts:319) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
             which is the RECORD's value, or AWS's live value when the record
-            omits P (kinesis/update.ts:247-254, readLiveRetentionHours, #7563;
+            omits P (kinesis/update.ts:180-187, readLiveRetentionHours, #7563;
             ec2-vpc-endpoint-provider.ts:538-546; S3 diffs record vs
-            template, apply-diffs.ts:616).
+            template, apply-diffs.ts:399).
             LiveReadOnAbsent = FALSE: main before #7568, an absent record
             value read as Default.
           - t declared, P unsettled: the previous side is what AWS holds now
             (settleUnsettledPrevious, unsettled-convergence.ts:134,
-            update-in-place.ts:325), so t is sent unless AWS holds it.
+            update-in-place.ts:258), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
-            (apply-diffs.ts:613, kinesis/update.ts:226, retention-restore.ts:39,
-            lambda-event-invoke-config-provider.ts:527 -- with another
-            change, the merging Update omits P, :555 --, kms-restore.ts:29,
-            private-dns-restore.ts:40, apigateway/removal-restore.ts:196-202
-            (a canary override key, :309-311; an AccessLogSetting member
-            the block keeps, :259-261, #7943; a MethodSettings member,
-            shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:82-103
+            (apply-diffs.ts:396, kinesis/update.ts:170, retention-restore.ts:18,
+            lambda-event-invoke-config-provider.ts:415-422 -- with another
+            change, the merging Update omits P, :418 --, kms-restore.ts:16,
+            private-dns-restore.ts:18, apigateway/removal-restore.ts:142-147
+            (a canary override key, :224-226; an AccessLogSetting member
+            the block keeps, :186-188, #7943; a MethodSettings member,
+            shared.ts's keepDroppedFields), rest-api-held-binary-types.ts:57-78
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
-            appconfig-environment-restore.ts:45, a revert's snapshot handed
-            only under replayingState, appconfig-environment-provider.ts:267
+            appconfig-environment-restore.ts:21, a revert's snapshot handed
+            only under replayingState, appconfig-environment-provider.ts:275
             -- P diffs as unchanged; a reference whose referent this deploy
-            deletes, :200 (or one kept by an earlier deploy, :155, and on the
+            deletes, :184 (or one kept by an earlier deploy, :142, and on the
             referent's refused delete, stage-referent-detach.ts, which also
             drops P from a capture still pending, dropPendingObservedKey in
             stack-records-scope.ts, #7784), is detached instead: the model
             has no referent --,
-            pipes/removal-restore.ts:113 -- P leaves the diff; a KMS key
-            this deploy deletes is detached, :105, and one a later deploy
+            pipes/removal-restore.ts:69 -- P leaves the diff; a KMS key
+            this deploy deletes is detached, :61, and one a later deploy
             deletes on the key's delete path, key-referent-detach.ts --,
-            ecs/service-removal-keep.ts:182-190 -- likewise for an ECS
-            service's target group or Cloud Map service, :185-189, one kept
-            by an earlier deploy, :174-180, and before the referent's delete,
+            ecs/service-removal-keep.ts:125-131 -- likewise for an ECS
+            service's target group or Cloud Map service, :126-130, one kept
+            by an earlier deploy, :118-123, and before the referent's delete,
             service-referent-detach.ts --).
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
-            (`currentRecordObservedProperties`, unsettled-marks.ts:11,
-            update-in-place.ts:491, retention-restore.ts:40,
-            pipes/removal-restore.ts:110); no usable snapshot: send nothing
-            and warn (retention-restore.ts:54, pipes/removal-restore.ts:133).
+            (`currentRecordObservedProperties`, unsettled-marks.ts:5,
+            update-in-place.ts:349, retention-restore.ts:19,
+            pipes/removal-restore.ts:66); no usable snapshot: send nothing
+            and warn (retention-restore.ts:32, pipes/removal-restore.ts:89).
             BlindUnsettledReset = TRUE: #7545's first design, Default.
             (Unreached for the VPC endpoint's PrivateDnsEnabled, the AppConfig
             environment's Description and the ECS service's LoadBalancers /
             ServiceRegistries: their providers mark nothing unsettled.)
           A completed update REBUILDS the record with no snapshot
-          (update-in-place.ts:857-914) and kicks off a capture
-          (update-in-place.ts:955) that only the success path drains.  P stays
+          (update-in-place.ts:604-646) and kicks off a capture
+          (update-in-place.ts:680) that only the success path drains.  P stays
           unsettled only when it was, the template declares it and AWS does
-          not show it yet (update-in-place.ts:689, unsettled-convergence.ts:477;
+          not show it yet (update-in-place.ts:487, unsettled-convergence.ts:477;
           an undeclared name is proven unless the provider's removal verdict
           sees the read still holding it, unsettled-convergence.ts:576; a
           keep-on-removal property sends nothing and has none).
           (A Cloud Control update also marks a name its read-back showed
-          unapplied, update-in-place.ts:702; no provider here routes through
+          unapplied, update-in-place.ts:500; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.  The
           success drain likewise marks a declared P the update changed when
-          its read still shows the previous snapshot, observed-capture.ts:344,
+          its read still shows the previous snapshot, observed-capture.ts:234,
           #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
-                    (deploy-flow.ts:775).
+                    (deploy-flow.ts:553).
           failRb    R completed, a later resource fails, automatic rollback
-                    (rollback-after-failure.ts:227) reverts R's completed op.
+                    (rollback-after-failure.ts:160) reverts R's completed op.
           failNoRb  R completed, a later resource fails, `--no-rollback`: the
                     rebuilt record is saved with NO snapshot (no drain,
-                    rollback-after-failure.ts:185, :391).  A `kill -9` after
+                    rollback-after-failure.ts:126, :277).  A `kill -9` after
                     R's record save and before the drain leaves the same state
                     and journal, so it is not a separate action.
           dlRb / dlNoRb  R's own update fails after its call was sent (the
                     deadline, #5380): AWS may or may not have applied it, P is
-                    marked unsettled (kinesis/update.ts:263,
-                    unsettled-marks.ts:35) and the record KEEPS its snapshot
-                    (the old record plus the marks, execute/helpers.ts:48).
+                    marked unsettled (kinesis/update.ts:196,
+                    unsettled-marks.ts:21) and the record KEEPS its snapshot
+                    (the old record plus the marks, execute/helpers.ts:35).
                     dlRb: the failed op is reverted (replay-failed.ts:598).
      Revert   (replay-revert.ts:786, replay-failed.ts:785): desired = the
               restored record (journal previousState), previous side = the
@@ -150,70 +150,70 @@
               `restoredObservedProperties` = the restored record's snapshot
               (replay-revert.ts:838, replay-failed.ts:808):
           - restored record declares P: send it (unless equal to the previous
-            side; path-restore.ts:54-56, login-profile-restore.ts:70-77).  A Step Functions logging block that
+            side; path-restore.ts:22-24, login-profile-restore.ts:27-34).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
             forward write, but its revert sends the restored snapshot when
-            usable (restoredLevelLessLogging, removal-restore.ts:107-112,
-            :140-150): a binary before #7712 sent nothing for that block, so
+            usable (restoredLevelLessLogging, stepfunctions/removal-restore.ts:73-80,
+            :99): a binary before #7712 sent nothing for that block, so
             such a record's live level is the kept old one, which the snapshot
             reads.  LevelLessPrefersSnapshot = TRUE; FALSE is the PR's first
             shape, the declared OFF.  AWS refusing that snapshot (a log group
             a later deploy removed; the model has no referent) resends the
-            declared OFF and warns (removal-restore.ts:271-280), outside the
+            declared OFF and warns (stepfunctions/removal-restore.ts:205-214), outside the
             model;
           - it omits P and the failed side neither declared nor left P
             unsettled: the failed deploy changed nothing, send nothing
-            (retention-restore.ts:36, stepfunctions/removal-restore.ts:118,
-            lambda-event-invoke-config-restore.ts:180,
-            path-restore.ts:58, login-profile-restore.ts:81-82,
-            private-dns-restore.ts:42,
-            appconfig-environment-restore.ts:47,
-            apigateway/removal-restore.ts:195, pipes/removal-restore.ts:101,
-            service-removal-keep.ts:177, billing-removal.ts:88;
+            (retention-restore.ts:15, stepfunctions/removal-restore.ts:81,
+            lambda-event-invoke-config-restore.ts:127,
+            path-restore.ts:25, login-profile-restore.ts:37-38,
+            private-dns-restore.ts:20,
+            appconfig-environment-restore.ts:23,
+            apigateway/removal-restore.ts:141, pipes/removal-restore.ts:57,
+            service-removal-keep.ts:120, billing-removal.ts:51;
             kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
-          - otherwise the snapshot's value (accelerate-restore.ts:25-30,
-            retention-restore.ts:37, cluster-rollback-restore.ts:54,
-            removal-restore.ts:119-123, lambda-event-invoke-config-restore.ts:182
+          - otherwise the snapshot's value (accelerate-restore.ts:12-17,
+            retention-restore.ts:16, cluster-rollback-restore.ts:34,
+            stepfunctions/removal-restore.ts:82-86, lambda-event-invoke-config-restore.ts:129
             -- a full Put, where a field the snapshot lacks is AWS's unset
-            default; onto a moved function the whole snapshot, :208 --,
-            kms-restore.ts:33-35, where an absent key is the
-            AWS-owned one, path-restore.ts:59-67, login-profile-restore.ts:84-93,
-            private-dns-restore.ts:43-45,
+            default; onto a moved function the whole snapshot, :150 --,
+            kms-restore.ts:20-22, where an absent key is the
+            AWS-owned one, path-restore.ts:26-34, login-profile-restore.ts:40-49,
+            private-dns-restore.ts:21-23,
             which skips a snapshot equal to the failed side's declared value,
-            what AWS already holds; appconfig-environment-restore.ts:50-54,
+            what AWS already holds; appconfig-environment-restore.ts:26-30,
             which does the same, a snapshot lacking the key being AWS holding
-            none (sent as ''); apigateway/removal-restore.ts:204-211, :313-324,
-            :262-266 (an AccessLogSetting member: API Gateway takes no empty
+            none (sent as ''); apigateway/removal-restore.ts:149-156, :228-239,
+            :189-193 (an AccessLogSetting member: API Gateway takes no empty
             reset, and holds both members while the block stays, so a
             snapshot lacking one is unusable, not none: the warn arm below)
-            and rest-api-held-binary-types.ts:55-63 (never dropped by
+            and rest-api-held-binary-types.ts:43-51 (never dropped by
             the failed side's declared list, and with no put compared with
-            AWS's own list, :115-134), where a key the snapshot
+            AWS's own list, :84-103), where a key the snapshot
             lacks is AWS holding none and the update's reset arm runs (a
             MethodSettings member has no usable snapshot, the reader emitting
-            only declared fields: kept and named, :347); pipes/removal-restore.ts:102, :128, where the
+            only declared fields: kept and named, :255); pipes/removal-restore.ts:58, :84, where the
             read-back's '' / {} placeholders restore none;
-            service-removal-keep.ts:193-199, the same, where
-            readCurrentState emits `[]` for none; billing-removal.ts:91-93,
+            service-removal-keep.ts:134-139, the same, where
+            readCurrentState emits `[]` for none; billing-removal.ts:54-56,
             a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
-            (accelerate-restore.ts:31, retention-restore.ts:54,
-            cluster-rollback-restore.ts:58, removal-restore.ts:124,
-            lambda-event-invoke-config-restore.ts:183 and :209, kms-restore.ts:38,
-            path-restore.ts:68, login-profile-restore.ts:94-102 (a login
+            (accelerate-restore.ts:18, retention-restore.ts:32,
+            cluster-rollback-restore.ts:38, stepfunctions/removal-restore.ts:87,
+            lambda-event-invoke-config-restore.ts:130 and :151, kms-restore.ts:25,
+            path-restore.ts:35, login-profile-restore.ts:50-58 (a login
             profile the failed deploy DELETED is re-created at IAM's default
-            there, outside the model), private-dns-restore.ts:47,
-            appconfig-environment-restore.ts:56,
-            apigateway/removal-restore.ts:213-218, :326-335 and :267-272,
-            rest-api-held-binary-types.ts:94-101, pipes/removal-restore.ts:133,
-            service-removal-keep.ts:202-207, billing-removal.ts:94).
+            there, outside the model), private-dns-restore.ts:25,
+            appconfig-environment-restore.ts:32,
+            apigateway/removal-restore.ts:158-163, :241-250 and :194-199,
+            rest-api-held-binary-types.ts:69-76, pipes/removal-restore.ts:89,
+            service-removal-keep.ts:142-147, billing-removal.ts:57).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
-            (removal-restore.ts:281-288,
-            lambda-event-invoke-config-provider.ts:538-553, a disabled or
-            pending-deletion key, pipes/removal-restore.ts:176): the same
+            (stepfunctions/removal-restore.ts:215-222,
+            lambda-event-invoke-config-provider.ts:402-416, a disabled or
+            pending-deletion key, pipes/removal-restore.ts:116): the same
             send-nothing-and-warn arm.
             A Cloud Control property AWS cannot reset at all (#8039, a
             `refuse-cfn-fails` row) is outside the model: its revert keeps
@@ -240,13 +240,13 @@
           the declared config (FwdSends), so the next update turns the kept
           level off.
           The restored record's snapshot is re-read after the revert, only
-          when it has one (replay-observed-refresh.ts:115-122); P stays
+          when it has one (replay-observed-refresh.ts:52-59); P stays
           unsettled only if declared and not shown, or undeclared while the
           read still shows the forward value, not the snapshot
           (replay-revert.ts:912, #8464).
      ManualRollback  `cdkd rollback` after a `--no-rollback` failure replays
               the segment's completed op the same way; a plain `cdkd rollback`
-              does not replay a failed op (rollback/replay.ts:755 passes the
+              does not replay a failed op (rollback/replay.ts:556 passes the
               failed ops only under --revert-failed), so it is enabled only
               after failNoRb.
      Oob      an out-of-band change of the live value (drift).
@@ -279,9 +279,9 @@
    DecreaseStreamRetentionPeriod call, the stream kept 48 while the record
    said 24 -- DeclaredIsApplied.  The fix compares a declared value with the
    LIVE retention when the record omits it (one DescribeStreamSummary,
-   kinesis/update.ts:247-254), as CloudFormation does (A/B: 48, removed, 24
+   kinesis/update.ts:180-187), as CloudFormation does (A/B: 48, removed, 24
    -> 24).  A rollback revert over a failed record that omits P and left it
-   settled sends nothing (revertOverRemoval, kinesis/update.ts:247): the
+   settled sends nothing (revertOverRemoval, kinesis/update.ts:180): the
    failed deploy removed P and sent nothing, so AWS holds the pre-deploy
    value; an unsettled P still converges, against the live value.  (S3
    diffs record vs template and sends.)  Kinesis DesiredShardLevelMetrics
@@ -294,8 +294,8 @@
    PARITY CONFIG (not a finding): K2.cfg checks RollbackRestoresPreDeployStrict
    (no warned exemption).  Create at w, remove P under --no-rollback while a
    later resource fails (the rebuilt record has no snapshot,
-   update-in-place.ts:857, and the failure save drains nothing,
-   rollback-after-failure.ts:391), then declare v and fail with the automatic
+   update-in-place.ts:604, and the failure save drains nothing,
+   rollback-after-failure.ts:277), then declare v and fail with the automatic
    rollback: the restored record neither declares P nor has a snapshot, so the
    revert warns and v stays, not w.  CloudFormation rolls an UPDATE_FAILED
    stack's next failure back to the failed template, which omits P, and sends
@@ -314,7 +314,7 @@
    FIXED IN ITS PR (#8765; RX.cfg holds, RX-prefix.cfg is the witness with
    SkipUnsentReadd = FALSE): a Cloud Control keep-on-removal property (an
    `omitRemoval` row of cc-top-level-removals.ts, which the forward update
-   leaves out of its patch: cloud-control/update.ts:200) whose handler
+   leaves out of its patch: cloud-control/update.ts:186) whose handler
    refuses ANY re-send of P once created (ImmutableReadd: an RDS instance's
    restore input DBClusterSnapshotIdentifier, "Resource is immutable").  A
    template can then only keep or remove P (a changed P is a replacement,
@@ -322,7 +322,7 @@
    resource fails: the revert's desired side declares P, the failed side
    omits it, so the revert re-sent `add /P`; the handler refused it and the
    rollback failed -- RevertCompletes.  The fix (cc-kept-removal-revert.ts,
-   called at cloud-control/update.ts:229) leaves P out of the revert when
+   called at cloud-control/update.ts:214) leaves P out of the revert when
    the failed side omits it and left it settled: its deploy sent nothing,
    AWS holds the pre-deploy value, the record is restored only.  It is the
    Kinesis skip (LiveReadOnAbsent) on the Cloud Control route.
@@ -331,11 +331,11 @@
    right after a write may still show the old value.  Counterexample: an
    unsettled P (a deadline left the attempted w applied, the record keeps v's
    snapshot), a retry declaring v succeeds but AWS does not show v yet, so P
-   stays unsettled (update-in-place.ts:689) while the drain installs the
+   stays unsettled (update-in-place.ts:487) while the drain installs the
    reading w as the snapshot; the next template removes P and the retry
    converges to w, the failed attempt's value.  The code keeps P unsettled
    exactly because that reading is unproven, yet installs it.  Kinesis reads
-   after its own wait (waitForStreamActive, kinesis/update.ts:279), so on main
+   after its own wait (waitForStreamActive, kinesis/update.ts:212), so on main
    the shape needs a provider with a snapshot-restore arm whose update returns
    before AWS shows the value; the config shows read-after-write is
    load-bearing.
@@ -351,7 +351,7 @@
          `--no-rollback` failure supersedes it (#7524's StampSuperseded).
      A4  An out-of-band change happens only between commands.
      A5  ECS's "a snapshot without the member = the unconfigured cluster"
-         (cluster-rollback-restore.ts:63) is a snapshot holding Default.
+         (cluster-rollback-restore.ts:43) is a snapshot holding Default.
      A6  A readback always reports P and AWS is never mid-change at the next
          deploy: the code also keeps a name unsettled when it is moving or the
          read fails (unsettled-convergence.ts:551-553, :561-562), and refuses the update
@@ -367,7 +367,7 @@ Decl == IF DeclareDefault THEN Vals ELSE Vals \ {Default}
 Tmpl == Decl \cup {None}
 Rec(d, o, u) == [decl |-> d, obs |-> o, uns |-> u]
 \* LiveReadOnAbsent = FALSE (main before #7568): an absent previous side reads
-\* as AWS's default.  TRUE: the live value L (kinesis/update.ts:254).
+\* as AWS's default.  TRUE: the live value L (kinesis/update.ts:187).
 EffOld(d, L) == IF d # None THEN d ELSE IF LiveReadOnAbsent THEN L ELSE Default
 
 VARIABLES live, rec, phase, seg, n, oob, drift, preAttempt, ev
@@ -390,17 +390,17 @@ FwdTarget(t, r, L) ==
   ELSE IF r.obs # None THEN <<r.obs, FALSE>>          \* currentRecordObservedProperties
   ELSE <<None, TRUE>>                                 \* no usable reading: warn
 \* The previous side the provider compares the target with: the record's
-\* value, or (P unsettled) what AWS holds now (update-in-place.ts:325).
+\* value, or (P unsettled) what AWS holds now (update-in-place.ts:258).
 FwdOld(r, L) == IF r.uns THEN L ELSE EffOld(r.decl, L)
 \* LegacyLevelLess configs model the Step Functions provider, whose update
-\* sends every declared config with the definition (update.ts:83-109), so a
+\* sends every declared config with the definition (update.ts:58-84), so a
 \* declared value is sent even when the record already holds it.
 FwdSends(t, r, L) ==
   LET x == FwdTarget(t, r, L)[1] IN x # None /\ (LegacyLevelLess \/ x # FwdOld(r, L))
 
 \* ------------------------------------------------- the rollback revert
 RevTarget(prev, failedDecl, u) ==
-  \* removal-restore.ts:107-112: a level-less logging block (Default) prefers
+  \* stepfunctions/removal-restore.ts:73-80: a level-less logging block (Default) prefers
   \* the restored snapshot when usable.
   IF prev.decl # None
   THEN IF LevelLessPrefersSnapshot /\ prev.decl = Default /\ prev.obs # None
@@ -413,7 +413,7 @@ RevTarget(prev, failedDecl, u) ==
 \* Returns <<live after, warned, record after, refused>>.
 Revert(prev, failedDecl, u, cur) ==
   LET x == RevTarget(prev, failedDecl, u)
-      \* kinesis/update.ts:247 (revertOverRemoval): the failed record omits P
+      \* kinesis/update.ts:180 (revertOverRemoval): the failed record omits P
       \* and left it settled, so its deploy sent nothing for P.
       \* cc-kept-removal-revert.ts (#8765): the same skip on Cloud Control.
       skip == (LiveReadOnAbsent \/ SkipUnsentReadd) /\ prev.decl # None /\ failedDecl = None /\ ~u
@@ -429,7 +429,7 @@ Revert(prev, failedDecl, u, cur) ==
              ELSE prev.obs # None /\ failedDecl # None /\ after = failedDecl
                   /\ after # prev.obs
   IN <<after, x[2],
-       \* replay-observed-refresh.ts:122: re-read only a record that has a snapshot;
+       \* replay-observed-refresh.ts:59: re-read only a record that has a snapshot;
        \* an undeclared P kept unsettled keeps the restored snapshot's value
        \* (withUnprovenUnsettled, unsettled-convergence.ts, #8464).
        Rec(prev.decl,
@@ -492,12 +492,12 @@ Deploy(t, touched, out, applied, lagged) ==
           /\ lagged \in (IF Lag /\ sends THEN BOOLEAN ELSE {FALSE})
           /\ LET reading == IF lagged THEN L ELSE mid
                  stillUns == r.uns /\ t # None /\ reading # t
-                 built == Rec(t, None, stillUns)              \* update-in-place.ts:857
+                 built == Rec(t, None, stillUns)              \* update-in-place.ts:604
                  fwd == [base EXCEPT !.mid = mid, !.fwdDone = TRUE, !.fwdWarned = ft[2]]
              IN
              CASE out = "ok" ->
                     /\ live' = mid
-                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:775
+                    /\ rec' = [built EXCEPT !.obs = reading]  \* deploy-flow.ts:553
                     /\ drift' = Captured(built, mid)
                     /\ preAttempt' = IF stillUns THEN preAttempt ELSE None
                     /\ seg' = NoSeg

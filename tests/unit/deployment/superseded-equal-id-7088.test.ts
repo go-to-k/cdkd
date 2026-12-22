@@ -1,11 +1,3 @@
-/**
- * go-to-k/cdkd#7088: a replaced resource whose NEW copy carries the old
- * copy's physical id, while naming another resource (a stage moved to another
- * API: both are `prod`), is not "held" by the new record. When the old copy's
- * delete failed, the save dropped its superseded entry as held, and the old
- * stage was left in AWS untracked, although the warning said it was kept.
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
@@ -107,7 +99,6 @@ describe('a stage moved to another API whose old copy cannot be deleted stays re
     provider = {
       create: vi.fn(async () => ({ physicalId: 'prod', attributes: {} })),
       update: vi.fn(),
-      // The old stage on api-a: a base path mapping still uses it.
       delete: vi.fn(async (_logicalId: string, _physicalId: string, _type: string, props) => {
         if ((props as { RestApiId?: string }).RestApiId === 'api-a') {
           const error = new Error('Deleting stage prod failed. Please remove all base path mappings');
@@ -217,7 +208,6 @@ describe('namesSameResource and the holder checks (#7088)', () => {
   });
 
   it('two ingress records of one source are one rule, whatever rule ids they recorded', () => {
-    // AWS holds one rule per source; the old record's id may be dead.
     const rule = (id: string, cidr = '10.0.0.0/16') =>
       record(
         'sg-1|tcp|443|' + cidr,
@@ -257,12 +247,9 @@ describe('namesSameResource and the holder checks (#7088)', () => {
   });
 
   it("the entry's own row under another type is the other copy of a type change, no holder (#8674)", () => {
-    // A role swapped for a user of the same name: the replacement created one
-    // beside the other, so the row and the entry are two resources.
     const user = record('app-principal-01', 'AWS::IAM::User', { UserName: 'app-principal-01' });
     const role = record('app-principal-01', 'AWS::IAM::Role', { RoleName: 'app-principal-01' });
     expect(supersededHolderOf(kept('P', user), { P: role })).toBeUndefined();
-    // Another row of that type still holds it, as before.
     expect(supersededHolderOf(kept('P', user), { P: role, Q: role })).toBe(role);
   });
 
@@ -274,7 +261,6 @@ describe('namesSameResource and the holder checks (#7088)', () => {
       'api-a',
       'api-b',
     ]);
-    // The same stage re-recorded still replaces its entry.
     addSuperseded(host, kept('Stage', stageOn('api-a')));
     expect(supersededResourcesOf(host)).toHaveLength(2);
   });
@@ -299,8 +285,6 @@ describe('namesSameResource and the holder checks (#7088)', () => {
       supersededResourcesOf(supersededAfterRollback(base, {}, { Stage: stageOn('api-b') }))
     ).toHaveLength(1);
     expect(supersededAfterRollback(base, {}, { Stage: stageOn('api-a') }).supersededResources).toBeUndefined();
-    // go-to-k/cdkd#8842: for good. A later save of the same run, after the
-    // record moved on, must not list it again.
     expect(supersededAfterRollback(base, {}, { Stage: stageOn('api-b') }).supersededResources).toBeUndefined();
   });
 

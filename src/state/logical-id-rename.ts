@@ -10,7 +10,6 @@ export interface LogicalIdRename {
   to: string;
 }
 
-/** skippedOutputs is dropped, as by every writer that rebuilds state outside a deploy. */
 export function applyLogicalIdRenames(
   state: StackState,
   renames: readonly LogicalIdRename[],
@@ -241,7 +240,7 @@ export function removeMovedRecords(state: StackState, moves: readonly LogicalIdM
     }
     defineOwnKey(resources, logicalId, withoutDependencies(record, leavingIds));
   }
-  // Left behind, the entry would make this stack's next deploy delete the destination's resource.
+  // A left-behind superseded entry would make the next deploy delete the destination's resource.
   const carried = { ...state };
   dropHeldSuperseded(carried, state.resources);
   const { skippedOutputs: _dropped, ...rest } = carried;

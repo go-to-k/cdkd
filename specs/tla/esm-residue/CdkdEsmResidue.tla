@@ -40,11 +40,11 @@
      src/provisioning/cloud-control/sdk-pre-delete-steps.ts
 
    Code map:
-     DelEsm   delete.ts:206 noteMappingDeleteForRoles (registers the mapping
-              in its region, esm-role-interface-wait.ts:74), then
-              delete.ts:208 deleteWhenSettled (DeleteEventSourceMapping,
-              delete.ts:94), then (WaitGone)
-              delete.ts:220 waitForGoneAfterDelete until GetEventSourceMapping answers
+     DelEsm   delete.ts:161 noteMappingDeleteForRoles (registers the mapping
+              in its region, esm-role-interface-wait.ts:36), then
+              delete.ts:163 deleteWhenSettled (DeleteEventSourceMapping,
+              delete.ts:65), then (WaitGone)
+              delete.ts:166 waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
               so the cap (shared with the settle wait under an explicit
               --resource-timeout, goneWaitBudgetMs) is not modelled; past it
@@ -57,21 +57,21 @@
               pair in src/analyzer/implicit-delete-deps.ts:43 (Role after
               EventSourceMapping), so DelRole follows DelEsm in every pass.  The
               security group too; the order between the two is either.
-              With RoleWaitsEni, iam-role/delete.ts:187 waitForRoleMappingEnis
-              (esm-role-interface-wait.ts:260) first lists, in every region a mapping
+              With RoleWaitsEni, iam-role/delete.ts:143 waitForRoleMappingEnis
+              (esm-role-interface-wait.ts:179) first lists, in every region a mapping
               delete was recorded in, the interfaces whose
               RequesterId is `<role id>:eni-provisioning-session` until none is
               left, before the role is stripped (Lambda deletes them with the
-              role's policies).  Its cap (10 min, esm-role-interface-wait.ts:129;
+              role's policies).  Its cap (10 min, esm-role-interface-wait.ts:78;
               half an explicit --resource-timeout instead, #8731) outlasts the measured MSK
               release (~3.5 min), so it is not modelled, as WaitGone's is not;
               past it the role's delete warns and goes on (RoleWaitsEni = FALSE
               behaviour); a Ctrl-C throws, the role kept.
-     DelSg    security-group.ts:509 on "dependent object",
-              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:84
+     DelSg    security-group.ts:384 on "dependent object",
+              cleanupSecurityGroupLambdaEnis -> lambda-eni-cleanup.ts:50
               (CleanStranded: also an `available`, unattached interface made
-              by Lambda's provisioning session, lambda-eni-cleanup.ts:38),
-              then sleep and retry, SgBudget attempts (security-group.ts:466,
+              by Lambda's provisioning session, lambda-eni-cleanup.ts:22),
+              then sleep and retry, SgBudget attempts (security-group.ts:348,
               10 on main; 6 here covers 2 * Bound ticks of AWS windows).
               Assumed: that budget (~225 s of sleeps on main) outlasts the MSK
               late release (~210 s measured), a thin margin; an in-stack MSK

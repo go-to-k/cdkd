@@ -35,27 +35,27 @@
    CODE MAP (main):
      Update  one Cloud Control `update()` of R, desired d, from the record r:
        - the engine's convergence step (settleUnsettledPrevious,
-         unsettled-convergence.ts:134; update-in-place.ts:325,
-         replay-retry.ts:130): an unsettled P's previous side becomes what a
+         unsettled-convergence.ts:134; update-in-place.ts:258,
+         replay-retry.ts:98): an unsettled P's previous side becomes what a
          read of AWS returns (unsettled-convergence.ts:196).
        - P is sent when the previous side differs from d, or, Resend = TRUE
          (main), when P is unsettled and the desired side declares it: every
          patch gets an add of it, of its declared leaves when the read holds
-         members beside them (resender, unapplied-update.ts:248,
-         update.ts:260).  The previous side itself is left as it is.
-       - the read-back right after the call (update.ts:783) may lag
+         members beside them (resender, unapplied-update.ts:139,
+         update.ts:239).  The previous side itself is left as it is.
+       - the read-back right after the call (update.ts:654) may lag
          (`lagged`).  Detector: P was sent, the read shows the previous
          side's value and not d (a re-send included): the record
          keeps the previous side's value (withPreviousAtPaths,
-         unapplied-update.ts:143), for an unsettled P the record's own
+         unapplied-update.ts:74), for an unsettled P the record's own
          value rather than the read (recordedPreviousOf,
-         unapplied-update.ts:179, #8724; a value the record copied from
+         unapplied-update.ts:105, #8724; a value the record copied from
          an AWS read keeps the read: assumption A8).  MarkUnsettled = TRUE (main): the result
-         names P (`leftUnsettled`, update.ts:882), and the record marks it
-         (update-in-place.ts:702, :905; replay-retry.ts:609).
+         names P (`leftUnsettled`, update.ts:737), and the record marks it
+         (update-in-place.ts:500, :639; replay-retry.ts:336).
        - an already-unsettled P stays unsettled unless a read after the
          update shows d (unsettledAfterUpdate, unsettled-convergence.ts:477;
-         update-in-place.ts:689; the revert's withUnprovenUnsettled).
+         update-in-place.ts:487; the revert's withUnprovenUnsettled).
      Deploy  template t; R changes when t differs from the record or P is
        unsettled.  Outcomes: ok; failRb (a later resource fails, the
        automatic rollback reverts R's completed op); failNoRb (`--no-rollback`:
@@ -63,8 +63,8 @@
      Revert  (replay-revert.ts:849, desired = the restored record, previous
        side = the current record, unsettled = either record's names).  The
        plan first skips a record equal to the restored one as already done
-       (classify.ts:357); ClassifyGate = TRUE (main) keeps a record naming
-       unsettled properties in the revert (classify.ts:358), whether or not
+       (classify.ts:351); ClassifyGate = TRUE (main) keeps a record naming
+       unsettled properties in the revert (classify.ts:352), whether or not
        the restored record named them too: the forward update re-sent them.
      ManualRollback  `cdkd rollback` after failNoRb: the same Revert over the
        saved record.
@@ -108,7 +108,7 @@
          (late-apply-settle.ts, unit-tested branch by branch).  A write
          landing later than the window is outside the model.
      A4  `drift --revert` is outside the model: its update refuses an
-         unapplied member (update.ts:871) instead of keeping it.
+         unapplied member (update.ts:726) instead of keeping it.
      A6  DetectRemoval stays FALSE in LA.cfg (main): #7099's detector leaves
          a removal out, as CloudFormation keeps some removed values by design.
          #8493 (revert) and #8509 (deploy) confirm the re-add instead.
@@ -170,9 +170,9 @@
    DrainMark = TRUE (main): on the success path the drain names P unsettled
    when the update changed P (both sides declared, no removal), the previous
    snapshot held the previous record's value, and the read still shows that
-   snapshot and not d (observed-capture.ts:344; observed-capture-unapplied.ts:120,
-   :167).  A P the provider reports in transition is left unnamed
-   (`hide`, observed-capture-unapplied.ts:205).  A dropped write is modelled
+   snapshot and not d (observed-capture.ts:234; observed-capture-unapplied.ts:60,
+   :102).  A P the provider reports in transition is left unnamed
+   (`hide`, observed-capture-unapplied.ts:126).  A dropped write is modelled
    on the success path only: a failure saves no snapshot, so drift compares
    live against the record itself.  DR.cfg (an SDK route, no lag) holds
    RecordTruthful; DR-prefix.cfg (DrainMark FALSE) violates it: the update
@@ -181,10 +181,10 @@
    also an ADDED P (the previous record omits it).  DrainAdd = TRUE (main):
    the drain names an added P with no calibration step when the previous
    snapshot holds it (AWS's value before the add), the read still shows that
-   snapshot and not d (observed-capture-unapplied.ts:70, `isAdded`).  Vals
+   snapshot and not d (observed-capture-unapplied.ts:27, `isAdded`).  Vals
    here stand for numbers and booleans: the drain names an added P only when
-   its sent value is one (`unrespellable`, observed-capture-unapplied.ts:78,
-   :138), since AWS may hold an added string, object or list in a spelling the
+   its sent value is one (`unrespellable`, observed-capture-unapplied.ts:31,
+   :79), since AWS may hold an added string, object or list in a spelling the
    comparator does not equate; added keys of those types are outside DrainAdd
    (assumption).  DR-add.cfg
    (Drops = "any") holds RecordTruthful; DR-add-prefix.cfg (DrainAdd FALSE,
@@ -215,7 +215,7 @@ vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh>>
 Update(d, r, u, lagged, drop, vis, pend) ==
   LET settled == IF u THEN vis ELSE r.val                \* the convergence read
       \* The re-sender adds only a name the desired side declares: a removal
-      \* is sent only as the generator's `remove` (unapplied-update.ts:248).
+      \* is sent only as the generator's `remove` (unapplied-update.ts:139).
       sends == (Resend /\ u /\ d # Removed) \/ settled # d
       writes == sends /\ vis # d                          \* the handler's no-op
       \* #8610: a dropped write reports success and changes nothing.
@@ -223,7 +223,7 @@ Update(d, r, u, lagged, drop, vis, pend) ==
       pend1 == IF writes /\ ~drop /\ lagged THEN d
                ELSE IF writes /\ ~drop THEN None ELSE pend
       read == vis1                                       \* the read-back
-      \* Main's detector leaves a removal out (unapplied-update.ts:25);
+      \* Main's detector leaves a removal out (unapplied-update.ts:55);
       \* DetectRemoval = TRUE is assumption A6.
       flagged == Detect /\ (DetectRemoval \/ d # Removed) /\ sends /\ read = settled /\ read # d
       \* #8724: an unsettled P keeps the record's own value (recordedPreviousOf).
@@ -233,8 +233,8 @@ Update(d, r, u, lagged, drop, vis, pend) ==
   IN <<vis1, pend1, RecO(val1, uns1, read)>>
 
 \* Confirm = TRUE (main): an update re-sending an unsettled P (a revert, or the
-\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:255;
-\* update.ts:140): reads until P has shown d for a window longer than any
+\* next deploy) is confirmed (confirmLateApplyRevert, late-apply-settle.ts:156;
+\* update.ts:133): reads until P has shown d for a window longer than any
 \* landing (A5), re-sending after a landing.  It either ends with d held and
 \* nothing pending, or reaches its bound: a revert throws and the record keeps
 \* P unsettled; a deploy warns and records P unsettled (a value AWS never

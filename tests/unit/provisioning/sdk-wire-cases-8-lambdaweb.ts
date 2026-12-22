@@ -31,7 +31,7 @@ const BASE_IMAGE = `arn:aws:lambda:us-east-1:${ACCOUNT}:microvm-base-image:base`
 
 /**
  * GetMicrovmImage answers a built image, so the create / update wait
- * (`waitForTerminalState`, lambda-microvm-image-provider.ts:577-614) returns on
+ * (`waitForTerminalState`, lambda-microvm-image-provider.ts:556) returns on
  * its first poll.
  */
 function armImage(): void {
@@ -39,11 +39,11 @@ function armImage(): void {
 }
 
 const IMAGE_CREATE_REQUIRED = (key: string): Throw => ({
-  why: `${key} is required: create() refuses an image without it before any call (lambda-microvm-image-provider.ts:166-178)`,
+  why: `${key} is required: create() refuses an image without it before any call (lambda-microvm-image-provider.ts:146-157)`,
   says: /is required for MicroVM image/,
 });
 const IMAGE_UPDATE_REQUIRED = (key: string): Throw => ({
-  why: `${key} is required: an update that changes the build config refuses it before UpdateMicrovmImage (lambda-microvm-image-provider.ts:325-335)`,
+  why: `${key} is required: an update that changes the build config refuses it before UpdateMicrovmImage (lambda-microvm-image-provider.ts:256-264)`,
   says: /are required to update MicroVM image/,
 });
 
@@ -138,7 +138,7 @@ const IMAGE_CASE: TypeCase = {
     },
     {
       // `Logging` is a union: `Disabled: true` wins over `CloudWatch`
-      // (lambda-microvm-image-provider.ts:825-836), so it rides alone.
+      // (lambda-microvm-image-provider.ts:671-678), so it rides alone.
       name: 'logging disabled',
       bag: { ...IMAGE_REQUIRED, Logging: { Disabled: true } },
       expectedRemovalThrows: IMAGE_REQUIRED_THROWS,
@@ -154,7 +154,7 @@ const ENDPOINT_ARN = `${WEB_FN_ARN}/endpoint/ep`;
 /**
  * GetWebFunctionEndpoint answers a settled endpoint reporting the weights the
  * last UpdateWebFunctionEndpoint sent, so the update wait (`waitForSettled`,
- * lambda-web-function-endpoint-provider.ts:544-614, which compares the sent
+ * lambda-web-function-endpoint-provider.ts:555, which compares the sent
  * weights with the read) returns on its first poll.
  */
 function armEndpoint(): void {
@@ -173,15 +173,15 @@ function armEndpoint(): void {
 }
 
 const ENDPOINT_CREATE_REQUIRED: Throw = {
-  why: 'a required string member: create() refuses an endpoint without it before any call (lambda-web-function-endpoint-provider.ts:128-139)',
+  why: 'a required string member: create() refuses an endpoint without it before any call (lambda-web-function-endpoint-provider.ts:121-142)',
   says: /must be a non-empty string/,
 };
 const WEIGHTS_REQUIRED: Throw = {
-  why: 'update() refuses a template without RevisionWeights: AWS keeps routing to the current revisions when they are not sent (lambda-web-function-endpoint-provider.ts:260-272)',
+  why: 'update() refuses a template without RevisionWeights: AWS keeps routing to the current revisions when they are not sent (lambda-web-function-endpoint-provider.ts:273)',
   says: /RevisionWeights is required/,
 };
 const WEIGHT_MEMBER_REFUSED: Throw = {
-  why: 'a RevisionWeights entry without its RevisionId or Weight is refused on every path before any call: it decides where traffic goes (lambda-web-function-endpoint-provider.ts:708-722)',
+  why: 'a RevisionWeights entry without its RevisionId or Weight is refused on every path before any call: it decides where traffic goes (lambda-web-function-endpoint-provider.ts:694)',
   says: /RevisionWeights\[\d\]\.(RevisionId must be a string|Weight must be an integer)/,
 };
 
@@ -192,7 +192,7 @@ const ENDPOINT_CASE: TypeCase = {
   createOnly: createOnlyOf('AWS::Lambda::WebFunctionEndpoint'),
   arm: () => armEndpoint(),
   // Not a gap: update() never reads previousProperties
-  // (lambda-web-function-endpoint-provider.ts:223) and sends the whole desired
+  // (lambda-web-function-endpoint-provider.ts:199) and sends the whole desired
   // config, an absent optional member sent cleared (:249-296). With `prev`
   // unread, the update-remove probe cannot tell a clear from a member left
   // live: the clears themselves are pinned in
@@ -201,7 +201,7 @@ const ENDPOINT_CASE: TypeCase = {
   wholeFromNext: {
     keys: (key) => key !== 'AuthType',
     reason:
-      'update() never reads previousProperties and sends the whole desired config, an absent optional member cleared (lambda-web-function-endpoint-provider.ts:223, 249-296; clears pinned in lambda-web-function-providers.test.ts)',
+      'update() never reads previousProperties and sends the whole desired config, an absent optional member cleared (lambda-web-function-endpoint-provider.ts:199, 224-265; clears pinned in lambda-web-function-providers.test.ts)',
   },
   exempt: {},
   targets: [
@@ -231,7 +231,7 @@ const ENDPOINT_CASE: TypeCase = {
       },
       expectedSilent: {
         // Not a deployable template: create() refuses a missing AuthType
-        // (lambda-web-function-endpoint-provider.ts:131-139), and update()
+        // (lambda-web-function-endpoint-provider.ts:112-119), and update()
         // sends it only when declared (:256-257), so a removal keeps the live
         // value rather than clearing it.
         'update-remove:AuthType':
@@ -263,7 +263,7 @@ const REVISION_ARN = `${WEB_FN_ARN}/revision/rev-1`;
 
 /**
  * The revision's `update()` always refuses (an immutable resource with no
- * update API, lambda-web-function-revision-provider.ts:300-325), and every
+ * update API, lambda-web-function-revision-provider.ts:246-271), and every
  * handled property is create-only, so the engine replaces on any change and
  * the bag probes skip every update comparison. Only the harness's no-op
  * `settled` update would reach it: the case's provider answers that one in
@@ -286,7 +286,7 @@ function armRevision(): void {
 }
 
 const REVISION_REFUSED = (member: string, says: RegExp): Throw => ({
-  why: `${member} is required: create() refuses a revision without it before any call (lambda-web-function-revision-provider.ts:489-507)`,
+  why: `${member} is required: create() refuses a revision without it before any call (lambda-web-function-revision-provider.ts:416-434)`,
   says,
 });
 const S3_OBJECT_REQUIRED = REVISION_REFUSED(

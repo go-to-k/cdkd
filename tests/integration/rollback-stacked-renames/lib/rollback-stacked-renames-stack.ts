@@ -4,17 +4,6 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
-/**
- * Issue #8842: two `--no-rollback` failures in a row rename the same
- * resources (a -> b -> c), and one `cdkd rollback` undoes both.
- *
- * - `CDKD_TEST_SUFFIX` (`a` / `b` / `c`): the suffix of the queue, topic and
- *   rule names, each a create-first replacement whose id is its name;
- * - the subscription's `Endpoint` follows the queue, so it is replaced too,
- *   and AWS mints its id: a re-created one never gets its old id back;
- * - `CDKD_TEST_FAIL=1`: a queue AWS refuses (retention out of range), created
- *   after the rest.
- */
 export class RollbackStackedRenamesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

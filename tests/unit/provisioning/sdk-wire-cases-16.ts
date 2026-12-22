@@ -439,7 +439,7 @@ const TABLE_CASE: TypeCase = {
           says: /enables TimeToLive without an AttributeName/,
         }),
         ...each(['create', 'update-remove'], 'StreamSpecification.ResourcePolicy.PolicyDocument', {
-          why: 'a StreamSpecification.ResourcePolicy without its PolicyDocument is refused before any call (dynamodb-stream-members.ts:85-90)',
+          why: 'a StreamSpecification.ResourcePolicy without its PolicyDocument is refused before any call (dynamodb-stream-members.ts:50-55)',
           says: /PolicyDocument is required when StreamSpecification\.ResourcePolicy is declared/,
         }),
       },
@@ -469,7 +469,7 @@ const TABLE_CASE: TypeCase = {
             ['create', 'update-remove'].map((d) => [
               `${d}:StreamSpecification.Tags.${i}.Key`,
               {
-                why: 'a StreamSpecification.Tags entry without its Key is refused before any call (dynamodb-stream-members.ts:120-126)',
+                why: 'a StreamSpecification.Tags entry without its Key is refused before any call (dynamodb-stream-members.ts:74-80)',
                 says: new RegExp(`StreamSpecification\\.Tags\\[${i}\\]\\.Key is required`),
               },
             ])

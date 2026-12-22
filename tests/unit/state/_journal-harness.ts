@@ -467,7 +467,7 @@ async function deploy(world: World, proc: RunProc, cmd: Extract<Cmd, { kind: 'de
   const backend = backendFor(world, proc);
   const save = backend.saveState.bind(backend);
   backend.saveState = ((...args: Parameters<S3StateBackend['saveState']>) => {
-    // The success save (deploy-flow.ts:845) is the one that defers its cleanup.
+    // The success save (deploy-flow.ts:590) is the one that defers its cleanup.
     if (args[3]?.deferCleanup !== undefined) proc.finalSave = true;
     return save(...args);
   }) as S3StateBackend['saveState'];

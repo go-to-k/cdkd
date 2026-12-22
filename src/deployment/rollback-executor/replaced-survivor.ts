@@ -1,7 +1,4 @@
-/**
- * Only RESOURCE_NOT_FOUND proves gone; an empty bag proves nothing, as some providers answer {}
- * without reading AWS.
- */
+/** Only RESOURCE_NOT_FOUND proves gone: some providers answer {} without reading AWS. */
 import { isDeleteStarted, isRefusedByName } from '../../provisioning/delete-started.js';
 import { RESOURCE_NOT_FOUND, type SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
@@ -16,8 +13,8 @@ import { recordedIdentityId } from '../../provisioning/recorded-identity.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
- * A delete that already stripped the resource (markDeleteStarted) is 'unconfirmed': never re-adopt
- * what survives.
+ * A delete that already started stripping the resource is 'unconfirmed': never re-adopt what
+ * survives.
  */
 export function replacedDeleteFailureVerdict(error: unknown): 'kept' | 'unconfirmed' {
   if (isDeleteStarted(error)) return 'unconfirmed';
@@ -55,8 +52,8 @@ export function isForeignSurvivor(
 export type ForeignSurvivorVerdict = Extract<ReplacedSurvivorVerdict, `foreign${string}`>;
 
 /**
- * Value: the only region where an S3 bucket's CreationDate changes solely on re-create; elsewhere
- * config writes move it.
+ * us-east-1 is the only region where a bucket's CreationDate changes solely on re-create;
+ * elsewhere config writes move it.
  */
 export const SURVIVOR_LIVE_READ_TYPES: Readonly<Record<string, string>> = {
   'AWS::S3::Bucket': 'us-east-1',
@@ -89,7 +86,10 @@ export async function readDeferralIdentity(
   }
 }
 
-/** Not `verifiable`: never recorded, since a later delete by name could hit another owner's copy. */
+/**
+ * Never record a copy that is not `verifiable`: a later delete by name could hit another owner's
+ * copy.
+ */
 export async function keptCopyIdentity(
   ctx: Pick<RollbackExecutorContext, 'providerRegistry' | 'region'>,
   type: string,
@@ -263,8 +263,7 @@ async function holderVerdict(
     withReplayDeletePrinting(s, () => liveSurvivorRead(s.ctx, oldType, physicalId));
   const snapshot = s.ctx.survivorIdentities?.get(survivorKey(oldType, physicalId));
   const verdict = judgeHolder(s, oldType, existence, snapshot ?? (await live()), snapshot);
-  // Re-read before any verdict that may re-adopt, 'unknown' and 'unreadable' included: the holder
-  // may have changed since the snapshot.
+  // Re-read before any verdict that may re-adopt: the holder may have changed since the snapshot.
   if (
     snapshot === undefined ||
     (verdict !== 'exists' && verdict !== 'unknown' && verdict !== 'unreadable')
@@ -353,7 +352,7 @@ function recordedIdentityValue(
 ): { kind: 'no-attribute' | 'not-recorded' } | { kind: 'held'; key: string } {
   if (!Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, oldType)) return { kind: 'no-attribute' };
   const key = SURVIVOR_IDENTITY_ATTRIBUTES[oldType]!;
-  // A journal can carry attributes: null, and this runs outside the read's try.
+  // A journal can carry `attributes: null`, and this runs outside the read's try.
   const value =
     typeof attributes === 'object' && attributes !== null && Object.hasOwn(attributes, key)
       ? attributes[key]

@@ -69,7 +69,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     stackName,
     orphanLogicalIds,
   } = ctx;
-  // What an earlier, stopped run moved: the replay reads it, so the plan does.
   const moves: RevisionMoves = new Map();
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
@@ -197,7 +196,7 @@ export async function previewNestedChildRevert(
 }
 
 /**
- * Must agree with snapshotNote (same predicate and route), or the plan label and previewed state
+ * Must use the same predicate and route as snapshotNote, or the plan label and previewed state
  * disagree.
  */
 export function planItemWillBeRefused(

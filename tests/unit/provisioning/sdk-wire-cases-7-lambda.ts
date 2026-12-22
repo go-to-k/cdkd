@@ -319,7 +319,7 @@ const FUNCTION_CASE: TypeCase = {
 
 /**
  * The layer version's `update()` always refuses (an immutable resource: no
- * UpdateLayerVersion API, lambda-layer-provider.ts:410-437), and every handled
+ * UpdateLayerVersion API, lambda-layer-provider.ts:304-309), and every handled
  * property is create-only, so the engine replaces on any change and the bag
  * probes skip every update comparison. Only the harness's no-op `settled`
  * update would reach it: the case's provider answers that one in place, and
