@@ -11,6 +11,7 @@ import type { UpdateContext } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
+import { coerceCfnBoolean } from '../config-shape.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
@@ -37,9 +38,7 @@ function withBooleanFlags(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, member]) => [
       key,
-      key === 'IsValueSecret' && (member === 'true' || member === 'false')
-        ? member === 'true'
-        : withBooleanFlags(member),
+      key === 'IsValueSecret' ? (coerceCfnBoolean(member) ?? member) : withBooleanFlags(member),
     ])
   );
 }

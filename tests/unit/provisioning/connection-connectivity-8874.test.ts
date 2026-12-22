@@ -184,7 +184,7 @@ describe('removing a connection private endpoint (#8874)', () => {
     expect(live).not.toHaveProperty(PROPERTY);
   });
 
-  it.each([['true', true], ['false', false], [true, true]])(
+  it.each([['true', true], ['false', false], ['True', true], [true, true]])(
     'sends IsValueSecret %j as the boolean the API takes',
     async (flag, want) => {
       const desired = { ...base, AuthParameters: auth(flag) };
