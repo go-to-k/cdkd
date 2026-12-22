@@ -140,8 +140,8 @@ export async function clearConnectionConnectivity(input: {
     client.destroy();
   }
   throwIfDeadlineExpired();
-  // This call or an earlier attempt's removed the key too, and Cloud Control rejects removing
-  // what its model lacks.
+  // This call or an earlier attempt's removed the key too, and a patch may not remove
+  // what the model lacks.
   const done = patch.filter(
     (op) => op.op === 'remove' && (op.path === PATH || (keyGone && op.path === KEY_PATH))
   );

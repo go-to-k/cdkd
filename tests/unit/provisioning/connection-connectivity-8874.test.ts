@@ -262,7 +262,7 @@ describe('removing a connection private endpoint (#8874)', () => {
     const { error } = await update(base, { ...previous, KmsKeyIdentifier: 'key-1' });
     expect(error).toBeUndefined();
     expect(calls('UpdateConnectionCommand')[0].input.KmsKeyIdentifier).toBe('');
-    // Cloud Control's model no longer holds it, so a second removal would fail.
+    // Cloud Control's model no longer holds it, so it is not removed twice.
     expect(patches().flat().map((op) => op.path)).not.toContain('/KmsKeyIdentifier');
   });
 
