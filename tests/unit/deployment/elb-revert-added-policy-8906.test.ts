@@ -135,6 +135,17 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
     );
   });
 
+  it('detaches a side-only name the record declares under a stickiness key', () => {
+    const previous = { ...V1, LBCookieStickinessPolicy: [{ PolicyName: 'st9', CookieExpirationPeriod: '60' }] };
+    const attached: ClassicElbAttachments = {
+      ...live(['st', 'st9'], '60'),
+      listener: new Map([['80', ['st', 'st9']]]),
+    };
+    expect(planClassicElbDetaches(previous, V1, attached, sides)).toContainEqual(
+      expect.objectContaining({ kind: 'listener', port: '80', drop: ['st9'] })
+    );
+  });
+
   it('leaves attached a same-name policy AWS holds with another definition', () => {
     const attached: ClassicElbAttachments = {
       ...live(['st', 'st9'], '60'),
@@ -212,10 +223,11 @@ describe('ownedForwardSide', () => {
     });
   });
 
-  it('drops every policy the record lacks but keeps attachments when there is no pre-deploy read', () => {
-    expect(ownedForwardSide(ATTEMPTED, V1, undefined)).toEqual({
+  it('keeps only what the record owns when there is no pre-deploy read', () => {
+    const forward = { ...ATTEMPTED, Listeners: [{ ...LISTENER, PolicyNames: ['st', 'x'] }] };
+    expect(ownedForwardSide(forward, V1, undefined)).toEqual({
       Policies: [PP, ST],
-      Listeners: [{ ...LISTENER, PolicyNames: ['nopolicy'] }],
+      Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
     });
   });
 });

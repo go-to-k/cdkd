@@ -323,10 +323,7 @@ function sideOnlyTwins(
   live: ClassicElbAttachments,
   sides: readonly Bag[] | undefined
 ): Set<string> {
-  const known = new Set([
-    ...declaredPolicies(previous).keys(),
-    ...declaredPolicies(desired).keys(),
-  ]);
+  const known = new Set([...managedNames(previous), ...managedNames(desired)]);
   const out = new Set<string>();
   for (const side of sides ?? []) {
     for (const [name, policy] of declaredPolicies(side)) {
