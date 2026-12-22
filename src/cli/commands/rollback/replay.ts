@@ -429,6 +429,7 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         logger: logger.child('rollback'),
         stackName,
         region,
+        dropped: [baseState, supersededHost, { orphans: mintedOrphans }],
       }),
       foreignHolder: makeForeignHolderScan(setup.stateBackend)({ stackName, region }),
       importedProducerRegions: producerRegionsFromState(baseState),

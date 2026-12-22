@@ -34,7 +34,7 @@ import {
   type StackState,
   hasReasonlessBaselineRefusal,
 } from '../../types/state.js';
-import type { OtherStackMembers } from '../other-stack-members.js';
+import type { DroppedRecords, OtherStackMembers } from '../other-stack-members.js';
 import { hasAddressablePhysicalId } from '../../state/malformed-resources-bag.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
@@ -201,7 +201,8 @@ export class ObservedCapture {
 
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
-    previous: Readonly<Record<string, ResourceState>>
+    previous: Readonly<Record<string, ResourceState>>,
+    dropped?: DroppedRecords
   ): Promise<number> {
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
@@ -252,7 +253,8 @@ export class ObservedCapture {
                 createUnionSecretMasker([
                   this.deps.printingSecretsFor(logicalId),
                   this.deps.fingerprintNoEchoValues(),
-                ])
+                ]),
+              dropped
             ));
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
           await installExpectedBaseline(

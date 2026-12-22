@@ -558,7 +558,11 @@ export async function doDeployWithPrefetch(
     } catch {
       // Best-effort: never block the save.
     }
-    await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources);
+    await engine.observedCapture.drainObservedCaptures(
+      newState.resources,
+      currentState.resources,
+      currentState
+    );
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,

@@ -77,7 +77,10 @@ export async function withRefreshedObservedBaseline(
   // The record being restored must stand for its own id, not the failed deploy's record still held
   // there.
   const readContext = buildReadCurrentStateContext(
-    { resources: { ...refresh.stateResources, [refresh.op.logicalId]: record } },
+    {
+      ...refresh.otherStacks?.droppedRecords(),
+      resources: { ...refresh.stateResources, [refresh.op.logicalId]: record },
+    },
     refresh.op.logicalId
   );
   let observed: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined;

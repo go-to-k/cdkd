@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { rollbackExecutorContext } from '../../../src/deployment/deploy-engine/rollback/context.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
-import { OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
+import { type DroppedRecords, OtherStackMembers } from '../../../src/deployment/other-stack-members.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
@@ -31,18 +31,21 @@ let unreadable: boolean;
 const listStacks = vi.fn();
 const getState = vi.fn();
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+let dropped: DroppedRecords;
 const lookup = (): OtherStackMembers =>
   new OtherStackMembers({
     stateBackend: { listStacks, getState } as never,
     logger,
     stackName: 'Mine',
     region: REGION,
+    dropped: [dropped],
   });
 const warned = (): string => JSON.stringify(logger.warn.mock.calls);
 
 beforeEach(() => {
   vi.clearAllMocks();
   others = {};
+  dropped = {};
   unreadable = false;
   listStacks.mockImplementation(async () =>
     ['Mine', ...Object.keys(others)].map((stackName) => ({ stackName, region: REGION }))
@@ -98,7 +101,7 @@ const PATHS: Record<string, Path> = {
       s.parent.properties,
       { afterOwnWrite: true }
     );
-    await capture.drainObservedCaptures(now, before);
+    await capture.drainObservedCaptures(now, before, dropped);
     return now.Parent.observedProperties!;
   },
   'a masked-baseline re-capture': async (s, previous = {}, using = lookup()) => {
@@ -107,7 +110,7 @@ const PATHS: Record<string, Path> = {
     const read = structuredClone(s.live);
     capture.recapturedBaselines.set(read, previous);
     capture.observedCaptureTasks.set('Parent', Promise.resolve(read));
-    await capture.drainObservedCaptures(before, before);
+    await capture.drainObservedCaptures(before, before, dropped);
     return before.Parent.observedProperties;
   },
   'a rollback': async (s, previous = {}, using = lookup()) => {
@@ -169,6 +172,18 @@ describe.each(Object.entries(PATHS))('%s', (label, run) => {
   it.each(Object.keys(CASES))('asks nothing about the member of a redacted record of this stack: %s', async (pair) => {
     const s = scenario(pair);
     s.beside['Child'] = others['Other']!.resources['Child']!;
+    await run(s, s.clean);
+    expect(listStacks).not.toHaveBeenCalled();
+    expect(getState).not.toHaveBeenCalled();
+  });
+
+  it.each(
+    (['orphans', 'supersededResources'] as const).flatMap((list) =>
+      Object.keys(CASES).map((pair) => [list, pair] as const)
+    )
+  )('asks nothing about the member of a redacted record of this stack kept in %s: %s', async (list, pair) => {
+    const s = scenario(pair);
+    dropped = { [list]: [{ logicalId: 'Child', state: others['Other']!.resources['Child']! }] };
     await run(s, s.clean);
     expect(listStacks).not.toHaveBeenCalled();
     expect(getState).not.toHaveBeenCalled();
@@ -395,7 +410,40 @@ describe('wiring', () => {
     for (const { f, text } of calls) expect(text, f).toContain('otherStacks: ctx.otherStacks');
     const contexts = sources.filter(({ text }) => /(: RollbackExecutorContext = \{|\): RollbackExecutorContext \{)/.test(text));
     expect(contexts).toHaveLength(3);
-    for (const { f, text } of contexts) expect(text, f).toContain('otherStacks: new OtherStackMembers(');
+    for (const { f, text } of contexts) {
+      expect(text, f).toMatch(/otherStacks: new OtherStackMembers\(\{[^}]*dropped: \[(previousState|baseState|base)\b/);
+    }
+  });
+
+  it('sees a record this run drops after the lookup was built', () => {
+    const minted: NonNullable<DroppedRecords['orphans']> = [];
+    const host: DroppedRecords = {};
+    const others = new OtherStackMembers({
+      stateBackend: {} as never,
+      logger,
+      stackName: 'Mine',
+      region: REGION,
+      dropped: [host, { orphans: minted }],
+    });
+    expect(others.droppedRecords()).toEqual({ orphans: [], supersededResources: [] });
+    minted.push({ logicalId: 'Late' } as never);
+    host.supersededResources = [{ logicalId: 'Old' } as never];
+    expect(others.droppedRecords()).toEqual({
+      orphans: [{ logicalId: 'Late' }],
+      supersededResources: [{ logicalId: 'Old' }],
+    });
+  });
+
+  it('gives an automatic rollback the records it drops itself', () => {
+    const { text } = sources.find(({ f }) => f.endsWith('rollback/perform.ts'))!;
+    expect(text).toMatch(/previousState, stackName, \[\s*supersededHost,\s*\{ orphans: mintedOrphans \}/);
+    expect(text.match(/^\s+onOrphan,$/gm)).toHaveLength(3);
+  });
+
+  it('gives both drains of a deploy the state that holds the dropped records', () => {
+    const drains = sources.flatMap(({ text }) => [...text.matchAll(/\.drainObservedCaptures\(([^)]*)\)/g)]);
+    expect(drains).toHaveLength(2);
+    for (const [, args] of drains) expect(args!.replace(/\s+/g, ' ')).toMatch(/currentState\.resources, currentState $/);
   });
 
   it('gives a deploy its automatic rollback the other stacks', () => {

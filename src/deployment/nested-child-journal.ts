@@ -631,6 +631,7 @@ export async function revertNestedChildFromJournal(args: {
         logger,
         stackName: childStackName,
         region,
+        dropped: [base, supersededHost, { orphans: mintedOrphans }],
       }),
       maskStackSecretNames: stackSecretNamesMasker(stateResources, undefined),
     };

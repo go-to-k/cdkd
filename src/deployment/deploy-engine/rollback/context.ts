@@ -8,7 +8,7 @@ import {
 import { type RollbackExecutorContext, producerRegionsFromState } from '../../rollback-executor.js';
 import { maskEventTextWithBoundBags } from '../../secret-name-needles.js';
 import { stackSecretNameMasker } from '../masking.js';
-import { OtherStackMembers } from '../../other-stack-members.js';
+import { type DroppedRecords, OtherStackMembers } from '../../other-stack-members.js';
 import type { RollbackDeps } from './deps.js';
 
 /** A nested child names no command: a stack-less `cdkd rollback` resolves to the top-level stack. */
@@ -24,7 +24,8 @@ export function recoveryHint(deps: RollbackDeps, topLevel: string): string {
 export function rollbackExecutorContext(
   deps: RollbackDeps,
   previousState: StackState,
-  stackName: string
+  stackName: string,
+  droppedByThisRun: readonly DroppedRecords[] = []
 ): RollbackExecutorContext {
   const producerRegions = producerRegionEvidence(deps, previousState);
   return {
@@ -40,6 +41,7 @@ export function rollbackExecutorContext(
       logger: deps.logger,
       stackName,
       region: deps.stackRegion,
+      dropped: [previousState, ...droppedByThisRun],
     }),
     ...(deps.options.parentStackInfo && { nestedChildStack: stackName }),
     logOnlyNeedlesFor: (logicalId) => deps.secretsRun().perResourceSecrets.get(logicalId),

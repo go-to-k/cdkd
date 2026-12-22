@@ -7,7 +7,7 @@ import {
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import type { Logger } from '../types/config.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
-import type { ResourceState } from '../types/state.js';
+import type { ResourceState, StackState } from '../types/state.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../utils/display-safe.js';
 import {
@@ -28,7 +28,11 @@ interface OtherStackMembersDeps {
   logger: Pick<Logger, 'warn'>;
   stackName: string;
   region: string;
+  /** What holds this stack's dropped records during a rollback; a deploy passes its state. */
+  dropped?: ReadonlyArray<DroppedRecords>;
 }
+
+export type DroppedRecords = Partial<Pick<StackState, 'orphans' | 'supersededResources'>>;
 
 interface Reading {
   logicalId: string;
@@ -75,6 +79,20 @@ export class OtherStackMembers {
     this.deps = deps;
   }
 
+  /** This stack's records no longer managed, whose AWS side may still write into a parent. */
+  droppedRecords(): DroppedRecords {
+    const hosts = this.deps.dropped ?? [];
+    const all = <T>(list: (host: DroppedRecords) => readonly T[] | undefined): T[] =>
+      hosts.flatMap((host) => {
+        const rows = list(host);
+        return Array.isArray(rows) ? (rows as T[]) : [];
+      });
+    return {
+      orphans: all((host) => host.orphans),
+      supersededResources: all((host) => host.supersededResources),
+    };
+  }
+
   /** The top-level keys whose new members nothing in this stack accounts for. No call is made. */
   unexplainedKeysOf(reading: Omit<Reading, 'logicalId' | 'mask'>): string[] {
     const { record, readback, previous } = reading;
@@ -110,7 +128,8 @@ export class OtherStackMembers {
     baseline: Bag,
     resources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
-    masker: () => (text: string) => string
+    masker: () => (text: string) => string,
+    dropped?: DroppedRecords
   ): Promise<Bag> {
     const record = resources[logicalId]!;
     const before = previous[logicalId];
@@ -121,8 +140,10 @@ export class OtherStackMembers {
       readback: baseline,
       previous: before.observedProperties,
       siblings: () =>
-        buildReadCurrentStateContext({ resources: { ...previous, ...resources } }, logicalId)
-          .siblings,
+        buildReadCurrentStateContext(
+          { ...dropped, resources: { ...previous, ...resources } },
+          logicalId
+        ).siblings,
       mask: (text) => masker()(text),
     });
   }
