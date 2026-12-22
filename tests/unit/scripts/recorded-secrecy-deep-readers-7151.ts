@@ -469,4 +469,12 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "a hit fails safe at every caller (skips the delete naming fields only, leaves an SG rule's identity unknown, skips a scale-to-0); a wider `masked` would skip work on a real address",
   },
+  "src/state/unsettled-properties.ts#isUsableAttemptedName#mentionsDynamicReference(name)": {
+    count: 1,
+    why: "go-to-k/cdkd#8894: asks whether a name can address an item (an index of a scaling target, a tag key): a hit skips the name, so nothing is sent or recorded for it; it never unmasks or prints a value",
+  },
+  "src/state/unsettled-properties.ts#isUsableAttemptedName#mentionsMask(name)": {
+    count: 1,
+    why: "go-to-k/cdkd#8894: asks whether a name can address an item (an index of a scaling target, a tag key): a hit skips the name, so nothing is sent or recorded for it; it never unmasks or prints a value",
+  },
 };
