@@ -605,31 +605,37 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
-    _resourceType: string
+    _resourceType: string,
+    properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    const found = await this.findAccessKey(physicalId);
+    const found = await this.findAccessKey(physicalId, recordedOwner(properties));
     if (found === undefined || found === RESOURCE_NOT_FOUND) return found;
     const result: Record<string, unknown> = { UserName: found.userName };
     if (found.status !== undefined) result['Status'] = found.status;
     return result;
   }
 
+  /** GetAccessKeyLastUsed answers AccessDenied, not NoSuchEntity, for an unknown key id. */
   private async findAccessKey(
-    accessKeyId: string
+    accessKeyId: string,
+    recordedUserName?: string
   ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
-    let userName: string | undefined;
-    try {
-      const lastUsed = await this.iamClient.send(
-        new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
-      );
-      userName = lastUsed.UserName;
-    } catch (err) {
-      if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
-      throw err;
+    let userName = recordedUserName;
+    if (userName === undefined) {
+      try {
+        const lastUsed = await this.iamClient.send(
+          new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
+        );
+        userName = lastUsed.UserName;
+      } catch (err) {
+        if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+        throw err;
+      }
+      if (!userName) return undefined;
     }
-    if (!userName) return undefined;
 
     let marker: string | undefined;
+    let firstPage = true;
     do {
       let page;
       try {
@@ -637,13 +643,16 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           new ListAccessKeysCommand({ UserName: userName, ...(marker && { Marker: marker }) })
         );
       } catch (err) {
-        if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+        // A user gone after the first page leaves the listing incomplete.
+        if (firstPage && err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
         throw err;
       }
+      firstPage = false;
       for (const key of page.AccessKeyMetadata ?? []) {
         if (key.AccessKeyId === accessKeyId) return { userName, status: key.Status };
       }
       marker = page.IsTruncated ? page.Marker : undefined;
+      if (page.IsTruncated && !marker) return undefined;
     } while (marker);
     return RESOURCE_NOT_FOUND;
   }
@@ -681,19 +690,19 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
-    try {
-      await this.iamClient.send(
-        new GetAccessKeyLastUsedCommand({ AccessKeyId: input.knownPhysicalId })
-      );
-      return {
-        physicalId: input.knownPhysicalId,
-        attributes: { Id: input.knownPhysicalId },
-      };
-    } catch (err) {
-      if (err instanceof NoSuchEntityException) return null;
-      throw err;
-    }
+    const found = await this.findAccessKey(input.knownPhysicalId, recordedOwner(input.properties));
+    if (found === RESOURCE_NOT_FOUND) return null;
+    return {
+      physicalId: input.knownPhysicalId,
+      attributes: { Id: input.knownPhysicalId },
+    };
   }
+}
+
+/** IAM user names are 1-64 of [\w+=,.@-]; anything else (a redaction, an intrinsic) names no user. */
+function recordedOwner(properties: Record<string, unknown> | undefined): string | undefined {
+  const userName = properties?.['UserName'];
+  return typeof userName === 'string' && /^[\w+=,.@-]{1,64}$/.test(userName) ? userName : undefined;
 }
 
 const ACCESS_KEY_READBACK_KEYS = ['Status', 'UserName'] as const;

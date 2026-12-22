@@ -43,6 +43,7 @@ import {
 import { findSdkUnwiredProperties } from '../../../../src/provisioning/property-coverage.js';
 import { ProvisioningError } from '../../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
+import { resourceGone, setGoneRereadDelayMs } from '../../../../src/deployment/held-copy-gone.js';
 
 const TYPE = 'AWS::IAM::AccessKey';
 const KEY_ID = 'AKIAIOSFODNN7EXAMPLE';
@@ -408,6 +409,104 @@ describe('IAMAccessKeyProvider', () => {
       mockSend.mockResolvedValueOnce({ UserName: 'ci-user' }).mockRejectedValueOnce(notFound());
       await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).resolves.toBe(RESOURCE_NOT_FOUND);
     });
+
+    it('lists the recorded user directly: a key absent from the complete listing is gone', async () => {
+      mockSend
+        .mockResolvedValueOnce({
+          AccessKeyMetadata: [{ AccessKeyId: 'AKIAOTHER', Status: 'Active' }],
+          IsTruncated: true,
+          Marker: 'page2',
+        })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toBe(RESOURCE_NOT_FOUND);
+      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+      expect(callsOf(ListAccessKeysCommand).map((c) => c['UserName'])).toEqual(['ci-user', 'ci-user']);
+    });
+
+    it('reads a present key off the recorded user', async () => {
+      mockSend.mockResolvedValueOnce({
+        AccessKeyMetadata: [{ AccessKeyId: KEY_ID, Status: 'Active' }],
+        IsTruncated: false,
+      });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toEqual({ UserName: 'ci-user', Status: 'Active' });
+    });
+
+    it('treats the recorded user missing on the first page as gone', async () => {
+      mockSend.mockRejectedValueOnce(notFound());
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toBe(RESOURCE_NOT_FOUND);
+    });
+
+    it('never reads NoSuchEntity on a later page as gone (the listing is incomplete)', async () => {
+      mockSend
+        .mockResolvedValueOnce({
+          AccessKeyMetadata: [{ AccessKeyId: 'AKIAOTHER', Status: 'Active' }],
+          IsTruncated: true,
+          Marker: 'page2',
+        })
+        .mockRejectedValueOnce(notFound());
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).rejects.toBeInstanceOf(NoSuchEntityException);
+    });
+
+    it('answers unknown for a truncated page without a marker', async () => {
+      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toBeUndefined();
+    });
+
+    it('never reads AccessDenied (an unknown key id) as gone', async () => {
+      mockSend
+        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }))
+        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      await expect(provider.readCurrentState(KEY_ID, 'CiKey', TYPE)).rejects.toThrow('denied');
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).rejects.toThrow('denied');
+    });
+
+    it.each([
+      ['a redaction', '***'],
+      ['a dynamic reference', '{{resolve:ssm:/u}}'],
+      ['an intrinsic', { Ref: 'User' }],
+      ['an invalid name', 'a b'],
+    ])('falls back to GetAccessKeyLastUsed when the recorded UserName is %s', async (_l, value) => {
+      mockSend
+        .mockResolvedValueOnce({ UserName: 'ci-user' })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: value })
+      ).resolves.toBe(RESOURCE_NOT_FOUND);
+      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(1);
+      expect(callsOf(ListAccessKeysCommand)[0]!['UserName']).toBe('ci-user');
+    });
+
+    it('lets the held-copy gone check drop a key deleted in IAM, and never on AccessDenied', async () => {
+      setGoneRereadDelayMs(0);
+      const registry = { getProviderFor: () => ({ provider }) } as never;
+      const held = {
+        logicalId: 'Key',
+        resourceType: TYPE,
+        physicalId: KEY_ID,
+        provisionedBy: 'sdk' as const,
+        properties: { UserName: 'ci-user' },
+      };
+      mockSend.mockResolvedValue({ AccessKeyMetadata: [], IsTruncated: false });
+      await expect(resourceGone(held, { providerRegistry: registry })).resolves.toBe(true);
+      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+      mockSend.mockReset();
+      mockSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
+      await expect(
+        resourceGone({ ...held, properties: {} }, { providerRegistry: registry })
+      ).resolves.toBe(false);
+    });
   });
 
   describe('getDriftUnknownPaths', () => {
@@ -418,8 +517,19 @@ describe('IAMAccessKeyProvider', () => {
   });
 
   describe('import', () => {
-    it('verifies an explicit override via GetAccessKeyLastUsed', async () => {
-      mockSend.mockResolvedValueOnce({ UserName: 'ci-user' });
+    it('returns null for an override absent from the recorded user listing', async () => {
+      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+      await expect(
+        provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: { UserName: 'ci-user' }, knownPhysicalId: KEY_ID })
+      ).resolves.toBeNull();
+      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+    });
+
+
+    it('verifies an explicit override via GetAccessKeyLastUsed and the owner listing', async () => {
+      mockSend
+        .mockResolvedValueOnce({ UserName: 'ci-user' })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [{ AccessKeyId: KEY_ID }], IsTruncated: false });
 
       await expect(
         provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: {}, knownPhysicalId: KEY_ID })
