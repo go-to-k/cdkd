@@ -48,8 +48,12 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * key is deleted); a numeric CDKD_TEST_ROTATE sets the Serial to that number,
  * for a second rotation. CDKD_TEST_LATE_READER=true adds a NEW parameter
  * reading the existing key's secret, which the plan must refuse before any
- * AWS write. The CDKD_TEST_PATH_ROLLBACK queue waits for the secret, so a
- * rotation in the same deploy lands before the queue fails.
+ * AWS write. CDKD_TEST_SECRET_DESCRIPTION=true changes only the secret's
+ * Description: its SecretString is exactly the key's secret, so the update
+ * goes ahead without sending it. CDKD_TEST_SECRET_JSON=true embeds the key in
+ * a JSON SecretString (Fn::Join), a change to the secret-bearing property the
+ * plan must refuse. The CDKD_TEST_PATH_ROLLBACK queue waits for the secret, so
+ * a rotation in the same deploy lands before the queue fails.
  *
  * go-to-k/cdkd#7409: a credential leaving its stack through an Output stays
  * masked. A nested child holds a second key, on its own user (IAM allows two
@@ -173,12 +177,20 @@ export class IamAccessKeyStack extends cdk.Stack {
     });
     (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiKey');
 
+    const secretString =
+      process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
+        ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
+        : process.env.CDKD_TEST_SECRET_JSON === 'true'
+          ? cdk.SecretValue.unsafePlainText(
+              cdk.Fn.join('', ['{"secretAccessKey":"', key.secretAccessKey.unsafeUnwrap(), '"}'])
+            )
+          : key.secretAccessKey;
     const secret = new secretsmanager.Secret(this, 'CiSecret', {
       secretName: 'cdkd-iam-access-key-secret',
-      secretStringValue:
-        process.env.CDKD_TEST_SECRET_SUFFIX === 'true'
-          ? cdk.SecretValue.unsafePlainText(cdk.Fn.join('', [key.secretAccessKey.unsafeUnwrap(), '-x']))
-          : key.secretAccessKey,
+      secretStringValue: secretString,
+      ...(process.env.CDKD_TEST_SECRET_DESCRIPTION === 'true' && {
+        description: 'cdkd-8832 description-only update',
+      }),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     (secret.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiSecret');
