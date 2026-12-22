@@ -103,6 +103,10 @@ describe('batch 14 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
     expect(refused(type, property, {}, { [sibling]: [{ a: 1 }, undefined] })).toBe(false);
   });
 
+  it.each(['AWS::ApiGateway::DomainName', 'AWS::ApiGateway::RestApi'])('%s EndpointAccessMode: not without a SecurityPolicy', (type) => {
+    expect(refused(type, 'EndpointAccessMode')).toBe(false);
+  });
+
   it('a template supplies the fields of a customer profile object type', () => {
     expect(refused('AWS::CustomerProfiles::ObjectType', 'Fields', { Keys: ['k'], TemplateId: 't' })).toBe(false);
   });

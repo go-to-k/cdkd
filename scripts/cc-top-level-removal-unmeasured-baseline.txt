@@ -501,7 +501,7 @@ AWS::Omics::SequenceStore S3AccessPolicy
 AWS::Omics::VariantStore Description
 AWS::OpenSearchServerless::SecurityConfig IamIdentityCenterOptions
 AWS::OpenSearchService::Application Endpoint IamIdentityCenterOptions
-AWS::OpenSearchService::Domain DomainEndpointOptions EncryptionAtRestOptions IdentityCenterOptions NodeToNodeEncryptionOptions SkipShardMigrationWait VPCOptions
+AWS::OpenSearchService::Domain EncryptionAtRestOptions IdentityCenterOptions NodeToNodeEncryptionOptions SkipShardMigrationWait VPCOptions
 AWS::Organizations::Account ParentIds Tags
 AWS::Organizations::Organization FeatureSet
 AWS::Organizations::OrganizationalUnit Tags

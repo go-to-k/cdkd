@@ -215,6 +215,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
   [
     'AWS::OpenSearchService::Domain',
     {
+      DomainEndpointOptions: KEPT_14,
       AIMLOptions: KEPT_11,
       AccessPolicies: KEPT_11,
       AdvancedOptions: KEPT_11,

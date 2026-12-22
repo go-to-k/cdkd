@@ -101,8 +101,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
         const plural = /arn(?:s|list)$/i.test(key);
-        const isArn = plural || key.toLowerCase().endsWith('arn') ||
-          (resourceType === 'AWS::IVSChat::Room' && key === 'LoggingConfigurationIdentifiers');
+        const isArn = plural || key.toLowerCase().endsWith('arn');
         const kept = row.verdict === 'kept-cfn-parity';
         if (!isArn && !kept) continue;
         if (isArn && kept) {
@@ -278,13 +277,44 @@ describe('delete a retained reference before its target (#8260)', () => {
     const holder = { resourceType, physicalId: holderId, properties: {}, observedProperties: { [key]: value } };
     const target = { resourceType: type, physicalId, properties: {} };
     const wrongId = physicalId.replace(/^([^|]*)/, '$10');
-    expect(computeImplicitDeleteEdges(
-      stack({ Holder: holder, Target: target, WrongId: { ...target, physicalId: wrongId } }).resources
-    )).toEqual([{ before: 'Holder', after: 'Target' }]);
+    const lookup = { resourceType: 'Custom::Lookup', physicalId: 'lookup', properties: {}, attributes: { Arn: physicalId } };
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: holder,
+      Target: target,
+      WrongId: { ...target, physicalId: wrongId },
+      WrongType: { ...target, resourceType: 'AWS::SSM::Parameter' },
+      SameArn: lookup,
+    }).resources)).toEqual([{ before: 'Holder', after: 'Target' }]);
     expect(retainedReferences({ ...holder, properties: { [key]: value } })).toEqual(new Set());
     for (const invalid of ['invalid/id', 7, null, { Other: 'x' }]) {
       expect(retainedReferences({ ...holder, observedProperties: { [key]: invalid } })).toEqual(new Set());
     }
+  });
+
+  it('matches a hierarchy group only in the Connect instance of the security profile (#8040)', () => {
+    const other = connect.replace(/a$/, 'c');
+    expect(computeImplicitDeleteEdges(stack({
+      Holder: {
+        resourceType: 'AWS::Connect::SecurityProfile', physicalId: `${other}/security-profile/${groupId}`, properties: {},
+        observedProperties: { AllowedAccessControlHierarchyGroupId: groupId },
+      },
+      Target: { resourceType: 'AWS::Connect::UserHierarchyGroup', physicalId: `${connect}/agent-group/${groupId}`, properties: {} },
+    }).resources)).toEqual([]);
+  });
+
+  it('matches an Elastic IP recorded by allocation id and a DMS subnet group in either case (#8040)', () => {
+    const edges = (resourceType: string, key: string, value: string, target: Partial<ResourceState>) =>
+      computeImplicitDeleteEdges(stack({
+        Holder: { resourceType, physicalId: 'holder', properties: {}, observedProperties: { [key]: value } },
+        Target: { resourceType: '', physicalId: '', properties: {}, ...target },
+      }).resources).length;
+    const eip = (PublicIp: string) => ({ resourceType: 'AWS::EC2::EIP', physicalId: 'eipalloc-0abc', attributes: { PublicIp } });
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.10'))).toBe(1);
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.11'))).toBe(0);
+    const group = { resourceType: 'AWS::DMS::ReplicationSubnetGroup', physicalId: 'MyGroup' };
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'mygroup', group)).toBe(1);
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'MyGroup', group)).toBe(1);
+    expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'other', group)).toBe(0);
   });
 
   it('reads every kept DocDB security group of a list, and none while the template declares them (#8543)', () => {
