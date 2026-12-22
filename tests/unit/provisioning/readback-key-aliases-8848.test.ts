@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { withPriorSecretPositions } from '../../../src/cli/commands/import/stack-state.js';
 import {
   DescribeDeliveryStreamCommand,
   UpdateDestinationCommand,
@@ -727,6 +728,74 @@ describe('a kept secret in a list AWS returns in another order', () => {
       [record({ L: [{ Kind: 'x', S: OLD_SECRET }, { Kind: 'y' }] })]
     );
     expect(written.observedMaskedLeaves).toEqual([['L', 1, 'S']]);
+  });
+
+  it('of a reference the template replaced with a literal, after a failed read', async () => {
+    const existing = { S: 0, resources: { R: record({ L: [{ Name: 'b' }, { Name: 'a', C: REFERENCE }] }) } };
+    const next = { L: [{ Name: 'a', C: 'plain' }, { Name: 'b' }] };
+    const resources = { R: withPriorSecretPositions(existing as never, 'R', record(next)) };
+    await importCapture(resources, [], { L: [{ Name: 'b' }, { Name: 'a', C: OLD_SECRET }] });
+    expect(resources.R.observedProperties).toBeDefined();
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  });
+
+  it.each([true, false])('of a block the template removed, then declared again (read: %s)', async (readsFirst) => {
+    const vars = (Variables: Record<string, string>) => ({ Environment: { Variables } });
+    const read = vars({ MODE: 'live', TOKEN: OLD_SECRET });
+    let known = { R: record(vars({ TOKEN: REFERENCE })) };
+    for (const next of [{}, vars({ MODE: 'live' })]) {
+      const resources = {
+        R: withPriorSecretPositions({ resources: known } as never, 'R', record(next)),
+      };
+      if (readsFirst) await importCapture(resources, ['R'], read, known);
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+      known = resources;
+    }
+    await importCapture(known, [], read);
+    expect(known.R.observedProperties).toEqual(vars({ MODE: 'live', TOKEN: '***' }));
+  });
+
+  it.each([
+    [
+      'a respelled member beside a changed item',
+      { L: [{ K: 'x', C: REFERENCE }, { K: 'y', C: 'd' }] },
+      { L: [{ K: 'z', C: 'c' }, { K: 'y', C: 'd' }] },
+      { L: [{ K: 'z', C: 'C/' }, { K: 'y', C: 'D/' }] },
+      [],
+    ],
+    ['a kept position declared again', {}, { D: 'plain' }, { D: 'PLAIN' }, [['D']]],
+  ])('a deploy leaves readable: %s', (_n, before, next, read, positions) => {
+    const extra = positions.length > 0 ? { observedMaskedLeaves: positions } : {};
+    const prior = record(before, extra);
+    let written = record(next, { observedProperties: read, ...extra });
+    let generation = prior;
+    for (let save = 0; save < 2; save++) {
+      written = withOffTemplateEchoesMasked(written, { readback: read }, new Set(), [generation]);
+      generation = written;
+      expect(written.observedProperties).toEqual(read);
+    }
+  });
+
+  it('of a literal no deploy sent, when a deploy changes another key', () => {
+    const extra = { observedMaskedLeaves: [['D']] };
+    const read = { D: OLD_SECRET, N: 2 };
+    const written = withOffTemplateEchoesMasked(
+      record({ D: 'plain', N: 2 }, { observedProperties: read, ...extra }),
+      { readback: read },
+      new Set(),
+      [record({ D: 'plain', N: 1 }, extra)]
+    );
+    expect(written.observedProperties).toEqual({ D: '***', N: 2 });
+  });
+
+  it('adds an item to a long list with no secret without comparing every pair', () => {
+    const rules = (n: number) => Array.from({ length: n }, (_, i) => ({ Port: i, Cidr: `10.0.${i}.0/24` }));
+    const read = { L: rules(401) };
+    const started = performance.now();
+    withOffTemplateEchoesMasked(record(read, { observedProperties: read }), { readback: read }, new Set(), [
+      record({ L: rules(400) }),
+    ]);
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it('leaves a literal a deploy sent readable where AWS respells it', () => {

@@ -347,6 +347,16 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'sqs:*', Resource: '*' }] }, false],
     ['a whole principal of two values', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
       { Statement: [{ Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' }] }, false],
+    ['a principal AWS widened to anyone', { Statement: [{ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action: 'a', Resource: '*' }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: '*' }, Action: 'a', Resource: '*' }] }, false],
+    ['a resource whose reference spells its wildcard', { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: { 'Fn::Join': ['', [{ Ref: 'B' }, '/*']] } }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: 'arn/*' }] }, true],
+    ['a bucket and its objects AWS lists in either order',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: '*', Action, Resource: [{ 'Fn::GetAtt': ['B', 'Arn'] }, { 'Fn::Join': ['', [{ Ref: 'B' }, '/*']] }] })) },
+      { Statement: [['s', ['arn', 'arn/*']], ['r', ['arn/*', 'arn']]].map(([Action, Resource]) => ({ Effect: 'Allow', Principal: '*', Action, Resource })) }, true],
+    ['two roles AWS lists in either order',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: [{ Ref: 'A' }, { Ref: 'B' }] }, Action, Resource: '*' })) },
+      { Statement: [['s', ['a', 'b']], ['r', ['b', 'a']]].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, true],
     ['one role AWS holds in one of two statements',
       { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action, Resource: '*' })) },
       { Statement: [['s', 'arn'], ['r', '*']].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
@@ -369,10 +379,15 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       [{ PolicyName: 'p', PolicyDocument: { Statement: [inline(['arn', '*'])] } }], false],
     ['AWS::IAM::Role', 'Policies', [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }],
       [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }], true],
+    ['AWS::IAM::Role', 'Policies',
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*')] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }, { PolicyName: 'd', PolicyDocument: { Statement: [inline('*', condition('x'))] } }], 'reports'],
     ['AWS::IAM::Role', 'Policies', [{ 'Fn::If': ['C', { PolicyName: 'p' }, { Ref: 'AWS::NoValue' }] }],
       [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('*')] } }], false],
     ['AWS::ECR::Repository', 'RepositoryPolicyText', { Statement: inline('*', condition({ Ref: 'T' })) },
       { Statement: inline('*') }, false],
+    ['AWS::WAFv2::WebACL', 'Rules', [{ Name: 'r', Priority: 1, Statement: { IPSetReferenceStatement: { ARN: { Ref: 'S' } } } }],
+      [{ Name: 'r', Priority: 1, Statement: { IPSetReferenceStatement: { ARN: 'arn', Extra: 'default' } } }], true],
     ['AWS::ECR::Repository', 'RepositoryPolicyText', { Ref: 'P' }, JSON.stringify({ Statement: [inline('*')] }), false],
   ])('a policy known by its shape: %s %s %j', async (resourceType, key, declared, live, takesAws) => {
     const read = { [key]: live, N: 1 };
@@ -382,7 +397,8 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       read,
       provider: provider(() => read),
     });
-    expect(out.baseline[key]).toEqual(takesAws ? live : declared);
+    if (takesAws === 'reports') expect(JSON.stringify(out.baseline)).not.toContain('SourceArn');
+    else expect(out.baseline[key]).toEqual(takesAws ? live : declared);
   });
 
   it('pairs a long list of alike items without repeating the work per item', async () => {

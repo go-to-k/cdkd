@@ -348,8 +348,21 @@ export interface OffTemplateEchoInput {
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
-  /** An import: AWS may still hold the secret a declared literal replaces. */
+  /** An import: AWS may still hold what the template replaced or dropped. */
   readonly unsent?: boolean;
+}
+
+/** Whether AWS may still hold a value other than the declared one, as no write sent that. */
+function mayBeUnsent(
+  { prior = [], unsent }: Pick<OffTemplateEchoInput, 'prior' | 'unsent'>,
+  properties: Record<string, unknown>,
+  coordinate: NoEchoCoordinate
+): boolean {
+  if (unsent || prior.length === 0) return true;
+  const top = JSON.stringify(properties[String(coordinate[0])]);
+  return prior.some(
+    (record) => JSON.stringify(valueAtCoordinate(record.properties, coordinate.slice(0, 1))) === top
+  );
 }
 
 /**
@@ -420,6 +433,9 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       declaredValueAt(bag, properties, at, isSecretReference) !== leaf
     );
   };
+  const holdsSecret = (value: unknown): boolean =>
+    maskedStringLeaves(value, mentionsMask).length > 0 ||
+    secretReferenceLeaves({ value }, isSecretReference).length > 0;
   const offTemplateOnly = (coordinates: (string | number)[][]): (string | number)[][] =>
     coordinates.filter((at) => isOffTemplate(bag, properties, at, isSecretReference));
   const unidentified = (from: unknown, coordinate: NoEchoCoordinate): (string | number)[][] =>
@@ -447,7 +463,8 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       if (removal === 'dropped-item') {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
-        const hits = offTemplateOnly(held ? [held] : unidentified(priorProperties, coordinate));
+        const guesses = input.unsent ? unidentified(priorProperties, coordinate) : [];
+        const hits = offTemplateOnly(held ? [held] : guesses);
         removedHits.push(...hits);
         if (held === undefined || hits.length === 0) continue;
         const leaf = valueAtCoordinate(readback, held);
@@ -477,7 +494,9 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     }
     // A prior holding RESOLVED values spells no reference; a leaf this write's scan rewrote is the
     // evidence it was secret.
-    for (const coordinate of maskedStringLeaves(priorProperties, () => true)) {
+    for (const coordinate of holdsSecret(bag)
+      ? maskedStringLeaves(priorProperties, () => true)
+      : []) {
       const top = coordinate[0];
       if (
         typeof top === 'string' &&
@@ -500,15 +519,8 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
         : dropped
           ? unidentified(priorProperties, coordinate)
           : unidentified(properties, removal.removed);
-      for (const place of dropped || !at ? offTemplateOnly(places) : places) {
-        const written = valueAtCoordinate(bag, place);
-        if (
-          maskedStringLeaves(written, mentionsMask).length > 0 ||
-          secretReferenceLeaves(written, isSecretReference).length > 0
-        ) {
-          removedHits.push(place);
-        }
-      }
+      const rewritten = places.filter((place) => holdsSecret(valueAtCoordinate(bag, place)));
+      removedHits.push(...(dropped || !at ? offTemplateOnly(rewritten) : rewritten));
     }
   }
   const found =
@@ -542,12 +554,19 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   // value.
   const shown = (coordinate: NoEchoCoordinate): boolean =>
     valueAtCoordinate(masked, coordinate) !== undefined || holdsMaskAbove(coordinate);
-  const kept = [...previous, ...unread].filter((coordinate) =>
-    shown(coordinate)
-      ? isOffTemplate(masked, properties, coordinate, isSecretReference) ||
-        differsFromTemplate(coordinate)
-      : isOffTemplateByProperties(properties, coordinate)
-  );
+  const isKept = (at: NoEchoCoordinate): boolean =>
+    isOffTemplate(masked, properties, at, isSecretReference) ||
+    (mayBeUnsent(input, properties, at) && differsFromTemplate(at));
+  const kept = [...previous, ...unread].flatMap((coordinate): NoEchoCoordinate[] => {
+    if (!shown(coordinate)) {
+      return isOffTemplateByProperties(properties, coordinate) ? [coordinate] : [];
+    }
+    if (isKept(coordinate)) return [coordinate];
+    // The template declares the block again, and AWS may still hold the secret beside its members.
+    return maskedStringLeaves(valueAtCoordinate(masked, coordinate), () => true)
+      .map((below) => [...coordinate, ...below])
+      .filter(isKept);
+  });
   const remasked = maskAtCoordinates(
     masked,
     kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
@@ -559,13 +578,21 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
 function positionsWithoutReadback(
   properties: Record<string, unknown>,
   previous: unknown,
-  prior: readonly PriorSecretRecord[]
+  prior: readonly PriorSecretRecord[],
+  unsent: boolean
 ): (string | number)[][] {
   const isSecretReference = secretReferenceTest();
+  const isStillSecret = (value: unknown): boolean =>
+    maskedStringLeaves(value, mentionsMask).length > 0 ||
+    secretReferenceLeaves({ value }, isSecretReference).length > 0;
   const out: NoEchoCoordinate[] = [
     ...(observedMaskedLeavesOf({ observedMaskedLeaves: previous }) ?? []),
     ...prior.flatMap((record) => leavesInOrderOf(properties, record, isSecretReference)),
-  ].filter((coordinate) => isOffTemplateByProperties(properties, coordinate));
+  ].filter(
+    (coordinate) =>
+      isOffTemplateByProperties(properties, coordinate) ||
+      mayBeUnsent({ prior, unsent }, properties, coordinate)
+  );
   for (const record of prior) {
     if (!isPlainObject(record.properties)) continue;
     for (const coordinate of [
@@ -574,7 +601,12 @@ function positionsWithoutReadback(
       ...(noEchoLeavesOf(record) ?? []),
     ]) {
       const removal = removedKeyOf(coordinate, record.properties, properties);
-      if (removal === undefined) continue;
+      if (removal === undefined) {
+        const at = readbackPathOf(properties, record.properties, coordinate, isSecretReference);
+        const now = at && valueAtCoordinate(properties, at);
+        if (unsent && now !== undefined && !isStillSecret(now)) out.push(at!);
+        continue;
+      }
       out.push(removal === 'dropped-item' ? coordinate : removal.removed);
     }
   }
@@ -662,7 +694,8 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly readback?: Record<string, unknown>;
   },
   publicTokens?: ReadonlySet<string>,
-  earlier: readonly PriorSecretRecord[] = []
+  earlier: readonly PriorSecretRecord[] = [],
+  unsent = false
 ): R {
   const observed = record.observedProperties;
   const prior = earlier.map((generation) =>
@@ -672,7 +705,8 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     const positions = positionsWithoutReadback(
       record.properties ?? {},
       record.observedMaskedLeaves,
-      prior
+      prior,
+      unsent
     );
     if (JSON.stringify(positions) === JSON.stringify(observedMaskedLeavesOf(record) ?? [])) {
       if (positions.length > 0 || record.observedMaskedLeaves === undefined) return record;
@@ -692,6 +726,7 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     previous: record.observedMaskedLeaves,
     publicTokens,
     prior,
+    unsent,
   });
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
   if (bag === observed && JSON.stringify(leaves) === previous) {

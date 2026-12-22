@@ -446,7 +446,7 @@ export function withPriorSecretPositions(
   resource: ResourceState
 ): ResourceState {
   const known = priorRecordOf(existingState, logicalId, resource);
-  return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known]) : resource;
+  return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known], true) : resource;
 }
 
 /**

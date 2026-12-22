@@ -229,12 +229,34 @@ const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).leng
 
 const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
 
+/** A WAF rule has a `Statement` too, without an `Effect`. */
+function isPolicyDocument(value: unknown): boolean {
+  if (!isPlainRecord(value) || !hasOwnKey(value, 'Statement')) return false;
+  return [value['Statement']].flat().some((item) => isPlainRecord(item) && 'Effect' in item);
+}
+
 /** By shape, as an unmeasured or nested policy key is no less a grant. */
 function holdsPolicyDocument(value: unknown): boolean {
-  if (typeof value === 'string') return /^\s*[[{]/.test(value) && value.includes('"Statement"');
+  if (typeof value === 'string') {
+    return /^\s*[[{]/.test(value) && value.includes('"Statement"') && value.includes('"Effect"');
+  }
   if (Array.isArray(value)) return value.some(holdsPolicyDocument);
   if (!isPlainRecord(value)) return false;
-  return hasOwnKey(value, 'Statement') || Object.values(value).some(holdsPolicyDocument);
+  return isPolicyDocument(value) || Object.values(value).some(holdsPolicyDocument);
+}
+
+const unwrapped = (value: unknown): unknown =>
+  Array.isArray(value) && value.length === 1 ? value[0] : value;
+
+const spellsWildcard = (value: unknown): boolean => JSON.stringify(value).includes('*');
+
+function formWithoutIntrinsics(value: unknown): unknown {
+  if (isIntrinsic(value)) return { intrinsic: spellsWildcard(value) };
+  if (Array.isArray(value)) return value.map(formWithoutIntrinsics);
+  if (!isPlainRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, member]) => [key, formWithoutIntrinsics(member)])
+  );
 }
 
 /** One intrinsic has one value: two different fills mean AWS changed one of them. */
@@ -245,13 +267,19 @@ function fillsAlike(
 ): boolean {
   if (isIntrinsic(expected)) {
     const id = JSON.stringify(expected);
-    if (seen.has(id)) return isDeepStrictEqual(seen.get(id), filled);
-    seen.set(id, filled);
+    const value = unwrapped(filled);
+    if (seen.has(id)) return isDeepStrictEqual(seen.get(id), value);
+    seen.set(id, value);
     return true;
   }
   if (Array.isArray(expected)) {
     const items: readonly unknown[] = Array.isArray(filled) ? filled : [filled];
-    return expected.every((item, i) => fillsAlike(item, items[i], seen));
+    const forms = expected.map(formWithoutIntrinsics);
+    return expected.every((item, i) => {
+      // Alike items were paired in an arbitrary order, so their fills say nothing.
+      const isAlike = forms.some((form, at) => at !== i && isDeepStrictEqual(form, forms[i]));
+      return isAlike || fillsAlike(item, items[i], seen);
+    });
   }
   if (!isPlainRecord(expected)) return true;
   const live: unknown = Array.isArray(filled) ? filled[0] : filled;
@@ -280,8 +308,17 @@ function holdsOneValue(live: unknown): boolean {
   return members.length === 1 && holdsOneValue(members[0]);
 }
 
-const standsForOne = (live: unknown, policy: PolicyPath | undefined): boolean =>
-  policy ? holdsOneValue(live) : !holdsPolicyDocument(live);
+/** A wildcard the intrinsic does not spell is a widened grant, not its value. */
+function widens(live: unknown, expected: unknown): boolean {
+  if (typeof live === 'object' && live !== null) {
+    return Object.values(live).some((member) => widens(member, expected));
+  }
+  if (typeof live !== 'string' || !live.includes('*')) return false;
+  return !JSON.stringify(expected).includes(live === '*' ? '"*"' : '*');
+}
+
+const standsForOne = (live: unknown, policy: PolicyPath | undefined, expected: unknown): boolean =>
+  policy ? holdsOneValue(live) && !widens(live, expected) : !holdsPolicyDocument(live);
 
 function policyFits(expected: unknown, live: unknown, { path, keys }: PolicyPath): boolean {
   const form = (value: unknown): unknown => {
@@ -311,13 +348,15 @@ function foldedEqual(a: unknown, b: unknown): boolean {
 function filledFromRead(expected: unknown, live: unknown, within?: PolicyPath): unknown {
   const policy =
     within ??
-    (isPlainRecord(expected) && hasOwnKey(expected, 'Statement')
+    (isPolicyDocument(expected) || (isPlainRecord(expected) && isPolicyDocument(live))
       ? { path: 'Policy', keys: ['Policy'] }
       : undefined);
   if (live === undefined) return UNPAIRED;
   if (expected === live) return live;
-  if (isIntrinsic(expected)) return standsForOne(live, policy) ? live : UNPAIRED;
-  if (!holdsIntrinsic(expected)) {
+  if (isIntrinsic(expected)) return standsForOne(live, policy, expected) ? live : UNPAIRED;
+  const isDocumentHolder =
+    policy === undefined && typeof expected !== 'string' && holdsPolicyDocument(expected);
+  if (!holdsIntrinsic(expected) && !isDocumentHolder) {
     const fits =
       policy === undefined
         ? isDeepStrictEqual(expectedOverLive(expected, live), live)
@@ -406,8 +445,17 @@ function filledList(
     }
   }
   if (bare.length !== 0 && bare.length !== rest.size) return UNPAIRED;
+  // A value with a wildcard goes to an intrinsic that spells one.
+  const byWildcard = (of: (at: number) => unknown) => (a: number, b: number) =>
+    Number(spellsWildcard(of(a))) - Number(spellsWildcard(of(b)));
   const left = [...rest];
-  if (bare.length > 0 && !left.every((at) => standsForOne(live[at], policy))) return UNPAIRED;
+  if (policy && bare.length > 0) {
+    bare.sort(byWildcard((at) => expected[at]));
+    left.sort(byWildcard((at) => live[at]));
+  }
+  if (bare.some((index, i) => !standsForOne(live[left[i]!], policy, expected[index]))) {
+    return UNPAIRED;
+  }
   bare.forEach((index, i) => (out[index] = live[left[i]!]));
   return out;
 }
