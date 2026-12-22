@@ -29,7 +29,10 @@ import {
   leaveRemovedReplicaTargets,
   scalingPropertyKey,
 } from './scaling-leftovers.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import {
   isDynamoDBScalableDimension,
   autoScalingTargetKey,
@@ -803,6 +806,7 @@ export async function deregisterRemovedReplicaScalableTargets(
       } while (nextToken);
     } catch (err) {
       if (isInterruptedWaitError(err)) throw err;
+      rethrowIfDeadlineStopped(err);
       const failure = describeAwsFailure(err);
       leaveTargets(`listing them failed (${failure.summary})`, failure.detail);
       return;

@@ -341,6 +341,20 @@ describe('a new index whose replicas declare a read (#8889)', () => {
     ]);
   });
 
+  it('an index deleted by hand does not fail an unrelated change', async () => {
+    twoRegions();
+    const had = template(fixed(9), { east: fixed(6), west: fixed(5) });
+    await update({ ...had, [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } }, had);
+    expect(sent.filter((call) => /^(Create|Update) /.test(call))).toEqual([]);
+  });
+
+  it('a changed read of an index deleted by hand fails, not in silence', async () => {
+    twoRegions();
+    const reads = (west: number) => template(fixed(9), { east: fixed(6), west: fixed(west) });
+    await expect(update(reads(8), reads(5))).rejects.toThrow();
+    expect(sent).toContain('Update us-west-2 gsi');
+  });
+
   it('an existing index keeps its one replica update', async () => {
     twoRegions(GSI);
     const reads = (west: number) => template(fixed(9), { east: fixed(7), west: fixed(west) });
@@ -468,7 +482,7 @@ describe('a scaling target AWS would not remove (#8894)', () => {
       const second = await update(desired, desired, nextContext(desired, first));
       expect(aws.targets.has(target)).toBe(false);
       expect(second.leftUnsettled).toBeUndefined();
-      expect(second.leftUnsettledItems).toBeUndefined();
+      expect(Object.values(second.leftUnsettledItems ?? {}).flat()).toEqual([]);
     }
   );
 
@@ -614,6 +628,44 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect(result.leftUnsettledItems).toEqual({ [path]: ['two'] });
   });
 
+  it('a path a retry finished is reported empty beside one that is still refused', async () => {
+    twoRegions();
+    const path = (region: string) => `Replicas.ScalableTargets.${region}.Read`;
+    aws.targets.set(`${EAST} table Read`, '5-10').set(`${WEST} table Read`, '5-10');
+    refuse = (call) => (call === `DeregisterScalableTarget ${EAST} table Read` ? denied() : undefined);
+    const desired = template(fixed(9));
+    const result = await update(desired, desired, {
+      unsettledProperties: new Set(['Replicas']),
+      unsettledItems: new Map([EAST, WEST].map((region) => [path(region), new Set(['-'])])),
+    });
+    expect(result.leftUnsettledItems).toEqual({ [path(EAST)]: ['-'], [path(WEST)]: [] });
+  });
+
+  it('an update that fails later still hands over what AWS refused', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Write`, '3-6');
+    refuse = (call) => (call.startsWith('Deregister') ? denied() : undefined);
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (command.constructor.name === 'UpdateTimeToLiveCommand') throw denied();
+      return answer(command, region);
+    });
+    const attempted = new Map<string, readonly string[]>();
+    const marked = new Set<string>();
+    await expect(
+      update(
+        { ...template(), TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } },
+        template(fixed(9)),
+        {
+          markUnsettled: (name) => marked.add(name),
+          markAttempted: (path, items) => attempted.set(path, items),
+        }
+      )
+    ).rejects.toThrow();
+    expect(marked).toContain('Replicas');
+    expect(attempted.get('Replicas.ScalableTargets.us-west-2.All')).toEqual(['-']);
+  });
+
   it('a refused policy of a declared target is tried again too', async () => {
     twoRegions();
     refuse = (call) => (call === `PutScalingPolicy ${WEST} table Read` ? denied() : undefined);
@@ -668,6 +720,27 @@ describe('a stop between the two writes of one target', () => {
       'DeleteScalingPolicy',
       'DeregisterScalableTarget',
     ]);
+  });
+
+  it('--resource-timeout during the listing of a removed replica is no failed listing', async () => {
+    twoRegions();
+    const answer = mockAutoScalingSend.getMockImplementation()!;
+    mockAutoScalingSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      const result = await answer(command, region);
+      if (command.constructor.name !== 'DescribeScalableTargetsCommand') return result;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return { ...result, NextToken: 'more' };
+    });
+    let work: Promise<unknown> | undefined;
+    await expect(
+      withResourceDeadline(() => (work = update(template(), template(fixed(9)))), {
+        warnAfterMs: 100,
+        timeoutMs: 300,
+        onTimeout: () => new Error('timed out'),
+      })
+    ).rejects.toThrow('timed out');
+    await expect(work).rejects.toThrow();
+    expect(warned(/listing them failed/)).toBe(0);
   });
 
   it.each(['Ctrl-C', '--resource-timeout'])('%s between two listing pages ends the switch', async (stop) => {

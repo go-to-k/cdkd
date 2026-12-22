@@ -627,7 +627,7 @@ export async function updatePhaseIndexes(
       maskSecrets,
       currentRegion,
       newBilling,
-      liveIndexNames,
+      created: new Set(gsiDiff.added.flatMap((index) => index.IndexName ?? [])),
     }));
   if (autoScalingMeaningfulForIndexes) {
     // A GSI created by step 6 above leaves the TABLE ACTIVE while the

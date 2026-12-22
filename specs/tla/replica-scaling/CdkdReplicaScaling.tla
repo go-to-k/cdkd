@@ -20,8 +20,8 @@
      record names. The template no longer declares it, so nothing else can.
      AWS refuses at most Refusals times.
    Not modeled: the listing of a removed replica's targets, whose failure is
-   recorded the same way; an update that fails, whose record keeps the
-   previous template. *)
+   recorded the same way; an update that fails after a refusal, which hands
+   over the same names (update.ts#update). *)
 EXTENDS Naturals
 CONSTANTS HoldBack, RecordRefusal, Refusals
 VARIABLES phase, index, read, failed, target, named, refusals

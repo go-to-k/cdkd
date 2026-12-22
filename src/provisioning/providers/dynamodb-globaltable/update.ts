@@ -73,6 +73,7 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { applyRegionalTarget, retryLeftTargets } from './scaling-leftovers.js';
+import { unsettledItemsTopKey } from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
@@ -121,7 +122,7 @@ export async function update(
       left,
     },
     async () => {
-      const result = await warnImmutablesKeptOnRevert(
+      const update = warnImmutablesKeptOnRevert(
         GLOBAL_TABLE_IMMUTABLE_PROPERTIES,
         properties,
         previousProperties,
@@ -137,10 +138,19 @@ export async function update(
             context
           )
       );
-      if (left.names.size === 0) return result;
+      const result = await update.catch((error: unknown) => {
+        // The failed record keeps marks only, and a retry's AWS-side baseline shows none of these.
+        for (const [path, items] of left.items) {
+          context?.markUnsettled?.(unsettledItemsTopKey(path));
+          context?.markAttempted?.(path, [...items]);
+        }
+        throw error;
+      });
+      if (left.names.size === 0 && left.items.size === 0) return result;
+      const names = new Set([...(result.leftUnsettled ?? []), ...left.names]);
       return {
         ...result,
-        leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...left.names])].sort(),
+        ...(names.size > 0 && { leftUnsettled: [...names].sort() }),
         ...(left.items.size > 0 && {
           leftUnsettledItems: Object.fromEntries(
             [...left.items].map(([path, items]) => [path, [...items].sort()])

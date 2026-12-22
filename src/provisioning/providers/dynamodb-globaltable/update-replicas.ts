@@ -23,6 +23,7 @@ import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provid
 import type { UpdateInScopeLocals } from './update.js';
 import type { UpdatePhasePlanResult } from './update-plan.js';
 import type { UpdatePhaseTableResult } from './update-table.js';
+import { indexNamesOf } from './scalable-target-regions.js';
 import { applyRegionalTarget } from './scaling-leftovers.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
@@ -84,6 +85,9 @@ export async function updatePhaseReplicas(
     unlistedRegions,
     liveIndexNames,
   } = scope;
+  // A recorded index that is not live was deleted by hand; AWS's refusal says so.
+  const recordedIndexes = new Set(indexNamesOf(previousProperties));
+  const exists = (name: string): boolean => liveIndexNames.has(name) || recordedIndexes.has(name);
   // go-to-k/cdkd#5489: a REMOVED settings replication mode is reset
   // before the replica diff, while the table still has the one replica a
   // mode is valid on; a declared one is sent after it (below).
@@ -153,7 +157,7 @@ export async function updatePhaseReplicas(
     // update(); passing the collector again would warn twice.
     await this.addReplica(
       physicalId,
-      withIndexesIn(replica, (name) => liveIndexNames.has(name)),
+      withIndexesIn(replica, exists),
       region,
       logicalId,
       newBilling,
@@ -280,7 +284,7 @@ export async function updatePhaseReplicas(
     const updateAction: UpdateReplicationGroupMemberAction = { RegionName: region };
     // Same CFn -> SDK per-replica GSI throughput translation as the
     // create-side `addReplica` (Issue #1387).
-    const existing = withIndexesIn(replica, (name) => liveIndexNames.has(name));
+    const existing = withIndexesIn(replica, exists);
     const replicaIndexes = toSdkReplicaGlobalSecondaryIndexes(
       existing['GlobalSecondaryIndexes'],
       newBilling,
@@ -523,14 +527,17 @@ export async function sendNewIndexReads(
     UpdateInScopeLocals,
     'properties' | 'physicalId' | 'logicalId' | 'maskSecrets' | 'currentRegion'
   > &
-    Pick<UpdatePhasePlanResult, 'newBilling' | 'liveIndexNames'>
+    Pick<UpdatePhasePlanResult, 'newBilling'> & {
+      /** Only the indexes this update created: one deleted by hand is not made again. */
+      created: ReadonlySet<string>;
+    }
 ): Promise<boolean> {
   const { properties, physicalId, logicalId, maskSecrets, currentRegion, newBilling } = scope;
   let indexesReady = false;
   for (const entry of (properties['Replicas'] ?? []) as Array<Record<string, unknown>>) {
     const region = entry['Region'] as string | undefined;
     if (!region || region === currentRegion) continue;
-    const replica = withIndexesIn(entry, (name) => !scope.liveIndexNames.has(name));
+    const replica = withIndexesIn(entry, (name) => scope.created.has(name));
     const indexes = toSdkReplicaGlobalSecondaryIndexes(
       replica['GlobalSecondaryIndexes'],
       newBilling,
@@ -539,7 +546,12 @@ export async function sendNewIndexReads(
     );
     if (!indexes) continue;
     const update = { RegionName: region, GlobalSecondaryIndexes: indexes };
-    if (!indexesReady) await this.waitForIndexesActive(physicalId, logicalId, { maskSecrets });
+    if (!indexesReady) {
+      await this.waitForIndexesActive(physicalId, logicalId, {
+        maskSecrets,
+        proceedNote: 'AWS may refuse the replica reads and auto-scaling of a still-building index.',
+      });
+    }
     indexesReady = true;
     await this.waitForGlobalTableSettled(physicalId, logicalId, maskSecrets, { region });
     markUnsettled('Replicas');

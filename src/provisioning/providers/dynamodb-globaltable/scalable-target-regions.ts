@@ -163,7 +163,7 @@ export function withoutReadScalingIn(
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
-function indexNamesOf(properties: Record<string, unknown>): string[] {
+export function indexNamesOf(properties: Record<string, unknown>): string[] {
   return records(properties['GlobalSecondaryIndexes'])
     .map((index) => index['IndexName'])
     .filter((name): name is string => typeof name === 'string');
