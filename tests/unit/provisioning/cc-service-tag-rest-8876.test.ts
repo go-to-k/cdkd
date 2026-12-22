@@ -318,6 +318,48 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     expect(live.Name).toBe('old');
   });
 
+  describe('when the handler refuses its own credentials', () => {
+    const refused = 'The security token is invalid (Error Code: UnrecognizedClientException)';
+    let updates: number;
+    let waits: number[];
+    // An interruptible pause sleeps in slices.
+    const waited = () => waits.reduce((sum, ms) => sum + ms, 0);
+    /** The first `failures` updates end in the handler's own error. */
+    function refuse(failures: number, StatusMessage = refused, code = 'GeneralServiceException') {
+      const answer = cc.getMockImplementation()!;
+      updates = 0;
+      waits = [];
+      provider.sleep = (ms) => Promise.resolve(void waits.push(ms));
+      cc.mockImplementation((command: Command) => {
+        if (command.constructor.name === 'UpdateResourceCommand') updates++;
+        else if (command.constructor.name === 'GetResourceRequestStatusCommand' && updates <= failures)
+          return Promise.resolve({
+            ProgressEvent: { OperationStatus: 'FAILED', ErrorCode: code, StatusMessage },
+          });
+        return answer(command);
+      });
+    }
+    const rename = () => provider.update('R', ARN, TYPE, bag('new', { a: 'old' }), bag('old', { a: 'old' }));
+
+    it('sends the update again after a pause', async () => {
+      refuse(2);
+      await rename();
+      expect(updates).toBe(3);
+      expect(waited()).toBeGreaterThanOrEqual(15_000);
+    });
+
+    it('gives up after three pauses, with the error of the handler', async () => {
+      refuse(Number.POSITIVE_INFINITY);
+      await expect(rename()).rejects.toThrow('UnrecognizedClientException');
+    });
+
+    it('does not repeat an update another error ended', async () => {
+      refuse(Number.POSITIVE_INFINITY, 'Name is taken (Error Code: ConflictException)');
+      await expect(rename()).rejects.toThrow('ConflictException');
+      expect(waited()).toBeLessThan(5_000);
+    });
+  });
+
   it('marks both unsettled when AWS shows neither yet', async () => {
     lagging = { until: Number.POSITIVE_INFINITY, shown: { Name: 'old', tags: { a: 'old' } } };
     const before = bag('old', { a: 'old' });

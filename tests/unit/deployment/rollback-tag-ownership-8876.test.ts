@@ -5,7 +5,9 @@ import { fakeAttempts } from '../provisioning/fake-attempts.js';
  * go-to-k/cdkd#8876: which tags a rollback may remove, for the types whose tags cdkd changes through
  * the service's own API. The tag in question has the key `k`; the failed update meant to send
  * `k=mine`. `ROWS` is the whole rule: a tag goes only when the record says that cdkd added it, and a
- * tag the rollback cannot decide stays and is named. Each row runs the real rollback and the real
+ * tag the rollback cannot decide stays and is named. "Recorded" means: AWS held no such tag just before
+ * cdkd's call, and AWS did not refuse that call. That is proof enough even when the call timed out or
+ * AWS answered 5xx; only another owner who sets the same key after that read would lose it. Each row runs the real rollback and the real
  * provider against a fake service, for a tag list (Global Accelerator) and a tag map (Omics).
  */
 const { cc, cfn, ga, omics, warn } = vi.hoisted(() => ({
@@ -103,6 +105,8 @@ interface Row {
   /** Names the saved record holds as unsettled, and the tags it says the failed update added. */
   unsettled?: string[];
   added?: string[];
+  /** Names an earlier failed deploy had left unsettled already. */
+  earlier?: string[];
   /** The journal says the failed update may have changed AWS. */
   marked?: true;
   /** The record is not from a failed update: that update completed. */
@@ -140,6 +144,9 @@ const ROWS: Row[] = [
   { who: 'unknown; the journal masks the value', unsettled: BOTH, attempted: { k: '***' }, live: { k: 'mine' }, after: { k: 'mine' }, says: true },
   { who: 'unknown; a force quit lost the record', marked: true, live: { k: 'mine' }, after: { k: 'mine' }, says: true },
   { who: 'unknown; a force quit lost the record, and AWS shows no tag yet', marked: true, live: {}, after: {}, says: true },
+  { who: 'unknown; a force quit lost the record beside an earlier one', earlier: ['Name'], unsettled: ['Name'], marked: true, live: {}, after: {}, says: true },
+  { who: 'nobody: the failed update sent nothing', live: {}, after: {}, says: false },
+  { who: 'someone else; the failed update sent nothing', live: { k: 'other' }, after: { k: 'other' }, says: true },
   { who: 'nobody: AWS refused the tag', unsettled: BOTH, live: {}, after: {}, says: false },
   // A key neither side names.
   { who: 'someone else, a key no template asked for', unsettled: BOTH, attempted: {}, live: { k: 'other' }, after: { k: 'other' }, says: false },
@@ -215,7 +222,7 @@ describe.each(Object.entries(WORLDS))('the tags a rollback may remove: %s', (lab
       resourceType: world.type,
       physicalId: world.id,
       provisionedBy: 'cc-api',
-      previousState: record(before),
+      previousState: record(before, row.earlier && { unsettledProperties: row.earlier }),
     };
     const ctx = {
       region: 'us-east-1',

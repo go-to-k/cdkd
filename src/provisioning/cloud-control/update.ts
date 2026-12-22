@@ -76,6 +76,7 @@ import {
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
 import { markTouchedKeysOnFailure, patchTouchedTopLevelKeys } from './failed-update-marks.js';
+import { retryHandlerToken } from './handler-token-retry.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
@@ -640,7 +641,10 @@ export async function applyUpdateInIdLogScope(
               updateSent = true;
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              return submit(ops);
+              return retryHandlerToken(resourceType, () => submit(ops), {
+                sleep: (ms) => this.sleep(ms),
+                debug: (message) => idLog.debug(message),
+              });
             },
           }),
           ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog)),
@@ -760,7 +764,7 @@ export async function applyUpdateInIdLogScope(
           `${CC_SILENT_NOOP_TAG} ${logicalId} (${resourceType}): Cloud Control reported success but ${unapplied.map(formatUnappliedPath).join(', ')} still holds its previous value; the record keeps the previous value and marks it unsettled, so the next deploy, or a rollback, sends it again (AWS may still apply this change after the read; go-to-k/cdkd#8098). If the template spells a value AWS normalizes, use AWS's spelling (go-to-k/cdkd#7099).`
         );
         result.effectiveProperties = withPreviousAtPaths(properties, previousProperties, unapplied, context); // prettier-ignore
-        result.leftUnsettled = unappliedTopLevelNames([...unapplied, ...stepUnapplied]);
+        result.leftUnsettled = unappliedTopLevelNames(unapplied);
       }
       const cleared = await settleClearedSiblings({
         logicalId,

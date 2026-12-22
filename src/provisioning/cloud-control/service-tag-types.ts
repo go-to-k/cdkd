@@ -150,7 +150,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'attachment',
       service: 'Global Accelerator',
       evidence:
-        '`UnrecognizedClientException` on an added or changed tag; a removed tag reports success and stays; the read answers `Tags: []` (go-to-k/cdkd#8876)',
+        'a removed tag reports success and stays; the read answers `Tags: []` (go-to-k/cdkd#8876)',
       open: async (_region, ResourceArn) => {
         const { GlobalAcceleratorClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-global-accelerator');
