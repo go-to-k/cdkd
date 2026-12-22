@@ -313,6 +313,30 @@ function isOffTemplate(
   return false;
 }
 
+/** `coordinate` holds the indices of `bag`, whose own leaf stands in a list that cannot be paired. */
+function declaredValueAt(
+  bag: unknown,
+  properties: unknown,
+  coordinate: NoEchoCoordinate,
+  isSecretReference: SecretReferenceTest
+): unknown {
+  let live = bag;
+  let source = properties;
+  for (const segment of coordinate) {
+    if (typeof segment === 'number') {
+      if (!Array.isArray(live) || !Array.isArray(source)) return undefined;
+      const pairing = listPairing(live, source, isSecretReference);
+      if (pairing === undefined) return valueAtCoordinate(bag, coordinate);
+      source = source[source.findIndex((_, i) => pairing(i) === segment)];
+      live = live[segment];
+      continue;
+    }
+    live = isPlainObject(live) ? live[segment] : undefined;
+    source = isPlainObject(source) ? source[segment] : undefined;
+  }
+  return source;
+}
+
 export interface OffTemplateEchoInput {
   readonly bag: Record<string, unknown>;
   readonly readback?: Record<string, unknown>;
@@ -324,6 +348,8 @@ export interface OffTemplateEchoInput {
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
+  /** An import: AWS may still hold the secret a declared literal replaces. */
+  readonly unsent?: boolean;
 }
 
 /**
@@ -386,6 +412,18 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   // names that position.
   const removedHits: (string | number)[][] = [];
   const unread: NoEchoCoordinate[] = [];
+  const differsFromTemplate = (at: NoEchoCoordinate): boolean => {
+    const leaf = valueAtCoordinate(bag, at);
+    return (
+      typeof leaf === 'string' &&
+      dynamicReferenceTokens(leaf).length === 0 &&
+      declaredValueAt(bag, properties, at, isSecretReference) !== leaf
+    );
+  };
+  const offTemplateOnly = (coordinates: (string | number)[][]): (string | number)[][] =>
+    coordinates.filter((at) => isOffTemplate(bag, properties, at, isSecretReference));
+  const unidentified = (from: unknown, coordinate: NoEchoCoordinate): (string | number)[][] =>
+    possiblePathsOf(readback, from, coordinate, isSecretReference, true);
   for (const prior of input.prior ?? []) {
     const priorProperties = prior.properties;
     if (!isPlainObject(priorProperties)) continue;
@@ -396,12 +434,22 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ];
     for (const { coordinate, text } of positions) {
       const removal = removedKeyOf(coordinate, priorProperties, properties);
-      if (removal === undefined) continue;
+      if (removal === undefined) {
+        if (input.unsent !== true) continue;
+        const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
+        if (held && differsFromTemplate(held)) {
+          removedHits.push(held);
+          const leaf = valueAtCoordinate(readback, held);
+          learn(text === undefined ? leaf : plaintextFor(text, leaf));
+        }
+        continue;
+      }
       if (removal === 'dropped-item') {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
-        if (held === undefined) continue;
-        removedHits.push(held);
+        const hits = offTemplateOnly(held ? [held] : unidentified(priorProperties, coordinate));
+        removedHits.push(...hits);
+        if (held === undefined || hits.length === 0) continue;
         const leaf = valueAtCoordinate(readback, held);
         learn(text === undefined ? leaf : plaintextFor(text, leaf));
         continue;
@@ -436,17 +484,22 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       }
       const removal = removedKeyOf(coordinate, priorProperties, properties);
       if (removal === undefined) continue;
-      const at =
-        removal === 'dropped-item'
-          ? readbackPathOf(readback, priorProperties, coordinate, isSecretReference)
-          : readbackPathOf(readback, properties, removal.removed, isSecretReference);
-      if (at === undefined) continue;
-      const written = valueAtCoordinate(bag, at);
-      if (
-        maskedStringLeaves(written, mentionsMask).length > 0 ||
-        secretReferenceLeaves(written, isSecretReference).length > 0
-      ) {
-        removedHits.push(at);
+      const dropped = removal === 'dropped-item';
+      const at = readbackPathOf(
+        readback,
+        dropped ? priorProperties : properties,
+        dropped ? coordinate : removal.removed,
+        isSecretReference
+      );
+      const places = at ? [at] : dropped ? unidentified(priorProperties, coordinate) : [];
+      for (const place of dropped ? offTemplateOnly(places) : places) {
+        const written = valueAtCoordinate(bag, place);
+        if (
+          maskedStringLeaves(written, mentionsMask).length > 0 ||
+          secretReferenceLeaves(written, isSecretReference).length > 0
+        ) {
+          removedHits.push(place);
+        }
       }
     }
   }
@@ -483,7 +536,8 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     valueAtCoordinate(masked, coordinate) !== undefined || holdsMaskAbove(coordinate);
   const kept = [...previous, ...unread].filter((coordinate) =>
     shown(coordinate)
-      ? isOffTemplate(masked, properties, coordinate, isSecretReference)
+      ? isOffTemplate(masked, properties, coordinate, isSecretReference) ||
+        differsFromTemplate(coordinate)
       : isOffTemplateByProperties(properties, coordinate)
   );
   const remasked = maskAtCoordinates(
@@ -531,17 +585,21 @@ function lastItemPathOf(
   return item && [...item, ...coordinate.slice(listed + 1)];
 }
 
-/** Every place `coordinate` can mean, as its item may be one the template dropped at any level. */
+/**
+ * Every place `coordinate` can mean, as its item may be one `source` lacks at any level. With
+ * `complete`, `source` held every item, so only a list that cannot be paired leaves it open.
+ */
 function possiblePathsOf(
   live: unknown,
   source: unknown,
   coordinate: NoEchoCoordinate,
-  isSecretReference: SecretReferenceTest
+  isSecretReference: SecretReferenceTest,
+  complete = false
 ): (string | number)[][] {
   const [segment, ...rest] = coordinate;
   if (segment === undefined) return [[]];
   const below = (at: string | number, node: unknown, from: unknown): (string | number)[][] =>
-    possiblePathsOf(node, from, rest, isSecretReference).map((path) => [at, ...path]);
+    possiblePathsOf(node, from, rest, isSecretReference, complete).map((path) => [at, ...path]);
   if (typeof segment === 'string') {
     if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return [[...coordinate]];
     return below(segment, live[segment], isPlainObject(source) ? source[segment] : undefined);
@@ -550,9 +608,14 @@ function possiblePathsOf(
   const recorded: readonly unknown[] = Array.isArray(source) ? source : [];
   const pairing = listPairing(live, recorded, isSecretReference);
   const own = pairing?.(segment);
+  if (complete && pairing && own === undefined) return [];
   const declared = new Set(pairing && recorded.map((_, i) => pairing(i)));
   return live.flatMap((item, i) =>
-    i === own ? below(i, item, recorded[segment]) : declared.has(i) ? [] : below(i, item, undefined)
+    i === own
+      ? below(i, item, recorded[segment])
+      : declared.has(i) || (complete && pairing)
+        ? []
+        : below(i, item, undefined)
   );
 }
 
@@ -577,7 +640,10 @@ export function leavesInOrderOf(
     if (snapshot === undefined) {
       return [[...coordinate], ...possiblePathsOf(bag, ordered, coordinate, isSecretReference)];
     }
-    return [item ?? lastItemPathOf(bag, ordered, coordinate, isSecretReference) ?? [...coordinate]];
+    const known = item ?? lastItemPathOf(bag, ordered, coordinate, isSecretReference);
+    if (known) return [known];
+    const open = possiblePathsOf(bag, ordered, coordinate, isSecretReference, true);
+    return open.length > 0 ? open : [[...coordinate]];
   });
 }
 

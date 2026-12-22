@@ -633,6 +633,76 @@ describe('a kept secret in a list AWS returns in another order', () => {
     expect(JSON.stringify(resources)).toContain('public');
   });
 
+  const target = (Id: string, Input: string) => ({ Id, Input });
+  it.each([
+    ['dropped', [target('b', 'bb')]],
+    ['replaced by another', [target('c', 'cc'), target('b', 'bb')]],
+  ])('of an item no key identifies, %s, in either order', async (_n, next) => {
+    const existing = { R: record({ Targets: [target('a', REFERENCE), target('b', 'bb')] }) };
+    const live = [target('a', OLD_SECRET), target('b', 'bb')];
+    for (const read of [{ Targets: live }, { Targets: [...live].reverse() }]) {
+      const resources = {
+        R: withOffTemplateEchoesMasked(record({ Targets: next }), {}, new Set(), [existing.R]),
+      };
+      await importCapture(resources, ['R'], read, existing);
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+      expect(JSON.stringify(resources.R.observedProperties)).toContain('bb');
+      await importCapture(resources, [], { Targets: [...read.Targets].reverse() });
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+      expect(JSON.stringify(resources.R.observedProperties)).toContain('bb');
+    }
+  });
+
+  it('leaves a value the new template declares in the place of a secret', () => {
+    const next = { L: [{ Kind: 'x', Comment: 'public' }] };
+    const written = withOffTemplateEchoesMasked(
+      record(next, { observedProperties: next }),
+      { readback: next },
+      new Set(),
+      [record({ L: [{ Kind: 'x', Comment: REFERENCE }] })]
+    );
+    expect(written.observedProperties).toEqual(next);
+  });
+
+  it('of a whole legacy block, which AWS reports under the other key', async () => {
+    const existing = { Fh: record(template(REFERENCE)) };
+    const http = { HttpEndpointDestinationConfiguration: { RetryOptions: {} } };
+    const resources = {
+      Fh: withOffTemplateEchoesMasked(record(http), {}, new Set(), [existing.Fh]),
+    };
+    await importCapture(resources, ['Fh'], { ...http, [EXTENDED]: { Prefix: OLD_SECRET } }, existing);
+    expect(resources.Fh.observedProperties).toBeDefined();
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  });
+
+  it.each([
+    [{ D: REFERENCE }, { D: 'plain' }, { D: OLD_SECRET }],
+    [{ L: [{ Name: 'a', C: REFERENCE }] }, { L: [{ Name: 'a', C: 'plain' }] }, { L: [{ Name: 'a', C: OLD_SECRET }] }],
+  ])('of a reference the template replaced with a literal, on import: %#', async (before, next, read) => {
+    const existing = { R: record(before) };
+    const resources = {
+      R: withOffTemplateEchoesMasked(record(next), {}, new Set(), [existing.R]),
+    };
+    await importCapture(resources, ['R'], read, existing);
+    expect(resources.R.observedProperties).toBeDefined();
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    await importCapture(resources, [], read);
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    await importCapture(resources, ['R'], next, existing);
+    expect(resources.R.observedProperties).toEqual(next);
+  });
+
+  it('leaves a literal a deploy sent readable where AWS respells it', () => {
+    const read = { D: 'PLAIN' };
+    const written = withOffTemplateEchoesMasked(
+      record({ D: 'plain' }, { observedProperties: read }),
+      { readback: read },
+      new Set(),
+      [record({ D: REFERENCE })]
+    );
+    expect(written.observedProperties).toEqual(read);
+  });
+
   it('by state refresh-observed', async () => {
     const saved: string[] = [];
     await refreshObservedForStack(

@@ -171,6 +171,7 @@ export async function captureObservedForImportedResources(
               physicalId: resource.physicalId,
               ...(prior
                 ? {
+                    unsent: true,
                     prior: [
                       priorUnderKeysOf(resource.resourceType, resource.properties ?? {}, prior),
                     ],

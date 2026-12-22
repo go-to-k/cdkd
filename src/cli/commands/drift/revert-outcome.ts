@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -258,7 +259,11 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     const real = spelled(inAws.values());
     for (const [path, value] of held) {
       const text = JSON.stringify(value);
-      if (!template.has(text) || inAws.has(path) || real.has(text)) held.delete(path);
+      const isData = isDeepStrictEqual(
+        Object.keys(inAws.get(path) ?? {}),
+        Object.keys(value as object)
+      );
+      if (!template.has(text) || real.has(text) || isData) held.delete(path);
     }
   }
   const intrinsicObjectPaths = [...held.keys()].sort();

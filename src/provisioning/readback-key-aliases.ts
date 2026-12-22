@@ -24,7 +24,7 @@ function spellingsDeclared(resourceType: unknown, properties: unknown): [string,
   if (!isBag(properties)) return [];
   return Object.entries(READBACK_KEY_ALIASES[resourceType]!).flatMap(([declared, reported]) => {
     const legacy = Object.hasOwn(properties, declared);
-    if (legacy === Object.hasOwn(properties, reported)) return [];
+    if (legacy && Object.hasOwn(properties, reported)) return [];
     return [legacy ? [declared, reported] : [reported, declared]] as [string, string][];
   });
 }

@@ -347,6 +347,9 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'sqs:*', Resource: '*' }] }, false],
     ['a whole principal of two values', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
       { Statement: [{ Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' }] }, false],
+    ['one role AWS holds in one of two statements',
+      { Statement: ['s', 'r'].map((Action) => ({ Effect: 'Allow', Principal: { AWS: { 'Fn::GetAtt': ['R', 'Arn'] } }, Action, Resource: '*' })) },
+      { Statement: [['s', 'arn'], ['r', '*']].map(([Action, AWS]) => ({ Effect: 'Allow', Principal: { AWS }, Action, Resource: '*' })) }, false],
     ['two pairs of alike statements',
       { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: { Ref: `R${i}` } }, Action, Resource: '*' })) },
       { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: `arn${i}` }, Action, Resource: '*' })) }, true],
@@ -357,6 +360,29 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     const out = await baselineHoldingExpected({ logicalId: ID, record: rec(), read, provider: provider(() => read) });
     expect((await driftPaths(rec({ observedProperties: out.baseline }), read)).length === 0).toBe(isClean);
     if (JSON.stringify(declared).includes('Condition')) expect(JSON.stringify(out.baseline)).toContain('aws:SourceArn');
+  });
+
+  const inline = (Resource: unknown, extra = {}) => ({ Effect: 'Allow', Action: 'a', Resource, ...extra });
+  const condition = (arn: unknown) => ({ Condition: { ArnEquals: { 'aws:SourceArn': arn } } });
+  it.each([
+    ['AWS::IAM::Role', 'Policies', [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline(['arn', '*'])] } }], false],
+    ['AWS::IAM::Role', 'Policies', [{ PolicyName: 'p', PolicyDocument: { Statement: [inline({ Ref: 'B' })] } }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('arn')] } }], true],
+    ['AWS::IAM::Role', 'Policies', [{ 'Fn::If': ['C', { PolicyName: 'p' }, { Ref: 'AWS::NoValue' }] }],
+      [{ PolicyName: 'p', PolicyDocument: { Statement: [inline('*')] } }], false],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText', { Statement: inline('*', condition({ Ref: 'T' })) },
+      { Statement: inline('*') }, false],
+    ['AWS::ECR::Repository', 'RepositoryPolicyText', { Ref: 'P' }, JSON.stringify({ Statement: [inline('*')] }), false],
+  ])('a policy known by its shape: %s %s %j', async (resourceType, key, declared, live, takesAws) => {
+    const read = { [key]: live, N: 1 };
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ [key]: declared, N: 1 }, { resourceType }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline[key]).toEqual(takesAws ? live : declared);
   });
 
   it('pairs a long list of alike items without repeating the work per item', async () => {

@@ -14,6 +14,17 @@ export interface RemovedSecretKey {
   readonly rest: NoEchoCoordinate;
 }
 
+/** A member both hold differs, so by position alone they may be two items. */
+function conflicts(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.some((item, i) => conflicts(item, b[i]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    return Object.keys(a).some((key) => Object.hasOwn(b, key) && conflicts(a[key], b[key]));
+  }
+  return a !== b;
+}
+
 export function removedKeyOf(
   coordinate: NoEchoCoordinate,
   prior: unknown,
@@ -35,7 +46,8 @@ export function removedKeyOf(
           ? after.findIndex((item) => isPlainObject(item) && item[key] === element[key])
           : -1;
       } else {
-        index = after.length === before.length ? segment : -1;
+        index =
+          after.length === before.length && !conflicts(element, after[segment]) ? segment : -1;
       }
       if (index < 0) return 'dropped-item';
       out.push(index);

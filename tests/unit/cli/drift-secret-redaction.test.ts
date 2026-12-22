@@ -3434,6 +3434,30 @@ describe('cdkd drift --revert refuses an unresolved intrinsic OBJECT baseline (i
     expect(sent['Cfg']).toEqual(refShaped);
   });
 
+  it('an OBSERVED baseline holding the record intrinsic is refused where AWS holds other data', async () => {
+    const update = vi.fn();
+    const cfg = { 'Fn::If': ['C', 'a', 'b'] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          physicalId: '/app/cfg',
+          resourceType: PARAM_TYPE,
+          properties: { Name: '/app/cfg', Cfg: cfg },
+          observedProperties: { Name: '/app/cfg', Cfg: cfg },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: '/app/cfg', Cfg: { Ref: ['x'] } }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']).catch(() => undefined);
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('the mask refusal names all THREE causes and their remedies (issue #2881)', async () => {
     const update = vi.fn();
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);

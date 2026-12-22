@@ -148,9 +148,17 @@ function keepReadAtIntrinsics(
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
-  if (paths.length > 0 && policyKeys.includes(key)) {
-    const filled = filledFromRead(declared[key], read[key], { path: key, keys: policyKeys });
-    standsIn = filled !== UNPAIRED;
+  const isPolicyKey = policyKeys.includes(key);
+  if (
+    paths.length > 0 &&
+    (isPolicyKey || holdsPolicyDocument(declared[key]) || holdsPolicyDocument(read[key]))
+  ) {
+    const filled = filledFromRead(
+      declared[key],
+      read[key],
+      isPolicyKey ? { path: key, keys: policyKeys } : undefined
+    );
+    standsIn = filled !== UNPAIRED && fillsAlike(declared[key], filled);
     setOwn(baseline, key, structuredClone(standsIn ? filled : declared[key]));
     return { differs: !isDeepStrictEqual(baseline[key], read[key]), standsIn };
   }
@@ -221,6 +229,38 @@ const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).leng
 
 const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
 
+/** By shape, as an unmeasured or nested policy key is no less a grant. */
+function holdsPolicyDocument(value: unknown): boolean {
+  if (typeof value === 'string') return /^\s*[[{]/.test(value) && value.includes('"Statement"');
+  if (Array.isArray(value)) return value.some(holdsPolicyDocument);
+  if (!isPlainRecord(value)) return false;
+  return hasOwnKey(value, 'Statement') || Object.values(value).some(holdsPolicyDocument);
+}
+
+/** One intrinsic has one value: two different fills mean AWS changed one of them. */
+function fillsAlike(
+  expected: unknown,
+  filled: unknown,
+  seen = new Map<string, unknown>()
+): boolean {
+  if (isIntrinsic(expected)) {
+    const id = JSON.stringify(expected);
+    if (seen.has(id)) return isDeepStrictEqual(seen.get(id), filled);
+    seen.set(id, filled);
+    return true;
+  }
+  if (Array.isArray(expected)) {
+    const items: readonly unknown[] = Array.isArray(filled) ? filled : [filled];
+    return expected.every((item, i) => fillsAlike(item, items[i], seen));
+  }
+  if (!isPlainRecord(expected)) return true;
+  const live: unknown = Array.isArray(filled) ? filled[0] : filled;
+  return (
+    !isPlainRecord(live) ||
+    Object.entries(expected).every(([key, value]) => fillsAlike(value, live[key], seen))
+  );
+}
+
 /** `path` of a policy key: there a member only AWS holds is a change made outside cdkd. */
 interface PolicyPath {
   readonly path: string;
@@ -239,6 +279,9 @@ function holdsOneValue(live: unknown): boolean {
   const members = Object.values(live);
   return members.length === 1 && holdsOneValue(members[0]);
 }
+
+const standsForOne = (live: unknown, policy: PolicyPath | undefined): boolean =>
+  policy ? holdsOneValue(live) : !holdsPolicyDocument(live);
 
 function policyFits(expected: unknown, live: unknown, { path, keys }: PolicyPath): boolean {
   const form = (value: unknown): unknown => {
@@ -265,10 +308,15 @@ function foldedEqual(a: unknown, b: unknown): boolean {
  * AWS's value where `expected` fits it, any value fitting an intrinsic; else `UNPAIRED`. The result
  * shares members with `live`.
  */
-function filledFromRead(expected: unknown, live: unknown, policy?: PolicyPath): unknown {
+function filledFromRead(expected: unknown, live: unknown, within?: PolicyPath): unknown {
+  const policy =
+    within ??
+    (isPlainRecord(expected) && hasOwnKey(expected, 'Statement')
+      ? { path: 'Policy', keys: ['Policy'] }
+      : undefined);
   if (live === undefined) return UNPAIRED;
   if (expected === live) return live;
-  if (isIntrinsic(expected)) return policy && !holdsOneValue(live) ? UNPAIRED : live;
+  if (isIntrinsic(expected)) return standsForOne(live, policy) ? live : UNPAIRED;
   if (!holdsIntrinsic(expected)) {
     const fits =
       policy === undefined
@@ -359,7 +407,7 @@ function filledList(
   }
   if (bare.length !== 0 && bare.length !== rest.size) return UNPAIRED;
   const left = [...rest];
-  if (policy && bare.length > 0 && !left.every((at) => holdsOneValue(live[at]))) return UNPAIRED;
+  if (bare.length > 0 && !left.every((at) => standsForOne(live[at], policy))) return UNPAIRED;
   bare.forEach((index, i) => (out[index] = live[left[i]!]));
   return out;
 }
