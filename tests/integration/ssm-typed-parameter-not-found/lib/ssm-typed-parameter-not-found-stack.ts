@@ -1,4 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
+import * as cr from 'aws-cdk-lib/custom-resources';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
@@ -29,10 +31,43 @@ export class SsmTypedParameterNotFoundStack extends cdk.Stack {
   }
 }
 
-/** covers: AWS::SSM::Parameter */
+export interface WriterProps extends cdk.StackProps {
+  /** How the stack writes PARAMETER_PATH. */
+  writer: 'parameter' | 'custom';
+}
+
+/** covers: AWS::SSM::Parameter, Custom::AWS */
 export class SsmTypedParameterWriterStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(scope: Construct, id: string, props: WriterProps) {
     super(scope, id, props);
+    if (props.writer === 'custom') {
+      // No resource may spell the whole path: the diff must match the computed name.
+      const split = PARAMETER_PATH.lastIndexOf('/') + 1;
+      const last = new cdk.CfnParameter(this, 'Last', { default: PARAMETER_PATH.slice(split) });
+      const name = `${PARAMETER_PATH.slice(0, split)}${last.valueAsString}`;
+      new cr.AwsCustomResource(this, 'PutDisplayName', {
+        installLatestAwsSdk: false,
+        onCreate: {
+          service: 'SSM',
+          action: 'putParameter',
+          parameters: { Name: name, Type: 'String', Value: 'written-by-the-same-run' },
+          physicalResourceId: cr.PhysicalResourceId.of('cdkd-integ-8912'),
+        },
+        onDelete: {
+          service: 'SSM',
+          action: 'deleteParameter',
+          parameters: { Name: name },
+          ignoreErrorCodesMatching: '^ParameterNotFound$',
+        },
+        policy: cr.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({
+            actions: ['ssm:PutParameter', 'ssm:DeleteParameter'],
+            resources: ['*'],
+          }),
+        ]),
+      });
+      return;
+    }
     new ssm.StringParameter(this, 'DisplayName', {
       parameterName: PARAMETER_PATH,
       stringValue: 'written-by-the-same-run',
