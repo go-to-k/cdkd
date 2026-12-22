@@ -483,6 +483,7 @@ it.each(
     CASES.find((c) => c.type === 'AWS::Neptune::DBCluster')!,
     RDS_CLUSTER,
     RDS_INSTANCE,
+    { ...RDS_INSTANCE, type: 'AWS::Neptune::DBInstance', client: NeptuneClient },
   ].map(unprotected)
 )('a timeout during the protection read of a record without an identity sends no delete ($type)', async (c) => {
   answer(c, [c.mine]);
