@@ -1,5 +1,6 @@
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
 import {
+  ResourceDeadlineStoppedError,
   runSwap,
   swapDeadlinePassed,
   throwIfDeadlineExpired,
@@ -20,7 +21,8 @@ import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
  * deadline passed by then and the new document grants something else (the
  * operation then stops where it began rather than granting what it failed to
  * finish). Only a recorded document that is what AWS held is put back: a
- * `{{resolve:` reference or a mask kept in state is not.
+ * `{{resolve:` reference or a mask kept in state is not, so with such a
+ * document nothing is put once the deadline passed.
  */
 export async function putRespelledInlinePolicy(opts: {
   /** Names the swap in the interrupt error. */
@@ -66,6 +68,12 @@ export async function putRespelledInlinePolicy(opts: {
       }
     },
     second: async () => {
+      // An old document cdkd cannot put back (secret-derived or unrecorded)
+      // may grant less than the new one: past the deadline the policy stays
+      // absent, the narrower end, and the stop is reported (recover warns).
+      if (restoreDocument === undefined && swapDeadlinePassed()) {
+        throw new ResourceDeadlineStoppedError();
+      }
       if (
         restoreDocument !== undefined &&
         restoreDocument !== newDocument &&

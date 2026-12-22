@@ -1,5 +1,6 @@
 import type { ASGProvider } from '../asg-provider.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
+import { trafficSourcesMovedIn } from './update-lists.js';
 import {
   UpdateAutoScalingGroupCommand,
   type AvailabilityZoneDistribution,
@@ -244,22 +245,35 @@ export async function update(
     // dedicated API. Each per-shape helper is a no-op when the
     // before/after JSON is identical.
     await this.applyTagsDiff(physicalId, next.Tags, prev.Tags);
-    // go-to-k/cdkd#8837: the three traffic lists as one swap, so a source
-    // moving from one list to another never leaves the group behind none.
-    await this.applyTrafficListsDiff(
+    // go-to-k/cdkd#8837: a member moving from either list to TrafficSources
+    // is attached there in that list's swap, right after its detach, so no
+    // stop between the steps leaves it attached to neither; the
+    // TrafficSources step below then counts it as already attached.
+    const nextLbs = next.LoadBalancerNames as string[];
+    const nextTgs = next.TargetGroupARNs as string[];
+    const lbsMovedIn = trafficSourcesMovedIn(
+      (prev.LoadBalancerNames as string[]).filter((n) => !nextLbs.includes(n)),
+      next.TrafficSources,
+      prev.TrafficSources
+    );
+    const tgsMovedIn = trafficSourcesMovedIn(
+      (prev.TargetGroupARNs as string[]).filter((a) => !nextTgs.includes(a)),
+      next.TrafficSources,
+      prev.TrafficSources
+    );
+    await this.applyLoadBalancerNamesDiff(
       physicalId,
-      {
-        LoadBalancerNames: next.LoadBalancerNames as string[],
-        TargetGroupARNs: next.TargetGroupARNs as string[],
-        TrafficSources: next.TrafficSources,
-      },
-      {
-        LoadBalancerNames: prev.LoadBalancerNames as string[],
-        TargetGroupARNs: prev.TargetGroupARNs as string[],
-        TrafficSources: prev.TrafficSources,
-      },
+      nextLbs,
+      prev.LoadBalancerNames as string[],
+      lbsMovedIn
+    );
+    await this.applyTargetGroupArnsDiff(
+      physicalId,
+      nextTgs,
+      prev.TargetGroupARNs as string[],
       mask,
-      retained.TargetGroupARNs
+      retained.TargetGroupARNs,
+      tgsMovedIn
     );
     await this.applyMetricsCollectionDiff(
       physicalId,
@@ -271,6 +285,11 @@ export async function update(
       next.LifecycleHookSpecificationList,
       prev.LifecycleHookSpecificationList
     );
+    await this.applyTrafficSourcesDiff(physicalId, next.TrafficSources, [
+      ...prev.TrafficSources,
+      ...lbsMovedIn,
+      ...tgsMovedIn,
+    ]);
     await this.applyNotificationConfigurationsDiff(
       physicalId,
       next.NotificationConfigurations,

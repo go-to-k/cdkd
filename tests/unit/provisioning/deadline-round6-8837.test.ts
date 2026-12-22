@@ -51,6 +51,7 @@ import {
   RegisterTargetsCommand,
 } from '@aws-sdk/client-elastic-load-balancing-v2';
 import {
+  EntityNotFoundException,
   GetTriggerCommand,
   StartTriggerCommand,
   StopTriggerCommand,
@@ -62,6 +63,8 @@ import {
   RemoveRoleFromInstanceProfileCommand,
 } from '@aws-sdk/client-iam';
 import {
+  AttachLoadBalancersCommand,
+  AttachLoadBalancerTargetGroupsCommand,
   AttachTrafficSourcesCommand,
   DetachLoadBalancerTargetGroupsCommand,
 } from '@aws-sdk/client-auto-scaling';
@@ -89,6 +92,7 @@ import { switchLakeFormationOffServiceLinkedRole } from '../../../src/provisioni
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { ASGProvider } from '../../../src/provisioning/providers/asg-provider.js';
+import { trafficSourcesMovedIn } from '../../../src/provisioning/providers/asg/update-lists.js';
 import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/iam-instance-profile-provider.js';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
@@ -188,13 +192,16 @@ function commandOwnsInterrupts(): void {
 describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
   const OLD_DOC = { Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '*' }] };
   const NEW_DOC = JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: 's3:*', Resource: '*' }] });
-  const respell = (calls: string[], over: { newDocument?: string; put?: (n: string, d: string) => Promise<unknown> } = {}) =>
+  const respell = (
+    calls: string[],
+    over: { newDocument?: string; oldDocument?: unknown; put?: (n: string, d: string) => Promise<unknown> } = {}
+  ) =>
     putRespelledInlinePolicy({
       what: 'respell',
       oldNames: ['readpolicy'],
       newName: 'ReadPolicy',
       newDocument: over.newDocument ?? NEW_DOC,
-      oldDocument: OLD_DOC,
+      oldDocument: 'oldDocument' in over ? over.oldDocument : OLD_DOC,
       remove: async (name) => {
         await later(5_000, () => undefined);
         calls.push(`remove ${name}`);
@@ -216,6 +223,24 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
     expect(calls.slice(0, 2)).toEqual(['remove readpolicy', 'put readpolicy old']);
     expect(calls[2]).toMatch(/^warn The resource timeout passed/);
   });
+
+  // X7-3: a secret-derived (or unrecorded) old document cannot be put back,
+  // and the broader new one is never put past the deadline.
+  for (const [label, oldDocument] of [
+    ['a dynamic reference', { Statement: [{ Effect: 'Allow', Action: 's3:GetObject', Resource: '{{resolve:secretsmanager:arn}}' }] }],
+    ['no recorded document', undefined],
+  ] as const) {
+    it(`leaves the policy absent past the deadline when the old document holds ${label}`, async () => {
+      const calls: string[] = [];
+      const { inner } = await underDeadline(1_000, () => respell(calls, { oldDocument }));
+      expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+      expect(calls.filter((c) => c.startsWith('put'))).toEqual([]);
+      expect(calls).toEqual([
+        'remove readpolicy',
+        expect.stringMatching(/^warn Could not put inline policy readpolicy back.*cdkd drift/),
+      ]);
+    });
+  }
 
   it('finishes the respelling when the document is unchanged', async () => {
     const calls: string[] = [];
@@ -385,6 +410,24 @@ describe('Glue trigger update waits out DEACTIVATING (X5-9, C6-4)', () => {
     expect(String((error as Error).message)).toContain('busy');
     expect(sent(send, UpdateTriggerCommand)).toHaveLength(0);
   });
+
+  it('reports a trigger deleted out of band as not found (C7-2)', async () => {
+    let reads = 0;
+    const gone = new EntityNotFoundException({ message: 'Trigger not found', $metadata: {} });
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof GetTriggerCommand) {
+        if (reads++ === 0) return { Trigger: { State: 'ACTIVATED' } };
+        throw gone;
+      }
+      return {};
+    });
+    const error = await unbounded(() => update(send));
+    expect(String((error as Error).message)).toContain('EntityNotFoundException');
+    expect(String((error as Error).message)).not.toContain('DEACTIVATED');
+    expect(sent(send, UpdateTriggerCommand)).toHaveLength(0);
+    expect(sent(send, StartTriggerCommand)).toHaveLength(0);
+    expect(providerLogger.warn).not.toHaveBeenCalled();
+  });
 });
 
 describe('DB proxy target change (X6-9)', () => {
@@ -427,6 +470,27 @@ describe('DB proxy target change (X6-9)', () => {
     );
     expect(error).toBeInstanceOf(Error);
     expect(sent(send, DescribeDBProxyTargetsCommand).length).toBeLessThanOrEqual(2);
+  });
+
+  it('reads no further page once the deadline passed (X7-8)', async () => {
+    let page = 0;
+    const send = vi.spyOn(RDSClient.prototype, 'send').mockImplementation(async (cmd: unknown) =>
+      cmd instanceof DescribeDBProxyTargetsCommand
+        ? later(2_000, () => ({ Targets: [], Marker: `m${++page}` }))
+        : {}
+    );
+    const { inner } = await underDeadline(1_000, () =>
+      new RDSDBProxyTargetGroupProvider().update(
+        'TG',
+        ARN,
+        'AWS::RDS::DBProxyTargetGroup',
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c1', 'c2'] },
+        { DBProxyName: 'Proxy', TargetGroupName: 'default', DBClusterIdentifiers: ['c1'] }
+      )
+    );
+    expect(await caught(inner)).toBeInstanceOf(Error);
+    expect(sent(send, RegisterDBProxyTargetsCommand)).toHaveLength(1);
+    expect(sent(send, DescribeDBProxyTargetsCommand)).toHaveLength(1);
   });
 });
 
@@ -492,6 +556,72 @@ describe('VPN gateway swap whose detach is answered past the deadline (X6-5)', (
     // The whole swap landed: the record must name the new gateway.
     expect(await inner).toMatchObject({ physicalId: expect.stringContaining('vgw-new') });
     expect(attached).toEqual({ 'vgw-old': 'detached', 'vgw-new': 'attached' });
+  });
+
+  const swap = () =>
+    new EC2Provider().updateVpcGatewayAttachment(
+      'Attach',
+      'vgw-old|vpc-1',
+      'AWS::EC2::VPCGatewayAttachment',
+      { VpcId: 'vpc-1', VpnGatewayId: 'vgw-new' },
+      { VpcId: 'vpc-1', VpnGatewayId: 'vgw-old' }
+    );
+
+  it('sends no detach when the attachment preflight read crosses the deadline (X7-5)', async () => {
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        return later(5_000, () => ({
+          VpnGateways: [{ VpnGatewayId: 'vgw-old', VpcAttachments: [{ VpcId: 'vpc-1', State: 'attached' }] }],
+        }));
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, swap);
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(ec2Send, DetachVpnGatewayCommand)).toHaveLength(0);
+    expect(sent(ec2Send, AttachVpnGatewayCommand)).toHaveLength(0);
+  });
+
+  it('attaches no gateway when its preflight read crosses the deadline (X7-5)', async () => {
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        return later(5_000, () => ({ VpnGateways: [{ VpnGatewayId: 'vgw-new', VpcAttachments: [] }] }));
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, () =>
+      new EC2Provider().updateVpcGatewayAttachment(
+        'Attach',
+        'igw-old|vpc-1',
+        'AWS::EC2::VPCGatewayAttachment',
+        { VpcId: 'vpc-1', VpnGatewayId: 'vgw-new' },
+        { VpcId: 'vpc-1', InternetGatewayId: 'igw-old' }
+      )
+    );
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(ec2Send, AttachVpnGatewayCommand)).toHaveLength(0);
+  });
+
+  it('a detach refused as already detaching took nothing off: the new gateway stays deadline-bound (X7-5)', async () => {
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof DetachVpnGatewayCommand) throw refusal('IncorrectState', 'detaching');
+      if (cmd instanceof DescribeVpnGatewaysCommand) {
+        // The earlier detach settles, but only after the deadline.
+        return later(5_000, () => ({
+          VpnGateways: [{ VpnGatewayId: 'vgw-old', VpcAttachments: [{ VpcId: 'vpc-1', State: 'detached' }] }],
+        }));
+      }
+      return {};
+    });
+    const { inner } = await underDeadline(1_000, async () => {
+      // The preflight read answers at once.
+      ec2Send.mockImplementationOnce(async () => ({
+        VpnGateways: [{ VpnGatewayId: 'vgw-old', VpcAttachments: [{ VpcId: 'vpc-1', State: 'attached' }] }],
+      }));
+      return swap();
+    });
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(sent(ec2Send, AttachVpnGatewayCommand)).toHaveLength(0);
   });
 });
 
@@ -580,26 +710,89 @@ describe('Classic ELB update refused after the detach (X4-3)', () => {
   });
 });
 
-describe('AutoScalingGroup target group moved to TrafficSources (X6-7)', () => {
-  it('attaches it as a traffic source past the deadline once its detach went out', async () => {
-    const send = vi.fn(async (cmd: unknown) =>
-      cmd instanceof DetachLoadBalancerTargetGroupsCommand ? later(5_000, () => ({})) : {}
-    );
+describe('AutoScalingGroup traffic lists (X6-7, X7-1, X7-2)', () => {
+  function asg(send: ReturnType<typeof vi.fn>): ASGProvider {
     const provider = new ASGProvider();
     const loose = provider as unknown as Record<string, unknown>;
     loose['getClient'] = () => ({ send });
     loose['waitForTargetGroupArnsConvergence'] = async () => undefined;
+    return provider;
+  }
+
+  it('attaches a target group moved to TrafficSources in its own swap, past the deadline', async () => {
+    const send = vi.fn(async (cmd: unknown) =>
+      cmd instanceof DetachLoadBalancerTargetGroupsCommand ? later(5_000, () => ({})) : {}
+    );
+    const moved = [{ Identifier: 'tg-1', Type: 'elbv2' }];
     const { inner } = await underDeadline(1_000, () =>
-      provider.applyTrafficListsDiff(
-        'asg',
-        { LoadBalancerNames: [], TargetGroupARNs: [], TrafficSources: [{ Identifier: 'tg-1', Type: 'elbv2' }] },
-        { LoadBalancerNames: [], TargetGroupARNs: ['tg-1'], TrafficSources: [] }
-      )
+      asg(send).applyTargetGroupArnsDiff('asg', [], ['tg-1'], undefined, [], moved)
     );
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(send, AttachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
-      [{ Identifier: 'tg-1', Type: 'elbv2' }],
+      moved,
     ]);
+  });
+
+  it('counts a member moved in from another list as attached at the TrafficSources step', async () => {
+    const next = [
+      { Identifier: 'tg-1', Type: 'elbv2' },
+      { Identifier: 'tg-2', Type: 'elbv2' },
+    ];
+    const moved = trafficSourcesMovedIn(['tg-1', 'tg-9'], next, []);
+    expect(moved).toEqual([{ Identifier: 'tg-1', Type: 'elbv2' }]);
+    const send = vi.fn(async (_cmd: unknown) => ({}));
+    await asg(send).applyTrafficSourcesDiff('asg', next, moved);
+    expect(sent(send, AttachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
+      [{ Identifier: 'tg-2', Type: 'elbv2' }],
+    ]);
+  });
+
+  it('puts back the detached load balancers when the attach is refused, ordinary path', async () => {
+    const refused = refusal('ValidationError', 'attach refused');
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof AttachLoadBalancersCommand && cmd.input.LoadBalancerNames?.[0] === 'lb-new') {
+        throw refused;
+      }
+      return {};
+    });
+    const error = await unbounded(() =>
+      asg(send).applyLoadBalancerNamesDiff('asg', ['lb-new'], ['lb-old'])
+    );
+    expect(error).toBe(refused);
+    expect(sent(send, AttachLoadBalancersCommand).map((c) => c.input['LoadBalancerNames'])).toEqual([
+      ['lb-new'],
+      ['lb-old'],
+    ]);
+  });
+
+  it('puts back an accepted detach batch when a later one is refused', async () => {
+    const refused = refusal('ValidationError', 'detach refused');
+    const absent = refusal('ValidationError', "Trying to remove Target Groups that are not part of the group: tg-x");
+    const send = vi.fn(async (cmd: unknown) => {
+      if (cmd instanceof DetachLoadBalancerTargetGroupsCommand) {
+        const arns = cmd.input.TargetGroupARNs ?? [];
+        if (arns.length > 1) throw absent;
+        if (arns[0] === 'tg-b') throw refused;
+      }
+      return {};
+    });
+    const error = await unbounded(() =>
+      asg(send).applyTargetGroupArnsDiff('asg', [], ['tg-a', 'tg-b'])
+    );
+    expect(error).toBe(refused);
+    expect(sent(send, AttachLoadBalancerTargetGroupsCommand).map((c) => c.input['TargetGroupARNs'])).toEqual([
+      ['tg-a'],
+    ]);
+  });
+
+  it('an add-only list attaches nothing past the deadline', async () => {
+    const send = vi.fn(async () => ({}));
+    const { inner } = await underDeadline(1_000, async () => {
+      await later(5_000, () => undefined);
+      return asg(send).applyTargetGroupArnsDiff('asg', ['tg-new'], []);
+    });
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
@@ -619,6 +812,28 @@ describe('IAM instance profile role change (X6-11)', () => {
     );
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(iamSend, AddRoleToInstanceProfileCommand).map((c) => c.input['RoleName'])).toEqual(['new-role']);
+  });
+
+  it('puts the removed role back when the add is refused, and keeps the refusal (S7-2)', async () => {
+    const refused = refusal('LimitExceeded', 'add refused');
+    iamSend.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof AddRoleToInstanceProfileCommand && cmd.input.RoleName === 'new-role') throw refused;
+      return {};
+    });
+    const error = await unbounded(() =>
+      new IAMInstanceProfileProvider().update(
+        'Profile',
+        'profile',
+        'AWS::IAM::InstanceProfile',
+        { Roles: ['new-role'] },
+        { Roles: ['old-role'] }
+      )
+    );
+    expect((error as Error).message).toContain('add refused');
+    expect(sent(iamSend, AddRoleToInstanceProfileCommand).map((c) => c.input['RoleName'])).toEqual([
+      'new-role',
+      'old-role',
+    ]);
   });
 });
 

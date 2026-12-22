@@ -124,7 +124,10 @@ A change made in two halves (a detach then an attach, a disable then an
 enable, a stop then a start) is checked against the timeout once, before
 its first half. Once AWS accepted that half, the second half, or putting
 back the first when the second fails, still goes out after the timeout, and
-its waits run on their own bound. Ctrl-C there puts the first half back
+its waits run on their own bound. An inline policy respelled with a different
+document is put back instead, under its old name and document; if cdkd cannot
+put that document back (it holds a dynamic reference), the policy is left
+absent, the narrower grant, until the next deploy. Ctrl-C there puts the first half back
 where it can, or finishes the second, before cdkd stops.
 
 ### Value format

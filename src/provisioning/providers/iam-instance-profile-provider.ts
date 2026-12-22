@@ -40,7 +40,11 @@ import {
 import { reportCreatedResource, retractCreatedResource } from '../created-resource-sink.js';
 import { iamEntityLeftByThisCreate } from './iam-replay-adopt.js';
 import { verifyOwnIdentityBeforeUpdate } from './iam-policy/principal-identity.js';
-import { compareProfileRoleWrites, planProfileRoleChanges } from './iam-instance-profile-roles.js';
+import {
+  compareProfileRoleWrites,
+  planProfileRoleChanges,
+  swapProfileRoles,
+} from './iam-instance-profile-roles.js';
 import { instanceProfileReadbackKeys } from './iam-instance-profile-readback-keys.js';
 import { readPrincipalLists } from '../iam-policy-targets.js';
 import type {
@@ -65,14 +69,9 @@ import {
   stringListMember,
 } from '../settle-own-write-members.js';
 
-import {
-  clearOwnWriteRemovals,
-  recordOwnWriteRemoval,
-  takeOwnWriteRemovals,
-} from '../own-write-removals.js';
+import { clearOwnWriteRemovals, takeOwnWriteRemovals } from '../own-write-removals.js';
 import {
   continueAfterDeadline,
-  runSwap,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
 
@@ -517,50 +516,14 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
         removed: roles.removed,
         warn: (message) => log.warn(message),
       });
-      // go-to-k/cdkd#8837: one role per profile, so a change leaves none
-      // between removal and add: once a removal went out, the adds finish.
-      await runSwap({
-        what: `IAM instance profile ${logicalId} role change`,
-        first: async (accepted) => {
-          for (const roleName of roles.removed) {
-            if (skipRemoval(roleName)) continue;
-            try {
-              await this.iamClient.send(
-                new RemoveRoleFromInstanceProfileCommand({
-                  InstanceProfileName: physicalId,
-                  RoleName: roleName,
-                })
-              );
-              accepted();
-              log.debug(`Removed role ${v(roleName)} from instance profile ${v(physicalId)}`);
-            } catch (error) {
-              if (!(error instanceof NoSuchEntityException)) throw error;
-              log.debug(
-                `Role ${v(roleName)} already removed from instance profile ${v(physicalId)}`
-              );
-            }
-            // go-to-k/cdkd#6609: the capture waits for it (`own-write-removals.ts`).
-            recordOwnWriteRemoval(INSTANCE_PROFILE_TYPE, physicalId, 'Roles', roleName);
-          }
-        },
-        second: async () => {
-          for (const roleName of roles.added) {
-            try {
-              await this.iamClient.send(
-                new AddRoleToInstanceProfileCommand({
-                  InstanceProfileName: physicalId,
-                  RoleName: roleName,
-                })
-              );
-              log.debug(`Added role ${v(roleName)} to instance profile ${v(physicalId)}`);
-            } catch (error) {
-              // Idempotent (go-to-k/cdkd#4461): THIS role held is the outcome
-              // asked for (a failed deploy's add may have landed); else loud.
-              if (!(await this.holdsRole(physicalId, roleName, error))) throw error;
-              log.debug(`Instance profile ${v(physicalId)} already holds role ${v(roleName)}`);
-            }
-          }
-        },
+      await swapProfileRoles({
+        client: this.iamClient,
+        logicalId,
+        physicalId,
+        roles,
+        skipRemoval,
+        holdsRole: (roleName, error) => this.holdsRole(physicalId, roleName, error),
+        log,
       });
 
       log.debug(`Successfully updated IAM instance profile ${logicalId}`);

@@ -402,6 +402,8 @@ export async function attachVpcGateway(
   onAttachSent?: () => void
 ): Promise<void> {
   if (!(await this.isGatewayAttached(kind, gatewayId, vpcId))) {
+    // go-to-k/cdkd#8837: the read may have crossed the deadline.
+    throwIfDeadlineExpired();
     if (kind === 'igw') {
       await this.ec2Client.send(
         new AttachInternetGatewayCommand({ VpcId: vpcId, InternetGatewayId: gatewayId })
@@ -459,8 +461,9 @@ export async function detachVpcGateway(
     // holds and then hide the real refusal. `IncorrectState` (an attachment
     // an interrupted earlier destroy left `detaching`) goes to the wait too.
     if (isVpnGateway && isNamedError(error, VPN_DETACH_IN_PROGRESS_ERRORS)) {
+      // Nothing this call sent was taken: the detach counts as sent only once
+      // the re-sent one below is (go-to-k/cdkd#8837).
       detachRefusedAsIncorrectState = true;
-      onDetachSent?.();
       this.logger.debug(
         safeMsg`DetachVpnGateway ${logicalId}: attachment not detachable now, waiting`
       );
@@ -488,10 +491,12 @@ export async function detachVpcGateway(
       'detached',
       logicalId,
       detachRefusedAsIncorrectState
-        ? () =>
-            this.ec2Client.send(
+        ? async () => {
+            await this.ec2Client.send(
               new DetachVpnGatewayCommand({ VpnGatewayId: gatewayId, VpcId: vpcId })
-            )
+            );
+            onDetachSent?.();
+          }
         : undefined
     );
   }
@@ -663,6 +668,7 @@ export async function updateVpcGatewayAttachment(
         }
         return;
       }
+      // The detach's retry checks the deadline before it sends (go-to-k/cdkd#8837).
       await this.detachVpcGateway(
         recorded.kind,
         oldGatewayId,

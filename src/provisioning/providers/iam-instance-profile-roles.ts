@@ -1,4 +1,13 @@
-import { GetInstanceProfileCommand, type IAMClient } from '@aws-sdk/client-iam';
+import {
+  AddRoleToInstanceProfileCommand,
+  GetInstanceProfileCommand,
+  NoSuchEntityException,
+  RemoveRoleFromInstanceProfileCommand,
+  type IAMClient,
+} from '@aws-sdk/client-iam';
+import { runSwap } from '../../deployment/resource-deadline.js';
+import type { MaskedLogSinks } from '../masked-retry-logger.js';
+import { recordOwnWriteRemoval } from '../own-write-removals.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -156,4 +165,75 @@ export async function planProfileRoleChanges(params: {
   }
   // go-to-k/cdkd#6774: a role respelled only in case is neither removed nor added.
   return diffPrincipalNames(newPrincipals.lists.Roles, oldPrincipals.lists.Roles);
+}
+
+/**
+ * go-to-k/cdkd#8837: one role per profile, so a role change leaves none
+ * between removal and add: once a removal went out, the adds finish, and a
+ * refused add (or Ctrl-C before it) puts the removed role back.
+ */
+export async function swapProfileRoles(opts: {
+  client: IAMClient;
+  logicalId: string;
+  physicalId: string;
+  roles: { added: string[]; removed: string[] };
+  /** A removal sent to no role (`compareProfileRoleWrites`). */
+  skipRemoval: (roleName: string) => boolean;
+  /** THIS role held after a refused add (go-to-k/cdkd#4461). */
+  holdsRole: (roleName: string, error: unknown) => Promise<boolean>;
+  log: MaskedLogSinks;
+}): Promise<void> {
+  const { logicalId, physicalId, roles, skipRemoval, log } = opts;
+  const { value: v } = log;
+  const removedRoles: string[] = [];
+  const addRole = (RoleName: string) =>
+    opts.client.send(
+      new AddRoleToInstanceProfileCommand({ InstanceProfileName: physicalId, RoleName })
+    );
+  await runSwap({
+    what: `IAM instance profile ${logicalId} role change`,
+    first: async (accepted) => {
+      for (const roleName of roles.removed) {
+        if (skipRemoval(roleName)) continue;
+        try {
+          await opts.client.send(
+            new RemoveRoleFromInstanceProfileCommand({
+              InstanceProfileName: physicalId,
+              RoleName: roleName,
+            })
+          );
+          removedRoles.push(roleName);
+          accepted();
+          log.debug(`Removed role ${v(roleName)} from instance profile ${v(physicalId)}`);
+        } catch (error) {
+          if (!(error instanceof NoSuchEntityException)) throw error;
+          log.debug(`Role ${v(roleName)} already removed from instance profile ${v(physicalId)}`);
+        }
+        // go-to-k/cdkd#6609: the capture waits for it (`own-write-removals.ts`).
+        recordOwnWriteRemoval('AWS::IAM::InstanceProfile', physicalId, 'Roles', roleName);
+      }
+    },
+    second: async () => {
+      for (const roleName of roles.added) {
+        try {
+          await addRole(roleName);
+          log.debug(`Added role ${v(roleName)} to instance profile ${v(physicalId)}`);
+        } catch (error) {
+          // Idempotent (go-to-k/cdkd#4461): THIS role held is the outcome
+          // asked for (a failed deploy's add may have landed); else loud.
+          if (!(await opts.holdsRole(roleName, error))) throw error;
+          log.debug(`Instance profile ${v(physicalId)} already holds role ${v(roleName)}`);
+        }
+      }
+    },
+    recover: async () => {
+      for (const roleName of removedRoles) {
+        await addRole(roleName).catch(() =>
+          log.warn(
+            `Instance profile ${v(physicalId)}: the role change did not complete and putting role ${v(roleName)} back failed too; re-run the deploy to attach a role again`
+          )
+        );
+      }
+    },
+  });
 }

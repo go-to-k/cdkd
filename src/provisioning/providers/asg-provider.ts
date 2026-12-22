@@ -72,8 +72,8 @@ import {
   applyMetricsCollectionDiff,
   applyLifecycleHooksDiff,
   applyTrafficSourcesDiff,
-  applyTrafficListsDiff,
   applyNotificationConfigurationsDiff,
+  type TrafficSourceEntry,
 } from './asg/update-lists.js';
 import type { AttachmentKind, ListKind, ListRead } from './asg/shared.js';
 import { deadlineRetrySleep, deadlineSleep } from '../../deployment/resource-deadline.js';
@@ -534,9 +534,10 @@ export class ASGProvider implements ResourceProvider {
   applyLoadBalancerNamesDiff(
     physicalId: string,
     nextNames: string[],
-    prevNames: string[]
+    prevNames: string[],
+    movedIn: TrafficSourceEntry[] = []
   ): Promise<void> {
-    return applyLoadBalancerNamesDiff.call(this, physicalId, nextNames, prevNames);
+    return applyLoadBalancerNamesDiff.call(this, physicalId, nextNames, prevNames, movedIn);
   }
 
   applyTargetGroupArnsDiff(
@@ -546,7 +547,8 @@ export class ASGProvider implements ResourceProvider {
     maskSecrets?: SecretMasker,
     // Live target groups a secret-derived record hid, which this update leaves
     // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
-    retainedArns: string[] = []
+    retainedArns: string[] = [],
+    movedIn: TrafficSourceEntry[] = []
   ): Promise<void> {
     return applyTargetGroupArnsDiff.call(
       this,
@@ -554,7 +556,8 @@ export class ASGProvider implements ResourceProvider {
       nextArns,
       prevArns,
       maskSecrets,
-      retainedArns
+      retainedArns,
+      movedIn
     );
   }
 
@@ -640,16 +643,6 @@ export class ASGProvider implements ResourceProvider {
 
   applyTrafficSourcesDiff(physicalId: string, next: unknown[], prev: unknown[]): Promise<void> {
     return applyTrafficSourcesDiff.call(this, physicalId, next, prev);
-  }
-
-  applyTrafficListsDiff(
-    physicalId: string,
-    next: { LoadBalancerNames: string[]; TargetGroupARNs: string[]; TrafficSources: unknown[] },
-    prev: { LoadBalancerNames: string[]; TargetGroupARNs: string[]; TrafficSources: unknown[] },
-    maskSecrets?: SecretMasker,
-    retainedArns: string[] = []
-  ): Promise<void> {
-    return applyTrafficListsDiff.call(this, physicalId, next, prev, maskSecrets, retainedArns);
   }
 
   applyNotificationConfigurationsDiff(

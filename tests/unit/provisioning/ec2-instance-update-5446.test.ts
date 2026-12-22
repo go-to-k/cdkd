@@ -574,6 +574,45 @@ describe('fix round (#5457 review)', () => {
     ]);
   });
 
+  // T7-2: the swap's caller checks Ctrl-C once the swap is whole, before the
+  // running-state wait reads anything.
+  it('a Ctrl-C during the swap stops right after the start, before the running wait', async () => {
+    world.states = ['running', 'running', 'stopped', 'pending', 'running'];
+    interrupt.after = 2; // the first read after the swap
+    const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(isInterruptedWaitError(err)).toBe(true);
+    expect(mutatingCalls().map((c) => c.name)).toEqual([
+      'StopInstancesCommand',
+      'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
+    ]);
+    const names = mockSend.mock.calls.map((c) => (c[0] as object).constructor.name);
+    const start = names.lastIndexOf('StartInstancesCommand');
+    expect(start).toBeGreaterThan(-1);
+    expect(names.slice(start + 1)).toEqual([]);
+  });
+
+  // With no running wait after the start, only the swap's own finish reports
+  // the Ctrl-C: the update must not read as done.
+  it('under --no-wait, a Ctrl-C during the swap is reported once the swap is whole', async () => {
+    process.env['CDKD_NO_WAIT'] = 'true';
+    world.states = ['running', 'running', 'stopped', 'pending'];
+    interrupt.after = 2; // the first read after the swap
+    const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    expect(isInterruptedWaitError(err)).toBe(true);
+    expect(mutatingCalls().map((c) => c.name)).toEqual([
+      'StopInstancesCommand',
+      'ModifyInstanceAttributeCommand',
+      'StartInstancesCommand',
+    ]);
+  });
+
   it('a failed final start warns, and the rollback that follows starts the instance again', async () => {
     const id = 'i-0aaaaaaaaaaaaaaa1';
     const run = (d: Record<string, unknown>, p: Record<string, unknown>, c?: UpdateContext) =>

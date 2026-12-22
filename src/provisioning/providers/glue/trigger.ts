@@ -323,6 +323,8 @@ export async function triggerUpdate(
             }
             await this.getClient().send(new StartTriggerCommand({ Name: physicalId }));
           } catch (restartError) {
+            // Gone: nothing to re-activate; the update's own error says so.
+            if (restartError instanceof EntityNotFoundException) return;
             // The class at default level, AWS's text (which can name the
             // caller) at debug only (go-to-k/cdkd#2319).
             const restartFailure = describeAwsFailure(restartError);
@@ -413,11 +415,12 @@ export const TRIGGER_READBACK_PLACEHOLDERS: Readonly<Record<string, unknown>> = 
 
 /**
  * Poll GetTrigger until the trigger has settled out of the ACTIVATED state
- * (StopTrigger is async): DEACTIVATED or CREATED (`true`), or gone (`false`).
- * A trigger still ACTIVATING, DEACTIVATING or UPDATING keeps it polling, since
- * both UpdateTrigger and StartTrigger fail on one (go-to-k/cdkd#8837). `false`
- * also once the attempt budget is exhausted: the delete then proceeds anyway,
- * the update refuses.
+ * (StopTrigger is async): DEACTIVATED or CREATED (`true`). A trigger still
+ * ACTIVATING, DEACTIVATING or UPDATING keeps it polling, since both
+ * UpdateTrigger and StartTrigger fail on one (go-to-k/cdkd#8837). `false` once
+ * the attempt budget is exhausted: the delete then proceeds anyway, the update
+ * refuses. A trigger gone throws AWS's `EntityNotFoundException`, so a caller
+ * reports it as not found.
  */
 export async function waitForTriggerDeactivated(
   this: GlueTriggerProvider,
@@ -429,7 +432,7 @@ export async function waitForTriggerDeactivated(
       const state = cur.Trigger?.State;
       if (state === 'DEACTIVATED' || state === 'CREATED') return true;
     } catch (err) {
-      if (err instanceof EntityNotFoundException) return false;
+      if (err instanceof EntityNotFoundException) throw err;
       // Inconclusive read — keep polling until the budget is gone.
     }
     await sleep(TRIGGER_DEACTIVATE_POLL_INTERVAL_MS);

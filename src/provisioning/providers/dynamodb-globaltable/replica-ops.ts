@@ -214,7 +214,12 @@ export async function sendReplicaSettingOp(
   describe: () => Promise<{ tableArn?: string; streamArn?: string }>,
   maskSecrets: SecretMasker,
   /** Called once AWS took the op's write (a `kinesisDisable` reports it; go-to-k/cdkd#8837). */
-  onSent?: () => void
+  onSent?: () => void,
+  /**
+   * A Kinesis enable or disable only: its write alone, or its settle wait
+   * alone, so a swap runs each in its own half (go-to-k/cdkd#8837).
+   */
+  stage: 'whole' | 'write' | 'settle' = 'whole'
 ): Promise<void> {
   const scope = `the ${region} replica of ${tableName}`;
   const arnFor = async (which: 'tableArn' | 'streamArn'): Promise<string> => {
@@ -283,6 +288,7 @@ export async function sendReplicaSettingOp(
       // that refusal can be one the settling retry would wait out first.
       // A read that fails here falls through to the enable, which decides.
       if (
+        stage !== 'settle' &&
         !(await this.activeKinesisStreamArns(client, tableName).then(
           (arns) => arns.has(op.streamArn),
           () => false
@@ -311,9 +317,21 @@ export async function sendReplicaSettingOp(
       }
       // Every arm, the re-run's too: a destination already there may still
       // be ENABLING.
-      await waitForKinesisEnableActive(client, tableName, op.streamArn, scope, settleWait);
+      if (stage !== 'write') {
+        await waitForKinesisEnableActive(client, tableName, op.streamArn, scope, settleWait);
+      }
       break;
     case 'kinesisDisable':
+      if (stage === 'settle') {
+        await this.waitForKinesisDisableSettled(
+          client,
+          tableName,
+          op.streamArn,
+          scope,
+          maskSecrets
+        );
+        break;
+      }
       try {
         await send(() =>
           client.send(
@@ -328,6 +346,7 @@ export async function sendReplicaSettingOp(
         // Already off (a re-run, or an out-of-band disable) is the goal.
         if (await this.kinesisStreaming(client, tableName, op.streamArn, error)) throw error;
       }
+      if (stage === 'write') break;
       await this.waitForKinesisDisableSettled(client, tableName, op.streamArn, scope, maskSecrets);
       // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
       // outcome); the operation's next write is what stops there.

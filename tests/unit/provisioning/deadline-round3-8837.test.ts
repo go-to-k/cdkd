@@ -315,6 +315,138 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
   });
 });
 
+// go-to-k/cdkd#8837 (X7-6a/b): the IPv6 block change's own clear is put back
+// first, inside the swap; the template's other enables come after the check.
+describe('subnet update: restore what the block change cleared before other writes', () => {
+  const OLD = '2600:1f00:0:100::/64';
+  const NEW = '2600:1f00:0:200::/64';
+  const armSubnet = (refuseDns64On: boolean, slowClear = false, dns64On = false): Array<[string, boolean]> => {
+    const live: Record<string, boolean> = { AssignIpv6AddressOnCreation: true, EnableDns64: dns64On };
+    let block: string | undefined = OLD;
+    let associationId = 'a-1';
+    const writes: Array<[string, boolean]> = [];
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof ModifySubnetAttributeCommand) {
+        const [key, value] = Object.entries(cmd.input).find(([k]) => k !== 'SubnetId')!;
+        const on = (value as { Value: boolean }).Value;
+        writes.push([key, on]);
+        if (key === 'EnableDns64' && on && refuseDns64On) {
+          throw Object.assign(new Error('refused'), { name: 'InvalidParameterValue' });
+        }
+        live[key] = on;
+        return slowClear && !on ? later(5_000, () => ({})) : {};
+      }
+      if (cmd instanceof DisassociateSubnetCidrBlockCommand) {
+        block = undefined;
+        return {};
+      }
+      if (cmd instanceof AssociateSubnetCidrBlockCommand) {
+        block = cmd.input.Ipv6CidrBlock;
+        associationId = 'a-2';
+        return { Ipv6CidrBlockAssociation: { AssociationId: 'a-2' } };
+      }
+      if (cmd instanceof DescribeSubnetsCommand) {
+        return {
+          Subnets: [
+            {
+              SubnetId: 'subnet-1',
+              ...live,
+              Ipv6CidrBlockAssociationSet:
+                block === undefined
+                  ? []
+                  : [{ AssociationId: associationId, Ipv6CidrBlock: block, Ipv6CidrBlockState: { State: 'associated' } }],
+            },
+          ],
+        };
+      }
+      return {};
+    });
+    return writes;
+  };
+  const base = { VpcId: 'vpc-1', CidrBlock: '10.0.0.0/24', AssignIpv6AddressOnCreation: true };
+  const update = (): Promise<unknown> =>
+    new EC2Provider().update(
+      'Subnet',
+      'subnet-1',
+      'AWS::EC2::Subnet',
+      { ...base, Ipv6CidrBlock: NEW, EnableDns64: true },
+      { ...base, Ipv6CidrBlock: OLD, EnableDns64: false }
+    );
+
+  it('puts auto-assign back on before the refused DNS64 enable', async () => {
+    const writes = armSubnet(true);
+    const { inner } = await underDeadline(10_000_000, update);
+    const error = await caught(inner);
+    expect(String((error as Error).message)).toContain('refused');
+    expect(writes).toEqual([
+      ['AssignIpv6AddressOnCreation', false],
+      ['AssignIpv6AddressOnCreation', true],
+      ['EnableDns64', true],
+    ]);
+  });
+
+  it('puts each cleared attribute back once, then sends the other enables', async () => {
+    const writes = armSubnet(false);
+    const { inner } = await underDeadline(10_000_000, update);
+    expect(await caught(inner)).not.toBeInstanceOf(Error);
+    expect(writes).toEqual([
+      ['AssignIpv6AddressOnCreation', false],
+      ['AssignIpv6AddressOnCreation', true],
+      ['EnableDns64', true],
+    ]);
+  });
+
+  it('a refused restore of one cleared attribute still restores the next', async () => {
+    const writes = armSubnet(true, false, true);
+    const { inner } = await underDeadline(10_000_000, () =>
+      new EC2Provider().update(
+        'Subnet',
+        'subnet-1',
+        'AWS::EC2::Subnet',
+        { ...base, Ipv6CidrBlock: NEW, EnableDns64: true },
+        { ...base, Ipv6CidrBlock: OLD, EnableDns64: true }
+      )
+    );
+    expect(String((await caught(inner)) as Error)).toContain('refused');
+    expect(writes.filter(([, on]) => on)).toEqual([
+      ['EnableDns64', true],
+      ['AssignIpv6AddressOnCreation', true],
+    ]);
+  });
+
+  it('with nothing cleared, stops past the deadline once the block change is whole (T7-2)', async () => {
+    const writes = armSubnet(false);
+    const answer = ec2Send.getMockImplementation() as (cmd: unknown) => Promise<unknown>;
+    ec2Send.mockImplementation(async (cmd: unknown) =>
+      cmd instanceof DisassociateSubnetCidrBlockCommand ? later(5_000, () => answer(cmd)) : answer(cmd)
+    );
+    const noAssign = { ...base, AssignIpv6AddressOnCreation: false };
+    const { inner } = await underDeadline(1_000, () =>
+      new EC2Provider().update(
+        'Subnet',
+        'subnet-1',
+        'AWS::EC2::Subnet',
+        { ...noAssign, Ipv6CidrBlock: NEW, EnableDns64: true },
+        { ...noAssign, Ipv6CidrBlock: OLD, EnableDns64: false }
+      )
+    );
+    const stop = await caught(inner);
+    expect(writes.filter(([key]) => key === 'EnableDns64')).toEqual([]);
+    expect(isResourceDeadlineStop(stop)).toBe(true);
+  });
+
+  it('past the deadline, puts back what it cleared and stops before the other enables', async () => {
+    const writes = armSubnet(false, true);
+    const { inner } = await underDeadline(1_000, update);
+    const stop = await caught(inner);
+    expect(writes).toEqual([
+      ['AssignIpv6AddressOnCreation', false],
+      ['AssignIpv6AddressOnCreation', true],
+    ]);
+    expect(isResourceDeadlineStop(stop)).toBe(true);
+  });
+});
+
 describe('RDS-family modify retry under --resource-timeout (#8837)', () => {
   it('does not resend when the deadline fired during the status read', async () => {
     const refusal = Object.assign(new Error('DB instance is not in available state.'), {

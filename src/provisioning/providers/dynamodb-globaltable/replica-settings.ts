@@ -358,7 +358,11 @@ export async function applyReplicaSettings(
 
     for (const [index, op] of ops.entries()) {
       throwIfDeadlineExpired(); // go-to-k/cdkd#8837
-      const send = (one: ReplicaSettingOp, onSent?: () => void): Promise<void> =>
+      const send = (
+        one: ReplicaSettingOp,
+        onSent?: () => void,
+        stage?: 'write' | 'settle'
+      ): Promise<void> =>
         this.sendReplicaSettingOp(
           client,
           tableName,
@@ -367,19 +371,26 @@ export async function applyReplicaSettings(
           one,
           describe,
           maskSecrets,
-          onSent
+          onSent,
+          stage
         );
       // go-to-k/cdkd#8837: a destination change disables the old stream,
       // then enables the new one; the replica streams nowhere in between, so
       // once the disable went out, its settle wait and the enable run as one
-      // swap (the plan puts the enable right after it).
+      // swap (the plan puts the enable right after it). The disable's settle
+      // wait runs in the second half, where Ctrl-C is deferred; the wait
+      // confirming the enable runs after the swap.
       const enable = ops[index + 1];
       if (op.kind === 'kinesisDisable' && enable?.kind === 'kinesisEnable') {
         await runSwap({
           what: `the ${region} replica of ${tableName} Kinesis destination change`,
-          first: (accepted) => send(op, accepted),
-          second: () => send(enable),
+          first: (accepted) => send(op, accepted, 'write'),
+          second: async () => {
+            await send(op, undefined, 'settle');
+            await send(enable, undefined, 'write');
+          },
         });
+        await send(enable, undefined, 'settle');
         continue;
       }
       if (op.kind === 'kinesisEnable' && ops[index - 1]?.kind === 'kinesisDisable') continue;

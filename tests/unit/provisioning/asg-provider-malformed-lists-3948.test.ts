@@ -346,6 +346,34 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
     ]);
   });
 
+  // go-to-k/cdkd#8837: a target group moved to TrafficSources is attached
+  // there right after its detach, in the target group step, and not again.
+  it('a target group moved to TrafficSources is attached once, right after its detach', async () => {
+    mockSend.mockImplementation((command: unknown) => {
+      if (command instanceof DescribeAutoScalingGroupsCommand) {
+        return Promise.resolve({ AutoScalingGroups: [{ TargetGroupARNs: [] }] });
+      }
+      return Promise.resolve({});
+    });
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] },
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_A] }
+    );
+    const names = mockSend.mock.calls
+      .map(([c]) => (c as object).constructor.name)
+      .filter((n) => !n.startsWith('Describe'));
+    expect(names.indexOf('AttachTrafficSourcesCommand')).toBe(
+      names.indexOf('DetachLoadBalancerTargetGroupsCommand') + 1
+    );
+    expect(sent(AttachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
+      [{ Identifier: TG_A, Type: 'elbv2' }],
+    ]);
+    expect(sent(DetachTrafficSourcesCommand)).toHaveLength(0);
+  });
+
   // test-M1: each entry-list helper is wired to its own property on BOTH
   // sides. A valid desired != recorded diff sends exactly the expected inputs,
   // and an unchanged entry is neither deleted nor re-sent.

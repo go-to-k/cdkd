@@ -362,11 +362,11 @@ export async function update(
               await this.waitForStreamActive(physicalId);
               await start(oldKeyId);
               warn(
-                `Kinesis stream ${physicalId}: starting encryption with the new key failed; cdkd started it again with the old key`
+                `Kinesis stream ${physicalId}: the key change did not complete (starting encryption with the new key failed, or the deploy was interrupted before it); cdkd started it again with the old key`
               );
             } catch {
               warn(
-                `Kinesis stream ${physicalId} is left UNENCRYPTED: starting encryption with the new key failed, and with the old key too; re-run the deploy`
+                `Kinesis stream ${physicalId} is left UNENCRYPTED: the key change did not complete (starting encryption with the new key failed, or the deploy was interrupted before it), and starting it with the old key failed too; re-run the deploy`
               );
             }
           },

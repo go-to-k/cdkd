@@ -708,6 +708,8 @@ async function updateSubnetInPlace(
         ? (declaredAaaa as boolean | undefined)
         : coerceCfnBoolean(prepared[attribute]);
     const restore = new Set<SubnetDetachAttribute>();
+    // What this update's own detach turned off and puts back (go-to-k/cdkd#8837).
+    const restoreCleared = new Set<SubnetDetachAttribute>();
     let swapped = false;
     if (
       !keptIpv6 &&
@@ -728,7 +730,10 @@ async function updateSubnetInPlace(
       // undeclared value is left as it was, as on removal); with no block
       // left they stay off.
       for (const attribute of cleared) {
-        if (attached && declaredDetachValue(attribute) !== false) restore.add(attribute);
+        if (attached && declaredDetachValue(attribute) !== false) {
+          restore.add(attribute);
+          restoreCleared.add(attribute);
+        }
       }
     }
     // An earlier attempt interrupted after that clear left an undeclared
@@ -839,28 +844,41 @@ async function updateSubnetInPlace(
         );
       }
     }
-    const turnOn = async (): Promise<void> => {
-      if (wantsDns64On && !blockless) await applyDns64(true);
-      if (wantsAssignOn && !blockless) await applyAssignIpv6(true);
-      if (restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa) {
-        context?.markUnsettled?.('PrivateDnsNameOptionsOnLaunch');
-        await this.writeSubnetAttribute(
-          physicalId,
-          'EnableResourceNameDnsAAAARecordOnLaunch',
-          true
-        );
-      }
+    const writeAaaaOn = async (): Promise<void> => {
+      context?.markUnsettled?.('PrivateDnsNameOptionsOnLaunch');
+      await this.writeSubnetAttribute(physicalId, 'EnableResourceNameDnsAAAARecordOnLaunch', true);
     };
-    // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what it turned
-    // off goes back on once the new block is attached, every one of them past
-    // the deadline and a Ctrl-C too (a stopped read-back of one must not skip
-    // the next). The swap is whole then: Ctrl-C and the deadline stop here,
-    // before the unrelated writes below.
+    const turnOn: Array<[SubnetDetachAttribute, boolean, () => Promise<void>]> = [
+      ['EnableDns64', wantsDns64On && !blockless, () => applyDns64(true)],
+      ['AssignIpv6AddressOnCreation', wantsAssignOn && !blockless, () => applyAssignIpv6(true)],
+      [
+        'EnableResourceNameDnsAAAARecordOnLaunch',
+        restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa,
+        writeAaaaOn,
+      ],
+    ];
+    // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what its own
+    // detach turned off goes back on once the new block is attached, before
+    // any other write (a refusal of one must not strand the others off), every
+    // one of them past the deadline and a Ctrl-C too. The swap is whole then:
+    // Ctrl-C and the deadline stop here, before the other writes below.
     const what = `Subnet ${logicalId} IPv6 block change`;
-    if (restore.size > 0) await finishCallerSwap(what, turnOn);
-    else {
-      if (swapped) finishSwap(what);
-      await turnOn();
+    if (restoreCleared.size > 0) {
+      await finishCallerSwap(what, async () => {
+        let firstError: unknown;
+        for (const [attribute, wanted, write] of turnOn) {
+          if (!wanted || !restoreCleared.has(attribute)) continue;
+          try {
+            await write();
+          } catch (error) {
+            firstError ??= error;
+          }
+        }
+        if (firstError !== undefined) throw firstError;
+      });
+    } else if (swapped) finishSwap(what);
+    for (const [attribute, wanted, write] of turnOn) {
+      if (wanted && !restoreCleared.has(attribute)) await write();
     }
     await applyPrivateDns('rest', blockless);
 

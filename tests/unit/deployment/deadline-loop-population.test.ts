@@ -393,7 +393,7 @@ const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = 
 const SWAPS: Record<string, { count: number; reason: string }> = {
   'src/provisioning/cloud-control/lakeformation-role-switch.ts': { count: 1, reason: 'deregisters, then registers the location off the service-linked role' },
   'src/provisioning/cloud-control/update-steps.ts': { count: 1, reason: 'detaches the Classic ELB policies, then sends the update' },
-  'src/provisioning/providers/asg/update-lists.ts': { count: 2, reason: 'detaches, then attaches load balancers, target groups and traffic sources (one swap); disables, then enables metrics' },
+  'src/provisioning/providers/asg/update-lists.ts': { count: 2, reason: "detaches, then attaches one list's load balancers, target groups or traffic sources; disables, then enables metrics" },
   'src/provisioning/providers/dynamodb-globaltable/replica-settings.ts': { count: 1, reason: "disables a replica's old stream destination, then enables the new one" },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, reason: 'stops the instance, then modifies and starts it' },
   'src/provisioning/providers/dynamodb-table/kinesis.ts': { count: 1, reason: 'disables the old stream destination, then enables the new one' },
@@ -401,12 +401,30 @@ const SWAPS: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, reason: 'clears the blockers and the IPv6 block, then associates the new block' },
   'src/provisioning/providers/elbv2/target-group.ts': { count: 1, reason: 'deregisters targets changing QuicServerId, then registers them' },
   'src/provisioning/providers/glue/trigger.ts': { count: 1, reason: 'stops the trigger, then updates and starts it' },
-  'src/provisioning/providers/iam-instance-profile-provider.ts': { count: 1, reason: 'removes the old role, then adds the new one' },
+  'src/provisioning/providers/iam-instance-profile-roles.ts': { count: 1, reason: 'removes the old role, then adds the new one' },
   'src/provisioning/providers/iam-policy/respell.ts': { count: 1, reason: 'removes the old inline policy spelling, then puts the new one (IAM::Policy, role, user, group)' },
   'src/provisioning/providers/kinesis/update.ts': { count: 1, reason: "stops the old key's encryption, then starts the new key" },
   'src/provisioning/providers/rds-dbproxy-targetgroup/update.ts': { count: 1, reason: 'deregisters the old proxy target, then registers the new one' },
   'src/provisioning/providers/rds/calls.ts': { count: 1, reason: 'stops the backup replication, then starts it in the desired region' },
   'src/provisioning/providers/sns-subscription/filter-policy-swap.ts': { count: 1, reason: 'clears the FilterPolicy, then sets the new one with its scope' },
+};
+
+/**
+ * Each `callerFinishes: true` swap, by file, and where its caller finishes it
+ * (go-to-k/cdkd#8837): the file calling `finishSwap` / `finishCallerSwap`, or
+ * `null` with the reason none is due. A missing finish leaves Ctrl-C and the
+ * deadline unchecked before the caller's next step.
+ */
+const CALLER_FINISHES: Record<string, { finisher: string | null; reason: string }> = {
+  'src/provisioning/providers/ec2/gateway-attachment.ts': { finisher: null, reason: 'reports the whole change done: only its result records the new gateway' },
+  'src/provisioning/providers/ec2/instance-apply.ts': { finisher: 'src/provisioning/providers/ec2/instance-apply.ts', reason: 'checks after the start, before the next step' },
+  'src/provisioning/providers/ec2/subnet-attributes.ts': { finisher: 'src/provisioning/providers/ec2/subnet.ts', reason: 'the subnet update turns the cleared attributes back on, then checks' },
+};
+
+/** `finishSwap` / `finishCallerSwap` calls by file: each finishes a CALLER_FINISHES swap. */
+const FINISHES: Record<string, number> = {
+  'src/provisioning/providers/ec2/instance-apply.ts': 1,
+  'src/provisioning/providers/ec2/subnet.ts': 2,
 };
 
 const KEEP_GOING: Record<string, { count: number; reason: string }> = {
@@ -1060,13 +1078,16 @@ function restoreHalves(
         if (r.index <= c.index || r[1] !== restore) continue;
         note(d.start + r.index, 'inverse');
         // Both halves belong to the swap: a take-off run outside it with its
-        // restore after it in the same block is the pair unprotected.
+        // restore after it in the same function (a conditional take-off's
+        // restore may sit outside its `if`) is the pair unprotected.
         const restores = sitesOf(d, d.start + r.index);
         for (const t of sitesOf(d, d.start + c.index)) {
           if (inRanges(t, swaps)) continue;
-          const open = enclosingBlock(text, t);
-          const end = open + blockText(text, open).length;
-          if (restores.some((x) => x > t && x < end)) out.get(d.start + r.index)!.kept = false;
+          const end = enclosingFunctionEnd(text, scan, t);
+          const exclusive = elseBranchesAfter(text, t, end);
+          if (restores.some((x) => x > t && x < end && !inRanges(x, exclusive))) {
+            out.get(d.start + r.index)!.kept = false;
+          }
         }
       }
     }
@@ -1100,6 +1121,46 @@ function restoreHalves(
     }
   }
   return [...out.values()].sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The end of the innermost function body around `at`: an arrow's `=> {`
+ * block, or a function the file defines, else the file's end.
+ */
+function enclosingFunctionEnd(text: string, scan: FileScan, at: number): number {
+  const around = scan.defs.filter((d) => at >= d.start && at < d.start + d.body.length);
+  const def = around.length > 0 ? around.reduce((a, b) => (b.start > a.start ? b : a)) : undefined;
+  for (let inner = at; ; ) {
+    const open = enclosingBlock(text, inner);
+    if (open === 0) break;
+    if (def !== undefined && open <= def.start) break;
+    if (/=>\s*$/.test(text.slice(Math.max(0, open - 40), open))) return open + blockText(text, open).length;
+    inner = open;
+  }
+  return def !== undefined ? def.start + def.body.length : text.length;
+}
+
+/**
+ * The `else` branches of each block enclosing `at` up to `end`: code there
+ * never runs after `at` on the same path.
+ */
+function elseBranchesAfter(text: string, at: number, end: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (let inner = at; ; ) {
+    const open = enclosingBlock(text, inner);
+    if (open === 0) break;
+    let k = open + blockText(text, open).length;
+    if (k >= end) break;
+    while (/^\s*else\b/.test(text.slice(k))) {
+      const brace = text.indexOf('{', k);
+      if (brace < 0) break;
+      const close = brace + blockText(text, brace).length;
+      out.push([k, close]);
+      k = close;
+    }
+    inner = open;
+  }
+  return out;
 }
 
 /** The offset of the innermost `{` enclosing `at`. */
@@ -1412,6 +1473,21 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
         swap.replace('%', 'other;\n  if (other) { await detach(); await attach(); return; }\n  await runSwap({ what: "x", first: detach, second: attach })')
       )
     ).toBe(1);
+    // A conditional take-off whose restore sits after its `if` (X7-7) is
+    // open; one in a branch exclusive with the restore is not.
+    expect(
+      open(
+        'async function f() {\n  if (old) { await c.send(new DetachXCommand({})); }\n  await update();\n  await c.send(new AttachXCommand({}));\n}'
+      )
+    ).toBe(1);
+    expect(
+      open(
+        swap.replace('%', 'other;\n  if (other) { await detach(); } else { await runSwap({ what: "x", first: detach, second: attach }); }')
+      )
+    ).toBe(0);
+    expect(
+      open(swap.replace('%', 'other;\n  if (other) { await detach(); }\n  await runSwap({ what: "x", first: detach, second: attach })'))
+    ).toBe(1);
     // A restore half alone outside the swap (an add with nothing taken off) is no pair.
     expect(
       open(swap.replace('%', 'other;\n  if (other) { await attach(); return; }\n  await runSwap({ what: "x", first: detach, second: attach })'))
@@ -1425,12 +1501,42 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', { timeou
 
   it('only runSwap defers Ctrl-C (go-to-k/cdkd#8837)', () => {
     // `deferInterrupts` keeps a wait from seeing Ctrl-C: only the second half
-    // and recovery of an accepted swap may run under it.
+    // and recovery of an accepted swap may run under it. Any mention counts
+    // (an alias, a namespace member, a generic call or a reference).
     const callers = sourceFiles()
-      .filter((file) => /\bdeferInterrupts\(/.test(stripComments(readFileSync(file, 'utf8'))))
+      .filter((file) => /\bdeferInterrupts\b/.test(stripComments(readFileSync(file, 'utf8'))))
       .map(rel)
       .sort();
-    expect(callers).toEqual(['src/deployment/resource-deadline.ts']);
+    expect(callers).toEqual([
+      'src/deployment/resource-deadline.ts',
+      'src/provisioning/interrupt-watch.ts',
+    ]);
+  });
+
+  it('every caller-finished swap is finished, and only such a swap is (go-to-k/cdkd#8837)', () => {
+    // `finishCallerSwap` runs its step with Ctrl-C deferred and the deadline
+    // hidden: only the last step of a `callerFinishes` swap may.
+    const owners = sourceFiles()
+      .filter((file) => /\bcallerFinishes:\s*true\b/.test(stripComments(readFileSync(file, 'utf8'))))
+      .map(rel)
+      .sort();
+    expect(owners).toEqual(Object.keys(CALLER_FINISHES).sort());
+    const finishers = new Set(Object.values(CALLER_FINISHES).map((v) => v.finisher));
+    const mentions = new Map<string, number>();
+    const aliased: string[] = [];
+    for (const file of sourceFiles()) {
+      if (rel(file) === 'src/deployment/resource-deadline.ts') continue;
+      const text = stripComments(readFileSync(file, 'utf8'));
+      if (/\b(?:finishSwap|finishCallerSwap)\s+as\b/.test(text)) aliased.push(rel(file));
+      if (/\bfinishCallerSwap\b/.test(text) && !finishers.has(rel(file))) aliased.push(rel(file));
+      const calls = [...text.matchAll(/\b(?:finishSwap|finishCallerSwap)\s*(?:<[^>(]*>)?\(/g)].length;
+      if (calls > 0) mentions.set(rel(file), calls);
+    }
+    expect(aliased).toEqual([]);
+    expect(Object.fromEntries([...mentions].sort())).toEqual(Object.fromEntries(Object.entries(FINISHES).sort()));
+    for (const { finisher } of Object.values(CALLER_FINISHES)) {
+      if (finisher !== null) expect(FINISHES[finisher] ?? 0).toBeGreaterThan(0);
+    }
   });
 
   it('every SDK command is imported in a shape the scans read', () => {

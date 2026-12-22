@@ -96,6 +96,11 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
+  disarmInterruptWatchForTests,
+  interruptWatchTestSeam,
+  isInterruptedWaitError,
+} from '../../../src/provisioning/interrupt-watch.js';
+import {
   DynamoDBGlobalTableProvider,
   replicaSettingsRefusal,
 } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
@@ -1026,6 +1031,91 @@ describe('DynamoDB GlobalTable replica settings writes (go-to-k/cdkd#5365)', () 
         ]);
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    // go-to-k/cdkd#8837 (X7-4a): the disable's settle wait is the swap's
+    // second half, so Ctrl-C during it still enables the new stream.
+    it('enables the new stream when Ctrl-C arrives during the disable settle wait', async () => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      try {
+        (provider as unknown as { kinesisDisableSettleDelaysMs: number[] }).kinesisDisableSettleDelaysMs = [0, 0];
+        setLive({}, { kinesis: [REMOTE_KS], kinesisAfterDisable: ['DISABLING', 'DISABLED'] });
+        const answer = regionalSend.getMockImplementation()!;
+        let disabled = false;
+        let signalled = false;
+        regionalSend.mockImplementation(async (cmd: unknown) => {
+          if (cmd instanceof DisableKinesisStreamingDestinationCommand) disabled = true;
+          if (disabled && !signalled && cmd instanceof DescribeKinesisStreamingDestinationCommand) {
+            signalled = true;
+            process.emit('SIGINT');
+          }
+          return answer(cmd);
+        });
+        const error = await provider
+          .update(
+            'T',
+            TABLE,
+            RESOURCE_TYPE,
+            base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS2 } }),
+            base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS } })
+          )
+          .then(
+            () => undefined,
+            (e: unknown) => e
+          );
+        expect(signalled).toBe(true);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(sent(regionalSend, EnableKinesisStreamingDestinationCommand).map((c) => c['StreamArn'])).toEqual([
+          REMOTE_KS2,
+        ]);
+      } finally {
+        disarmInterruptWatchForTests();
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
+      }
+    });
+
+    // X7-4b: the wait confirming the enable runs after the swap, so Ctrl-C
+    // ends it rather than waiting for it.
+    it('stops the enable confirmation wait on Ctrl-C', async () => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      try {
+        setLive({}, { kinesis: [REMOTE_KS] });
+        const answer = regionalSend.getMockImplementation()!;
+        let enabled = false;
+        let readsAfterEnable = 0;
+        regionalSend.mockImplementation(async (cmd: unknown) => {
+          if (cmd instanceof EnableKinesisStreamingDestinationCommand) {
+            enabled = true;
+            return {};
+          }
+          if (enabled && cmd instanceof DescribeKinesisStreamingDestinationCommand) {
+            if (readsAfterEnable++ === 0) process.emit('SIGINT');
+            return {
+              KinesisDataStreamDestinations: [{ StreamArn: REMOTE_KS2, DestinationStatus: 'ENABLING' }],
+            };
+          }
+          return answer(cmd);
+        });
+        const error = await provider
+          .update(
+            'T',
+            TABLE,
+            RESOURCE_TYPE,
+            base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS2 } }),
+            base({}, { KinesisStreamSpecification: { StreamArn: REMOTE_KS } })
+          )
+          .then(
+            () => undefined,
+            (e: unknown) => e
+          );
+        expect(isInterruptedWaitError(error)).toBe(true);
+        expect(readsAfterEnable).toBe(1);
+      } finally {
+        disarmInterruptWatchForTests();
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
       }
     });
 
