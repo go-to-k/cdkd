@@ -549,7 +549,7 @@ cdkd replaces these without asking, as CloudFormation does:
 - `AWS::SQS::Queue`. The messages waiting in a queue are transient.
 - `AWS::KMS::Alias`. Deleting an alias removes a pointer, and the key material
   stays.
-- `AWS::IAM::AccessKey`. A replacement (a `Serial` change or `--replace`) is a
+- `AWS::IAM::AccessKey`. A replacement (a `Serial` change) is a
   key rotation: the readers in the same deploy get the new secret, and the old
   key is deleted.
 - `AWS::S3Tables::Namespace`. AWS refuses to delete a namespace that still

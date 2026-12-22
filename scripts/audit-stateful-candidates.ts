@@ -1109,7 +1109,7 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   [
     'AWS::IAM::AccessKey',
     '(c) A credential for a separate user; UserName, Serial and Status are declared. The ' +
-      'secret is minted at create, and a replacement (a Serial bump or `--replace`) is the ' +
+      'secret is minted at create, and a replacement (a Serial change) is the ' +
       'documented rotation that hands every reader the new secret, as under CloudFormation (#8832).',
   ],
   [
