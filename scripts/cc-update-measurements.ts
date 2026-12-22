@@ -750,9 +750,9 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::CloudWatch::Domain',
-    probe: 'Name (UpdateDomain): update and revert through Cloud Control',
+    probe: 'Name (UpdateDomain): deploy and drift --revert',
     result: 'clean',
-    issue: 8792,
+    issue: 8855,
     measured: '2026-12-22',
     note: 'The read model carries an empty IdentityProviderConfiguration, which the update accepted.',
   },
@@ -772,9 +772,9 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::CloudWatch::Space',
-    probe: 'Name (UpdateSpace): update and revert through Cloud Control',
+    probe: 'Name (UpdateSpace): deploy and drift --revert',
     result: 'clean',
-    issue: 8792,
+    issue: 8855,
     measured: '2026-12-22',
   },
   {
@@ -2030,9 +2030,9 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
   },
   {
     type: 'AWS::ObservabilityAdmin::DatasetIntegration',
-    probe: 'RoleArn (UpdateDatasetIntegration): update and revert through Cloud Control',
+    probe: 'RoleArn (UpdateDatasetIntegration): deploy and drift --revert',
     result: 'clean',
-    issue: 8792,
+    issue: 8855,
     measured: '2026-12-22',
   },
   {
