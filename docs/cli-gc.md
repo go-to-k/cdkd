@@ -99,6 +99,14 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   aborts the run (`GC_LOCKED` for a lock alone, else `GC_STATE_CHANGED`): such a
   run can move an asset between a
   stack's state and its journal while gc reads them. Run gc again.
+- **Another gc or a deploy ran during the prompt.** After the confirmation and
+  before deleting, gc marks the region's deletion window `running` in the state
+  bucket (see [Deploys that reuse an asset](#deploys-that-reuse-an-asset)). A
+  second gc or [`cdkd bootstrap --destroy`](cli-bootstrap-teardown.md) whose
+  marker is still fresh refuses the run (`GC_CONCURRENT_RUN`). gc then lists the
+  state bucket again and compares it with the scan's listing, so a deploy that
+  started or finished while the prompt waited aborts the run, as above. Last,
+  gc lists its candidates again and keeps any one uploaded again since the plan.
 - **A state file cannot be read.** A state file or rollback journal that is
   not valid JSON aborts the run, because gc cannot know what that file
   references.
@@ -123,6 +131,26 @@ gc deletes data, so it stops or keeps the item whenever something is unclear.
   the cutoff is kept.
 - **A region with no asset storage.** The lock check runs before gc reads the
   region's bootstrap marker, so it applies in such a region too.
+
+### Deploys that reuse an asset
+
+A deploy that finds an asset already in the storage does not upload it again,
+and it takes its stack lock only after publishing every asset. gc can scan in
+between, see the asset as unreferenced and delete it. The deletion window
+closes that gap:
+
+| Step | gc | The deploy |
+| --- | --- | --- |
+| Before deleting | Writes `_cdkd-gc/<region>.json` in the state bucket as `running`, refusing a second live run. | — |
+| While deleting | Renews the marker's heartbeat between delete batches. | Waits while the marker is `running` and its heartbeat is fresh. |
+| After deleting | Writes the marker `done`, also when the run fails. | Checks again that each asset it did not upload still exists. |
+
+The deploy reads the marker with one request beside its state read, and only
+when it skipped an upload or ran with `--skip-assets`. A deploy that uploaded
+every asset makes no extra call. When a checked asset is gone, the deploy
+refuses before it provisions anything (`ASSET_DELETED_BY_GC`). Running the
+deploy again uploads the asset. A marker left `running` by a run that died
+stops counting after 5 minutes without a heartbeat.
 
 ## Which region is collected
 
@@ -297,8 +325,9 @@ checks the locks again after reading the state files.
 
 | Refusal | When |
 | --- | --- |
-| `GC_LOCKED` | A stack in the state bucket holds an active lock, before or right after gc's scan. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
-| `GC_STATE_CHANGED` | A deploy or rollback ran while gc scanned the state bucket. Nothing was deleted; run gc again. |
+| `GC_LOCKED` | A stack in the state bucket holds an active lock, before or right after gc's scan, or after the prompt. Wait for it, or clear a stale one with [`cdkd force-unlock`](cli-force-unlock.md). |
+| `GC_STATE_CHANGED` | A deploy or rollback ran while gc scanned the state bucket or waited at the prompt. Nothing was deleted; run gc again. |
+| `GC_CONCURRENT_RUN` | Another `cdkd gc` or `cdkd bootstrap --destroy` is deleting from this region's asset storage. Run gc again once it finished. |
 | `GC_STATE_UNREADABLE` | A state file or rollback journal is not valid JSON, or a wait condition sweep cannot walk it, so its references cannot be read. Repair or remove it, then run again. |
 | `ASSET_STORAGE_FOREIGN_BUCKET` | The asset bucket exists but is not owned by this account, or access is denied. Nothing is touched. |
 | `GC_DELETE_FAILED` | One or more objects or images could not be deleted. |

@@ -32,6 +32,7 @@ STACK="CdkdGcCustomAssetNamesExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 MARKER_KEY="cdkd-bootstrap/${REGION}.json"
+GC_MARKER_KEY="_cdkd-gc/${REGION}.json"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -106,6 +107,7 @@ cleanup() {
     fi
   fi
   if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${GC_MARKER_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
@@ -423,6 +425,18 @@ echo "==> Phase 3b: cdkd gc --yes (real deletion)"
 node "${LOCAL_DIST}" gc --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --older-than 0.0002h --yes
 
+# Issue #8870: the deletion ran inside a window the gc marker records, and the run closed it.
+if ! GC_MARKER_STATE=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --query 'Metadata."cdkd-gc-state"' --output text); then
+  echo "FAIL: gc --yes left no marker at s3://${STATE_BUCKET}/${GC_MARKER_KEY}" >&2
+  exit 1
+fi
+if [ "${GC_MARKER_STATE}" != "done" ]; then
+  echo "FAIL: the gc marker reads '${GC_MARKER_STATE}' after gc --yes finished, expected 'done'" >&2
+  exit 1
+fi
+echo "    OK: gc --yes closed its deletion window (${GC_MARKER_KEY} reads done)"
+
 assert_gone "seeded garbage object still exists after gc --yes" aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${GARBAGE_KEY}"
 if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null 2>&1; then
   echo "FAIL: gc deleted the deploy-referenced asset s3://${ASSET_BUCKET}/${CODE_KEY}" >&2
@@ -480,6 +494,79 @@ if [ "${RESP_MARKER}" != "cdkd-gc-custom-asset-names-marker-v1" ]; then
   exit 1
 fi
 echo "    OK: rollback restored the v1 code from s3://${ASSET_BUCKET}/${CODE_KEY}"
+
+echo "==> Phase 3d: a deploy reusing an asset a gc deleted meanwhile refuses before provisioning (issue #8870)"
+if ! CODE_SHA_BEFORE=$(aws lambda get-function-configuration --function-name "${FN_NAME}" \
+  --region "${REGION}" --query CodeSha256 --output text); then
+  echo "FAIL: could not read the function's CodeSha256 before the refused deploy" >&2
+  exit 1
+fi
+if ! STATE_ETAG_BEFORE=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+  --query ETag --output text); then
+  echo "FAIL: could not read the state file's ETag before the refused deploy" >&2
+  exit 1
+fi
+# As a gc that ran while a deploy published would leave things: the asset gone, the marker done.
+aws s3api delete-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null
+assert_gone "premise: the code asset ${CODE_KEY} still exists after its delete" \
+  aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}"
+GC_MARKER_BODY="$(mktemp)"
+printf '{"state":"done","runId":"integ-8870"}' >"${GC_MARKER_BODY}"
+aws s3api put-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" --body "${GC_MARKER_BODY}" \
+  --metadata "cdkd-gc-state=done,cdkd-gc-run-id=integ-8870,cdkd-gc-heartbeat=$(date +%s)000" >/dev/null
+rm -f "${GC_MARKER_BODY}"
+
+SKIP_LOG="$(mktemp)"
+if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --skip-assets --yes >"${SKIP_LOG}" 2>&1; then
+  echo "FAIL: deploy --skip-assets succeeded although the code asset it reuses was deleted. Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+# Two independent markers on the refusal: the cause, and the asset it names.
+HAS_CAUSE=0
+HAS_ASSET=0
+grep -qF "were deleted by a 'cdkd gc'" "${SKIP_LOG}" && HAS_CAUSE=1
+grep -qF "s3://${ASSET_BUCKET}/${CODE_KEY}" "${SKIP_LOG}" && HAS_ASSET=1
+if [ "${HAS_CAUSE}" -ne 1 ] || [ "${HAS_ASSET}" -ne 1 ]; then
+  echo "FAIL: the refusal does not name the cause (${HAS_CAUSE}) and the deleted asset (${HAS_ASSET}). Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+if ! grep -qF 'Re-run the deploy without --skip-assets' "${SKIP_LOG}"; then
+  echo "FAIL: the refusal does not give the --skip-assets remedy. Output:" >&2
+  cat "${SKIP_LOG}" >&2
+  exit 1
+fi
+rm -f "${SKIP_LOG}"
+if ! CODE_SHA_AFTER=$(aws lambda get-function-configuration --function-name "${FN_NAME}" \
+  --region "${REGION}" --query CodeSha256 --output text); then
+  echo "FAIL: could not read the function's CodeSha256 after the refused deploy" >&2
+  exit 1
+fi
+if [ "${CODE_SHA_AFTER}" != "${CODE_SHA_BEFORE}" ]; then
+  echo "FAIL: the refused deploy changed the function's code (${CODE_SHA_BEFORE} -> ${CODE_SHA_AFTER})" >&2
+  exit 1
+fi
+if ! STATE_ETAG_AFTER=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+  --query ETag --output text); then
+  echo "FAIL: could not read the state file's ETag after the refused deploy" >&2
+  exit 1
+fi
+if [ "${STATE_ETAG_AFTER}" != "${STATE_ETAG_BEFORE}" ]; then
+  echo "FAIL: the refused deploy rewrote ${STATE_KEY}" >&2
+  exit 1
+fi
+assert_gone "the refused deploy left its lock" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"
+echo "    OK: deploy --skip-assets refused with the remedy; function, state and lock untouched"
+
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null 2>&1; then
+  echo "FAIL: a plain deploy did not upload the deleted asset s3://${ASSET_BUCKET}/${CODE_KEY} again" >&2
+  exit 1
+fi
+echo "    OK: the plain deploy uploaded the asset again and succeeded"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
