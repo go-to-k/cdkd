@@ -195,7 +195,9 @@ describe('withDeletionWindow', () => {
 
   it('CONTROL: the same ECONNRESET before any bound fired closes the window', async () => {
     const inner = {
-      send: vi.fn(() => Promise.reject(Object.assign(new Error('reset'), { code: 'ECONNRESET' }))),
+      send: vi.fn((_command: unknown) =>
+        Promise.reject(Object.assign(new Error('reset'), { code: 'ECONNRESET' }))
+      ),
     };
     await expect(
       run(async () => {
