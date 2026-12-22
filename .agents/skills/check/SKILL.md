@@ -58,13 +58,12 @@ Run these sequentially and report results.
    src change stales `cli-flag-coverage`.
 
 4. **Before a commit that is not the PR's final sha**, run only the test files
-   covering the change (`vp test run <files>`), once. At the final sha run
-   `vp test run` — the whole unit suite, only once `pgrep -fl vitest`
+   covering the change, in `/work-issues` `gotchas.md`'s guarded form (20 at
+   most). At the final sha run `vp test run` — the whole unit suite, only once `pgrep -fl vitest`
    shows no other run (two at once hung the host).
-   Prefer this over `vp run test` (no task runner in between). It takes minutes, past a shell tool's
-   default timeout: start the block below in the background (Claude Code:
-   `run_in_background`; Codex: an exec session you poll) and read the verdict
-   when it exits.
+   Prefer this over `vp run test` (no task runner in between). It takes minutes:
+   start the block below in the background (Claude Code: `run_in_background`;
+   Codex: an exec session you poll) and read the verdict when it exits.
 
    A user-level hook may refuse this suite on a maintainer's machine; follow
    its reason: put the remote call it names in place of `vp test run` in the

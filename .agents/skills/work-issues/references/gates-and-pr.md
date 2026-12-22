@@ -9,7 +9,7 @@ tree lists none, #8149).
 
 ```
 /check           # typecheck, lint, build, tests
-/check-docs      # only if the lane touched README / AGENTS.md / docs/ / .claude/rules/**
+/check-docs      # if the lane touched src/ README AGENTS.md docs/ .claude/rules/
 # every ci.yml :check task, which rx's suite never runs (#8774); prints nothing:
 grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'
 ```

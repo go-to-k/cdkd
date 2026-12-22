@@ -230,8 +230,8 @@ reply (#6512).
 
 **Guardrails every lane prompt must carry:**
 
-- **Name the §5-8 stage files and `/check` minus step 4, never your own
-  command list** — fix rounds too (#4561). **Forbid step 4, the FULL SUITE (a
+- **Name the §5-8 stage files and `/check` minus step 4's full suite, never your own
+  command list** — fix rounds too (#4561). **Forbid the FULL SUITE (a
   bare `tests` / `tests/unit` directory included), to the lane AND to every
   reviewer it dispatches — the lane copies the ban verbatim into each reviewer
   prompt; run it yourself, serially, and start ANY vitest of yours only while

@@ -165,8 +165,8 @@ are batch boundaries:
 
 ## Important
 
-- Different fixtures may run in parallel (`/run-integ` step 4's isolation
-  rules); mind VPC / EIP / NAT limits.
+- Different fixtures may run in parallel, under the six isolation rules in
+  `/work-issues` `references/ship.md`.
 - The ledger is only as good as its discipline; an absent or
   impossibly-old row is stale.
 - "Recently green + untouched" tests are scheduled LAST, not dropped — surface
