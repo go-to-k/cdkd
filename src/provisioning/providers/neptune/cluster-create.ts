@@ -249,8 +249,8 @@ export async function createDBCluster(
 }
 
 /**
- * A refused `declared` group logs key names only, its masked reason at debug: AWS error text can
- * echo a value.
+ * A refused `declared` group logs key names only, masked reason at debug: AWS error text can echo
+ * a value.
  */
 export async function sendRestoreFollowUp(
   this: NeptuneProvider,

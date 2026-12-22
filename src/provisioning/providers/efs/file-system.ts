@@ -85,8 +85,8 @@ export async function updateFileSystem(
   const oldThroughputMode = previousProperties['ThroughputMode'] as ThroughputMode | undefined;
   const oldProvisioned = previousProperties['ProvisionedThroughputInMibps'] as number | undefined;
 
-  // CloudFormation rejects 'provisioned' without a throughput value, so refuse before any call,
-  // but only if throughput would change; a state replay only warns.
+  // CloudFormation rejects 'provisioned' without a throughput value: refuse only if throughput
+  // would change; a state replay only warns.
   const throughputValueMissing =
     newThroughputMode === 'provisioned' &&
     newProvisioned === undefined &&
@@ -364,8 +364,8 @@ function isReplicationRefusal(error: unknown): boolean {
 }
 
 /**
- * A file system that is only a replication DESTINATION belongs to another source's configuration:
- * never delete that.
+ * Never delete the replication of a file system that is only a DESTINATION: it belongs to the
+ * source's configuration.
  */
 async function deleteOwnReplication(
   this: EFSProvider,
@@ -416,8 +416,8 @@ export async function deleteFileSystem(
       });
       if (!replicationDeleted) throw error;
       const watch = startInterruptWatch(`EFS FileSystem ${logicalId} (replication teardown)`);
-      // The per-resource deadline does not cancel this call: the wait must not outlive it, nor
-      // send DeleteFileSystem after it expires.
+      // The resource deadline does not cancel this call: the wait must not outlive it, nor send
+      // DeleteFileSystem after it expires.
       const deadline = Date.now() + enclosingDeadlineRemainingMs();
       let lastRefusal: unknown = error;
       try {

@@ -18,24 +18,12 @@ import { REPLICA_GONE_WAIT_ATTEMPTS } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 /**
- * The regions `delete()` must remove before `DeleteTable`, read from the
- * pre-delete `DescribeTable`: every replica but the local one, and every
- * witness. `batched` is set for a table in multi-Region strong consistency
- * (go-to-k/cdkd#8541): DynamoDB refuses to remove one of its replicas alone
- * ("Deletion of only one table replica is not supported for global tables
- * with MultiRegionConsistency set to STRONG", or "does not include all
- * witnesses" beside a witness), so they all go in ONE `UpdateTable`. Decided
- * on the live table, not the record: a record can be missing (an interrupted
- * create) or older than the table's mode.
+ * A strong-consistency table refuses lone replica removal, so all go in one UpdateTable; decide
+ * from the live table, as records can be missing or stale.
  */
 export interface ReplicaTeardownPlan {
-  /** Every other replica and witness region: waited out, then cleaned up. */
   readonly replicaRegions: readonly string[];
   readonly witnessRegions: readonly string[];
-  /**
-   * Those still to drop: one already `DELETING` (an earlier attempt's drop,
-   * re-entered) is waited out, never dropped again.
-   */
   readonly dropRegions: readonly string[];
   readonly dropWitnessRegions: readonly string[];
   readonly batched: boolean;
@@ -60,29 +48,14 @@ export function replicaTeardownPlan(
     witnessRegions,
     dropRegions: others(table?.Replicas, (r) => r.ReplicaStatus !== 'DELETING'),
     dropWitnessRegions: others(table?.GlobalTableWitnesses, (w) => w.WitnessStatus !== 'DELETING'),
-    // Only with something to drop: DynamoDB refuses an empty `ReplicaUpdates`,
-    // and a re-entered delete can find a strong table already stripped.
+    // DynamoDB refuses an empty ReplicaUpdates, and a re-entered delete can find a strong table
+    // already stripped.
     batched:
       (table?.MultiRegionConsistency === 'STRONG' || witnessRegions.length > 0) &&
       replicaRegions.length + witnessRegions.length > 0,
   };
 }
 
-/**
- * `delete()`'s cross-region replica drop: the replicas in `regions` and the
- * witnesses in `witnessRegions`, in ONE `UpdateTable`. The per-replica path
- * passes one region and no witness; a multi-Region strong consistency table
- * passes all of them (go-to-k/cdkd#8541). Under `--remove-protection` each
- * replica's own deletion protection (go-to-k/cdkd#5355) is turned off first,
- * the same flag the local table's flip honours; without the flag AWS refuses a
- * protected replica's drop and that refusal propagates, as the local table's
- * `DeleteTable` refusal does. A witness has no deletion protection.
- *
- * Observe-then-flip like the local flip (issue #1978): only a guard that was
- * ON and that this call turned off is put back, and only when AWS refused the
- * drop (or the wait before it failed); once the drop is accepted the replicas
- * are on their way out.
- */
 export async function dropReplicasForDelete(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -96,8 +69,8 @@ export async function dropReplicasForDelete(
   const flipped: string[] = [];
   const restoreFlipped = async (reason: string): Promise<void> => {
     for (const region of flipped) {
-      // go-to-k/cdkd#8837: a guard restore must finish even past the
-      // per-resource deadline, or the replica is left unprotected.
+      // Guard restore must finish even past the per-resource deadline, or the replica is left
+      // unprotected.
       await continueAfterDeadline(() =>
         this.restoreReplicaDeletionProtection(tableName, region, logicalId, maskSecrets, reason)
       );
@@ -112,7 +85,6 @@ export async function dropReplicasForDelete(
           new DescribeTableCommand({ TableName: tableName })
         );
         if (before.Table?.DeletionProtectionEnabled === true) {
-          // go-to-k/cdkd#8837: the catch below puts back the earlier regions' flips.
           throwIfDeadlineExpired();
           flipSent = true;
           await this.sendReplicaDeletionProtection(
@@ -128,22 +100,15 @@ export async function dropReplicasForDelete(
           flippedOff = true;
         }
       } catch (flipError) {
-        // go-to-k/cdkd#8837: the deadline stops the destroy here, never the
-        // best-effort path to the drop below: what this call turned off (this
-        // region's flip included, which may have landed) is put back first.
         if (enclosingDeadlineExpired()) {
           if (flipSent) flipped.push(region);
           await restoreFlipped('the --resource-timeout passed');
           rethrowIfDeadlineStopped(flipError);
         }
-        // A Ctrl-C in the wait before the write stops the destroy; what this
-        // call already turned off is put back.
         if (isInterruptedWaitError(flipError)) {
           await restoreFlipped('the destroy was interrupted');
           throw flipError;
         }
-        // Best-effort like the local flip: a guard left on makes the drop
-        // below refuse, and that refusal is what the user sees.
         this.logger.debug(
           maskSecrets(
             `Could not disable DeletionProtectionEnabled on the ${region} replica of ${maskSecrets(tableName)}: ` +
@@ -153,9 +118,6 @@ export async function dropReplicasForDelete(
       }
       if (!flippedOff) continue;
       flipped.push(region);
-      // Outside the best-effort catch: the source refuses the drop until the
-      // change settles, and a wait that runs out or is interrupted must stop
-      // the delete, with every guard this call turned off put back first.
       try {
         await this.waitForReplicaProtectionSettled(
           tableName,
@@ -166,8 +128,8 @@ export async function dropReplicasForDelete(
           budget
         );
       } catch (waitError) {
-        // The throttle wait runs even after a Ctrl-C: a replica left
-        // unprotected costs more than 16 s.
+        // The throttle wait runs even after Ctrl-C: a replica left unprotected costs more than 16
+        // s.
         await restoreFlipped(
           isInterruptedWaitError(waitError)
             ? 'the destroy was interrupted'
@@ -177,8 +139,6 @@ export async function dropReplicasForDelete(
       }
     }
   }
-  // go-to-k/cdkd#8837: no drop once the deadline has fired (a flip wait may
-  // have crossed it); the guards this call turned off are put back.
   if (enclosingDeadlineExpired()) {
     await restoreFlipped('the --resource-timeout passed');
     throwIfDeadlineExpired();
@@ -187,7 +147,6 @@ export async function dropReplicasForDelete(
     await this.dynamoDBClient.send(
       new UpdateTableCommand({
         TableName: tableName,
-        // DynamoDB refuses an empty list (minimum length 1).
         ...(regions.length > 0 && {
           ReplicaUpdates: regions.map((region) => ({ Delete: { RegionName: region } })),
         }),
@@ -204,7 +163,6 @@ export async function dropReplicasForDelete(
   }
 }
 
-/** What {@link dropAllReplicasAtOnce} needs from `delete()`. */
 export interface BatchedReplicaTeardown {
   readonly tableName: string;
   readonly logicalId: string;
@@ -214,20 +172,10 @@ export interface BatchedReplicaTeardown {
   readonly budget: ElapsedBudget;
   readonly maskSecrets: SecretMasker;
   readonly progress: DeleteProgress;
-  /** go-to-k/cdkd#5699: each region whose replica this delete dropped. */
   readonly droppedReplicaRegions: Set<string>;
-  /** The dropped regions whose leftover scaling targets are not deregistered yet. */
   readonly targetsPending: Set<string>;
 }
 
-/**
- * go-to-k/cdkd#8541: a multi-Region strong consistency table's teardown, the
- * batched twin of `delete()`'s per-replica loop and the same steps in the same
- * order: each replica region's read auto-scaling first, then the ONE drop of
- * every replica and witness, then, per region, the wait for it to leave the
- * table and the deregistration of what DynamoDB registered there (the write
- * target survives the replica, #5581). A witness holds no auto-scaling.
- */
 export async function dropAllReplicasAtOnce(
   this: DynamoDBGlobalTableProvider,
   teardown: BatchedReplicaTeardown
@@ -271,8 +219,8 @@ export async function dropAllReplicasAtOnce(
     );
   }
   progress.stripped = true;
-  // Recorded as soon as AWS took the drop: a wait failing below must not lose
-  // a region a re-entered delete can no longer read off the table.
+  // Record as soon as AWS takes the drop: a re-entered delete can no longer read these regions off
+  // the table.
   for (const region of plan.replicaRegions) {
     teardown.droppedReplicaRegions.add(region);
     teardown.targetsPending.add(region);

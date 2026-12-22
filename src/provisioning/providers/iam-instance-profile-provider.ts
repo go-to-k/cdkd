@@ -312,8 +312,8 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
               );
             });
           } catch (cleanupError) {
-            // Build commands through the masker: a secret name must be withheld, not printed as
-            // `***`. Quote the `<name>` hole: bare, it is two redirections.
+            // Build commands through the masker so a secret name is withheld; quote the `<name>`
+            // hole, or the shell reads redirections.
             const aws = pasteableAwsCommand(log.mask);
             const cleanupFailure = describeAwsFailure(cleanupError);
             const cleanupHead = `Failed to clean up partially-created IAM instance profile ${logicalId} (${v(instanceProfileName)}): `;
@@ -429,7 +429,6 @@ export class IAMInstanceProfileProvider implements ResourceProvider {
       });
 
       log.debug(`Successfully updated IAM instance profile ${logicalId}`);
-      // Attributes: a role write changes none of them.
       const getResponse =
         ownRead ??
         (await this.iamClient.send(

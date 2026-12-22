@@ -36,10 +36,6 @@ import {
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
-/**
- * A create denied ec2:CreateTags is re-sent once untagged. If that is denied too, surface the
- * CreateTags denial; any other re-send error surfaces as itself.
- */
 export async function sendTaggedCreate<T>(
   this: EC2Provider,
   logicalId: string,
@@ -73,8 +69,7 @@ export async function sendTaggedCreate<T>(
       this.logger.debug(
         safeMsg`Create of ${logicalId} without tags was denied too; reporting the ec2:CreateTags denial`
       );
-      // The re-send's AWS text names the session and policy ARN: debug only; the thrown message
-      // gets a fixed note.
+      // The re-send's AWS text names the session and policy ARN: debug only.
       const untaggedDetail = describeAwsFailure(untaggedError).detail;
       this.logger.debug(
         safeMsg`Create of ${logicalId} without tags was refused: ${untaggedDetail}`
@@ -139,7 +134,7 @@ export async function applyTagDiff(
   mask: MaskerFn
 ): Promise<void> {
   // Clear notes left by an earlier update that threw; a security group clears its own at update
-  // start, rule removals included.
+  // start.
   if (OWN_WRITE_TAG_TYPES.has(resourceType) && resourceType !== 'AWS::EC2::SecurityGroup') {
     clearOwnWriteRemovals(resourceType, resourceId);
   }
@@ -186,10 +181,7 @@ export async function applyTagDiff(
   }
 }
 
-/**
- * markNonRetryable on budget exhaustion: outer retry layers would otherwise restart the 10 min
- * budget each time. Only DependencyViolation is retried.
- */
+/** markNonRetryable on exhaustion, else outer retry layers restart the 10 min budget. */
 export async function withDependencyViolationRetry<T>(
   this: EC2Provider,
   operation: () => Promise<T>,
@@ -202,7 +194,6 @@ export async function withDependencyViolationRetry<T>(
 
   let attempt = 0;
   let delay = initialDelayMs;
-  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
   let lastRefusal: unknown;
   // eslint-disable-next-line no-constant-condition
   while (true) {
@@ -234,7 +225,7 @@ export async function withDependencyViolationRetry<T>(
 
 /**
  * Thrown messages are persisted and AWS text names the caller ARN. build must set error as cause
- * (retry classifiers read it) and be side-effect-free.
+ * and be side-effect-free.
  */
 export function wrapCaughtError(
   this: EC2Provider,
@@ -249,10 +240,7 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-/**
- * AWS-authored failure text names the caller's role ARN: warn with its class only; AWS text goes
- * to debug.
- */
+/** AWS failure text names the caller's role ARN: warn with the class only; full text goes to debug. */
 export function warnFailureText(
   this: EC2Provider,
   head: string,
@@ -276,8 +264,8 @@ export function warnFailureSentence(
 }
 
 /**
- * Marked not-gone: a class like KMSNotFoundException would read as already deleted and drop a live
- * resource's state. Test isNotFoundError first.
+ * Marked not-gone: a class like KMSNotFoundException would read as already deleted. Test
+ * isNotFoundError first.
  */
 export function wrapDeleteError(
   this: EC2Provider,
@@ -311,8 +299,8 @@ export function isIncorrectInstanceStateError(this: EC2Provider, error: unknown)
 }
 
 /**
- * A just-launched instance can read NotFound; retry the READ, since failing here terminates it and
- * relaunches.
+ * A just-launched instance can read NotFound; retry the read, since failing here terminates and
+ * relaunches it.
  */
 export async function whileLaunchedInstanceNotVisible<T>(
   this: EC2Provider,
@@ -322,7 +310,7 @@ export async function whileLaunchedInstanceNotVisible<T>(
 ): Promise<T> {
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
-    throwIfDeadlineExpired(lastRefusal); // go-to-k/cdkd#8837
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await call();
     } catch (error) {
@@ -336,8 +324,6 @@ export async function whileLaunchedInstanceNotVisible<T>(
       this.logger.debug(
         safeMsg`EC2 Instance ${logicalId} (${instanceId}) is not visible yet after launch (attempt ${String(attempt)}); retrying`
       );
-      // go-to-k/cdkd#8837: past the deadline this reports the NotFound it
-      // was retrying, not a bare stop.
       await deadlineRetrySleep(Math.min(1000 * 2 ** (attempt - 1), 8000), error, (ms) =>
         this.sleep(ms)
       );

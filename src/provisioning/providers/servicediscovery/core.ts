@@ -66,8 +66,8 @@ export function maskErrorMessage(
 }
 
 /**
- * Persist only the AWS error class (its text can name the caller's role ARN). `build` runs twice,
- * so keep it side-effect free and thread `cause`.
+ * Persist only the AWS error class (text can name role ARNs). `build` runs twice: keep it
+ * side-effect free and thread `cause`.
  */
 export function wrapCaughtError(
   this: ServiceDiscoveryProvider,
@@ -109,7 +109,6 @@ export function resolveSoaTtlChange(
   return undefined;
 }
 
-/** No masker needed: the request carries only an AWS-issued id. */
 export async function resolveNamespaceArn(
   this: ServiceDiscoveryProvider,
   namespaceId: string
@@ -187,7 +186,7 @@ export function wrapOperationFailedError(
 }
 
 /**
- * Mask ErrorMessage here, raw: ProvisioningError is re-thrown unwrapped by callers, and AWS echoes
+ * Mask ErrorMessage here, raw: callers re-throw ProvisioningError unwrapped, and AWS echoes
  * resolved values back.
  */
 export async function pollOperation(

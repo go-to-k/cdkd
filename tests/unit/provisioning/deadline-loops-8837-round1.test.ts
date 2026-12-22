@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: the individual provider stops and keep-going arms of the
-// per-resource deadline (`--resource-timeout`), each driven through the real
-// function under a real `withResourceDeadline`.
-
 const { ccSend, ec2Send, lambdaSend, s3Send, detachStackStages, providerLogger } = vi.hoisted(
   () => ({
     ccSend: vi.fn(),
@@ -81,7 +77,6 @@ import {
 } from '../../../src/deployment/resource-deadline.js';
 import { isMarkedNotGone } from '../../../src/provisioning/not-gone.js';
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>,
@@ -119,7 +114,6 @@ const later = <T>(ms: number, value: () => T): Promise<T> =>
     }, ms)
   );
 
-/** Work that starts only once the deadline (1 s here) has already fired. */
 const afterDeadline =
   <T>(work: () => Promise<T>) =>
   async (): Promise<T> => {
@@ -164,7 +158,6 @@ describe('Cloud Control delete under --resource-timeout (#8837)', () => {
         },
       };
     });
-    // The stage detach (no wait of its own before the re-send) crosses the deadline.
     detachStackStages.mockImplementation(() => later(120_000, () => 1));
     const provider = new CloudControlProvider();
     const { inner, outer } = await underDeadline(60_000, () =>
@@ -211,7 +204,6 @@ describe('Cloud Control delete under --resource-timeout (#8837)', () => {
     async (status, code) => {
       ccSend.mockImplementation(async (cmd: unknown) => {
         if (cmd instanceof DeleteResourceCommand) return { ProgressEvent: { RequestToken: 't' } };
-        // The status read is in flight when the deadline fires and answers after it.
         return later(60_000, () => ({
           ProgressEvent: {
             Operation: 'DELETE',
@@ -238,7 +230,6 @@ describe('Cloud Control delete under --resource-timeout (#8837)', () => {
       );
       expect(await caught(inner)).not.toBe('resolved');
       expect(sent(ccSend, DeleteResourceCommand)).toHaveLength(1);
-      // A definitive refusal: the compensation puts the protection back.
       expect(flip.deleteAccepted).toBe(false);
     }
   );
@@ -262,11 +253,9 @@ const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:Handler';
 const OTHER = 'arn:aws:lambda:us-east-1:123456789012:function:Referenced';
 const watch = { isInterrupted: () => false, onInterrupted: () => new Error('interrupted') };
 
-/** The private members the cases stub or call. */
 type Cr = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const newCr = (): Cr => new CustomResourceProvider() as unknown as Cr;
 
-/** A provider whose invoke loop runs for real over stubbed transport steps. */
 function invokingCr(): Cr {
   const provider = newCr();
   provider['resolveSyntheticStackId'] = vi.fn(async () => 'stack-id');
@@ -283,7 +272,6 @@ describe('custom resources under --resource-timeout (#8837)', () => {
   const updates = (): unknown[] =>
     sent(lambdaSend, UpdateFunctionConfigurationCommand).map((c) => c.input['Description']);
 
-  /** The function reads `InProgress` until the restore of its Description. */
   function lambdaRecycling(): void {
     let restored = false;
     lambdaSend.mockImplementation(async (cmd: { input: Record<string, unknown> }) => {
@@ -336,8 +324,6 @@ describe('custom resources under --resource-timeout (#8837)', () => {
         (c as unknown as { input: Record<string, unknown> }).input["Description"] === "original"
     );
     expect(restoreAt).toBeGreaterThan(0);
-    // The wait for the restore to settle runs past the deadline (it is what
-    // keeps the next recycle from a conflict), so it reads the function.
     expect(calls.slice(restoreAt + 1).length).toBeGreaterThan(0);
   });
 
@@ -364,7 +350,6 @@ describe('custom resources under --resource-timeout (#8837)', () => {
     );
     await expect(inner).rejects.toBeInstanceOf(ResourceDeadlineStoppedError);
     expect(sendRequest).not.toHaveBeenCalled();
-    // The placeholder the attempt minted is swept.
     expect(provider['cleanupResponseObject']).toHaveBeenCalledWith('k');
   });
 
@@ -491,7 +476,6 @@ describe('DynamoDB GlobalTable under --resource-timeout (#8837)', () => {
   });
 
   it.each([
-    // The regional table never settles, before or after the flip-off write.
     ['the wait before the flip write', 'UPDATING'],
     ['the wait for the flip to settle', 'ACTIVE'],
   ])(

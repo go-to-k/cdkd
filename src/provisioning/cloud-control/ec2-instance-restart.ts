@@ -17,14 +17,8 @@ import { isWaitAbandonedError } from '../wait-abandoned.js';
 type Bag = Record<string, unknown>;
 
 /**
- * go-to-k/cdkd#8707: the `AWS::EC2::Instance` members whose change can make
- * Cloud Control's handler stop the instance. MEASURED (us-east-1,
- * 2026-12-20, a throwaway Cloud Control t3.micro): `InstanceType`, `UserData`
- * and an `EbsOptimized` removal stopped it (the first two then started it
- * again); `Tags`, `Monitoring` and `Volumes` changes did not. Lane 02 of the
- * #8040 batch 11 run saw an `Affinity` removal stop it. The rest are the
- * SDK route's stop members (`instanceStopMembers`) plus the other placement
- * members, listed so a change of any of them pays the one state read.
+ * Members whose change can make Cloud Control's handler stop the instance; a listed key only costs
+ * one state read.
  */
 export const CC_INSTANCE_STOP_KEYS: readonly string[] = [
   'Affinity',
@@ -39,7 +33,6 @@ export const CC_INSTANCE_STOP_KEYS: readonly string[] = [
   'UserData',
 ];
 
-/** Whether the update changes a member that can stop the instance. */
 export function changesInstanceStopKey(properties: Bag, previousProperties: Bag): boolean {
   return CC_INSTANCE_STOP_KEYS.some(
     (key) => !isDeepStrictEqual(properties[key], previousProperties[key])
@@ -49,11 +42,9 @@ export function changesInstanceStopKey(properties: Bag, previousProperties: Bag)
 export interface InstanceRestartSite {
   logicalId: string;
   physicalId: string;
-  /** The EC2 client in the Cloud Control client's region. */
   ec2: () => Promise<EC2Client>;
   warn: (message: string) => void;
   debug: (message: string) => void;
-  /** Injected in tests. */
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -80,18 +71,8 @@ async function waitWhile(
 }
 
 /**
- * Run a Cloud Control update of an instance whose change can stop it
- * ({@link changesInstanceStopKey}); when it FAILS and leaves an instance that
- * was `running` before it `stopping` / `stopped`, start it again and wait for
- * `running`, then rethrow the update's error.
- *
- * The handler stops the instance for such a change and, when AWS refuses the
- * change (`No attributes specified` for an `EbsOptimized` removal, measured),
- * fails without starting it: the instance stayed `stopped` through cdkd's
- * rollback until a later deploy. CloudFormation's rollback ended it `running`
- * (lane 02, both refusals). The SDK route already starts it again
- * (`instance-apply.ts`). An interrupted update, an abandoned wait or an
- * expired deadline is left alone, as there: the handler may still be working.
+ * The handler may stop the instance and then fail without restarting it, so restart one that was
+ * running before.
  */
 export async function withFailedStopRestarted<T>(
   site: InstanceRestartSite,
@@ -112,15 +93,14 @@ export async function withFailedStopRestarted<T>(
   try {
     return await run();
   } catch (error) {
-    // An abandoned wait leaves the handler possibly still working on the
-    // stopped instance: starting it would race that work.
+    // An abandoned wait may leave the handler still working on the instance; starting it would
+    // race that work.
     if (
       !isInterruptedWaitError(error) &&
       !isWaitAbandonedError(error) &&
       !enclosingDeadlineExpired()
     ) {
-      // go-to-k/cdkd#8837: a restart that started finishes past the
-      // --resource-timeout, or the instance stays stopped.
+      // A started restart must finish past --resource-timeout, or the instance stays stopped.
       await continueAfterDeadline(() => restartIfStopped(client, site));
     }
     throw error;

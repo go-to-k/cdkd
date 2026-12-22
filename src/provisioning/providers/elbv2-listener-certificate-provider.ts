@@ -58,8 +58,8 @@ export function readCertificateArns(value: unknown): string[] | undefined {
 }
 
 /**
- * AddListenerCertificates takes one certificate per call and may be repeated; Remove never strips
- * the listener's default certificate.
+ * AddListenerCertificates takes one certificate per call; Remove never strips the listener's
+ * default certificate.
  */
 export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   private elbv2Client?: ElasticLoadBalancingV2Client;
