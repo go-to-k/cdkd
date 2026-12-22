@@ -193,7 +193,9 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
   it.each<[string, DeleteContext]>([
     ['a recorded id', recorded()],
     ['a record without an id', { expectedRegion: 'us-east-1' }],
+    ['protection turned off', recorded({ removeProtection: true })],
   ])('a table that takes the name while a replica goes is not deleted (%s)', async (_l, context) => {
+    protection = context.removeProtection === true;
     const answer = ddbSend.getMockImplementation()!;
     ddbSend.mockImplementation(async (command: Command, region: string) => {
       if (!replica) ids = [THEIRS];
@@ -207,6 +209,8 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
     expect(error.message).not.toMatch(/id-recorded|id-of-another/);
     expect(deleted).toBe(false);
     expect(sent.filter((call) => /Scal.* us-east-1/.test(call))).toEqual([]);
+    expect(flipWarnings()).toHaveLength(context.removeProtection ? 1 : 0);
+    expect(protection).toBe(false);
   });
 
   it.each([
