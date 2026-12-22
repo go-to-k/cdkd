@@ -523,8 +523,7 @@ describe('a delete re-entered after the batched drop (#8541)', () => {
       const shape = pick();
       seed({ shape, autoScaling: true, protectedReplicas: false, removeProtection: false });
       h.world.throttleAfterDrop.add(command);
-      // AWS removes a dropped copy asynchronously: the second attempt finds
-      // it still listed DELETING and must wait for it, not drop it again.
+      // AWS removes a dropped copy asynchronously: the first attempt waits for it.
       h.world.replicaLinger = 2;
       h.world.witnessLinger = 2;
       h.ccRegion = shape.home;

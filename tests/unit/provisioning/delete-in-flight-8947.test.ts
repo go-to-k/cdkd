@@ -364,13 +364,14 @@ async function run(
   type: string,
   expectedRegion = 'us-east-1',
   removeProtection = false,
-  recordedAttributes?: Record<string, unknown>
+  recordedAttributes?: Record<string, unknown>,
+  logicalId = 'L'
 ): Promise<unknown> {
   const d = DRIVERS[type]!;
   let done = false;
   const result = d
     .provider()
-    .delete('L', d.id, type, d.properties ?? {}, {
+    .delete(logicalId, d.id, type, d.properties ?? {}, {
       expectedRegion,
       ...(removeProtection && { removeProtection }),
       ...(recordedAttributes && { recordedAttributes }),
@@ -613,7 +614,7 @@ describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
     'AWS::RDS::DBCluster',
     'AWS::ElastiCache::CacheCluster',
   ])(
-    '%s: another error whose text says "not found"',
+    '%s: another error whose text or logical id says "not found"',
     async (type) => {
       const d = DRIVERS[type]!;
       const other = (): Error => fault('KMSKeyNotAccessibleFault', 'key not found');
@@ -624,6 +625,13 @@ describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
       const failure = await run(type);
       expect(failure).toBeInstanceOf(Error);
       expect(mayReadAsAlreadyDeleted(failure)).toBe(false);
+      respond = () => {
+        throw fault('AccessDeniedException', 'no');
+      };
+      // Matches the narrower replacement needle `NotFound` only.
+      const denied = await run(type, 'us-east-1', false, undefined, 'NotFoundDb');
+      expect((denied as Error).message).toContain('NotFoundDb');
+      expect(mayReadAsAlreadyDeleted(denied)).toBe(false);
     }
   );
 

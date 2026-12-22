@@ -31,8 +31,10 @@ export function messageReadsAsAlreadyDeleted(
 
 /** For a delete failure whose caller already handled the resource itself being gone. */
 export function markIfMisreadAsGone<E extends Error>(thrown: E, error: unknown): E {
-  const misread =
-    error instanceof Error &&
-    (error.name.includes('NotFound') || messageReadsAsAlreadyDeleted(error.message));
-  return misread ? markNotGone(thrown) : thrown;
+  const needles = [...ALREADY_DELETED_NEEDLES, ...REPLACEMENT_FALLBACK_NEEDLES];
+  // The wrapped message also embeds the logical id, which can spell a needle.
+  const texts = [thrown.message, ...(error instanceof Error ? [error.name, error.message] : [])];
+  return texts.some((text) => messageReadsAsAlreadyDeleted(text, needles))
+    ? markNotGone(thrown)
+    : thrown;
 }

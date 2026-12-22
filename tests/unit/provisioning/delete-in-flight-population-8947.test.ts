@@ -309,7 +309,7 @@ describe('deletes that wait after AWS accepted them (go-to-k/cdkd#8947)', () => 
 
   it('registers no type by variable except for emulators', () => {
     const source = readFileSync(resolve(ROOT, 'src/provisioning/register-providers.ts'), 'utf8');
-    const blocks = source.split(/\.register\(\s*(?=[a-z]\w*,)/);
+    const blocks = source.split(/\.register\(\s*(?=[A-Za-z_$][\w$.]*\s*,)/);
     expect(blocks.length - 1).toBeGreaterThan(0);
     for (const before of blocks.slice(0, -1)) {
       expect(before.slice(-400)).toMatch(/Emulator|Emulated/);

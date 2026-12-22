@@ -203,6 +203,13 @@ describe('every already-deleted classifier refuses an abandoned wait (#3236)', (
       for (const c of candidateExpressions(source, file)) {
         if (!c.text.includes('messageReadsAsAlreadyDeleted(')) continue;
         const rel = file.slice(SRC_ROOT.length + 1);
+        // `markIfMisreadAsGone` reads them the other way round: a match KEEPS the resource.
+        if (
+          rel === 'provisioning/already-deleted-message.ts' &&
+          callsGuard(c.text, 'markNotGone')
+        ) {
+          continue;
+        }
         readers.push(rel);
         expect(
           callsGuard(c.text) || callsGuard(c.text, SHARED_GUARD),
