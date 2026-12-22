@@ -128,3 +128,29 @@ export function mirrorDeclaredResponsePairs(
   }
   return pairs;
 }
+
+type SdkResponseParameters = Record<string, Record<string, string>>;
+
+/**
+ * For `drift --revert`: UpdateIntegration merges both levels, so a dropped status code goes out as
+ * `{}` and a dropped parameter as an empty string.
+ */
+export function responseParametersWithRemovals(
+  next: SdkResponseParameters | undefined,
+  previous: SdkResponseParameters | undefined
+): SdkResponseParameters | undefined {
+  if (next === undefined || previous === undefined) return next;
+  const out: SdkResponseParameters = { ...next };
+  for (const [statusCode, held] of Object.entries(previous)) {
+    const kept = Object.hasOwn(next, statusCode) ? next[statusCode] : undefined;
+    if (kept === undefined) {
+      out[statusCode] = {};
+      continue;
+    }
+    const dropped = Object.keys(held ?? {}).filter((name) => !Object.hasOwn(kept, name));
+    if (dropped.length > 0) {
+      out[statusCode] = { ...kept, ...Object.fromEntries(dropped.map((name) => [name, ''])) };
+    }
+  }
+  return out;
+}

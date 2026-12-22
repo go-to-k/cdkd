@@ -12,7 +12,10 @@ import {
   UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES,
   UNMEASURED_SPEC_REPLACEMENT_CANDIDATES,
 } from '../../../src/analyzer/replacement-rules/evidence-baseline.js';
-import { MEASURED_REMOVAL_REPLACEMENTS } from '../../../src/analyzer/replacement-rules/removal-arm.js';
+import {
+  MEASURED_REMOVAL_REPLACEMENTS,
+  switchedOffReplacingMember,
+} from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import { CC_WRITE_ONLY_REMOVALS } from '../../../src/provisioning/cc-write-only-removals.js';
 import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
@@ -70,8 +73,29 @@ function removalDecided({ type, path }: ReplacementGapRow): boolean {
   );
 }
 
+/** Measured in place from true to false on CloudFormation. */
+const SWITCH_OFF_IN_PLACE = new Set(['AWS::EC2::Instance#EbsOptimized']); // go-to-k/cdkd#7026
+
+/**
+ * A verdict that always replaces, or was read from the handler's code, covers both directions. One
+ * measured in place says nothing of true to false (go-to-k/cdkd#8881).
+ */
+function switchOffDecided({ type, path }: ReplacementGapRow): boolean {
+  const [top, ...members] = path.split('.') as [string, ...string[]];
+  const holding = (value: boolean): unknown =>
+    members.reduceRight<unknown>((at, m) => (m === '*' ? [at] : { [m]: at }), value);
+  const evidence = REPLACEMENT_EVIDENCE.get(`${type}#${path}`);
+  return (
+    registry.requiresReplacement(type, top, holding(true), holding(false)) ||
+    evidence?.verdict === 'replace' ||
+    evidence?.kind === 'cfn-handler' ||
+    SWITCH_OFF_IN_PLACE.has(`${type}#${path}`) ||
+    switchedOffReplacingMember(type, top, holding(true), holding(false)) === path
+  );
+}
+
 const decided = (row: ReplacementGapRow): boolean =>
-  row.arm === 'change' ? changeDecided(row) : removalDecided(row);
+  ({ change: changeDecided, removal: removalDecided, 'switch-off': switchOffDecided })[row.arm](row);
 
 describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
   const rows = replacementGapRows();
@@ -109,6 +133,30 @@ describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
     expect(change('AWS::EMR::Cluster', 'Instances.TerminationProtected')).toBe(false);
     const candidates = new Set(rows.map((r) => `${r.type}#${r.path}`));
     expect([...JUDGED_WITH_PARENT].filter((key) => !candidates.has(key))).toEqual([]);
+  });
+
+  it('a flag measured in place when switched on is open until its switch-off is measured', () => {
+    const off = (type: string, path: string) => switchOffDecided({ arm: 'switch-off', type, path });
+    const keys = new Set(rows.map(renderGapRow));
+    for (const type of ['AWS::Elasticsearch::Domain', 'AWS::OpenSearchService::Domain']) {
+      for (const block of ['NodeToNodeEncryptionOptions', 'EncryptionAtRestOptions']) {
+        expect(keys.has(`switch-off ${type} ${block}.Enabled`), `${type} ${block}`).toBe(true);
+        expect(off(type, `${block}.Enabled`), `${type} ${block}`).toBe(true);
+      }
+      expect(off(type, 'AdvancedSecurityOptions.Enabled')).toBe(false);
+    }
+    expect(rows.filter((r) => r.arm === 'switch-off').length).toBeGreaterThanOrEqual(15);
+    // Sources that name only the enclosing block: the spec or registry, then a removal row.
+    expect(
+      keys.has('switch-off AWS::EMRServerless::Application InteractiveConfiguration.StudioEnabled')
+    ).toBe(true);
+    expect(keys.has('switch-off AWS::OpenSearchService::Domain VPCOptions.EgressEnabled')).toBe(
+      true
+    );
+    // Only the spec types this one; the schema's type table has no such path.
+    expect(keys.has('switch-off AWS::CodeStar::GitHubRepository IsPrivate')).toBe(true);
+    // A string or list is not a flag.
+    expect(keys.has('switch-off AWS::Elasticsearch::Domain ElasticsearchVersion')).toBe(false);
   });
 
   it('derives both arms, and neither for a path the schema already makes create-only', () => {
