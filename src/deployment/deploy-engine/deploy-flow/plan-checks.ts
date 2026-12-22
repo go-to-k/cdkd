@@ -7,7 +7,9 @@ import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import { diffLogMasker } from '../masking.js';
 import {
   findCreateOnlyCredentialReads,
+  findMaskedCrossStackReads,
   renderCreateOnlyCredentialReads,
+  renderMaskedCrossStackReads,
 } from '../../create-only-credential-reads.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
 import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -144,6 +146,7 @@ export async function refuseUnsafePlan(
     changes,
     resources: currentState.resources,
     template: effectiveTemplate,
+    recreateTargets: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
   });
   if (credentialReads.length > 0) {
     throw markNonRetryable(
@@ -151,6 +154,23 @@ export async function refuseUnsafePlan(
         renderCreateOnlyCredentialReads(credentialReads),
         'CREATE_ONLY_CREDENTIAL_UNAVAILABLE'
       )
+    );
+  }
+  // The cross-stack twin: another stack's record holds only the mask, and
+  // this process did not produce the value (the provision would refuse it).
+  const crossStackReads = await findMaskedCrossStackReads({
+    changes,
+    template: effectiveTemplate,
+    resolve: (node, reads) =>
+      engine.resolver.resolve(node, {
+        ...diffResolverContext,
+        redactedAttributeReads: reads,
+        recordedSecretValues: new Map(),
+      }),
+  });
+  if (crossStackReads.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(renderMaskedCrossStackReads(crossStackReads), 'MASKED_CROSS_STACK_VALUE')
     );
   }
   // Issue #2668: refuse a Type change into or out of

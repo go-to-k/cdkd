@@ -3,6 +3,8 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { carriesSecretMask } from './secret-redaction/mask-only.js';
+import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
+import { cdkdRemedy } from '../utils/pasteable-command.js';
 
 /**
  * A resource this deploy creates or updates that reads a create-only
@@ -30,6 +32,8 @@ export function findCreateOnlyCredentialReads(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   resources: Readonly<Record<string, ResourceState>>;
   template: CloudFormationTemplate;
+  /** `--recreate-via-*` targets: re-created, so their new credential is in hand. */
+  recreateTargets?: ReadonlySet<string> | undefined;
 }): CreateOnlyCredentialRead[] {
   const found: CreateOnlyCredentialRead[] = [];
   const definitions = input.template.Resources ?? {};
@@ -52,6 +56,7 @@ export function findCreateOnlyCredentialReads(input: {
       if (record === undefined) continue;
       const producerChange = input.changes.get(producer);
       if (producerChange?.changeType === 'CREATE') continue;
+      if (input.recreateTargets?.has(producer) === true) continue;
       if (
         producerChange !== undefined &&
         (producerChange.resourceType !== record.resourceType ||
@@ -138,4 +143,86 @@ function dottedRead(text: string): [string, string] | undefined {
   const dot = text.indexOf('.');
   if (dot <= 0 || dot === text.length - 1) return undefined;
   return [text.slice(0, dot), text.slice(dot + 1)];
+}
+
+/** A cross-stack read this plan would serve only the mask (go-to-k/cdkd#8832). */
+export interface MaskedCrossStackRead {
+  consumer: string;
+  /** The read's masked description, as the provision's refusal renders it. */
+  display: string;
+}
+
+/**
+ * Every `Fn::ImportValue` / `Fn::GetStackOutput` of a resource this plan
+ * creates or updates that would resolve to the mask: the producing stack
+ * recorded only `***` (an access key's secret, a `NoEcho` value) and this
+ * process did not produce the value again. Resolved through the deploy's own
+ * resolver, so a value a producer deployed earlier in this run recovers as it
+ * does at provision. A read under `Fn::If` is left to the provision.
+ */
+export async function findMaskedCrossStackReads(input: {
+  changes: ReadonlyMap<string, ResourceChange>;
+  template: CloudFormationTemplate;
+  /** Resolves `node` with `reads` as the context's redacted-read bag. */
+  resolve: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
+}): Promise<MaskedCrossStackRead[]> {
+  const found: MaskedCrossStackRead[] = [];
+  const definitions = input.template.Resources ?? {};
+  for (const [consumer, change] of input.changes) {
+    if (change.changeType !== 'CREATE' && change.changeType !== 'UPDATE') continue;
+    const definition = Object.hasOwn(definitions, consumer) ? definitions[consumer] : undefined;
+    if (definition === undefined) continue;
+    for (const node of crossStackReadsOutsideIf(definition.Properties)) {
+      const reads: RedactedAttributeRead[] = [];
+      try {
+        await input.resolve(node, reads);
+      } catch {
+        // Any other failure is the provision's to report.
+        continue;
+      }
+      for (const read of reads) {
+        if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
+      }
+    }
+  }
+  return found;
+}
+
+/** The refusal text for {@link findMaskedCrossStackReads}'s findings. */
+export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
+  const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
+  return (
+    `Cannot create or update a resource that reads a value another stack's state holds ` +
+    `only as ***:\n${lines.join('\n')}\n` +
+    `The producing stack keeps the value out of state (a credential AWS returns only when ` +
+    `it is created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), ` +
+    `and this run did not produce it again. Produce it again in the same run as this ` +
+    `stack: for an access key, change its Serial property and deploy both stacks together ` +
+    `(${cdkdRemedy('cdkd deploy', '--all')}). The old key is then deleted, so everything ` +
+    `that uses it must switch to the new one.`
+  );
+}
+
+/** Every `Fn::ImportValue` / `Fn::GetStackOutput` node not under `Fn::If`. */
+function crossStackReadsOutsideIf(node: unknown): unknown[] {
+  const out: unknown[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 1) {
+      const [name] = entries[0]!;
+      if (name === 'Fn::If') return;
+      if (name === 'Fn::ImportValue' || name === 'Fn::GetStackOutput') {
+        out.push(value);
+        return;
+      }
+    }
+    for (const [, child] of entries) walk(child);
+  };
+  walk(node);
+  return out;
 }
