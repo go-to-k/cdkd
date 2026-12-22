@@ -480,6 +480,15 @@ describe('confirmedUpdate reads the attachments from ELB', () => {
     expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
   });
 
+  it('a deploy that reaches the bound with Policies unheld leaves no note', async () => {
+    const p = provider(async () => ({ backend: new Map(), listener: new Map() }));
+    const run = vi.fn(async () => ({ physicalId: 'lb-1', wasReplaced: false }));
+    const deploy = { ...ids(), context: { unsettledProperties: new Set(['Policies']) } };
+    const result = await confirmedUpdate(p.value, deploy, run);
+    expect(result.leftUnsettled).toContain('Policies');
+    expect(p.value.noteClassicElbAttachmentsHeld).toHaveBeenLastCalledWith('lb-1', undefined);
+  });
+
   it('warns once when the ELB client cannot be built', async () => {
     const p = provider(async () => restored());
     p.value.buildClassicElbClient.mockImplementation(async () => {
