@@ -2643,6 +2643,7 @@
         "emr-cluster",
         "eventbridge-pipes",
         "fsx-lustre",
+        "globaltable-absent-billing-mode",
         "globaltable-fix-forward-orphan",
         "iam-profile-policy-fix-forward-orphan",
         "iam-role-fix-forward-orphan",

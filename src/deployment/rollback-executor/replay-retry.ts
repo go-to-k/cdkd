@@ -32,7 +32,9 @@ import {
 } from '../../provisioning/cc-top-level-removals.js';
 import { readOnlyRemovalRefusalOn } from '../../provisioning/cc-read-only-removal-proof.js';
 import {
+  leftUnsettledItemsOf,
   withLeftUnsettled,
+  withUnsettledItems,
   withoutUnsettledProperties,
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
@@ -329,11 +331,14 @@ export function recordAfterRollbackUpdate(
 ): ResourceState {
   const record = withoutVersionAttestation(
     withoutNoEchoValueMacs(
-      withUnsettledProperties(
-        withoutUnsettledProperties(
-          recordAfterRollbackUpdateUnsettled(restored, result, onDiffering)
+      withUnsettledItems(
+        withUnsettledProperties(
+          withoutUnsettledProperties(
+            recordAfterRollbackUpdateUnsettled(restored, result, onDiffering)
+          ),
+          withLeftUnsettled([], result)
         ),
-        withLeftUnsettled([], result)
+        leftUnsettledItemsOf(result)
       )
     )
   );

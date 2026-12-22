@@ -396,7 +396,7 @@ describe('rollback replay - secret re-resolution + state redaction (GHSA #1899)'
       'AWS::S3::Bucket',
       { a: 1 },
       { a: 2 },
-      { maskSecrets: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() }
+      { maskSecrets: expect.any(Function), markAttempted: expect.any(Function), expectedRegion: 'us-east-1', replayingState: true, recordedAttributes: {}, removedProperties: new Set() }
     );
     const context = update.mock.calls[0]![5] as { maskSecrets: (t: string) => string };
     expect(context.maskSecrets('AWS rejected "some-plain-value"')).toBe(
