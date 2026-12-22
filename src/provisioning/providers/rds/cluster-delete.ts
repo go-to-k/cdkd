@@ -176,6 +176,7 @@ export async function deleteDBClusterOnce(
         });
         this.logger.debug(`Disabled DeletionProtection on DBCluster ${logicalId} before delete`);
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
@@ -225,6 +226,7 @@ export async function deleteDBClusterOnce(
       expressConfigurationFlag(properties?.['WithExpressConfiguration']) === true
     ) {
       const current = waited ? await confirmIdentity() : identityRead;
+      throwIfDeadlineExpired();
       waited = true;
       const writerDeleted = await deleteExpressWriter.call(
         this,

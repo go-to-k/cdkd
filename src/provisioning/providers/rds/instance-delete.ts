@@ -149,6 +149,7 @@ export async function deleteDBInstanceOnce(
         });
         this.logger.debug(`Disabled DeletionProtection on DBInstance ${logicalId} before delete`);
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBInstanceNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(

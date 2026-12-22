@@ -150,6 +150,7 @@ export async function deleteDBClusterOnce(
           `Disabled DeletionProtection on Neptune DBCluster ${logicalId} before delete`
         );
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!this.isNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(

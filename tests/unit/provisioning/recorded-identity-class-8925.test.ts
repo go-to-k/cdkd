@@ -390,10 +390,51 @@ it.each([
     });
     const error = await run(c, { [key]: c.mine }, { removeProtection: true });
     expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent.filter((name) => name === c.read).length).toBeLessThanOrEqual(4);
     expect(sent).not.toContain(c.del);
     expect(sent.filter((name) => name.startsWith('Modify'))).toHaveLength(1);
   }
 );
+
+it('a stale read after the refusal during a flip does not let the delete go on', async () => {
+  const c = RDS_INSTANCE;
+  // First read, status read, both compares before the re-send, then the old id again.
+  answer(c, [c.mine, c.mine, c.other, c.other, c.mine]);
+  answerOthers(c, () => {
+    throw Object.assign(new Error('Instance is not in available state'), { name: 'InvalidDBInstanceStateFault' });
+  });
+  expect(await run(c, { DbiResourceId: c.mine }, { removeProtection: true })).toBeInstanceOf(
+    RecordedIdentityMismatchError
+  );
+  expect(sent).not.toContain(c.del);
+});
+
+it('a timeout during the compare after the flip sends no express writer delete', async () => {
+  const c: Case = {
+    ...RDS_CLUSTER,
+    properties: { WithExpressConfiguration: true },
+    answer: (id) => ({
+      DBClusters: [
+        { DBClusterIdentifier: 'c1', DbClusterResourceId: id, DeletionProtection: true, DBClusterMembers: [{ DBInstanceIdentifier: 'c1-instance-1' }] },
+      ],
+    }),
+  };
+  answer(c, [c.mine]);
+  const send = vi.mocked(c.client.prototype.send as (command: object) => Promise<unknown>);
+  const respond = send.getMockImplementation()!;
+  let reads = 0;
+  send.mockImplementation(async (command: object) => {
+    if (command.constructor.name === c.read && ++reads === 2) await new Promise((resolve) => setTimeout(resolve, 4_000));
+    return respond.call(undefined as never, command);
+  });
+  let done = false;
+  void withResourceDeadline(
+    () => run(c, { DBClusterResourceId: c.mine }, { removeProtection: true }).finally(() => (done = true)),
+    { warnAfterMs: 1_000, timeoutMs: 3_000, onTimeout: () => new Error('timed out') }
+  ).catch(() => undefined);
+  while (!done) await vi.advanceTimersByTimeAsync(100);
+  expect(sent.filter((name) => name.startsWith('Delete'))).toEqual([]);
+});
 
 it.each([
   ['AWS-made members, none a writer cdkd recorded', { DBClusterMembers: [] }],

@@ -182,6 +182,7 @@ export async function deleteDBClusterOnce(
           `Disabled DeletionProtection on DocDB DBCluster ${logicalId} before delete`
         );
       } catch (disableError) {
+        if (disableError instanceof RecordedIdentityError) throw disableError;
         if (!isDocDBNotFoundError(disableError, 'DBClusterNotFoundFault')) {
           this.logger.debug(
             maskerOrIdentity(context?.maskSecrets)(
