@@ -223,7 +223,7 @@ export async function confirmLateApplyRevert(
     );
   const progressOf = (live: Record<string, unknown> | undefined) =>
     live && service?.progress?.(live);
-  /** What the last read since the last send showed. */
+  /** Judged at each read: a later send can leave names unsettled that this read says nothing about. */
   let failing = false;
   const failed = (live: Record<string, unknown> | undefined) =>
     serviceNames().length > 0 && progressOf(live) === 'failed';
@@ -322,7 +322,6 @@ export async function confirmLateApplyRevert(
                 )
           );
           lastSend = now();
-          failing = false;
           attachmentsProven = false;
         } catch (error) {
           if (!isRefusedBeforeSend(error)) throw error;
