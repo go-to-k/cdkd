@@ -173,6 +173,8 @@ export interface HeldCredentialHolder {
   path?: string[];
   /** The top-level properties that may hold it; absent when unknown (no write can prove it off). */
   properties?: string[];
+  /** Its failed update may still land the credential: a read proves nothing; a later write or gone does. */
+  mayStillApply?: true;
 }
 
 export interface SupersededResourceRecord {

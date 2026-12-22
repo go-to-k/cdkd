@@ -173,6 +173,7 @@ export async function update(
     return {
       physicalId,
       wasReplaced: false,
+      wroteWholeValuesAt: updateParams.SecretString === undefined ? undefined : [['SecretString']],
       attributes: {
         Id: physicalId,
       },

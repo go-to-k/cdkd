@@ -6,15 +6,16 @@
 #   0  install the released binary (reads up to 18).
 #   1  deploy under the released binary: version 16.
 #   2  the local binary reads the released record without writing it.
-#   3  local rotation whose secret update lands, then fails on its tag: the
-#      rollback keeps the new key held for the secret; state is 19, both keys
+#   3  local rotation whose secret and function updates land, then fail on their
+#      tags: the rollback keeps the new key held for both; state is 19, both keys
 #      live, no plaintext in state.
 #   4  the released binary refuses the v19 record without a write.
 #   5  a local deploy with nothing to change keeps the held key (the secret
 #      still holds it) and says so.
-#   6  the named remedy: the secret moves to a literal, so its completed update
-#      proves it off the held key, which the cleanup deletes; the state drops
-#      below 19. Then rotating again (the secret reading the key) succeeds.
+#   6  the named remedy: both readers move to literals, so their completed
+#      updates prove them off the held key (the function's environment cannot be
+#      read back verbatim: only its declared write proves it), and the cleanup
+#      deletes it; the state drops below 19. Then rotating again (the secret reading the key) succeeds.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -54,7 +55,7 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 USER_NAME="cdkd-schema-v18-v19-$(date +%s)-$$"
 export CDKD_TEST_USER_NAME="${USER_NAME}"
 HOLD_LINE="whose failed update already holds its new credential in AWS"
-KEPT_LINE="The replaced copy of Key was not deleted: Secret may still read its credential."
+KEPT_LINE="The replaced copy of Key was not deleted: Fn, Secret may still read its credential."
 REMEDY_SENTINEL="no longer reads the key"
 
 RELEASED_CDKD_PACKAGE="@cdkd/cli"
@@ -100,6 +101,8 @@ STATE_FILE=""
 DEPLOY_LOG=""
 JSON_OUT=""
 SECRET_ARN=""
+FN_NAME=""
+ROLE_NAME=""
 
 cleanup() {
   rc=$?
@@ -130,6 +133,19 @@ cleanup() {
       echo "WARN: teardown sweep refused -- USER_NAME='${USER_NAME}' is outside this fixture's scope" >&2
       ;;
   esac
+  [ -n "${FN_NAME}" ] && aws lambda delete-function --function-name "${FN_NAME}" \
+    --region "${REGION}" >/dev/null 2>&1
+  if [ -n "${ROLE_NAME}" ]; then
+    for arn in $(aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
+      --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
+      aws iam detach-role-policy --role-name "${ROLE_NAME}" --policy-arn "${arn}" >/dev/null 2>&1
+    done
+    for name in $(aws iam list-role-policies --role-name "${ROLE_NAME}" \
+      --query 'PolicyNames[]' --output text 2>/dev/null); do
+      aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "${name}" >/dev/null 2>&1
+    done
+    aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
+  fi
   [ -n "${SECRET_ARN}" ] && aws secretsmanager delete-secret --secret-id "${SECRET_ARN}" \
     --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   # Purge NONCURRENT versions only: a failed run may still need the current state.json.
@@ -333,6 +349,10 @@ fetch_state "released deploy"
 SECRET_ARN="$(state_field '.resources.Secret.physicalId')"
 [ -n "${SECRET_ARN}" ] && [ "${SECRET_ARN}" != "null" ] || fail "no secret recorded"
 KEY_1="$(state_field '.resources.Key.physicalId')"
+FN_NAME="$(state_field '.resources.Fn.physicalId')"
+ROLE_NAME="$(state_field '[.resources[] | select(.resourceType == "AWS::IAM::Role")][0].physicalId // ""')"
+[ -n "${FN_NAME}" ] && [ "${FN_NAME}" != "null" ] && [ -n "${ROLE_NAME}" ] || fail "no function or role recorded"
+pass "released deploy: the function and its role are recorded"
 assert_version "released deploy" "16"
 assert_eq "released deploy: the user holds the one recorded key" "$(user_keys)" "${KEY_1}"
 # The secret holds KEY_1's secret now: kept in memory only, to check no later state holds it.
@@ -345,7 +365,7 @@ run_cdkd_json "local state show (v16)" "${LOCAL_DIST}" state show "${STACK}" \
 assert_eq "local state show (v16): the record is version 16" "$(jq -r '.state.version' "${JSON_OUT}")" "16"
 assert_eq "local reads (v16): state.json VersionId is unchanged" "$(state_version_id)" "${VID_RELEASED}"
 
-echo "==> Phase 3: a rotation whose secret update lands, then fails: the new key is held"
+echo "==> Phase 3: a rotation whose reader updates land, then fail: the new key is held"
 deploy_env CDKD_TEST_SERIAL=2 CDKD_TEST_TAG_REJECTED=true
 run_cdkd fail "local rotation (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -356,9 +376,9 @@ assert_eq "local rotation: state re-adopted the old key" "$(state_field '.resour
 KEY_2="$(state_field '[.supersededResources[]? | select(.logicalId == "Key")][0].state.physicalId // ""')"
 [ -n "${KEY_2}" ] && [ "${KEY_2}" != "${KEY_1}" ] || fail "local rotation: no new key is recorded superseded"
 pass "local rotation: the new key is recorded superseded"
-assert_eq "local rotation: the held entry names the secret at SecretString" \
-  "$(state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.holders[] | "\(.logicalId):\(.path | join("."))"] | join(",")')" \
-  "Secret:SecretString"
+assert_eq "local rotation: the held entry names the function's variable and the secret's SecretString" \
+  "$(state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.holders[] | "\(.logicalId):\(.path | join("."))"] | sort | join(",")')" \
+  "Fn:Environment.Variables.K,Secret:SecretString"
 state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.macs.SecretAccessKey][0]' |
   grep -qE '^kms-hmac-sha256:arn:aws:kms:[^:]+:[0-9]{12}:key/[0-9a-f-]+:[A-Za-z0-9+/]+=*$' ||
   fail "local rotation: the held entry's MAC is not a KMS keyed MAC (value withheld)"
@@ -385,13 +405,13 @@ fetch_state "local deploy (no change)"
 assert_eq "local deploy (no change): the held entry is kept" "$(held_count)" "1"
 assert_eq "local deploy (no change): both keys are still live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
 
-echo "==> Phase 6: the named remedy: the secret stops reading the key, so the cleanup deletes the held key"
+echo "==> Phase 6: the named remedy: both readers stop reading the key, so the cleanup deletes the held key"
 deploy_env CDKD_TEST_SERIAL=1 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (secret literal)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 if grep -qF "${KEPT_LINE}" "${DEPLOY_LOG}"; then
   tail -40 "${DEPLOY_LOG}" >&2
-  fail "local deploy (secret literal): the held key was kept though the secret moved off it"
+  fail "local deploy (secret literal): the held key was kept though both readers moved off it"
 fi
 pass "local deploy (secret literal): no kept line"
 fetch_state "local deploy (secret literal)"
@@ -428,6 +448,9 @@ pass "the state file is gone after the destroy"
 assert_gone "user ${USER_NAME} (and so its held key) still exists after the destroy" \
   aws iam get-user --user-name "${USER_NAME}"
 pass "the user and every key are gone after the destroy"
+assert_gone "function ${FN_NAME} still exists after the destroy" \
+  aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
+pass "the function is gone after the destroy"
 # A deleted secret may still answer describe with DeletedDate set (scheduled deletion): that
 # counts as deleted.
 if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"; then
@@ -453,7 +476,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=43
+EXPECTED_ASSERTIONS=45
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
@@ -461,5 +484,5 @@ if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
 fi
 
 echo ""
-echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret update landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving the secret off it (the named remedy) deletes it and drops below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving both readers off it (the named remedy, the function proven only by its declared write) deletes it and drops below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
 echo "[verify] PASS -- schema-v18-to-v19-migration"

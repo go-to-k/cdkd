@@ -64,7 +64,11 @@ import {
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
-import { landedCredentialReaders, type LandedReaderVerdict } from './landed-credential-readers.js';
+import {
+  failedUpdateMayLand,
+  landedCredentialReaders,
+  type LandedReaderVerdict,
+} from './landed-credential-readers.js';
 import { credentialHoldFor } from './credential-hold.js';
 import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
@@ -380,8 +384,19 @@ export async function replayRollbackUnbound(
       settledLanded: landedReadersOf(target, 'landed'),
       settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
       recordSuperseded: options.onSuperseded,
-      credentialHold: () =>
-        credentialHoldFor(target, settled, options.failedOperations, stateResources),
+      // A blocking reader's revert may never run: it holds the copy like a settled one.
+      credentialHold: (extra = []) =>
+        credentialHoldFor(
+          target,
+          [...new Set([...blocking, ...settled, ...extra])].sort(),
+          options.failedOperations,
+          stateResources,
+          {
+            unconfirmed: new Set(landedReadersOf(target, 'unconfirmed')),
+            mayStillApply: (failed) =>
+              failedUpdateMayLand(failed, options.failedUpdateUnsettled, stateResources),
+          }
+        ),
     };
   }
   function readersAmong(
@@ -833,9 +848,15 @@ export async function replayRollbackUnbound(
   // on that re-run.
   for (const [op, pending] of pendingNewDeletes) {
     if (pending.keep !== undefined) {
+      // Any op whose revert has not run may still read the new copy.
+      const unreverted = operations
+        .filter(
+          (other) => other !== op && revertReferences(other, stateResources).has(op.logicalId)
+        )
+        .map((other) => other.logicalId);
       await pending.keep(
         'the rollback was interrupted',
-        newCopyReaders(op, true).credentialHold?.()
+        newCopyReaders(op, true).credentialHold?.(unreverted)
       );
     } else await pending.finish();
   }

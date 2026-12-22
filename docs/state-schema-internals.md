@@ -1878,18 +1878,25 @@ the ordinary superseded retry would delete it.
 
 Each holder also records `properties`, the top-level keys that may hold the
 secret (its journaled read's key, else every masked key of its records); a
-holder with none is not recorded, and one outside the stack (a parent's reader
-of a nested Output) carries no type and no keys. The MAC binding carries the
-producer's logical id at the MAC, so a later rename does not change it.
+holder with none is not recorded unless its journal predates the read record (a
+clear-text journal: it is then recorded with no keys), and one outside the
+stack (a parent's reader of a nested Output) carries no type and no keys. A
+holder whose failed update may still land carries `mayStillApply: true`. The
+MAC binding carries the producer's logical id at the MAC, so a later rename
+does not change it.
 
 At each later deploy's cleanup (only when such an entry exists), each holder is
 proven off the copy, concurrently, by the first of: an in-place update this
-deploy completed on the same physical id that sent every recorded key (no read);
-a verbatim read whose MAC differs twice; AWS reporting the holder gone. Only
-when every holder is proven is the copy deleted. Otherwise, a copy AWS reports
-gone is dropped from state without a delete (a read can miss a live key), and
-any other answer keeps it and warns with the logical ids. `cdkd destroy`
-deletes it like any superseded entry.
+deploy completed on the same physical id whose provider declared it wrote the
+value whole at the holder's position, or at every recorded key (no read; an
+undeclared write, a removed key or a nested stack row proves nothing); a
+verbatim read whose MAC differs twice; AWS reporting the holder gone on two
+reads of its recorded route. A `mayStillApply` holder is proven only by a
+write or by being gone. A proven holder is removed from the saved entry. Only when every holder
+is proven is the copy deleted. Otherwise, a copy AWS reports gone on two reads
+is dropped from state without a delete (a read can miss a live key), and any
+other answer keeps it and warns with the logical ids. Any malformed holder
+field keeps the copy. `cdkd destroy` deletes it like any superseded entry.
 
 A bump, because the field is a protection flag: an older binary ignores it and
 deletes the copy a reader still uses. Conditional like 17 and 18, and with no

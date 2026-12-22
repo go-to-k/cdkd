@@ -119,4 +119,35 @@ describe('mergeHolds (go-to-k/cdkd#8841)', () => {
     expect(mergeHolds(a, a).holders).toHaveLength(1);
     expect(mergeHolds(undefined, b)).toBe(b);
   });
+
+  describe('fail-closed holder records', () => {
+    const plain: Record<string, ResourceState> = {
+      Param: { ...STATE['Param']!, properties: { Name: '/app/k', Type: 'String', Value: 'clear' } },
+    };
+    const failed = [
+      {
+        logicalId: 'Param',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        physicalId: '/app/k',
+        attemptedProperties: { Value: 'clear' },
+      },
+    ] as never;
+
+    it('an unconfirmed reader with nothing masked (a clear-text journal) is still held, without properties', () => {
+      expect(credentialHoldFor(KEY, ['Param'], failed, plain)).toBeUndefined();
+      const held = credentialHoldFor(KEY, ['Param'], failed, plain, { unconfirmed: new Set(['Param']) });
+      expect(held?.holders).toEqual([
+        { logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/k', provisionedBy: 'sdk', attribute: 'SecretAccessKey' },
+      ]);
+    });
+
+    it('a reader whose failed update may still land is marked, and the mark survives a merge', () => {
+      const held = credentialHoldFor(KEY, ['Param'], failed, STATE, { mayStillApply: (op) => op !== undefined })!;
+      expect(held.holders.every((h) => h.mayStillApply === true)).toBe(true);
+      const unmarked = credentialHoldFor(KEY, ['Param'], failed, STATE)!;
+      expect(unmarked.holders.some((h) => h.mayStillApply === true)).toBe(false);
+      expect(mergeHolds(held, unmarked).holders.every((h) => h.mayStillApply === true)).toBe(true);
+    });
+  });
 });

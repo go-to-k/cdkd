@@ -119,6 +119,7 @@ export async function update(
     return {
       physicalId,
       wasReplaced: false,
+      wroteWholeValuesAt: [['Value']],
       attributes: {
         Type: type as ParameterType,
         Value: value,

@@ -1,17 +1,19 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 /**
- * covers: AWS::IAM::User, AWS::IAM::AccessKey, AWS::SecretsManager::Secret
+ * covers: AWS::IAM::User, AWS::IAM::AccessKey, AWS::SecretsManager::Secret, AWS::Lambda::Function
  *
- * go-to-k/cdkd#8841: a secret holds an access key's SecretAccessKey.
+ * go-to-k/cdkd#8841: a secret and a function's environment variable hold an access key's
+ * SecretAccessKey; the variable cannot be read back verbatim, so only the function's completed
+ * update declaring its write proves it off a held key.
  * CDKD_TEST_SERIAL rotates the key (a replacement). CDKD_TEST_TAG_REJECTED=true
- * gives the secret a tag value over Secrets Manager's 256-character limit:
- * UpdateSecret applies the new key's secret, then TagResource is rejected, so
- * the secret's update fails after it landed. CDKD_TEST_SECRET_PLAIN=true makes
- * the secret a literal, so it no longer reads the key. CDKD_TEST_USER_NAME names the
+ * gives both readers a tag value over the 256-character limit: each update applies the new key's
+ * secret, then its tag write is rejected, so it fails after it landed. CDKD_TEST_SECRET_PLAIN=true
+ * makes both values literals, so neither reads the key. CDKD_TEST_USER_NAME names the
  * user per run.
  */
 export class SchemaV18ToV19MigrationStack extends cdk.Stack {
@@ -29,17 +31,27 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
     const key = new iam.AccessKey(this, 'Key', { user, serial });
     (key.node.defaultChild as cdk.CfnResource).overrideLogicalId('Key');
 
+    const plain = process.env['CDKD_TEST_SECRET_PLAIN'] === 'true';
     const secret = new secretsmanager.Secret(this, 'Secret', {
       secretStringValue:
-        process.env['CDKD_TEST_SECRET_PLAIN'] === 'true'
+        plain
           ? cdk.SecretValue.unsafePlainText('not-a-key')
           : key.secretAccessKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     const cfnSecret = secret.node.defaultChild as secretsmanager.CfnSecret;
     cfnSecret.overrideLogicalId('Secret');
+    const fn = new lambda.Function(this, 'Fn', {
+      runtime: lambda.Runtime.NODEJS_20_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => ({});'),
+      environment: { K: plain ? 'not-a-key' : key.secretAccessKey.unsafeUnwrap() },
+    });
+    const cfnFn = fn.node.defaultChild as lambda.CfnFunction;
+    cfnFn.overrideLogicalId('Fn');
     if (process.env['CDKD_TEST_TAG_REJECTED'] === 'true') {
       cfnSecret.addPropertyOverride('Tags', [{ Key: 'cdkd-8841', Value: 'x'.repeat(257) }]);
+      cfnFn.addPropertyOverride('Tags', [{ Key: 'cdkd-8841', Value: 'x'.repeat(257) }]);
     }
   }
 }

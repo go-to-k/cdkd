@@ -29,7 +29,7 @@ import {
   retainedSurvivorId,
 } from '../messages.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
-import { HELD_COPY_REMEDY, mergeHolds } from '../credential-hold.js';
+import { heldCopyRemedy, mergeHolds } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -415,7 +415,7 @@ export async function finishReverseReplacement(
     if (held !== undefined && recordSuperseded) await afterOp?.(op.logicalId);
     const keptRemedy =
       verifiable && superseded.heldForCredentialReaders !== undefined
-        ? HELD_COPY_REMEDY
+        ? heldCopyRemedy()
         : keptRemedyPlain;
     logger.warn(
       mask(

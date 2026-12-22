@@ -249,6 +249,7 @@ export async function update(
       }
     }
     const hasConfigChanges = changedConfigFields.length > 0;
+    let wroteEnvironment = false;
 
     if (hasConfigChanges) {
       const readbackPrevious = (field: string): { previous: unknown } | undefined =>
@@ -306,6 +307,7 @@ export async function update(
       // UpdateFunctionConfiguration is async: an immediate UpdateFunctionCode fails while it is in
       // progress.
       await this.waitForFunctionUpdated(logicalId, resourceType, physicalId, log);
+      wroteEnvironment = configParams.Environment !== undefined;
     }
 
     // Detach code signing BEFORE the code update (it is validated against the attached config);
@@ -501,6 +503,7 @@ export async function update(
     return {
       physicalId,
       wasReplaced: false,
+      ...(wroteEnvironment && { wroteWholeValuesAt: [['Environment']] }),
       attributes: functionAttributes(getResponse.Configuration),
     };
   } catch (error) {

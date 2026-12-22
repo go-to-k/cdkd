@@ -7,6 +7,7 @@ import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
 import type { ResourceUpdateResult } from '../../../types/resource.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
+import type { CompletedSend } from '../credential-sends.js';
 
 /**
  * deploy() replaces this object rather than clearing it, so a reused engine never sees old
@@ -15,8 +16,8 @@ import type { DeferredReplacedDelete } from './deferred-deletes.js';
 export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   replacedDeleteSkips = new Map<string, string>();
-  /** go-to-k/cdkd#8841: per logical id, the properties a completed in-place update sent. */
-  completedSends = new Map<string, { physicalId: string; properties: ReadonlySet<string> }>();
+  /** Per logical id, what a completed in-place update declared written; only with a held copy. */
+  completedSends: Map<string, CompletedSend> | undefined = undefined;
   deferredReplacedDeletes: Map<string, DeferredReplacedDelete> | undefined = undefined;
   supersededHost:
     | (Pick<StackState, 'supersededResources'> & Partial<Pick<StackState, 'resources' | 'orphans'>>)

@@ -140,6 +140,16 @@ export async function landedCredentialReaders(
   return verdicts;
 }
 
+/** Whether `reader`'s failed update sent something that may still land after the rollback. */
+export function failedUpdateMayLand(
+  reader: FailedOperation | undefined,
+  failedUpdateUnsettled: ((logicalId: string) => boolean) | undefined,
+  stateResources: Record<string, ResourceState>
+): boolean {
+  if (reader === undefined || !sentUpdate(reader)) return false;
+  return failedUpdateUnsettled?.(reader.logicalId) ?? mayStillMove(reader, stateResources);
+}
+
 /** Without the failing run's in-process knowledge (`cdkd rollback`, a nested journal replay). */
 function mayStillMove(
   reader: FailedOperation,

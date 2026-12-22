@@ -1,6 +1,7 @@
 /**
  * go-to-k/cdkd#8841: a held credential copy is deleted by the deploy whose completed update of its
- * holder sent the property holding the secret; an update that sent nothing proves nothing.
+ * holder DECLARED it wrote the property holding the secret whole; an undeclared write proves
+ * nothing. A held check that drops or narrows an entry is saved, a no-change deploy included.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -8,7 +9,8 @@ import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
-import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { STATE_SCHEMA_VERSION_CURRENT, stateSchemaVersionFor } from '../../../src/types/state.js';
+import { setCredentialRereadDelayMs } from '../../../src/deployment/credential-holder-read.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -54,21 +56,38 @@ const record = (physicalId: string, resourceType: string, properties: Record<str
   }) as ResourceState;
 
 describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
-  let provider: Record<'create' | 'update' | 'delete' | 'getAttribute', ReturnType<typeof vi.fn>>;
+  let provider: Record<'create' | 'update' | 'delete' | 'getAttribute' | 'readCurrentState', ReturnType<typeof vi.fn>>;
   let stateBackend: { getState: ReturnType<typeof vi.fn>; saveState: ReturnType<typeof vi.fn> };
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setCredentialRereadDelayMs(0);
     provider = {
       create: vi.fn(),
-      update: vi.fn((_l: string, physicalId: string) => Promise.resolve({ physicalId, wasReplaced: false })),
+      update: vi.fn((_l: string, physicalId: string) =>
+        Promise.resolve({ physicalId, wasReplaced: false, wroteWholeValuesAt: [['Description']] })
+      ),
+      readCurrentState: vi.fn(async () => ({})),
       delete: vi.fn().mockResolvedValue(undefined),
       getAttribute: vi.fn(),
     };
     stateBackend = { getState: vi.fn(), saveState: vi.fn().mockResolvedValue('etag-new') };
   });
 
-  async function deploy(): Promise<void> {
+  type Holder = NonNullable<StackState['supersededResources']>[number]['heldForCredentialReaders'];
+  const PARAM_HOLDER = {
+    logicalId: 'Param',
+    resourceType: 'AWS::SSM::Parameter',
+    physicalId: '/app/k',
+    attribute: 'SecretAccessKey',
+    properties: ['Description'],
+  };
+
+  async function deploy(
+    holders: NonNullable<Holder>['holders'] = [PARAM_HOLDER],
+    description: string | null = 'b',
+    carried?: StackState
+  ): Promise<void> {
     const param = { Name: '/app/k', Type: 'String', Value: 'v', Description: 'a' };
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -80,28 +99,18 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
           logicalId: 'Key',
           supersededAt: 1,
           state: record(HELD, 'AWS::IAM::AccessKey', { UserName: 'u' }),
-          heldForCredentialReaders: {
-            macs: {},
-            holders: [
-              {
-                logicalId: 'Param',
-                resourceType: 'AWS::SSM::Parameter',
-                physicalId: '/app/k',
-                attribute: 'SecretAccessKey',
-                properties: ['Description'],
-              },
-            ],
-          },
+          heldForCredentialReaders: { macs: {}, holders },
         },
       ],
       outputs: {},
       lastModified: 0,
     };
-    stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+    stateBackend.getState.mockResolvedValue({ state: carried ?? state, etag: 'etag-old' });
     const t: CloudFormationTemplate = {
-      Resources: {
-        Param: { Type: 'AWS::SSM::Parameter', Properties: { ...param, Description: 'b' } },
-      },
+      Resources:
+        description === null
+          ? { Other: { Type: 'AWS::SQS::Queue', Properties: {} } }
+          : { Param: { Type: 'AWS::SSM::Parameter', Properties: { ...param, Description: description } } },
     };
     await new DeployEngine(
       stateBackend as never,
@@ -139,6 +148,8 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
   });
 
   it.each([
+    ['declared no write (unknown)', { wroteWholeValuesAt: undefined, sentTopLevelKeys: ['Description'] }],
+    ['declared another property', { wroteWholeValuesAt: [['Value']] }],
     ['sent nothing', { sentNothing: true }],
     ['left the holding property unsettled', { leftUnsettled: ['Description'] }],
     ['finished partial', { outcome: 'partial', reason: 'r' }],
@@ -148,5 +159,49 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     );
     await deploy();
     expect(deletedHeld()).toBe(false);
+  });
+
+  const saved = (): StackState | undefined =>
+    stateBackend.saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
+
+  it('a no-change deploy saves the drop of a held copy AWS reports gone (no delete, v19 cleared)', async () => {
+    provider.readCurrentState.mockImplementation(async (id: string) =>
+      id === HELD ? (await import('../../../src/types/resource/read-state.js')).RESOURCE_NOT_FOUND : {}
+    );
+    await deploy([{ logicalId: 'Out', attribute: 'SecretAccessKey' }], 'a');
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(deletedHeld()).toBe(false);
+    expect(provider.readCurrentState.mock.calls.filter((c) => c[0] === HELD)).toHaveLength(2);
+    expect(stateBackend.saveState).toHaveBeenCalled();
+    expect(saved()?.supersededResources ?? []).toEqual([]);
+    expect(stateSchemaVersionFor(saved()!)).toBeLessThan(19);
+  });
+
+  it('a holder proven off is dropped from the saved entry, so a later deploy keeps the proof', async () => {
+    const other = { ...PARAM_HOLDER, logicalId: 'Other', physicalId: '/app/o' };
+    await deploy([PARAM_HOLDER, other]);
+    expect(deletedHeld()).toBe(false);
+    const entry = saved()?.supersededResources?.[0];
+    expect(entry?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Other']);
+  });
+
+  it('a reader removed from the template counts as gone from the next deploy', async () => {
+    const { RESOURCE_NOT_FOUND } = await import('../../../src/types/resource/read-state.js');
+    let paramDeleted = false;
+    provider.create.mockResolvedValue({ physicalId: 'q', attributes: {} });
+    provider.delete.mockImplementation(async (_l: string, id: string) => {
+      if (id === '/app/k') paramDeleted = true;
+    });
+    provider.readCurrentState.mockImplementation(async (id: string) =>
+      id === '/app/k' && paramDeleted ? RESOURCE_NOT_FOUND : {}
+    );
+    const routed = { ...PARAM_HOLDER, provisionedBy: 'sdk' as const };
+    await deploy([routed], null);
+    expect(paramDeleted).toBe(true);
+    expect(deletedHeld()).toBe(false);
+    const next = saved()!;
+    expect(next.supersededResources).toHaveLength(1);
+    await deploy([routed], null, next);
+    expect(deletedHeld()).toBe(true);
   });
 });

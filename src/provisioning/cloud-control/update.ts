@@ -74,6 +74,7 @@ import {
   writesTopLevelObject,
 } from '../cc-nested-create-only-patch.js';
 import { patchWrittenTopLevelKeys } from '../cc-readback-omitted-removals.js';
+import { patchWrittenValuePaths } from '../cc-patch-written-paths.js';
 import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
@@ -561,6 +562,7 @@ export async function applyUpdateInIdLogScope(
       return event;
     };
     const sent: string[] = [];
+    const wrote: string[][] = [];
     const stepUnapplied: string[][] = [];
     let preSendLive: Record<string, unknown> | undefined;
     let preSendTaken = false;
@@ -629,6 +631,7 @@ export async function applyUpdateInIdLogScope(
               updateSent = true;
               live.invalidate();
               sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
+              wrote.splice(0, wrote.length, ...patchWrittenValuePaths(ops));
               return submit(ops);
             },
           }),
@@ -649,6 +652,13 @@ export async function applyUpdateInIdLogScope(
       if (segment.unsettled) result.leftUnsettled = ['Tags'];
     } else if (progressEvent?.ResourceModel) {
       result.attributes = this.parseResourceModel(progressEvent.ResourceModel, idLog);
+    }
+    if (!segment) {
+      const overlaps = (a: readonly string[], b: readonly string[]): boolean =>
+        a.slice(0, b.length).every((s, i) => s === b[i]) ||
+        b.slice(0, a.length).every((s, i) => s === a[i]);
+      const whole = wrote.filter((path) => !stepUnapplied.some((u) => overlaps(u, path)));
+      if (whole.length > 0) result.wroteWholeValuesAt = whole;
     }
 
     result.attributes = await this.mergeSparseModelReadback(

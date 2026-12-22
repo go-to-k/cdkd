@@ -90,7 +90,7 @@
                  cleanup deletes it only once each is proven off it
                  (`credentialHeldCopies`), by a proven exit only: a later
                  deploy's completed write that sent the holding property
-                 (`MoveOffSent`, credential-sends.ts), a verbatim read
+                 (`MoveOffWrite`, credential-sends.ts), a verbatim read
                  showing another value (a failed reader with a journaled
                  position, not `unreadable`), or the copy deleted in IAM
                  (`DeleteInIam`: the cleanup drops the entry, sending no
@@ -109,20 +109,22 @@
    FALSE` is main before #8832 (the `O-cred-prefix` witness), and `MacCheck =
    FALSE` main before #8841 (the `O-landed-prefix` witness); `HoldCheck =
    FALSE` lets the next deploy delete a kept copy its credential readers still
-   hold (the `O-held-prefix` witness), and `SaveDeferred = FALSE` saves only
-   the first holders (the `O-save-prefix` witness, found in review). *)
+   hold (the `O-held-prefix` witness), `SaveDeferred = FALSE` saves only
+   the first holders (the `O-save-prefix` witness), and `DeclaredOnly = FALSE`
+   takes an undeclared write as a proof (the `O-send-prefix` witness), both
+   found in review. *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          MacCheck, HoldCheck, SaveDeferred
+          MacCheck, HoldCheck, SaveDeferred, DeclaredOnly
 
 Readers == {"R1", "R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held, late, saved, sent
+          fwdFailed, landed, unreadable, held, late, saved, sent, cleared
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held, late, saved, sent>>
+          fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
 
 Init ==
   \* Readers whose forward update failed: no completed op, so no step here.
@@ -146,9 +148,11 @@ Init ==
   /\ held = {}
   \* Holders only a deferred keep, after other ops settled, adds.
   /\ late \in SUBSET Readers
-  \* The holders the saved entry names, and those a completed write proved off.
+  \* The holders the saved entry names, and those this deploy's completed writes
+  \* proved off (per deploy).  `cleared`: every holder any deploy proved off.
   /\ saved = {}
   /\ sent = {}
+  /\ cleared = {}
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -163,7 +167,7 @@ Revert(r) ==
                    /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
                 THEN failed \cup {r} ELSE failed
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
-                 fwdFailed, landed, unreadable, held, late, saved, sent>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
 
 \* The readers the copy's step sees as still using it.
 \* What the replay knows: a failed revert, or an orphaned reader.
@@ -186,7 +190,7 @@ Remove ==
   /\ held' = IF copy' = "kept" THEN Holders ELSE held
   /\ saved' = IF copy' = "kept" THEN (IF SaveDeferred THEN Holders ELSE Holders \ late) ELSE saved
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, late, sent>>
+                 fwdFailed, landed, unreadable, late, sent, cleared>>
 
 \* A holder proven off the kept copy: a completed write sent another value, or
 \* a verbatim read (a journaled position) shows another one.
@@ -194,7 +198,8 @@ ProvenOff(r) == r \in sent \/ (r \in fwdFailed \ unreadable /\ on[r] # "copy")
 
 \* A later deploy's cleanup of the kept copy.  A non-credential orphaned
 \* reader's record names the copy's physical id; a credential reader's holds
-\* only the mask, so only the hold keeps the copy for it.
+\* only the mask, so only the hold keeps the copy for it.  A holder proven off
+\* is dropped from the saved entry, so its proof outlives this deploy's `sent`.
 NextDeploy ==
   /\ copy \in {"kept", "gone"}
   /\ ran = Readers
@@ -202,19 +207,25 @@ NextDeploy ==
              ELSE IF (\E r \in orphaned \ credential : on[r] = "copy")
                 \/ (HoldCheck /\ \E r \in saved : ~ProvenOff(r))
              THEN "kept" ELSE "deleted"
+  /\ cleared' = cleared \cup {r \in saved : ProvenOff(r)}
+  /\ saved' = {r \in saved : ~ProvenOff(r)}
+  /\ sent' = {}
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, held, late, saved, sent>>
+                 fwdFailed, landed, unreadable, held, late>>
 
-\* A later deploy completes a write of the reader that sent its holding property.
-MoveOffSent(r) ==
+\* A later deploy completes a write of the reader.  Only a write the provider
+\* declared carried the holding value whole moves the reader off and proves it
+\* (`declared`); an undeclared one (a skipped `SecretString`) leaves the value.
+\* `DeclaredOnly = FALSE` counts an undeclared write as a proof too.
+MoveOffWrite(r, declared) ==
   /\ copy = "kept"
   \* A later deploy: the rollback has finished.
   /\ ran = Readers
   /\ on[r] = "copy"
-  /\ on' = [on EXCEPT ![r] = "moved"]
-  /\ sent' = sent \cup {r}
+  /\ on' = IF declared THEN [on EXCEPT ![r] = "moved"] ELSE on
+  /\ sent' = IF declared \/ ~DeclaredOnly THEN sent \cup {r} ELSE sent
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
-                 fwdFailed, landed, unreadable, held, late, saved>>
+                 fwdFailed, landed, unreadable, held, late, saved, cleared>>
 
 \* The reader moves off without proof (an unsent property, an edit outside cdkd).
 MoveOffUnproven(r) ==
@@ -223,7 +234,7 @@ MoveOffUnproven(r) ==
   /\ on[r] = "copy"
   /\ on' = [on EXCEPT ![r] = "moved"]
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
-                 fwdFailed, landed, unreadable, held, late, saved, sent>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
 
 \* The user deletes the kept key in IAM; no reader is moved.
 DeleteInIam ==
@@ -231,11 +242,11 @@ DeleteInIam ==
   /\ ran = Readers
   /\ copy' = "gone"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, held, late, saved, sent>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
-Next == (\E r \in Readers : Revert(r) \/ MoveOffSent(r) \/ MoveOffUnproven(r))
+Next == (\E r \in Readers, d \in BOOLEAN : Revert(r) \/ MoveOffWrite(r, d) \/ MoveOffUnproven(r))
           \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -248,6 +259,7 @@ TypeOK ==
   /\ on \in [Readers -> {"copy", "old", "moved"}]
   /\ copy \in {"live", "deleted", "kept", "refused", "gone", "dropped"}
   /\ held \subseteq Readers /\ saved \subseteq held /\ sent \subseteq Readers
+  /\ cleared \subseteq held
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
@@ -261,7 +273,10 @@ NoLandedReaderOnDeletedCopy == copy = "deleted" => \A r \in fwdFailed : on[r] # 
 \* A kept copy is deleted only once every holder is proven off it: never by a
 \* move cdkd cannot prove, never under a holder the saved entry lost.
 NoUnprovenRelease ==
-  (copy = "deleted" /\ held # {}) => \A r \in held : ProvenOff(r)
+  (copy = "deleted" /\ held # {}) => \A r \in held : r \in cleared
+
+\* No holder still on the copy when it is deleted.
+NoHeldReaderOnDeletedCopy == copy = "deleted" => \A r \in held : on[r] # "copy"
 
 NoReaderOnDeletedKeepable ==
   (copy = "deleted" /\ keepable) => \A r \in Readers : on[r] # "copy"

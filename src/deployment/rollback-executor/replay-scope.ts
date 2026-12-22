@@ -61,7 +61,9 @@ export interface NewCopyReaders {
   readonly settledUnconfirmed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry; absent for anything else. */
-  readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
+  readonly credentialHold?:
+    | ((extra?: readonly string[]) => HeldCredentialReaders | undefined)
+    | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {

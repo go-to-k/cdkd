@@ -5,7 +5,7 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { shownLogicalId } from './messages.js';
 import { settledReadersWhy, type NewCopyReaders } from './replay-scope.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { HELD_COPY_REMEDY } from './credential-hold.js';
+import { heldCopyRemedy } from './credential-hold.js';
 import { UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import type {
   HeldCredentialReaders,
@@ -61,7 +61,7 @@ export function recordKeep(
 }
 
 export function keepRemedy(held: HeldCredentialReaders | undefined, verifiable: boolean): string {
-  if (held !== undefined) return safeMsg`${HELD_COPY_REMEDY}.`;
+  if (held !== undefined) return safeMsg`${heldCopyRemedy()}.`;
   return verifiable
     ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
     : safeMsg`${UNVERIFIED_COPY_REMEDY}.`;

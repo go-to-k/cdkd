@@ -228,7 +228,8 @@ export async function deployWithoutChanges(
         asked.valuesChanged || (asked.exportSetChanged && currentState.exportNames !== undefined),
     });
     const unmarked = supersededResourcesOf(currentState).some((e) => e.heldForConsumers !== true);
-    const supersededChanged = queueNestedCleanup(
+    const rowsBefore = supersededResourcesOf(currentState);
+    const retriedChanged = queueNestedCleanup(
       engine,
       stackName,
       currentState,
@@ -260,6 +261,12 @@ export async function deployWithoutChanges(
           ),
           currentState.resources
         );
+    // The held-credential check may drop or narrow a row without a delete.
+    const rowsAfter = supersededResourcesOf(currentState);
+    const supersededChanged =
+      retriedChanged ||
+      rowsAfter.length !== rowsBefore.length ||
+      rowsAfter.some((row, i) => row !== rowsBefore[i]);
     // go-to-k/cdkd#7191: a carried record holding a `NoEcho` value in the clear
     // (a pre-v11 binary wrote it) is saved, so the save's positioning masks it.
     // After the retry above, which may have dropped a superseded one.

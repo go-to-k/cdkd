@@ -139,7 +139,8 @@ async function readLiveLeaf(
           { signal, silent: true }
         )
       );
-      if (live === RESOURCE_NOT_FOUND) return GONE;
+      // Another route's reader can answer NotFound for an id it does not own.
+      if (live === RESOURCE_NOT_FOUND) return holder.provisionedBy === undefined ? undefined : GONE;
       if (live === null || typeof live !== 'object' || !read.verbatim(live)) return undefined;
       value = valueAtCoordinate(live, [...holder.path]);
     }
@@ -177,8 +178,8 @@ export async function credentialHolding(
     );
   };
   let result = await match();
-  // A read right after a failed write may still be stale: a difference must hold twice.
-  if (result === 'differs') {
+  // A read right after a failed write may still be stale: a difference or a miss must hold twice.
+  if (result === 'differs' || result === 'gone') {
     await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
     result = await match();
   }
@@ -190,8 +191,8 @@ export async function credentialHolding(
 }
 
 /**
- * Whether AWS reports the resource gone: `false` for any doubt (no reader, an error, a timeout).
- * A guard read: its `true` lets a held copy be deleted.
+ * Whether AWS reports the resource gone on two reads of its recorded route: `false` for any doubt
+ * (no route, no reader, an error, a timeout). A guard read: its `true` lets a held copy be deleted.
  */
 export async function resourceGone(
   resource: {
@@ -203,27 +204,32 @@ export async function resourceGone(
   },
   scope: Pick<CredentialHolderScope, 'providerRegistry'>
 ): Promise<boolean> {
+  // Another route's reader can answer NotFound for an id it does not own.
+  if (resource.provisionedBy === undefined) return false;
   try {
     const { provider } = scope.providerRegistry.getProviderFor({
       resourceType: resource.resourceType,
-      ...(resource.provisionedBy !== undefined && { provisionedBy: resource.provisionedBy }),
+      provisionedBy: resource.provisionedBy,
     });
     const readCurrentState = provider.readCurrentState?.bind(provider);
     if (readCurrentState === undefined) return false;
-    const live = await withTimeout((signal) =>
-      withGuardReadRetry(
-        () =>
-          readCurrentState(
-            resource.physicalId,
-            resource.logicalId,
-            resource.resourceType,
-            resource.properties ?? {}
-          ),
-        resource.logicalId,
-        { signal, silent: true }
-      )
-    );
-    return live === RESOURCE_NOT_FOUND;
+    const read = (): Promise<unknown> =>
+      withTimeout((signal) =>
+        withGuardReadRetry(
+          () =>
+            readCurrentState(
+              resource.physicalId,
+              resource.logicalId,
+              resource.resourceType,
+              resource.properties ?? {}
+            ),
+          resource.logicalId,
+          { signal, silent: true }
+        )
+      );
+    if ((await read()) !== RESOURCE_NOT_FOUND) return false;
+    await new Promise((resolve) => setTimeout(resolve, rereadDelayMs));
+    return (await read()) === RESOURCE_NOT_FOUND;
   } catch {
     return false;
   }

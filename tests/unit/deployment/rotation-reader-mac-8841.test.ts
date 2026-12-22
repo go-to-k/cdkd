@@ -729,6 +729,52 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(kept).not.toContain('retries the delete');
     });
 
+    /** A completed in-place update of a reader of the new key whose revert AWS refuses. */
+    function failingReader(
+      ops: CompletedOperation[],
+      state: Record<string, ResourceState>
+    ): void {
+      const record = {
+        physicalId: '/app/later',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        properties: { Name: '/app/later', Type: 'String', Value: SECRET_MASK },
+        dependencies: ['Key'],
+      } as ResourceState;
+      ops.unshift({
+        logicalId: 'Later',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        physicalId: '/app/later',
+        previousState: { ...record, properties: { ...record.properties, Description: 'before' } },
+      } as CompletedOperation);
+      state['Later'] = record;
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((logicalId: string, ...rest: unknown[]) =>
+        logicalId === 'Later' ? Promise.reject(new Error('AccessDenied')) : update(logicalId, ...rest)
+      );
+    }
+
+    it.each([
+      ['its revert fails', false],
+      ['the rollback is interrupted', true],
+    ])('a reader blocking the deferred delete (%s) joins its hold', async (_label, interrupt) => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      failingReader(ops, state);
+      const host: Pick<StackState, 'supersededResources'> = {};
+      let steps = 0;
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+        ...(interrupt && { isInterrupted: () => ++steps > 2 }),
+      });
+      expect(deletedNewKey()).toBe(false);
+      const kept = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(kept?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toContain('Later');
+    });
+
     it('a re-created old key leaves the new one recorded held from its first record', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       await oldKeyGone(ops);
@@ -761,6 +807,47 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       const moving = failed.map((op) => ({ ...op, updateMayStillApply: true as const }));
       await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: moving });
       expect(deletedNewKey()).toBe(false);
+    });
+
+    it('a kept key records a holder whose failed update may still land as mayStillApply', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      live['/app/k'] = OLD;
+      const moving = failed.map((op) => ({ ...op, updateMayStillApply: true as const }));
+      const host: Pick<StackState, 'supersededResources'> = {};
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: moving,
+        ...segmentCleanupOptions(false, host),
+      });
+      const kept = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(kept?.heldForCredentialReaders?.holders).toEqual([
+        expect.objectContaining({ logicalId: 'Param', mayStillApply: true }),
+      ]);
+    });
+
+    it('an older journal recording nothing masked still holds its reader, without properties', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const older = failed.map((op) => {
+        const { credentialReads: _r, previousState: _p, ...rest } = op as typeof op & {
+          credentialReads?: unknown;
+        };
+        return { ...rest, attemptedProperties: { Name: '/app/k', Type: 'String', Value: 'clear' } };
+      });
+      state['Param'] = {
+        physicalId: '/app/k',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        properties: { Name: '/app/k', Type: 'String', Value: 'clear' },
+      } as ResourceState;
+      const host: Pick<StackState, 'supersededResources'> = {};
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: older as never,
+        ...segmentCleanupOptions(false, host),
+      });
+      const kept = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(kept?.heldForCredentialReaders?.holders).toEqual([
+        expect.objectContaining({ logicalId: 'Param' }),
+      ]);
+      expect(kept?.heldForCredentialReaders?.holders[0]).not.toHaveProperty('properties');
     });
 
     it('cdkd rollback: a reader record still marked unsettled proves nothing (keeps the key)', async () => {

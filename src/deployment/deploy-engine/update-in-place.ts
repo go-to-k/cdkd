@@ -374,9 +374,8 @@ export async function updateInPlace(
         engine,
         stackName,
         logicalId,
+        resourceType,
         currentResource.physicalId,
-        changedForProvider,
-        unchangedWriteOnlySecrets,
         result
       );
     }

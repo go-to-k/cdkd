@@ -81,7 +81,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
   let warn: ReturnType<typeof vi.fn>;
   let listStacks: ReturnType<typeof vi.fn>;
   let held: Pick<HeldCredentialReaders, 'macs' | 'binding'>;
-  let sends: Map<string, { physicalId: string; properties: ReadonlySet<string> }>;
+  let sends: Map<string, { physicalId: string; paths: string[][] }>;
 
   beforeEach(async () => {
     setCredentialRereadDelayMs(0);
@@ -105,6 +105,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     ({
       stackRegion: 'us-east-1',
       replacementRun: { completedSends: sends },
+      // The gone verdict reads only a recorded route.
       logger: { debug: vi.fn(), info: vi.fn(), warn, error: vi.fn() },
       stateBackend: { listStacks, getState: vi.fn() },
       providerRegistry: {
@@ -121,11 +122,12 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     state: {
       physicalId: 'AKIAHELDEXAMPLE',
       resourceType: 'AWS::IAM::AccessKey',
+      provisionedBy: 'sdk',
       properties: { UserName: 'u' },
     } as ResourceState,
     heldForCredentialReaders: { ...held, holders },
   });
-  const param = { logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/k', attribute: 'SecretAccessKey', path: ['Value'] };
+  const param = { logicalId: 'Param', resourceType: 'AWS::SSM::Parameter', physicalId: '/app/k', provisionedBy: 'sdk' as const, attribute: 'SecretAccessKey', path: ['Value'] };
   const plain: SupersededResourceRecord = {
     logicalId: 'Queue',
     supersededAt: 1,
@@ -212,7 +214,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     const pathless = { ...param, path: undefined, properties: ['Value'] };
 
     it('a completed send of every holding property releases the copy with no read', async () => {
-      sends.set('Param', { physicalId: '/app/k', properties: new Set(['Value', 'Tier']) });
+      sends.set('Param', { physicalId: '/app/k', paths: [['Value'], ['Tier']] });
       const held1 = entry([pathless]);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
       expect(reads).not.toHaveBeenCalled();
@@ -220,15 +222,15 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     });
 
     it.each([
-      ['another physical id', { physicalId: '/app/other', properties: new Set(['Value']) }],
-      ['a holding property left unsent', { physicalId: '/app/k', properties: new Set(['Tier']) }],
+      ['another physical id', { physicalId: '/app/other', paths: [['Value']] }],
+      ['a holding property left unsent', { physicalId: '/app/k', paths: [['Tier']] }],
     ])('a send to %s proves nothing', async (_label, send) => {
       sends.set('Param', send);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([pathless])], {})).toEqual([]);
     });
 
     it('a holder without properties (a nested Output reader) is never proven by a send', async () => {
-      sends.set('Param', { physicalId: '/app/k', properties: new Set(['Value']) });
+      sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
       const held1 = entry([{ ...param, path: undefined, properties: undefined } as never]);
       expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
     });
@@ -267,6 +269,81 @@ describe('a held credential copy at a later deploy (#8841)', () => {
     const held1 = entry([param]);
     delete held1.heldForCredentialReaders!.binding;
     expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
+  });
+
+  it('a malformed properties list makes its holder unknown, never filtered down to a proof', async () => {
+    sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
+    // The position alone would prove it: only the malformed list must keep it.
+    const held1 = entry([{ ...param, properties: ['Value', null] } as never]);
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
+  });
+
+  describe('a holder whose failed update may still land (mayStillApply)', () => {
+    const landing = { ...param, mayStillApply: true as const };
+
+    it('is not released by a verbatim read differing twice', async () => {
+      live['/app/k'] = OTHER;
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([landing])], {})).toEqual([]);
+      expect(kms.calls).toBe(0);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('no longer reads the key');
+    });
+
+    it('is released by a later completed write declared over its value', async () => {
+      sends.set('Param', { physicalId: '/app/k', paths: [['Value']] });
+      const held1 = entry([landing]);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
+    });
+
+    it('is released once AWS reports it gone', async () => {
+      live['/app/k'] = RESOURCE_NOT_FOUND;
+      const held1 = entry([landing]);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([held1]);
+    });
+  });
+
+  describe('a gone verdict holds only on two reads of the recorded route', () => {
+    const pathless = { ...param, path: undefined };
+
+    it('a NotFound the second read contradicts keeps the copy', async () => {
+      reads
+        .mockResolvedValueOnce(RESOURCE_NOT_FOUND)
+        .mockResolvedValueOnce({ Name: '/app/k', Type: 'String', Value: NEW });
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([pathless])], {})).toEqual([]);
+      expect(reads).toHaveBeenCalledTimes(2);
+    });
+
+    it('a positioned holder\'s NotFound the second read contradicts keeps the copy', async () => {
+      reads
+        .mockResolvedValueOnce(RESOURCE_NOT_FOUND)
+        .mockResolvedValueOnce({ Name: '/app/k', Type: 'String', Value: NEW });
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([param])], {})).toEqual([]);
+    });
+
+    it.each([
+      ['a pathless holder', { ...param, path: undefined, provisionedBy: undefined }],
+      ['a positioned holder', { ...param, provisionedBy: undefined }],
+    ])('%s with no recorded route is never gone', async (_label, holder) => {
+      live['/app/k'] = RESOURCE_NOT_FOUND;
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [entry([holder as never])], {})).toEqual([]);
+    });
+
+    it('a copy NotFound once is not dropped from state', async () => {
+      copyReads.mockResolvedValueOnce(RESOURCE_NOT_FOUND).mockResolvedValueOnce({ UserName: 'u' });
+      const held1 = entry([pathless]);
+      const host = { supersededResources: [held1] };
+      await carriedNotHeldByConsumers(engine(), 'S', [held1], {}, host);
+      expect(host.supersededResources).toEqual([held1]);
+    });
+  });
+
+  it('a holder proven off leaves the host entry; the rest stay held', async () => {
+    live['/app/k'] = OTHER;
+    const unknown = { ...param, logicalId: 'Joined', path: undefined };
+    const held1 = entry([param, unknown]);
+    const host = { supersededResources: [held1] };
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {}, host)).toEqual([]);
+    expect(host.supersededResources[0]!.heldForCredentialReaders!.holders).toEqual([unknown]);
+    expect(held1.heldForCredentialReaders!.holders).toHaveLength(2);
   });
 
   it('a held entry stamps schema v19; none leaves the version as it was', () => {

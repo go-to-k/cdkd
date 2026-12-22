@@ -10313,6 +10313,7 @@
         "s3-event-notification",
         "scheduled-task",
         "schema-v10-to-v11-migration",
+        "schema-v18-to-v19-migration",
         "sdk-ccapi-crossref",
         "secrets-dynamic-ref",
         "secrets-rotation-schedule",
@@ -10837,6 +10838,10 @@
         ],
         "schema-v10-to-v11-migration": [
           "l2"
+        ],
+        "schema-v18-to-v19-migration": [
+          "l2",
+          "literal"
         ],
         "sdk-ccapi-crossref": [
           "l1"
