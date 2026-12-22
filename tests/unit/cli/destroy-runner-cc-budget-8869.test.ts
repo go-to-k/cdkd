@@ -49,6 +49,7 @@ beforeEach(() => {
     toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
   });
   left = undefined;
+  vi.clearAllMocks();
 });
 afterEach(() => {
   clearResolvedResourceTimeouts();
@@ -60,10 +61,12 @@ async function destroy(
   provisionedBy: 'sdk' | 'cc-api',
   minutes: number,
   limits: { bare?: number; perType?: number } = {},
-  viaContext = true
+  viaContext = true,
+  entersAfter = 0
 ) {
   const provider = {
-    delete: vi.fn(() => {
+    delete: vi.fn(async () => {
+      if (entersAfter > 0) await new Promise((resolve) => setTimeout(resolve, entersAfter * MIN));
       if (provisionedBy === 'cc-api') enterCcOperation(resourceType, 'DELETE');
       left = enclosingDeadlineRemainingMs() / MIN;
       return new Promise((resolve) => setTimeout(resolve, minutes * MIN));
@@ -138,6 +141,19 @@ describe('destroy deadlines (#8869)', () => {
     const result = await destroy('AWS::MWAA::Environment', 'cc-api', 40);
     expect(result.deletedCount).toBe(1);
     expect(left).toBe(135);
+  });
+
+  it('past the raised limit, the error names that limit and not the one the row started with', async () => {
+    const result = await destroy('AWS::MWAA::Environment', 'cc-api', 200);
+    expect(result.errorCount).toBe(1);
+    const errors = vi.mocked(log['error'] as () => void).mock.calls.flat().map(String).join(' | ');
+    expect(errors).toMatch(/timed out after (2h ?15m|135m)/);
+    expect(errors).not.toContain('30m');
+  });
+
+  it('an explicit value is not extended by a delete that enters Cloud Control late', async () => {
+    await destroy('AWS::MWAA::Environment', 'cc-api', 1, { bare: 20 }, true, 5);
+    expect(left).toBe(15);
   });
 
   it('an SDK-routed delete keeps the 30-minute default', async () => {

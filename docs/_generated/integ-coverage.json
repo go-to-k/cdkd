@@ -11237,6 +11237,7 @@
         "cache-streaming",
         "cc-kept-removal-omission",
         "cc-protection-flip",
+        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-12",
         "cc-update-read-back-defaults",
         "cloudtrail-trail",
@@ -11318,6 +11319,9 @@
         "cc-protection-flip": [
           "l1",
           "literal"
+        ],
+        "cc-slow-create-default-timeout": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
@@ -14678,7 +14682,6 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
-        "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -14734,9 +14737,6 @@
           "l2"
         ],
         "cc-rds-omissions": [
-          "l2"
-        ],
-        "cc-slow-create-default-timeout": [
           "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
@@ -15254,7 +15254,9 @@
     "AWS::Logs::MetricFilter",
     "AWS::Logs::ResourcePolicy",
     "AWS::Logs::SubscriptionFilter",
+    "AWS::MSK::Cluster",
     "AWS::MSK::ClusterPolicy",
+    "AWS::MSK::Configuration",
     "AWS::MSK::ServerlessCluster",
     "AWS::MediaLive::CloudWatchAlarmTemplate",
     "AWS::MediaLive::CloudWatchAlarmTemplateGroup",
@@ -15322,7 +15324,6 @@
     "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
-    "AWS::Timestream::InfluxDBInstance",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::Listener",
     "AWS::VpcLattice::Rule",

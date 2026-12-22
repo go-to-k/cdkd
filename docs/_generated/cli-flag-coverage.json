@@ -915,6 +915,7 @@
         "alb",
         "apigw-restapi-spec",
         "appsync",
+        "cc-abandoned-create-resume",
         "cc-cognito-removals",
         "cc-failed-update-revert",
         "cc-kept-removal-omission",
@@ -2557,6 +2558,7 @@
       "flag": "--resource-timeout",
       "integs": [
         "cc-abandoned-create-resume",
+        "cc-slow-create-default-timeout",
         "created-before-failure-revert",
         "docdb-fix-forward-orphan",
         "docdb-neptune",

@@ -324,6 +324,17 @@ describe('a slow Cloud Control create at the top level (#8869)', () => {
     expect(left['R0']).toBe(135);
   });
 
+  it('past the raised limit, the error names that limit and not the one the row started with', async () => {
+    MINUTES[MSK] = 200;
+    try {
+      const text = chainText(await deploy(chain(MSK)));
+      expect(text).toMatch(/timed out after (2h ?15m|135m)/);
+      expect(text).not.toContain('30m');
+    } finally {
+      MINUTES[MSK] = 47;
+    }
+  });
+
   it('is ended by an explicit bare or per-type value', async () => {
     expect(chainText(await deploy(chain(MSK), { globalMs: 10 * MIN }))).toContain('timed out after 10m');
     expect(chainText(await deploy(chain(MSK), { perTypeMs: { [MSK]: 20 * MIN } }))).toContain(
@@ -448,6 +459,7 @@ describe('a route the deploy only learns inside the row, by the real registry (#
   it.each([
     ['at default settings', undefined, 135],
     ['under an explicit value', { globalMs: 20 * MIN }, 20],
+    ['under a value of the old type, which its delete uses', { perTypeMs: { 'AWS::IAM::RolePolicy': 180 * MIN } }, 180],
     ['under a value of the new type, which the row keeps', { perTypeMs: { [TOPIC]: 20 * MIN } }, 20],
   ] as const)('the old type of a record that names no route, %s', async (_what, flags, minutes) => {
     const POLICY = 'AWS::IAM::RolePolicy';

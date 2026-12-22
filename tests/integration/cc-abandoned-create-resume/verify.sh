@@ -47,6 +47,10 @@ RESOURCE_TYPE="AWS::EC2::PrefixList"
 SCHED_GROUP="cdkd-ccacr-sg"
 LOGICAL_ID_SCHED="ScheduleGroup"
 SCHED_TYPE="AWS::Scheduler::ScheduleGroup"
+TGW_NAME="cdkd-ccacr-tgw"
+LOGICAL_ID_TGW="Gateway"
+TGW_TYPE="AWS::EC2::TransitGateway"
+LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 
 DENY_ROLE="${STACK}-no-status"
 DENY_POLICY_NAME="create-without-status-read"
@@ -109,6 +113,24 @@ delete_sched_group() { ( # usage: delete_sched_group  (best-effort; this script'
   aws scheduler delete-schedule-group --name "${SCHED_GROUP}" --region "${REGION}" >/dev/null 2>&1
   true
 ); }
+live_tgws() { # usage: live_tgws  (this script's literal name only: the matches get deleted)
+  aws ec2 describe-transit-gateways --region "${REGION}" \
+    --filters "Name=tag:Name,Values=${TGW_NAME}" "Name=state,Values=pending,available,modifying,deleting" \
+    --query 'TransitGateways[].TransitGatewayId' --output text
+}
+delete_tgw() { ( # usage: delete_tgw <tgw-id>  (best-effort; EC2 refuses it while pending)
+  set +eu
+  case "$1" in
+    tgw-?*) ;;
+    *) echo "[verify] WARN: teardown sweep refused: '$1' is not a transit gateway id" >&2; exit 0 ;;
+  esac
+  for _ in $(seq 1 30); do
+    aws ec2 delete-transit-gateway --transit-gateway-id "$1" --region "${REGION}" >/dev/null 2>&1 && exit 0
+    sleep 10
+  done
+  echo "[verify] WARN: transit gateway $1 could not be deleted; delete it by hand" >&2
+  true
+); }
 delete_deny_role() { ( # usage: delete_deny_role
   set +eu
   aws iam delete-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" >/dev/null 2>&1
@@ -140,6 +162,9 @@ cleanup() {
       delete_pl "${id}"
     done
     delete_sched_group
+    for id in $(live_tgws 2>/dev/null); do
+      delete_tgw "${id}"
+    done
     sleep 10
     leftover="$(named_prefix_lists "${PL_NAME},${PL_NAME_2}" 2>&1)" || leftover="<describe failed: ${leftover}>"
     if [ -n "${leftover}" ]; then
@@ -189,6 +214,11 @@ assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier 
   aws iam get-role --role-name "${DENY_ROLE}"
 assert_gone "precondition: schedule group ${SCHED_GROUP} already exists (left by an earlier run); delete it first" \
   aws scheduler get-schedule-group --name "${SCHED_GROUP}" --region "${REGION}"
+PRE_TGWS="$(live_tgws)"
+if [ -n "${PRE_TGWS}" ]; then
+  echo "[verify] FAIL: precondition -- transit gateway(s) ${PRE_TGWS} named ${TGW_NAME} already exist (left by an earlier run); delete them first" >&2
+  exit 1
+fi
 CLEANUP_ARMED=1
 
 echo "[verify] step A: a role that may create a prefix list through Cloud Control but not read the request's status"
@@ -695,6 +725,66 @@ env -u CCACR_SECOND -u CCACR_SG ${CLI} destroy "${STACK}" --state-bucket "${STAT
 set -e
 assert_pl_gone_eventually "step F -- ${PL_F_OLD} still exists after destroy" "${PL_F_OLD}"
 
+echo "[verify] step G: Ctrl-C while 'cdkd rollback' checks an abandoned CREATE stops it at once and keeps the request (go-to-k/cdkd#8869)"
+set +e
+env -u CCACR_SECOND -u CCACR_SG CCACR_TGW=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback \
+  --resource-timeout "${TGW_TYPE}=5s" --resource-warn-after "${TGW_TYPE}=2s" > "${LOG_DIR}/deploy-g.log" 2>&1
+DG_RC=$?
+set -e
+sed 's/^/  /' "${LOG_DIR}/deploy-g.log" || true
+[ "${DG_RC}" -ne 0 ] || { echo "[verify] FAIL: step G premise -- the deploy SUCCEEDED (expected ${LOGICAL_ID_TGW}'s 5s limit to stop its create)" >&2; exit 1; }
+g_pending() { # usage: g_pending  (the journal's pending requests for the gateway)
+  aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq --arg l "${LOGICAL_ID_TGW}" \
+    '[.segments[]?.failedOperations[]? | select(.logicalId == $l and .pendingCloudControlRequest != null)] | length'
+}
+[ "$(g_pending)" = "1" ] || { echo "[verify] FAIL: step G premise -- the journal does not hold ${LOGICAL_ID_TGW}'s request" >&2; exit 1; }
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force > "${LOG_DIR}/rollback-g.log" 2>&1 &
+RG_PID=$!
+RG_ASKED=""
+for _ in $(seq 1 120); do
+  if grep -qF 'checking how it ended' "${LOG_DIR}/rollback-g.log"; then RG_ASKED=1; break; fi
+  kill -0 "${RG_PID}" 2>/dev/null || break
+  sleep 0.5
+done
+sleep 3
+if [ -z "${RG_ASKED}" ] || ! kill -0 "${RG_PID}" 2>/dev/null; then
+  RG_RC=0; wait "${RG_PID}" || RG_RC=$?
+  sed 's/^/  /' "${LOG_DIR}/rollback-g.log"
+  echo "[verify] FAIL: step G premise -- the rollback ended (rc=${RG_RC}) before it could be interrupted during the check (output above)" >&2
+  exit 1
+fi
+kill -INT "${RG_PID}"
+RG_SENT="$(date +%s)"
+RG_RC=0
+wait "${RG_PID}" || RG_RC=$?
+RG_SECONDS=$(($(date +%s) - RG_SENT))
+sed 's/^/  /' "${LOG_DIR}/rollback-g.log"
+# Before go-to-k/cdkd#8869 it followed the create to its end, then rolled back.
+if [ "${RG_RC}" -ne 2 ] || [ "${RG_SECONDS}" -gt 20 ] \
+  || ! tr '\n' ' ' < "${LOG_DIR}/rollback-g.log" | grep -qF 'Rollback interrupted. Journal preserved'; then
+  echo "[verify] FAIL: step G -- the interrupted rollback exited ${RG_RC} after ${RG_SECONDS}s (expected 2 within 20s, reporting the interrupt; output above)" >&2
+  exit 1
+fi
+[ "$(g_pending)" = "1" ] || { echo "[verify] FAIL: step G -- the interrupted rollback dropped ${LOGICAL_ID_TGW}'s request from the journal" >&2; exit 1; }
+assert_gone "step G -- the interrupted rollback kept the stack lock" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"
+G_LIVE="$(live_tgws)"
+[ -n "${G_LIVE}" ] || { echo "[verify] FAIL: step G -- no transit gateway named ${TGW_NAME}; the interrupted rollback must leave it for the next one" >&2; exit 1; }
+RG2_RC=0
+${CLI} rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force > "${LOG_DIR}/rollback-g2.log" 2>&1 || RG2_RC=$?
+sed 's/^/  /' "${LOG_DIR}/rollback-g2.log"
+[ "${RG2_RC}" -eq 0 ] || { echo "[verify] FAIL: step G -- the second rollback exited ${RG2_RC} (output above)" >&2; exit 1; }
+for _ in $(seq 1 60); do
+  G_LEFT="$(live_tgws)"
+  [ -z "${G_LEFT}" ] && break
+  sleep 5
+done
+[ -z "${G_LEFT}" ] || { echo "[verify] FAIL: step G -- transit gateway(s) ${G_LEFT} still exist after the second rollback" >&2; exit 1; }
+echo "[verify] step G ok: Ctrl-C ended the check in ${RG_SECONDS}s; the next rollback followed ${G_LIVE} to its end and deleted it"
+set +e
+env -u CCACR_SECOND -u CCACR_SG CCACR_TGW=true ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy-g.log" 2>&1
+set -e
+
 echo "[verify] final gone-probes"
 assert_pl_gone_eventually "prefix list ${PL_A} still exists after the run" "${PL_A}"
 assert_pl_gone_eventually "prefix list ${PL_C} still exists after the run" "${PL_C}"
@@ -718,4 +808,4 @@ rm -rf "${LOG_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-abandoned-create-resume state teardown"
 
-echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, a second one was settled and named by destroy (go-to-k/cdkd#3252), a name-keyed one deleted out of band was settled as gone (go-to-k/cdkd#7975), and a failed deploy's rollback followed one to its end (go-to-k/cdkd#8728)"
+echo "[verify] PASS -- an abandoned Cloud Control CREATE was taken over by the next deploy, a second one was settled and named by destroy (go-to-k/cdkd#3252), a name-keyed one deleted out of band was settled as gone (go-to-k/cdkd#7975), a failed deploy's rollback followed one to its end (go-to-k/cdkd#8728), and Ctrl-C stopped a rollback that was following one (go-to-k/cdkd#8869)"

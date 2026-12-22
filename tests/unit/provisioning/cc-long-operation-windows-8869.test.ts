@@ -51,14 +51,16 @@ afterEach(() => {
 });
 
 describe('CloudControlProvider raises the default deadline of the row it runs in', () => {
-  const TYPE = 'AWS::MWAA::Environment';
-  const entries: Array<[string, (p: CloudControlProvider) => Promise<unknown>]> = [
-    ['create', (p) => p.create('R', TYPE, { Name: 'e' })],
-    ['update', (p) => p.update('R', 'e', TYPE, { Name: 'e', A: 2 }, { Name: 'e', A: 1 })],
-    ['delete', (p) => p.delete('R', 'e', TYPE, { Name: 'e' })],
+  const entries: Array<
+    [string, number, (p: CloudControlProvider) => Promise<unknown>]
+  > = [
+    // Types whose other two operations have another limit.
+    ['create', 60, (p) => p.create('R', 'AWS::BedrockAgentCore::Memory', { Name: 'e' })],
+    ['update', 135, (p) => p.update('R', 'e', 'AWS::DMS::ReplicationInstance', { Name: 'e', A: 2 }, { Name: 'e', A: 1 })],
+    ['delete', 45, (p) => p.delete('R', 'e', 'AWS::MSK::Cluster', { Name: 'e' })],
   ];
 
-  it.each(entries)('%s', async (_op, call) => {
+  it.each(entries)('%s: %i minutes', async (_op, minutes, call) => {
     const denied = Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
     /** The minutes left when the provider first reaches AWS, which refuses it. */
     const run = async (isDefault: boolean): Promise<number | undefined> => {
@@ -75,7 +77,7 @@ describe('CloudControlProvider raises the default deadline of the row it runs in
       }).catch(() => undefined);
       return left;
     };
-    expect(await run(true)).toBe(135);
+    expect(await run(true)).toBe(minutes);
     expect(await run(false)).toBe(30);
   });
 });
