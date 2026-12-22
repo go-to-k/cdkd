@@ -6,6 +6,8 @@ import {
 import {
   classicElbPoliciesShown,
   holdsDesiredAttachments,
+  keepUndeclaredLivePolicies,
+  planClassicElbDetaches,
   type ClassicElbAttachments,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
@@ -640,5 +642,27 @@ describe('the record after the update keeps no Classic ELB Policies unsettled', 
     await expect(unsettledAfterUpdateWithItems(args(provider))).resolves.toMatchObject({
       kept: ['Policies'],
     });
+  });
+});
+
+describe('a revert whose previous side is the HTTPS read-back keeps the default SSL policy', () => {
+  const previous = { Policies: httpsReadModel.Policies };
+  const live: ClassicElbAttachments = {
+    backend: new Map(),
+    listener: new Map([
+      ['443', ['ssl', DEFAULT_SSL]],
+      ['80', ['stl']],
+    ]),
+  };
+
+  it('plans no detach of it', () => {
+    const plan = planClassicElbDetaches(previous, httpsDesired, live);
+    expect(plan.flatMap((step) => step.drop)).not.toContain(DEFAULT_SSL);
+  });
+
+  it('keeps it in the patch, so the handler does not delete it', () => {
+    const patch = [{ op: 'replace', path: '/Policies', value: httpsDesired.Policies }];
+    const kept = keepUndeclaredLivePolicies(patch, previous, httpsDesired, httpsReadModel);
+    expect(kept?.kept).toContain(DEFAULT_SSL);
   });
 });

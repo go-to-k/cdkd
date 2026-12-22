@@ -340,7 +340,7 @@ export function planClassicElbDetaches(
   options: { desiredFromAwsReadback?: boolean | undefined } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
-  const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
+  const managed = new Set([...previouslyManagedNames(previous, desired), ...managedNames(desired)]);
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
   const recreated = recreatedPolicies(previous, desired, {
@@ -424,8 +424,11 @@ export function keepUndeclaredLivePolicies(
       kept.push(...named(live));
     }
   } else {
+    // A read-back previous side lists ELB's default SSL policy; it stays, as on a deploy.
     const declared = new Set([
-      ...declaredPolicies(previous).keys(),
+      ...[...declaredPolicies(previous).keys()].filter((name) =>
+        previouslyManagedNames(previous, desired).has(name)
+      ),
       ...declaredPolicies(desired).keys(),
     ]);
     const keep = live.filter((entry) =>
