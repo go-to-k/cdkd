@@ -203,6 +203,7 @@ drift-cross-stack-writers	2026-12-18T23:13:12Z	PASS	186	verify.sh	rc ok, orph cl
 drift-ecs-capacity-association	2026-12-01T12:11:45Z	PASS	206	verify.sh	rc ok, orph clean (#7505 cluster update change)
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
+drift-nested-unset-members	2026-12-22T18:37:10Z	PASS	526	verify.sh	rc ok, orph clean
 drift-revert	2026-12-22T18:22:41Z	PASS	947	verify.sh	rc ok, orph clean
 drift-revert-arrays	2026-12-17T19:23:23Z	PASS	285	verify.sh	rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
