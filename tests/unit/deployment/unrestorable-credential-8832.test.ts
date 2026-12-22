@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
+import { maskedPropertyFingerprint } from '../../../src/deployment/masked-property-fingerprints.js';
 import {
   discardedNoEchoProducers,
   unrestorableCredentialProducers,
@@ -83,5 +85,46 @@ describe('unrestorableCredentialProducers (go-to-k/cdkd#8832)', () => {
     const producers = discardedNoEchoProducers([keyReplacement], state());
     const op = readerUpdate(reader({ SecretString: 'plain' }));
     expect(unrestorableCredentialProducers(op, state(), producers)).toEqual([]);
+  });
+});
+
+describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)', () => {
+  const SECRET_TYPE = 'AWS::SecretsManager::Secret';
+  const secret = (source: unknown, description: string): ResourceState => ({
+    physicalId: 'arn:fake:secret',
+    resourceType: SECRET_TYPE,
+    provisionedBy: 'sdk',
+    properties: { SecretString: '***', Description: description },
+    dependencies: ['Key'],
+    noEchoLeaves: [['SecretString']],
+    maskedPropertyFingerprints: { SecretString: maskedPropertyFingerprint(source) },
+  });
+  async function substitute(source: unknown): Promise<unknown> {
+    const readCurrentState = vi.fn().mockResolvedValue({ Description: 'd2' });
+    return substituteMarkedNoEchoLeaves({
+      desired: { SecretString: '***', Description: 'd1' },
+      baseline: secret(source, 'd1'),
+      live: secret(source, 'd2'),
+      logicalId: 'Secret',
+      ctx: {
+        region: 'us-east-1',
+        providerRegistry: { getProviderFor: () => ({ provider: { readCurrentState } }) },
+      } as never,
+      secrets: new Map(),
+      routedVia: ['sdk'],
+      stackName: 'S',
+      stateResources: { Key: key('AKIAOLD') },
+    });
+  }
+
+  it('leaves SecretString unsent when it is a bare GetAtt of the access key secret', async () => {
+    const out = (await substitute({ 'Fn::GetAtt': ['Key', 'SecretAccessKey'] })) as {
+      inert: unknown;
+    };
+    expect(out.inert).toEqual([['SecretString']]);
+  });
+
+  it('refuses when SecretString comes from a NoEcho parameter (its value may have changed)', async () => {
+    await expect(substitute({ Ref: 'SecretParam' })).rejects.toThrow();
   });
 });

@@ -9,6 +9,7 @@ import {
   findMaskedCrossStackReads,
   renderMaskedCrossStackReads,
 } from '../../../src/deployment/create-only-credential-reads.js';
+import { refuseRedactedAttributeReads } from '../../../src/deployment/deploy-engine/masking.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
 
@@ -98,6 +99,21 @@ describe('a new reader of a masked nested stack output (go-to-k/cdkd#8832)', () 
     expect(text).not.toContain('--all');
   });
 
+  it('refuses a ${Row.Outputs.Key} placeholder of Fn::Sub too', async () => {
+    const sub = { 'Fn::Sub': 'pre-${Child.Outputs.KeySecret}' };
+    const original = template.Resources!['Reader']!.Properties!['Value'];
+    template.Resources!['Reader']!.Properties!['Value'] = sub;
+    try {
+      const found = await find('***', [
+        ['Child', 'NO_CHANGE'],
+        ['Reader', 'CREATE'],
+      ]);
+      expect(found).toEqual([expect.objectContaining({ consumer: 'Reader', nestedRow: 'Child' })]);
+    } finally {
+      template.Resources!['Reader']!.Properties!['Value'] = original;
+    }
+  });
+
   it('leaves the create alone when the nested row runs in this deploy (its child supplies the value)', async () => {
     expect(
       await find('***', [
@@ -123,5 +139,29 @@ describe('a new reader of a masked nested stack output (go-to-k/cdkd#8832)', () 
         ['Reader', 'CREATE'],
       ])
     ).toEqual([]);
+  });
+});
+
+describe('the provision refusal of an UPDATE reading a masked nested output (go-to-k/cdkd#8832)', () => {
+  beforeEach(() => resetAccountInfoCache());
+
+  it('names the nested remedy, not the custom-resource causes', async () => {
+    const reads: RedactedAttributeRead[] = [];
+    const context = {
+      template,
+      resources: { Child: childRow('***') },
+      redactedAttributeReads: reads,
+      recordedSecretValues: new Map(),
+    } as ResolverContext;
+    await new IntrinsicFunctionResolver('us-east-1').resolve(READ, context);
+    expect(reads).toHaveLength(1);
+    let message = '';
+    try {
+      refuseRedactedAttributeReads('Reader', PARAM_TYPE, context);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('Serial property inside the nested stack');
+    expect(message).not.toContain('four ways');
   });
 });

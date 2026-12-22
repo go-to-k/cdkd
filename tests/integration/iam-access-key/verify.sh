@@ -546,16 +546,17 @@ echo "    OK: diff (rotation and suffix, text and --json) and state commands pri
 # side is `***-x` (the sentinel).
 echo "==> Phase 1d: Output-propagated credentials stay masked (issue #7409)"
 # The consumer's create ran in Phase 1 (`deploy --all`), beside the producer's.
-# Issue #7831: the producer's deploy marked its exported key in the exports
-# index. Only the marker is read (`jq`), never printed: the entry holds the key.
-MARKER=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - |
-  jq -r --arg n "${KEY_EXPORT_NAME}" '.exports[$n].credential // "absent"')
-if [ "${MARKER}" != "true" ]; then
-  echo "FAIL: the exports index entry ${KEY_EXPORT_NAME} carries credential=${MARKER}, expected true" >&2
+# go-to-k/cdkd#8832: the exports index holds the exported key as `***`, which
+# leaves the #7831 credential marker nothing to mask, so the marker is not
+# asserted. Only the comparison is printed, never the value.
+INDEX_VALUE_MASKED=$(aws s3 cp "s3://${STATE_BUCKET}/${INDEX_KEY}" - |
+  jq -r --arg n "${KEY_EXPORT_NAME}" '(.exports[$n].value // "absent") == "***"') || exit 1
+if [ "${INDEX_VALUE_MASKED}" != "true" ]; then
+  echo "FAIL: the exports index entry ${KEY_EXPORT_NAME} does not hold the key as ***" >&2
   exit 1
 fi
 # A no-change re-deploy resolves the Fn::Join only in its comparison pass,
-# which reads no producer state: the index marker alone masks the line.
+# which reads `***` from the index: the line shows the mask, never the key.
 run_guarded "Phase 1d consumer no-change deploy" "${NO_MODES[@]}" \
   node "${LOCAL_DIST}" deploy "${CONSUMER}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose
 assert_join_masked prefix "the consumer's no-change deploy --verbose"

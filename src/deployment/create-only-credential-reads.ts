@@ -692,6 +692,26 @@ function nestedOutputReadNodes(
         walkIf(operand, conditions, walk);
         return;
       }
+      if (name === 'Fn::Sub') {
+        // `${Row.Outputs.Key}` placeholders the variable map does not shadow.
+        const [text, variables] =
+          typeof operand === 'string'
+            ? [operand, {}]
+            : Array.isArray(operand) && typeof operand[0] === 'string'
+              ? [operand[0], operand[1]]
+              : [undefined, undefined];
+        if (text !== undefined) {
+          const shadowed =
+            variables !== null && typeof variables === 'object' ? (variables as object) : {};
+          for (const match of text.matchAll(/\$\{([^!}.][^}.]*)\.(Outputs\.[^}]+)\}/g)) {
+            const [, target, attribute] = match;
+            if (Object.hasOwn(shadowed, `${target}.${attribute}`) || !isRow(target!)) continue;
+            out.push({ 'Fn::GetAtt': [target, attribute] });
+          }
+        }
+        if (variables !== null && typeof variables === 'object') walk(variables);
+        return;
+      }
       if (name === 'Fn::GetAtt') {
         const [target, attribute] =
           typeof operand === 'string'

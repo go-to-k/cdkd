@@ -1118,6 +1118,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#8832: a reader baseline holding the mask at a noEchoLeaves coordinate cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',
   },
+  'src/deployment/rollback-executor/unrestorable-credential.ts#unrestorableCredentialProducers#holdsMaskLeaf(baseline.properties)': {
+    count: 1,
+    why: 'go-to-k/cdkd#8832: a reader baseline holding the mask anywhere (an attribute a parameter names records no coordinate) cannot be restored once its producer copy is discarded; a hit only REFUSES the revert (fails closed)',
+  },
   'src/deployment/secret-redaction/create-only-credential-copies.ts#walk#holdsMaskLeaf(attr)': {
     count: 1,
     why: 'go-to-k/cdkd#8832: collects a create-only credential still held in plaintext (a legacy record) as a needle to mask; an already-masked attribute is no needle',

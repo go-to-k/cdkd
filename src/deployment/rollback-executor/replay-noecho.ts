@@ -29,6 +29,11 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { shownLogicalId } from './messages.js';
 import { type ReadDenial, grantSentence, readDenialOf } from '../deploy-value-equality.js';
 import type { RollbackExecutorContext } from './types.js';
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+} from '../masked-property-fingerprints.js';
+import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
 /**
@@ -59,9 +64,9 @@ import { withGuardReadRetry } from '../guard-read-retry.js';
  * op made is NOT reverted. The next deploy with the old value restores it.
  */
 
-/** How long one readback may take before the op refuses as `read-failed`. */
-
 const SECRETS_MANAGER_SECRET_TYPE = 'AWS::SecretsManager::Secret';
+
+/** How long one readback may take before the op refuses as `read-failed`. */
 export const NOECHO_REPLAY_READBACK_TIMEOUT_MS = 30_000;
 
 /** What {@link substituteMarkedNoEchoLeaves} returns. */
@@ -316,6 +321,13 @@ export async function substituteMarkedNoEchoLeaves(input: {
   routedVia: readonly (string | undefined)[];
   /** The stack the op belongs to: a public token the containment arm spares. */
   stackName: string;
+  /**
+   * The records the replay runs over: the inert Secrets Manager arm checks
+   * that the masked `SecretString` reads an access key's secret alone.
+   * Absent (the `--revert-failed` replay), the arm never applies and the
+   * readback refuses: fail closed.
+   */
+  stateResources?: Readonly<Record<string, ResourceState>> | undefined;
 }): Promise<NoEchoReplaySubstitution> {
   const { desired, baseline, live, logicalId, ctx, secrets, routedVia, stackName } = input;
   // The Method provider derives DELETE targets from previousProperties,
@@ -368,12 +380,14 @@ export async function substituteMarkedNoEchoLeaves(input: {
     return { ...identity, inert: pending };
   }
   // go-to-k/cdkd#8832: a Secrets Manager secret whose whole `SecretString`
-  // was masked before AND after the forward update (an allowed Description /
-  // Tags change of a create-only credential's reader) never changed it, and
-  // its SDK provider sends no `SecretString` equal to the previous one. AWS
-  // cannot read it back (`DescribeSecret` omits it), so the mask is inert
-  // here, as the forward's unsent leaf was. Never on a Cloud Control route,
-  // which would send it.
+  // is a bare `Fn::GetAtt` of an access key's secret (both records' text
+  // fingerprints equal that spelling's) and whose live and desired leaves
+  // are the mask: the allowed Description / Tags update left it unsent, and
+  // the key was not replaced (`unrestorableCredentialProducers` refuses that
+  // first). AWS cannot read it back (`DescribeSecret` omits it), so the mask
+  // is inert here, as the forward's unsent leaf was. A `NoEcho` parameter or
+  // any other source fails the spelling proof and takes the readback, which
+  // refuses. Never on a Cloud Control route, which would send it.
   if (
     live.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
     baseline.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
@@ -384,7 +398,8 @@ export async function substituteMarkedNoEchoLeaves(input: {
     pending[0]![0] === 'SecretString' &&
     holdsMaskLeaf(valueAtCoordinate(live.properties, ['SecretString'])) &&
     valueAtCoordinate(live.properties, ['SecretString']) ===
-      valueAtCoordinate(desired, ['SecretString'])
+      valueAtCoordinate(desired, ['SecretString']) &&
+    readsAccessKeySecretAlone(baseline, live, input.stateResources)
   ) {
     return { ...identity, inert: pending };
   }
@@ -565,4 +580,37 @@ export function maskRestoredNoEchoRecord(
     ...(attributes !== record.attributes && { attributes }),
     ...(leaves !== undefined && { noEchoLeaves: leaves }),
   };
+}
+
+/**
+ * Whether both records' `SecretString` text fingerprint is a bare
+ * `Fn::GetAtt` of a create-only credential attribute of a resource the
+ * records name as a dependency and `resources` holds as a credential type.
+ */
+function readsAccessKeySecretAlone(
+  baseline: ResourceState,
+  live: ResourceState,
+  resources: Readonly<Record<string, ResourceState>> | undefined
+): boolean {
+  if (resources === undefined) return false;
+  const before = maskedPropertyFingerprintsOf(baseline).get('SecretString');
+  // The live record the automatic rollback holds in memory has none yet (the
+  // save writes it); a saved one (`cdkd rollback`) must match.
+  const after = maskedPropertyFingerprintsOf(live).get('SecretString');
+  if (before === undefined || (after !== undefined && before !== after)) return false;
+  const producers = new Set([
+    ...(Array.isArray(baseline.dependencies) ? baseline.dependencies : []),
+    ...(Array.isArray(live.dependencies) ? live.dependencies : []),
+  ]);
+  for (const producer of producers) {
+    if (typeof producer !== 'string' || !Object.hasOwn(resources, producer)) continue;
+    for (const attribute of createOnlyCredentialAttributesOf(resources[producer]?.resourceType)) {
+      const spellings = [
+        { 'Fn::GetAtt': [producer, attribute] },
+        { 'Fn::GetAtt': `${producer}.${attribute}` },
+      ];
+      if (spellings.some((spelling) => maskedPropertyFingerprint(spelling) === before)) return true;
+    }
+  }
+  return false;
 }

@@ -83,7 +83,10 @@ function mayHoldCreateOnlyCredential(node: unknown): boolean {
     return true;
   }
   if (lists.some((list) => list !== undefined && !Array.isArray(list))) return true;
-  if (map !== undefined && Object.values(map as Record<string, unknown>).some(isCredentialTyped)) {
+  // A record answers by its type; anything not shaped as one is walked.
+  const mayHold = (record: unknown): boolean =>
+    !isRecordShaped(record) || isCredentialTyped(record);
+  if (map !== undefined && Object.values(map as Record<string, unknown>).some(mayHold)) {
     return true;
   }
   return lists.some(
@@ -93,22 +96,28 @@ function mayHoldCreateOnlyCredential(node: unknown): boolean {
         (entry) =>
           entry === null ||
           typeof entry !== 'object' ||
-          isCredentialTyped((entry as { state?: unknown }).state)
+          mayHold((entry as { state?: unknown }).state)
       )
   );
 }
 
-/** Keys whose value is a value bag, not a container of records. */
-const VALUE_CONTAINER_KEYS: ReadonlySet<string> = new Set([
-  'properties',
-  'observedProperties',
-  'attributes',
-  'attemptedProperties',
-  'forwardUnsettledValues',
-  'outputs',
-  'previousOutputs',
-  'metadata',
-]);
+function isRecordShaped(record: unknown): boolean {
+  return (
+    record !== null &&
+    typeof record === 'object' &&
+    !Array.isArray(record) &&
+    typeof (record as { resourceType?: unknown }).resourceType === 'string'
+  );
+}
+
+/**
+ * The children of a record that hold records (a journal op's, an orphan
+ * entry's): every other child of a record is a value bag.
+ */
+const RECORD_CHILD_KEYS: ReadonlySet<string> = new Set(['previousState', 'state']);
+
+/** A state body's or journal segment's output bags: values, never records. */
+const OUTPUT_BAG_KEYS: ReadonlySet<string> = new Set(['outputs', 'previousOutputs']);
 
 /** The plaintext create-only credentials held in records under `node`. */
 function plaintextCredentialsIn(node: unknown): Set<string> {
@@ -138,11 +147,17 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
         }
       }
     }
+    // A VALUE bag is never a record: an object shaped like a key record
+    // inside a property, an attribute or an output (a custom resource's
+    // `Data`) must not register its strings as process-wide needles. Judged
+    // by the PARENT's shape, so a record whose logical id is `outputs` in a
+    // `resources` map is still read.
+    const isRecord = typeof record.resourceType === 'string';
+    const holdsRecords = 'resources' in record || 'operations' in record;
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      // A VALUE bag is never a record: an object shaped like a key record
-      // inside a property, an attribute or an output (a custom resource's
-      // `Data`) must not register its strings as process-wide needles.
-      if (!VALUE_CONTAINER_KEYS.has(key)) walk(child);
+      if (isRecord && !RECORD_CHILD_KEYS.has(key)) continue;
+      if (holdsRecords && OUTPUT_BAG_KEYS.has(key)) continue;
+      walk(child);
     }
   };
   walk(node);
@@ -222,23 +237,30 @@ export function containsCreateOnlyCredential(text: string): boolean {
 export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; masked: number } {
   if (needles.size === 0) return { value: node, masked: 0 };
   let masked = 0;
-  const walk = (value: unknown, key: string | undefined): unknown => {
+  // `spared`: this leaf is a RECORD's own `physicalId`. A record inside a
+  // value bag (an output, a property) is no record: `inBag` follows the
+  // parent's shape, as the needle walk does.
+  const walk = (value: unknown, spared: boolean, inBag: boolean): unknown => {
     if (typeof value === 'string') {
-      if (key === RECORD_PHYSICAL_ID || !containsCreateOnlyCredential(value)) return value;
+      if (spared || !containsCreateOnlyCredential(value)) return value;
       masked += 1;
       return SECRET_MASK;
     }
     if (Array.isArray(value)) {
-      const out = value.map((item) => walk(item, undefined));
+      const out = value.map((item) => walk(item, false, inBag));
       return out.some((item, i) => item !== value[i]) ? out : value;
     }
     if (value !== null && typeof value === 'object') {
       let out: Record<string, unknown> | undefined;
-      // Only a RECORD's own `physicalId` is spared; the same key in a value
-      // bag (an output, a property) is masked like any other leaf.
-      const isRecord = typeof (value as { resourceType?: unknown }).resourceType === 'string';
+      const isRecord =
+        !inBag && typeof (value as { resourceType?: unknown }).resourceType === 'string';
+      const holdsRecords = !inBag && ('resources' in value || 'operations' in value);
       for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
-        const next = walk(child, isRecord ? childKey : undefined);
+        const childInBag =
+          inBag ||
+          (isRecord && !RECORD_CHILD_KEYS.has(childKey)) ||
+          (holdsRecords && OUTPUT_BAG_KEYS.has(childKey));
+        const next = walk(child, isRecord && childKey === RECORD_PHYSICAL_ID, childInBag);
         if (next !== child) {
           out ??= { ...(value as Record<string, unknown>) };
           out[childKey] = next;
@@ -248,7 +270,7 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(node: T): { value: T; m
     }
     return value;
   };
-  return { value: walk(node, undefined) as T, masked };
+  return { value: walk(node, false, false) as T, masked };
 }
 
 /** {@link maskCreateOnlyCredentialCopiesCounted} without the count. */

@@ -207,6 +207,24 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
     expect(value.resources.R.physicalId).toBe('p');
   });
 
+  it('masks the physicalId of a record-shaped object inside a value bag', () => {
+    noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
+    const node = {
+      resources: {
+        R: {
+          physicalId: 'p',
+          resourceType: 'X::Y::Z',
+          properties: { N: { resourceType: 't', physicalId: EMBED } },
+        },
+      },
+      outputs: { O: { resourceType: 't', physicalId: EMBED } },
+    };
+    const { value } = maskCreateOnlyCredentialCopiesCounted(node);
+    expect(value.resources.R.properties.N.physicalId).toBe('***');
+    expect(value.outputs.O.physicalId).toBe('***');
+    expect(value.resources.R.physicalId).toBe('p');
+  });
+
   it('takes no needle from an object shaped like a key record inside a value bag', () => {
     const lookalike = 'public-value-not-a-secret-0123';
     noteCreateOnlyCredentials({
@@ -333,6 +351,13 @@ describe('the no-credential fast path (go-to-k/cdkd#8832 performance)', () => {
     // Fail closed: a container this gate cannot read is walked.
     ['a malformed orphans container', (key: ResourceState) => ({ resources: {}, orphans: { K: key } })],
     ['a malformed resources container', (key: ResourceState) => ({ resources: [key] })],
+    ['an orphans entry that is itself the record', (key: ResourceState) => ({ resources: {}, orphans: [key] })],
+    [
+      'an entry whose record sits one level deeper',
+      (key: ResourceState) => ({ resources: {}, supersededResources: [{ logicalId: 'K', state: { state: key } }] }),
+    ],
+    ['a resources value wrapping the record', (key: ResourceState) => ({ resources: { K: { record: key } } })],
+    ['a key whose logical id is outputs', (key: ResourceState) => ({ resources: { outputs: key } })],
   ])('still finds a plaintext key record in %s', (_label, shape) => {
     expect(holdsPlaintextCreateOnlyCredential(shape(keyRecord(SECRET)))).toBe(true);
   });

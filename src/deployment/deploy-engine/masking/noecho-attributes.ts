@@ -384,6 +384,29 @@ export function refuseRedactedAttributeReads(
   // go-to-k/cdkd#8832: another stack's output the producer recorded only
   // masked. The plan refuses these first (`findMaskedCrossStackReads`); the
   // cause this feature adds leads, with its remedy, before the general list.
+  // A nested stack's output its row holds only masked (the child's access key
+  // secret, or a NoEcho value it outputs): the nested remedy leads.
+  const isNestedOutputRead = (read: (typeof reads)[number]): boolean =>
+    read.kind === 'attribute' &&
+    read.logicalId !== undefined &&
+    read.key?.startsWith('Outputs.') === true &&
+    (Object.hasOwn(context.resources, read.logicalId)
+      ? context.resources[read.logicalId]?.resourceType
+      : undefined) === 'AWS::CloudFormation::Stack';
+  if (reads.every(isNestedOutputRead)) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `the nested stack's row holds only the redaction mask for this output, and this deploy ` +
+        `does not run the nested stack again, so nothing supplies the value. If it is a ` +
+        `credential AWS returns only when it is created (an AWS::IAM::AccessKey's ` +
+        `SecretAccessKey): change the key's Serial property inside the nested stack, so this ` +
+        `deploy creates a new key and passes it on; the old key is then deleted, so everything ` +
+        `that uses it must switch to the new one. Otherwise change a property of the nested ` +
+        `stack's producer so it supplies the value again in this deploy.`,
+      resourceType,
+      logicalId
+    );
+  }
   const crossStackLead = reads.every((read) => read.kind === 'cross-stack')
     ? `The producing stack keeps the value out of state and this run did not produce it ` +
       `again. If it is a credential AWS returns only when it is created (an ` +

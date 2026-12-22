@@ -1,7 +1,6 @@
 import {
   isMaskLeaf,
   holdsMaskLeaf,
-  mentionsMask,
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
 import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
@@ -762,17 +761,16 @@ export function maskOutputsByPosition(
     }
   }
   const coordinates: NoEchoCoordinate[] = noEchoCoordinatesOf(templateValues, outputs, sources);
-  // go-to-k/cdkd#8832: an output that EMBEDS a masked attribute resolves to
-  // `prefix-***` once the attribute is held only as the mask, and a later
-  // consumer reading it would send that as a value. It persists `***` whole,
-  // as the create deploy's containment rule wrote it, so the consumer's
-  // whole-mask recovery or refusal applies.
+  // go-to-k/cdkd#8832: an output DERIVED from a masked attribute resolves to
+  // `prefix-***` (or `Kioq`, the mask's base64) once the attribute is held
+  // only as the mask, and a later consumer reading it would send that as a
+  // value. It persists `***` whole, as the create deploy's containment rule
+  // wrote it, so the consumer's whole-mask recovery or refusal applies.
   const attributesOnly: NoEchoPositionSources = { ...sources, parameters: new Set() };
   for (const [name, value] of Object.entries(outputs)) {
     if (
       typeof value === 'string' &&
       !isMaskLeaf(value) &&
-      mentionsMask(value) &&
       Object.hasOwn(templateValues, name) &&
       readsNoEchoSource(templateValues[name], attributesOnly) &&
       !coordinates.some((c) => c.length === 1 && c[0] === name)

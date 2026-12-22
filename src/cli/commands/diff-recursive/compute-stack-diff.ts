@@ -50,6 +50,7 @@ import {
 import { changeChecks } from './allow-change.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
+import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
@@ -682,9 +683,8 @@ export async function computeStackDiff(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
-    // A bag of its own: nothing this preview resolves is printed or persisted.
-    // Its producer reads are served from the ones this diff already made
-    // (`crossStackReads`), so the preview adds no S3 read for them.
+    // An own bag (nothing it resolves is printed or persisted); producer
+    // states come from this diff's `crossStackReads`: no extra S3 read.
     resolveForRedactedReads: (node, reads) =>
       resolveRecordingInto(
         new Map(),
@@ -997,28 +997,4 @@ export async function computeStackDiff(
       ),
     },
   };
-}
-
-/**
- * `backend` with its `getState` answered first from the producer states this
- * diff's own resolution already read (go-to-k/cdkd#8832's preview re-resolves
- * the same `Fn::ImportValue` nodes and must not read them again).
- */
-function producerStatesFrom(
-  reads: ReadonlyMap<string, CrossStackRead>,
-  backend: S3StateBackend
-): S3StateBackend {
-  const getState: S3StateBackend['getState'] = (stackName, region, ...rest) => {
-    for (const read of reads.values()) {
-      if (read.state !== undefined && read.stackName === stackName && read.region === region) {
-        // Read-only: the preview never writes, so no etag is needed.
-        return Promise.resolve({ state: read.state, etag: '' });
-      }
-    }
-    return backend.getState(stackName, region, ...rest);
-  };
-  return new Proxy(backend, {
-    get: (target, key, receiver) =>
-      key === 'getState' ? getState : Reflect.get(target, key, receiver),
-  });
 }

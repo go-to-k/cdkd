@@ -69,9 +69,14 @@ function scenario(target: Target, readers: readonly Reader[]) {
         } as CompletedOperation),
   ];
   const state: Record<string, ResourceState> = { Target: rec(NEW, ROLE, { AssumeRolePolicyDocument: DOC }) };
-  // #8832: the copy minted a NoEcho attribute a credential reader holds.
+  // #8832: the copy is a create-only credential producer (an access key)
+  // whose secret a credential reader holds; only that type counts.
   if (readers.some((r) => r.fate === 'credential')) {
-    state['Target'] = { ...state['Target']!, noEchoAttributeNames: ['Secret'] } as ResourceState;
+    state['Target'] = {
+      ...state['Target']!,
+      resourceType: 'AWS::IAM::AccessKey',
+      noEchoAttributeNames: ['SecretAccessKey'],
+    } as ResourceState;
   }
   // `keepable = FALSE`: a NoEcho mask no superseded record can hold.
   if (target === 'unrecordable') state['Target'] = { ...state['Target']!, noEchoLeaves: [['Secret']] } as ResourceState;

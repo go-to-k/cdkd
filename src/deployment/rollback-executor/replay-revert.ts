@@ -656,6 +656,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ctx,
     secrets,
     routedVia: [op.provisionedBy, revertVia],
+    stateResources,
     stackName,
   });
   const desiredProps = noEcho.desired;

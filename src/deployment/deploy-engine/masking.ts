@@ -12,6 +12,7 @@ import {
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
   type ReadDenial,
@@ -410,8 +411,18 @@ export function rememberRecoverableMaskedOutputs(
     if (!carriesSecretMask(redactedValue)) continue;
     const plaintext = resolved[key];
     if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
+    // go-to-k/cdkd#8832: a value DERIVED from a mask (`prefix-***`, or the
+    // mask's base64) is no plaintext: serving it would send the mask to AWS.
+    // Not recorded, so an in-process consumer is refused (the fail-safe way).
+    if (derivedFromMask(plaintext)) continue;
     recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
   }
+}
+
+/** Whether `value` embeds the mask, as text or base64-encoded. */
+function derivedFromMask(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return mentionsMask(value) || mentionsMask(Buffer.from(value, 'base64').toString('utf8'));
 }
 
 /**
