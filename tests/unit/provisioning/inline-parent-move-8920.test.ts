@@ -30,7 +30,7 @@ import type { ResourceState } from '../../../src/types/state.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import {
   INLINE_PARENT_RULES,
-  inlineChildHold,
+  inlineChildHolds,
   inlineParentHold,
   recreatedAsContext,
 } from '../../../src/provisioning/inline-parent-holders.js';
@@ -204,7 +204,7 @@ describe('identities the record can spell another way', () => {
     expect(hold('AWS::EC2::EIPAssociation', { AllocationId: 'eipalloc-2', InstanceId: 'i-1' }, 'i-1')).toBe('none');
   });
   it('a subnet block allocated from a pool, and a volume under another device', () => {
-    expect(hold('AWS::EC2::SubnetCidrBlock', { SubnetId: 'subnet-1', Ipv6NetmaskLength: 64 }, '2001:db8::/64')).toBe('held');
+    expect(hold('AWS::EC2::SubnetCidrBlock', { SubnetId: 'subnet-1', Ipv6NetmaskLength: 64 }, '2001:db8::/64')).toBe('unreadable');
     expect(
       hold('AWS::EC2::VolumeAttachment', CASES['AWS::EC2::VolumeAttachment']!.child, [{ VolumeId: 'vol-1', Device: '/dev/sdz' }])
     ).toBe('held');
@@ -215,6 +215,29 @@ describe('identities the record can spell another way', () => {
     expect(hold('AWS::SNS::Subscription', child, entries)).toBe('held');
     expect(hold('AWS::SNS::Subscription', child, entries, `${TOPIC}2:11111111`)).toBe('none');
     expect(hold('AWS::SNS::Subscription', child, entries, 'no-arn')).toBe('unreadable');
+  });
+});
+
+describe('a SubnetCidrBlock allocated from a pool', () => {
+  const type = 'AWS::EC2::SubnetCidrBlock';
+  const block = '2001:db8:0:1::/64';
+  it.each([
+    ['is handed over when its association has the block the parent declares', [{ AssociationId: 'subnet-cidr-assoc-1', Ipv6CidrBlock: block }], false],
+    ['is deleted when its association has another block', [{ AssociationId: 'subnet-cidr-assoc-1', Ipv6CidrBlock: '2001:db8:0:9::/64' }], true],
+    ['is deleted when its association is gone', [], true],
+  ])('%s', async (_what, set, deleted) => {
+    const child = { SubnetId: 'subnet-1', Ipv6NetmaskLength: 64 };
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeSubnetsCommand'
+        ? { Subnets: [{ SubnetId: 'subnet-1', Ipv6CidrBlockAssociationSet: set }] }
+        : refuse()()
+    );
+    const records = { Child: record(type, 'subnet-cidr-assoc-1', child), Parent: parentRecord(type, block) };
+    const result = await withStackRecords(deployView(records, ['Child']), () =>
+      new CloudControlProvider().delete('Child', 'subnet-cidr-assoc-1', type, child).catch(() => undefined)
+    );
+    expect(names().includes('DeleteResourceCommand')).toBe(deleted);
+    expect(result).toEqual(deleted ? undefined : { outcome: 'deleted', handedOver: true });
   });
 });
 
@@ -235,7 +258,7 @@ describe('an association through a network interface', () => {
     ['is deleted when the live address is on another instance', { InstanceId: 'i-9' }, true],
     ['is deleted when the live address is on no instance', { NetworkInterfaceId: 'eni-1' }, true],
   ])('%s', async (_what, address, deleted) => {
-    await run(async () => ({ Addresses: [address] }));
+    await run(async () => ({ Addresses: [{ AssociationId: 'eipassoc-1', ...address }] }));
     expect(names().includes('DeleteResourceCommand')).toBe(deleted);
     expect(log.warn).not.toHaveBeenCalled();
   });
@@ -350,6 +373,20 @@ describe("the parent's revert while the separate resource's record still exists"
     expect(names().includes('DisassociateSubnetCidrBlockCommand')).toBe(!kept);
   });
 
+  it('EIP: an interface the address is on proves nothing when the address is redacted', async () => {
+    const run = async (associationId: string) => {
+      send.mockReset();
+      send.mockResolvedValue({ Addresses: [{ AssociationId: associationId, NetworkInterfaceId: 'eni-1' }] });
+      const child = { AllocationId: '***', NetworkInterfaceId: 'eni-1' };
+      await withStackRecords(view('AWS::EC2::EIPAssociation', child), () =>
+        new EC2Provider().update('Parent', EIP, 'AWS::EC2::EIP', {}, { InstanceId: 'i-1' })
+      );
+      return names().includes('DisassociateAddressCommand');
+    };
+    expect(await run('eipassoc-other-address')).toBe(true);
+    expect(await run('eipassoc-1')).toBe(false);
+  });
+
   it('Subnet: a block the parent still declares is changed', async () => {
     const provider = new EC2Provider();
     const change = vi.spyOn(provider, 'updateSubnetIpv6CidrBlock').mockResolvedValue(new Set());
@@ -393,6 +430,16 @@ describe("the parent's revert while the separate resource's record still exists"
       expect(await planned({ [key]: value }, 'none', { [key]: another })).toEqual(removed);
       expect(names()).toEqual([]);
     });
+    it('sends the removal with a warning when AWS cannot be asked', async () => {
+      const provider = new CloudControlProvider();
+      const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: id, wasReplaced: false });
+      send.mockImplementation(refuse('UnauthorizedOperation'));
+      await withStackRecords(view(childType, { ...ref, ...unnamed }), () =>
+        provider.update('Parent', id, parentType, {}, { [key]: value })
+      );
+      expect(plan.mock.calls[0]![4]).toEqual({ [key]: value });
+      expect(log.warn.mock.calls.flat().join()).toContain('could not tell');
+    });
     it('asks AWS when the child names no value', async () => {
       expect(await planned(unnamed, CASES[childType]!.childId)).toEqual(kept);
       expect(await planned(unnamed, 'another-association')).toEqual(removed);
@@ -418,9 +465,10 @@ describe("the parent's revert while the separate resource's record still exists"
 
 /**
  * Every type, on both sides and both routes, with the compared value and the reference to the parent
- * readable or redacted in either record.
+ * readable or redacted in either record, with another candidate beside the right one, and with the
+ * object in AWS under another id than the child's.
  */
-describe('the whole class: side x route x redaction', () => {
+describe('the whole class: side x route x redaction x several candidates x stale child id', () => {
   const SECRET = '***';
   const PARENT_REF: Record<string, string> = {
     'AWS::SNS::Subscription': 'TopicArn',
@@ -435,22 +483,28 @@ describe('the whole class: side x route x redaction', () => {
     'AWS::EC2::VolumeAttachment': 'VolumeId',
   };
   /** AWS as it is: the child's own object, holding `value` (default: what the child declared). */
-  const answer = (type: string, value: unknown = CASES[type]!.child[VALUE[type]!]) =>
-    async (cmd: { constructor: { name: string } }) => {
+  const answer = (type: string, value: unknown = CASES[type]!.child[VALUE[type]!], stale = false) =>
+    async (cmd: { constructor: { name: string }; input?: Bag }) => {
+      const id = stale ? `${CASES[type]!.childId}-new` : CASES[type]!.childId;
+      // A read by the child's own id finds nothing once the id is gone.
+      const byId = cmd.input?.['Filters'] !== undefined;
       switch (cmd.constructor.name) {
         case 'GetSubscriptionAttributesCommand':
+          if (stale) return refuse('NotFoundException')();
           return { Attributes: { Protocol: 'sqs', Endpoint: value } };
         case 'ListSubscriptionsByTopicCommand':
-          return { Subscriptions: [{ SubscriptionArn: SUB_ARN, Protocol: 'sqs', Endpoint: Q }] };
+          return { Subscriptions: [{ SubscriptionArn: id, Protocol: 'sqs', Endpoint: Q }] };
         case 'DescribeAddressesCommand':
-          return { Addresses: [{ AssociationId: 'eipassoc-1', AllocationId: 'eipalloc-1', PublicIp: '192.0.2.1', InstanceId: value }] };
+          if (stale && byId) return { Addresses: [] };
+          return { Addresses: [{ AssociationId: id, AllocationId: 'eipalloc-1', PublicIp: '192.0.2.1', InstanceId: value }] };
         case 'DescribeSubnetsCommand':
+          if (stale && byId) return { Subnets: [] };
           return {
             Subnets: [
               {
                 SubnetId: 'subnet-1',
                 Ipv6CidrBlockAssociationSet: [
-                  { AssociationId: 'subnet-cidr-assoc-1', Ipv6CidrBlock: value, Ipv6CidrBlockState: { State: 'associated' } },
+                  { AssociationId: id, Ipv6CidrBlock: value, Ipv6CidrBlockState: { State: 'associated' } },
                 ],
               },
             ],
@@ -470,8 +524,23 @@ describe('the whole class: side x route x redaction', () => {
   };
   const bools = [false, true];
   const redactions = bools.flatMap((childValue) =>
-    bools.flatMap((ref) => bools.map((parentValue) => ({ childValue, ref, parentValue })))
+    bools.flatMap((ref) =>
+      bools.flatMap((parentValue) =>
+        bools.flatMap((several) => bools.map((stale) => ({ childValue, ref, parentValue, several, stale })))
+      )
+    )
   );
+  /** Another record of the type, listed first, that does not hold the object. */
+  const OTHER_ID: Record<string, string> = {
+    [TOPIC]: `${TOPIC}2`,
+    [SUB_ARN]: `${TOPIC}2:99999999`,
+    '192.0.2.1|eipalloc-1': '192.0.2.2|eipalloc-2',
+    'eipassoc-1': 'eipassoc-2',
+    'subnet-1': 'subnet-2',
+    'subnet-cidr-assoc-1': 'subnet-cidr-assoc-2',
+    'i-1': 'i-9',
+    'vol-1|i-1': 'vol-9|i-9',
+  };
   const spelledById = (type: string) => type === 'AWS::EC2::VolumeAttachment';
 
   const childSide = Object.keys(CASES).flatMap((type) =>
@@ -486,7 +555,14 @@ describe('the whole class: side x route x redaction', () => {
     send.mockImplementation(aws);
     const provider = route === 'sdk' ? new SNSSubscriptionProvider() : new CloudControlProvider();
     const result = await withStackRecords(
-      deployView({ Child: record(type, CASES[type]!.childId, child), Parent: parent }, ['Child']),
+      deployView(
+        {
+          ...(row.several && { Another: parentRecord(type, CASES[type]!.other, {}, OTHER_ID[CASES[type]!.parentId]) }),
+          Child: record(type, CASES[type]!.childId, child),
+          Parent: parent,
+        },
+        ['Child']
+      ),
       () => provider.delete('Child', CASES[type]!.childId, type, child).catch(() => undefined)
     );
     const deleted = names().some((n) => n === 'UnsubscribeCommand' || n === 'DeleteResourceCommand');
@@ -495,18 +571,25 @@ describe('the whole class: side x route x redaction', () => {
   const reads = () => names().filter((n) => n.startsWith('Get') || n.startsWith('Describe'));
 
   it.each(childSide)(
-    'child $type, $route: child value redacted $childValue, parent reference redacted $ref, parent value redacted $parentValue',
+    'child $type, $route: redacted child value $childValue, parent reference $ref, parent value $parentValue; several $several, stale id $stale',
     async (row) => {
-      const kept = !row.parentValue;
-      expect(await remove(row, answer(row.type))).toEqual({ deleted: !kept, handedOver: kept });
-      expect(log.warn).toHaveBeenCalledTimes(kept ? 0 : 1);
       const byId = spelledById(row.type) || (row.type === 'AWS::SNS::Subscription' && !row.childValue);
+      const read = !byId && (row.childValue || row.ref);
+      const outcome = await remove(row, answer(row.type, undefined, row.stale));
       // The live child says nothing about a value only the parent has redacted.
-      if (byId || (!row.childValue && !row.ref)) expect(reads()).toEqual([]);
-      else expect(reads()).toHaveLength(1);
+      expect(reads()).toHaveLength(read ? 1 : 0);
+      const findsNothing = row.type !== 'AWS::EC2::EIPAssociation' || row.ref;
+      if (row.stale && read && findsNothing) {
+        expect(outcome).toEqual({ deleted: true, handedOver: false });
+        expect(log.warn).not.toHaveBeenCalled();
+        return;
+      }
+      const kept = !row.parentValue;
+      expect(outcome).toEqual({ deleted: !kept, handedOver: kept && !(row.stale && read) });
+      expect(log.warn).toHaveBeenCalledTimes(kept ? 0 : 1);
     }
   );
-  it.each(childSide.filter((row) => row.childValue && !row.parentValue && !spelledById(row.type)))(
+  it.each(childSide.filter((row) => row.childValue && !row.parentValue && !row.several && !row.stale && !spelledById(row.type)))(
     'child $type, $route: a redacted value that is another object, or cannot be read, is deleted (parent reference redacted $ref)',
     async (row) => {
       expect((await remove(row, answer(row.type, 'another'))).deleted).toBe(true);
@@ -536,8 +619,13 @@ describe('the whole class: side x route x redaction', () => {
     const id = PARENT_ID[type]!;
     const child = { ...childOf(type, row.childValue, row.ref), ...childMore };
     const dropped = row.parentValue ? redactedParentValue(type) : CASES[type]!.same;
-    const view = replayStackRecordsView({ Child: record(type, CASES[type]!.childId, child), Parent: parentRecord(type, undefined) });
-    send.mockImplementation(answer(type));
+    const another = { ...child, [VALUE[type]!]: SECRET, [PARENT_REF[type]!]: SECRET };
+    const view = replayStackRecordsView({
+      ...(row.several && { Another: record(type, OTHER_ID[CASES[type]!.childId]!, another) }),
+      Child: record(type, CASES[type]!.childId, child),
+      Parent: parentRecord(type, undefined),
+    });
+    send.mockImplementation(answer(type, undefined, row.stale));
     return withStackRecords(view, async () => {
       if (route === 'cc' && type !== 'AWS::EC2::VolumeAttachment') {
         const provider = new CloudControlProvider();
@@ -551,7 +639,7 @@ describe('the whole class: side x route x redaction', () => {
         return { taken: !endpoints.includes(Q) };
       }
       if (type === 'AWS::EC2::VolumeAttachment') {
-        if (route === 'cc') return { taken: inlineChildHold(type, 'Parent', id, { VolumeId: 'vol-1' })?.kind !== 'held' };
+        if (route === 'cc') return { taken: !inlineChildHolds(type, 'Parent', id, { VolumeId: 'vol-1' }).some(({ kind }) => kind === 'held') };
         const out = {} as InstanceMemberPlan;
         new EC2Provider().planInstanceVolumes('Parent', id, parent, {}, { [key]: dropped }, out, () => true);
         return { taken: (out.volumes?.detach ?? []).length > 0 };
@@ -563,20 +651,69 @@ describe('the whole class: side x route x redaction', () => {
     });
   };
   it.each(parentSide)(
-    'parent of $type, $route: child value redacted $childValue, parent reference redacted $ref, parent value redacted $parentValue',
+    'parent of $type, $route: redacted child value $childValue, parent reference $ref, parent value $parentValue; several $several, stale id $stale',
     async (row) => {
-      expect((await dropProperty(row)).taken).toBe(false);
+      // With its own id gone, a child whose record does not show the match holds nothing.
+      const { type, route, childValue, ref, parentValue } = row;
+      const lost = {
+        'AWS::SNS::Subscription': route === 'sdk' ? !parentValue : childValue,
+        'AWS::EC2::VolumeAttachment': false,
+      }[type] ?? (childValue || ref || parentValue);
+      expect((await dropProperty(row)).taken).toBe(row.stale && lost);
+      expect(log.warn).not.toHaveBeenCalled();
     }
   );
 
   describe('a topic updated through Cloud Control', () => {
     const type = 'AWS::SNS::Subscription';
-    const row = { type, route: 'cc', childValue: false, ref: false, parentValue: false };
+    const row = { type, route: 'cc', childValue: false, ref: false, parentValue: false, several: false, stale: false };
     it('drops an entry no child holds', async () => {
       expect((await dropProperty(row, { Endpoint: `${Q}2` })).taken).toBe(true);
       expect((await dropProperty(row, { TopicArn: `${TOPIC}2` })).taken).toBe(true);
     });
-    it('leaves the list alone when the redacted endpoint of the child is another one', async () => {
+    it.each([
+      ['a readable endpoint', CASES[type]!.child, SUB_ARN, [`${Q}8`, Q], 0],
+      ['a redacted endpoint, read live', childOf(type, true, false), SUB_ARN, [`${Q}8`, Q], 0],
+      ['an unknown topic: a pending subscription', childOf(type, false, true), 'PendingConfirmation', [`${Q}8`], 1],
+    ])('writes a list with what a child holds outside this update: %s', async (_what, child, id, endpoints, warnings) => {
+      const provider = new CloudControlProvider();
+      const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: TOPIC, wasReplaced: false });
+      const to = (endpoint: string) => ({ Subscription: [{ Protocol: 'sqs', Endpoint: endpoint }] });
+      const records = { Child: record(type, id, child), Parent: parentRecord(type, undefined) };
+      send.mockImplementation(answer(type));
+      const update = (desired: Bag) =>
+        withStackRecords(replayStackRecordsView(records), () =>
+          provider.update('Parent', TOPIC, 'AWS::SNS::Topic', desired, to(`${Q}7`))
+        );
+      await update(to(`${Q}8`));
+      expect((plan.mock.calls[0]![3]!['Subscription'] as Bag[]).map((entry) => entry['Endpoint'])).toEqual(endpoints);
+      expect(log.warn).toHaveBeenCalledTimes(warnings);
+      send.mockClear();
+      await update(to(`${Q}7`));
+      expect(plan.mock.calls[1]![3]).toEqual(to(`${Q}7`));
+      expect(names()).toEqual([]);
+    });
+    it('writes nothing, in any order, when children hold every entry it drops', async () => {
+      const provider = new CloudControlProvider();
+      const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: TOPIC, wasReplaced: false });
+      const entries = [Q, `${Q}2`].map((endpoint) => ({ Protocol: 'sqs', Endpoint: endpoint }));
+      const records = { Child: record(type, SUB_ARN, CASES[type]!.child), Parent: parentRecord(type, undefined) };
+      await withStackRecords(replayStackRecordsView(records), () =>
+        provider.update('Parent', TOPIC, 'AWS::SNS::Topic', { Subscription: [entries[1]] }, { Subscription: entries })
+      );
+      expect(plan.mock.calls[0]![3]).toEqual({ Subscription: entries });
+    });
+    it('warns when the endpoint a child holds cannot be read', async () => {
+      const provider = new CloudControlProvider();
+      vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: TOPIC, wasReplaced: false });
+      const records = { Child: record(type, SUB_ARN, childOf(type, true, false)), Parent: parentRecord(type, undefined) };
+      send.mockImplementation(refuse('AuthorizationErrorException'));
+      await withStackRecords(replayStackRecordsView(records), () =>
+        provider.update('Parent', TOPIC, 'AWS::SNS::Topic', {}, { Subscription: CASES[type]!.same })
+      );
+      expect(log.warn.mock.calls.flat().join()).toContain('could not tell');
+    });
+    it('sends the live endpoint of a child whose record has it redacted', async () => {
       const provider = new CloudControlProvider();
       const plan = vi.spyOn(provider, 'updateInIdLogScope').mockResolvedValue({ physicalId: TOPIC, wasReplaced: false });
       const records = { Child: record(type, SUB_ARN, childOf(type, true, false)), Parent: parentRecord(type, undefined) };
@@ -584,7 +721,7 @@ describe('the whole class: side x route x redaction', () => {
       await withStackRecords(replayStackRecordsView(records), () =>
         provider.update('Parent', TOPIC, 'AWS::SNS::Topic', {}, { Subscription: CASES[type]!.same })
       );
-      expect(plan.mock.calls[0]![3]).toEqual({});
+      expect(plan.mock.calls[0]![3]).toEqual({ Subscription: [{ Protocol: 'sqs', Endpoint: `${Q}3` }] });
     });
     it('keeps what the child holds when a failed update left the list unsettled', async () => {
       const records = { Child: record(type, SUB_ARN, childOf(type, true, true)), Parent: parentRecord(type, undefined) };

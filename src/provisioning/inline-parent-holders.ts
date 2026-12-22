@@ -103,10 +103,10 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     parentRefs: ['SubnetId'],
     parentIds: wholeId,
     compared: ['Ipv6CidrBlock'],
-    // A subnet has one block, so a declared one stands for a child that names none.
+    // A block from a pool is not recorded, so only the live association names it.
     match: (child, member, dropped) =>
-      !dropped && !isUnset(member) && isUnset(child['Ipv6CidrBlock'])
-        ? 'same'
+      !isUnset(member) && isUnset(child['Ipv6CidrBlock'])
+        ? 'unreadable'
         : matchSlot(child['Ipv6CidrBlock'], member, dropped, ipv6Spelling),
     occupies: ['SubnetId'],
   },
@@ -206,8 +206,8 @@ export function inlineParentHold(
     [...rule.parentRefs, ...rule.compared].some((key) =>
       isRedactedRecordedValue(properties[key])
     ) ||
-    (childType === 'AWS::EC2::EIPAssociation' &&
-      (isUnset(properties['InstanceId']) || !isUnset(properties['NetworkInterfaceId'])));
+    rule.compared.some((key) => isUnset(properties[key])) ||
+    !isUnset(properties['NetworkInterfaceId']);
   return { kind: 'unreadable', holder: unreadable, liveChildTells };
 }
 
@@ -243,6 +243,8 @@ export function recreatedAsContext(childType: string, properties: Bag): { recrea
 export interface InlineChildHold {
   readonly kind: 'held' | 'unreadable';
   readonly holder: string;
+  /** False when the child's reference to its parent is redacted and its id does not spell it. */
+  readonly namesParent: boolean;
   readonly physicalId: string;
   readonly properties: Bag;
   /** The live association or interface ids that prove an unreadable child holds the object. */
@@ -268,38 +270,45 @@ export function inlineChildHolds(
     const properties = withPhysicalIdParts(rule, record.properties, physicalId);
     const verdict = matchBoth(rule, properties, parentPhysicalId, member, true);
     if (verdict === 'other') continue;
-    const evidence = [physicalId, properties['NetworkInterfaceId']].filter(
-      (id): id is string => typeof id === 'string' && !isUnset(id)
-    );
+    const namesParent = matchParent(rule, properties, parentPhysicalId) === 'same';
+    // An interface can hold several addresses, so it proves nothing unless the address is named.
+    const evidence = [
+      physicalId,
+      namesParent ? properties['NetworkInterfaceId'] : undefined,
+    ].filter((id): id is string => typeof id === 'string' && !isUnset(id));
     const kind = verdict === 'same' ? 'held' : 'unreadable';
-    holds.push({ kind, holder, physicalId, properties, evidence });
+    holds.push({ kind, holder, namesParent, physicalId, properties, evidence });
   }
   return holds;
-}
-
-/** The one that surely holds it, or else one that may. */
-export function inlineChildHold(
-  childType: string,
-  parentLogicalId: string,
-  parentPhysicalId: string,
-  member: unknown
-): InlineChildHold | undefined {
-  const holds = inlineChildHolds(childType, parentLogicalId, parentPhysicalId, member);
-  return holds.find((hold) => hold.kind === 'held') ?? holds[0];
 }
 
 /** `live` is what AWS answered for the parent; without it, only a readable match counts. */
 export function leftToInlineChild(
   childType: string,
   parentLogicalId: string,
-  hold: InlineChildHold | undefined,
+  holds: readonly InlineChildHold[],
   logger: { info(message: string): void },
   live: readonly (string | undefined)[] = []
 ): boolean {
+  const hold = holds.find(
+    ({ kind, evidence }) => kind === 'held' || evidence.some((id) => live.includes(id))
+  );
   if (hold === undefined) return false;
-  if (hold.kind === 'unreadable' && !hold.evidence.some((id) => live.includes(id))) return false;
   logger.info(
     safeMsg`  ${parentLogicalId}: ${hold.holder} of this stack holds what its ${INLINE_PARENT_RULES[childType]!.key} dropped, so it was left in place`
   );
   return true;
+}
+
+/** For a parent update that removes what a child may hold, as AWS could not be asked. */
+export function warnUntoldChild(
+  childType: string,
+  parentLogicalId: string,
+  holder: string,
+  logger: { warn(message: string): void }
+): void {
+  const { parent, key } = INLINE_PARENT_RULES[childType]!;
+  logger.warn(
+    safeMsg`${parentLogicalId} (${parent}): its ${key} changes although cdkd could not tell whether that removes what ${holder} (${childType}) holds. If it does, run ${proseQuoted(cdkdRemedy('cdkd drift'))} to see it missing and add it back.`
+  );
 }

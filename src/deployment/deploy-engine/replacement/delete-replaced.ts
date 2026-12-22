@@ -282,7 +282,7 @@ export async function deleteReplacedAfterCreate(
     // Clear the mark, or a rollback's eventually consistent read could re-adopt the deleted id.
     if (isRetry) run.replacedOldMaySurvive.delete(logicalId);
     if (deleteHandedOver(deleteResult)) {
-      run.retainedOldOnReplacement.add(logicalId);
+      run.replacedOldMaySurvive.set(logicalId, 'deferred');
       return;
     }
     deps.logger.info(

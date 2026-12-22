@@ -205,15 +205,25 @@ expect_present "after the move back"
 expect_records separate "after the move back"
 expect_no_drift separate "after the move back"
 
-echo "==> Phase 6: a failed deploy that moves the subnet to another block leaves no undeclared block"
+echo "==> Phase 6: a failed deploy to other values leaves no undeclared block and keeps the handed-over subscription"
 OLD_BLOCK="$(live | sed -n 's/^block subnet-cidr-assoc-[^ ]* //p')"
 [ -n "${OLD_BLOCK}" ] || { echo "FAIL: could not read the subnet's block" >&2; exit 1; }
-failing_deploy other-block
+OLD_SUBSCRIPTION="$(live | sed -n 's/^subscription //p')"
+# --recreate-via-cc-api deletes the old subscription first, while the topic already declares it.
+failing_deploy other-values --recreate-via-cc-api Subscription
 grep -q 'Rollback: Restoring Subnet' <<<"${DEPLOY_OUT}" ||
   { echo "FAIL: the rollback did not restore the subnet: its update was not part of the failed deploy" >&2; exit 1; }
 expect_records separate "after the rollback of the other block"
 # The deploy took the old block off the subnet, and only the old block is declared again.
 expect "the subnet's block after the rollback" "$(live | grep '^block ')" "block "
+grep -q 'Subscription: Topic of this stack holds the same object' <<<"${DEPLOY_OUT}" ||
+  { echo "FAIL: the old subscription was not handed over to the topic" >&2; exit 1; }
+grep -q 'was not deleted yet — re-adopting it' <<<"${DEPLOY_OUT}" ||
+  { echo "FAIL: the rollback did not re-adopt the old subscription" >&2; exit 1; }
+expect "the live subscription after the rollback" "$(live | sed -n 's/^subscription //p')" "${OLD_SUBSCRIPTION}"
+expect "the recorded subscription after the rollback" "$(state_json | jq -r '.resources.Subscription.physicalId')" "${OLD_SUBSCRIPTION}"
+SUBSCRIPTIONS="$(aws sns list-subscriptions-by-topic --topic-arn "${TOPIC_ARN}" --region "${REGION}" --output json </dev/null)"
+expect "the topic's subscriptions after the rollback" "$(jq '.Subscriptions | length' <<<"${SUBSCRIPTIONS}")" 1
 
 echo "==> Phase 7: destroy"
 cdkd separate destroy --force

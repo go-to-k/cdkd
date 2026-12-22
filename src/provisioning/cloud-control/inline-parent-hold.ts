@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   DescribeAddressesCommand,
   DescribeSubnetsCommand,
@@ -10,7 +11,7 @@ import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { scalarText } from '../comparable-scalars.js';
 import { readLiveChild, type InlineParentClients } from '../inline-parent-child-delete.js';
-import { inlineChildHold, inlineChildHolds, leftToInlineChild } from '../inline-parent-holders.js';
+import { inlineChildHolds, leftToInlineChild, warnUntoldChild } from '../inline-parent-holders.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 
 type Bag = Record<string, unknown>;
@@ -19,7 +20,11 @@ interface Site {
   readonly logicalId: string;
   /** Check the recorded region before they answer a client. */
   readonly clients: InlineParentClients;
-  readonly logger: { debug(message: string): void; info(message: string): void };
+  readonly logger: {
+    debug(message: string): void;
+    info(message: string): void;
+    warn(message: string): void;
+  };
 }
 
 const EIP_ASSOCIATION = 'AWS::EC2::EIPAssociation';
@@ -86,57 +91,64 @@ const listOf = (value: unknown): Bag[] =>
     : [];
 
 /**
- * The handler unsubscribes what its new list leaves out, so an entry a surviving child holds stays
- * in the list that is sent.
+ * The handler unsubscribes what a new list leaves out, whether or not this update dropped it, so a
+ * list that is written also carries what the surviving children hold.
  */
 async function withHeldSubscriptions(site: Site, arn: string, plan: Planned): Promise<Planned> {
   const { logicalId, logger, clients } = site;
   const child = 'AWS::SNS::Subscription';
   const key = 'Subscription';
+  const unsettled = plan.context?.unsettledProperties?.has(key) === true;
+  if (!unsettled && isDeepStrictEqual(plan.properties[key], plan.previous[key])) return plan;
   const spell = (entry: Bag): string =>
     JSON.stringify([scalarText(entry['Protocol']), scalarText(entry['Endpoint'])]);
   const desired = listOf(plan.properties[key]);
   const recorded = listOf(plan.previous[key]);
   const sent = new Set(desired.map(spell));
-  const dropped = recorded.filter((entry) => !sent.has(spell(entry)));
-  // A failed update may have put any entry there.
-  if (plan.context?.unsettledProperties?.has(key) === true) dropped.push({});
   const kept = new Map<string, Bag>();
-  const read = new Map<string, Bag | 'gone' | undefined>();
-  for (const entry of dropped) {
-    for (const hold of inlineChildHolds(child, logicalId, arn, entry)) {
-      let own: Bag | undefined = hold.properties;
-      if ([own['Protocol'], own['Endpoint']].some(isRedactedRecordedValue)) {
-        const { holder, physicalId } = hold;
-        if (!read.has(holder)) {
-          const from = { childType: child, logicalId: holder, clients, logger };
-          read.set(holder, await readLiveChild(from, physicalId, own));
-        }
-        const live = read.get(holder);
-        own = live === 'gone' ? undefined : live;
-        if (typeof own?.['Endpoint'] === 'string') {
-          const secrets = getCurrentResourceSecrets();
-          if (secrets !== undefined) recordLogOnlyValue(secrets, own['Endpoint']);
-        }
-      }
-      if (own === undefined || unset(own['Protocol']) || unset(own['Endpoint'])) continue;
-      const readableEntry =
-        Object.keys(entry).length > 0 && !Object.values(entry).some(isRedactedRecordedValue);
-      if (sent.has(spell(own)) || (readableEntry && spell(own) !== spell(entry))) continue;
-      kept.set(
-        spell(own),
-        readableEntry ? entry : { Protocol: own['Protocol'], Endpoint: own['Endpoint'] }
-      );
-      logger.info(
-        safeMsg`  ${logicalId}: ${hold.holder} of this stack holds what its ${key} dropped, so it was left in place`
-      );
+  for (const { holder, namesParent, physicalId, properties } of inlineChildHolds(
+    child,
+    logicalId,
+    arn,
+    {}
+  )) {
+    let own = properties;
+    if (!namesParent) {
+      warnUntoldChild(child, logicalId, holder, logger);
+      continue;
     }
+    if ([own['Protocol'], own['Endpoint']].some(isRedactedRecordedValue)) {
+      const from = { childType: child, logicalId: holder, clients, logger };
+      const live = await readLiveChild(from, physicalId, own);
+      if (live === 'gone') continue;
+      if (live === undefined) {
+        warnUntoldChild(child, logicalId, holder, logger);
+        continue;
+      }
+      own = live.properties;
+      const secrets = getCurrentResourceSecrets();
+      if (secrets !== undefined && typeof own['Endpoint'] === 'string') {
+        recordLogOnlyValue(secrets, own['Endpoint']);
+      }
+    }
+    if (unset(own['Protocol']) || unset(own['Endpoint']) || sent.has(spell(own))) continue;
+    kept.set(spell(own), { Protocol: own['Protocol'], Endpoint: own['Endpoint'] });
+    logger.info(
+      safeMsg`  ${logicalId}: ${holder} of this stack holds a subscription its ${key} does not declare, so it was left in place`
+    );
   }
   if (kept.size === 0) return plan;
-  const all = [...desired, ...kept.values()];
-  const unchanged = new Set(recorded.map(spell));
-  const same = all.length === recorded.length && all.every((entry) => unchanged.has(spell(entry)));
-  return { ...plan, properties: { ...plan.properties, [key]: same ? recorded : all } };
+  // When every entry it drops is held, there is nothing to write.
+  const stays = recorded.every((entry) => sent.has(spell(entry)) || kept.has(spell(entry)));
+  const had = new Set(recorded.map(spell));
+  const same = stays && desired.every((entry) => had.has(spell(entry)));
+  return {
+    ...plan,
+    properties: {
+      ...plan.properties,
+      [key]: same && !unsettled ? plan.previous[key] : [...desired, ...kept.values()],
+    },
+  };
 }
 
 /** The record keeps what the template declares, not the held entries sent with it. */
@@ -174,10 +186,16 @@ export async function withoutWhatInlineChildHolds(
   const unsettled = context?.unsettledProperties;
   if (!unset(properties[key]) || (unset(previous[key]) && unsettled?.has(key) !== true))
     return same;
-  const hold = inlineChildHold(child, logicalId, physicalId, previous[key]);
-  if (hold === undefined) return same;
-  const ids = hold.kind === 'unreadable' ? ((await answered(site, physicalId, live)) ?? []) : [];
-  if (!leftToInlineChild(child, logicalId, hold, logger, ids)) return same;
+  const holds = inlineChildHolds(child, logicalId, physicalId, previous[key]);
+  if (holds.length === 0) return same;
+  if (!leftToInlineChild(child, logicalId, holds, logger)) {
+    const ids = await answered(site, physicalId, live);
+    if (ids === undefined) {
+      warnUntoldChild(child, logicalId, holds[0]!.holder, logger);
+      return same;
+    }
+    if (!leftToInlineChild(child, logicalId, holds, logger, ids)) return same;
+  }
   const { [key]: _held, ...rest } = previous;
   return {
     properties,

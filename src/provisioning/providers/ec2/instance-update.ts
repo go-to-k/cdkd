@@ -22,7 +22,7 @@ import {
   requireConfigString,
 } from '../../config-shape.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { inlineChildHold, leftToInlineChild } from '../../inline-parent-holders.js';
+import { inlineChildHolds, leftToInlineChild } from '../../inline-parent-holders.js';
 import { maskerOrIdentity } from '../../masked-retry-logger.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -707,7 +707,7 @@ export function planInstanceVolumes(
         !leftToInlineChild(
           'AWS::EC2::VolumeAttachment',
           logicalId,
-          inlineChildHold('AWS::EC2::VolumeAttachment', logicalId, physicalId, v),
+          inlineChildHolds('AWS::EC2::VolumeAttachment', logicalId, physicalId, v),
           this.logger
         ))
   );

@@ -21,18 +21,27 @@ export interface InlineParentClients {
 const readable = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && !isRedactedRecordedValue(value);
 
-/** What the live object says about the properties a hold compares; `gone` when there is none. */
+interface LiveChild {
+  /** The properties a hold compares. */
+  readonly properties: Bag;
+  /** The object is there under another id, so the child's own is gone. */
+  readonly underAnotherId?: boolean;
+}
+
+/** `gone`: nothing the child could hold is there. */
 const LIVE_CHILD: Readonly<
   Record<
     string,
-    (clients: InlineParentClients, physicalId: string, recorded: Bag) => Promise<Bag | 'gone'>
+    (clients: InlineParentClients, physicalId: string, recorded: Bag) => Promise<LiveChild | 'gone'>
   >
 > = {
   'AWS::SNS::Subscription': async ({ sns }, physicalId) => {
     const { Attributes } = await sns((client) =>
       client.send(new GetSubscriptionAttributesCommand({ SubscriptionArn: physicalId }))
     );
-    return { Protocol: Attributes?.['Protocol'], Endpoint: Attributes?.['Endpoint'] };
+    return {
+      properties: { Protocol: Attributes?.['Protocol'], Endpoint: Attributes?.['Endpoint'] },
+    };
   },
   'AWS::EC2::EIPAssociation': async ({ ec2 }, physicalId, { AllocationId, EIP }) => {
     const { Addresses } = await (
@@ -49,9 +58,12 @@ const LIVE_CHILD: Readonly<
     const address = Addresses?.[0];
     if (!address?.InstanceId) return 'gone';
     return {
-      AllocationId: address.AllocationId,
-      EIP: address.PublicIp,
-      InstanceId: address.InstanceId,
+      properties: {
+        AllocationId: address.AllocationId,
+        EIP: address.PublicIp,
+        InstanceId: address.InstanceId,
+      },
+      underAnotherId: address.AssociationId !== physicalId,
     };
   },
   'AWS::EC2::SubnetCidrBlock': async ({ ec2 }, physicalId) => {
@@ -66,11 +78,13 @@ const LIVE_CHILD: Readonly<
       (entry) => entry.AssociationId === physicalId
     );
     if (block === undefined) return 'gone';
-    return { SubnetId: Subnets![0]!.SubnetId, Ipv6CidrBlock: block.Ipv6CidrBlock };
+    return {
+      properties: { SubnetId: Subnets![0]!.SubnetId, Ipv6CidrBlock: block.Ipv6CidrBlock },
+    };
   },
 };
 
-/** The child's compared properties as AWS has them; `undefined` when the read failed. */
+/** The child as AWS has it; `undefined` when the read failed. */
 export async function readLiveChild(
   site: {
     readonly childType: string;
@@ -80,7 +94,7 @@ export async function readLiveChild(
   },
   physicalId: string,
   recorded: Bag
-): Promise<Bag | 'gone' | undefined> {
+): Promise<LiveChild | 'gone' | undefined> {
   const { childType, logicalId, clients, logger } = site;
   if (!Object.hasOwn(LIVE_CHILD, childType)) return undefined;
   try {
@@ -115,6 +129,7 @@ export async function childLeftToInlineParent(
 ): Promise<ResourceDeleteResult | undefined> {
   const { resourceType: childType, logicalId, physicalId, logger } = site;
   let compared = properties;
+  let underAnotherId = false;
   const hold = inlineParentHold(childType, logicalId, physicalId, properties, recreatedAs);
   if (hold.kind === 'none') return undefined;
   if (hold.kind === 'unreadable' && hold.liveChildTells) {
@@ -124,12 +139,16 @@ export async function childLeftToInlineParent(
     if (live !== undefined) {
       const { NetworkInterfaceId: _byInterface, ...rest } = recorded;
       compared = { ...rest };
-      for (const [key, value] of Object.entries(live)) {
-        if (isRedactedRecordedValue(compared[key]) || key === 'InstanceId') compared[key] = value;
+      const always = ['InstanceId', 'Ipv6CidrBlock'];
+      for (const [key, value] of Object.entries(live.properties)) {
+        if (isRedactedRecordedValue(compared[key]) || always.includes(key)) compared[key] = value;
       }
+      underAnotherId = live.underAnotherId === true;
     }
   }
-  return leftToInlineParent(childType, logicalId, physicalId, compared, recreatedAs, logger)
-    ? { outcome: 'deleted', handedOver: true }
-    : undefined;
+  if (!leftToInlineParent(childType, logicalId, physicalId, compared, recreatedAs, logger)) {
+    return undefined;
+  }
+  // With its own id gone, a rollback has nothing to re-adopt.
+  return underAnotherId ? { outcome: 'deleted' } : { outcome: 'deleted', handedOver: true };
 }

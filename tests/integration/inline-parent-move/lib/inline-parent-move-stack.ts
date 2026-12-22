@@ -11,7 +11,8 @@ export const SWEEP_TAG_KEY = 'cdkd-integ-8920';
  * Four objects a separate resource or a property of its parent can declare.
  *
  * `CDKD_TEST_PHASE`: `separate` (four child resources), `inline` (four parent properties) or
- * `other-block` (as `separate`, but the subnet declares another IPv6 block inline).
+ * `other-values` (as `separate`, but the subnet declares another IPv6 block inline, and the topic
+ * declares the subscription inline while the separate one moves to a second queue).
  * `CDKD_TEST_FAIL=true` adds a queue AWS refuses, created after everything else is written.
  *
  * covers: AWS::SNS::Subscription, AWS::EC2::EIPAssociation, AWS::EC2::SubnetCidrBlock,
@@ -22,7 +23,7 @@ export class InlineParentMoveStack extends cdk.Stack {
     super(scope, id, props);
     const phase = process.env.CDKD_TEST_PHASE ?? 'separate';
     const inline = phase === 'inline';
-    const otherBlock = phase === 'other-block';
+    const otherValues = phase === 'other-values';
     cdk.Tags.of(this).add(SWEEP_TAG_KEY, this.stackName);
 
     const vpc = new ec2.CfnVPC(this, 'Vpc', { cidrBlock: '10.89.0.0/24' });
@@ -43,7 +44,7 @@ export class InlineParentMoveStack extends cdk.Stack {
       cidrBlock: '10.89.0.0/26',
       availabilityZone: zone,
       ...(inline && { ipv6CidrBlock: block }),
-      ...(otherBlock && { ipv6CidrBlock: cdk.Fn.select(1, blocks) }),
+      ...(otherValues && { ipv6CidrBlock: cdk.Fn.select(1, blocks) }),
     });
     subnet.addDependency(ipv6);
 
@@ -65,12 +66,12 @@ export class InlineParentMoveStack extends cdk.Stack {
 
     const queue = new sqs.CfnQueue(this, 'Queue');
     const topic = new sns.CfnTopic(this, 'Topic', {
-      ...(inline && { subscription: [{ protocol: 'sqs', endpoint: queue.attrArn }] }),
+      ...((inline || otherValues) && { subscription: [{ protocol: 'sqs', endpoint: queue.attrArn }] }),
     });
 
     const written: cdk.CfnResource[] = [subnet, instance, eip, topic];
     if (!inline) {
-      if (!otherBlock) {
+      if (!otherValues) {
         const subnetBlock = new ec2.CfnSubnetCidrBlock(this, 'SubnetBlock', {
           subnetId: subnet.ref,
           ipv6CidrBlock: block,
@@ -91,7 +92,7 @@ export class InlineParentMoveStack extends cdk.Stack {
         new sns.CfnSubscription(this, 'Subscription', {
           topicArn: topic.ref,
           protocol: 'sqs',
-          endpoint: queue.attrArn,
+          endpoint: otherValues ? new sqs.CfnQueue(this, 'OtherQueue').attrArn : queue.attrArn,
         })
       );
     }
