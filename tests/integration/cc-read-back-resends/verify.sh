@@ -190,14 +190,14 @@ assert_read_model_resends() { # phase
 }
 assert_feature_group() { # sorted features, throughput mode, each capacity or null
   local want live
-  want="$(jq -nc --arg f "$1" --arg mode "$2" --argjson units "$3" '[$f, $mode, $units, $units]')"
+  want="$(jq -ncS --arg f "$1" --arg mode "$2" --argjson units "$3" '[$f, $mode, $units, $units, {Unit: "Days", Value: 1}]')"
   live="$(aws sagemaker describe-feature-group --feature-group-name "${NAME}" --region "${REGION}" --output json |
-    jq -c '[([.FeatureDefinitions[].FeatureName] | sort | join(" ")), (.ThroughputConfig | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits)]')" || return 1
+    jq -cS '[([.FeatureDefinitions[].FeatureName] | sort | join(" ")), (.ThroughputConfig | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits), .OnlineStoreConfig.TtlDuration]')" || return 1
   [ "${live}" = "${want}" ] || fail "expected the feature group to hold ${want}, got ${live}"
   state FeatureGroup | jq -e --argjson want "${want}" '
     (.properties | [([.FeatureDefinitions[].FeatureName] | sort | join(" ")),
-      (.ThroughputConfig // {ThroughputMode: "OnDemand"} | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits)]) == $want
-    and .properties.OnlineStoreConfig.TtlDuration == {Unit: "Days", Value: 1} and (.unsettledProperties // []) == []' >/dev/null ||
+      (.ThroughputConfig // {ThroughputMode: "OnDemand"} | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits), .OnlineStoreConfig.TtlDuration]) == $want
+    and (.unsettledProperties // []) == []' >/dev/null ||
     fail "the state of the feature group differs from ${want}"
 }
 SECOND_CALL="FeatureGroup: Cloud Control reported a failure, but AWS holds the sent"
@@ -222,6 +222,7 @@ POOL="$(state Pool | jq -er '.physicalId')"
 assert_pool before
 assert_stream before
 assert_resolver before
+IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
 INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 assert_read_model_resends before
 assert_feature_group "id ts" OnDemand null
@@ -239,7 +240,6 @@ assert_resolver after
 assert_read_model_resends after
 
 echo "==> Remove the tags and the inheritance: AWS refuses each update with the values it reads back"
-IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
 update_with_second_call untagged ThroughputConfig
 assert_feature_group "added id ts" Provisioned 1
 assert_read_model_resends untagged

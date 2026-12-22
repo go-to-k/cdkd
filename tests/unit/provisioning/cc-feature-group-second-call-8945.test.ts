@@ -239,7 +239,8 @@ describe('a feature group update Cloud Control reports as failed after SageMaker
     start(group([], 1));
     [lag, readMs] = [Number.POSITIVE_INFINITY, 25_000];
     await expect(update(group([], 1), group(['a'], 1))).rejects.toThrow(/more than one action/);
-    expect(slept).toBeLessThanOrEqual(10_000);
+    // Reads end at 25 s and 55 s; another would start at 60 s and be the last.
+    expect(slept).toBe(10_000);
   });
 
   it('confirms an unsettled feature list beside a feature the template dropped', async () => {

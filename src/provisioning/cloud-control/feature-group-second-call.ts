@@ -102,7 +102,8 @@ export async function settleSecondCallRefusal(
         return { OperationStatus: 'SUCCESS', ResourceModel: JSON.stringify(live) };
       }
       // Two missing actions were refused on the first call, which changes nothing.
-      if ((missing?.length ?? 0) > 1 || Date.now() - start >= SECOND_CALL_BOUND_MS) throw error;
+      if ((missing?.length ?? 0) > 1 || Date.now() - start + POLL_MS > SECOND_CALL_BOUND_MS)
+        throw error;
       if (enclosingDeadlineRemainingMs() <= POLL_MS) throw error;
       if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `The update of ${logicalId}`))) {
         throw error;
