@@ -7,16 +7,21 @@ import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js
 import type { DriftOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
-import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import {
+  ObservedCapture,
+  pruneMembersSiblingsStoppedWriting,
+} from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../src/deployment/sibling-redacted-baselines.js';
-import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
+import {
+  REDACTED_SIBLING_SPECS,
+  withoutRedactedSiblingMembers,
+} from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import {
   SIBLING_WRITE_PAIRS,
   siblingOwnedRevertDesired,
 } from '../../../src/provisioning/sibling-owned-members.js';
 import { hasUnexplainedMember } from '../../../src/provisioning/sibling-owned-members/unexplained-members.js';
-import { settleUnseenSiblings } from '../../../src/deployment/unseen-sibling-baselines.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -157,7 +162,7 @@ const CASES: Record<string, PairCase> = {
   },
   'AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress': sgRule(
     {},
-    { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '10.0.0.0/8' }
+    { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, SourceSecurityGroupId: 'sg-2' }
   ),
   'AWS::EC2::SecurityGroupEgress|AWS::EC2::SecurityGroup|SecurityGroupEgress': sgRule(
     {},
@@ -183,8 +188,29 @@ const KEPT: Record<string, string> = {
 const keyOf = (p: { child: string; parent: string; key: string }): string =>
   `${p.child}|${p.parent}|${p.key}`;
 /** The live value is a number its scaler sets, not the recorded one. */
-const scales = (p: { verdict: string }): boolean =>
-  p.verdict === 'live-owned';
+const SCALED = [
+  'AWS::ApplicationAutoScaling::ScalableTarget (appstream:fleet:DesiredCapacity)|AWS::AppStream::Fleet|ComputeCapacity.DesiredInstances',
+  'AWS::ApplicationAutoScaling::ScalableTarget (cassandra:table:ReadCapacityUnits)|AWS::Cassandra::Table|BillingMode.ProvisionedThroughput.ReadCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (cassandra:table:WriteCapacityUnits)|AWS::Cassandra::Table|BillingMode.ProvisionedThroughput.WriteCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (dynamodb:index:ReadCapacityUnits)|AWS::DynamoDB::Table|GlobalSecondaryIndexes[IndexName].ProvisionedThroughput.ReadCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (dynamodb:index:WriteCapacityUnits)|AWS::DynamoDB::Table|GlobalSecondaryIndexes[IndexName].ProvisionedThroughput.WriteCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (dynamodb:table:ReadCapacityUnits)|AWS::DynamoDB::Table|ProvisionedThroughput.ReadCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (dynamodb:table:WriteCapacityUnits)|AWS::DynamoDB::Table|ProvisionedThroughput.WriteCapacityUnits',
+  'AWS::ApplicationAutoScaling::ScalableTarget (ec2:spot-fleet-request:TargetCapacity)|AWS::EC2::SpotFleet|SpotFleetRequestConfigData.TargetCapacity',
+  'AWS::ApplicationAutoScaling::ScalableTarget (ecs:service:DesiredCount)|AWS::ECS::Service|DesiredCount',
+  'AWS::ApplicationAutoScaling::ScalableTarget (elasticache:cache-cluster:Nodes)|AWS::ElastiCache::CacheCluster|NumCacheNodes',
+  'AWS::ApplicationAutoScaling::ScalableTarget (elasticache:replication-group:NodeGroups)|AWS::ElastiCache::ReplicationGroup|NumNodeGroups',
+  'AWS::ApplicationAutoScaling::ScalableTarget (elasticache:replication-group:Replicas)|AWS::ElastiCache::ReplicationGroup|ReplicasPerNodeGroup',
+  'AWS::ApplicationAutoScaling::ScalableTarget (elasticmapreduce:instancegroup:InstanceCount)|AWS::EMR::InstanceGroupConfig|InstanceCount',
+  'AWS::ApplicationAutoScaling::ScalableTarget (kafka:broker-storage:VolumeSize)|AWS::MSK::Cluster|BrokerNodeGroupInfo.StorageInfo.EBSStorageInfo.VolumeSize',
+  'AWS::ApplicationAutoScaling::ScalableTarget (lambda:function:ProvisionedConcurrency)|AWS::Lambda::Alias|ProvisionedConcurrencyConfig.ProvisionedConcurrentExecutions',
+  'AWS::ApplicationAutoScaling::ScalableTarget (lambda:function:ProvisionedConcurrency)|AWS::Lambda::Version|ProvisionedConcurrencyConfig.ProvisionedConcurrentExecutions',
+  'AWS::ApplicationAutoScaling::ScalableTarget (sagemaker:inference-component:DesiredCopyCount)|AWS::SageMaker::InferenceComponent|RuntimeConfig.CopyCount',
+  'AWS::ApplicationAutoScaling::ScalableTarget (workspaces:workspacespool:DesiredUserSessions)|AWS::WorkSpaces::WorkspacesPool|Capacity.DesiredUserSessions',
+  'AWS::AutoScaling::ScalingPolicy|AWS::AutoScaling::AutoScalingGroup|DesiredCapacity',
+  'AWS::AutoScaling::ScheduledAction|AWS::AutoScaling::AutoScalingGroup|DesiredCapacity / MinSize / MaxSize',
+  'AWS::ECS::CapacityProvider|AWS::AutoScaling::AutoScalingGroup|DesiredCapacity',
+];
 
 function put(path: string, value: unknown): Bag {
   return path
@@ -292,12 +318,12 @@ describe('population', () => {
   it('gives every pair whose child writes into a parent a verdict', () => {
     const pairs = SIBLING_WRITE_PAIRS.filter((p) => p.verdict !== 'none');
     const undecided = pairs
-      .filter((p) => !(keyOf(p) in CASES) && !(keyOf(p) in KEPT) && !scales(p))
+      .filter((p) => !(keyOf(p) in CASES) && !(keyOf(p) in KEPT) && !SCALED.includes(keyOf(p)))
       .map(keyOf);
     expect(undecided).toEqual([]);
     expect(REDACTED_SIBLING_SPECS.map(keyOf).sort()).toEqual(Object.keys(CASES).sort());
     const known = new Set(pairs.map(keyOf));
-    expect([...Object.keys(CASES), ...Object.keys(KEPT)].filter((k) => !known.has(k))).toEqual([]);
+    expect([...Object.keys(CASES), ...Object.keys(KEPT), ...SCALED].filter((k) => !known.has(k))).toEqual([]);
   });
 
   it('has one writer of state.json, the one that applies the rule', () => {
@@ -620,11 +646,59 @@ describe('members a sibling may own only by part of its record', () => {
       expect(desired).toEqual({ Policy: { Statement: [mine, secret] } });
     });
 
+    it('stores a policy recorded as JSON text as JSON text', () => {
+      const s2 = scenario('AWS::Events::EventBusPolicy|AWS::Events::EventBus|Policy', REFERENCE);
+      const parent = {
+        ...s2.parent({ Policy: JSON.stringify({ Statement: [mine, secret] }) }),
+        properties: { Policy: { Statement: [mine] } },
+      };
+      const child = { ...s2.child, properties: { EventBusName: PARENT, StatementId: 'sib', Condition: REFERENCE } };
+      const stored = resourcesWithoutRedactedSiblingMembers({ Parent: parent, Child: child })['Parent']!;
+      expect(stored.observedProperties).toEqual({ Policy: JSON.stringify({ Statement: [mine] }) });
+    });
+
     it('leaves the whole policy out when the statement id is hidden', async () => {
       const c = bus('***', [mine, secret]);
       expect(c.stored()).toEqual({});
       expect(await c.reported({ Statement: [mine] })).toEqual([]);
     });
+  });
+
+  it('leaves a moved rule out of a readback the provider did not filter', () => {
+    const own = { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '10.0.0.0/8' };
+    const at = (port: number, CidrIp: string) => ({ IpProtocol: 'tcp', FromPort: port, ToPort: port, CidrIp });
+    const s = scenario('AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress', REFERENCE);
+    const context = { ccApiRead: true, siblings: { Child: s.child } } as never;
+    const kept = withoutRedactedSiblingMembers(
+      s.parentType,
+      s.parentId,
+      { SecurityGroupIngress: [own, at(443, '192.0.2.1/32'), at(9443, '198.51.100.7/32')] },
+      {},
+      { Child: s.child },
+      { previous: { SecurityGroupIngress: [own] }, context }
+    );
+    expect(kept).toEqual({ SecurityGroupIngress: [own] });
+  });
+
+  it("leaves a moved rule out of the baseline a deploy's own capture installs", async () => {
+    const s = scenario('AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress', REFERENCE);
+    const moved = { IpProtocol: 'tcp', FromPort: 9443, ToPort: 9443, CidrIp: '198.51.100.7/32' };
+    const capture = new ObservedCapture({
+      logger: { debug: () => {}, warn: () => {} },
+      options: { captureObservedState: true, dryRun: false },
+      resolver: {} as never,
+      providerRegistry: {} as never,
+      printingSecretsFor: () => undefined,
+      fingerprintNoEchoValues: () => undefined,
+      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+    });
+    const live = { readCurrentState: async () => ({ SecurityGroupIngress: [moved] }) };
+    const context = { afterOwnWrite: true, siblings: { Child: s.child } } as never;
+    capture.kickOffObservedCapture(live as never, 'Parent', PARENT, s.parentType, {}, context);
+    const { observedProperties: _none, ...bare } = s.parent({}, true);
+    const next: Record<string, ResourceState> = { Parent: bare };
+    await capture.drainObservedCaptures(next, {});
+    expect(next['Parent']!.observedProperties).toEqual({ SecurityGroupIngress: [] });
   });
 
   it('puts a live member back into a desired bag that lost its container', () => {
@@ -715,6 +789,37 @@ describe('records a state no longer lists', () => {
     expect(s.leaks(saved)).toBe(false);
   });
 
+  it('heals an IAM baseline from a record of another region, and no regional one', async () => {
+    const save = async (pairOf: string) => {
+      const s = scenario(pairOf, REFERENCE);
+      const other = stateOf('Other', { Child: s.child });
+      const { backend, saved } = backendOver({ 'cdkd/Other/eu-west-1/state.json': other });
+      await backend.getState('Other', 'eu-west-1', { readOnly: true });
+      await backend.saveState('S', 'us-east-1', stateOf('S', { Parent: s.parent(s.live) }));
+      return s.leaks(saved);
+    };
+    expect(await save('AWS::IAM::RolePolicy|AWS::IAM::Role|Policies')).toBe(false);
+    expect(await save(pair)).toBe(true);
+  });
+
+  it('do not take a member the parent now declares', async () => {
+    const live = [{ PolicyName: 'sib', PolicyDocument: { Sid: 'readable' } }];
+    const s = scenario('AWS::IAM::RolePolicy|AWS::IAM::Role|Policies', REFERENCE);
+    const parent = { ...s.parent({ Policies: live }), properties: { Policies: live } };
+    const next = { Parent: parent };
+    pruneMembersSiblingsStoppedWriting({ Parent: s.parent(s.clean), Child: s.child }, next);
+    expect(next.Parent.observedProperties).toEqual({ Policies: live });
+    const state = stateOf('S', { Parent: s.parent(s.clean), Child: s.child });
+    const { backend, saved } = backendOver({ 'cdkd/S/us-east-1/state.json': state });
+    await backend.getState('S', 'us-east-1');
+    await backend.saveState('S', 'us-east-1', stateOf('S', next));
+    expect(saved[0]!.resources['Parent']!.observedProperties).toEqual({ Policies: live });
+    // While the separate record still exists, the member may be its own.
+    expect(
+      s.leaks(resourcesWithoutRedactedSiblingMembers({ Parent: { ...parent, observedProperties: s.live }, Child: s.child }))
+    ).toBe(false);
+  });
+
   it.each(['orphans', 'supersededResources'] as const)('are siblings when kept in %s', (list) => {
     const s = scenario(pair, REFERENCE);
     const context = buildReadCurrentStateContext(
@@ -725,67 +830,17 @@ describe('records a state no longer lists', () => {
   });
 });
 
-describe("a deploy's own capture", () => {
-  const pair = 'AWS::SNS::Subscription|AWS::SNS::Topic|Subscription';
-  const settle = async (
-    state: Record<string, ResourceState>,
-    before: Record<string, ResourceState>,
-    other: Record<string, ResourceState> | Error
-  ) => {
-    const listStacks = vi.fn(async () => [
-      { stackName: 'S', region: 'us-east-1' },
-      { stackName: 'Other', region: 'us-east-1' },
-    ]);
-    const getState = vi.fn(async () => {
-      if (other instanceof Error) throw other;
-      return { state: { resources: other }, etag: 'e' };
-    });
-    const warn = vi.fn();
-    const resources = { ...state };
-    await settleUnseenSiblings({
-      stateBackend: { listStacks, getState } as never,
-      logger: { warn },
-      stackName: 'S',
-      region: 'us-east-1',
-      state: { resources },
-      before: new Map(Object.entries(before).map(([id, r]) => [id, r.observedProperties])),
-    });
-    return { resources, warn, reads: listStacks.mock.calls.length + getState.mock.calls.length };
-  };
-
-  it('reads no other stack when every member is explained or nothing was captured', async () => {
-    const s = scenario(pair, 'plain');
-    const own = { ...s.child, properties: s.child.properties };
-    const declared = { ...s.parent(s.clean), properties: s.clean };
-    const live = { ...s.parent(put(s.key, [s.stranger, { Protocol: 'https', Endpoint: 'plain' }])), properties: s.clean };
-    expect((await settle({ Parent: declared }, {}, {})).reads).toBe(0);
-    expect((await settle({ Parent: live, Child: own }, {}, {})).reads).toBe(0);
-    const old = s.parent(s.live);
-    expect((await settle({ Parent: old }, { Parent: old }, {})).reads).toBe(0);
-  });
-
-  it('leaves out a member that may be the secret of another stack', async () => {
-    const s = scenario(pair, REFERENCE);
-    const { resources, reads } = await settle({ Parent: s.parent(s.live) }, {}, { Child: s.child });
-    expect(reads).toBe(2);
-    expect(s.leaks(resources)).toBe(false);
-    expect(resources['Parent']!.observedProperties).toEqual(s.clean);
-  });
-
-  it('stores no baseline, and says so, when the other stack cannot be read', async () => {
-    const s = scenario(pair, REFERENCE);
-    const { resources, warn } = await settle({ Parent: s.parent(s.live) }, {}, new Error('denied'));
-    expect(resources['Parent']).toMatchObject({ observedCaptureMissed: true });
-    expect(resources['Parent']).not.toHaveProperty('observedProperties');
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(s.leaks(warn.mock.calls)).toBe(false);
-  });
-
+describe('a readback no known record explains', () => {
   it.each(Object.keys(CASES))('finds the member of an unknown sibling unexplained: %s', (key) => {
     const s = scenario(key, REFERENCE);
     const known = (siblings: Record<string, ResourceState>) =>
       hasUnexplainedMember(s.parentType, s.parentId, s.live, { ...s.properties, ...s.clean }, siblings);
     expect(known({})).toBe(true);
     expect(known({ Child: s.child })).toBe(false);
+  });
+
+  it('is not a bucket with the event bridge flag off', () => {
+    const live = { NotificationConfiguration: { EventBridgeConfiguration: { EventBridgeEnabled: false } } };
+    expect(hasUnexplainedMember('AWS::S3::Bucket', 'b', live, {}, {})).toBe(false);
   });
 });

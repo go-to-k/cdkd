@@ -91,8 +91,23 @@ describe('state refresh-observed', () => {
     unreadable = ['Other'];
     const counts = await refresh();
     expect(counts).toMatchObject({ refreshed: 0, failed: 1 });
+    expect(said()).toContain('cdkd state refresh-observed S');
     expect(JSON.stringify(saves)).not.toContain(SECRET);
     expect(said()).not.toContain(SECRET);
+  });
+
+  it('leaves out the member another stack hides, when the provider does not', async () => {
+    expect(await refresh()).toMatchObject({ refreshed: 1 });
+    expect(saves.at(-1)!.resources['Topic']!.observedProperties).toEqual({ Subscription: [OWN] });
+  });
+
+  it('keeps an earlier baseline that is explained, and does not fail for it', async () => {
+    unreadable = ['Other'];
+    const baseline = { Subscription: [OWN] };
+    stacks['S'] = stack('S', { Topic: topic(baseline) });
+    expect(await refresh()).toMatchObject({ refreshed: 0, failed: 0 });
+    expect(said()).toContain('its earlier baseline was kept');
+    for (const saved of saves) expect(saved.resources['Topic']!.observedProperties).toEqual(baseline);
   });
 
   it('passes the other stack to the read', async () => {

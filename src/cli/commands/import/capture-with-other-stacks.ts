@@ -8,6 +8,8 @@ import {
   type CrossStackWriters,
   NO_CROSS_STACK_WRITERS,
   loadCrossStackWriters,
+  unreadableStacksFor,
+  unreadableStacksRemedy,
 } from '../drift/cross-stack-writers.js';
 import type { StackState } from '../../../types/state.js';
 import {
@@ -45,20 +47,20 @@ export async function captureOptionsFor(
 ): Promise<ObservedCaptureOptions & { refused: ReadonlySet<string> }> {
   const { stateBackend, logger, stackName, region } = stack;
   let others: CrossStackWriters = NO_CROSS_STACK_WRITERS;
-  let unread: string | undefined;
+  let failure: string | undefined;
   try {
     others = await loadCrossStackWriters(stateBackend, stackName, region, state);
-    if (others.unreadableWriterStacks.length > 0) unread = others.unreadableWriterStacks.join(', ');
   } catch (err) {
-    unread = describeAwsFailure(err).summary;
+    failure = describeAwsFailure(err).summary;
   }
   const refused = new Set<string>();
   return {
     siblings: others.siblings,
     refused,
     refuses: (logicalId, readback) => {
-      if (!childrenFollow && unread === undefined) return false;
       const record = state.resources[logicalId]!;
+      const unread = failure ?? unreadableStacksFor(others, record.resourceType).join(', ');
+      if (!childrenFollow && unread === '') return false;
       const open = hasUnexplainedMember(
         record.resourceType,
         record.physicalId,
@@ -70,7 +72,7 @@ export async function captureOptionsFor(
       refused.add(logicalId);
       if (!childrenFollow) {
         logger.warn(
-          safeMsg`${logicalId} (${record.resourceType}): AWS holds a member this stack does not record, and the state of the region's other stacks could not be read (${unread ?? ''}), so no drift baseline was stored: the member may be a secret of another stack.`
+          safeMsg`${logicalId} (${record.resourceType}): AWS holds a member this stack does not record, and the state of the region's other stacks could not be read (${unread}), so no drift baseline was stored: the member may be a secret of another stack. ${unreadableStacksRemedy(stackName)}`
         );
       }
       return true;

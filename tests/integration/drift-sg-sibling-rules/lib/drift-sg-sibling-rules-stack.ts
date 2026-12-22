@@ -50,6 +50,10 @@ export class DriftSgSiblingRulesStack extends cdk.Stack {
     const d = new ec2.CfnSecurityGroup(this, 'SgD', {
       groupDescription: 'cdkd 8931 group D',
       vpcId: vpc.vpcId,
+      // Drift skips the ingress of a group that declares none and was recorded with none.
+      securityGroupIngress: [
+        { ipProtocol: 'tcp', fromPort: 22, toPort: 22, cidrIp: '10.1.0.0/16' },
+      ],
     });
     const secretAddress = `{{resolve:secretsmanager:${process.env.CDKD_TEST_RULE_SECRET ?? 'unset'}:SecretString}}`;
     const secretRule = { groupId: d.attrGroupId, ipProtocol: 'tcp', cidrIp: secretAddress };

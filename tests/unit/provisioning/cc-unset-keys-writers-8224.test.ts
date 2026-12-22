@@ -41,8 +41,6 @@ const LEAVES: Readonly<Record<string, string>> = {
   'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
   'src/deployment/secret-redaction/redact-state/scrub-record.ts':
     'redacts the same bag at persist; keys unchanged',
-  'src/deployment/unseen-sibling-baselines.ts':
-    'drops a baseline that may hold the secret of another stack AND its key list',
   'src/deployment/sibling-redacted-baselines.ts':
     'takes members a redacted sibling may own out of the same bag; a dropped key stays unset to this record',
   'src/deployment/secret-redaction/stored-reference-positions.ts':

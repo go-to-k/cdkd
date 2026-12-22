@@ -253,8 +253,14 @@ describe.each([
     use([INLINE, SIBLING, { ...SIBLING, cidr: OLD_SECRET }]);
     const { code, text } = await drift('--accept', '--yes');
     expect(code).toBe(0);
-    expect(text).toContain('192.0.2.9/32');
     expect(text).not.toMatch(/198\.51\.100\./);
+    if (id === undefined) {
+      // Without the id the sibling's rule may be on any port, another rule on its own or not.
+      expect(text).toContain('SecurityGroupIngress is compared only in part');
+      expect(saveState).not.toHaveBeenCalled();
+      return;
+    }
+    expect(text).toContain('192.0.2.9/32');
     const saved = JSON.stringify(saveState.mock.calls[0]![2]);
     expect(saved).toContain('192.0.2.9/32');
     expect(saved).not.toMatch(/198\.51\.100\./);
@@ -398,6 +404,37 @@ describe('reading the group', () => {
     }
   });
 
+  it('leaves out a moved sibling while another rule holds its old port and no id is known', async () => {
+    live = [INLINE, ADDED, moved];
+    listingError = new Error('denied');
+    const previous = { driftBaseline: { SecurityGroupIngress: [cfn(INLINE)] } };
+    expect((await read({}, previous))['SecurityGroupIngress']).toEqual([cfn(INLINE)]);
+  });
+
+  it('does not trust an id when only the hidden description differs between the two reads', async () => {
+    const described = (Description: string, cidr: string) => ({
+      IpProtocol: 'tcp',
+      FromPort: 443,
+      ToPort: 443,
+      IpRanges: [{ CidrIp: cidr, Description }],
+    });
+    mockEc2Send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeSecurityGroupRulesCommand'
+        ? {
+            SecurityGroupRules: [
+              { SecurityGroupRuleId: RULE_ID, GroupId: GROUP, IsEgress: false, IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIpv4: '192.0.2.2/32', Description: 'SECRET-TEXT' },
+            ],
+          }
+        : {
+            SecurityGroups: [
+              { GroupId: GROUP, IpPermissions: [described('SECRET-TEXT', '192.0.2.1/32'), described('other', '192.0.2.2/32')], IpPermissionsEgress: [] },
+            ],
+          }
+    );
+    const properties = { ...cfn(SIBLING), CidrIp: '192.0.2.1/32', Description: HIDDEN, GroupId: GROUP };
+    expect(JSON.stringify(await read({ properties }))).not.toContain('SECRET-TEXT');
+  });
+
   it('does not trust an id whose rule changed after the group was read', async () => {
     live = [INLINE, SIBLING];
     mockEc2Send.mockImplementation(async (cmd: Parameters<typeof ec2>[0]) => {
@@ -467,7 +504,7 @@ describe('a rule the state keeps only as an orphan', () => {
   it('is not printed, stored or revoked', async () => {
     live = [INLINE, SIBLING, { id: 'sgr-0d', port: 8443, cidr: '192.0.2.9/32' }];
     mockGetState.mockImplementation(async () => {
-      const state = record([INLINE], HIDDEN, undefined);
+      const state = record([INLINE], HIDDEN, RULE_ID);
       const { Group, Rule } = state.resources;
       const orphans = [{ logicalId: 'Rule', orphanedAt: 0, state: Rule! }];
       return { state: { ...state, resources: { Group: Group! }, orphans }, etag: '"e"' };
@@ -510,5 +547,127 @@ describe('a property an earlier deploy left unsettled', () => {
     const { code, text } = await drift();
     expect(text).not.toContain(endpoint);
     expect(code).toBe(0);
+  });
+});
+
+describe('the shapes EC2 returns, beside an ingress and an egress rule that hold a reference', () => {
+  const OWNER = '123456789012';
+  const REFERENCE = '{{resolve:secretsmanager:s:SecretString}}';
+  const EGRESS_ID = 'sgr-0123456789abcdef1';
+  const ADDED_CIDR = '10.9.0.0/16';
+  const own = { IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: '10.1.0.0/16' };
+  const allOut = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
+
+  const listed = (id: string, IsEgress: boolean, port: number, CidrIpv4: string) => ({
+    SecurityGroupRuleId: id,
+    GroupId: GROUP,
+    GroupOwnerId: OWNER,
+    IsEgress,
+    IpProtocol: port === -1 ? '-1' : 'tcp',
+    FromPort: port,
+    ToPort: port,
+    CidrIpv4,
+    Tags: [],
+    SecurityGroupRuleArn: `arn:aws:ec2:us-east-1:${OWNER}:security-group-rule/${id}`,
+  });
+  const permission = (port: number, ...cidrs: string[]) => ({
+    IpProtocol: port === -1 ? '-1' : 'tcp',
+    ...(port !== -1 && { FromPort: port, ToPort: port }),
+    UserIdGroupPairs: [],
+    IpRanges: cidrs.map((CidrIp) => ({ CidrIp })),
+    Ipv6Ranges: [],
+    PrefixListIds: [],
+  });
+  const run = async (declares: boolean, added: boolean) => {
+    const extra = added ? [ADDED_CIDR] : [];
+    mockEc2Send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
+      cmd.constructor.name === 'DescribeSecurityGroupRulesCommand'
+        ? {
+            SecurityGroupRules: [
+              ...(declares ? [listed('sgr-0a', false, 22, own.CidrIp)] : []),
+              ...extra.map((cidr) => listed('sgr-0b', false, 6443, cidr)),
+              listed(EGRESS_ID, true, 7443, SECRET),
+              listed('sgr-0c', true, -1, '0.0.0.0/0'),
+              listed(RULE_ID, false, 6443, SECRET),
+            ],
+          }
+        : {
+            SecurityGroups: [
+              {
+                GroupId: GROUP,
+                GroupName: 'A',
+                Description: 'A',
+                OwnerId: OWNER,
+                VpcId: 'vpc-1',
+                SecurityGroupArn: `arn:aws:ec2:us-east-1:${OWNER}:security-group/${GROUP}`,
+                IpPermissions: [
+                  ...(declares ? [permission(22, own.CidrIp)] : []),
+                  permission(6443, SECRET, ...extra),
+                ],
+                IpPermissionsEgress: [permission(-1, '0.0.0.0/0'), permission(7443, SECRET)],
+              },
+            ],
+          }
+    );
+    const provider = new EC2Provider();
+    // Cloud Control, not this provider, reads an egress rule.
+    const viaCloudControl = {
+      readCurrentState: async (_p: string, _l: string, _t: string, recorded: object) => ({
+        ...recorded,
+        CidrIp: SECRET,
+      }),
+    };
+    providerOf.mockImplementation((type: string) =>
+      type === 'AWS::EC2::SecurityGroupEgress' ? viaCloudControl : provider
+    );
+    const state = record([], REFERENCE, RULE_ID);
+    const group = state.resources['Group']!;
+    const inline = declares ? [own] : [];
+    group.properties = {
+      GroupDescription: 'A',
+      VpcId: 'vpc-1',
+      ...(declares && { SecurityGroupIngress: inline }),
+    };
+    group.observedProperties = {
+      ...group.observedProperties,
+      SecurityGroupIngress: inline,
+      SecurityGroupEgress: [allOut],
+    };
+    const separate = (kind: string, port: number, Id: string) =>
+      ({
+        physicalId: `${GROUP}|tcp|${port}|${port}`,
+        resourceType: `AWS::EC2::SecurityGroup${kind}`,
+        properties: { GroupId: GROUP, IpProtocol: 'tcp', FromPort: port, ToPort: port, CidrIp: REFERENCE },
+        attributes: { Id },
+      }) as unknown as ResourceState;
+    state.resources = {
+      Group: group,
+      SecretIngress: separate('Ingress', 6443, RULE_ID),
+      SecretEgress: separate('Egress', 7443, EGRESS_ID),
+    };
+    mockGetState.mockImplementation(async () => ({ state, etag: '"e"' }));
+    const result = await drift();
+    expect(result.text).not.toContain(SECRET);
+    return result;
+  };
+  const LIMITED = 'SecurityGroupIngress is compared only in part';
+
+  it('reports a rule added to a group that declares ingress', async () => {
+    const clean = await run(true, false);
+    expect(clean.code).toBe(0);
+    expect(clean.text).not.toContain('only in part');
+    const { code, text } = await run(true, true);
+    expect(code).toBe(1);
+    expect(text).toContain(ADDED_CIDR);
+  });
+
+  it('names the sibling when the group declares no ingress, which drift does not compare', async () => {
+    const clean = await run(false, false);
+    expect(clean.code).toBe(0);
+    expect(clean.text).not.toContain('only in part');
+    const { code, text } = await run(false, true);
+    expect(code).toBe(0);
+    expect(text).toContain(LIMITED);
+    expect(text).toMatch(/compared only in part — SecretIngress/);
   });
 });

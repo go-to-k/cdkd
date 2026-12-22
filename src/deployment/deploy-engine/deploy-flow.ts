@@ -55,7 +55,6 @@ import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
-import { baselinesOf, settleUnseenSiblings } from '../unseen-sibling-baselines.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import {
@@ -560,14 +559,6 @@ export async function doDeployWithPrefetch(
       // Best-effort: never block the save.
     }
     await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources);
-    await settleUnseenSiblings({
-      stateBackend: engine.stateBackend,
-      logger: engine.logger,
-      stackName,
-      region: engine.stackRegion,
-      state: newState,
-      before: baselinesOf(currentState.resources),
-    });
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,

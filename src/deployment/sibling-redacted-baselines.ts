@@ -6,13 +6,18 @@ import type { ResourceState, StackState } from '../types/state.js';
 import { leavesInOrderOf } from './secret-redaction/off-template-echo.js';
 import { carryRedactionMarks } from './secret-redaction/pairs.js';
 
+/** A stack of any region may write onto a resource of these services. */
+export const isGlobalType = (resourceType: string): boolean =>
+  /^AWS::(IAM|Route53)::/.test(resourceType);
+
 type Siblings = ReturnType<typeof redactedSiblingsAmong>;
 
 export function recordWithoutRedactedSiblingMembers(
   record: ResourceState,
-  siblings: Parameters<typeof storedBaselineWithoutRedactedSiblings>[1]
+  siblings: Parameters<typeof storedBaselineWithoutRedactedSiblings>[1],
+  read?: Parameters<typeof storedBaselineWithoutRedactedSiblings>[2]
 ): ResourceState {
-  const observed = storedBaselineWithoutRedactedSiblings(record, siblings);
+  const observed = storedBaselineWithoutRedactedSiblings(record, siblings, read);
   if (observed === undefined) return record;
   const next: ResourceState = {
     ...record,

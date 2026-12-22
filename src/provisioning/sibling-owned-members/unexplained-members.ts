@@ -18,6 +18,8 @@ type Bag = Record<string, unknown>;
 const isEmpty = (value: unknown): boolean =>
   value == null ||
   value === '' ||
+  // An S3 bucket with no notification reads back a disabled EventBridge flag.
+  value === false ||
   (Array.isArray(value) && value.length === 0) ||
   (isPlainRecord(value) && Object.values(value).every(isEmpty));
 

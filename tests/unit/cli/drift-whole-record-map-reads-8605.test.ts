@@ -50,8 +50,8 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     why: 'own-stack custom resources by dependency edge; other stacks are checked beside it through crossStackWriters',
   },
   'src/cli/commands/drift/cross-stack-writers.ts#createCrossStackWriterLoader#state.resources': {
-    count: 1,
-    why: 'whether the stack holds a type some writer can write into (the loader gate)',
+    count: 2,
+    why: 'whether the stack holds a type some writer can write into (the loader gate), and whether it holds a type of a global service',
   },
   'src/cli/commands/drift/cross-stack-writers.ts#loadCrossStackWriters#state.resources': {
     count: 1,

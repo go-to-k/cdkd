@@ -1,7 +1,10 @@
 import {
   type CrossStackWriterLoader,
   NO_CROSS_STACK_WRITERS,
+  unreadableStacksFor,
+  unreadableStacksRemedy,
 } from '../drift/cross-stack-writers.js';
+import { recordWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { hasUnexplainedMember } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -257,12 +260,17 @@ export async function refreshObservedForStack(
             return;
           }
           try {
+            const readContext = buildReadCurrentStateContext(
+              state,
+              logicalId,
+              otherStacks.siblings
+            );
             const observed = await provider.readCurrentState(
               resource.physicalId,
               logicalId,
               resource.resourceType,
               resource.properties ?? {},
-              buildReadCurrentStateContext(state, logicalId, otherStacks.siblings)
+              readContext
             );
             if (observed === undefined) {
               unsupported++;
@@ -278,21 +286,24 @@ export async function refreshObservedForStack(
               );
               return;
             }
-            if (
-              otherStacks.unreadableWriterStacks.length > 0 &&
+            const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
+            const unexplained = (bag: Record<string, unknown>): boolean =>
               hasUnexplainedMember(
                 resource.resourceType,
                 resource.physicalId,
-                observed,
+                bag,
                 resource.properties,
-                buildReadCurrentStateContext(state, logicalId, otherStacks.siblings).siblings ?? {}
-              )
-            ) {
-              failed++;
+                readContext.siblings ?? {}
+              );
+            if (unreadable.length > 0 && unexplained(observed)) {
+              const previous = resource.observedProperties;
+              const kept = previous !== undefined && !unexplained(previous);
+              if (!kept) failed++;
               logger.warn(
-                safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
-                  safeMsg`(${displayIdent(resource.resourceType)}): not refreshed — AWS holds a member this stack does not record, ` +
-                  safeMsg`and the state of ${otherStacks.unreadableWriterStacks.join(', ')} could not be read, so it may be a secret of that stack.`
+                safeMsg`  ${kept ? '!' : '✗'} ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                  safeMsg`(${displayIdent(resource.resourceType)}): not refreshed${kept ? ', its earlier baseline was kept' : ''} — AWS holds a member this stack does not record, ` +
+                  safeMsg`and the state of ${unreadable.join(', ')} could not be read, so it may be a secret of that stack. ` +
+                  safeMsg`${unreadableStacksRemedy(stackName)}`
               );
               return;
             }
@@ -333,6 +344,7 @@ export async function refreshObservedForStack(
               publicTokens: new Set([region, stackName]),
               provenPublic: (token) => provenPublicValue(publicSsmProof, token),
             });
+            const previous = resource.observedProperties;
             resource.observedProperties = redactForState(echoes.bag, {
               provenance: 'state-baseline',
               secrets: publicSsmProof,
@@ -340,6 +352,14 @@ export async function refreshObservedForStack(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
+            // Not every provider leaves a sibling's member out.
+            Object.assign(
+              resource,
+              recordWithoutRedactedSiblingMembers(resource, readContext.siblings ?? {}, {
+                previous,
+                context: readContext,
+              })
+            );
             stampCcUnsetKeysAtCapture(resource, provider, routedTo);
             // Clear BOTH fields, only after a capture: a marker without its reason is re-stamped
             // by the next deploy.

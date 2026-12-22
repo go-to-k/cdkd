@@ -310,7 +310,6 @@ function sgRuleLists(
   ): CfnSgRule[] =>
     withoutUndecidedSiblingSgRules(
       key,
-      listed,
       withoutSiblingOwnedSgRules(listed, owned(direction), direction),
       physicalId,
       sg.GroupName,

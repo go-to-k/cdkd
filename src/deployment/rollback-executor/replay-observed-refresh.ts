@@ -106,7 +106,11 @@ export async function withRefreshedObservedBaseline(
     record.physicalId,
     observed,
     refresh.desiredProps,
-    readContext.siblings
+    readContext.siblings,
+    {
+      previous: record.observedProperties,
+      context: { ...readContext, afterOwnWrite: true },
+    }
   );
   // Only a completed forward op's bag is evidence AWS holds a key; a failed op's attempted bag is
   // not.

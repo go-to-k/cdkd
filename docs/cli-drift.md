@@ -429,21 +429,28 @@ When state holds such a resource's value redacted (`***` or a
 then leaves out every member that may be that resource's: the member is not
 printed, not recorded in the other resource's snapshot, and not removed by
 `--revert`. The run prints which resource limits the comparison. A
-member that cannot be that resource's (a rule on another port, a policy of
-another name) is still compared. A security-group rule recorded with its
-`sgr-` id is told apart by that id, so a rule someone adds on the same protocol
-and ports is still reported. `--accept` warns and does not record it, and
+member that cannot be that resource's (a rule with another kind of peer, a
+policy of another name) is still compared. A security-group rule recorded with its
+`sgr-` id is told apart by that id where the read can list the group's rule ids, so a rule someone adds on the same protocol
+and ports is still reported, unless the group declares no rule of that
+direction and [its snapshot holds none](cli-drift-not-compared.md#keys-recorded-empty);
+the run then names the resource that limits the comparison. `--accept` warns and does not record it, and
 `--revert` keeps it, says so and exits `2`: declare the rule on the group, or
 revoke it yourself. A snapshot an older cdkd wrote with such a value is cleaned
 by the next command that writes the stack's state, and drift does not print the
 value meanwhile.
 
 `cdkd drift`, `cdkd state refresh-observed` and `cdkd import` read the state of
-the region's other stacks, so they also recognize a redacted resource there.
-`cdkd deploy` reads it only when a resource it snapshots holds a member that
-nothing in its own stack explains. When another stack's state cannot be read,
-such a resource gets no new snapshot, and the command says so. A redacted
-resource in another region or another state bucket is not recognized.
+the region's other stacks, and for IAM and Route 53 resources those of every
+region, so they also recognize a redacted resource there.
+When another stack's state cannot be read, a resource holding a member that
+nothing explains gets no new snapshot (`refresh-observed` keeps the earlier
+one), and the command says so and how to go on. `cdkd deploy` does not read other
+stacks, so the snapshot it takes can still hold such a value of a resource in
+another stack ([#8941](https://github.com/go-to-k/cdkd/issues/8941)); run
+`cdkd state refresh-observed` after the deploy to remove it. A redacted
+resource in another region (IAM and Route 53 excepted) or another state bucket
+is not recognized.
 
 ### Writers in other stacks
 

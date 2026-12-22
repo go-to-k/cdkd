@@ -283,7 +283,7 @@ run_drift --revert -y
 expect_drift_rc 2 "Phase 2b (--revert)"
 grep -qF 'so it was kept' "${DRIFT_LOG}" \
   || { echo "FAIL: Phase 2b: --revert does not say it kept the added rule" >&2; exit 1; }
-expect_ports "SgD ingress (after --revert)" "$(ports "${GROUP_D}" IpPermissions)" "6443"
+expect_ports "SgD ingress (after --revert)" "$(ports "${GROUP_D}" IpPermissions)" "22 6443"
 assert_secret_rules_live "after --revert"
 assert_state_clean "after --revert"
 # Revoking succeeds only while the added rule is still there.

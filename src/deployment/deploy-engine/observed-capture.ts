@@ -71,7 +71,10 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
-import { redactedSiblingsAmong } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
+import {
+  redactedSiblingsAmong,
+  withoutRedactedSiblingMembers,
+} from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 
 /**
  * `fingerprintNoEchoValues` and `provenanceCapture` are getters because deploy() reassigns both
@@ -145,17 +148,31 @@ export class ObservedCapture {
     const missed = { value: false };
     const read = (): Promise<Record<string, unknown> | undefined> =>
       readCurrentState(physicalId, logicalId, resourceType, resolvedProps, context).then(
-        (observed) =>
-          observed === RESOURCE_NOT_FOUND
-            ? ((missed.value = true), undefined)
-            : maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
-              ? observed
-              : maskReadbackAtCoordinates(
-                  observed,
-                  maskAt.properties,
-                  maskAt.coordinates,
-                  resourceType
-                ),
+        (readback) => {
+          if (readback === RESOURCE_NOT_FOUND) {
+            missed.value = true;
+            return undefined;
+          }
+          // Now, not only at the save, which cannot tell a rule moved to another port.
+          const observed =
+            readback &&
+            withoutRedactedSiblingMembers(
+              resourceType,
+              physicalId,
+              readback,
+              resolvedProps,
+              context?.siblings,
+              { previous: context?.previousBaseline ?? context?.driftBaseline, context }
+            );
+          return maskAt === undefined || observed === undefined || maskAt.coordinates.length === 0
+            ? observed
+            : maskReadbackAtCoordinates(
+                observed,
+                maskAt.properties,
+                maskAt.coordinates,
+                resourceType
+              );
+        },
         (err: unknown) => {
           missed.value = true;
           const mask = createUnionSecretMasker([
@@ -493,7 +510,9 @@ export function pruneMembersSiblingsStoppedWriting(
   // A capture can hold the member of a redacted sibling this deploy then deleted.
   const healed = resourcesWithoutRedactedSiblingMembers(
     next,
-    redactedSiblingsAmong(Object.entries(previous))
+    redactedSiblingsAmong(
+      Object.entries(previous).map(([id, record]) => [id, record && { ...record, past: true }])
+    )
   );
   for (const [logicalId, record] of Object.entries(healed)) {
     if (record === next[logicalId]) continue;

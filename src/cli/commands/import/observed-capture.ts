@@ -166,7 +166,8 @@ export async function captureObservedForImportedResources(
                   resource.physicalId,
                   readback,
                   resource.properties,
-                  captureContext.siblings
+                  captureContext.siblings,
+                  { previous: resource.observedProperties, context: captureContext }
                 );
           if (
             observed !== undefined &&

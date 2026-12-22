@@ -104,15 +104,18 @@ export async function siblingIdOwnedSgRules(
     owned: { ingress: new Set(), egress: new Set() },
     decided: new Set(),
   };
+  // With the description, which may be the redacted part.
+  const listedAs = (rule: CfnSgRule, direction: SgDirection): string =>
+    JSON.stringify([sgRuleOwnershipIdentity(rule, direction), rule['Description'] ?? '']);
   const identitiesIn = (
     permissions: SecurityGroup['IpPermissions'],
     direction: SgDirection
-  ): Set<string | undefined> =>
+  ): Set<string> =>
     new Set(
       redacted.size === 0
         ? []
         : flattenIpPermissions(permissions ?? [], direction).map((rule) =>
-            sgRuleOwnershipIdentity(rule, direction)
+            listedAs(rule, direction)
           )
     );
   const readWithGroup = {
@@ -130,11 +133,14 @@ export async function siblingIdOwnedSgRules(
       (direction === 'egress' ? 'AWS::EC2::SecurityGroupEgress' : 'AWS::EC2::SecurityGroupIngress')
     )
       continue;
-    const identity = sgRuleOwnershipIdentity(cfnSgRuleOfDescribed(rule), direction);
+    const described = cfnSgRuleOfDescribed(rule);
+    const identity = sgRuleOwnershipIdentity(described, direction);
     if (identity === undefined) continue;
     out.owned[direction].add(identity);
     // The group was read before its rule list: a rule changed in between is not settled by its id.
-    if (!redacted.has(lid) || readWithGroup[direction].has(identity)) out.decided.add(lid);
+    if (!redacted.has(lid) || readWithGroup[direction].has(listedAs(described, direction))) {
+      out.decided.add(lid);
+    }
   }
   const listedIds = new Set(rules.map((rule) => rule.SecurityGroupRuleId));
   for (const [lid, { id, onThisGroup }] of redacted) {

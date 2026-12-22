@@ -1,3 +1,5 @@
+import { isGlobalType } from '../../../deployment/sibling-redacted-baselines.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { SIBLING_WRITE_PAIRS } from '../../../provisioning/sibling-owned-members.js';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
@@ -16,7 +18,21 @@ export interface CrossStackWriters {
    */
   siblings: Record<string, WriterRecord>;
   unreadableWriterStacks: string[];
+  /** Unreadable stacks of other regions: only a global service's record there matters here. */
+  unreadableElsewhere?: string[];
 }
+
+/** The unreadable stacks that may write onto a resource of this type. */
+export function unreadableStacksFor(writers: CrossStackWriters, resourceType: string): string[] {
+  return [
+    ...writers.unreadableWriterStacks,
+    ...(isGlobalType(resourceType) ? (writers.unreadableElsewhere ?? []) : []),
+  ];
+}
+
+export const unreadableStacksRemedy = (stackName: string): string =>
+  `Make that state readable ('cdkd state show <stack>' prints why it is not), then run ` +
+  `${proseQuoted(cdkdRemedy('cdkd state refresh-observed', stackName))}.`;
 
 export const NO_CROSS_STACK_WRITERS: CrossStackWriters = Object.freeze({
   siblings: Object.freeze({}) as Record<string, WriterRecord>,
@@ -100,6 +116,19 @@ export function createCrossStackWriterLoader(
         (r) => r.region === undefined && r.stackName !== stackName && !migrated.has(r.stackName)
       )
       .map((r) => r.stackName);
+    const otherRegions = Object.values(state.resources).some(
+      (r) =>
+        isReadableResourceEntry(r) &&
+        isGlobalType((r as ResourceState).resourceType) &&
+        isWritableParentType((r as ResourceState).resourceType)
+    )
+      ? refs.filter(
+          (r): r is { stackName: string; region: string } =>
+            r.region !== undefined && r.region !== region
+        )
+      : [];
+    others.push(...otherRegions);
+    const unreadableElsewhere: string[] = [];
     const loaded: Array<{ ref: { stackName: string; region: string }; rec: Loaded }> = [];
     for (let i = 0; i < others.length; i += LOAD_CONCURRENCY) {
       const batch = others.slice(i, i + LOAD_CONCURRENCY);
@@ -109,8 +138,11 @@ export function createCrossStackWriterLoader(
     }
     const siblings: Record<string, WriterRecord> = {};
     for (const { ref, rec } of loaded) {
+      const here = ref.region === region;
+      const label = here ? ref.stackName : `${ref.stackName} (${ref.region})`;
+      const unreadable = here ? unreadableWriterStacks : unreadableElsewhere;
       if (!rec.ok) {
-        unreadableWriterStacks.push(ref.stackName);
+        unreadable.push(label);
         continue;
       }
       let damaged = false;
@@ -120,16 +152,23 @@ export function createCrossStackWriterLoader(
           continue;
         }
         const entry = res as ResourceState;
-        siblings[injectiveKey(ref.stackName, lid)] = {
+        if (!here && !isGlobalType(entry.resourceType)) continue;
+        siblings[injectiveKey(label, lid)] = {
           resourceType: entry.resourceType,
           physicalId: entry.physicalId,
           properties: entry.properties ?? {},
           attributes: entry.attributes ?? {},
         };
       }
-      if (damaged) unreadableWriterStacks.push(ref.stackName);
+      if (damaged) unreadable.push(label);
     }
-    return { siblings, unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort() };
+    return {
+      siblings,
+      unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort(),
+      ...(unreadableElsewhere.length > 0 && {
+        unreadableElsewhere: [...new Set(unreadableElsewhere)].sort(),
+      }),
+    };
   };
 }
 

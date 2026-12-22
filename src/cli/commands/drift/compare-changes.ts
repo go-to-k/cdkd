@@ -153,7 +153,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
       resource.physicalId,
       protocolNormalized.aws,
       resource.properties,
-      readContext
+      readContext,
+      observedIgnorePaths
     )) {
       logger.info(
         safeMsg`${logicalId} (${resource.resourceType}): ${key} is compared only in part — ${siblings.map(writerLabel).join(', ')} holds a redacted value, so a live member that may be its own is neither reported nor reverted here.`
