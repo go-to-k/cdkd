@@ -406,6 +406,14 @@ describe('a name the schema requires is never advised to be removed (#8875)', ()
     ).toThrow(`collide on: ${expected}`);
   });
 
+  it('a nested name may be removed although its block is required', () => {
+    const message = refusal({
+      resourceType: 'AWS::Glue::Database',
+      desired: { DatabaseInput: { Name: 'db' }, [IMMUTABLE]: 'b' },
+    });
+    expect(message).toContain('To replace it, change or remove DatabaseInput.Name as well');
+  });
+
   it('a protected resource', () => {
     const seen = new Set<string>();
     for (const resourceType of STATEFUL_TYPES) {
