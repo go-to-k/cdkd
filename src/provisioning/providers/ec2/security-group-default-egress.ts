@@ -4,6 +4,7 @@
  */
 import { RevokeSecurityGroupEgressCommand, type SecurityGroup } from '@aws-sdk/client-ec2';
 import { recordOwnWriteRemoval } from '../../own-write-removals.js';
+import { leavesIpv6EgressToAws } from '../../sg-egress-holders.js';
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { declaresEgressRules, sgCidrKey, sgProtocolKey } from '../../sg-rule-identity.js';
 import { isDefaultEgressRule } from './sg-support.js';
@@ -35,7 +36,6 @@ const DEFAULT_EGRESS: Readonly<
 };
 
 const ALL_PROTOCOLS = sgProtocolKey('-1');
-const ANY_IPV4 = sgCidrKey('0.0.0.0/0');
 const ANY_IPV6 = sgCidrKey('::/0');
 
 /** AWS rejects authorizing this beside the `::/0` default (Duplicate), so revoke the default first. */
@@ -51,38 +51,10 @@ export function keepsIpv4DefaultEgress(rules: ReadonlyArray<Record<string, unkno
   return rules.length === 1 && isDefaultEgressRule(rules[0]!);
 }
 
-function isAllTraffic(rule: unknown, family: DefaultEgress): boolean {
+function isIpv6DefaultShaped(rule: unknown): boolean {
   if (rule === null || typeof rule !== 'object' || Array.isArray(rule)) return false;
   const r = rule as Record<string, unknown>;
-  if (family === 'ipv6') return isAllTrafficIpv6EgressRule(r);
-  return sgProtocolKey(r['IpProtocol']) === ALL_PROTOCOLS && sgCidrKey(r['CidrIp']) === ANY_IPV4;
-}
-
-function isIpv6DefaultShaped(rule: unknown): boolean {
-  return (
-    isAllTraffic(rule, 'ipv6') && ((rule as Record<string, unknown>)['Description'] ?? '') === ''
-  );
-}
-
-/**
- * AWS puts `::/0` beside an all-traffic IPv4 rule by itself. A template naming an IPv6 range or a
- * prefix list may limit IPv6 egress, so there the rule stays reported.
- */
-function leavesIpv6EgressToAws(declared: unknown): boolean {
-  if (declared === undefined || declared === null) return true;
-  if (!Array.isArray(declared)) return false;
-  if (declared.length === 0) return true;
-  return (
-    declared.some((rule) => isAllTraffic(rule, 'ipv4')) &&
-    !declared.some(
-      (rule) =>
-        rule !== null &&
-        typeof rule === 'object' &&
-        ['CidrIpv6', 'DestinationPrefixListId'].some(
-          (key) => (rule as Record<string, unknown>)[key] !== undefined
-        )
-    )
-  );
+  return isAllTrafficIpv6EgressRule(r) && (r['Description'] ?? '') === '';
 }
 
 export function baselineHoldsLegacyIpv6DefaultEgress(
@@ -93,8 +65,13 @@ export function baselineHoldsLegacyIpv6DefaultEgress(
   const recorded = baseline?.['SecurityGroupEgress'];
   return (
     declaresEgressRules(declared) &&
-    !leavesIpv6EgressToAws(declared) &&
-    !declared.some((rule) => isAllTraffic(rule, 'ipv6')) &&
+    !leavesIpv6EgressToAws(undefined, properties, []) &&
+    !declared.some(
+      (rule) =>
+        rule !== null &&
+        typeof rule === 'object' &&
+        isAllTrafficIpv6EgressRule(rule as Record<string, unknown>)
+    ) &&
     Array.isArray(recorded) &&
     recorded.some(isIpv6DefaultShaped)
   );
@@ -107,31 +84,6 @@ export function withoutLegacyIpv6DefaultEgress(
   if (!baselineHoldsLegacyIpv6DefaultEgress(properties, baseline)) return baseline;
   const recorded = baseline['SecurityGroupEgress'] as unknown[];
   return { ...baseline, SecurityGroupEgress: recorded.filter((r) => !isIpv6DefaultShaped(r)) };
-}
-
-/**
- * AWS adds `::/0` to a group allowing all IPv4 traffic when its VPC gains an IPv6 block. Added to
- * the baseline, not dropped from the live side, so that a revert keeps the rule.
- */
-export function withAwsAddedIpv6Egress(
-  baseline: Record<string, unknown>,
-  aws: Record<string, unknown>,
-  properties: Record<string, unknown> | undefined
-): Record<string, unknown> {
-  const recorded = baseline['SecurityGroupEgress'];
-  const live = aws['SecurityGroupEgress'];
-  if (!Array.isArray(recorded) || !Array.isArray(live)) return baseline;
-  if (
-    !leavesIpv6EgressToAws(properties?.['SecurityGroupEgress']) ||
-    !recorded.some((rule) => isAllTraffic(rule, 'ipv4')) ||
-    recorded.some((rule) => isAllTraffic(rule, 'ipv6'))
-  ) {
-    return baseline;
-  }
-  const added: unknown = live.find(isIpv6DefaultShaped);
-  return added === undefined
-    ? baseline
-    : { ...baseline, SecurityGroupEgress: [...(recorded as unknown[]), added] };
 }
 
 /** `undefined` means no egress list was returned; treat it as "may still hold it". */

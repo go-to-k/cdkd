@@ -215,15 +215,72 @@ function separateEgressRules(
   properties: Record<string, unknown> | undefined,
   records: Iterable<readonly [string, EgressRecord]>
 ): Array<readonly [string, EgressRecord]> {
-  if (groupId === undefined || declaresEgressRules(properties?.['SecurityGroupEgress'])) return [];
-  const rules = [...records].filter(
-    ([, record]) =>
-      record.resourceType === SG_EGRESS_TYPE && record.properties?.['GroupId'] === groupId
-  );
+  if (declaresEgressRules(properties?.['SecurityGroupEgress'])) return [];
+  const rules = egressRulesOn(groupId, records);
   // Creating another stack's rule leaves this group's default in place, so only an own one
   // replaces it; any of them may declare it.
   if (!rules.some(([key]) => isOwnStackKey(key))) return [];
   return rules.some(([, record]) => mayBeUnreadableDefault(record.properties)) ? [] : rules;
+}
+
+const egressRulesOn = (
+  groupId: string | undefined,
+  records: Iterable<readonly [string, EgressRecord]>
+): Array<readonly [string, EgressRecord]> =>
+  groupId === undefined
+    ? []
+    : [...records].filter(
+        ([, record]) =>
+          record.resourceType === SG_EGRESS_TYPE && record.properties?.['GroupId'] === groupId
+      );
+
+const limitsIpv6Egress = (rule: unknown): boolean =>
+  isPlainRecord(rule) && (rule['CidrIpv6'] != null || rule['DestinationPrefixListId'] != null);
+
+/**
+ * When a VPC gains an IPv6 block, AWS adds `::/0` to its groups that allow all IPv4 egress. A
+ * declared IPv6 range or prefix list may ask for less, so there the rule is not AWS's to leave.
+ */
+export function leavesIpv6EgressToAws(
+  groupId: string | undefined,
+  properties: Record<string, unknown> | undefined,
+  records: Iterable<readonly [string, EgressRecord]>
+): boolean {
+  const inline = properties?.['SecurityGroupEgress'] ?? [];
+  if (!Array.isArray(inline)) return false;
+  const separate = egressRulesOn(groupId, records);
+  const rules: unknown[] = [...(inline as unknown[]), ...separate.map(([, r]) => r.properties)];
+  if (rules.some(limitsIpv6Egress)) return false;
+  const keepsDefault = inline.length === 0 && !separate.some(([key]) => isOwnStackKey(key));
+  return keepsDefault || rules.some((rule) => defaultEgressFamilyOf(rule) === 'ipv4');
+}
+
+/** Added to the baseline, not dropped from the live side, so that a revert keeps the rule. */
+export function withAwsAddedIpv6Egress(
+  resourceType: string,
+  physicalId: string | undefined,
+  bags: { recorded: Record<string, unknown>; baseline: Record<string, unknown> },
+  aws: Record<string, unknown>,
+  properties: Record<string, unknown> | undefined,
+  context: ReadCurrentStateContext | undefined
+): Record<string, unknown> {
+  const { baseline } = bags;
+  if (resourceType !== SG_TYPE) return baseline;
+  const list = baseline['SecurityGroupEgress'];
+  const recorded = bags.recorded['SecurityGroupEgress'];
+  const live = aws['SecurityGroupEgress'];
+  if (!Array.isArray(list) || !Array.isArray(recorded) || !Array.isArray(live)) return baseline;
+  const added: unknown = live.find((rule) => isAwsDefaultEgress(rule, 'ipv6'));
+  if (added === undefined || list.some((rule) => defaultEgressFamilyOf(rule) === 'ipv6')) {
+    return baseline;
+  }
+  const siblings = Object.entries(context?.siblings ?? {});
+  const allowedAllIpv4 = [
+    ...(recorded as unknown[]),
+    ...egressRulesOn(physicalId, siblings).map(([, record]) => record.properties),
+  ].some((rule) => defaultEgressFamilyOf(rule) === 'ipv4');
+  if (!allowedAllIpv4 || !leavesIpv6EgressToAws(physicalId, properties, siblings)) return baseline;
+  return { ...baseline, SecurityGroupEgress: [...(list as unknown[]), added] };
 }
 
 /** The defaults a group's separate egress rules replace and no known record declares. */
@@ -232,11 +289,23 @@ export function defaultEgressReplacedBySeparateRules(
   properties: Record<string, unknown> | undefined,
   records: Iterable<readonly [string, EgressRecord]>
 ): DefaultEgressFamily[] {
-  const rules = separateEgressRules(groupId, properties, records);
-  if (rules.length === 0) return [];
-  return DEFAULT_EGRESS_FAMILIES.filter(
-    (family) => stackEgressRuleHolder(rules, '', groupId, defaultEgressRule(family)) === undefined
-  );
+  const all = [...records];
+  const unheld = (rules: Array<readonly [string, EgressRecord]>): DefaultEgressFamily[] =>
+    DEFAULT_EGRESS_FAMILIES.filter(
+      (family) => stackEgressRuleHolder(rules, '', groupId, defaultEgressRule(family)) === undefined
+    );
+  const ipv6IsAws = leavesIpv6EgressToAws(groupId, properties, all);
+  const rules = separateEgressRules(groupId, properties, all);
+  if (rules.length > 0) return unheld(rules).filter((f) => f === 'ipv4' || !ipv6IsAws);
+  // Inline rules that leave IPv6 to AWS, beside a separate rule that limits it.
+  if (
+    !ipv6IsAws &&
+    declaresEgressRules(properties?.['SecurityGroupEgress']) &&
+    leavesIpv6EgressToAws(undefined, properties, [])
+  ) {
+    return unheld(egressRulesOn(groupId, all)).filter((family) => family === 'ipv6');
+  }
+  return [];
 }
 
 /**

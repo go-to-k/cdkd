@@ -46,6 +46,7 @@ vi.mock('../../../src/utils/logger.js', () => ({
 
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { stripSiblingOwnedParentMembers } from '../../../src/provisioning/sibling-owned-members.js';
 import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
 
 const TYPE = 'AWS::EC2::SecurityGroup';
@@ -584,10 +585,17 @@ describe('a drift revert of an emptied group (go-to-k/cdkd#8631)', () => {
 
 describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd#8911)', () => {
   type Bag = Record<string, unknown>;
+  const strip = (b: Bag, a: Bag, p: Bag) =>
+    stripSiblingOwnedParentMembers(TYPE, 'sg-1', b, a, p, undefined);
   const pairs = {
-    sdk: (b: Bag, a: Bag, p: Bag) => provider.canonicalizeDriftPair!(TYPE, b, a, p),
-    cc: (b: Bag, a: Bag, p: Bag) =>
-      new CloudControlProvider().canonicalizeDriftPair(TYPE, b, a, p),
+    sdk: (b: Bag, a: Bag, p: Bag) => {
+      const own = strip(b, a, p);
+      return provider.canonicalizeDriftPair!(TYPE, own.baseline, own.aws, p);
+    },
+    cc: (b: Bag, a: Bag, p: Bag) => {
+      const own = strip(b, a, p);
+      return new CloudControlProvider().canonicalizeDriftPair(TYPE, own.baseline, own.aws, p);
+    },
   };
   const PORT_22: Entry = { p: 'tcp', f: 22, t: 22, v4: '10.0.0.0/8' };
 
@@ -670,7 +678,7 @@ describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd
     'a declaration that is no list, or limits egress by a prefix list (%j), keeps ::/0 reported',
     async (declared) => {
       const { baseline, aws } = await recorded('undeclared');
-      const pair = await provider.canonicalizeDriftPair!(TYPE, baseline, aws, {
+      const pair = await pairs.sdk(baseline, aws, {
         SecurityGroupEgress: declared,
       });
       expect(pair.baseline).toEqual(baseline);
@@ -698,7 +706,7 @@ describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd
   it('a recorded ::/0 rule someone removed is still drift', async () => {
     const { properties, aws } = await recorded('undeclared');
     const { baseline } = await recorded('undeclared');
-    const pair = await provider.canonicalizeDriftPair!(TYPE, aws, baseline, properties);
+    const pair = await pairs.sdk(aws, baseline, properties);
     expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
   });
 });

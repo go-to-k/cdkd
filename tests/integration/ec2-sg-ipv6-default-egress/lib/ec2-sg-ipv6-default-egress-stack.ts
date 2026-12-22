@@ -8,6 +8,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::VPCCidrBlock
  * covers: AWS::EC2::SecurityGroup
+ * covers: AWS::EC2::SecurityGroupEgress
  */
 export class Ec2SgIpv6DefaultEgressStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -81,13 +82,20 @@ export class Ec2SgIpv6DefaultEgressStack extends cdk.Stack {
     // Its IPv6 block comes in a later deploy, so cdkd records these groups before AWS adds `::/0`.
     const lateVpc = new ec2.CfnVPC(this, 'LateVpc', { cidrBlock: '10.54.0.0/16' });
     cdk.Tags.of(lateVpc).add('cdkd-integ', 'ec2-sg-ipv6-default-egress');
+    const lateVpcRef = ec2.Vpc.fromVpcAttributes(this, 'LateVpcRef', {
+      vpcId: lateVpc.ref,
+      availabilityZones: [cdk.Fn.select(0, cdk.Fn.getAzs())],
+    });
     new ec2.SecurityGroup(this, 'GainsOpen', {
-      vpc: ec2.Vpc.fromVpcAttributes(this, 'LateVpcRef', {
-        vpcId: lateVpc.ref,
-        availabilityZones: [cdk.Fn.select(0, cdk.Fn.getAzs())],
-      }),
+      vpc: lateVpcRef,
       description: 'cdkd 8911 allowAllOutbound true',
       allowAllOutbound: true,
+    });
+    new ec2.SecurityGroup(this, 'GainsSeparate', {
+      vpc: lateVpcRef,
+      description: 'cdkd 8911 allowAllOutbound true, rules as separate resources',
+      allowAllOutbound: true,
+      disableInlineRules: true,
     });
     new ec2.CfnSecurityGroup(this, 'GainsPlain', {
       groupDescription: 'cdkd 8911 no egress declared',

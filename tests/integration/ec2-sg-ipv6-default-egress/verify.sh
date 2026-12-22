@@ -159,10 +159,12 @@ ${V6_DEFAULT}"
 expect_egress "phase 1" Cleared "${CLEARED}" "${CLEARED_RULE}"
 GAINS_OPEN="$(group_of "phase 1" GainsOpen)"
 GAINS_PLAIN="$(group_of "phase 1" GainsPlain)"
+GAINS_SEPARATE="$(group_of "phase 1" GainsSeparate)"
 LATE_VPC_ID="$(state_field '.resources.LateVpc.physicalId // ""')"
 case "${LATE_VPC_ID}" in vpc-?*) ;; *) echo "FAIL: phase 1: LateVpc recorded '${LATE_VPC_ID}'" >&2; exit 1 ;; esac
 expect_egress "phase 1" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}"
 expect_egress "phase 1" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}"
+expect_egress "phase 1" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}"
 expect_drift_clean "phase 1"
 
 echo "==> Phase 2: Late declares SecurityGroupEgress (an update)"
@@ -197,10 +199,12 @@ expect_egress "phase 3" Dual "${DUAL}" "${OPEN_RULE}
 ${DUAL_V6_RULE}"
 expect_egress "phase 3" Empty "${EMPTY}" "${EMPTY_RULE}"
 for _ in $(seq 1 24); do
-  [ "$(for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}"; do egress_of "${g}"; done | grep -cF '::/0')" = 3 ] && break
+  [ "$(for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do egress_of "${g}"; done | grep -cF '::/0')" = 4 ] && break
   sleep 5
 done
 expect_egress "phase 3" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}
 ${V6_DEFAULT}"
 expect_egress "phase 3" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
@@ -210,13 +214,15 @@ for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}"; do expect_ipv4_recorded
 expect_drift_clean "phase 3"
 
 echo "==> Phase 3b: revert another rule on the groups that gained ::/0 (go-to-k/cdkd#8911)"
-for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}"; do
+for g in "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do
   aws ec2 authorize-security-group-egress --group-id "${g}" --region "${REGION}" \
     --ip-permissions 'IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=10.0.0.0/8}]' >/dev/null
 done
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --revert --yes || {
   echo "FAIL: phase 3b: drift --revert failed" >&2; exit 1; }
 expect_egress "phase 3b" GainsOpen "${GAINS_OPEN}" "${OPEN_RULE}
+${V6_DEFAULT}"
+expect_egress "phase 3b" GainsSeparate "${GAINS_SEPARATE}" "${OPEN_RULE}
 ${V6_DEFAULT}"
 expect_egress "phase 3b" GainsPlain "${GAINS_PLAIN}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
@@ -226,7 +232,7 @@ expect_drift_clean "phase 3b"
 
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}" "${EMPTY}" "${EMPTIED}" "${CLEARED}" "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}"; do
+for g in "${OPEN}" "${CLOSED}" "${PLAIN}" "${LATE}" "${DUAL}" "${EMPTY}" "${EMPTIED}" "${CLEARED}" "${GAINS_OPEN}" "${GAINS_PLAIN}" "${GAINS_CC}" "${GAINS_SEPARATE}"; do
   assert_gone "group ${g} still exists after destroy" \
     aws ec2 describe-security-groups --group-ids "${g}" --region "${REGION}"
 done
