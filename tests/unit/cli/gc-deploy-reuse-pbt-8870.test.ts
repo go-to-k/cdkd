@@ -177,7 +177,7 @@ import {
 import { UsedAssetLedger } from '../../../src/assets/used-assets.js';
 
 const seed = process.env['CDKD_PBT_SEED'] ? Number(process.env['CDKD_PBT_SEED']) : undefined;
-const numRuns = process.env['CDKD_PBT_RUNS'] ? Number(process.env['CDKD_PBT_RUNS']) : 3000;
+const numRuns = process.env['CDKD_PBT_RUNS'] ? Number(process.env['CDKD_PBT_RUNS']) : 10000;
 
 const stateBody = (namesB: boolean, saves: number) =>
   JSON.stringify({
