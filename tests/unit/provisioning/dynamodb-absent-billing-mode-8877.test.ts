@@ -1186,11 +1186,9 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(await callsBeforeReplica(desired, had)).toEqual(['put us-east-1 table:Write 3-6']);
     });
 
-    it.each<[string, string, UpdateContext]>([
-      ['a switch', 'PAY_PER_REQUEST', {}],
-      ['a retry', 'PROVISIONED', { unsettledProperties: new Set(['GlobalSecondaryIndexes']) }],
-    ])('%s that adds the first region leaves a hand-made index its own bounds', async (_l, mode, context) => {
-      liveReplicated(mode);
+    // AWS refuses the switch itself while an index it holds gets no capacity, so only a retry gets here.
+    it('a retry that adds the first region leaves a hand-made index its own bounds', async () => {
+      liveReplicated('PROVISIONED');
       delete live['Replicas'];
       mockAutoScalingSend.mockResolvedValue({ ScalableTargets: [], ScalingPolicies: [] });
       const reads = REGIONS.map((Region) => ({ Region, [READ]: { ReadCapacityUnits: 7 } }));
@@ -1199,11 +1197,14 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         BillingMode: 'PROVISIONED',
         Replicas: reads,
       };
-      const had = { ...without(desired, 'BillingMode'), Replicas: reads.slice(0, 1) };
-      const calls = await callsBeforeReplica(desired, had, {
-        ...context,
-        unsettledRecordedValues: {},
-      });
+      const calls = await callsBeforeReplica(
+        desired,
+        { ...desired, Replicas: reads.slice(0, 1) },
+        {
+          unsettledProperties: new Set(['BillingMode']),
+          unsettledRecordedValues: { BillingMode: 'PAY_PER_REQUEST' },
+        }
+      );
       expect(calls.filter((call) => call.includes('index:'))).toEqual([]);
     });
 
@@ -1349,6 +1350,64 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(targetCalls().filter((call) => call.includes(':Read'))).toEqual(
         cleared ? SETTLED.filter((call) => call.includes(':Read')) : []
       );
+    });
+
+    it("a switch to on demand clears DynamoDB's own read targets in every region, not the user's", async () => {
+      liveReplicated('PROVISIONED');
+      const own = await mockAutoScalingSend();
+      const targets = own.ScalableTargets.map((target: Rec) =>
+        target['ScalableDimension'] === 'dynamodb:table:ReadCapacityUnits'
+          ? { ...target, MaxCapacity: 50 }
+          : target
+      );
+      mockAutoScalingSend.mockReset().mockResolvedValue({ ...own, ScalableTargets: targets });
+      await update(
+        replicated(6, 6, { BillingMode: 'PAY_PER_REQUEST' }),
+        replicated(6, 6, { BillingMode: 'PROVISIONED' })
+      );
+      expect(targetCalls().filter((call) => call.includes(':Read'))).toEqual([
+        'drop us-east-1 index:Read gsi',
+        'drop us-west-2 index:Read gsi',
+      ]);
+    });
+
+    it('a switch takes a read declared on the table or the index itself as where its target starts', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const bag = replicated(6, 6);
+      const [index] = bag['GlobalSecondaryIndexes'] as Rec[];
+      const [east, west] = bag['Replicas'] as Rec[];
+      const record = {
+        ...bag,
+        GlobalSecondaryIndexes: [{ ...index, [READ]: { ReadCapacityUnits: 7 } }],
+        [READ]: { ReadCapacityUnits: 7 },
+        Replicas: [{ Region: east!['Region'] }, west],
+      };
+      await update({ ...record, BillingMode: 'PROVISIONED' }, record, { replayingState: true });
+      expect(targetCalls()).toEqual(SETTLED);
+    });
+
+    it.each<[string, UpdateContext, Rec, string[]]>([
+      ['a switch', {}, {}, []],
+      [
+        'its retry',
+        { unsettledProperties: new Set(['BillingMode']) },
+        { BillingMode: 'PROVISIONED' },
+        ['drop us-east-1 table:Read', 'drop us-west-2 table:Read'],
+      ],
+    ])('%s takes the previous read as a start only when a failed switch may have sent it', async (_l, context, mode, expected) => {
+      liveReplicated(mode['BillingMode'] === undefined ? 'PAY_PER_REQUEST' : 'PROVISIONED');
+      const reads = (units: number): Rec => ({
+        Replicas: (replicated(6, 6)['Replicas'] as Rec[]).map((replica) => ({
+          ...replica,
+          [READ]: { ReadCapacityUnits: units },
+        })),
+      });
+      await update(
+        replicated(6, 6, { BillingMode: 'PROVISIONED', ...reads(9) }),
+        replicated(6, 6, { ...mode, ...reads(7) }),
+        context
+      );
+      expect(targetCalls().filter((call) => call.includes('table:Read'))).toEqual(expected);
     });
 
     it('a region whose targets cannot be listed keeps them and says so', async () => {

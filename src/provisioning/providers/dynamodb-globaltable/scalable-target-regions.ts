@@ -180,13 +180,17 @@ function sourceReads(
 ): number[] {
   return sides.flatMap((side) => {
     const replica = records(side['Replicas']).find((entry) => entry['Region'] === currentRegion);
-    const holder =
+    const holders =
       indexName === undefined
-        ? replica
-        : records(replica?.['GlobalSecondaryIndexes']).find(
-            (index) => index['IndexName'] === indexName
+        ? [replica, side]
+        : [replica, side].map((holder) =>
+            records(holder?.['GlobalSecondaryIndexes']).find(
+              (index) => index['IndexName'] === indexName
+            )
           );
-    const units = startingReads(holder?.[READ]);
+    const units = holders
+      .map((holder) => startingReads(holder?.[READ]))
+      .find((n) => n !== undefined);
     return units === undefined ? [] : [Number(units)];
   });
 }
@@ -290,11 +294,7 @@ export async function settleRegionalTargets(
           entry.ScalableDimension === target.dimension &&
           entry.ResourceId === autoScalingResourceId(physicalId, target.indexName)
       );
-      const startsAt = sourceReads(
-        [properties, previousProperties, args.recorded],
-        currentRegion,
-        target.indexName
-      );
+      const startsAt = sourceReads(sent, currentRegion, target.indexName);
       if (
         !undeclared.includes(target) ||
         (live !== undefined && registeredByDynamoDB(live, startsAt))
@@ -303,6 +303,11 @@ export async function settleRegionalTargets(
       }
     }
   };
+  // A failed switch started its targets at the capacity it sent, which a retry reads back.
+  const sent =
+    mode === 'on-demand'
+      ? [properties, previousProperties, args.recorded]
+      : [properties, ...(args.retry ? [previousProperties] : [])];
   const registeredTargets = async (region: string): Promise<ScalableTarget[]> => {
     try {
       const client = await provider.autoScalingClientForRegion(region, currentRegion);
@@ -336,7 +341,7 @@ export async function settleRegionalTargets(
   const elsewhere = regionsOf(properties).filter(
     (region) => region !== currentRegion && args.liveRegions.has(region)
   );
-  for (const region of mode === 'switched' || args.retry
+  for (const region of mode === 'switched' || mode === 'on-demand' || args.retry
     ? [currentRegion, ...elsewhere]
     : elsewhere) {
     for (const target of removed) await put(region, target, undefined);

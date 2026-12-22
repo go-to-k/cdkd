@@ -3629,7 +3629,12 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
 
     it('issues per-replica read autoscaling diff on modified cross-region replica via the regional autoscaling client', async () => {
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for tag diff
+      mockSend.mockResolvedValueOnce({
+        Table: {
+          TableArn: TABLE_ARN,
+          Replicas: [{ RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' }],
+        },
+      }); // DescribeTable for tag diff
       mockSend.mockResolvedValueOnce({}); // UpdateTable (replica Update)
       mockSend.mockResolvedValueOnce({
         Table: {
@@ -3717,7 +3722,12 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // autoscaling client BEFORE issuing `UpdateTable: ReplicaUpdates`
       // (Delete) — same orphan-leak concern as the delete() path.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
-      mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for ARN
+      mockSend.mockResolvedValueOnce({
+        Table: {
+          TableArn: TABLE_ARN,
+          Replicas: [{ RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' }],
+        },
+      }); // DescribeTable for ARN
       mockSend.mockResolvedValueOnce({}); // UpdateTable (replica Delete)
       mockSend.mockResolvedValueOnce({
         Table: { Replicas: [{ RegionName: 'us-east-1', ReplicaStatus: 'ACTIVE' }] },

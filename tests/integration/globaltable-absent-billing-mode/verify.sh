@@ -157,11 +157,11 @@ assert_switched() { # usage: assert_switched <phase>
     done
     index_capacity="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${r}" \
       --query 'Table.GlobalSecondaryIndexes[0].ProvisionedThroughput.[ReadCapacityUnits, WriteCapacityUnits]' \
-      --output text | tr -s '[:space:]' ' ')"
+      --output text | tr -s '[:space:]' ' ')" || return 1
     [ "${index_capacity% }" = "5 4" ] || { echo "FAIL: $1: the index in ${r} reads '${index_capacity}', expected '5 4'" >&2; exit 1; }
   done
   replica_read="$(aws dynamodb describe-table --table-name "${REPLICATED}" --region "${REPLICA_REGION}" \
-    --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)"
+    --query Table.ProvisionedThroughput.ReadCapacityUnits --output text)" || return 1
   [ "${replica_read}" = "9" ] || { echo "FAIL: $1: ${REPLICA_REGION} reads ${replica_read}, expected 9" >&2; exit 1; }
 }
 
@@ -257,7 +257,7 @@ CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST
 assert_capacity "Phase 7b" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
 assert_no_targets "Phase 7b" "${REPLICATED}" "${REPLICA_REGION}"
 for _ in $(seq 1 12); do
-  LEFT="$(targets_of "${REPLICATED}" "${REGION}")"
+  LEFT="$(targets_of "${REPLICATED}" "${REGION}")" || { echo "FAIL: Phase 7b: describe-scalable-targets ${REPLICATED} failed" >&2; exit 1; }
   [ "${LEFT}" != "${HAND_TARGET}" ] || break
   sleep 5
 done
