@@ -527,23 +527,16 @@ fi
 aws s3api delete-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null
 assert_gone "premise: the code asset ${CODE_KEY} still exists after its delete" \
   aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}"
-# Conditional, as cdkd's own writes are: replace only the version read, or create only when absent.
-GC_MARKER_CONDITION=(--if-none-match '*')
-if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}"; then
-  if ! GC_MARKER_READ_ETAG=$(aws s3api head-object --bucket "${STATE_BUCKET}" \
-    --key "${GC_MARKER_KEY}" --query ETag --output text); then
-    echo "FAIL: could not read the gc marker's ETag before writing it" >&2
-    exit 1
-  fi
-  GC_MARKER_CONDITION=(--if-match "${GC_MARKER_READ_ETAG}")
-fi
+# Replace only the version Phase 3b's gc wrote and this fixture confirmed: never a marker another
+# run wrote since (its running window would be overwritten). A changed marker fails the run.
+GC_MARKER_CONDITION=(--if-match "${GC_MARKER_ETAG_AFTER}")
 GC_MARKER_BODY="$(mktemp)"
 printf '{"state":"done","runId":"integ-8870"}' >"${GC_MARKER_BODY}"
 if ! GC_MARKER_OWN_ETAG=$(aws s3api put-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
   --body "${GC_MARKER_BODY}" "${GC_MARKER_CONDITION[@]}" \
   --metadata "cdkd-gc-state=done,cdkd-gc-run-id=integ-8870,cdkd-gc-heartbeat=$(date +%s)000" \
   --query ETag --output text); then
-  echo "FAIL: the conditional write of the gc marker failed (another run wrote it meanwhile?)" >&2
+  echo "FAIL: the gc marker changed since Phase 3b (${GC_MARKER_ETAG_AFTER}); another gc or teardown wrote it, so this arm will not overwrite it" >&2
   exit 1
 fi
 rm -f "${GC_MARKER_BODY}"

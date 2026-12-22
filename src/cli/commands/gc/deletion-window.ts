@@ -47,19 +47,6 @@ export function boundedClient<T>(client: T): T {
   } as unknown as T;
 }
 
-/** For a call that takes no signal: stop waiting on it after `GC_CALL_TIMEOUT_MS`. */
-export function withinCallTimeout<T>(call: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(new CdkdError('An S3 call in the deletion window timed out.', 'GC_CALL_TIMEOUT')),
-      GC_CALL_TIMEOUT_MS
-    );
-  });
-  return Promise.race([call, timeout]).finally(() => clearTimeout(timer));
-}
-
 export interface DeletionWindowInput {
   backend: GcMarkerBackend & Pick<S3StateBackend, 'listRawObjects' | 'purgeNoncurrentVersions'>;
   region: string;
@@ -157,7 +144,10 @@ export async function withDeletionWindow<T>(
     if (input.scanListing !== undefined) {
       const { changed, locked } = unsettledDuringScan(
         input.scanListing,
-        await withinCallTimeout(input.backend.listRawObjects(''))
+        await input.backend.listRawObjects('', {
+          pageSignal: () => boundedCallSignal(),
+          afterPage: assertAlive,
+        })
       );
       if (changed.length > 0 || locked.length > 0) {
         throw changedDuringPromptRefusal(input.rerun, changed, locked);
@@ -184,7 +174,7 @@ export async function withDeletionWindow<T>(
 /** A call this process gave up on, which the server may still be running. */
 export function isCallCutShort(error: unknown): boolean {
   const e = error as { name?: string; code?: string } | null;
-  return e?.name === 'TimeoutError' || e?.name === 'AbortError' || e?.code === 'GC_CALL_TIMEOUT';
+  return e?.name === 'TimeoutError' || e?.name === 'AbortError';
 }
 
 async function closeWindow(

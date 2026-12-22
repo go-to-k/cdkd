@@ -8,7 +8,6 @@ import {
   GC_LEASE_MARGIN_MS,
   boundedClient,
   withDeletionWindow,
-  withinCallTimeout,
 } from '../../../src/cli/commands/gc/deletion-window.js';
 import {
   GC_CALL_TIMEOUT_MS,
@@ -164,7 +163,6 @@ describe('withDeletionWindow', () => {
   it.each([
     ['a TimeoutError', Object.assign(new Error('t'), { name: 'TimeoutError' })],
     ['an AbortError', Object.assign(new Error('a'), { name: 'AbortError' })],
-    ['GC_CALL_TIMEOUT', Object.assign(new Error('c'), { code: 'GC_CALL_TIMEOUT' })],
   ])('leaves running to age out after %s, which S3 may still complete', async (_label, error) => {
     await expect(run(async () => Promise.reject(error))).rejects.toBe(error);
     expect(calls).toEqual(['head', 'put:running', 'list']);
@@ -321,16 +319,14 @@ describe('every call in the window is bounded', () => {
     }
   });
 
-  it('withinCallTimeout stops waiting on a call that takes no signal', async () => {
-    vi.useFakeTimers();
-    try {
-      const stalled = withinCallTimeout(new Promise(() => undefined));
-      const outcome = stalled.catch((e: { code?: string }) => e.code);
-      vi.advanceTimersByTime(GC_CALL_TIMEOUT_MS);
-      await expect(outcome).resolves.toBe('GC_CALL_TIMEOUT');
-    } finally {
-      vi.useRealTimers();
-    }
+  it('the state re-list bounds each page and checks the lease after it', async () => {
+    await run();
+    const opts = (backend as unknown as { listRawObjects: ReturnType<typeof vi.fn> }).listRawObjects
+      .mock.calls[0]![1] as { pageSignal: () => AbortSignal; afterPage: () => void };
+    expect(opts.pageSignal()).toBeInstanceOf(AbortSignal);
+    expect(opts.pageSignal()).not.toBe(opts.pageSignal());
+    clock += GC_LEASE_MARGIN_MS;
+    expect(() => opts.afterPage()).toThrow(/Stopped deleting/);
   });
 
   it('the marker read and write pass a bounded signal', async () => {

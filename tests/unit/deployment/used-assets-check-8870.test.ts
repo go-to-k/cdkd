@@ -125,6 +125,26 @@ describe('readGcMarkersForUsedAssets', () => {
     expect([...reads!.markers.keys()]).toEqual(['us-east-1', 'eu-west-1']);
   });
 
+  it('aborts the first marker read on Ctrl-C, so the post-lock reads do not stall', async () => {
+    let seen: AbortSignal | undefined;
+    const readMarker = vi.fn(
+      (_region: string, signal?: AbortSignal) =>
+        new Promise<GcMarker | null>((_, reject) => {
+          seen = signal;
+          signal?.addEventListener('abort', () => reject(signal.reason));
+          interrupted = true;
+        })
+    );
+    const started = Date.now();
+    const reads = await readGcMarkersForUsedAssets(engine({ usedAssets: ledger() }), { readMarker });
+    expect(seen?.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(reads!.markers.get('us-east-1')).toHaveProperty('unreadable');
+    await expect(
+      settleUsedAssets(engine({}), reads!, { now: () => clock, sleep, exists, readMarker })
+    ).rejects.toBeInstanceOf(InterruptedError);
+  });
+
   it('records an unreadable marker with its error instead of failing at once', async () => {
     const error = denied();
     const reads = await readGcMarkersForUsedAssets(engine({ usedAssets: ledger() }), {

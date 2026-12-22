@@ -79,10 +79,27 @@ export function readGcMarkersForUsedAssets(
   }
   if (ledger.assets.length === 0) return Promise.resolve(undefined);
   const read: UsedAssetCheckDeps['readMarker'] =
-    deps.readMarker ?? ((region) => readGcMarker(engine.stateBackend, region));
+    deps.readMarker ??
+    ((region, abortSignal) =>
+      readGcMarker(engine.stateBackend, region, abortSignal ? { abortSignal } : {}));
+  const watch = watchInterrupt(engine);
   return Promise.all(
-    ledger.regions.map(async (region) => [region, await readOrUnreadable(read, region)] as const)
-  ).then((entries) => ({ ledger, markers: new Map(entries) }));
+    ledger.regions.map(
+      async (region) => [region, await readOrUnreadable(read, region, watch.signal)] as const
+    )
+  )
+    .then((entries) => ({ ledger, markers: new Map(entries) }))
+    .finally(watch.stop);
+}
+
+/** Aborts with the deploy's Ctrl-C, so a stalled S3 call does not hold the stack lock. */
+function watchInterrupt(engine: CheckEngine): { signal: AbortSignal; stop: () => void } {
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    if (engine.interrupted) controller.abort();
+  }, POLL_SLICE_MS / 4);
+  timer.unref();
+  return { signal: controller.signal, stop: () => clearInterval(timer) };
 }
 
 function unreadableRefusal(region: string, error: unknown): CdkdError {
@@ -117,11 +134,7 @@ export async function settleUsedAssets(
       readGcMarker(engine.stateBackend, region, abortSignal ? { abortSignal } : {}));
   const { ledger } = reads;
   // Ctrl-C aborts an S3 call in flight too, so the wait ends within a poll slice.
-  const interrupt = new AbortController();
-  const watcher = setInterval(() => {
-    if (engine.interrupted) interrupt.abort();
-  }, POLL_SLICE_MS / 4);
-  watcher.unref();
+  const interrupt = watchInterrupt(engine);
   const throwIfInterrupted = (): void => {
     if (engine.interrupted) throw new InterruptedError(engine.interruptCause ?? 'user');
   };
@@ -149,7 +162,7 @@ export async function settleUsedAssets(
       'ASSET_DELETED_BY_GC'
     );
   } finally {
-    clearInterval(watcher);
+    interrupt.stop();
   }
 
   async function settleRegions(): Promise<UsedAsset[]> {
