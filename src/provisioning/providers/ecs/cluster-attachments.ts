@@ -21,8 +21,8 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 /**
- * PutClusterCapacityProviders leaves attachments UPDATE_IN_PROGRESS, and ECS refuses the next
- * cluster write meanwhile.
+ * ECS refuses the next cluster write while PutClusterCapacityProviders attachments are
+ * UPDATE_IN_PROGRESS.
  */
 
 export const clusterAttachmentsWait = {
@@ -36,8 +36,8 @@ const IN_PROGRESS = 'UPDATE_IN_PROGRESS';
 const BUSY_ERROR_NAMES = new Set(['UpdateInProgressException', 'ServerException']);
 
 /**
- * Any difference, including an absent previous key, must send the Put so rollback replay and
- * `drift --revert` restore providers.
+ * Any difference, including an absent previous key, must send the Put so rollback and `drift
+ * --revert` restore providers.
  */
 export function capacityProvidersChanged(
   properties: Record<string, unknown>,
@@ -92,7 +92,7 @@ export async function waitForClusterAttachments(
       const described = await describeAttachments(client, cluster);
       if (described?.attachmentsStatus !== IN_PROGRESS) return described;
       if (clusterAttachmentsWait.now() >= deadline) {
-        // Non-retryable: a deploy-engine retry would re-run this same wait.
+        // Non-retryable: an engine retry would re-run this same wait.
         throw markNonRetryable(
           new ProvisioningError(
             `ECS cluster ${logicalIdShown(logicalId)}'s capacity provider attachments were still ${IN_PROGRESS} after ${maxWaitSeconds}s. ` +
@@ -123,7 +123,6 @@ export async function sendWhenAttachmentsSettle<T>(
 ): Promise<T> {
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
-    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
     throwIfDeadlineExpired(lastRefusal);
     try {
       return await write();
@@ -139,7 +138,6 @@ export async function sendWhenAttachmentsSettle<T>(
       try {
         await waitForClusterAttachments(client, logicalId, cluster, log);
       } catch (waitError) {
-        // A stop in the wait reports the refusal it waited out (go-to-k/cdkd#8837).
         if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
         throw waitError;
       }
@@ -152,8 +150,8 @@ const OWN_PUT_GRACE_READS = 3;
 const FAILED_ATTACHMENT = /^(CREATE|UPDATE|DELETE)_FAILED$|^FAILED$/;
 
 /**
- * UPDATE_FAILED counts only if this Put was seen UPDATE_IN_PROGRESS; otherwise it is stale from an
- * earlier Put (warn, don't throw).
+ * UPDATE_FAILED counts only if this Put was seen UPDATE_IN_PROGRESS; otherwise it is stale: warn,
+ * don't throw.
  */
 export async function waitForOwnCapacityProviderPut(
   client: ECSClient,
@@ -189,8 +187,8 @@ export async function waitForOwnCapacityProviderPut(
   }
   const settled = await waitForClusterAttachments(client, logicalId, cluster, log);
   if (settled?.attachmentsStatus !== 'UPDATE_FAILED') return;
-  // A Put can create an attachment its response does not list, so fall back to all failed ones
-  // when no touched one failed.
+  // A Put can create an attachment its response omits, so fall back to all failed ones when no
+  // touched one failed.
   const touched = new Set(
     (putCluster?.attachments ?? []).map((a) => a.id).filter((id): id is string => Boolean(id))
   );
@@ -244,10 +242,7 @@ export function clusterWriteNeedsSettle(
   return sentServiceConnect || settling(answered);
 }
 
-/**
- * A DeleteCluster while the Service Connect namespace is still settling fails with
- * UpdateInProgressException; CloudFormation waits for it to settle.
- */
+/** DeleteCluster fails with UpdateInProgressException while the Service Connect namespace settles. */
 export async function waitForClusterSettled(
   client: ECSClient,
   logicalId: string,
@@ -294,7 +289,7 @@ export async function waitForClusterSettled(
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      // The engine's deadline does not cancel this call chain, so the loop must check it itself.
+      // The engine's deadline does not cancel this call chain, so the loop must check it.
       if (enclosingDeadlineRemainingMs() <= 0) {
         throw markNonRetryable(
           new Error(
@@ -332,7 +327,8 @@ export async function waitForClusterSettled(
         } else if (settling(last)) {
           seenSettling = true;
         } else if (!seenSettling && poll <= gracePolls) {
-          // possibly the cluster from before the call
+          // During the grace polls this read may still show the cluster from before the call, so
+          // keep polling.
         } else if (
           last.status === 'ACTIVE' &&
           (last.attachmentsStatus === undefined || last.attachmentsStatus === 'UPDATE_COMPLETE')

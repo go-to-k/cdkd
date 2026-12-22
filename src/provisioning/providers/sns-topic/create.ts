@@ -71,8 +71,8 @@ export function createPreflight(
     (properties['TopicName'] as string | undefined) ||
     (this.generatedCreateName(resourceType, logicalId, properties) as string);
   try {
-    // 'warn' on state replay: a recorded state bag cannot be fixed in a template, so refusing
-    // would block restoring the topic.
+    // 'warn' on state replay: a recorded bag cannot be fixed in a template, so refusing would
+    // block restoring the topic.
     const deliveryStatusAttributes = buildDeliveryStatusAttributeMap(
       properties['DeliveryStatusLogging'],
       logicalId,
@@ -147,8 +147,8 @@ export async function create(
       tags = desiredTags;
     }
 
-    // CreateTopic hands back an existing topic of the same name, so cleanup may delete only one
-    // whose name was free.
+    // CreateTopic returns an existing same-name topic, so cleanup may delete only a topic whose
+    // name was free.
     const wiringDeclared =
       Boolean(properties['ArchivePolicy']) ||
       Boolean(properties['DataProtectionPolicy']) ||
@@ -236,10 +236,9 @@ export async function create(
           properties['Subscription'].length > 0 &&
           !declaresArchivePolicy(properties);
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
-            // Inline subscriptions outlive DeleteTopic and would deliver to the retry's topic of the
-            // same name.
+            // Inline subscriptions outlive DeleteTopic and would deliver to the retry's same-name
+            // topic.
             if (hasInline) {
               await unsubscribeTopicSubscriptions({
                 client: this.snsClient,

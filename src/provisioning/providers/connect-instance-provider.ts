@@ -79,14 +79,12 @@ export {
 
 const RESOURCE_TYPE = 'AWS::Connect::Instance';
 
-/** The region segment of a Connect instance ARN, or `undefined` for anything else. */
 function arnRegionOf(physicalId: string): string | undefined {
   if (!physicalId.startsWith('arn:')) return undefined;
   const region = physicalId.split(':')[3];
   return region ? region : undefined;
 }
 
-/** The record's read-only attributes from one `DescribeInstance` answer. */
 function attributesOf(
   instance: Instance | undefined,
   withoutStatus = false
@@ -100,28 +98,13 @@ function attributesOf(
   });
 }
 
-/** A failure the instance wait keeps polling through. */
 function isTransientRead(error: unknown): boolean {
   return isThrottlingError(error) || isTransientServerError(error);
 }
 
 /**
- * SDK Provider for AWS::Connect::Instance (go-to-k/cdkd#6912).
- * `CreateInstance` / `UpdateInstanceAttribute` / `TagResource` /
- * `UntagResource` / `DeleteInstance`. The physical id is the instance ARN, as
- * Cloud Control's: `Arn` is the schema's primary identifier and what `Ref`
- * returns. `Id`, `Arn`, `ServiceRole`, `CreatedTime` and `InstanceStatus` are
- * the read-only attributes.
- * An SDK provider rather than Cloud Control for `--no-wait`: the Cloud Control
- * handler returns only once the instance is `ACTIVE`, about 60-80 s after
- * `CreateInstance`, while the instance accepts dependent calls (storage
- * configs, contact flows, Lambda associations, `UpdateInstanceAttribute`)
- * about 20-25 s in, still `CREATION_IN_PROGRESS` (measured, us-east-1). A
- * create therefore waits for that readiness, applies the `Attributes`
- * members `CreateInstance` does not take, and then waits for `ACTIVE` unless
- * `CDKD_NO_WAIT` is set. `ServiceRole` exists only once the instance is
- * `ACTIVE`: a `Fn::GetAtt` of it on a `--no-wait` record waits for it at
- * resolution (`getatt-construct-app.ts`).
+ * SDK, not Cloud Control, for --no-wait: the instance accepts dependent calls long before it is
+ * ACTIVE. Physical id is the ARN.
  */
 export class ConnectInstanceProvider implements ResourceProvider {
   private client: ConnectClient | undefined;
@@ -135,12 +118,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: the create-only keys, whose removal is a replacement, and
-   * `Tags`, whose removed entries are untagged. `Attributes` is required by
-   * the schema; a member removed from it is left at its live value (warned in
-   * {@link update}), since the type has no documented value to reset it to.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Connect::Instance',
@@ -148,7 +125,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     ],
   ]);
 
-  /** How long and how often create waits for the instance; tests shorten it. */
   instanceWait = {
     pollIntervalMs: 3_000,
     timeoutMs: 900_000,
@@ -160,8 +136,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     );
 
   getClient(): ConnectClient {
-    // `CreateInstance` carries an idempotency token (`ClientToken`), so the
-    // SDK's own replay of a 5xx returns the instance the first request made.
     this.client ??= new ConnectClient({
       ...ambientClientDefaults(),
       ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -169,11 +143,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return this.client;
   }
 
-  /**
-   * Wrap a caught failure into the thrown error, keeping the caller's
-   * identity out of its message (go-to-k/cdkd#2319): an AWS-authored failure
-   * is named by its CLASS, AWS's text goes to debug through the masker.
-   */
   private wrapMaskedError(
     mask: MaskerFn,
     error: unknown,
@@ -186,10 +155,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return markRedactedCause(build(mask(failure.summary)));
   }
 
-  /**
-   * The `Attributes` booleans the template declares. Refuses, non-retryable, a non-object block,
-   * an unknown or non-boolean member, and (on create) a missing InboundCalls / OutboundCalls.
-   */
   private desiredAttributes(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -215,14 +180,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
     if (read.malformed.length > 0) {
       refuse(safeMsg`must hold booleans, but ${read.malformed.join(', ')} does not`);
     }
-    // The schema requires both, on create and update alike.
     for (const key of CREATE_CALL_ATTRIBUTES) {
       if (!read.values.has(key)) refuse(safeMsg`must declare ${key}`);
     }
     return read.values;
   }
 
-  /** `create()`'s pre-flight (`createPreflight`), run before a replacement's delete (#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -273,8 +236,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const mask = maskerOrIdentity(context?.maskSecrets);
     const { input, alias, attributes } = this.createPreflight(logicalId, resourceType, properties);
 
-    // Memoised per logical id, so the engine's retry of a create whose response
-    // was lost resends the SAME token and gets the same instance back.
+    // Memoised per logical id, so a retried create resends the same token and gets the same
+    // instance.
     const createToken = acquireIdempotencyToken({ scope: 'CreateInstance', logicalId });
     input.ClientToken = createToken.value;
 
@@ -290,15 +253,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
           logicalId
         );
       }
-      reportCreatedResource(logicalId, resourceType, arn); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, arn);
       const instanceId = response.Id ?? connectInstanceIdOf(arn);
       const deadline = this.deadline();
       const written = [...attributes].filter(([key]) => !CREATE_CALL_ATTRIBUTES.has(key));
-      // Only a `false` for one of CONNECT_INSTANCE_ASYNC_DEFAULTS can be
-      // overwritten by a default that lands after it: only that waits for the
-      // defaults first. Anything else is safe to write at readiness (the point
-      // dependents can be created): a `true` matches the default, and a member
-      // outside the list has no late default (measured, go-to-k/cdkd#6912).
+      // Only a `false` for an async default can be overwritten by a late-landing default, so only
+      // that waits for the defaults.
       const mustSettle = written.some(
         ([key, flag]) =>
           !flag &&
@@ -321,18 +281,15 @@ export class ConnectInstanceProvider implements ResourceProvider {
         this.logger.debug(
           mask(`Skipping the ACTIVE wait for Connect instance ${logicalId} (CDKD_NO_WAIT=true)`)
         );
-        // go-to-k/cdkd#6940: the ACTIVE wait, run later if the deploy needs it.
         deferReadiness(logicalId, resourceType, arn, (signal) =>
           this.waitForInstance(instanceId, logicalId, 'active', this.deadline(), mask, signal)
         );
       } else {
         instance = await this.waitForInstance(instanceId, logicalId, 'active', deadline, mask);
-        // A default that landed after its write would have overwritten it:
-        // read the members back once ACTIVE and write any that differ.
+        // A default landing late may have overwritten a write: re-read once ACTIVE.
         if (written.length > 0) {
           const live = attributesFromList(await this.listAttributes(instanceId));
           for (const [key, flag] of written) {
-            // Only a value AWS reports and that differs is a reversion.
             if (live[key] === undefined || live[key] === flag) continue;
             this.logger.debug(
               mask(`Connect instance ${logicalId}: ${key} reverted, writing it again`)
@@ -342,8 +299,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         }
       }
       createToken.release();
-      // Under --no-wait the status read is the readiness one, stale for a later
-      // GetAtt: left out, so that GetAtt reads the instance live.
+      // Under --no-wait the status read would be stale for a later GetAtt, so leave it out.
       return {
         physicalId: arn,
         attributes: { ...attributesOf(instance, noWait), Id: instanceId, Arn: arn },
@@ -367,8 +323,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
                 )
             );
       if (arn !== undefined) {
-        // The token is retired once the instance it minted is gone, so a
-        // retry creates afresh instead of being handed the deleted instance.
+        // Release the token once its instance is gone, or a retry is handed the deleted instance.
         thrown = await this.retireFailedCreate(thrown, logicalId, resourceType, arn, mask, () =>
           createToken.release()
         );
@@ -378,15 +333,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * `CreateInstance`, waiting out an alias a just-deleted instance still
-   * holds. A deleted instance's alias stays reserved for a few seconds after
-   * `DeleteInstance` returns and the instance is gone from `ListInstances`
-   * (measured, us-east-1, go-to-k/cdkd#6912: "Instance alias is already
-   * used." 0-13 s after the delete), so a destroy followed by a deploy, or a
-   * delete-first replacement, would fail. The refusal is retried only while
-   * no listed instance holds the alias: one that does is a real collision and
-   * fails at once. A refused create made nothing, and the retry resends the
-   * same `ClientToken`.
+   * A deleted instance's alias stays reserved for a few seconds: retry only while no listed
+   * instance holds it.
    */
   private async createInstance(
     input: CreateInstanceCommandInput,
@@ -423,13 +371,9 @@ export class ConnectInstanceProvider implements ResourceProvider {
     }
   }
 
-  /** How long a create waits for a just-deleted instance's alias to be released. */
   aliasReleaseWaitMs = 180_000;
 
-  /**
-   * Whether a listed instance holds `alias`. A listing that fails answers
-   * `true`, so the create's own refusal is what the caller throws.
-   */
+  /** A failed listing answers true, so the create's own refusal is thrown. */
   private async aliasIsListed(alias: string, mask: MaskerFn): Promise<boolean> {
     try {
       let nextToken: string | undefined;
@@ -452,9 +396,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * `DeleteInstance`, confirmed: for ~20 s after `CreateInstance` it answers not-found while
-   * `DescribeInstance` finds the instance (measured, go-to-k/cdkd#6912), so it is retried while
-   * the instance is there. `'gone'`: the first answer was not-found and the instance is gone.
+   * For ~20 s after create, DeleteInstance can answer not-found while the instance exists: retry
+   * while DescribeInstance finds it.
    */
   private async deleteInstanceConfirmed(instanceId: string): Promise<'deleted' | 'gone'> {
     const deadline = this.deadline();
@@ -483,20 +426,11 @@ export class ConnectInstanceProvider implements ResourceProvider {
     }
   }
 
-  /** The wall-clock end of one operation's waits, capped by `--resource-timeout`. */
   private deadline(): number {
     const timeoutMs = halfTimeoutWaitCapMs(RESOURCE_TYPE, this.instanceWait.timeoutMs);
     return Date.now() + timeoutMs;
   }
 
-  /**
-   * An instance CreateInstance made whose create then failed (it reached
-   * CREATION_FAILED, an attribute was refused, or the wait ran out) is deleted
-   * here, so it is not left live with no state record (go-to-k/cdkd#2169).
-   * `DeleteInstance` takes effect at once (measured: `DescribeInstance` 404
-   * within a second). When that delete fails too, the error names the
-   * survivor for the failed-CREATE journal.
-   */
   private async retireFailedCreate(
     thrown: ProvisioningError,
     logicalId: string,
@@ -506,8 +440,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     onGone: () => void
   ): Promise<ProvisioningError> {
     try {
-      // Confirmed, since a failure in the instance's first seconds reaches
-      // here while DeleteInstance still answers not-found for it.
       await continueAfterDeadline(() => this.deleteInstanceConfirmed(connectInstanceIdOf(arn)));
       retractCreatedResource(logicalId, resourceType, arn);
       onGone();
@@ -527,14 +459,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * Poll until the instance is `ready` (it accepts dependent calls:
-   * `DescribeInstanceAttribute` answers, which coincides with the first
-   * dependent create succeeding) or `active` (`InstanceStatus` ACTIVE, the
-   * point Cloud Control's handler returns at). `CREATION_FAILED` fails the
-   * create, with AWS's `StatusReason` behind `--verbose` (it can quote the
-   * caller's identity, go-to-k/cdkd#2319). A not-found read keeps polling:
-   * a newly created instance answers 404 to its dependent calls for its
-   * first 20-25 s. Returns the last `DescribeInstance` answer.
+   * A new instance answers 404 to dependent calls for its first 20-25 s, so not-found keeps
+   * polling.
    */
   private async waitForInstance(
     instanceId: string,
@@ -545,7 +471,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     signal?: AbortSignal
   ): Promise<Instance | undefined> {
     const { pollIntervalMs } = this.instanceWait;
-    // The deploy's abort of a deferred wait stops the poll at its next sleep.
     const sleep = (ms: number): Promise<void> =>
       abortableSleep(this.instanceWait.sleep, ms, signal);
     const watch = startInterruptWatch(`Connect instance ${logicalId} ${until} wait`);
@@ -619,11 +544,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * `UpdateInstanceAttribute` for one `Attributes` member. A not-found or
-   * transient answer is retried until `deadline`: the instance can still be
-   * settling into accepting attribute writes.
-   */
   private async updateAttribute(
     instanceId: string,
     key: string,
@@ -672,9 +592,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const mask = maskerOrIdentity(context?.maskSecrets);
     const stateBorne = context?.replayingState === true || context?.desiredFromAwsReadback === true;
 
-    // A malformed Attributes from the template is refused before any call;
-    // one carried by a state record (a rollback replay or a drift revert)
-    // applies its usable members and leaves the rest at their live values.
     let desired: Map<string, boolean>;
     let partial = false;
     try {
@@ -690,13 +607,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
     const previous = readAttributes(previousProperties['Attributes']).values;
     const changed = [...desired].filter(([key, flag]) => previous.get(key) !== flag);
     const unsettled = context?.unsettledProperties?.has('Attributes') === true;
-    // A removed member resets to `false`, as CloudFormation does (#7901); a
-    // rollback revert puts back the pre-deploy reading instead. A state-borne
-    // block read only in part resets nothing: its unusable members keep their
-    // live values. A `drift --revert` (desired = the observed baseline over
-    // the live read) resets nothing: every member the baseline read is on the
-    // desired side, so a "removed" one is only a member AWS reports now and
-    // the baseline lacks, which no template declared to turn off.
+    // Removed members reset to false, as in CloudFormation, or to the pre-deploy reading on
+    // rollback; never on a partial read or `drift --revert`.
     const resets =
       partial || context?.desiredFromAwsReadback === true
         ? []
@@ -720,7 +632,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
       physicalId
     );
     const recordedPlan = planTagDiff(previousProperties['Tags'], desiredTags);
-    // go-to-k/cdkd#5487: unsettled Tags re-send every template tag.
     const plan =
       context?.unsettledProperties?.has('Tags') === true
         ? { ...recordedPlan, set: planTagDiff([], desiredTags).set }
@@ -733,11 +644,10 @@ export class ConnectInstanceProvider implements ResourceProvider {
       if (toWrite.length > 0) {
         context?.markUnsettled?.('Attributes');
         this.logger.debug(mask(`Updating Connect instance ${logicalId} attributes: ${physicalId}`));
-        // No settle wait: a write is answered once applied. A not-found
-        // fails at once (the deadline is now), it means the instance is gone.
+        // The deadline is now on purpose: a not-found here means the instance is gone.
         for (const [key, flag] of toWrite) {
           await this.updateAttribute(instanceId, key, flag, Date.now(), logicalId, mask);
-          // #5498: a retry after a later failure restores only members written here.
+          // Mark only after a successful write: a retry restores only members written here.
           context?.markAttempted?.('Attributes', [key]);
         }
       }
@@ -782,12 +692,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * `DeleteInstance`. It takes effect at once (measured: `DescribeInstance`
-   * returns 404 within a second), so there is no wait. The instance's
-   * Connect-managed directory goes with it, which is what the handler's
-   * `ds:*` delete permissions serve.
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -815,15 +719,12 @@ export class ConnectInstanceProvider implements ResourceProvider {
             cause
           )
       );
-      // A not-found here is an instance DescribeInstance still finds past the
-      // retry window: never read as gone.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(failure)
         : failure;
     }
     if (outcome === 'gone') {
-      // The id is addressed in the CLIENT's region: a client in another
-      // region than the ARN or the record answers 404 for a live instance.
+      // A client in another region than the ARN or record answers 404 for a live instance.
       assertRegionMatch(
         await this.getClient().config.region(),
         context?.expectedRegion ?? arnRegionOf(physicalId),
@@ -835,7 +736,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     }
   }
 
-  /** Every page of `ListInstanceAttributes`. */
   private async listAttributes(
     instanceId: string
   ): Promise<Array<{ AttributeType?: string | undefined; Value?: string | undefined }>> {
@@ -864,17 +764,10 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return attributesOf(resp.Instance)[attributeName];
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return INSTANCE_READBACK_KEYS;
   }
 
-  /**
-   * The instance as `DescribeInstance` and `ListInstanceAttributes` report it,
-   * in CFn property shape. `Attributes` carries every member AWS reports;
-   * `Tags` drops AWS-reserved `aws:` keys. `DirectoryId` is write-only and
-   * not read back.
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -902,11 +795,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * go-to-k/cdkd#7901: the live values of unsettled `names`, with `Attributes`
-   * narrowed to the members the record, the template or a failed attempt
-   * names (`projectUnsettledAttributes`): the full readback would put every
-   * live member on the previous side, and each one the template omits would
-   * be reset to `false`.
+   * Keep `Attributes` narrowed: with the full readback, every member the template omits would be
+   * reset to false.
    */
   async readUnsettled(
     physicalId: string,
@@ -930,12 +820,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * Adopt an existing instance into cdkd state: the `--resource` override
-   * (the instance ARN or id) verified by `DescribeInstance`, else the
-   * template's `InstanceAlias`, which is unique per account and region,
-   * looked up through `ListInstances`. The recorded id is always the ARN.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.knownPhysicalId) {
       try {
@@ -974,7 +858,6 @@ export class ConnectInstanceProvider implements ResourceProvider {
     return null;
   }
 
-  /** go-to-k/cdkd#7977: whether no instance is at the ARN `physicalId` (`DescribeInstance` 404). */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

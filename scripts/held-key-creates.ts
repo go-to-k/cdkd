@@ -60,7 +60,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount',
     '#7322',
     'apigateway/account.ts',
-    'sends nothing (go-to-k/cdkd#7322)',
+    'held-key guard: sends nothing',
     NO_OP_DELETE
   ),
   'AWS::ApiGateway::Authorizer': unique(MINTED),

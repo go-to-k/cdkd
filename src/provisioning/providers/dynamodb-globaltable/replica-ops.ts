@@ -62,11 +62,6 @@ import {
   waitForKinesisUpdatable,
 } from '../dynamodb-settle-waits.js';
 
-/**
- * Delete the resource policy of a stream a `StreamViewType` change retired.
- * No policy, or no stream any more, is the goal; anything else is reported,
- * since the deploy itself succeeded and the old stream expires in 24 h.
- */
 export async function deleteOldStreamPolicy(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -95,11 +90,6 @@ export async function deleteOldStreamPolicy(
   }
 }
 
-/**
- * After a refused Kinesis enable / disable: whether the table streams to
- * `streamArn` now. An interrupt, or a read that fails, rethrows the ORIGINAL
- * refusal rather than hiding it behind the read's own error.
- */
 export async function kinesisStreaming(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -115,14 +105,6 @@ export async function kinesisStreaming(
   }
 }
 
-/**
- * Wait until no entry for `streamArn` among `tableName`'s destinations is
- * `ACTIVE`, `ENABLING`, `UPDATING` or `DISABLING` (the read-back's present
- * set, plus `DISABLING`, which is still settling: a later read can flicker
- * back to `ACTIVE`, above). Best-effort, since the disable itself was accepted: a
- * failed read ends the wait with a debug line, and running out of re-reads
- * or of the resource deadline ends it with a warning.
- */
 export async function waitForKinesisDisableSettled(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -135,10 +117,7 @@ export async function waitForKinesisDisableSettled(
   let last = 'none read';
   try {
     for (const delayMs of [0, ...this.kinesisDisableSettleDelaysMs]) {
-      // The engine's deadline does not cancel this update: a wait that
-      // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
-      // go-to-k/cdkd#8837: a sleep the deadline ended reads nothing more.
       if (
         delayMs > 0 &&
         !(await sleepWithinDeadline(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs()))))
@@ -151,9 +130,8 @@ export async function waitForKinesisDisableSettled(
         const out = await client.send(
           new DescribeKinesisStreamingDestinationCommand({ TableName: tableName })
         );
-        // Judged across EVERY entry for the stream: history entries (a
-        // DISABLED or ENABLE_FAILED one) linger beside the current entry,
-        // and neither may decide the wait on its own.
+        // Judge across every entry for the stream: stale DISABLED / ENABLE_FAILED entries linger
+        // beside the current one.
         unsettled = (out.KinesisDataStreamDestinations ?? []).find(
           (d) =>
             d.StreamArn === streamArn && KINESIS_DISABLE_UNSETTLED.has(d.DestinationStatus ?? '')
@@ -181,7 +159,6 @@ export async function waitForKinesisDisableSettled(
   }
 }
 
-/** The Kinesis streams a table streams to (`ACTIVE` or `ENABLING`). */
 export async function activeKinesisStreamArns(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -197,13 +174,7 @@ export async function activeKinesisStreamArns(
   );
 }
 
-/**
- * Send ONE {@link ReplicaSettingOp} through the replica's own region,
- * retrying the "settling" refusals DynamoDB returns while an earlier change
- * on the table is still in flight (enabling point-in-time recovery, say).
- * The policy text is never logged: it names principals and can carry a
- * resolved secret in a condition value.
- */
+/** Never log the policy text: it names principals and can carry a resolved secret. */
 export async function sendReplicaSettingOp(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -213,12 +184,7 @@ export async function sendReplicaSettingOp(
   op: ReplicaSettingOp,
   describe: () => Promise<{ tableArn?: string; streamArn?: string }>,
   maskSecrets: SecretMasker,
-  /** Called once AWS took the op's write (a `kinesisDisable` reports it; go-to-k/cdkd#8837). */
   onSent?: () => void,
-  /**
-   * A Kinesis enable or disable only: its write alone, or its settle wait
-   * alone, so a swap runs each in its own half (go-to-k/cdkd#8837).
-   */
   stage: 'whole' | 'write' | 'settle' = 'whole'
 ): Promise<void> {
   const scope = `the ${region} replica of ${tableName}`;
@@ -238,15 +204,10 @@ export async function sendReplicaSettingOp(
     return arn;
   };
   const send = (call: () => Promise<unknown>): Promise<void> => {
-    // go-to-k/cdkd#8837: a settle wait of an earlier op returns at the
-    // deadline (its own outcome); the next write is what stops there.
     throwIfDeadlineExpired();
-    // go-to-k/cdkd#5487: every op here changes a replica member.
     markUnsettled('Replicas');
     return this.retrySettlingRefusal(call, `${op.kind} on ${scope}`, maskSecrets);
   };
-  // go-to-k/cdkd#7132: Contributor Insights and a Kinesis enable answer
-  // ENABLING / DISABLING; CloudFormation completes only once they settle.
   const settleWait = { maskSecrets, debug: (message: string) => this.logger.debug(message) };
   switch (op.kind) {
     case 'pitr':
@@ -284,9 +245,6 @@ export async function sendReplicaSettingOp(
       break;
     }
     case 'kinesisEnable':
-      // Already streaming there (a re-run): enabling it again is refused, and
-      // that refusal can be one the settling retry would wait out first.
-      // A read that fails here falls through to the enable, which decides.
       if (
         stage !== 'settle' &&
         !(await this.activeKinesisStreamArns(client, tableName).then(
@@ -310,13 +268,9 @@ export async function sendReplicaSettingOp(
             )
           );
         } catch (error) {
-          // A re-run after a deploy that enabled it and failed before state
-          // recorded it: the destination is what the template asks for.
           if (!(await this.kinesisStreaming(client, tableName, op.streamArn, error))) throw error;
         }
       }
-      // Every arm, the re-run's too: a destination already there may still
-      // be ENABLING.
       if (stage !== 'write') {
         await waitForKinesisEnableActive(client, tableName, op.streamArn, scope, settleWait);
       }
@@ -343,17 +297,13 @@ export async function sendReplicaSettingOp(
         );
         onSent?.();
       } catch (error) {
-        // Already off (a re-run, or an out-of-band disable) is the goal.
         if (await this.kinesisStreaming(client, tableName, op.streamArn, error)) throw error;
       }
       if (stage === 'write') break;
       await this.waitForKinesisDisableSettled(client, tableName, op.streamArn, scope, maskSecrets);
-      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
-      // outcome); the operation's next write is what stops there.
       throwIfDeadlineExpired();
       break;
     case 'kinesisPrecision':
-      // A destination a --no-wait deploy left UPDATING refuses the update.
       await waitForKinesisUpdatable(client, tableName, op.streamArn, scope, settleWait);
       try {
         await send(() =>
@@ -369,10 +319,6 @@ export async function sendReplicaSettingOp(
           )
         );
       } catch (error) {
-        // The op is planned from the recorded precision, not the live one: a
-        // re-run after a failed deploy whose update landed, or an out-of-band
-        // change, sends the precision AWS already holds. That is the goal, as
-        // on the Table side; the wait below still confirms it.
         if (
           !(error instanceof Error && error.name === 'ValidationException') ||
           !/already set to the desired value/i.test(describeAwsFailure(error).detail)
@@ -383,7 +329,8 @@ export async function sendReplicaSettingOp(
           maskSecrets(`Kinesis streaming precision on ${scope} is already ${op.precision}`)
         );
       }
-      // go-to-k/cdkd#7132: the destination stays UPDATING for minutes.
+      // The destination stays UPDATING for minutes after a precision change, so wait for it to
+      // settle.
       await waitForKinesisPrecisionSettled(
         client,
         tableName,
@@ -403,13 +350,11 @@ export async function sendReplicaSettingOp(
     }
     case 'deleteTablePolicy':
     case 'deleteStreamPolicy': {
-      // No stream left means no stream policy left: the goal.
       if (op.kind === 'deleteStreamPolicy' && (await describe()).streamArn === undefined) break;
       const arn = await arnFor(op.kind === 'deleteTablePolicy' ? 'tableArn' : 'streamArn');
       try {
         await send(() => client.send(new DeleteResourcePolicyCommand({ ResourceArn: arn })));
       } catch (error) {
-        // No policy left to remove is the goal.
         if (!(error instanceof PolicyNotFoundException)) throw error;
       }
       break;
@@ -441,7 +386,6 @@ export async function sendReplicaSettingOp(
       break;
     }
     case 'untagStream': {
-      // No stream left means no stream tags left: the goal.
       if ((await describe()).streamArn === undefined) break;
       const arn = await arnFor('streamArn');
       await send(() =>
@@ -458,12 +402,6 @@ export async function sendReplicaSettingOp(
   this.logger.debug(maskSecrets(`Applied ${op.kind} to ${scope}`));
 }
 
-/**
- * Retry a call DynamoDB refused only because an earlier change on the table
- * is still settling ("Backups are being enabled ... retry later",
- * `ResourceInUseException`, `LimitExceededException`). Bounded (about two
- * minutes) and interruptible, like the other waits here.
- */
 export async function retrySettlingRefusal(
   this: DynamoDBGlobalTableProvider,
   call: () => Promise<unknown>,
@@ -475,7 +413,6 @@ export async function retrySettlingRefusal(
     let delayMs = SETTLING_RETRY_INITIAL_MS;
     let lastRefusal: unknown;
     for (let attempt = 1; ; attempt++) {
-      // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
       throwIfDeadlineExpired(lastRefusal);
       try {
         await call();
@@ -487,8 +424,6 @@ export async function retrySettlingRefusal(
           /being enabled|being updated|please retry later|backups are being/i.test(detail) ||
           name === 'ResourceInUseException' ||
           name === 'LimitExceededException' ||
-          // go-to-k/cdkd#7428: a replica's table / stream ResourcePolicy naming
-          // a principal IAM has not propagated yet.
           isResourcePolicyPrincipalError(detail);
         if (!settling || attempt >= SETTLING_RETRY_ATTEMPTS) throw error;
         lastRefusal = error;
@@ -508,12 +443,6 @@ export async function retrySettlingRefusal(
   }
 }
 
-/**
- * Step 3's `TableClass` / `SSESpecification` call, each alone, waited out
- * across the global table. A template change that fails fails the update;
- * a correction AWS alone asked for is reported and left for the next
- * update (go-to-k/cdkd#5355).
- */
 export async function sendLocalSettingUpdate(
   this: DynamoDBGlobalTableProvider,
   input: UpdateTableCommandInput,
@@ -524,8 +453,6 @@ export async function sendLocalSettingUpdate(
   maskSecrets: SecretMasker
 ): Promise<void> {
   try {
-    // go-to-k/cdkd#5487: SSE is a table key; the other local settings sent
-    // here (TableClass, the replication mode) are replica members.
     markUnsettled(input.SSESpecification !== undefined ? 'SSESpecification' : 'Replicas');
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
     await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets);
@@ -548,9 +475,6 @@ export async function sendLocalSettingUpdate(
   }
 }
 
-// #8348: a regional table can still report the source's capacities while
-// ACTIVE. The next read becomes the drift baseline, so check each fixed
-// override we actually sent, in the same regional view the reader uses.
 function hasReplicaReads(
   table: TableDescription,
   update: UpdateReplicationGroupMemberAction
@@ -565,28 +489,17 @@ function hasReplicaReads(
   });
 }
 
-/**
- * Wait until the table, every replica it lists and its encryption all read
- * as settled — what a table-class, encryption or replica-key change leaves
- * in flux across the regions, and what the next change on the table is
- * refused until (go-to-k/cdkd#5355).
- */
 export async function waitForGlobalTableSettled(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
   logicalId: string,
   maskSecrets: SecretMasker,
   opts: {
-    // RegisterScalableTarget can return while the table still reports ACTIVE
-    // with its old capacity. Also wait for the new write bounds (#8340).
     writeBounds?: { minCapacity: number; maxCapacity: number };
     replicaUpdate?: UpdateReplicationGroupMemberAction;
-    // Also require this replica region's own table to read ACTIVE.
     region?: string;
     budget?: ElapsedBudget | undefined;
     maxPolls?: number;
-    // `false` only for the compensation after a Ctrl-C, which must still
-    // run; it stays bounded by `maxPolls`.
     interruptible?: boolean;
   } = {}
 ): Promise<TableDescription> {
@@ -647,11 +560,6 @@ export async function waitForGlobalTableSettled(
   );
 }
 
-/**
- * `delete()`'s cross-region replica drop of ONE replica: the per-replica arm
- * of `dropReplicasForDelete` (`./delete-replicas.ts`), which owns the
- * `--remove-protection` flip (go-to-k/cdkd#5355) and its compensation.
- */
 export async function dropReplicaForDelete(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -673,10 +581,8 @@ export async function dropReplicaForDelete(
 }
 
 /**
- * `dropReplicasForDelete`'s compensation for one replica; never throws.
- * DynamoDB throttles a second deletion-protection change on one table within
- * {@link DELETION_PROTECTION_REFLIP_MS} of the first (measured 2026-10-26), so
- * the restore waits that window out once before saying how to restore it.
+ * DynamoDB throttles a second deletion-protection change soon after the first, so the restore
+ * waits that window out once.
  */
 export async function restoreReplicaDeletionProtection(
   this: DynamoDBGlobalTableProvider,
@@ -684,15 +590,10 @@ export async function restoreReplicaDeletionProtection(
   region: string,
   logicalId: string,
   maskSecrets: SecretMasker,
-  // Why the delete stopped, as the warning states it.
   reason: string
 ): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      // Settled first like every protection write, but this compensation
-      // runs after a Ctrl-C or a wait that ran out too: the wait is short,
-      // not interruptible, runs once (the throttle retry already waited
-      // out its window), and the write is attempted whatever it found.
       if (attempt === 1) {
         await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, {
           region,
@@ -712,7 +613,6 @@ export async function restoreReplicaDeletionProtection(
         continue;
       }
       try {
-        // The class at warn, AWS's text at debug (go-to-k/cdkd#2319).
         this.logger.debug(
           maskSecrets(
             `Could not restore DeletionProtectionEnabled on the ${region} replica of ` +
@@ -737,25 +637,13 @@ export async function restoreReplicaDeletionProtection(
   }
 }
 
-/**
- * Poll the replica REGION for its same-named table until it is gone,
- * answering `true` once it is (so the replica-add may be retried) and
- * `false` for anything that is not a copy on its way out: a table in any
- * status but `DELETING`, a probe error, or the cap running out. Only ever
- * READS the region — the caller re-throws AWS's own refusal on `false`.
- * Interruptible, like every other bounded wait on this provider's paths.
- */
 export async function waitForRegionalCopyReleased(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
   region: string,
-  // Both lines below name the RESOLVED table name, and the debug one quotes
-  // AWS's error text, which often echoes it (issue #1997's contract).
   maskSecrets: SecretMasker
 ): Promise<boolean> {
   const client = this.getRegionalClient(region);
-  // Masked: the label reaches the user in `InterruptedWaitError`'s message
-  // on Ctrl-C, and `tableName` is the resolved name.
   const watch = startInterruptWatch(
     maskSecrets(`DynamoDB ${region} copy of ${tableName} to finish deleting`)
   );

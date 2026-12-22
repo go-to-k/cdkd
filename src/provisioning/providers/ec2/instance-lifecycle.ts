@@ -107,8 +107,8 @@ export async function attachInstanceVolume(
   } catch (error) {
     const state = await this.readVolumeAttachment(instanceId, volume).catch(() => 'none');
     if (state !== 'attaching' && state !== 'attached') {
-      // AttachVolume takes no client token: a 4xx after an SDK retry, a timeout or a 5xx may still
-      // have attached; only a first-attempt 4xx has not.
+      // AttachVolume has no client token: after a retry, timeout or 5xx it may have attached; only
+      // a first-attempt 4xx has not.
       const meta = (
         error as { $metadata?: { httpStatusCode?: unknown; attempts?: unknown } } | null
       )?.$metadata;
@@ -132,7 +132,7 @@ export async function detachInstanceVolume(
   volume: InstanceVolume
 ): Promise<void> {
   try {
-    // No Device: a stale recorded Device must still detach the volume from this instance.
+    // No Device: a stale recorded Device must still detach the volume.
     await this.ec2Client.send(
       new DetachVolumeCommand({ InstanceId: instanceId, VolumeId: volume.VolumeId })
     );
@@ -196,7 +196,7 @@ export async function waitForVolumeAttachment(
   }
 }
 
-/** Must never throw: it runs inside create cleanup, which re-throws the create's own error. */
+/** Must never throw: create cleanup re-throws the create's own error. */
 export async function waitForFailedLaunchTerminated(
   this: EC2Provider,
   logicalId: string,
@@ -268,7 +268,7 @@ export async function applyInstanceProfileChange(
   change: NonNullable<InstanceMemberPlan['profile']>,
   maskSecrets?: MaskerFn
 ): Promise<void> {
-  // Associating while an old association is `disassociating` fails with IncorrectState.
+  // Associating while the old association is `disassociating` fails with IncorrectState.
   let assoc = await this.ec2Client.send(
     new DescribeIamInstanceProfileAssociationsCommand({
       Filters: [{ Name: 'instance-id', Values: [physicalId] }],
@@ -382,8 +382,7 @@ export async function deleteInstance(
       safeMsg`${logicalId} (${resourceType}): the record's SsmAssociations is unreadable, so cdkd cannot tell which SSM association of ${physicalId} is this resource's and skips the association cleanup. ${staleSsmAssociationRemedy(physicalId, await this.ssmRemedyRegion(context?.expectedRegion), context?.maskSecrets)}.`
     );
   }
-  // Printed commands must never fall back to the operator's default region; pre-v2 state has no
-  // region.
+  // Printed commands must never fall back to the operator's default region.
   let commandRegion = context?.expectedRegion?.trim() || undefined;
   if (commandRegion === undefined && context?.removeProtection === true) {
     try {
@@ -422,8 +421,7 @@ export async function terminateInstance(
 
   const removeProtection = context?.removeProtection === true;
 
-  // Terminate lags the protection flip-off, so retry its 400 only under --remove-protection;
-  // without the flag it must fail fast.
+  // Terminate lags the protection flip-off, so retry its 400 only under --remove-protection.
   const observedOn = removeProtection
     ? await observeThenDisableInstanceApiTermination(this.ec2Client, physicalId, flip, this.logger)
     : false;
@@ -459,8 +457,6 @@ export async function terminateInstance(
       this.logger.debug(`EC2 Instance ${logicalId} terminated: ${physicalId}`);
       return;
     } catch (error) {
-      // go-to-k/cdkd#8837: a wait the --resource-timeout stopped is no
-      // not-found and no retry.
       rethrowIfDeadlineStopped(error);
       if (this.isNotFoundError(error)) {
         const clientRegion = await this.ec2Client.config.region();
@@ -482,7 +478,7 @@ export async function terminateInstance(
         }
         return;
       }
-      // Use `.detail`, never `.summary`: the substring test below matches AWS's own wording.
+      // Use .detail, not .summary: the substring test matches AWS's own wording.
       const msg = describeAwsFailure(error).detail;
       if (
         removeProtection &&

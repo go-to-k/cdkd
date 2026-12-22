@@ -17,31 +17,13 @@ import { desiredRuntimeTags } from '../providers/agentcore-runtime/shared.js';
 import { maskCallerIdentity } from './caller-identity.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
 
-/**
- * The Cloud Control-routed types whose CREATE leaves on the resource a tag
- * that only a NESTED `Tags` member declares (go-to-k/cdkd#7969), each to the
- * read-model attribute holding the ARN the tag APIs take.
- *
- * Cloud Control's `CreateGateway` carries no `tags` when the template has no
- * top-level `Tags`, so AWS copies the nested
- * `ManagedVpcResource.Tags` onto the gateway (the #7967 mechanism; measured
- * us-east-1, CloudTrail). CloudFormation's request always carries the
- * `aws:cloudformation:*` tags, so its gateway never holds a copied tag. The
- * Runtime is listed for the route the SDK provider does not take: AWS copies
- * on `CreateAgentRuntime` sent with no tags (#7967), whichever client sends
- * it. Harness and OAuth2CredentialProvider were measured not to copy (#7969).
- * `sdk-nested-tags-copy-ratchet-7967.test.ts` keeps every registry type's
- * nested tag member reviewed against this table.
- */
 export const CC_COPIED_NESTED_TAG_ARN_ATTRIBUTE: ReadonlyMap<string, string> = new Map([
   ['AWS::BedrockAgentCore::Gateway', 'GatewayArn'],
   ['AWS::BedrockAgentCore::Runtime', 'AgentRuntimeArn'],
 ]);
 
-/** The client the reconcile reads and writes through, pinned to `region`. */
 export type CopiedTagClientFactory = (region: string) => Promise<BedrockAgentCoreControlClient>;
 
-/** An AgentCore control client in `region`, with the ambient credentials. */
 export const agentCoreClientIn: CopiedTagClientFactory = async (region) => {
   const { BedrockAgentCoreControlClient } =
     await import('@aws-sdk/client-bedrock-agentcore-control');
@@ -49,24 +31,8 @@ export const agentCoreClientIn: CopiedTagClientFactory = async (region) => {
 };
 
 /**
- * After a Cloud Control CREATE of a type in
- * {@link CC_COPIED_NESTED_TAG_ARN_ATTRIBUTE}, untag every live user key that
- * a nested `Tags` declares and the top-level `Tags` does not, through the
- * same reconcile the Runtime's SDK create runs (`reconcileCreateTags`, which
- * also sets a declared top-level tag the resource lacks). No call at all
- * when no nested `Tags` is declared. Never on update: CloudFormation keeps
- * out-of-band tags, and AWS was measured not to copy on `UpdateAgentRuntime`
- * (#7967); an `UpdateGateway` copy is not measured.
- *
- * Failure semantics, as the SDK Runtime's create (#7967): a failed read or
- * write fails the create as an AUXILIARY failure (never a name collision),
- * and the new resource is deleted again, as CloudFormation's CREATE_FAILED
- * rollback does; the error is then non-retryable, so the engine does not
- * replay a create that met the same refusal. Not deleted under a declared
- * `ClientToken` (an idempotent create may have answered
- * with a resource this deploy does not own), nor when the delete fails:
- * then the error names the survivor with a pasteable delete, and marks it
- * created-before-failure for `cdkd rollback --revert-failed`.
+ * Create only: CloudFormation keeps out-of-band tags. On failure, never delete the resource under
+ * a declared ClientToken: it may not be ours.
  */
 export async function reconcileCopiedNestedTagsAfterCcCreate(
   this: CloudControlProvider,
@@ -129,10 +95,6 @@ export async function reconcileCopiedNestedTagsAfterCcCreate(
   }
 }
 
-/**
- * The error a failed {@link reconcileCopiedNestedTagsAfterCcCreate} throws,
- * after retiring the new resource where that is safe (see there).
- */
 export async function failCopiedTagReconcile(
   this: CloudControlProvider,
   error: unknown,

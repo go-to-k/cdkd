@@ -56,7 +56,7 @@ export async function readCurrentState(
         e.name === 'NoSuchBucket' ||
         e.$metadata?.httpStatusCode === 404
       ) {
-        // After an own write, confirm a HEAD 404 with a GET: a kept-alive us-east-1 connection can
+        // After an own write confirm a HEAD 404 with a GET: a kept-alive us-east-1 connection can
         // keep answering HEAD 404 for the new bucket.
         if (headAttempts > 1 && (await bucketAnswersGet.call(this, physicalId))) break;
         if (attempt < headAttempts) {

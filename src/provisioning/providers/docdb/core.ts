@@ -26,8 +26,7 @@ import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: DocDBProvider): DocDBClient {
   if (!this.docdbClient) {
-    // Built together with the create client, so both capture the identity
-    // active at this ONE call (issue #4639).
+    // Built together with the create client so both capture the same active identity.
     this.docdbClient = new DocDBClient({
       ...ambientClientDefaults(),
       ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -43,30 +42,14 @@ export function getClient(this: DocDBProvider): DocDBClient {
 }
 
 /**
- * The client `CreateDBCluster` / `CreateDBInstance` go through: SDK retries on, except a 5xx
- * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
- * keeps the full SDK retry.
- *
- * Neither carries an idempotency token, and each identifier is unique per
- * account and region, so the SDK's own replay of a 5xx whose request had
- * succeeded collides with what the first send made, and that "already
- * exists" surfaced from the engine's FIRST attempt as a name somebody else
- * holds. Refused here, the 5xx reaches the deploy engine's retry, which
- * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
- * adopted on that collision: a name is not attribution
- * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+ * No SDK retry on 5xx: with no idempotency token, replaying a successful create surfaces as
+ * "already exists".
  */
 export function getCreateClient(this: DocDBProvider): DocDBClient {
   this.getClient();
   return this.createClient as DocDBClient;
 }
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-/**
- * `create()`'s pre-flight, run before a destroy-then-create replacement's
- * delete (go-to-k/cdkd#7627): dispatches to the per-type pre-flight the
- * create arm runs. A type this provider does not serve refuses nothing here.
- */
 export function refuseCreate(
   this: DocDBProvider,
   logicalId: string,
@@ -176,13 +159,7 @@ export async function deleteImpl(
   }
 }
 
-// ─── Failure wrap ─────────────────────────────────────────────────
-
-/**
- * The failure wrap the create, update and delete catches throw
- * ({@link wrapDocDBFailure}, go-to-k/cdkd#2319). A method, so
- * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
- */
+/** A method so `gen-update-wrap-coverage` sees the catch that throws it as a wrap. */
 export function wrapCaughtError(
   this: DocDBProvider,
   mask: ((text: string) => string) | undefined,
@@ -193,11 +170,8 @@ export function wrapCaughtError(
 }
 
 /**
- * {@link wrapCaughtError} for a delete catch. The wrap names an AWS failure
- * by its CLASS, and the delete classifiers read `NotFound` in a message as
- * "already deleted": a class naming ANOTHER object's not-found (this
- * resource's own not-found returned before the wrap) is marked
- * `markNotGone`, so the record is kept (go-to-k/cdkd#2319).
+ * Another object's not-found class is `markNotGone`, else delete classifiers read it as "already
+ * deleted".
  */
 export function wrapDeleteError(
   this: DocDBProvider,
@@ -209,9 +183,6 @@ export function wrapDeleteError(
   return error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────
-
-/** go-to-k/cdkd#5380: mark each of `keys` the update sends, just before the call. */
 export function markChangedUnsettled(
   this: DocDBProvider,
   keys: readonly string[],
@@ -226,7 +197,6 @@ export function markChangedUnsettled(
   }
 }
 
-/** A refusal before any call: nothing reached AWS, and only key names are printed. */
 export function refuseBlock(
   this: DocDBProvider,
   logicalId: string,
@@ -244,11 +214,6 @@ export function refuseBlock(
   );
 }
 
-/**
- * A boolean property as what it means, `undefined` when absent. Sending or
- * skipping a call hangs on it, so a value that is no boolean is refused before
- * any call, except from a state-borne bag: left out, with a warning.
- */
 export function readBooleanProperty(
   this: DocDBProvider,
   key: 'ManageMasterUserPassword' | 'EnablePerformanceInsights',
@@ -271,15 +236,8 @@ export function readBooleanProperty(
 }
 
 /**
- * go-to-k/cdkd#2762: the password a call carries beside
- * `ManageMasterUserPassword`. AWS manages that password, so a call asking for
- * both is never sent: refused before any call rather than dropping a password
- * the template spelled, and from a state-borne bag the password is left out.
- * `removedFromManaged` is the same conflict with the flag gone from the
- * template and the record managed: sending `false` too would delete the AWS
- * secret on a path no A/B measured, so leaving takes an explicit `false`. An
- * unchanged password on an update is already `undefined` here. The value is
- * never printed.
+ * If the template drops the managed flag, never send `false` for it: that deletes the AWS secret.
+ * Leaving needs an explicit `false` in the template.
  */
 export function passwordBesideManaged(
   this: DocDBProvider,
@@ -310,24 +268,8 @@ export function passwordBesideManaged(
 }
 
 /**
- * go-to-k/cdkd#4606: whether the DocDB DB cluster or DB instance a failed
- * CREATE journaled is the one the record under the same logical id holds (a
- * fix-forward that created a new one there under another identifier).
- *
- * Reached on the SDK route only (`disableCcApiFallback`: these types have no
- * Cloud Control route). Both ids must be DB identifiers; anything else is
- * `'unknown'`. An identifier names at most one cluster (or instance) per
- * account and region at a time, in a namespace DocumentDB shares with RDS
- * and Neptune, and identifiers compare case-insensitively (stored
- * lower-cased), so two spellings equal modulo case are `'same'` without a
- * read. After the region check the record's resource must read back (else
- * `'unknown'`); the journaled one is `'same'` when it reads back under the
- * record's `DbClusterResourceId` / `DbiResourceId` (immutable, unique),
- * `'different'` under another, and `'different'` when AWS reports its
- * identifier gone: the record's resource answers to its own, other,
- * identifier. A read answering with another engine's resource (the shared
- * describe returns RDS and Neptune resources too) throws, which the caller
- * reads as `'unknown'`: this provider's delete would remove that resource.
+ * DB identifiers are case-insensitive and shared with RDS and Neptune; reading another engine's
+ * resource must throw.
  */
 export async function isSameResource(
   this: DocDBProvider,
@@ -355,21 +297,6 @@ export async function isSameResource(
   return journaledResourceId === recordResourceId ? 'same' : 'different';
 }
 
-/**
- * go-to-k/cdkd#4606: the cluster's `DbClusterResourceId` or the instance's
- * `DbiResourceId`, which AWS generates, never changes and never gives a
- * later resource. A resource re-created under the identifier, by any engine
- * and in any case spelling, answers with another id (or, for another
- * engine, throws), so the settle keeps it rather than deleting it as the
- * failed CREATE's orphan. A failed CREATE's own token comes from its create
- * response, on the failure's mark (`markCreatedBeforeFailure`); this is the
- * live read.
- *
- * `undefined` for another type, an id that is not a DB identifier, or a
- * client in another region than `expectedRegion`. `RESOURCE_NOT_FOUND` only
- * on the describe's not-found fault NAME (or an empty list); any other
- * failure throws.
- */
 export async function resourceIdentity(
   this: DocDBProvider,
   physicalId: string,
@@ -387,12 +314,8 @@ export async function resourceIdentity(
 }
 
 /**
- * The DocDB cluster's `DbClusterResourceId` (or the instance's
- * `DbiResourceId`), or `undefined` when AWS reports the identifier gone (its
- * not-found fault NAME, or an empty describe list). Any other failure, a
- * response naming another identifier, another engine than `docdb`, or no
- * resource id throws: "could not read" never reads as "gone", and an RDS or
- * Neptune resource under the identifier is never this provider's.
+ * `undefined` only when AWS reports it gone; another engine or any other failure throws, never
+ * reads as "gone".
  */
 export async function readDbResourceIdIfExists(
   this: DocDBProvider,

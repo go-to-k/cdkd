@@ -45,7 +45,7 @@ export async function update(
     );
   } catch (error) {
     // Rethrow cdkd errors untouched: the deploy engine matches ResourceUpdateNotSupportedError by
-    // class, and a deeper ProvisioningError already has better context.
+    // class.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -74,7 +74,7 @@ export async function applyUpdate(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating SNS topic ${logicalId}: ${physicalId}`);
 
-  // A removed or desired '' attribute that SNS refuses as '' needs its service default sent;
+  // A removed or '' attribute that SNS refuses as '' needs its service default sent;
   // FifoThroughputScope cannot be unset.
   // cfn-verdict: sns-fifo-throughput-scope-removal (dated in scripts/cfn-verdicts.ts, #8006)
   const mutableAttributes: Array<{

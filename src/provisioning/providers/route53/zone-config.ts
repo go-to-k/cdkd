@@ -365,8 +365,7 @@ export async function syncVPCAssociations(
           log
         );
       }
-      // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
-      // outcome); the operation's next write is what stops there.
+      // The wait only warns at the deadline, so stop here before the next write.
       throwIfDeadlineExpired();
     }
   } catch (error) {

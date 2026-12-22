@@ -663,8 +663,8 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
   }
 
   /**
-   * Thrown messages are persisted: AWS text (may name the caller's role ARN) goes to debug and
-   * stays on the redacted `cause`, never in the message.
+   * Thrown messages are persisted: AWS text (may name role ARNs) goes to debug and the raw `cause`,
+   * never the message.
    */
   private wrapError(
     operation: string,

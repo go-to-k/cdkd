@@ -15,8 +15,8 @@ import type { DeleteContext } from '../../region-check.js';
 import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * DeleteTopic does not remove subscriptions at once; one left over delivers to a re-created
- * same-name topic, so unsubscribe first.
+ * DeleteTopic does not remove subscriptions at once; a leftover delivers to a re-created same-name
+ * topic, so unsubscribe first.
  */
 export async function unsubscribeTopicSubscriptions(input: {
   client: SNSClient;
@@ -65,7 +65,7 @@ export async function unsubscribeTopicSubscriptions(input: {
 }
 
 /**
- * Only stackDestroy may let an ungranted sweep warn; other deletes may re-create the name
+ * Only stackDestroy lets an ungranted sweep warn: other deletes may re-create the name
  * (deletionPolicy presence says nothing).
  */
 export function sweepIsStrict(context: DeleteContext | undefined): boolean {
@@ -73,8 +73,8 @@ export function sweepIsStrict(context: DeleteContext | undefined): boolean {
 }
 
 /**
- * SNS refuses DeleteTopic on a topic with an ArchivePolicy, so sweeping it would strip
- * subscriptions from a topic that stays.
+ * SNS refuses DeleteTopic with an ArchivePolicy, so sweeping would strip subscriptions from a
+ * topic that stays.
  */
 export function declaresArchivePolicy(properties: Record<string, unknown> | undefined): boolean {
   const value = properties?.['ArchivePolicy'];

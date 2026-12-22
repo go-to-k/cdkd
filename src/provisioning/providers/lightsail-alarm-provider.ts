@@ -187,7 +187,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     let lastRefusal: unknown;
     for (let retry = 0; ; retry++) {
       await this.takeToken(region, api);
-      // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the throttle it retried.
       throwIfDeadlineExpired(lastRefusal);
       try {
         return await call(client);

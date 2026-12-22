@@ -48,33 +48,6 @@ import {
 import { warnUnsettledMember } from '../../settle-after-own-write.js';
 import { deadlineSleep, rethrowIfDeadlineStopped } from '../../../deployment/resource-deadline.js';
 
-/**
- * Read per-replica sub-specifications against the given `DynamoDBClient`
- * (which may be the local client or a per-region client returned by
- * `getRegionalClient`):
- *  - `ContributorInsightsSpecification` via `DescribeContributorInsights`
- *    (table-level; the per-index overrides under
- *    `Replicas[].GlobalSecondaryIndexes[]` cost one call per index and are
- *    read only by `readUnsettled`, through
- *    {@link readDeclaredReplicaIndexInsights}, go-to-k/cdkd#7453).
- *  - `PointInTimeRecoverySpecification` via `DescribeContinuousBackups`.
- *  - `KinesisStreamSpecification` via
- *    `DescribeKinesisStreamingDestination` (filtered to the local
- *    region's destination when AWS reports more than one).
- *
- * A replica region's not-found (`ResourceNotFoundException`, or
- * `TableNotFoundException` from `DescribeContinuousBackups`) omits the key:
- * the replica is being created or removed. Any other failure throws
- * (go-to-k/cdkd#6759), so `cdkd drift` reports `readFailed` instead of leaving
- * the key uncompared — except on a replica AWS is not serving (`served`
- * false: CREATION_FAILED, REGION_DISABLED, an inaccessible key, ...), whose
- * reads stay tolerant, as `replicaStrictness` keeps them for the deploy that
- * recovers it.
- *
- * Issue #389 lifted the LOCAL-only limitation by parameterizing the
- * client — the same reverse-mapping logic runs against any region's
- * client.
- */
 export async function readReplicaSubSpecs(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -85,12 +58,8 @@ export async function readReplicaSubSpecs(
 ): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
 
-  // ContributorInsights (table-level only in v1).
   try {
     const ci = await client.send(new DescribeContributorInsightsCommand({ TableName: tableName }));
-    // go-to-k/cdkd#5381: `ENABLING` reads as enabled (the deploy that turned
-    // insights on captures its baseline moments later), and a DECLARED
-    // `Mode` is read back.
     const block = reverseMapReplicaContributorInsights(
       ci.ContributorInsightsStatus,
       ci.ContributorInsightsMode,
@@ -98,25 +67,15 @@ export async function readReplicaSubSpecs(
     );
     if (block !== undefined) out['ContributorInsightsSpecification'] = block;
   } catch (err) {
-    // A replica region's not-found omits the member, strict or not: the replica
-    // is being created or removed, which `unsettledInTransition` reports. Any
-    // other failure throws (go-to-k/cdkd#6759; #5487 for `readUnsettled`).
     if ((served || strictFor('Replicas')) && !(err instanceof ResourceNotFoundException)) throw err;
     this.logger.debug(
       `Could not read ContributorInsights for ${tableName} in ${regionLabel}: ${describeAwsFailure(err).detail}`
     );
   }
 
-  // PointInTimeRecovery via DescribeContinuousBackups.
   try {
     const pitr = await client.send(new DescribeContinuousBackupsCommand({ TableName: tableName }));
     const description = pitr.ContinuousBackupsDescription?.PointInTimeRecoveryDescription;
-    // go-to-k/cdkd#5381: `RecoveryPeriodInDays` is read back, so a
-    // `drift --revert` re-sends the recorded period instead of none (which
-    // the sender fills with the default 35 days: DynamoDB itself would keep
-    // an enabled table's old window, go-to-k/cdkd#7680,
-    // `pointInTimeRecoveryWireSpec`), and a transient status reads as its
-    // target.
     const block = reverseMapReplicaPitr(
       description?.PointInTimeRecoveryStatus,
       description?.RecoveryPeriodInDays,
@@ -124,8 +83,6 @@ export async function readReplicaSubSpecs(
     );
     if (block !== undefined) out['PointInTimeRecoverySpecification'] = block;
   } catch (err) {
-    // The same not-found tolerance; `DescribeContinuousBackups` spells its
-    // not-found `TableNotFoundException`.
     if (
       (served || strictFor('Replicas')) &&
       !(err instanceof ResourceNotFoundException) &&
@@ -138,8 +95,6 @@ export async function readReplicaSubSpecs(
     );
   }
 
-  // Kinesis streaming destination — pick the first ACTIVE destination
-  // (CFn's per-replica shape only carries one StreamArn).
   try {
     const ks = await client.send(
       new DescribeKinesisStreamingDestinationCommand({ TableName: tableName })
@@ -156,7 +111,6 @@ export async function readReplicaSubSpecs(
       out['KinesisStreamSpecification'] = ksOut;
     }
   } catch (err) {
-    // The same not-found tolerance.
     if ((served || strictFor('Replicas')) && !(err instanceof ResourceNotFoundException)) throw err;
     this.logger.debug(
       `Could not read KinesisStreamingDestination for ${tableName} in ${regionLabel}: ${describeAwsFailure(err).detail}`
@@ -166,30 +120,6 @@ export async function readReplicaSubSpecs(
   return out;
 }
 
-/**
- * Read a replica's `ResourcePolicy` (on its table arn) and
- * `ReplicaStreamSpecification.ResourcePolicy` (on its stream arn) into
- * `entry` (go-to-k/cdkd#5381), in the CFn `{ PolicyDocument }` shape and the
- * declared spelling of the document.
- *
- * Each is GATED on the replica's DECLARED entry naming a usable policy — the
- * reader the write plan runs. That keeps an undeclared policy out of a
- * `Replicas` entry drift compares whole, and spends no call on a replica
- * that declares none, as the sibling `AWS::DynamoDB::Table` read does.
- *
- * `GetResourcePolicy` is eventually consistent, and the deploy captures its
- * baseline right after the put: on that capture (`afterOwnWrite`) an answer
- * that differs from the declaration is re-asked a few times before it is
- * believed. Any other read takes the first answer. `afterOwnWrite`: a policy
- * still ABSENT or still another document then, or a read that failed
- * transiently or after an unsettled answer, keeps the declared member rather
- * than freeze a value the settled replica never shows (a replaced document
- * recorded there would let `--revert` re-grant it, go-to-k/cdkd#6604).
- * Every other read believes its answer, so a policy removed out of band is
- * drift. Any other failed read throws (go-to-k/cdkd#6759) unless the replica
- * is not served (`served` false, see {@link readReplicaSubSpecs}). Policy text
- * is never logged.
- */
 export async function readReplicaPolicies(
   this: DynamoDBGlobalTableProvider,
   client: DynamoDBClient,
@@ -224,17 +154,15 @@ export async function readReplicaPolicies(
     };
     try {
       let live = await read();
-      // Only the capture right after cdkd's own write can be lagging behind
-      // it; a drift read takes the first answer, so a real out-of-band
-      // change costs no re-reads.
+      // GetResourcePolicy is eventually consistent: only the capture right after our own write
+      // re-reads; a drift read takes the first answer.
       for (const delayMs of afterOwnWrite ? this.policyRereadDelaysMs : []) {
         if (policyMatchesDeclared(live, container)) break;
         await deadlineSleep(delayMs);
         live = await read();
       }
-      // go-to-k/cdkd#6604: an answer still differing from the declaration is
-      // the replaced policy the put overwrote; recording it would let
-      // `--revert` re-grant it.
+      // After our own write, a still-differing policy is the replaced one: don't record it, or
+      // `--revert` would re-grant it.
       if (afterOwnWrite && !policyMatchesDeclared(live, container)) {
         this.logger.debug(
           safeMsg`Kept the declared ${what} of the ${regionLabel} replica of ${tableName} in the baseline captured after its write: the read never settled on it`
@@ -243,12 +171,7 @@ export async function readReplicaPolicies(
       }
       return reverseMapPolicyMember(live, container);
     } catch (err) {
-      // go-to-k/cdkd#8837: a deadline stop is never read as an unreadable
-      // member (which would record the declared one or omit it).
       rethrowIfDeadlineStopped(err);
-      // go-to-k/cdkd#5487: an unsettled name is read strictly (`readUnsettled`).
-      // A replica region's not-found omits the member, strict or not: the replica
-      // is being created or removed, which `unsettledInTransition` reports.
       if (strictFor('Replicas') && !(err instanceof ResourceNotFoundException)) throw err;
       this.logger.debug(
         safeMsg`Could not read the ${what} of the ${regionLabel} replica of ${tableName}: ${describeAwsFailure(err).detail}`
@@ -263,8 +186,6 @@ export async function readReplicaPolicies(
       ) {
         return declaredMember();
       }
-      // go-to-k/cdkd#6759: a not-found omits the member; any other failure on
-      // a served replica rejects the read rather than leave it uncompared.
       if (served && !(err instanceof ResourceNotFoundException)) throw err;
       return undefined;
     }
@@ -283,66 +204,6 @@ export async function readReplicaPolicies(
   }
 }
 
-/**
- * Reverse-map application-autoscaling state for the given DynamoDB table
- * dimension into the CFn `*CapacityAutoScalingSettings` shape (Issue
- * #395). Used for BOTH the table-level write dimension
- * (`dynamodb:table:WriteCapacityUnits`) and the per-replica read
- * dimension (`dynamodb:table:ReadCapacityUnits`); the CFn shape is
- * symmetric.
- *
- * Returns shape (CFn-canonical PascalCase keys, verified via `cdk synth`
- * on a real `TableV2` with `Capacity.autoscaled(...)` on 2026-05-16 —
- * see PR notes for the probe transcript):
- *
- * ```
- * {
- *   MinCapacity: number;
- *   MaxCapacity: number;
- *   TargetTrackingScalingPolicyConfiguration: {
- *     TargetValue: number;
- *     DisableScaleIn?: boolean;
- *     ScaleInCooldown?: number;
- *     ScaleOutCooldown?: number;
- *   };
- * }
- * ```
- *
- * `SeedCapacity` is intentionally NOT round-tripped — it is a CFn
- * create-only field with no corresponding application-autoscaling
- * surface (AWS does not retain the initial seed value once the
- * scaling target is registered).
- *
- * Resolution order:
- *  1. `DescribeScalableTargets` → recover `MinCapacity` / `MaxCapacity`
- *     for the matching `ScalableDimension`. Returns `null` when no
- *     target is registered (= no autoscaling in play for this
- *     dimension — caller falls back to the flat capacity surface).
- *  2. `DescribeScalingPolicies` → find the `TargetTrackingScaling`
- *     policy (filter out `StepScaling` / `PredictiveScaling` — CFn's
- *     shape only carries the target-tracking variant). Returns `null`
- *     when no `TargetTrackingScaling` policy is present (a scaling
- *     target without a target-tracking policy is not cdkd-managed
- *     drift territory; surface the flat capacity instead).
- *
- * Application Auto Scaling answers an unregistered dimension with an EMPTY
- * list, never an error, so it has no not-found code: any failure (permissions
- * gap, throttle, network) throws (go-to-k/cdkd#6759) — it used to return
- * `null`, which read as "not autoscaled" and swapped in the flat capacity.
- * Only a replica AWS is not serving (`served` false) keeps that fallback.
- *
- * @param tableName DynamoDB table name (the `physicalId`).
- * @param scalableDimension Any of the four dimensions a GlobalTable can
- *   register — the two `dynamodb:table:*` ones and, since issue #1420's
- *   GSI reverse map, the two `dynamodb:index:*` ones.
- * @param client Pre-built region-scoped autoscaling client. Defaults to
- *   a fresh client in the local region — pass an explicit client when
- *   reading from a cross-region replica.
- * @param indexName Required for a `dynamodb:index:*` dimension; the
- *   `ResourceId` is built through the shared {@link autoScalingResourceId}
- *   so the read cannot spell it differently from the register / deregister
- *   calls.
- */
 export async function readAutoScalingSettings(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -360,7 +221,6 @@ export async function readAutoScalingSettings(
         region: (await this.dynamoDBClient.config.region()) ?? '',
       });
 
-    // 1. Probe ScalableTargets for Min/Max.
     const targetsResp = await asClient.send(
       new DescribeScalableTargetsCommand({
         ServiceNamespace: 'dynamodb',
@@ -375,7 +235,6 @@ export async function readAutoScalingSettings(
       return null;
     }
 
-    // 2. Probe ScalingPolicies for the TargetTrackingScaling policy.
     const policiesResp = await asClient.send(
       new DescribeScalingPoliciesCommand({
         ServiceNamespace: 'dynamodb',
@@ -406,7 +265,6 @@ export async function readAutoScalingSettings(
       TargetTrackingScalingPolicyConfiguration: tttConfig,
     };
   } catch (err) {
-    // go-to-k/cdkd#5487: an unsettled name is read strictly (`readUnsettled`).
     if (
       served ||
       strictFor(
@@ -425,16 +283,6 @@ export async function readAutoScalingSettings(
   }
 }
 
-/**
- * Adopt an existing DynamoDB GlobalTable into cdkd state.
- *
- * Lookup order:
- *   1. `--resource` override or `Properties.TableName` → verify via DescribeTable.
- *
- * Same shape as `DynamoDBTableProvider.import()`. The provider returns
- * the physical id only; cdkd's import flow does the attribute capture
- * separately.
- */
 export async function importResource(
   this: DynamoDBGlobalTableProvider,
   input: ResourceImportInput
@@ -445,8 +293,8 @@ export async function importResource(
       const resp = await this.dynamoDBClient.send(
         new DescribeTableCommand({ TableName: explicit })
       );
-      // Issue #3627: the same map `create()` records. The resolver's
-      // `StreamArn` arm refuses the reference without it (issue #4077).
+      // Return the same attributes `create()` records: the resolver refuses a `StreamArn`
+      // reference when it is missing.
       return {
         physicalId: explicit,
         attributes: definedAttributes({
@@ -462,21 +310,9 @@ export async function importResource(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a table
-  // reaching here needs an explicit `--resource` override.
   return null;
 }
 
-/**
- * What the update's tag calls wrote to a replica, for the post-write capture
- * to settle on (go-to-k/cdkd#6609): only on that capture (`afterOwnWrite`),
- * only when the update tagged or untagged this replica (`recordTagWrite`,
- * consumed here), and only for a replica the template declares. `undefined`:
- * take the first answer.
- */
 export function writtenReplicaTags(
   afterOwnWrite: boolean,
   replicaArn: string,
@@ -487,19 +323,6 @@ export function writtenReplicaTags(
   return declaredReplica === undefined ? undefined : written;
 }
 
-/**
- * go-to-k/cdkd#7453: each replica index's `ContributorInsightsSpecification`
- * (`Replicas[].GlobalSecondaryIndexes[]`) read into a copy of `replicas`, for
- * the indexes a `declaredSides` entry (the desired, then the recorded
- * `Replicas`) declares it on. {@link readReplicaSubSpecs} reads the
- * table-level block only, so without this the proof after a failed update
- * compared a declared member `update()` writes against a read that never
- * reports it, and `Replicas` never settled. Only `readUnsettled` calls it:
- * one `DescribeContributorInsights` per declared index per replica, never on
- * an ordinary deploy's capture. A not-found omits the member (the index or
- * replica is being created or removed, which `unsettledInTransition`
- * reports); any other failure throws, which keeps every unsettled name.
- */
 export async function readDeclaredReplicaIndexInsights(
   this: DynamoDBGlobalTableProvider,
   tableName: string,
@@ -571,12 +394,6 @@ export async function readDeclaredReplicaIndexInsights(
   );
 }
 
-/**
- * A replica's `Tags` on the post-write capture: `listTags` re-asked until it
- * shows `written`, else the newest answer with it overlaid
- * (`settleWrittenTags`). A deterministic first failure (a not-found too)
- * throws to the caller's existing handling.
- */
 export function settleReplicaTags(
   this: DynamoDBGlobalTableProvider,
   listTags: () => Promise<ReadTag[]>,

@@ -139,8 +139,8 @@ export function refuseToStartTransition(
 }
 
 /**
- * With `staleFailure`, a `failed` report counts only after `inProgress` is seen, so an old failure
- * isn't blamed on this call.
+ * With `staleFailure`, `failed` counts only after `inProgress` is seen, so an old failure isn't
+ * blamed on this call.
  */
 export async function waitForEncryption(
   this: FirehoseProvider,
