@@ -384,6 +384,8 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
     const wrong: string[] = [];
     let proven = 0;
     let unprovenCount = 0;
+    // #8874: CloudFormation completes these, so a proven omission warns too.
+    let completes = 0;
     for (const { type, property } of population) {
       for (const proof of [[property], undefined]) {
         const extra = { observedProperties: OBSERVED, ...(proof && { ccReadModelOmittedKeys: proof }) };
@@ -430,6 +432,7 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
         } else {
           if (kept || carried) wrong.push(`${type}.${property} kept unrefused`);
           if (decision.warned) unprovenCount++;
+          if (decision.warned && proof !== undefined) completes++;
           if (unprovenWarned !== decision.warned) wrong.push(`${type}.${property} warn mismatch`);
         }
         // Through an SDK provider nothing of this arm happens.
@@ -445,7 +448,8 @@ describe("the rollback keep covers #8171's whole population (#8184)", () => {
       }
     }
     expect(proven + measured).toBeGreaterThanOrEqual(4900);
-    expect(unprovenCount).toBe(proven);
+    expect(completes).toBeGreaterThan(0);
+    expect(unprovenCount).toBe(proven + 2 * completes);
     expect(wrong).toEqual([]);
   });
 

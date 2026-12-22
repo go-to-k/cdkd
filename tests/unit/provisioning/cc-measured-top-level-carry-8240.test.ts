@@ -44,21 +44,28 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    // Measurements only lower this cap (#8040, #8797).
-    expect(unresolved.length).toBeLessThanOrEqual(53);
+    // Measurements only lower this cap (#8040, #8797, #8874).
+    expect(unresolved.length).toBeLessThanOrEqual(44);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
       'AWS::AppStream::Stack.StorageConnectors *.ResourceIdentifier',
       'AWS::Batch::ComputeEnvironment.ComputeResources Ec2Configuration.*.BatchImageStatus',
       'AWS::BedrockAgentCore::Harness.Environment AgentCoreRuntimeEnvironment.AgentRuntimeArn AgentCoreRuntimeEnvironment.AgentRuntimeId AgentCoreRuntimeEnvironment.AgentRuntimeName',
+      'AWS::BedrockAgentCore::Harness.Memory ManagedMemoryConfiguration.Arn',
       'AWS::CloudFront::Function.FunctionMetadata FunctionARN',
       'AWS::CustomerProfiles::Domain.DataStore Readiness',
       'AWS::CustomerProfiles::Domain.RuleBasedMatching Status',
+      'AWS::DLM::LifecyclePolicy.PolicyDetails CrossRegionCopyConfiguration CrossRegionCopyConfiguration.CopyInterval CrossRegionCopyConfiguration.CopyInterval.Interval CrossRegionCopyConfiguration.CopyInterval.IntervalUnit CrossRegionCopyConfiguration.Destinations CrossRegionCopyConfiguration.Destinations.*.TargetRegion',
+      'AWS::DataSync::LocationAzureBlob.CmkSecretConfig SecretArn',
+      'AWS::DataSync::LocationHDFS.CmkSecretConfig SecretArn',
+      'AWS::DataSync::LocationObjectStorage.CmkSecretConfig SecretArn',
+      'AWS::DataSync::LocationSMB.CmkSecretConfig SecretArn',
       'AWS::DataZone::ProjectProfile.EnvironmentConfigurations *.ConfigurationParameters.ResolvedParameters *.EnvironmentConfigurationId',
       'AWS::EKS::Capability.Configuration ArgoCd.AwsIdc.IdcManagedApplicationArn ArgoCd.ServerUrl',
       'AWS::EKS::Cluster.KubernetesNetworkConfig ServiceIpv6Cidr',
       'AWS::Events::Connection.AuthParameters ConnectivityParameters.ResourceParameters.ResourceAssociationArn',
+      'AWS::Events::Connection.InvocationConnectivityParameters ResourceParameters.ResourceAssociationArn',
       'AWS::Glue::Catalog.FederatedCatalog SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.AssetsSyncConfiguration.ManagedCrawlerDetails.Status SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.CrawlerArn SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorCode SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Error.ErrorMessage SyncConfiguration.LineageSyncConfiguration.ManagedCrawlerDetails.Status',
       'AWS::Glue::UserDefinedFunction.ResourceUris *.LastModified',
       'AWS::IoTSiteWise::Asset.AssetHierarchies *.Id',
@@ -66,6 +73,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
       'AWS::Lightsail::Domain.DomainEntries *.Id',
       'AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated',
+      'AWS::MWAA::Environment.LoggingConfiguration DagProcessingLogs.CloudWatchLogGroupArn SchedulerLogs.CloudWatchLogGroupArn TaskLogs.CloudWatchLogGroupArn WebserverLogs.CloudWatchLogGroupArn WorkerLogs.CloudWatchLogGroupArn',
       'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
       'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',

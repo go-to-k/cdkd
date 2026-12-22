@@ -8,11 +8,25 @@ import { measuredShapeHolds } from './cc-measured-removal-shape.js';
 import { readModelAliasTarget } from './cc-read-model-aliases.js';
 
 export interface CcReadbackOmittedMeasurement {
-  readonly cfn: 'removes' | 'fails';
+  /** `completes`: CloudFormation reports success, and AWS never reports the value on either engine. */
+  readonly cfn: 'removes' | 'fails' | 'completes';
   readonly measuredOn: string;
   readonly evidence: string;
   readonly cause: string;
   readonly nextStep: string;
+}
+
+/** Cloud Control sends the same update as CloudFormation; what AWS then holds cannot be read. */
+function completesUnreadRow(property: string, check: string): CcReadbackOmittedMeasurement {
+  return {
+    cfn: 'completes',
+    measuredOn: '2026-12-22',
+    evidence: '#8874',
+    cause:
+      `The removal completes, as under CloudFormation, but no AWS read returns ${property}, ` +
+      `so cdkd does not know whether AWS dropped the value or still uses it`,
+    nextStep: `${check}. To be sure of a value, keep ${property} declared with it`,
+  };
 }
 
 export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
@@ -35,12 +49,76 @@ export const CC_READBACK_OMITTED_REMOVALS: ReadonlyMap<
       },
     },
   ],
+  [
+    'AWS::Cognito::UserPool',
+    {
+      EmailAuthenticationMessage: completesUnreadRow(
+        'EmailAuthenticationMessage',
+        'sign in with an email one-time password and read the message Cognito sends'
+      ),
+      EmailAuthenticationSubject: completesUnreadRow(
+        'EmailAuthenticationSubject',
+        'sign in with an email one-time password and read the subject Cognito sends'
+      ),
+    },
+  ],
+  [
+    'AWS::CustomerProfiles::Integration',
+    {
+      EventTriggerNames: completesUnreadRow(
+        'EventTriggerNames',
+        'ingest a record that matches the event trigger and see whether it still fires'
+      ),
+    },
+  ],
+  [
+    'AWS::MediaConnect::FlowSource',
+    {
+      SenderControlPort: completesUnreadRow(
+        'SenderControlPort',
+        'see whether the sender still receives control traffic from the flow on that port'
+      ),
+      SenderIpAddress: completesUnreadRow(
+        'SenderIpAddress',
+        'see whether the flow still exchanges control traffic with that sender address'
+      ),
+    },
+  ],
+  [
+    'AWS::SDB::Domain',
+    {
+      // cfn-verdict: cc-readback-omitted-sdb-domain-description (dated in scripts/cfn-verdicts.ts, #8874)
+      Description: {
+        cfn: 'fails',
+        measuredOn: '2026-12-22',
+        evidence: '#8874',
+        cause:
+          'CloudFormation fails every update of a SimpleDB domain ("Update to resource type ' +
+          'AWS::SDB::Domain is not supported"), and Cloud Control never reads Description back, ' +
+          'so the removal would report success without sending anything',
+        nextStep: 'keep Description declared, or replace the domain to create it without one',
+      },
+    },
+  ],
+  [
+    'AWS::PaymentCryptography::Key',
+    {
+      DeriveKeyUsage: completesUnreadRow(
+        'DeriveKeyUsage',
+        'derive a key from it and see which usages AWS accepts'
+      ),
+    },
+  ],
 ]);
 
 export const CC_READBACK_OMITTED_ACCEPTED: ReadonlyMap<
   string,
   Readonly<Record<string, string>>
 > = new Map<string, Readonly<Record<string, string>>>([
+  [
+    'AWS::Connect::AgentStatus',
+    { ResetOrderNumber: 'an instruction of the update that sends it; no AWS value (A/B, #8874)' },
+  ],
   [
     'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
     {
@@ -97,6 +175,18 @@ export function readModelOmits(
   return bag === undefined ? false : 'unproven';
 }
 
+function completesUnread(
+  resourceType: string,
+  property: string
+): CcReadbackOmittedMeasurement | undefined {
+  const row = CC_READBACK_OMITTED_REMOVALS.get(resourceType)?.[property];
+  return row?.cfn === 'completes' ? row : undefined;
+}
+
+/**
+ * An unmeasured proven omission stays refused: some unreadable values CloudFormation resets, among
+ * them permissions, and Cloud Control would leave those live behind a successful deploy.
+ */
 export function decideCcReadbackOmittedRemoval(
   resourceType: string,
   property: string,
@@ -117,6 +207,9 @@ export function decideCcReadbackOmittedRemoval(
   if (declared !== undefined && !declared.includes(property)) return neither;
   if (CC_READBACK_OMITTED_ACCEPTED.get(resourceType)?.[property] !== undefined) return neither;
   const omits = readModelOmits(resourceType, property, record);
+  if (omits !== false && completesUnread(resourceType, property) !== undefined) {
+    return { refused: false, warned: true };
+  }
   return { refused: omits === 'proven', warned: omits === 'unproven' };
 }
 
@@ -137,10 +230,12 @@ export function ccReadbackOmittedRemovalText(
     cause:
       `cdkd sent ${name} and Cloud Control's model of this resource, read right after, lacked ` +
       `it, so a removal reaches nothing the handler can act on: AWS would keep the value ` +
-      `while the record drops it, where CloudFormation hands the handler the previous value`,
+      `while the record drops it, where CloudFormation hands the handler the previous value. ` +
+      `cdkd has not measured what CloudFormation does with this removal`,
     nextStep:
-      `keep ${name} declared with the value AWS should hold, or replace the resource ` +
-      `(${replace}) to create it without ${name}`,
+      `keep ${name} declared with the value AWS should hold, replace the resource ` +
+      `(${replace}) to create it without ${name}, or report the removal at ` +
+      `https://github.com/go-to-k/cdkd/issues so it can be measured`,
   };
 }
 
@@ -150,6 +245,13 @@ export function ccReadbackOmittedRemovalWarning(
   property: string
 ): string {
   const name = displayIdent(property);
+  const measured = completesUnread(resourceType, property);
+  if (measured !== undefined) {
+    return (
+      `${displayIdent(logicalId)} (${displayIdent(resourceType)}): ${name} is removed from the ` +
+      `template. ${measured.cause}. To check, ${measured.nextStep}.`
+    );
+  }
   return (
     `${displayIdent(logicalId)} (${displayIdent(resourceType)}): ${name} is removed from the ` +
     `template, but this resource's recorded AWS read-back lacks ${name}, so Cloud Control's ` +

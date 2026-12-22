@@ -84,7 +84,10 @@ export class CcReadOnlyBlockRemovalsStack extends cdk.Stack {
         HarnessName: 'cdkd_rorb_harness',
         ExecutionRoleArn: role.roleArn,
         Model: { BedrockModelConfig: { ModelId: 'amazon.nova-lite-v1:0' } },
-        Memory: phase === '3' ? undefined : { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } },
+        Memory:
+          phase === '1' || phase === '2'
+            ? { ManagedMemoryConfiguration: { EventExpiryDuration: 30 } }
+            : undefined,
       },
     });
 

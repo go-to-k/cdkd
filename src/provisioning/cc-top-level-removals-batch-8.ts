@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-8 (dated in scripts/cfn-verdicts.ts) */
+import { unlessChanged8874 } from './cc-lifted-removal-rows.js';
 import { KEPT_14, RESET_14, refused14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12 } from './cc-top-level-removals-batch-12.js';
@@ -40,14 +41,17 @@ export function requiredInBatch8(property: string): CcRemovalMeasurement {
 
 const archiveSettings = ['Description', 'EventPattern', 'RetentionDays'] as const;
 function archiveSetting(property: (typeof archiveSettings)[number]): CcRemovalMeasurement {
-  return {
-    ...BATCH_8,
-    verdict: 'refuse-cfn-fails',
-    onlyViaCloudControl: true,
-    onlyWhileUndeclared: archiveSettings.filter((key) => key !== property),
-    cause: 'CloudFormation cannot update an archive without any mutable settings',
-    nextStep: 'keep Description, EventPattern or RetentionDays in the template',
-  };
+  return unlessChanged8874(
+    {
+      ...BATCH_8,
+      verdict: 'refuse-cfn-fails',
+      onlyViaCloudControl: true,
+      onlyWhileUndeclared: archiveSettings.filter((key) => key !== property),
+      cause: 'CloudFormation cannot update an archive without any mutable settings',
+      nextStep: 'keep Description, EventPattern or RetentionDays in the template',
+    },
+    'KmsKeyIdentifier'
+  );
 }
 
 export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<

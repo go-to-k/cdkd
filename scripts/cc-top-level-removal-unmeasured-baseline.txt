@@ -75,7 +75,7 @@ AWS::BedrockAgentCore::CapacityProvider Description Tags
 AWS::BedrockAgentCore::ConsentPortal Description Tags
 AWS::BedrockAgentCore::Gateway DomainOverride WorkloadIdentityTemplateArn
 AWS::BedrockAgentCore::GatewayTarget CertificateConfigurations CredentialProviderConfigurations Name
-AWS::BedrockAgentCore::Harness EnvironmentArtifact Memory
+AWS::BedrockAgentCore::Harness EnvironmentArtifact
 AWS::BedrockAgentCore::PaymentConnector CredentialProviderConfigurations Description
 AWS::BedrockAgentCore::PaymentCredentialProvider Tags
 AWS::BedrockAgentCore::PolicyEngine PolicyInformationProviderConfiguration
@@ -173,7 +173,7 @@ AWS::CustomerProfiles::Recommender Description RecommenderConfig Tags
 AWS::CustomerProfiles::RecommenderFilter Tags
 AWS::CustomerProfiles::RecommenderSchema Tags
 AWS::DAX::Cluster Description NotificationTopicARN ParameterGroupName PreferredMaintenanceWindow SecurityGroupIds
-AWS::DLM::LifecyclePolicy CopyTags CreateInterval CrossRegionCopyConfiguration CrossRegionCopyTargets DefaultPolicy Exclusions ExtendDeletion PolicyDetails RetainInterval
+AWS::DLM::LifecyclePolicy CopyTags CreateInterval CrossRegionCopyConfiguration CrossRegionCopyTargets DefaultPolicy Exclusions ExtendDeletion RetainInterval
 AWS::DMS::Endpoint ElasticsearchSettings NeptuneSettings
 AWS::DMS::InstanceProfile PubliclyAccessible
 AWS::DRS::LaunchConfigurationTemplate CopyPrivateIp CopyTags ExportBucketArn LaunchDisposition LaunchIntoSourceInstance Licensing PostLaunchEnabled RecoveryMode TargetInstanceTypeRightSizingMethod
@@ -184,12 +184,8 @@ AWS::DataBrew::Dataset Source
 AWS::DataBrew::Job EncryptionKeyArn OutputLocation
 AWS::DataExchange::EventAction Tags
 AWS::DataPipeline::Pipeline Activate ParameterObjects ParameterValues PipelineObjects PipelineTags
-AWS::DataSync::LocationAzureBlob CmkSecretConfig
 AWS::DataSync::LocationEFS AccessPointArn FileSystemAccessRoleArn InTransitEncryption Tags
 AWS::DataSync::LocationFSxWindows CmkSecretConfig CustomSecretConfig Domain Tags
-AWS::DataSync::LocationHDFS CmkSecretConfig
-AWS::DataSync::LocationObjectStorage CmkSecretConfig
-AWS::DataSync::LocationSMB CmkSecretConfig
 AWS::DataZone::Connection Description
 AWS::DataZone::DataSource Description EnableSetting PublishOnImport Recommendation Schedule
 AWS::DataZone::Domain SingleSignOn
@@ -268,7 +264,6 @@ AWS::ElasticLoadBalancingV2::TargetGroup QuicCidEncryption
 AWS::Elasticsearch::Domain EncryptionAtRestOptions NodeToNodeEncryptionOptions VPCOptions
 AWS::EntityResolution::IdMappingWorkflow Description IdMappingIncrementalRunConfig OutputSourceConfig Tags
 AWS::EntityResolution::IdNamespace IdMappingWorkflowProperties InputSourceConfig RoleArn
-AWS::Events::Connection InvocationConnectivityParameters
 AWS::Events::Endpoint Description ReplicationConfig RoleArn
 AWS::EventsV2::EventBus EncryptionConfiguration
 AWS::EventsV2::EventSource Details
@@ -436,7 +431,7 @@ AWS::MPA::IdentitySource Tags
 AWS::MSK::Channel IcebergDestinationConfiguration S3DestinationConfiguration
 AWS::MSK::Cluster ClientAuthentication EncryptionInfo StorageMode
 AWS::MSK::Configuration LatestRevision
-AWS::MWAA::Environment IdentityCenterConfiguration LoggingConfiguration Teams
+AWS::MWAA::Environment IdentityCenterConfiguration Teams
 AWS::Macie::AllowList Description Tags
 AWS::Macie::CustomDataIdentifier Tags
 AWS::Macie::FindingsFilter Action Description FindingCriteria Name Position Tags
@@ -574,7 +569,7 @@ AWS::RTBFabric::OutboundExternalLink LinkAttributes Tags
 AWS::RTBFabric::RequesterGateway Description Tags
 AWS::RTBFabric::ResponderGateway AcmCertificateArn Description DomainName GatewayType ListenerConfig ManagedEndpointConfiguration Tags TrustStoreConfiguration
 AWS::Rbin::Rule Status
-AWS::Redshift::Cluster AquaConfigurationStatus AvailabilityZoneRelocation AvailabilityZoneRelocationStatus ClusterParameterGroupName ClusterSecurityGroups ClusterVersion DeferMaintenanceEndTime DeferMaintenanceStartTime DestinationRegion Encrypted Endpoint HsmClientCertificateIdentifier HsmConfigurationIdentifier ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyGrantName SnapshotCopyManual SnapshotCopyRetentionPeriod
+AWS::Redshift::Cluster AquaConfigurationStatus AvailabilityZoneRelocationStatus ClusterParameterGroupName ClusterSecurityGroups ClusterVersion DeferMaintenanceEndTime DeferMaintenanceStartTime DestinationRegion Encrypted Endpoint HsmClientCertificateIdentifier HsmConfigurationIdentifier ResourceAction RevisionTarget RotateEncryptionKey SnapshotCopyGrantName SnapshotCopyManual SnapshotCopyRetentionPeriod
 AWS::Redshift::EndpointAuthorization VpcIds
 AWS::Redshift::QEV2IdcApplication Tags
 AWS::Redshift::RedshiftIdcApplication AuthorizedTokenIssuerList IdentityNamespace Tags
@@ -614,7 +609,6 @@ AWS::S3::AccessGrant AccessGrantsLocationConfiguration ApplicationArn
 AWS::S3::AccessGrantsInstance IdentityCenterArn
 AWS::S3::Bucket MetadataTableConfiguration
 AWS::S3Express::AccessPoint PublicAccessBlockConfiguration
-AWS::S3Files::FileSystem SynchronizationConfiguration
 AWS::S3Outposts::AccessPoint Policy
 AWS::S3Outposts::Bucket LifecycleConfiguration Tags
 AWS::S3Outposts::Endpoint FailedReason
@@ -664,7 +658,7 @@ AWS::SageMaker::HumanTaskUi Tags
 AWS::SageMaker::ImageVersion Horovod JobType MLFramework Processor ProgrammingLang ReleaseNotes VendorGuidance
 AWS::SageMaker::InferenceComponent EndpointArn VariantName
 AWS::SageMaker::ModelCard CreatedBy LastModifiedBy
-AWS::SageMaker::ModelPackage ApprovalDescription CertifyForMarketplace ModelPackageName ModelPackageStatusDetails ModelPackageVersion Tags
+AWS::SageMaker::ModelPackage CertifyForMarketplace ModelPackageName ModelPackageStatusDetails ModelPackageVersion Tags
 AWS::SageMaker::MonitoringSchedule EndpointName FailureReason LastMonitoringExecutionSummary MonitoringScheduleConfig MonitoringScheduleStatus Tags
 AWS::SageMaker::NotebookInstance AcceleratorTypes
 AWS::SageMaker::PartnerApp AppVersion ApplicationConfig EnableAutoMinorVersionUpgrade EnableIamSessionBasedIdentity MaintenanceConfig Tags
@@ -740,5 +734,5 @@ AWS::WorkSpacesWeb::TrustStore Tags
 AWS::WorkSpacesWeb::UserAccessLoggingSettings Tags
 AWS::WorkSpacesWeb::UserSettings AdditionalEncryptionContext CookieSynchronizationConfiguration CustomerManagedKey DeepLinkAllowed DisconnectTimeoutInMinutes IdleDisconnectTimeoutInMinutes Tags ToolbarConfiguration WebAuthnAllowed
 AWS::WorkspacesInstances::WorkspaceInstance Tags
-AWS::XRay::SamplingRule SamplingRule SamplingRuleRecord SamplingRuleUpdate
+AWS::XRay::SamplingRule SamplingRule
 AWS::XRay::TransactionSearchConfig IndexingPercentage

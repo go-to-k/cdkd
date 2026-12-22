@@ -35,6 +35,7 @@ import {
 } from '../../../src/provisioning/top-level-required.generated.js';
 import {
   CC_READBACK_OMITTED_ACCEPTED,
+  CC_READBACK_OMITTED_REMOVALS,
   decideCcReadbackOmittedRemoval,
   readModelOmits,
 } from '../../../src/provisioning/cc-readback-omitted-removals.js';
@@ -69,13 +70,15 @@ for (const type of ccRouted) {
 function owner(
   type: string,
   property: string
-): 'write-only' | 'alias' | 'ledger' | 'required' | 'accepted' | 'provenance' {
+): 'write-only' | 'alias' | 'ledger' | 'required' | 'accepted' | 'completes' | 'provenance' {
   if (snapshotWriteOnlyTopLevelKeys(type).has(property)) return 'write-only';
   // go-to-k/cdkd#8696: sent through the key its value reads back under.
   if (readModelAliasTarget(type, property) !== undefined) return 'alias';
   if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property] !== undefined) return 'ledger';
   if (topLevelRequiredDecides(type, property)) return 'required';
   if (CC_READBACK_OMITTED_ACCEPTED.get(type)?.[property] !== undefined) return 'accepted';
+  // #8874: CloudFormation completes it, so an omission warns whether or not it is proven.
+  if (CC_READBACK_OMITTED_REMOVALS.get(type)?.[property]?.cfn === 'completes') return 'completes';
   return 'provenance';
 }
 
@@ -241,7 +244,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     const taken: string[] = [];
     for (const { type, property } of population) {
       const by = owner(type, property);
-      if (by === 'provenance') continue;
+      if (by === 'provenance' || by === 'completes') continue;
       // A shape-conditioned row owns only its measured shape (cc-removal-guards-defer-8672.test.ts).
       if (CC_TOP_LEVEL_REMOVALS.get(type)?.[property]?.onlyWhileValue !== undefined) continue;
       counts[by]++;
@@ -258,7 +261,7 @@ describe('Cloud Control read-back-omitted removal population (#8171)', () => {
     expect(counts.ledger).toBeGreaterThanOrEqual(500);
     expect(counts.required).toBeGreaterThanOrEqual(1);
     // #8040 batch 13 measured the #8740 CacheCluster topic, so the ledger owns it now.
-    expect(counts.accepted).toBe(3); // two request-only arguments, the #8180-applied SC Tags
+    expect(counts.accepted).toBe(4); // three request-only arguments, the #8180-applied SC Tags
     expect(counts.alias).toBe(1); // the ASG's singular NotificationConfiguration (#8696)
   });
 
