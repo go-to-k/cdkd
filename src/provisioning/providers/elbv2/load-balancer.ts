@@ -240,7 +240,6 @@ export async function createLoadBalancer(
         );
       } else {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.getClient().send(new DeleteLoadBalancerCommand({ LoadBalancerArn: lbArn }));
             retractCreatedResource(logicalId, resourceType, lbArn);

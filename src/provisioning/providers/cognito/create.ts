@@ -63,84 +63,8 @@ import type { CognitoUserPoolProvider } from '../cognito-provider.js';
 import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /**
- * Build the SDK `Policies` input from the CFn `Policies` blob. Both
- * sub-keys must be forwarded: `SignInPolicy` (passwordless first-auth
- * factors) was silently dropped before issue #1380, so a template that
- * declared -- or later CHANGED -- the allowed first-auth factors never
- * reached AWS at all.
- *
- * **Forwarding is what APPLIES a declared value; it is NOT what keeps an
- * existing one alive.** The original rationale here was AWS's blanket "if
- * you don't provide a value for an attribute, Amazon Cognito sets it to its
- * default value", i.e. that omitting `SignInPolicy` would WIPE it. MEASURED
- * us-east-1 2026-08-19 (issue #1968), on a pool created with
- * `SignInPolicy.AllowedFirstAuthFactors = [PASSWORD, EMAIL_OTP]` on the
- * default `ESSENTIALS` tier -- no explicit `UserPoolTier` was needed for the
- * field to be settable:
- *
- * - `UpdateUserPool` sending `Policies` with ONLY `PasswordPolicy` left
- *   `SignInPolicy` at `[PASSWORD, EMAIL_OTP]`. Control: that same call's
- *   `--auto-verified-attributes email` applied, so the update really ran.
- * - `UpdateUserPool` omitting `Policies` entirely left BOTH sub-keys intact
- *   (a non-default `RequireSymbols: false` survived too), while
- *   `AutoVerifiedAttributes` reset from `[email]` to none in that very call
- *   -- the control proving the omission was processed, not ignored.
- * - An explicit `SignInPolicy` write landed in both directions
- *   (`[PASSWORD]`, then back to `[PASSWORD, EMAIL_OTP]`), so the field is
- *   reachable and writable here rather than silently dropped.
- * - The MIRROR image holds too, so the ledger entry is measured rather than
- *   generalised from one sub-key: a container carrying ONLY `SignInPolicy`
- *   updated it to `[PASSWORD, WEB_AUTHN]` while leaving a non-default
- *   `PasswordPolicy` (`MinimumLength: 12`, `RequireSymbols: false`) intact,
- *   with the same `--auto-verified-attributes` control.
- *
- * So the forwarding stays -- it is the only way a CHANGED sign-in policy is
- * applied -- but on the measured reason, not the blanket sentence. Do not
- * generalise that sentence to another field from this site: see
- * `readLiveMfaConfiguration`'s docstring, which carries the one ledger of
- * which fields were measured to reset and which were not.
- *
- * **Consequence of that measurement: there is no removal path, and that is
- * PARITY, not a gap to close with a reset** (issue #1979). This builder
- * forwards only what the template DECLARES, so deleting `SignInPolicy` from
- * a template sends nothing for it -- and nothing sent means nothing changed.
- * Whether that no-op should become an explicit reset was settled by a real
- * CloudFormation A/B rather than assumed. MEASURED us-east-1 2026-09-02
- * (issue #1979), on a CFn stack whose pool declared
- * `PasswordPolicy: {MinimumLength: 12, RequireSymbols: false}` +
- * `SignInPolicy: {AllowedFirstAuthFactors: [PASSWORD, EMAIL_OTP]}`
- * (ESSENTIALS tier), three template edits, each reaching UPDATE_COMPLETE:
- *
- * - removing the `SignInPolicy` sub-key alone left the live value at
- *   `[PASSWORD, EMAIL_OTP]`;
- * - removing the `PasswordPolicy` sub-key alone left the live value at
- *   `MinimumLength: 12` / `RequireSymbols: false` -- NOT reset to the
- *   documented defaults (8, every requirement on);
- * - removing the whole `Policies` container left BOTH sub-keys intact.
- *
- * So CloudFormation performs the SAME silent no-op, and a cdkd-side reset
- * would be a DIVERGENCE from its stated template compatibility, not parity.
- * What was wrong was only the SILENCE: `update()` announces the
- * inexpressible removal via `warnOnUnremovablePoliciesSubKeys`, naming the
- * sub-key, saying the live value is unchanged, and pointing at the
- * explicit-declaration remedy. It fires on `cdkd deploy`; the other three
- * `update()` call sites reach it only under conditions each of which is
- * spelled out at that method, because the obvious reading of two of them is
- * wrong.
- *
- * **The announcement is the ONLY signal, which is why silence was the whole
- * defect.** The issue predicted that the removal would also leave a
- * permanent `cdkd drift` difference; MEASURED us-east-1 2026-09-02 on a live
- * pool (stack `Cdkd1979LiveVerify`), it does not, and the prediction is
- * withdrawn here rather than repeated. `update()` refreshes
- * `observedProperties` from the POST-update `readCurrentState`, so the
- * retained sub-key lands in the drift BASELINE (`observedProperties ??
- * properties`, `drift.ts`) as well as on the pool: the announcing deploy
- * converges, the next identical deploy is an honest NO_CHANGE, and both
- * `cdkd drift` and `cdkd diff` report nothing. Nothing downstream of the
- * deploy tells the operator that the tightening did not land -- so the warn
- * is not a supplement to a visible drift, it is the only place the fact
- * appears at all.
+ * Omitting a Policies sub-key keeps the live value, as in CloudFormation: do not add a reset on
+ * removal.
  */
 export function toSdkUserPoolPolicies(
   this: CognitoUserPoolProvider,
@@ -156,13 +80,7 @@ export function toSdkUserPoolPolicies(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call (the `MfaConfiguration` shape guard and the MFA combination check),
- * and the values the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old pool
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: it also runs before a replacement's delete. */
 export function createPreflight(
   this: CognitoUserPoolProvider,
   logicalId: string,
@@ -174,25 +92,8 @@ export function createPreflight(
     (properties['UserPoolName'] as string | undefined) ||
     generatedNameFor('AWS::Cognito::UserPool', logicalId);
 
-  // The shape guard for `MfaConfiguration` (issue #1925 item 2). A declared
-  // `null` / `[]` / `{Ref: ...}` used to slip past the `as UserPoolMfaType`
-  // cast, fail the truthy gate below, and be forwarded nowhere — so the pool
-  // came up with AWS's own default of MFA OFF, which is frequently the
-  // OPPOSITE of what the template declared. The reverse-replacement rollback
-  // creates from a STATE record, so the refusal downgrades to a warning
-  // there (`replayWarn`) — the user has no template-side remedy for a value
-  // an older binary recorded.
-  //
-  // The fallback is `''` rather than a real default so the guard reports
-  // ONLY the malformed shapes: with a blank fallback `requireConfigString`
-  // accepts any string (including `''`, which the truthy gates below then
-  // treat as absent, unchanged from before) and refuses everything else.
-  //
-  // Wrapped the way `DynamoDBGlobalTableProvider`'s `BillingMode` guard is:
-  // the read sits OUTSIDE `create()`'s try (in this pre-flight), so an
-  // unwrapped throw would escape untyped into the deploy engine's retry loop. It stays outside so
-  // the refusal cannot be mis-reported as an AWS creation failure, and so it
-  // runs before `CreateUserPool` — nothing to roll back.
+  // A malformed MfaConfiguration would silently deploy MFA OFF; refuse it (warn on state replay),
+  // outside create()'s try.
   let mfaConfiguration: string;
   try {
     mfaConfiguration = readDeclaredMfaConfiguration(
@@ -209,13 +110,8 @@ export function createPreflight(
     );
   }
 
-  // The MFA combination pre-flight (issues #1975 / #1977). It sits OUTSIDE
-  // `create()`'s try so a refusal cannot be re-wrapped as an AWS creation
-  // failure, and BEFORE `CreateUserPool` -- the create path's first AWS call
-  // of any kind -- so nothing is applied when it refuses. On CREATE the partial apply is
-  // already caught by the `createdUserPoolId` rollback, so what this buys
-  // here is the cdkd-worded message and the saved round trip; the UPDATE
-  // twin is where it is load-bearing.
+  // Keep before CreateUserPool and outside create()'s try, so a refusal is not re-wrapped as an
+  // AWS failure.
   this.assertMfaCombinationApplicable(
     logicalId,
     resourceType,
@@ -226,9 +122,6 @@ export function createPreflight(
   return { poolName, mfaConfiguration };
 }
 
-/**
- * Create a Cognito User Pool
- */
 export async function create(
   this: CognitoUserPoolProvider,
   logicalId: string,
@@ -238,9 +131,6 @@ export async function create(
 ): Promise<ResourceCreateResult> {
   this.logger.debug(`Creating Cognito User Pool ${logicalId}`);
 
-  // A pure warning, so it stays here rather than in the pre-flight; before it,
-  // so a combination refusal still prints it as before (it warns only on a
-  // blank string, which the shape guard accepts).
   this.warnOnBlankMfaConfiguration(properties['MfaConfiguration']);
   const { poolName, mfaConfiguration } = createPreflight.call(
     this,
@@ -250,11 +140,6 @@ export async function create(
     context
   );
 
-  // Tracks whether CreateUserPool succeeded this call, so the catch can roll
-  // back a pool whose post-create MFA-config step (SetUserPoolMfaConfig)
-  // failed — otherwise create() throws before returning the physicalId, the
-  // deploy engine never learns the pool exists, and it orphans (mirrors the
-  // DynamoDBTableProvider PITR/TTL post-create atomicity pattern).
   let createdUserPoolId: string | undefined;
 
   try {
@@ -284,12 +169,8 @@ export async function create(
     if (properties['LambdaConfig']) {
       createParams.LambdaConfig = properties['LambdaConfig'] as LambdaConfigType;
     }
-    // Only forward MfaConfiguration to CreateUserPool when NO MFA factor is
-    // applied post-create. When factors are present, SetUserPoolMfaConfig
-    // owns MfaConfiguration (and enables the factor in the same call) —
-    // setting ON/OPTIONAL on CreateUserPool here would be rejected by AWS
-    // ("SMS configuration and Auto verification for phone_number are required
-    // when MFA is required/optional") because the factor is not yet enabled.
+    // With MFA factors, SetUserPoolMfaConfig owns MfaConfiguration: AWS rejects ON/OPTIONAL here
+    // before a factor is enabled.
     if (mfaConfiguration && !hasMfaConfigProps(properties)) {
       createParams.MfaConfiguration = mfaConfiguration as UserPoolMfaType;
     }
@@ -364,19 +245,14 @@ export async function create(
         'IssuerConfiguration'
       ] as IssuerConfigurationType;
     }
-    // Truthy, not non-empty: AWS reads `{}` as dynamic client registration
-    // turned ON (measured, `dcrConfigurationUpdate` in update.ts).
+    // Truthy on purpose: AWS reads `{}` as dynamic client registration turned ON.
     if (properties['DcrConfiguration']) {
       createParams.DcrConfiguration = properties['DcrConfiguration'] as DcrConfigurationType;
     }
-    // Only the CUSTOM level names: an unnamed level gets its default, and a
-    // `LITE` pool refuses even the default names (`customAcrLevels`).
+    // Send only custom ACR level names: a LITE pool refuses even the default names.
     const acr = customAcrLevels(properties['AcrConfiguration']);
     if (acr) createParams.AcrConfiguration = acr;
 
-    // Issue #2080: when an earlier attempt at this create ended ambiguous,
-    // name the pool it may have made BEFORE a second CreateUserPool is sent.
-    // Detection only -- see `reportPossibleOrphanPools`.
     const orphanWindow = createUserPoolLatch.take(logicalId);
     if (orphanWindow !== undefined) {
       await this.reportPossibleOrphanPools(
@@ -402,14 +278,9 @@ export async function create(
 
     const userPoolId = userPool.Id;
     createdUserPoolId = userPoolId;
-    // go-to-k/cdkd#5511: report before the replay lookup and MFA wiring.
     reportCreatedResource(logicalId, resourceType, userPoolId);
-    // Issue #4687: the SDK replayed this CreateUserPool inside its `send`, so
-    // an earlier attempt may have made a pool too. Detection only, and before
-    // the follow-up calls below, so a failure in one of them cannot skip it;
-    // the returned pool is excluded from its own lookup. Excluded by id, NOT
-    // added to the process set yet: a follow-up failure whose rollback fails
-    // leaves this pool behind, and a later lookup must still name it.
+    // Exclude the returned pool by id but don't record it yet: if rollback fails, a later lookup
+    // must still name it.
     const replayWindow = replayedSendWindow(created, attemptStartMs);
     if (replayWindow !== undefined) {
       await this.reportPossibleOrphanPools(
@@ -422,31 +293,17 @@ export async function create(
     }
     const userPoolArn = userPool.Arn;
     const region = await this.getClient().config.region();
-    // Suffix DERIVED from the region, not hardcoded (issue #1745): outside the
-    // commercial partition `amazonaws.com` names a host that does not resolve,
-    // and the value is structurally valid so nothing downstream can catch it.
     const { urlSuffix } = derivePartitionAndUrlSuffix(region);
     const providerName = `cognito-idp.${region}.${urlSuffix}/${userPoolId}`;
     const providerUrl = `https://cognito-idp.${region}.${urlSuffix}/${userPoolId}`;
 
-    // EnabledMfas (with its email-OTP message+subject) / WebAuthn config do
-    // NOT ride on CreateUserPool — they go through the SetUserPoolMfaConfig
-    // post-create control-plane API. Skip the extra call when none of them
-    // are present.
     await this.applyMfaConfig(userPoolId, properties, mfaConfiguration, {
-      // Issue #1932 item 3. Conditional spread because
-      // `exactOptionalPropertyTypes` rejects an explicit `undefined` here.
       ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
     });
 
     this.logger.debug(`Successfully created Cognito User Pool ${logicalId}: ${userPoolId}`);
     userPoolsCreatedByThisProcess.add(userPoolId);
 
-    // Record what was SENT, not what the template declared, whenever the
-    // guard substituted (see `narrowMfaConfiguration`). Reachable on create
-    // only via the reverse-replacement replay -- a template-path create with
-    // a refused value throws above -- plus the blank-string arm, which is
-    // reachable from a template.
     const effectiveProperties = narrowMfaConfiguration(properties);
 
     return {
@@ -460,18 +317,10 @@ export async function create(
       ...(effectiveProperties !== properties ? { effectiveProperties } : {}),
     };
   } catch (error) {
-    // Atomicity: if CreateUserPool succeeded but the post-create
-    // SetUserPoolMfaConfig step failed, the pool exists but create() is
-    // about to throw without returning its physicalId — the deploy engine
-    // can't roll it back, so best-effort delete it here to avoid an orphan
-    // pool + a name-collision on the next deploy attempt.
     let poolLeftBehind = false;
     if (createdUserPoolId) {
-      // The pool itself was created: an "already exists" from here is an
-      // auxiliary call's, not this pool's name collision (#3826).
       markAuxiliaryFailure(error, logicalId);
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         const createdUserPoolIdNow = createdUserPoolId;
         await continueAfterDeadline(async () => {
           await this.getClient().send(
@@ -484,8 +333,6 @@ export async function create(
         });
       } catch (rollbackError) {
         poolLeftBehind = true;
-        // The class at warn, AWS's text at debug (go-to-k/cdkd#2319): a
-        // denied DeleteUserPool names the caller's assumed-role ARN.
         const rollbackFailure = describeAwsFailure(rollbackError);
         if (rollbackFailure.redacted) {
           this.logger.debug(
@@ -514,25 +361,17 @@ export async function create(
           cause
         )
     );
-    // go-to-k/cdkd#4583: the rollback delete failed, so this pool has no state
-    // record; name it for the failed-CREATE journal.
     if (poolLeftBehind && createdUserPoolId) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdUserPoolId);
-      // go-to-k/cdkd#4945: terminal. CreateUserPool sends no name and no token, so the
-      // engine's retry would make another pool while the journal names one.
+      // Terminal: CreateUserPool sends no token and names may repeat, so a retry would make
+      // another pool.
       markNonRetryable(thrown);
     }
     throw thrown;
   }
 }
 
-/**
- * The ` --region <r>` fragment for a pasteable command, from the client the
- * call or lookup went through (issue #4307): without it the command runs in
- * the user's shell-default region, where it answers NotFound. An unreadable
- * region renders no fragment rather than failing the warning. Built with the
- * caller's `aws` tag, since a fragment from another tag withholds the command.
- */
+/** Build with the caller's `aws` tag: a fragment from another tag withholds the command. */
 export async function regionArg(
   this: CognitoUserPoolProvider,
   aws: ReturnType<typeof pasteableAwsCommand>
@@ -547,44 +386,8 @@ export async function regionArg(
 }
 
 /**
- * After an attempt at this create ended AMBIGUOUS (a 5xx: Cognito may have
- * made the pool and lost the answer), name the pools that could be its
- * orphan before a second `CreateUserPool` is sent (issue
- * [#2080](https://github.com/go-to-k/cdkd/issues/2080)). Detection only:
- * this never adopts and never deletes.
- *
- * A candidate is a pool with this exact name, created INSIDE the window of
- * the ambiguous attempt(s) -- from the earliest start to the latest end, each
- * widened by a skew margin (`AmbiguousCreateWindow`) -- that this process has
- * not already recorded.
- *
- * Why not adopt, even a pool whose name cdkd generated: pool names are
- * scoped to the account and region, but cdkd's stack lock is scoped to the
- * STATE bucket and prefix (`src/state/lock-manager.ts`), so two runs of the
- * same stack name against different state locations (or after a
- * `force-unlock`) can each create a pool with that exact name, inside this
- * window, from the same settings. Nothing distinguishes the other run's
- * empty pool from this run's orphan, and adopting it would point this
- * stack's updates, its `cdkd destroy` -- and the post-create rollback above,
- * which DELETES the pool on a later failure -- at another deploy's user
- * store. A cdkd nonce tag on the create was rejected as the attribution
- * channel: `UserPoolTags` is a template property read back for drift, a
- * failed untag leaves it behind, and a tag-restricting SCP or
- * `aws:RequestTag` condition could deny every create. An orphan costs
- * nothing while it has no users.
- *
- * The report leads with a READ command per candidate: it may be another
- * deploy's pool, so a delete command up front would hand the user the
- * mistake cdkd declines to make itself. Cognito allows duplicate names, so
- * after this attempt's create two pools with the name exist; the line says
- * so.
- *
- * A lookup that fails -- transiently or not -- warns and lets the create
- * proceed: nothing here adopts, so the lookup has no stake worth failing a
- * create over, and a missing `cognito-idp:ListUserPools` must not break a
- * deploy that works today.
- * `ListUserPools` is eventually consistent, so an empty result says only
- * what was listed.
+ * Detection only, never adopt or delete: pool names are not unique, and a same-named pool may be
+ * another deploy's.
  */
 export async function reportPossibleOrphanPools(
   this: CognitoUserPoolProvider,

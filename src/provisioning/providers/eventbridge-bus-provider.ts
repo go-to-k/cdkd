@@ -412,7 +412,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
       await this.eventBridgeClient.send(new UpdateEventBusCommand(updateParams));
     }
 
-    // A changed Policy replaces the whole document; an unchanged one is not re-sent, so
+    // A changed Policy replaces the whole document; do not re-send an unchanged one, so
     // EventBusPolicy statements survive.
     const policy = policyDocument(properties['Policy']);
     if (policy !== undefined && policyKey(policy) !== policyKey(previousProperties['Policy'])) {

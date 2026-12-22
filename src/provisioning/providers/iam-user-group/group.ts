@@ -78,8 +78,7 @@ export async function createGroup(
     { maxLength: GROUP_NAME_MAX_LENGTH }
   );
 
-  // Mark only a group left behind: set once CreateGroup returns (or a replay adopts it), cleared
-  // if cleanup deletes it.
+  // Set once CreateGroup returns (or a replay adopts it), cleared if cleanup deletes the group.
   let leftBehind = false;
   let createdGroupIdentity: string | undefined;
   try {
@@ -160,7 +159,6 @@ export async function createGroup(
     } catch (innerError) {
       if (!adopted) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.detachAllGroupPolicies(groupName, log);
             await this.deleteAllGroupInlinePolicies(groupName, log);
@@ -240,8 +238,8 @@ export async function updateGroup(
       read: () => this.iamClient.send(new GetGroupCommand({ GroupName: physicalId, MaxItems: 1 })),
       idOf: (response) => response.Group?.GroupId,
     });
-    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
-    // update before the first write to this group.
+    // Read documents to put back before the first write, so a refused read stops the update with
+    // the group unchanged.
     type Inline = Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined;
     const newInline = properties['Policies'] as Inline;
     const oldInline = previousProperties['Policies'] as Inline;
@@ -397,7 +395,7 @@ export async function deleteGroup(
       throw refusal;
     };
 
-    // Refuse foreign members BEFORE changing anything, so a refused delete-first leaves the group
+    // Refuse foreign members before changing anything, so a refused delete-first leaves the group
     // intact.
     let ownMembers: User[] = [];
     if (context?.stackHoldersStillAttached === true) {
@@ -423,8 +421,8 @@ export async function deleteGroup(
 
     await this.deleteAllGroupInlinePolicies(physicalId, log, progress);
 
-    // Only a delete-first re-create removes members, and only the stack's own. Any other delete
-    // leaves them, so DeleteGroup fails as in CloudFormation.
+    // Only a delete-first re-create removes members (the stack's own); otherwise DeleteGroup
+    // fails, as in CloudFormation.
     if (ownMembers.length > 0) {
       await this.removeAllUsersFromGroup(physicalId, log, progress, ownMembers);
     }
@@ -756,8 +754,6 @@ export async function updateGroupInlinePolicies(
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: `updateGroup()` prepares them before its first write.
   const prepared =
     preparedRespells ??
     (await prepareInlineRespells(
@@ -822,7 +818,6 @@ export async function updateGroupInlinePolicies(
   }
 }
 
-/** The live inline policy document of a group (`prepareInlineRespells`). */
 function readGroupPolicy(
   this: IAMUserGroupProvider,
   groupName: string

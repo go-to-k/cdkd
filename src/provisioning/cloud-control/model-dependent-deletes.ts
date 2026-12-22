@@ -9,34 +9,13 @@ import { isNamed } from './write-only-delete-parameters/direct-delete-wait.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
- * go-to-k/cdkd#8172: a registry type whose DELETE handler reads members of the
- * previous resource model beyond its primary identifier. CloudFormation hands
- * the delete handler that model; Cloud Control `DeleteResource` sends the
- * identifier alone, so the handler fails (or deletes less) where
- * CloudFormation's delete succeeds. Each row sends the calls CloudFormation's
- * delete makes, measured against CloudTrail, from the recorded properties or a
- * live read.
- *
- * Same {@link DirectDelete} contract as the write-only delete parameters: the
- * client is pinned to the region the recorded-region pre-flight vetted, an
- * already-gone resource answers success, and every other error propagates.
+ * DeleteResource sends only the identifier; these handlers need the previous model, so make
+ * CloudFormation's delete calls directly.
  */
 
 /**
- * `AWS::CloudFormation::HookTypeConfig` (identifier: the configuration ARN).
- * The handler builds its request from the model's `Configuration`, so a bare
- * `DeleteResource` fails `Cannot invoke "String.length()" ... is null`.
- * Measured (us-east-1, 2026-12-12): CloudFormation's delete is ONE
- * `SetTypeConfiguration` to the type ARN with the configuration kept and the
- * hook switched off — `HookInvocationStatus` set to `DISABLED`, or, in a
- * legacy configuration carrying `TargetStacks` instead, that set to `NONE`
- * (the type's schema requires exactly one of the two). The configuration is
- * not removed; deactivating the type removes it. The configuration is read
- * live (the record can hold a dynamic reference), so a member changed out of
- * band stays as AWS holds it where CloudFormation would send the template's;
- * either way the hook ends switched off. A type already deactivated answers
- * not-found to the read, which is gone; a `TypeNotFoundException` on the set
- * is gone only when a re-read answers that not-found too.
+ * CloudFormation deletes by SetTypeConfiguration with the hook DISABLED (legacy TargetStacks:
+ * NONE); exactly one of the two is allowed.
  */
 export const hookTypeConfigDisable: DirectDelete = {
   applies: () => true,
@@ -57,9 +36,8 @@ export const hookTypeConfigDisable: DirectDelete = {
       const read = await readLive();
       const live = read.TypeConfigurations?.[0];
       if (live === undefined) {
-        // Only the typed not-found is gone: an answer holding neither the
-        // configuration nor an error (it can come back under
-        // `UnprocessedTypeConfigurations`) shows nothing about the hook.
+        // Only a typed 404 means gone; an answer with neither configuration nor error proves
+        // nothing.
         const code = read.Errors?.[0]?.ErrorCode;
         if (code === '404') return;
         throw new Error(
@@ -80,9 +58,8 @@ export const hookTypeConfigDisable: DirectDelete = {
           })
         );
       } catch (error) {
-        // The type went away between the read and the set (deactivated), or
-        // the derived type ARN names nothing: only a re-read answering the
-        // typed not-found tells the two apart, so only that is gone.
+        // TypeNotFoundException can also mean a wrong derived ARN: treat as gone only if a re-read
+        // answers 404.
         if (!isNamed(error, 'TypeNotFoundException')) throw error;
         const again = await readLive();
         if (again.TypeConfigurations?.[0] === undefined && again.Errors?.[0]?.ErrorCode === '404') {
@@ -96,11 +73,6 @@ export const hookTypeConfigDisable: DirectDelete = {
   },
 };
 
-/**
- * The type ARN a configuration ARN belongs to, derived as the registry handler
- * derives it: `.../type-configuration/hook/<Name>/<alias>` ->
- * `.../type/hook/<Name>`.
- */
 export function hookTypeArnOf(configurationArn: string): string {
   const slash = configurationArn.lastIndexOf('/');
   const typeArn = configurationArn.slice(0, slash).replace(':type-configuration/', ':type/');
@@ -116,12 +88,6 @@ export function hookTypeArnOf(configurationArn: string): string {
   return typeArn;
 }
 
-/**
- * The live configuration with the hook switched off, as CloudFormation's
- * delete sends it: every other member kept. A configuration without
- * `CloudFormationConfiguration.HookConfiguration` is refused, as the
- * handler would fail on it.
- */
 export function disabledHookConfiguration(
   configuration: string | undefined,
   configurationArn: string
@@ -151,20 +117,8 @@ export function disabledHookConfiguration(
 }
 
 /**
- * `AWS::IAM::VirtualMFADevice` (identifier: the serial number). Its handler
- * deactivates the device for each user in the model's `Users` before
- * deleting it; through Cloud Control `Users` is empty, so a device assigned
- * to a user fails `MFA VirtualDevice in use. Must deactivate first (409)`.
- * Measured (CloudTrail, 2026-12-12): CloudFormation's delete is
- * `DeactivateMFADevice(user, serial)` per recorded user, then
- * `DeleteVirtualMFADevice`. IAM answers `NoSuchEntity` when the user or the
- * device is gone or the device is not that user's (measured), so a
- * deactivation answering it is skipped; a device another user holds still
- * fails the delete, as it does under CloudFormation. A record with no user
- * keeps the Cloud Control delete. A delete with NO record at all (a create
- * interrupted before its record was written, which the create-token ledger
- * names) reads the device's live holder instead, the user the create
- * assigned it to; a caller denied that read gets the Cloud Control delete.
+ * Cloud Control sends no `Users`, so an assigned MFA device must be deactivated first;
+ * NoSuchEntity on deactivation is skipped.
  */
 export const virtualMfaDeviceDeactivateThenDelete: DirectDelete = {
   applies: (properties) => properties === undefined || recordedMfaUsers(properties).length > 0,
@@ -191,9 +145,8 @@ export const virtualMfaDeviceDeactivateThenDelete: DirectDelete = {
               })
             );
           } catch (error) {
-            // `iam:ListVirtualMFADevices` is not among the type's delete
-            // permissions: a caller without it gets the Cloud Control delete,
-            // as before this lookup existed (nothing was sent yet).
+            // iam:ListVirtualMFADevices is not among the type's delete permissions, so denial
+            // falls back to the Cloud Control delete.
             if (isNamed(error, 'AccessDenied', 'AccessDeniedException')) return 'use-cloud-control';
             throw error;
           }
@@ -224,28 +177,17 @@ export const virtualMfaDeviceDeactivateThenDelete: DirectDelete = {
   },
 };
 
-/** The recorded `Users` that are non-empty strings (the model's user names). */
 function recordedMfaUsers(properties: Record<string, unknown> | undefined): string[] {
   const users = properties?.['Users'];
   if (!Array.isArray(users)) return [];
   return users.filter((u): u is string => typeof u === 'string' && u.trim() !== '');
 }
 
-/**
- * One row per type whose delete handler needs the previous model, each with
- * the calls CloudFormation's delete makes.
- */
 export const MODEL_DEPENDENT_DELETES: ReadonlyMap<string, DirectDelete> = new Map([
   ['AWS::CloudFormation::HookTypeConfig', hookTypeConfigDisable],
   ['AWS::IAM::VirtualMFADevice', virtualMfaDeviceDeactivateThenDelete],
 ]);
 
-/**
- * The direct delete a Cloud Control-routed record takes instead of
- * `DeleteResource`: a declared write-only delete parameter's
- * (`write-only-delete-parameters.ts`), else a model-dependent handler's.
- * Pure: no AWS call either way.
- */
 export function directDeleteFor(
   resourceType: string,
   properties: Record<string, unknown> | undefined,

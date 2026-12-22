@@ -228,8 +228,6 @@ export async function update(
     const renamedAway = oldPolicyNames.filter(
       (name) => name.toLowerCase() !== newPolicyName.toLowerCase()
     );
-    // A leaver whose live identity id is not the recorded one gets a warning, not a refusal: the
-    // principal cdkd created is gone, and its inline policy with it.
     const claimAnswers = new Map<string, boolean>();
     const isClaimed = (kind: (typeof kinds)[number]['kind'], name: string, policyName: string) => {
       const key = injectiveKey(kind, name, policyName);
@@ -280,14 +278,12 @@ export async function update(
       }
       return verdict?.kind === 'gone';
     };
-    // gets that delete right before its put (`putRespelledInlinePolicy`).
     const respelled = oldPolicyNames.filter(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
     );
     const recordedDocument = previousProperties['PolicyDocument'];
-    // go-to-k/cdkd#8837: every principal's document to put back is found
-    // before any principal changes (`prepareRespell`), so a refused read
-    // never leaves the rename done on some principals only.
+    // Read every principal's document to put back before changing any, so a refused read never
+    // leaves a partial rename.
     const prepared = new Map<string, PreparedRespell>();
     for (const { kind, desired, recorded, read } of kinds) {
       const held = new Set([...recorded].map((name) => name.toLowerCase()));

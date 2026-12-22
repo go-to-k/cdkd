@@ -86,7 +86,6 @@ const DOCUMENT_NAME = /^[a-zA-Z0-9_\-.]{3,128}$/;
 const userTags = <T extends { Key: string }>(tags: T[]): T[] =>
   tags.filter((t) => !t.Key.startsWith('aws:'));
 
-/** Hash is the SHA-256 hex of the exact Content string sent. */
 function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   const hash = createHash('sha256')
     .update(input.Content ?? '')
@@ -386,7 +385,7 @@ export class SSMDocumentProvider implements ResourceProvider {
         const status = document?.Status;
         if (status === undefined || status === 'Active') return document;
         if (status === 'Failed') {
-          // StatusInformation can quote document content, so log it at debug only, never in the
+          // StatusInformation can quote document content: log it at debug only, never in the
           // thrown message.
           if (document?.StatusInformation) {
             this.logger.debug(

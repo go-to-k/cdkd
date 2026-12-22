@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#8837 round 1: the wait for a Pending Lambda function is SHARED
- * by every resource naming it, so the deadline of the resource that started it
- * must not end it: it runs outside that deadline, and each waiter stops at its
- * own. The real `resource-deadline.ts` runs here (no mock of it).
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const waiter = vi.hoisted(() => ({
@@ -27,8 +21,6 @@ vi.mock('../../../src/provisioning/providers/custom-resource/lambda-waiter.js', 
   const deadline = await import('../../../src/deployment/resource-deadline.js');
   return {
     waitForLambdaFunctionActive: vi.fn(async (_client: unknown, _arn: string, abort?: AbortSignal) => {
-      // What the shared waiter sees of a deadline: none, since it runs
-      // outside the starter's.
       const signal = deadline.enclosingDeadlineSignal();
       waiter.calls.push({
         signalAborted: () => signal?.aborted ?? false,
@@ -47,7 +39,6 @@ vi.mock('../../../src/provisioning/providers/custom-resource/lambda-waiter.js', 
 });
 
 vi.mock('../../../src/provisioning/interrupt-watch.js', () => ({
-  // A Ctrl-C reaches only the watches still live, as in the real module.
   startInterruptWatch: () => {
     const state = { interrupted: false, disposed: false };
     waiter.watches.push(state);
@@ -111,14 +102,11 @@ describe('the shared Pending-function wait under per-resource deadlines (#8837)'
       (e: unknown) => (e as Error).message
     );
     await vi.advanceTimersByTimeAsync(2_000);
-    // A's deadline fired, and A stopped at it without its call.
     expect(await starterSettled).toBe('deadline 1000 fired');
     await expect(starterInner).rejects.toThrow('the call was not sent');
-    // One wait, started outside A's deadline: it saw no deadline signal.
     expect(waiter.calls).toHaveLength(1);
     expect(waiter.calls[0]!.ownDeadline).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
-    // B waited for the function to turn Active, within its own deadline.
     expect(await secondSettled).toBe('ok');
     expect(waiter.calls).toHaveLength(1);
   });
@@ -140,7 +128,6 @@ describe('the shared Pending-function wait under per-resource deadlines (#8837)'
     const outerSettled = outer.catch(() => undefined);
     await vi.advanceTimersByTimeAsync(3_000);
     await outerSettled;
-    // A returned at its deadline (2 s), long before the 30 s wait ended.
     expect(await innerSettled).toMatch(/the call was not sent/);
     await vi.advanceTimersByTimeAsync(40_000);
   });
@@ -153,7 +140,6 @@ describe('the shared Pending-function wait under per-resource deadlines (#8837)'
     ).catch(() => undefined);
     await vi.advanceTimersByTimeAsync(3_000);
     await outer;
-    // The starter's own watch is gone with it; the shared wait's is live.
     for (const w of waiter.watches) if (!w.disposed) w.interrupted = true;
     await vi.advanceTimersByTimeAsync(1_500);
     expect(waiter.calls).toHaveLength(1);

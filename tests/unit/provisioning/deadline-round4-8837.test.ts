@@ -1,10 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: a change this operation made and must put back finishes
-// past the per-resource deadline, a stop never lands between a change and its
-// restore, and a stopped retry reports the refusal it was retrying. Each case
-// runs the real function under a real `withResourceDeadline`.
-
 const { ec2Send, iamSend, providerLogger } = vi.hoisted(() => ({
   ec2Send: vi.fn(),
   iamSend: vi.fn(),
@@ -64,7 +59,6 @@ import {
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>
@@ -138,8 +132,6 @@ describe('Classic ELB listener policies under --resource-timeout (#8837)', () =>
       PolicyNames: l443,
     },
   ];
-  // The #8138 fixture's rename phase: `stl` is detached and deleted before the
-  // update, `stl2` / `ssl2` re-attached after it.
   const BEFORE = { Policies: [ssl('ssl'), sticky('stl', '90')], Listeners: listeners(['stl'], ['ssl']) };
   const AFTER = { Policies: [ssl('ssl2'), sticky('stl2', '90')], Listeners: listeners(['stl2'], ['ssl2']) };
   const attachments = (listener: Record<string, string[]>, stickiness: string[]): ClassicElbAttachments => ({
@@ -157,7 +149,6 @@ describe('Classic ELB listener policies under --resource-timeout (#8837)', () =>
     log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as ClassicElbDetachInput['log'],
   } satisfies ClassicElbDetachInput;
 
-  /** A recording client; `slow` names the call AWS answers 5 s late. */
   const fakeClient = (slow?: 'detach') => {
     const calls: string[] = [];
     let updated = false;
@@ -189,7 +180,6 @@ describe('Classic ELB listener policies under --resource-timeout (#8837)', () =>
       runUpdateSteps(PROVIDER as unknown as CloudControlProvider, input, send, async () => client)
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    // The swap re-attaches, then reports the deadline it ran past (runSwap).
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(calls.slice(-2)).toEqual(['setListener 80 [stl2]', 'setListener 443 [ssl2]']);
   });
@@ -228,8 +218,6 @@ describe('IAM policy case-only rename with two recorded spellings under --resour
         'P',
         'CasePol',
         'AWS::IAM::Policy',
-        // The same document: a respelling alone finishes forward (a changed
-        // document is put back past the deadline, round 6's X6-6).
         { PolicyName: 'casepol', PolicyDocument: doc('s3:GetObject'), Roles: ['r'] },
         { PolicyName: 'CASEPOL', PolicyDocument: doc('s3:GetObject'), Roles: ['r'] }
       )
@@ -273,15 +261,12 @@ describe('subnet IPv6 change: recovery of what this call changed only (#8837)', 
         dns64 = cmd.input.EnableDns64?.Value as boolean;
         return {};
       }
-      // Once DNS64 is off, another party's association holds the subnet: the
-      // recovery puts DNS64 back and leaves the association alone.
       if (cmd instanceof DescribeSubnetsCommand) {
         return dns64 ? subnet(dns64, OLD, 'a-1') : subnet(dns64, FOREIGN, 'a-9');
       }
       return {};
     });
     const provider = new EC2Provider();
-    // The read-back of the `false` write is the wait the deadline ends.
     provider.waitForSubnetAttribute = vi.fn(async (_id: string, value: boolean | string) => {
       if (value === false) throw new ResourceDeadlineStoppedError();
     });
@@ -299,8 +284,6 @@ describe('subnet IPv6 change: recovery of what this call changed only (#8837)', 
     ec2Send.mockImplementation(async (cmd: unknown) => {
       if (cmd instanceof DescribeSubnetsCommand) {
         reads++;
-        // The first read answers past the deadline; by the next, another
-        // party's association holds the subnet.
         return reads === 1 ? later(5_000, () => subnet(true, OLD, 'a-1')) : subnet(true, FOREIGN, 'a-9');
       }
       return {};
@@ -375,7 +358,6 @@ describe('RDS calls retried while busy under --resource-timeout (#8837)', () => 
       describeDBInstance: async () => ({ DBInstanceArn: 'arn:db', DBInstanceStatus: 'available' }),
       waitForInstanceAvailable: async () => {
         waits++;
-        // The wait after the busy refusal answers `available` past the deadline.
         if (waits > 1) await later(90_000, () => undefined);
       },
       waitForInstanceState: async () => undefined,

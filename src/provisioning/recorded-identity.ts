@@ -126,8 +126,7 @@ export async function assertRecordedIdentity(params: {
     liveId = await params.reread();
   }
   if (typeof liveId !== 'string' || liveId === '') {
-    // Marked not gone: a `NotFound` substring from the interpolated logical id would read as
-    // "already deleted".
+    // Marked not gone: a `NotFound` substring from the logical id would read as "already deleted".
     throw markNotGone(
       new RecordedIdentityError(
         `Cannot delete ${label} ${logicalId}: AWS answered without its ${recorded.key}, so cdkd ` +

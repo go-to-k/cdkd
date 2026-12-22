@@ -112,8 +112,8 @@ export async function updateUser(
       read: () => this.iamClient.send(new GetUserCommand({ UserName: physicalId })),
       idOf: (response) => response.User?.UserId,
     });
-    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
-    // update before the first write to this user.
+    // Read the documents to put back before the first user write, so a refused read stops the
+    // update.
     const newInline = properties['Policies'] as
       | Array<{ PolicyName: string; PolicyDocument: unknown }>
       | undefined;
@@ -425,8 +425,6 @@ export async function updateUserInlinePolicies(
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
   const prepared =
     preparedRespells ??
     (await prepareInlineRespells(newPolicies, oldPolicies, readUserPolicy.call(this, userName), v));
@@ -529,7 +527,6 @@ function refuseLoginProfileWithoutPassword(
   );
 }
 
-/** The live inline policy document of a user (`prepareInlineRespells`). */
 export function readUserPolicy(
   this: IAMUserGroupProvider,
   userName: string

@@ -82,8 +82,8 @@ export async function updateDBCluster(
   );
 
   try {
-    // AWS refuses a major EngineVersion change without AllowMajorVersionUpgrade; the cluster
-    // schema has no such flag, so the new version implies it.
+    // AWS refuses a major EngineVersion change without AllowMajorVersionUpgrade; the schema has no
+    // such flag, so the new version implies it.
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
     const live =
@@ -260,8 +260,8 @@ export async function updateDBCluster(
 }
 
 /**
- * A malformed list stays refused on UPDATE even from state: read as empty, it would detach every
- * role or disable every log.
+ * A malformed list is refused on UPDATE even from state: read as empty, it would detach every role
+ * or disable every log.
  */
 export function readClusterBlocks(
   this: NeptuneProvider,

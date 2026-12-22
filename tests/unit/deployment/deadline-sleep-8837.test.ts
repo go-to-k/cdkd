@@ -1,10 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: the shared sleep every provider wait and retry loop goes
-// through under the per-resource deadline (`--resource-timeout`) stops the loop
-// once the deadline fired, never wakes early to re-send at once, and a cleanup
-// run under `continueAfterDeadline` still finishes.
-
 import {
   continueAfterDeadline,
   deadlineAbortOption,
@@ -27,7 +22,6 @@ const opts = (timeoutMs: number) => ({
   onTimeout: () => new Error('deadline fired'),
 });
 
-/** A poll loop: one "send" per iteration, then `deadlineSleep(pollMs)`. */
 async function pollLoop(sends: number[], pollMs: number, limit = 100): Promise<string> {
   for (let i = 0; i < limit; i++) {
     sends.push(Date.now());
@@ -69,8 +63,6 @@ describe('deadlineSleep (#8837)', () => {
     await vi.advanceTimersByTimeAsync(600_000);
     await settled;
     await expect(outer).rejects.toThrow('deadline fired');
-    // Sends at 0, 10 and 20 s; the wait after 20 s ends at the deadline (25 s)
-    // and throws instead of sending a fourth time.
     expect(sends).toHaveLength(3);
     const error = await inner.catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ResourceDeadlineStoppedError);
@@ -99,8 +91,6 @@ describe('deadlineSleep (#8837)', () => {
   });
 
   it('never returns early when the deadline is nearer than the wait', async () => {
-    // A sleep that wakes before the deadline timer has run (the same instant)
-    // must keep sleeping, not hand control back for an immediate re-send.
     const sleep = vi.fn(async (ms: number) => {
       await new Promise((r) => setTimeout(r, ms));
     });
@@ -113,7 +103,6 @@ describe('deadlineSleep (#8837)', () => {
     const settled = outer.catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(await settled).toEqual(new Error('deadline fired'));
-    // It never returned: it threw once the deadline fired.
     expect(pausedUntil).toBe(0);
   });
 
@@ -196,7 +185,6 @@ describe('the deadline abort signal for SDK waiters (#8837)', () => {
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
     await settled;
-    // The OUTER deadline fired first: the inner operation's signal aborts too.
     expect(signal?.aborted).toBe(true);
     expect(nested?.aborted).toBe(true);
   });
