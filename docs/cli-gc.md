@@ -90,8 +90,8 @@ success while objects remain.
 
 gc deletes data, so it stops or keeps the item whenever something is unclear.
 
-- **A stack is locked.** Any stack lock in the state bucket aborts the run,
-  and gc lists the locked stacks. A deploy in progress may have published
+- **A stack is locked.** Any stack lock in the state bucket, before the scan
+  or right after it, aborts the run, and gc lists the locked stacks. A deploy in progress may have published
   assets that its state does not record yet.
 - **A state file cannot be read.** A state file or rollback journal that is
   not valid JSON aborts the run, because gc cannot know what that file
@@ -303,6 +303,6 @@ checks the locks again after reading the state files.
 ## Related
 
 - [`cdkd bootstrap`](cli-bootstrap.md): creates the storage this command collects
-- [`cdkd rollback`](cli-rollback.md): the replay whose asset references the age guard protects
+- [`cdkd rollback`](cli-rollback.md): the replay whose pending journal gc reads for asset references
 - [State Store](state-management.md): the state bucket, its layout and the least-privilege policy
 - [CLI Reference](cli-reference.md): every command and the shared options
