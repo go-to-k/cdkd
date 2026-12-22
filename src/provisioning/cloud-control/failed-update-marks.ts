@@ -1,8 +1,9 @@
 /**
  * A failed accepted update may be partly applied, so mark touched keys unsettled. Sync refusals,
- * NotFound and NotUpdatable changed nothing.
+ * NotFound, NotUpdatable and a refused read model changed nothing.
  */
 import type { UpdateContext } from '../../types/resource.js';
+import { isReadModelRefusal } from './service-tag-types.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../../deployment/retryable-errors/marks.js';
 
@@ -24,7 +25,7 @@ function handlerRefusedUpdate(error: unknown): boolean {
   return (
     error instanceof CloudControlOperationFailedError &&
     error.ccOperation === 'UPDATE' &&
-    error.ccErrorCode === 'NotUpdatable'
+    (error.ccErrorCode === 'NotUpdatable' || isReadModelRefusal(error.resourceType, error))
   );
 }
 

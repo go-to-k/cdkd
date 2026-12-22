@@ -298,12 +298,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_13: ReadonlyArray<
   [
     'AWS::EC2::EC2Fleet',
     {
-      Context: unlessChanged8874(
-        refused13(
-          'EC2 rejects the fleet update with nothing to modify',
-          'keep Context in the template'
-        ),
-        'TargetCapacitySpecification'
+      // With a capacity change beside it, EC2 judges the Context itself, which needs a real one.
+      Context: refused13(
+        'EC2 rejects the fleet update with nothing to modify',
+        'keep Context in the template'
       ),
       ExcessCapacityTerminationPolicy: unlessChanged8874(
         refused13(

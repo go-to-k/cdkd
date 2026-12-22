@@ -8943,6 +8943,7 @@
         "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
+        "cc-service-tags",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -9186,6 +9187,9 @@
         ],
         "cc-required-write-only-create-only": [
           "l2"
+        ],
+        "cc-service-tags": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -14835,6 +14839,7 @@
         "cc-final-snapshot-handlers",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-service-tags",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
         "cc-to-sdk-reroute-common-types-2",
@@ -14891,6 +14896,9 @@
         ],
         "cc-rds-omissions": [
           "l2"
+        ],
+        "cc-service-tags": [
+          "literal"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -15263,6 +15271,7 @@
     "AWS::AppSync::FunctionConfiguration",
     "AWS::ApplicationAutoScaling::ScalableTarget",
     "AWS::ApplicationAutoScaling::ScalingPolicy",
+    "AWS::Assurance::Environment",
     "AWS::Athena::WorkGroup",
     "AWS::AutoScaling::LifecycleHook",
     "AWS::AutoScaling::ScalingPolicy",
@@ -15286,6 +15295,7 @@
     "AWS::Budgets::BudgetsAction",
     "AWS::Cassandra::Keyspace",
     "AWS::Cassandra::Table",
+    "AWS::CertificateManager::AcmeEndpoint",
     "AWS::CloudFormation::CustomResource",
     "AWS::CloudFormation::HookTypeConfig",
     "AWS::CloudFormation::StackSet",
@@ -15313,6 +15323,8 @@
     "AWS::ConnectCampaignsV2::Campaign",
     "AWS::ConnectCampaignsV2::InstanceIntegration",
     "AWS::ConnectCampaignsV2::InstanceOnboarding",
+    "AWS::CredentialBroker::CredentialProvider",
+    "AWS::CredentialBroker::CredentialProviderPool",
     "AWS::CustomerProfiles::Domain",
     "AWS::CustomerProfiles::SegmentDefinition",
     "AWS::DAX::ParameterGroup",

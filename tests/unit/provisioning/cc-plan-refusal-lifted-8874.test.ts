@@ -127,11 +127,7 @@ const NOTHING_TO_MODIFY =
 
 /** Measured with a second change in the same update: the sibling that completes it. */
 const LIFTED_BY: Readonly<Record<string, string>> = {
-  'AWS::EC2::EC2Fleet.Context': 'TargetCapacitySpecification',
   'AWS::EC2::EC2Fleet.ExcessCapacityTerminationPolicy': 'TargetCapacitySpecification',
-  'AWS::Events::Archive.Description': 'KmsKeyIdentifier',
-  'AWS::Events::Archive.EventPattern': 'KmsKeyIdentifier',
-  'AWS::Events::Archive.RetentionDays': 'KmsKeyIdentifier',
 };
 
 /** Measured with a second change too: AWS still fails the update on both engines. */
@@ -146,6 +142,9 @@ const FAILS_BESIDE_ANY_CHANGE: ReadonlySet<string> = new Set([
   'AWS::Redshift::Snapshot.ManualSnapshotRetentionPeriod',
   'AWS::SCN::Namespace.Description',
 ]);
+
+/** EC2 answers 403 for a Context the account does not own, so the second change stays unmeasured. */
+const UNMEASURED_BESIDE_A_CHANGE: ReadonlySet<string> = new Set(['AWS::EC2::EC2Fleet.Context']);
 
 const refusedRows = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, rows]) =>
   Object.entries(rows)
@@ -182,7 +181,7 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
     const found = refusedRows
       .filter(({ row }) => NOTHING_TO_MODIFY.test(row.cause ?? '') && !conditioned(row))
       .map(({ pair }) => pair)
-      .filter((pair) => !FAILS_BESIDE_ANY_CHANGE.has(pair));
+      .filter((pair) => !FAILS_BESIDE_ANY_CHANGE.has(pair) && !UNMEASURED_BESIDE_A_CHANGE.has(pair));
     expect(found, 'measure each beside a second change, then condition or list it').toEqual([]);
   });
 
@@ -200,6 +199,26 @@ describe('plan-time refusals of removals CloudFormation completes (#8874)', () =
     expect(revert({ v: 1 })).toEqual([property]);
     expect(revert({ v: 2 })).toEqual([]);
   });
+
+  it.each(['Description', 'EventPattern', 'RetentionDays'])(
+    'an archive %s is refused as the last setting and deployed beside a declared key, changed or not',
+    (property) => {
+      const type = 'AWS::Events::Archive';
+      const properties = (after: Record<string, unknown>, key: Record<string, unknown> = {}) =>
+        findCcTopLevelRemovalRefusals(planned(type, { [property]: 'old', ...key }, after)).map(
+          (r) => r.property
+        );
+      expect(properties({})).toEqual([property]);
+      const key = { KmsKeyIdentifier: 'k1' };
+      expect(properties(key, key)).toEqual([]);
+      expect(properties({ KmsKeyIdentifier: 'k2' }, key)).toEqual([]);
+      expect(properties(key)).toEqual([]);
+      const revert = (restored: Record<string, unknown>) =>
+        classifyCcRemovals(type, restored, { [property]: 'old', ...key }, undefined, [], true).keep;
+      expect(revert(key)).toEqual([]);
+      expect(revert({})).toContain(property);
+    }
+  );
 
   it('keeps every measured omission out of the patch', () => {
     const omitted = [...CC_TOP_LEVEL_REMOVALS].flatMap(([type, rows]) =>

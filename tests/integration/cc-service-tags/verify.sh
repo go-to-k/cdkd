@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+cd "$(dirname "$0")"
+STACK="CdkdCcServiceTagsExample"
+REGION="${AWS_REGION:-us-east-1}"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+[ -n "${STATE_BUCKET:-}" ] || fail "STATE_BUCKET required"
+[ -f "${LOCAL_DIST}" ] || fail "build dist first"
+CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
+export CDKD_TEST_RUN_ID
+NAME="cdkd-tags-${CDKD_TEST_RUN_ID}"
+. ../s3-versions.sh
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+STATE_KEY="${STATE_PREFIX}state.json"
+LOCK_KEY="${STATE_PREFIX}lock.json"
+JOURNAL_KEY="${STATE_PREFIX}rollback-journal.json"
+ENDPOINT_TYPE=AWS::CertificateManager::AcmeEndpoint
+PROVIDER_TYPE=AWS::CredentialBroker::CredentialProvider
+POOL_TYPE=AWS::CredentialBroker::CredentialProviderPool
+ENVIRONMENT_TYPE=AWS::Assurance::Environment
+echo "==> Run ${NAME}"
+
+state() { # logical id
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce --arg id "$1" '.resources[$id]'
+}
+assert_no_state() {
+  local key
+  for key in "${STATE_KEY}" "${LOCK_KEY}" "${JOURNAL_KEY}"; do
+    assert_gone "${key} exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" --region "${REGION}"
+  done
+}
+model() { # type, identifier
+  aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
+    --query ResourceDescription.Properties --output text
+}
+cc_delete() { # type, identifier; waits, so that a pool goes after its provider
+  local token status
+  token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
+    --query ProgressEvent.RequestToken --output text)" || return 1
+  for _ in $(seq 1 60); do
+    status="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
+      --query ProgressEvent.OperationStatus --output text)" || return 1
+    case "${status}" in
+      SUCCESS) return 0 ;;
+      FAILED | CANCEL_COMPLETE) break ;;
+    esac
+    sleep 5
+  done
+  echo "WARN: $1 was not deleted (${status:-unknown})" >&2
+  return 1
+}
+# Delete what this run created and the state does not hold, matched by the run's own name or, for
+# the endpoint, which has none, by the run's tag.
+sweep() { # type, jq condition on the model, optional list model
+  local id
+  for id in $(aws cloudcontrol list-resources --type-name "$1" --region "${REGION}" \
+    ${3:+--resource-model "$3"} --output json | jq -r '.ResourceDescriptions[].Identifier'); do
+    if model "$1" "${id}" | jq -e --arg n "${NAME}" --arg r "${CDKD_TEST_RUN_ID}" "$2" >/dev/null 2>&1; then
+      echo "sweeping $1" >&2
+      cc_delete "$1" "${id}" || echo "WARN: a $1 of run ${CDKD_TEST_RUN_ID} may still exist" >&2
+    fi
+  done
+}
+pool_ids() { # the CredentialProviderPoolIdentifier of the run's pool
+  local id
+  for id in $(aws cloudcontrol list-resources --type-name "${POOL_TYPE}" --region "${REGION}" --output json |
+    jq -r '.ResourceDescriptions[].Identifier'); do
+    model "${POOL_TYPE}" "${id}" |
+      jq -r --arg n "${NAME}" 'select(.Name == $n) | .CredentialProviderPoolIdentifier'
+  done
+}
+ENDPOINT=""
+STARTED=false
+cleanup() {
+  (
+    set +eu
+    if [ "${STARTED}" = true ]; then
+      case "${CDKD_TEST_RUN_ID}" in
+        ????????????????) ;;
+        *) echo "WARN: teardown sweep refused for '${CDKD_TEST_RUN_ID}'" >&2; return 1 ;;
+      esac
+      # A first deploy can fail with only some resources recorded, so destroy if state records any.
+      if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
+        jq -e '(.resources // {}) | length > 0' >/dev/null; then
+        node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+          --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+      fi
+      # Its run tag is gone after the last update, so the recorded ARN comes first.
+      if [ -n "${ENDPOINT}" ] && ! (gone_probe aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"); then
+        cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}" || echo "WARN: the endpoint may still exist" >&2
+      fi
+      sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Run" and .Value == $r)'
+      sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
+      local pool
+      for pool in $(pool_ids); do
+        sweep "${PROVIDER_TYPE}" '.Name == $n' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
+      done
+      sweep "${POOL_TYPE}" '.Name == $n'
+      if ! (gone_probe aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}"); then
+        aws secretsmanager delete-secret --secret-id "${NAME}" --force-delete-without-recovery \
+          --region "${REGION}" >/dev/null || echo "WARN: the secret may still exist" >&2
+      fi
+      # The current state stays for `cdkd state destroy`.
+      s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX}" noncurrent || true
+    fi
+  )
+}
+# EXIT owns teardown, even on interruption; the signal handler only reports it.
+interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
+trap cleanup EXIT
+trap '(exit 130); interrupted; exit 130' INT
+trap '(exit 143); interrupted; exit 143' TERM
+assert_no_state
+STARTED=true
+
+plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
+deploy() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes "$@"
+}
+assert_tags() { # expected {key: value} of every resource
+  local pair actual
+  for pair in "${ENDPOINT_TYPE} ${ENDPOINT}" "${PROVIDER_TYPE} ${PROVIDER}" "${ENVIRONMENT_TYPE} ${ENVIRONMENT}"; do
+    actual="$(model ${pair} | jq -cS '[.Tags[]? | {(.Key): .Value}] | add // {}')" || fail "cannot read ${pair%% *}"
+    [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
+  done
+}
+
+provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
+
+unset CDKD_TEST_UPDATE
+echo "==> Create the three resources"
+deploy
+for id in Endpoint Provider Environment; do
+  state "${id}" | jq -e '.provisionedBy == "cc-api"' >/dev/null || fail "${id} is not on Cloud Control"
+done
+ENDPOINT="$(state Endpoint | jq -er '.physicalId')"
+PROVIDER="$(state Provider | jq -er '.physicalId')"
+POOL="$(state Pool | jq -er '.physicalId')"
+ENVIRONMENT="$(state Environment | jq -er '.physicalId')"
+assert_tags "{\"Probe\":\"before\",\"Dropped\":\"x\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
+
+UPDATED_AT="$(provider_updated_at)"
+AFTER="{\"Probe\":\"after\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
+echo "==> Change one tag and drop another"
+CDKD_TEST_UPDATE=after deploy
+assert_tags "${AFTER}"
+
+echo "==> A failed deploy puts the tags back, also beside the marks an earlier cdkd left"
+MARKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce '
+  .resources.Endpoint.unsettledProperties = ["CertificateAuthority", "Tags"]
+  | .resources.Provider.unsettledProperties = ["ProviderConfigurationInput", "Tags"]')"
+aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" <<<"${MARKED}"
+# Colors are stripped after the run: a pipe would die first on Ctrl-C, and cdkd with it.
+if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1)"; then fail "the refused role deployed"; fi
+out="$(plain <<<"${out}")"
+grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the role was not what failed: ${out}"
+for id in Endpoint Provider Environment; do
+  grep -qE "✓ ${id} .*updated" <<<"${out}" || fail "${id} was not updated before the failure: ${out}"
+  grep -qF "Rollback: ${id} restored successfully" <<<"${out}" || fail "${id} was not rolled back: ${out}"
+done
+assert_tags "${AFTER}"
+
+echo "==> Another change beside the tags is refused, and the next tag change still deploys"
+for id in Environment Endpoint; do
+  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1)"; then
+    fail "Cloud Control now updates ${id}: review its tag step"
+  fi
+  out="$(plain <<<"${out}")"
+  grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
+    fail "the refusal does not say what can be changed: ${out}"
+  state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
+  # Without a rollback, a tag changed before the refusal would still show.
+  assert_tags "${AFTER}"
+done
+
+echo "==> Remove the tags"
+CDKD_TEST_UPDATE=untagged deploy
+assert_tags '{}'
+for pair in "Endpoint ${ENDPOINT}" "Provider ${PROVIDER}" "Environment ${ENVIRONMENT}"; do
+  [ "$(state "${pair%% *}" | jq -er '.physicalId')" = "${pair#* }" ] || fail "${pair%% *} was replaced"
+done
+
+[ "$(provider_updated_at)" = "${UPDATED_AT}" ] || fail "a tag change also updated the credential provider"
+
+echo "==> Destroy and verify cleanup"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force
+assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"
+assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
+assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
+assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
+# A deleted secret can stay describable for a moment, with its deletion date.
+if out="$(aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}" --query DeletedDate --output text 2>&1)"; then
+  [ "${out}" != None ] || fail "secret still exists"
+else
+  grep -qF ResourceNotFoundException <<<"${out}" || fail "cannot check the secret: ${out}"
+fi
+assert_no_state
+trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-service-tags state teardown"
+echo "[verify] PASS — tag changes, a rollback, refused mixed updates and a tag removal of three types Cloud Control cannot update, and clean destroy"

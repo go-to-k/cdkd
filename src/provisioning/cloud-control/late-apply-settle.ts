@@ -11,8 +11,10 @@ import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifi
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
-import { sameUncutValue, showsDesired } from './unapplied-update.js';
+import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
+import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
@@ -118,7 +120,8 @@ function showsSent(
   name: string,
   sent: unknown,
   live: Record<string, unknown>,
-  context: UpdateContext | undefined
+  context: UpdateContext | undefined,
+  previous: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
   // re-add of another shape.
@@ -131,12 +134,16 @@ function showsSent(
     if (
       context.replayingState === true &&
       live[name] !== undefined &&
-      sameUncutValue(restored, live[name])
+      !holdsStandIn(restored) &&
+      (sentListShown(resourceType, name, restored, live) ?? sameUncutValue(restored, live[name]))
     ) {
       return true;
     }
   }
-  return showsDesired(sent, live[name]);
+  return (
+    sentListShown(resourceType, name, sent, live, previous, context) ??
+    showsDesired(sent, live[name])
+  );
 }
 
 function withRemovalsToResend(
@@ -158,8 +165,9 @@ export async function confirmLateApplyRevert(
 ): Promise<ResourceUpdateResult> {
   const { desired, context } = input;
   const omics = OMICS_WORKFLOW_FIELDS.has(input.resourceType);
-  const segmentTags = (name: string) =>
-    name === 'Tags' && (input.resourceType === SEGMENT_TYPE || omics);
+  const serviceTagged =
+    input.resourceType === SEGMENT_TYPE || SERVICE_TAG_TYPES.has(input.resourceType);
+  const segmentTags = (name: string) => name === 'Tags' && (serviceTagged || omics);
   const removals = new Set(
     confirmableRemovals(input.resourceType, desired, context?.unsettledProperties)
   );
@@ -182,10 +190,12 @@ export async function confirmLateApplyRevert(
   // write.
   let lastSend = start;
   let off: string[] = names;
+  let lastLive: Record<string, unknown> | undefined;
   for (;;) {
     const live = await input.read();
+    lastLive = live;
     const previous =
-      live && input.resourceType === SEGMENT_TYPE
+      live && serviceTagged
         ? segmentTagBaseline(input.previous ?? {}, live, context)
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
@@ -203,7 +213,7 @@ export async function confirmLateApplyRevert(
                 )
               : removals.has(name)
                 ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(input.resourceType, name, desired[name], live, context)
+                : !showsSent(input.resourceType, name, desired[name], live, context, input.previous)
           );
     const t = now();
     if (off.length === 0) {
@@ -212,7 +222,12 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
-        return withConfirmed(result, names, desired);
+        return withConfirmedLists(
+          input.resourceType,
+          withConfirmed(result, names, desired),
+          names,
+          live
+        );
       }
     } else {
       heldSince = undefined;
@@ -263,10 +278,12 @@ export async function confirmLateApplyRevert(
     input.warn(
       `${what}. cdkd keeps them unsettled and sends them again on the next deploy. ${advice}`
     );
-    return {
+    const left = {
       ...result,
       leftUnsettled: [...new Set([...(result.leftUnsettled ?? []), ...unheld])].sort(),
     };
+    const held = names.filter((name) => !unheld.includes(name));
+    return withConfirmedLists(input.resourceType, left, held, lastLive);
   }
   throw markNonRetryable(
     new ProvisioningError(
