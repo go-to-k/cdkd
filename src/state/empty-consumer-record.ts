@@ -40,16 +40,21 @@ function segmentHoldsNothing(segment: RollbackJournalSegment): boolean {
   );
 }
 
-/** The record alone cannot tell: a rollback also keeps what it could not undo beside it. */
-async function sidecarsHoldNothing(
+/** What a rollback kept beside the record; `undefined` when it kept something. */
+async function settledSidecars(
   backend: EmptyConsumerReader,
   stackName: string,
   region: string
-): Promise<boolean> {
-  const journal = await backend.loadRollbackJournal(stackName, region);
-  if (!(journal?.segments ?? []).every(segmentHoldsNothing)) return false;
+): Promise<{ failedNested: string[] } | undefined> {
+  const segments = (await backend.loadRollbackJournal(stackName, region))?.segments ?? [];
+  if (!segments.every(segmentHoldsNothing)) return undefined;
   const ledger = await backend.loadCreateTokenLedger(stackName, region);
-  return Object.keys(ledger?.sent ?? {}).length === 0;
+  if (Object.keys(ledger?.sent ?? {}).length > 0) return undefined;
+  const failedNested = segments
+    .flatMap((segment) => segment.failedOperations ?? [])
+    .filter((op) => op.resourceType === 'AWS::CloudFormation::Stack')
+    .map((op) => `${stackName}~${op.logicalId}`);
+  return { failedNested };
 }
 
 /**
@@ -65,25 +70,29 @@ async function neverDeployed(
   return journal?.segments[0]?.initialDeploy === true;
 }
 
-/** A nested stack is handed the imported value, and only the parent's record names the import. */
+/**
+ * A nested stack is handed the imported value, and only the parent's record names the import. One
+ * whose record was never saved is named by its parent's journal only.
+ */
 async function nestedStacksHoldNothing(
   backend: EmptyConsumerReader,
   stackName: string,
-  region: string
+  region: string,
+  failedNested: readonly string[]
 ): Promise<boolean> {
-  const nested = (await backend.listStacks()).filter(
-    (ref) => ref.stackName.startsWith(`${stackName}~`) && (ref.region ?? region) === region
-  );
-  const answers = await Promise.all(
-    nested.map(async (ref) => {
-      const got = await backend.getState(ref.stackName, region, { readOnly: true });
-      if (got === null) return true;
-      return (
-        recordHoldsNothing(got.state) && (await sidecarsHoldNothing(backend, ref.stackName, region))
-      );
-    })
-  );
-  return answers.every(Boolean);
+  const listed = (await backend.listStacks())
+    .filter((ref) => ref.stackName.startsWith(`${stackName}~`) && (ref.region ?? region) === region)
+    .map((ref) => ref.stackName);
+  const seen = new Set([...listed, ...failedNested]);
+  // Iterating a Set also visits the names added on the way.
+  for (const nested of seen) {
+    const got = await backend.getState(nested, region, { readOnly: true });
+    if (got !== null && !recordHoldsNothing(got.state)) return false;
+    const sidecars = await settledSidecars(backend, nested, region);
+    if (sidecars === undefined) return false;
+    for (const name of sidecars.failedNested) seen.add(name);
+  }
+  return true;
 }
 
 /**
@@ -94,9 +103,9 @@ export async function consumerHoldsNothing(
   backend: EmptyConsumerReader,
   stackName: string,
   region: string,
-  state: StackState
+  record: { state: StackState; etag: string }
 ): Promise<boolean> {
-  if (!recordHoldsNothing(state)) return false;
+  if (!recordHoldsNothing(record.state)) return false;
   // A parent's rollback drops its nested stacks' journals, so only the top-level one has the proof.
   const topLevelStack = stackName.split('~')[0]!;
   const locked = async (): Promise<boolean> =>
@@ -108,13 +117,16 @@ export async function consumerHoldsNothing(
       )
     ).some(Boolean);
   try {
-    // Checked on both sides of the reads, so no deploy ran or started while they were made.
+    // The lock on both sides and the unchanged record: no deploy ran while these reads were made.
     if (await locked()) return false;
     if (!(await neverDeployed(backend, topLevelStack, region))) return false;
-    if (!(await sidecarsHoldNothing(backend, stackName, region))) return false;
-    if (!(await nestedStacksHoldNothing(backend, stackName, region))) return false;
+    const sidecars = await settledSidecars(backend, stackName, region);
+    if (sidecars === undefined) return false;
+    if (!(await nestedStacksHoldNothing(backend, stackName, region, sidecars.failedNested))) {
+      return false;
+    }
     const latest = await backend.getState(stackName, region, { readOnly: true });
-    if (latest !== null && !recordHoldsNothing(latest.state)) return false;
+    if (latest !== null && latest.etag !== record.etag) return false;
     return !(await locked());
   } catch {
     return false;

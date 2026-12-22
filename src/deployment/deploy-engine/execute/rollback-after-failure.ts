@@ -2,6 +2,7 @@ import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
   recoveryHint,
+  proveRolledBackFirstDeploy,
   settleJournalAfterCleanRollback,
   settleNestedChildrenAfterCleanRollback,
   writeRollbackJournalSegment,
@@ -95,6 +96,23 @@ export async function rollbackFailedDeploy(
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   const rollbackOutputs = (state: StackState): StackState['outputs'] =>
     movedOutputs(state, rollbackRevisionMoves, stackName, engine.logger, 'rollback');
+
+  /** A clean rollback that left no failed operation also left no journal. */
+  const keepFirstDeployProof = async (): Promise<void> => {
+    const reads = engine.recordedImports.length + engine.recordedOutputReads.length;
+    if (!initialDeploy || engine.options.noRollback || reads === 0) return;
+    const nothingSent = completedOperations.length + failedOperations.length === 0;
+    // With an operation left, a missing journal means its write failed: never claim it settled.
+    if (!nothingSent && !(autoRollbackClean && rollbackRemainingFailedOps.length === 0)) return;
+    try {
+      const left = await engine.stateBackend.loadRollbackJournal(stackName, engine.stackRegion);
+      if (left === null) await proveRolledBackFirstDeploy(engine.rollbackDeps(), stackName);
+    } catch (journalError) {
+      engine.logger.debug(
+        safeMsg`Could not record the rolled-back first deploy: ${describeAwsFailure(journalError).summary}`
+      );
+    }
+  };
 
   const ownRunMarked = (op: FailedOperation): boolean => ranOwnUpdateMarks(engine, op.logicalId);
 
@@ -298,6 +316,7 @@ export async function rollbackFailedDeploy(
         )
       );
     }
+    await keepFirstDeployProof();
   } catch (saveError) {
     // Retry only over this process's own last write; never overwrite another process's record.
     engine.logger.debug(
@@ -351,6 +370,7 @@ export async function rollbackFailedDeploy(
           )
         );
       }
+      await keepFirstDeployProof();
     } catch (retryError) {
       engine.logger.warn(
         safeMsg`Failed to save state after rollback: ${asIsMessage(describeAwsFailure(retryError).detail)}${asIsMessage(

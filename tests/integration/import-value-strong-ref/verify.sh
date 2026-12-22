@@ -58,18 +58,9 @@ if [[ ! -d node_modules ]]; then
 fi
 
 echo "==> Pre-flight orphan scan"
-aws s3 ls "s3://${STATE_BUCKET}/${PRODUCER_STATE_KEY}" >/dev/null 2>&1 && {
-  echo "FAIL: producer state already exists — clean up first."
-  exit 1
-}
-aws s3 ls "s3://${STATE_BUCKET}/${CONSUMER_STATE_KEY}" >/dev/null 2>&1 && {
-  echo "FAIL: consumer state already exists — clean up first."
-  exit 1
-}
-aws s3 ls "s3://${STATE_BUCKET}/${FAILED_CONSUMER_STATE_KEY}" >/dev/null 2>&1 && {
-  echo "FAIL: failed-consumer state already exists — clean up first."
-  exit 1
-}
+assert_gone "producer state already exists: clean up first" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
+assert_gone "consumer state already exists: clean up first" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CONSUMER_STATE_KEY}"
+assert_gone "failed-consumer state already exists: clean up first" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${FAILED_CONSUMER_STATE_KEY}"
 # Only now: the cleanup destroys these stacks, which must be this run's own.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT

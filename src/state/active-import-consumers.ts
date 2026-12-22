@@ -31,7 +31,7 @@ export async function scanActiveConsumers(
             canonicalizeRegion(entry.sourceRegion) === canonicalizeRegion(producerRegion)
         );
         if (matches.length === 0) return null;
-        if (await consumerHoldsNothing(ctx.stateBackend, ref.stackName, region, got.state)) {
+        if (await consumerHoldsNothing(ctx.stateBackend, ref.stackName, region, got)) {
           return null;
         }
         return matches.map<ActiveImportConsumer>((entry) => ({

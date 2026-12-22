@@ -57,7 +57,10 @@ interface World {
   /** Create-token ledger entries, by logical id. */
   sent?: string[] | Error;
   /** Records of nested stacks, by stack name. */
-  nested?: Record<string, { state?: StackState | null; segments?: RollbackJournalSegment[] }>;
+  nested?: Record<
+    string,
+    { state?: StackState | null; segments?: RollbackJournalSegment[]; sent?: string[]; unlisted?: true }
+  >;
 }
 
 const CLEAN = [segment({ failedOperations: [refusedCreate] })];
@@ -76,7 +79,7 @@ function backendOf({
     listStacks: vi.fn(async () => [
       { stackName: 'Producer', region: REGION },
       { stackName: 'Consumer', region: REGION },
-      ...Object.keys(nested).map((stackName) => ({ stackName, region: REGION })),
+      ...Object.keys(nested).filter((name) => !nested[name]!.unlisted).map((stackName) => ({ stackName, region: REGION })),
     ]),
     getState: vi.fn(async (name: string) => {
       if (name !== 'Consumer' && name !== 'Producer') {
@@ -84,7 +87,7 @@ function backendOf({
         return state ? { state, etag: 'n' } : null;
       }
       const state = queue.length > 1 ? queue.shift()! : queue[0]!;
-      return state === null ? null : { state, etag: 'e' };
+      return state === null ? null : { state, etag: `e${states.indexOf(state)}` };
     }),
     lockUnderPrefix: vi.fn(async () => {
       if (locked instanceof Error) throw locked;
@@ -97,9 +100,10 @@ function backendOf({
         ? null
         : { journalVersion: 1, stackName: name, region: REGION, segments: found };
     }),
-    loadCreateTokenLedger: vi.fn(async () => {
+    loadCreateTokenLedger: vi.fn(async (name: string) => {
       if (sent instanceof Error) throw sent;
-      return { sent: Object.fromEntries(sent.map((id) => [id, {}])) };
+      const ids = name === 'Consumer' ? sent : (nested[name]?.sent ?? []);
+      return { sent: Object.fromEntries(ids.map((id) => [id, {}])) };
     }),
   };
 }
@@ -132,6 +136,7 @@ describe('a consumer whose first deploy was rolled back imports nothing (#8951)'
       ],
     }],
     ['the consumer is destroyed during the scan', { states: [emptyRecord(), null] }],
+    ['the rollback left no failed operation to record', { segments: [segment()] }],
     ['its nested stack was rolled back too', {
       nested: {
         'Consumer~Child': { state: emptyRecord({ imports: undefined, outputReads: undefined }), segments: CLEAN },
@@ -205,6 +210,10 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
     expect(await blocks({ locked: [false, true] })).toBe(true);
   });
 
+  it('was deployed again while it was read, even if it is empty again', async () => {
+    expect(await blocks({ states: [emptyRecord(), emptyRecord({ lastModified: 2 })] })).toBe(true);
+  });
+
   it('sent a create no rollback undid', async () => {
     expect(await blocks({ sent: ['Fs'] })).toBe(true);
     expect(await blocks({ sent: new Error('damaged ledger') })).toBe(true);
@@ -222,6 +231,28 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
         state: emptyRecord({ imports: undefined, outputReads: undefined }),
         segments: [segment({ reason: 'auto-rollback-started' })],
       },
+    }],
+    ['never saved its record but journaled a create', {
+      'Consumer~Child': {
+        unlisted: true,
+        segments: [segment({ failedOperations: [{ ...refusedCreate, physicalId: 'q' }] })],
+      },
+    }],
+    ['never saved its record but sent a create', {
+      'Consumer~Child': { unlisted: true, sent: ['Fs'] },
+    }],
+    ['never saved its record, nor did the one below it', {
+      'Consumer~Child': {
+        unlisted: true,
+        segments: [
+          segment({
+            failedOperations: [
+              { logicalId: 'Grand', changeType: 'CREATE', resourceType: 'AWS::CloudFormation::Stack' },
+            ],
+          }),
+        ],
+      },
+      'Consumer~Child~Grand': { unlisted: true, sent: ['Fs'] },
     }],
     ['holds one two levels down', {
       'Consumer~Child': { state: emptyRecord({ imports: undefined, outputReads: undefined }) },

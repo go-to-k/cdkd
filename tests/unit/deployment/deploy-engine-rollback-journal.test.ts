@@ -1009,6 +1009,91 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(infos.some((m) => m.includes('--revert-failed'))).toBe(false);
   });
 
+  describe('the proof that a first deploy was rolled back (#8951)', () => {
+    const failing = (opts: { currentEtag?: string; noRollback?: boolean; reads?: boolean; created?: boolean; refusedAlone?: boolean }) => {
+      const engine: DeployEngine = buildEngine({
+        changes: new Map([
+          ...(opts.refusedAlone ? [] : [['A', makeChange('A')] as const]),
+          ['B', makeChange('B')],
+        ]),
+        deps: opts.refusedAlone ? { B: [] } : { A: [], B: ['A'] },
+        failOn: new Set(['B']),
+        noRollback: opts.noRollback ?? false,
+        ...(opts.currentEtag !== undefined && { currentEtag: opts.currentEtag }),
+        failWith: () => {
+          if (opts.reads !== false) {
+            engine.recordedImports.push({ exportName: 'E', sourceStack: 'P', sourceRegion: 'us-east-1' });
+          }
+          const error = new Error('did not stabilize');
+          if (opts.refusedAlone) return markRefusedBeforeApplying(error);
+          // The rollback deletes what the failed create made, so no failed operation is left.
+          return opts.created === false ? error : markCreatedBeforeFailure(error, 'B', 'AWS::S3::Bucket', 'phys-B');
+        },
+      });
+      return engine;
+    };
+    const written = () =>
+      journal.appendRollbackJournalSegment.mock.calls.map((c) => {
+        const { reason, initialDeploy, operations, failedOperations } = c[2] as Record<string, unknown>;
+        return { reason, initialDeploy, operations, failedOperations };
+      });
+    const PROOF = {
+      reason: 'auto-rollback-clean',
+      initialDeploy: true,
+      operations: [],
+      failedOperations: undefined,
+    };
+
+    it('is written when a clean rollback leaves the journal empty', async () => {
+      await expect(failing({}).deploy(stackName, template)).rejects.toThrow();
+      expect(journal.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
+      expect(written()).toHaveLength(2);
+      expect(written()[1]).toEqual(PROOF);
+      expect(journal.appendRollbackJournalSegment.mock.invocationCallOrder[1]).toBeGreaterThan(
+        journal.popRollbackJournalSegment.mock.invocationCallOrder[0]!
+      );
+    });
+
+    it('is written when the only create was refused before it was sent', async () => {
+      await expect(failing({ refusedAlone: true }).deploy(stackName, template)).rejects.toThrow();
+      expect(written()).toEqual([PROOF]);
+    });
+
+    it.each([
+      ['the stack reads no other stack', { reads: false }],
+      ['the stack was deployed before', { currentEtag: 'e0' }],
+      ['--no-rollback kept the resources', { noRollback: true }],
+    ])('is not written when %s', async (_name, opts) => {
+      await expect(failing(opts).deploy(stackName, template)).rejects.toThrow();
+      expect(written()).not.toContainEqual(PROOF);
+    });
+
+    it('is not written when the failed operation could not be journaled', async () => {
+      const engine = failing({ created: false });
+      journal.appendRollbackJournalSegment
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('S3 down'));
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      expect(written()).not.toContainEqual(PROOF);
+    });
+
+    it('does not turn a journal failure into another one', async () => {
+      const engine = failing({});
+      journal.appendRollbackJournalSegment
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error('S3 down'));
+      await expect(engine.deploy(stackName, template)).rejects.toThrow(/Failed to create resource B/);
+    });
+
+    it('asks for no revert at the next deploy', async () => {
+      const engine = failing({ currentEtag: 'e0' });
+      journal.loadRollbackJournal.mockResolvedValue({ segments: [{ ...PROOF, timestamp: 1 }] });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
+      const infos = (getLogger().info as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+      expect(infos.join('\n')).not.toMatch(/A previous deploy of/);
+    });
+  });
+
   it('clean auto-rollback with NO failed ops pops only THIS segment, preserving older ones (issue #1215)', async () => {
     const changes = new Map([['A', makeChange('A')]]);
     const engine = buildEngine({ changes, deps: { A: [] }, currentEtag: 'e0' });

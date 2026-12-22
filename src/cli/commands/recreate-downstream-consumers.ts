@@ -102,7 +102,7 @@ export async function findDownstreamConsumers(input: {
         }
         if (
           out.length === 0 ||
-          (await consumerHoldsNothing(input.stateBackend, ref.stackName, region, got.state))
+          (await consumerHoldsNothing(input.stateBackend, ref.stackName, region, got))
         ) {
           return null;
         }

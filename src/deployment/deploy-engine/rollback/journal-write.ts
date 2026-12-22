@@ -31,7 +31,9 @@ export async function writeRollbackJournalSegment(
     'previousOutputs' | 'previousCrossStackReads' | 'previousDependencies' | 'templateDependencies'
   >
 ): Promise<boolean> {
-  if (!nestedPending && completedOperations.length === 0 && failedOperations.length === 0) {
+  // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
+  const proof = reason === 'auto-rollback-clean' && initialDeploy;
+  if (!nestedPending && !proof && completedOperations.length + failedOperations.length === 0) {
     return false;
   }
   noteChildProgress(stackName, 'written');
