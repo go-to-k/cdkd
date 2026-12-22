@@ -236,13 +236,13 @@ NEW_ID="$(record physicalId)"
 [ "${NEW_ID}" != "${ID}" ] || { echo "FAIL: the policy was not replaced" >&2; exit 1; }
 expect "the new policy's gateway" "$(policy "${NEW_ID}" TransitGatewayId)" "${GATEWAY_B}"
 expect "the new entry's payer" "$(entry_payer "${NEW_ID}")" transit-gateway-owner
-deleted_or_gone "the replaced policy ${ID}" 'TransitGatewayMeteringPolicies[0].State' \
+assert_gone "the replaced policy ${ID} still exists" \
   aws ec2 describe-transit-gateway-metering-policies --region "${REGION}" --transit-gateway-metering-policy-ids "${ID}"
 
 echo "==> Phase 5: destroy"
 CDKD_TEST_PHASE=replace node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-deleted_or_gone "policy ${NEW_ID} after destroy" 'TransitGatewayMeteringPolicies[0].State' \
+assert_gone "policy ${NEW_ID} still exists after destroy" \
   aws ec2 describe-transit-gateway-metering-policies --region "${REGION}" --transit-gateway-metering-policy-ids "${NEW_ID}"
 for GATEWAY in "${GATEWAY_A}" "${GATEWAY_B}"; do
   deleted_or_gone "transit gateway ${GATEWAY}" 'TransitGateways[0].State' \

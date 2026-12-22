@@ -1000,9 +1000,8 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
   [
     'AWS::EC2::TransitGatewayMeteringPolicy',
     '(a) The policy carries only its gateway, `MiddleboxAttachmentIds` and tags. Its delete takes its ' +
-      'entries too, but each is an `AWS::EC2::TransitGatewayMeteringPolicyEntry` template resource, so a ' +
-      'recreate restores them; as for the routes of `AWS::EC2::RouteTable`, an entry added outside the ' +
-      'template is lost, and is configuration, not data. Metered usage is billing data, held elsewhere.',
+      'entries too. An entry this stack declares is its own template resource, so a recreate restores it. ' +
+      'One added outside the stack is lost, but it is configuration, not data, like a route added by hand.',
   ],
   [
     'AWS::EC2::TransitGatewayMeteringPolicyEntry',
