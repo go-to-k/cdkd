@@ -31,7 +31,7 @@ const BASE_IMAGE = `arn:aws:lambda:us-east-1:${ACCOUNT}:microvm-base-image:base`
 
 /**
  * GetMicrovmImage answers a built image, so the create / update wait
- * (`waitForTerminalState`, lambda-microvm-image-provider.ts:477-501) returns on
+ * (`waitForTerminalState`, lambda-microvm-image-provider.ts:556) returns on
  * its first poll.
  */
 function armImage(): void {
@@ -39,7 +39,7 @@ function armImage(): void {
 }
 
 const IMAGE_CREATE_REQUIRED = (key: string): Throw => ({
-  why: `${key} is required: create() refuses an image without it before any call (lambda-microvm-image-provider.ts:117-124)`,
+  why: `${key} is required: create() refuses an image without it before any call (lambda-microvm-image-provider.ts:146-157)`,
   says: /is required for MicroVM image/,
 });
 const IMAGE_UPDATE_REQUIRED = (key: string): Throw => ({
@@ -154,7 +154,7 @@ const ENDPOINT_ARN = `${WEB_FN_ARN}/endpoint/ep`;
 /**
  * GetWebFunctionEndpoint answers a settled endpoint reporting the weights the
  * last UpdateWebFunctionEndpoint sent, so the update wait (`waitForSettled`,
- * lambda-web-function-endpoint-provider.ts:495-555, which compares the sent
+ * lambda-web-function-endpoint-provider.ts:555, which compares the sent
  * weights with the read) returns on its first poll.
  */
 function armEndpoint(): void {
@@ -173,15 +173,15 @@ function armEndpoint(): void {
 }
 
 const ENDPOINT_CREATE_REQUIRED: Throw = {
-  why: 'a required string member: create() refuses an endpoint without it before any call (lambda-web-function-endpoint-provider.ts:109-119)',
+  why: 'a required string member: create() refuses an endpoint without it before any call (lambda-web-function-endpoint-provider.ts:121-142)',
   says: /must be a non-empty string/,
 };
 const WEIGHTS_REQUIRED: Throw = {
-  why: 'update() refuses a template without RevisionWeights: AWS keeps routing to the current revisions when they are not sent (lambda-web-function-endpoint-provider.ts:233-244)',
+  why: 'update() refuses a template without RevisionWeights: AWS keeps routing to the current revisions when they are not sent (lambda-web-function-endpoint-provider.ts:273)',
   says: /RevisionWeights is required/,
 };
 const WEIGHT_MEMBER_REFUSED: Throw = {
-  why: 'a RevisionWeights entry without its RevisionId or Weight is refused on every path before any call: it decides where traffic goes (lambda-web-function-endpoint-provider.ts:651-654)',
+  why: 'a RevisionWeights entry without its RevisionId or Weight is refused on every path before any call: it decides where traffic goes (lambda-web-function-endpoint-provider.ts:694)',
   says: /RevisionWeights\[\d\]\.(RevisionId must be a string|Weight must be an integer)/,
 };
 

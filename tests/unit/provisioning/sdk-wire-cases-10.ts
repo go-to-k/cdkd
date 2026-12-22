@@ -626,18 +626,18 @@ const PROXY_CASE: TypeCase = {
         ...Object.fromEntries(
           ['DebugLogging', 'IdleClientTimeout', 'RequireTLS', 'VpcSecurityGroupIds'].map((key) => [
             `update-remove:${key}`,
-            'left in place on removal: ModifyDBProxy keeps a setting it is not sent, and CloudFormation keeps it too (CFn A/B, rds-dbproxy/shared.ts:4-23)',
+            'left in place on removal: ModifyDBProxy keeps a setting it is not sent, and CloudFormation keeps it too (CFn A/B, rds-dbproxy/shared.ts:101-108)',
           ])
         ),
         'update-remove:RoleArn':
-          'RoleArn is required, so no deployable template removes it: create() refuses a proxy without it (rds-dbproxy/create.ts:56-63), and update() sends only a declared value (rds-dbproxy/update.ts:133-140)',
+          'RoleArn is required, so no deployable template removes it: create() refuses a proxy without it (rds-dbproxy/create.ts:71), and update() sends only a declared value (rds-dbproxy/update.ts:133-140)',
         'update-remove:DefaultAuthScheme':
-          'left in place on removal: ModifyDBProxy keeps a setting it is not sent, and the update warns (RETAINED_ON_REMOVAL, rds-dbproxy/shared.ts:4-23; go-to-k/cdkd#2762)',
+          'left in place on removal: ModifyDBProxy keeps a setting it is not sent, and the update warns (RETAINED_ON_REMOVAL, rds-dbproxy/shared.ts:101-108; go-to-k/cdkd#2762)',
       },
       expectedRemovalThrows: {
         'create:EngineFamily': PROXY_REQUIRED('EngineFamily', 47, /EngineFamily is required/),
         'create:Auth': REQUIRED(
-          'Auth is required while DefaultAuthScheme is NONE (this bag) or unset: create() refuses a proxy without it before any call (rds-dbproxy/create.ts:48-55)',
+          'Auth is required while DefaultAuthScheme is NONE (this bag) or unset: create() refuses a proxy without it before any call (rds-dbproxy/create.ts:62-63)',
           /Auth \(at least one entry\) is required/
         ),
         'create:RoleArn': PROXY_REQUIRED('RoleArn', 63, /RoleArn is required/),
@@ -678,11 +678,11 @@ function armEndpoint(): void {
 /**
  * The schema lists no create-only `TargetRole`, but `ModifyDBProxyEndpoint`
  * takes no such member: the engine's replacement rules replace on a change
- * (src/analyzer/replacement-rules/rules.ts:328-334), and `update()` refuses one
+ * (src/analyzer/replacement-rules/rules.ts:429-436), and `update()` refuses one
  * before any call as defence in depth (rds-dbproxy-endpoint-provider.ts:269-287).
  */
 const TARGET_ROLE_REFUSED = REQUIRED(
-  'a TargetRole change is refused before any call: ModifyDBProxyEndpoint has no TargetRole member (rds-dbproxy-endpoint-provider.ts:269-287). The engine already replaces on a TargetRole change (src/analyzer/replacement-rules.ts:790-799), so this refusal is defence in depth',
+  'a TargetRole change is refused before any call: ModifyDBProxyEndpoint has no TargetRole member (rds-dbproxy-endpoint-provider.ts:269-287). The engine already replaces on a TargetRole change (src/analyzer/replacement-rules/rules.ts:429-436), so this refusal is defence in depth',
   /TargetRole is immutable on AWS::RDS::DBProxyEndpoint/
 );
 
@@ -726,7 +726,7 @@ const ENDPOINT_CASE: TypeCase = {
       },
       expectedRemovalThrows: {
         'create:DBProxyName': REQUIRED(
-          'DBProxyName is required: create() refuses an endpoint without its proxy before any call (rds-dbproxy-endpoint-provider.ts:123-126)',
+          'DBProxyName is required: create() refuses an endpoint without its proxy before any call (rds-dbproxy-endpoint-provider.ts:158)',
           /DBProxyName is required/
         ),
         'create:VpcSubnetIds': REQUIRED(

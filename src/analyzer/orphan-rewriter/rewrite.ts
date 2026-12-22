@@ -98,7 +98,7 @@ export async function rewriteResourceReferences(
   }
 
   // Drop `skippedOutputs`: substituting values can make a skipped output resolve. Also drop
-  // superseded copies a record took back.
+  // superseded copies a record took back, or the next deploy deletes them.
   const carried = { ...state };
   dropHeldSuperseded(carried, state.resources ?? {});
   const { skippedOutputs: _droppedByOrphanRewrite, ...carriedState } = carried;

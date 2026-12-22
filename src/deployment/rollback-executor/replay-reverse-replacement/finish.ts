@@ -75,8 +75,6 @@ export async function finishReverseReplacement(
     createProvider,
     inOriginalPrefix,
   } = r;
-  // A name-idempotent create returns the live NEW resource: never delete it, and don't update() it
-  // (the property is immutable). Keep its record.
   opMasker.addNamed({
     resourceType: oldType,
     properties: resolvedPrevProps,
@@ -91,6 +89,8 @@ export async function finishReverseReplacement(
     newProperties: current.properties,
     physicalId: current.physicalId,
   });
+  // A name-idempotent create can return the live NEW resource: never delete it, and don't
+  // update() it (the property is immutable). Keep its record.
   const adoptedLiveNewResource =
     equalIdIsSameResource && !deletedNewFirst && createResult.physicalId === current.physicalId;
   // Custom resources across a Type change really ran the old handler, so the rebuilt record is the

@@ -173,16 +173,16 @@ CallOK(n) ==
 \* Create fails (made or did not make the resource), or a post-create wait
 \* inside provisionResource fails. Catch sets interrupted synchronously
 \* (provision-node.ts:164) and journals failedOp with the marked id
-\* (provision-node.ts:237, 289) -- A3.
+\* (provision-node.ts:238, 290) -- A3.
 Fail(n) ==
   /\ Live /\ st[n] = "running"
   \* from "recorded": newResources holds the id, so failedOp.physicalId is
-  \* set (provision-node.ts:185, 237).
+  \* set (provision-node.ts:186, 238).
   /\ \E made \in (IF ph[n] \in {"called", "recorded"} THEN {TRUE} ELSE BOOLEAN) :
        /\ aws' = [aws EXCEPT ![n] = made]
        /\ failedId' = [failedId EXCEPT ![n] = made]
   /\ st' = [st EXCEPT ![n] = "failed"]
-  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:159)
+  /\ sink' = [sink EXCEPT ![n] = FALSE]   \* inFlightCreatedSinks.delete (provision-node.ts:160)
   /\ interrupted' = TRUE
   /\ UNCHANGED <<saveFailed, ph, mem, compl, sigs, fq, reg, journal, persisted, queued, saving,
                  snap, regress, dispAfterFail, run, exited, snapKnown, exitKind>>
@@ -432,8 +432,8 @@ TypeOK ==
   /\ fq \in {"none", "wait", "snap", "written", "done"}
   /\ sigs \in 0..2
 
-\* P1 dag-executor.ts:15 "dispatches a node as soon as ALL of its
-\* dependencies are completed".
+\* P1 dag-executor.ts:194-201 dispatches a node once ALL of its
+\* dependencies are completed.
 DepsBeforeStart ==
   \A n \in Nodes : st[n] \in {"running", "completed"} =>
      \A d \in Deps[n] : st[d] = "completed"
@@ -441,10 +441,10 @@ DepsBeforeStart ==
 \* P2 dag-executor.ts:211 / architecture.md "Bounded by --concurrency".
 ConcurrencyBound == Cardinality(Running) <= C
 
-\* P3a dag-executor.ts:159-160 "no new dispatch after first failure".
+\* P3a dag-executor.ts:159-160 no new dispatch after the first failure.
 NoDispatchAfterFailure == ~dispAfterFail
 
-\* P3b force-quit-journal.ts:3 / execute.ts:521-524: at exit, every
+\* P3b force-quit-journal.ts:39 / execute.ts:521-524: at exit, every
 \* resource made in AWS is in state.json or in the journal with its id.
 \* Weak form: once a force-quit flush started, only what had returned
 \* in-process at its snapshot must be recorded (A7).

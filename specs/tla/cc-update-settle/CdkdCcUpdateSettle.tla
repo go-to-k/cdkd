@@ -19,7 +19,7 @@
               (isUpdateResourceConflict, update-conflict-resend.ts:17)
      Resend   update-conflict-resend.ts:34, re-sent while resends < Budget
               (CONFLICT_RESEND_DELAYS_MS, :13), after the wait at :57; only on
-              the deploy's update (:115; cloud-control-provider.ts:287 enters)
+              the deploy's update (:96; cloud-control-provider.ts:287 enters)
      Success  the handler finds the change applied and the resource settled
      Not modelled: the 15 min window (CONFLICT_RESEND_WINDOW_MS), the resource
      deadline and Ctrl-C, which also end the re-sends (unit-pinned:

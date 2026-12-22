@@ -112,7 +112,7 @@ const VPC_CIDR_SOURCE_REQUIRED = (top: string): Throw => ({
  * `update()` with it, which refuses before any call.
  */
 const TENANCY_REFUSED: Throw = {
-  why: `default -> dedicated replaces the VPC in the engine (replacement-rules.ts:40); update() refuses that direction before any call (${SRC}:2463-2479)`,
+  why: `default -> dedicated replaces the VPC in the engine (replacement-rules/rules.ts:460); update() refuses that direction before any call (${SRC}:2463-2479)`,
   says: /AWS changes InstanceTenancy in place only to default/,
 };
 
@@ -280,7 +280,7 @@ const INSTANCE_KEPT = (member: string): string =>
 /**
  * A BlockDeviceMappings change other than a DeleteOnTermination-only one is a
  * replacement (`instanceBlockDeviceMappingsChangeReplaces`,
- * replacement-rules/predicates.ts:47, rules.ts:667; CloudFormation measured, go-to-k/cdkd#5446),
+ * replacement-rules/predicates.ts:47, rules.ts:525; CloudFormation measured, go-to-k/cdkd#5446),
  * so `update()` never applies it (${SRC}:8371-8381). The DeleteOnTermination
  * flips themselves reach the wire (ModifyInstanceAttribute), which the
  * update-add probe of `Ebs.DeleteOnTermination` observes (its update-remove is

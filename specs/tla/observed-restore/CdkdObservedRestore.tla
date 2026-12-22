@@ -81,7 +81,7 @@
             update-in-place.ts:258), so t is sent unless AWS holds it.
           - t omits P, P settled: a template removal sends NOTHING
             (apply-diffs.ts:396, kinesis/update.ts:170, retention-restore.ts:18,
-            lambda-event-invoke-config-provider.ts:393 -- with another
+            lambda-event-invoke-config-provider.ts:415-422 -- with another
             change, the merging Update omits P, :418 --, kms-restore.ts:16,
             private-dns-restore.ts:18, apigateway/removal-restore.ts:142-147
             (a canary override key, :224-226; an AccessLogSetting member
@@ -90,7 +90,7 @@
             (a RestApi binary media type the definition drops: AWS's own list,
             put back after the overwrite put),
             appconfig-environment-restore.ts:21, a revert's snapshot handed
-            only under replayingState, appconfig-environment-provider.ts:251
+            only under replayingState, appconfig-environment-provider.ts:275
             -- P diffs as unchanged; a reference whose referent this deploy
             deletes, :184 (or one kept by an earlier deploy, :142, and on the
             referent's refused delete, stage-referent-detach.ts, which also
@@ -153,8 +153,8 @@
             side; path-restore.ts:22-24, login-profile-restore.ts:27-34).  A Step Functions logging block that
             declares no Level (#7712) declares OFF (Default) and sends it on a
             forward write, but its revert sends the restored snapshot when
-            usable (restoredLevelLessLogging, removal-restore.ts:63-68,
-            :97): a binary before #7712 sent nothing for that block, so
+            usable (restoredLevelLessLogging, stepfunctions/removal-restore.ts:73-80,
+            :99): a binary before #7712 sent nothing for that block, so
             such a record's live level is the kept old one, which the snapshot
             reads.  LevelLessPrefersSnapshot = TRUE; FALSE is the PR's first
             shape, the declared OFF.  AWS refusing that snapshot (a log group
@@ -175,7 +175,7 @@
             absents to no call);
           - otherwise the snapshot's value (accelerate-restore.ts:12-17,
             retention-restore.ts:16, cluster-rollback-restore.ts:34,
-            removal-restore.ts:75-79, lambda-event-invoke-config-restore.ts:129
+            stepfunctions/removal-restore.ts:82-86, lambda-event-invoke-config-restore.ts:129
             -- a full Put, where a field the snapshot lacks is AWS's unset
             default; onto a moved function the whole snapshot, :150 --,
             kms-restore.ts:20-22, where an absent key is the
@@ -200,8 +200,8 @@
             a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
             (accelerate-restore.ts:18, retention-restore.ts:32,
-            cluster-rollback-restore.ts:38, removal-restore.ts:80,
-            lambda-event-invoke-config-restore.ts:130 and :209, kms-restore.ts:25,
+            cluster-rollback-restore.ts:38, stepfunctions/removal-restore.ts:87,
+            lambda-event-invoke-config-restore.ts:130 and :151, kms-restore.ts:25,
             path-restore.ts:35, login-profile-restore.ts:50-58 (a login
             profile the failed deploy DELETED is re-created at IAM's default
             there, outside the model), private-dns-restore.ts:25,
@@ -400,7 +400,7 @@ FwdSends(t, r, L) ==
 
 \* ------------------------------------------------- the rollback revert
 RevTarget(prev, failedDecl, u) ==
-  \* removal-restore.ts:63-68: a level-less logging block (Default) prefers
+  \* stepfunctions/removal-restore.ts:73-80: a level-less logging block (Default) prefers
   \* the restored snapshot when usable.
   IF prev.decl # None
   THEN IF LevelLessPrefersSnapshot /\ prev.decl = Default /\ prev.obs # None

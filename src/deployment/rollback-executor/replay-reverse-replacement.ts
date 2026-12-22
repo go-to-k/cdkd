@@ -276,8 +276,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     );
   }
   const typeChanged = oldType !== op.resourceType;
-  // Check before any AWS call: a `{}` baseline would create a default-configured resource and then
-  // delete the live one.
+  // Check before any create or delete: a `{}` baseline would create a default-configured resource and
+  // then delete the live one.
   if (
     !requireRestorableBaseline(prev.properties, logger, {
       logicalId: op.logicalId,
@@ -289,8 +289,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     recordRollbackSkip(s, op, ABSENT_BASELINE_SKIP_CAUSE);
     return;
   }
-  // Check before any AWS call: deleting by an unaddressable id yields `*NotFound`, letting the
-  // re-create run with the new resource still alive.
+  // Check before any create or delete: deleting by an unaddressable id yields `*NotFound`, letting
+  // the re-create run with the new resource still alive.
   if (
     !rollbackRetainsNewResource(current) &&
     rollbackCannotAddress(

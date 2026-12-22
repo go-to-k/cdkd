@@ -223,7 +223,7 @@ Update(d, r, u, lagged, drop, vis, pend) ==
       pend1 == IF writes /\ ~drop /\ lagged THEN d
                ELSE IF writes /\ ~drop THEN None ELSE pend
       read == vis1                                       \* the read-back
-      \* Main's detector leaves a removal out (unapplied-update.ts:8);
+      \* Main's detector leaves a removal out (unapplied-update.ts:55);
       \* DetectRemoval = TRUE is assumption A6.
       flagged == Detect /\ (DetectRemoval \/ d # Removed) /\ sends /\ read = settled /\ read # d
       \* #8724: an unsettled P keeps the record's own value (recordedPreviousOf).

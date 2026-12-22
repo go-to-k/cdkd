@@ -32,9 +32,9 @@
    Code map (main @ 664c27275, #7524's fix merged):
      DeployStart   deploy-flow/journal-at-start.ts:100  read the journal (see J1)
                    :104 records the segments read (journalSegmentsAtStart)
-     LedgerPut     create-token-ledger.ts:6-14          `sent` recorded BEFORE the create
+     LedgerPut     state/create-token-ledger.ts:1-4          `sent` recorded BEFORE the create
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
-                    create-token-ledger.ts:469, generated-name-guard.ts:240) -> constant WriteAhead
+                    create-token-ledger.ts:483, generated-name-guard.ts:240) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
      SaveState     execute.ts:244-264  per-resource save, async, best-effort
      Fail          execute.ts:497      a provider op fails
@@ -52,7 +52,7 @@
      RbStart       cli/commands/rollback/replay.ts:181 load journal; :291 set aside a
                    superseded segment's completed ops; :506 newest-first loop
      RbAct         rollback-executor/plan/classify.ts:287-293 (CREATE: delete iff state record
-                   has the op's physical id), :400-499 (in-place UPDATE: revert iff same id)
+                   has the op's physical id), :349-358 (in-place UPDATE: revert iff same id)
      RbSave        replay.ts:455-477 per-op state save
      RbPop         replay.ts:676 -> deferred-readers.ts:209 popCarryingMoves -> rollback-journal.ts:257 popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts:696 -> ledger-hold.ts:60 deleteState
@@ -153,7 +153,7 @@ DeployStart ==
   /\ UNCHANGED <<dsNamed, rec, rbLetGo, aws, props, pidRes, st, jr, ledger, nextPid, crashesLeft, rbLeft,
                  rbSeg, rbOps, rbPend, Ghost, sup>>
 
-LedgerPut(r) ==   \* write-ahead intent, create-token-ledger.ts:6-14
+LedgerPut(r) ==   \* write-ahead intent, state/create-token-ledger.ts:1-4
   /\ pc = "run" /\ WriteAhead /\ r \in todo /\ mem[r] = 0 /\ r \notin ledger
   /\ ledger' = ledger \cup {r}
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved,

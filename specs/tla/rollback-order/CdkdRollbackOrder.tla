@@ -29,7 +29,7 @@
        "inplace"  in-place UPDATE; reverted in place (classify.ts:358)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
-                  reaches (delete-replaced.ts:78 'deferred'); reversed by
+                  reaches (delete-replaced.ts:81 'deferred'); reversed by
                   re-adopting the old copy and deleting the new one
                   (replay-reverse-replacement.ts:239, replay-revert.ts:92;
                   every revert here succeeds, so the #7724 guard that keeps
@@ -87,7 +87,7 @@
                OLD records' dependencies, possibly through unchanged records
                (#7377's mapping -> function -> policy); with Implicit = TRUE it
                may also be one only dag-builder's implicit edges order
-               (dag-builder.ts:154 role-policy edge: a custom resource's
+               (dag-builder.ts:170 role-policy edge: a custom resource's
                handler role, or a pipe's role since #7652): the forward
                DAG has it, no record does (record-shape.ts:55).
 
@@ -175,7 +175,7 @@
    the new one held the shared key, and AWS refused it (recurrence of #4690,
    which fixed this for the replacements the ENGINE runs delete-first).
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
-   dag-builder's implicit edge orders (dag-builder.ts:154) is in no record,
+   dag-builder's implicit edge orders (dag-builder.ts:170) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
    either direction, so this is parity; the config shows the recorded-edge
    assumption is load-bearing.
@@ -446,7 +446,7 @@ Exec(k, st, as, so) ==
           THEN Exec(k + 1, pre[1], Append(pre[2], Act("delNew", op)), so)
           ELSE Exec(k + 1, pre[1] \cup {op}, pre[2] \o RunActs(op), so)
 
-\* sortRollbackCreates (plan.ts:208-259 at f51e8739d; :231-282 at head):
+\* sortRollbackCreates (plan.ts:208-259 at f51e8739d; :185-253 at head):
 \* levels of ops no remaining created op depends on (through other records),
 \* each level in completion order.
 \* The per-resource implicit delete edges it also reads (#8608) order types

@@ -64,7 +64,7 @@
               deploy  delete-first.ts (pre :87, preR :90, delete :120,
                       create :201), the update-not-supported fallback
                       (update-in-place/replace-fallback.ts pre :235,
-                      preR :237, delete :266, create :390) and
+                      preR :237, delete :266, create :386) and
                       `--recreate-via-*` (update-replace/recreate.ts
                       pre :90, preR :93, delete :138, create :257): old
                       delete one call                       DelFirstOldBudget
@@ -98,7 +98,7 @@
                       failed-op replay re-creates P from the journaled
                       record under a new id
                       (replay-failed-replaced-deleted.ts:210), notes the move
-                      (:283 `noteRecreatedOldMove`), and the reader sweep
+                      (:297 `noteRecreatedOldMove`), and the reader sweep
                       re-points C (`rp`, replay-completed.ts:594, seeded by
                       `reversalUpstreams`).                 RepointRecreated
                       (TRUE on main; FALSE = main before #7725, the

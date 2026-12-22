@@ -18,9 +18,9 @@
 
    Code map:
      Retain       the run keeps its containers.  `--detach`:
-                  command.ts:468-476, then the health wait (command.ts:479);
+                  command.ts:486, then the health wait (command.ts:499);
                   `--keep-running`: the `retainTask` callback,
-                  command.ts:172-191, no wait.  With Fix, a Docker client
+                  command.ts:179-191, no wait.  With Fix, a Docker client
                   (`identity` set) calls `recordTaskKeepingWiring`
                   (detached-wiring.ts:17): `keepWiringTempDirs()` hands the
                   dirs over (cdk-local's `keepTempFiles`: writes the `kept`
@@ -33,9 +33,9 @@
                   (detached-wiring.ts:35) and the run removes its containers
                   (`doomed`).  A client with no engine id (`identity` unset)
                   keeps the dirs and names them: under `--detach` at
-                  command.ts:468 and :474, BEFORE the wait when
+                  command.ts:489 and :493, BEFORE the wait when
                   `NoticeBeforeWait` (else after it, the pre-review order);
-                  under `--keep-running` at command.ts:177 when
+                  under `--keep-running` at command.ts:180 when
                   `NoEngineKeep` (else the fix's first version: nothing
                   kept).  Without Fix, nothing is handed over.
      WaitEnd      the `--detach` health wait ends; a notice still pending is

@@ -28,7 +28,7 @@
      Dispose  :161 (Await: `channels ?? await channelsInFlight`; off:
               `channels` only)
      Exit     the `process.exit` at :314 once the teardown's later awaits
-              (to :286, `flushStdio`) return: the body may still run first
+              (to :207, `flushStdio`) return: the body may still run first
 
    Configs: R is the code now. R-prefix is the code before the review rounds
    (no fix). R-guard-prefix is e2961c05c (Await, the early start check, no
