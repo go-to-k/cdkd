@@ -1,7 +1,9 @@
 # Changes and removals CloudFormation may answer with a replacement that no one has measured
-# (go-to-k/cdkd#8875): `<change|removal> <Type> <path>`, sorted. Where cdkd plans one in place and
-# Cloud Control refuses it (NotUpdatable), the error names --replace-resource. Never turn a line
-# into a replacement rule without measuring CloudFormation: a wrong replacement destroys data.
+# (go-to-k/cdkd#8875): `<change|removal|switch-off> <Type> <path>`, sorted. A `switch-off` line is
+# a flag whose true to false direction is unmeasured, even where a verdict covers false to true.
+# Where cdkd plans one in place and Cloud Control refuses it (NotUpdatable), the error names
+# --replace-resource. Never turn a line into a replacement rule without measuring CloudFormation:
+# a wrong replacement destroys data.
 # The two AWS::Lambda::EventSourceMapping Kafka removals are measured (CloudFormation fails on a
 # second mapping) and stay in place on purpose: the SDK provider refuses them, and --replace
 # recreates the mapping (#7538).
@@ -170,3 +172,16 @@ removal AWS::WorkSpaces::Workspace VolumeEncryptionKey
 removal AWS::WorkSpacesWeb::UserSettings AdditionalEncryptionContext
 removal AWS::WorkSpacesWeb::UserSettings CustomerManagedKey
 removal AWS::WorkspacesInstances::WorkspaceInstance Tags
+switch-off AWS::EC2::NetworkInterface EnablePrimaryIpv6
+switch-off AWS::EC2::NetworkInterface PrivateIpAddresses.*.Primary
+switch-off AWS::EMRServerless::Application AutoStartConfiguration.Enabled
+switch-off AWS::EMRServerless::Application AutoStopConfiguration.Enabled
+switch-off AWS::Elasticsearch::Domain AdvancedSecurityOptions.Enabled
+switch-off AWS::LakeFormation::Resource UseServiceLinkedRole
+switch-off AWS::Lightsail::Instance Hardware.Disks.*.IsSystemDisk
+switch-off AWS::Neptune::DBInstance AutoMinorVersionUpgrade
+switch-off AWS::OpenSearchService::Domain AdvancedSecurityOptions.Enabled
+switch-off AWS::RTBFabric::Link HttpResponderAllowed
+switch-off AWS::S3::Bucket ObjectLockEnabled
+switch-off AWS::WorkSpaces::Workspace RootVolumeEncryptionEnabled
+switch-off AWS::WorkSpaces::Workspace UserVolumeEncryptionEnabled
