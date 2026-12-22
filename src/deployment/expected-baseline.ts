@@ -363,7 +363,7 @@ function branchesOf(intrinsic: unknown): readonly unknown[] | undefined {
 function spellingsOf(value: unknown): (readonly string[])[] {
   if (typeof value !== 'object' || value === null) return [[String(value)]];
   const branches = branchesOf(value);
-  if (branches) return branches.flatMap(spellingsOf);
+  if (branches) return branches.filter((branch) => !isNoValue(branch)).flatMap(spellingsOf);
   const [name, args] = Object.entries(value)[0] ?? [];
   if (name === 'Fn::Sub') {
     const [text, variables] = (Array.isArray(args) ? args : [args]) as unknown[];
@@ -377,26 +377,31 @@ function spellingsOf(value: unknown): (readonly string[])[] {
   }
   if (name !== 'Fn::Join' || !Array.isArray(args)) return [UNKNOWN_TEXT];
   const [delimiter, parts] = args as unknown[];
-  // An omitted part takes its delimiter with it.
   if (typeof delimiter !== 'string' || !Array.isArray(parts)) return [UNKNOWN_TEXT];
-  if (jsonOf(parts).includes('AWS::NoValue')) return [UNKNOWN_TEXT];
   return joined(delimiter, parts);
 }
 
+const canBeNoValue = (value: unknown): boolean =>
+  isNoValue(value) || branchesOf(value)?.some(canBeNoValue) === true;
+
+/** No text at all where there are too many to try, so drift keeps reporting the value. */
 function joined(delimiter: string, parts: readonly unknown[]): (readonly string[])[] {
-  let out: (readonly string[])[] = [['']];
-  for (const [i, part] of parts.entries()) {
-    const next = spellingsOf(part);
-    if (out.length * next.length > MAX_SPELLINGS) return [UNKNOWN_TEXT];
-    out = out.flatMap((before) =>
-      next.map(([first = '', ...rest]) => [
-        ...before.slice(0, -1),
-        before.at(-1)! + (i === 0 ? '' : delimiter) + first,
-        ...rest,
-      ])
-    );
+  let out: (readonly string[] | undefined)[] = [undefined];
+  for (const part of parts) {
+    const next = isNoValue(part) ? [] : spellingsOf(part);
+    const mayBeOmitted = canBeNoValue(part);
+    if (out.length * (next.length + (mayBeOmitted ? 1 : 0)) > MAX_SPELLINGS) return [];
+    out = out.flatMap((before) => [
+      // An omitted part takes its delimiter with it.
+      ...(mayBeOmitted ? [before] : []),
+      ...next.map((pieces) => {
+        if (before === undefined) return pieces;
+        const [first = '', ...rest] = pieces;
+        return [...before.slice(0, -1), before.at(-1)! + delimiter + first, ...rest];
+      }),
+    ]);
   }
-  return out;
+  return out.map((pieces) => pieces ?? ['']);
 }
 
 function spells(
@@ -421,6 +426,15 @@ function spells(
 /** In a policy, a wildcard the intrinsic does not spell is a widened grant, not its value. */
 const holdsNoWildcard = (text: string): boolean => !/[*?]/.test(text) || LOG_GROUP_ARN.test(text);
 
+/** A filled list is in declared order and keeps the items AWS lacks. */
+function inAnyOrder(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => jsonOf(inAnyOrder(item))).sort();
+  if (!isPlainRecord(value)) return value;
+  return Object.keys(value)
+    .sort()
+    .map((key) => [key, inAnyOrder(value[key])]);
+}
+
 function standsForOne(live: unknown, policy: PolicyPath | undefined, intrinsic: unknown): boolean {
   const branches = branchesOf(intrinsic);
   if (branches) {
@@ -428,7 +442,8 @@ function standsForOne(live: unknown, policy: PolicyPath | undefined, intrinsic: 
       if (isNoValue(branch)) return false;
       const isAddedPolicy = !isIntrinsic(branch) && !holdsPolicyDocument(branch);
       if (policy === undefined && isAddedPolicy && holdsPolicyDocument(live)) return false;
-      return filledFromRead(branch, live, policy) !== UNPAIRED;
+      const filled = filledFromRead(branch, live, policy);
+      return filled !== UNPAIRED && jsonOf(inAnyOrder(filled)) === jsonOf(inAnyOrder(live));
     });
   }
   if (Array.isArray(live) || isPlainRecord(live)) {
@@ -603,7 +618,11 @@ function seedKey(
 ): 'wrote' | 'same' | 'tags-shape' {
   if (key === TAGS) {
     const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
-    if (isIntrinsic(declared[TAGS])) return 'same';
+    if (isIntrinsic(declared[TAGS])) {
+      if (canBeTags(declared[TAGS], held)) return 'same';
+      setOwn(baseline, TAGS, declared[TAGS]);
+      return 'wrote';
+    }
     const tags = expectedTagsOverLive(knownTagsOf(declared[TAGS], tagMap(held)), held);
     if (tags === undefined) return 'tags-shape';
     if (isDeepStrictEqual(tags, held)) return 'same';
@@ -918,6 +937,15 @@ function knownTagsOf(declared: unknown, held: ReadonlyMap<string, unknown> | und
   }
   if (!isPlainRecord(declared)) return declared;
   return Object.fromEntries(Object.entries(declared).filter(([key]) => isKnown(key)));
+}
+
+function canBeTags(declared: unknown, held: unknown): boolean {
+  const tags = tagMap(held);
+  if (isNoValue(declared)) return tags === undefined || tags.size === 0;
+  const branches = branchesOf(declared);
+  if (branches) return branches.some((branch) => canBeTags(branch, held));
+  if (isIntrinsic(declared)) return true;
+  return isDeepStrictEqual(expectedTagsOverLive(knownTagsOf(declared, tags), held), held);
 }
 
 function expectedTagsOverLive(declared: unknown, live: unknown): unknown {
