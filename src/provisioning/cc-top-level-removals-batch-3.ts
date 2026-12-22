@@ -99,6 +99,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_3: ReadonlyArray<
   [
     'AWS::ApiGateway::DomainName',
     {
+      EndpointAccessMode: refused14(
+        'an enhanced security policy needs an endpoint access mode',
+        'keep EndpointAccessMode, or remove SecurityPolicy with it',
+        { onlyWhileDeclared: ['SecurityPolicy'], onlyWhileSetUnchanged: 'SecurityPolicy' }
+      ),
       RegionalCertificateArn: refused(
         'a REGIONAL domain name needs a regional certificate ("A certificate was not provided for the endpoint type REGIONAL"); Cloud Control and CloudFormation both fail this update',
         'keep RegionalCertificateArn in the template'

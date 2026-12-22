@@ -414,7 +414,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       restored.physicalId,
       restored,
       {
-        removedFrom: { [property]: [SG_FORWARD] },
+        removedFrom: { ...base, [property]: [SG_FORWARD] },
         mask: (text) => text.replaceAll(SG_LIVE, '***'),
         warn: (m) => warns.push(m),
       }
@@ -433,7 +433,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
-      { removedFrom: { [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
+      { removedFrom: { ...base, [property]: [SG_FORWARD] }, warn: (m) => warns.push(m), held }
     );
     expect(out).toBe(restored);
     expect(held).toEqual([]);
@@ -448,7 +448,7 @@ describe.each(REFUSE_ROWS)('rollback revert of %s %s (#8039)', (type, property) 
       { logicalId: 'Assoc', resourceType: type, revertVia: 'cc-api' },
       restored.physicalId,
       restored,
-      { removedFrom: { [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }
+      { removedFrom: { ...base, [property]: [SG_FORWARD] }, mask: (t) => t, warn: () => undefined, held }
     );
     expect(held).toEqual([property]);
     const full = (text: string) => text.replaceAll(SG_LIVE, '***');

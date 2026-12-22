@@ -168,7 +168,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_2: ReadonlyArray<
       State: KEPT,
     },
   ],
-  ['AWS::Batch::SchedulingPolicy', { FairsharePolicy: KEPT, QuotaSharePolicy: KEPT }],
+  [
+    'AWS::Batch::SchedulingPolicy',
+    {
+      Tags: refused14(
+        'CloudFormation and Cloud Control both answer the removal of Tags with "Access denied"',
+        'keep Tags in the template; `aws batch untag-resource` removes the tags from AWS directly'
+      ),
+      FairsharePolicy: KEPT,
+      QuotaSharePolicy: KEPT,
+    },
+  ],
   [
     'AWS::Cassandra::Table',
     {

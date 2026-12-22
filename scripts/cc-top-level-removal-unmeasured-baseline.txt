@@ -26,9 +26,8 @@ AWS::AmplifyGen3::Environment Backend EnvironmentRolePermissionMode GradualRollo
 AWS::AmplifyGen3::NetworkConnector Tags
 AWS::ApiGateway::Account CloudWatchRoleArn
 AWS::ApiGateway::Authorizer JwtConfiguration ProviderARNs
-AWS::ApiGateway::DomainName CertificateArn EndpointAccessMode EndpointConfiguration MutualTlsAuthentication OwnershipVerificationCertificateArn
+AWS::ApiGateway::DomainName CertificateArn EndpointConfiguration MutualTlsAuthentication OwnershipVerificationCertificateArn
 AWS::ApiGateway::Method AuthorizerId
-AWS::ApiGateway::RestApi EndpointAccessMode
 AWS::ApiGatewayV2::DomainName MutualTlsAuthentication
 AWS::ApiGatewayV2::Integration IntegrationSubtype
 AWS::ApiGatewayV2::RouteResponse ResponseParameters
@@ -64,9 +63,7 @@ AWS::BackupExternal::ApplianceNode Tags
 AWS::BackupExternal::ResourceProvider AutoDeleteNotFoundTargetsAfterDays Name SecretConfigurationArn Tags TargetTagKeysToSync TargetTagsOnCreate
 AWS::BackupExternal::ResourceTarget Name Tags TargetConfiguration TargetConfigurationSource
 AWS::Batch::ComputeEnvironment Context EksConfiguration
-AWS::Batch::ConsumableResource Tags
 AWS::Batch::JobDefinition NodeProperties
-AWS::Batch::SchedulingPolicy Tags
 AWS::Batch::ServiceEnvironment State
 AWS::BcmPricingCalculator::BillEstimate ExpiresAt Tags
 AWS::Bedrock::Agent AgentCollaboration AgentCollaborators AgentResourceRoleArn CustomOrchestration CustomerEncryptionKeyArn Description FoundationModel GuardrailConfiguration IdleSessionTTLInSeconds Instruction KnowledgeBases MemoryConfiguration OrchestrationType PromptOverrideConfiguration Tags TestAliasTags

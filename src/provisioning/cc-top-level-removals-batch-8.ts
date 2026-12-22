@@ -56,6 +56,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_8: ReadonlyArray<
   [
     'AWS::ApiGateway::RestApi',
     {
+      EndpointAccessMode: refusedViaCc14(
+        'an enhanced security policy needs an endpoint access mode',
+        'keep EndpointAccessMode, or remove SecurityPolicy with it',
+        { onlyWhileDeclared: ['SecurityPolicy'], onlyWhileSetUnchanged: 'SecurityPolicy' }
+      ),
       ApiKeySourceType: KEPT,
       BinaryMediaTypes: RESET,
       Description: KEPT,

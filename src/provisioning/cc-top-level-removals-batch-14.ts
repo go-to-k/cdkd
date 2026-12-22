@@ -131,6 +131,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::BCMDataExports::Export', { Tags: RESET_14 }],
   ['AWS::Backup::TieringConfiguration', { TieringConfigurationTags: RESET_14 }],
   ['AWS::BackupGateway::Hypervisor', { Host: KEPT_14 }],
+  [
+    'AWS::Batch::ConsumableResource',
+    {
+      Tags: refused14(
+        'CloudFormation and Cloud Control both answer the removal of Tags with "Access denied"',
+        'keep Tags in the template'
+      ),
+    },
+  ],
   ['AWS::Batch::QuotaShare', { State: KEPT_14, Tags: RESET_14 }],
   ['AWS::Batch::ServiceEnvironment', { Tags: RESET_14 }],
   [
