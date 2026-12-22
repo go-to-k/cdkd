@@ -254,6 +254,12 @@ describe('delete a retained reference before its target (#8260)', () => {
     ['AWS::Connect::SecurityProfile', 'AllowedAccessControlHierarchyGroupId', groupId,
       'AWS::Connect::UserHierarchyGroup', `${connect}/agent-group/${groupId}`, `${connect}/security-profile/${groupId}`],
     ['AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'group-1', 'AWS::DMS::ReplicationSubnetGroup', 'group-1'],
+    ['AWS::ElasticLoadBalancingV2::Listener', 'MutualAuthentication', { Mode: 'verify', TrustStoreArn: arnOf('elasticloadbalancing', 'truststore/t/1') },
+      'AWS::ElasticLoadBalancingV2::TrustStore', arnOf('elasticloadbalancing', 'truststore/t/1')],
+    ...['AWS::Elasticsearch::Domain', 'AWS::OpenSearchService::Domain'].map((domain): [string, string, unknown, string, string] => [
+      domain, 'DomainEndpointOptions', { CustomEndpointEnabled: true, CustomEndpointCertificateArn: arnOf('acm', 'certificate/c1') },
+      'AWS::CertificateManager::Certificate', arnOf('acm', 'certificate/c1'),
+    ]),
     ['AWS::IVSChat::Room', 'LoggingConfigurationIdentifiers', [arnOf('ivschat', 'logging-configuration/a1')],
       'AWS::IVSChat::LoggingConfiguration', arnOf('ivschat', 'logging-configuration/a1')],
     ['AWS::MSK::Cluster', 'ConfigurationInfo', { Arn: arnOf('kafka', 'configuration/c/1'), Revision: 1 },
@@ -311,6 +317,9 @@ describe('delete a retained reference before its target (#8260)', () => {
     const eip = (PublicIp: string) => ({ resourceType: 'AWS::EC2::EIP', physicalId: 'eipalloc-0abc', attributes: { PublicIp } });
     expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.10'))).toBe(1);
     expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', eip('192.0.2.11'))).toBe(0);
+    // The cleanup of a deploy keeps the address without the attributes.
+    const { attributes: _dropped, ...bare } = { ...eip('192.0.2.10'), ...projectCleanupTarget({ ...eip('192.0.2.10'), properties: {} }) };
+    expect(edges('AWS::Redshift::Cluster', 'ElasticIp', '192.0.2.10', bare)).toBe(1);
     const group = { resourceType: 'AWS::DMS::ReplicationSubnetGroup', physicalId: 'MyGroup' };
     expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'mygroup', group)).toBe(1);
     expect(edges('AWS::DMS::InstanceProfile', 'SubnetGroupIdentifier', 'MyGroup', group)).toBe(1);

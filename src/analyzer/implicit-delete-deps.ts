@@ -379,9 +379,19 @@ function recordedTargetArn(target: DeleteOrderingResource): string | undefined {
   }
 }
 
+/** The id a holder names when the physical id has another form. */
+function otherTargetId(target: DeleteOrderingResource): string | undefined {
+  if (target.resourceType !== 'AWS::EC2::EIP') return apiGatewayTargetId(target);
+  // <public ip>|<allocation id>, or only the allocation id with the address in PublicIp.
+  const id = target.physicalId;
+  if (typeof id !== 'string') return undefined;
+  const ip = id.includes('|') ? id.slice(0, id.indexOf('|')) : target.attributes?.['PublicIp'];
+  return typeof ip === 'string' ? ip : undefined;
+}
+
 export function projectCleanupTarget(target: DeleteOrderingResource): CleanupTarget {
   const arn = recordedTargetArn(target);
-  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  const scoped = target[cleanupApiTarget] ?? otherTargetId(target);
   return {
     ...(arn !== undefined && { [cleanupTargetArn]: arn }),
     ...(scoped !== undefined && { [cleanupApiTarget]: scoped }),
@@ -392,14 +402,8 @@ function targetReferenceKeys(target: DeleteOrderingResource): string[] {
   const id = target.physicalId;
   if (typeof id !== 'string') return [];
   const keys = [typedId(target.resourceType, id)];
-  const scoped = target[cleanupApiTarget] ?? apiGatewayTargetId(target);
+  const scoped = target[cleanupApiTarget] ?? otherTargetId(target);
   if (scoped !== undefined) keys.push(typedId(target.resourceType, scoped));
-  // A cluster names the address: the first part of <public ip>|<allocation id>, or the PublicIp
-  // of a record that holds only the allocation id.
-  if (target.resourceType === 'AWS::EC2::EIP') {
-    const ip = id.includes('|') ? id.slice(0, id.indexOf('|')) : target.attributes?.['PublicIp'];
-    if (typeof ip === 'string' && ip !== id) keys.push(typedId(target.resourceType, ip));
-  }
   // DMS stores a subnet group name in lower case; the record may keep the template's spelling.
   if (target.resourceType === 'AWS::DMS::ReplicationSubnetGroup' && id !== id.toLowerCase()) {
     keys.push(typedId(target.resourceType, id.toLowerCase()));
@@ -442,6 +446,18 @@ const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, 
 type ArnPath = readonly [targetType: string, ...members: string[]];
 /** Kept properties that hold the ARNs of one type in members, or (no member) in the value itself. */
 const RETAINED_ARN_PATHS = new Map<string, readonly ArnPath[]>([
+  [
+    'AWS::ElasticLoadBalancingV2::Listener.MutualAuthentication',
+    [['AWS::ElasticLoadBalancingV2::TrustStore', 'TrustStoreArn']],
+  ],
+  [
+    'AWS::Elasticsearch::Domain.DomainEndpointOptions',
+    [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+  ],
+  [
+    'AWS::OpenSearchService::Domain.DomainEndpointOptions',
+    [['AWS::CertificateManager::Certificate', 'CustomEndpointCertificateArn']],
+  ],
   ['AWS::IVSChat::Room.LoggingConfigurationIdentifiers', [['AWS::IVSChat::LoggingConfiguration']]],
   ['AWS::MSK::Cluster.ConfigurationInfo', [['AWS::MSK::Configuration', 'Arn']]],
   [
