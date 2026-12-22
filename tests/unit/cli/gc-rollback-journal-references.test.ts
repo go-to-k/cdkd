@@ -236,6 +236,22 @@ describe('gc reads a pending rollback journal for asset references', () => {
     expect(referencing).toEqual([]);
   });
 
+  it('bootstrap --destroy does not count a CDK bootstrap asset as the cdkd storage', async () => {
+    const referencing = await scanStateReferences(
+      backend({
+        'cdkd/App/us-east-1/state.json': JSON.stringify({
+          resources: {
+            Fn: {
+              properties: { Code: { S3Bucket: 'cdk-hnb659fds-assets-123456789012-us-east-1', S3Key: OLD } },
+            },
+          },
+        }),
+      }),
+      MARKER
+    );
+    expect(referencing).toEqual([]);
+  });
+
   it('bootstrap --destroy refuses when a deploy or rollback ran during its scan', async () => {
     const objects: Record<string, string> = { [STATE]: stateNaming(OLD) };
     await expect(
