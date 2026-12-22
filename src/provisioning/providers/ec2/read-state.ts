@@ -222,7 +222,7 @@ export async function readSecurityGroupCurrentState(
   );
   const sg = resp.SecurityGroups?.[0];
   if (!sg) return RESOURCE_NOT_FOUND;
-  const idOwned = await siblingIdOwnedSgRules(this, physicalId, sg.GroupName, properties, context);
+  const idOwned = await siblingIdOwnedSgRules(this, physicalId, sg, properties, context);
 
   const result: Record<string, unknown> = {};
   if (sg.GroupName !== undefined) result['GroupName'] = sg.GroupName;
@@ -303,10 +303,15 @@ function sgRuleLists(
   const stateIngress = Array.isArray(properties?.['SecurityGroupIngress'])
     ? (properties['SecurityGroupIngress'] as Array<Record<string, unknown>>)
     : undefined;
-  const decidable = (key: 'SecurityGroupIngress' | 'SecurityGroupEgress', rules: CfnSgRule[]) =>
+  const decidable = (
+    key: 'SecurityGroupIngress' | 'SecurityGroupEgress',
+    direction: 'ingress' | 'egress',
+    listed: CfnSgRule[]
+  ): CfnSgRule[] =>
     withoutUndecidedSiblingSgRules(
       key,
-      rules,
+      listed,
+      withoutSiblingOwnedSgRules(listed, owned(direction), direction),
       physicalId,
       sg.GroupName,
       properties,
@@ -315,22 +320,16 @@ function sgRuleLists(
     );
   const ingressRules = decidable(
     'SecurityGroupIngress',
-    withoutSiblingOwnedSgRules(
-      flattenIpPermissions(sg.IpPermissions ?? [], 'ingress'),
-      owned('ingress'),
-      'ingress'
-    )
+    'ingress',
+    flattenIpPermissions(sg.IpPermissions ?? [], 'ingress')
   );
   const stateEgress = Array.isArray(properties?.['SecurityGroupEgress'])
     ? (properties['SecurityGroupEgress'] as Array<Record<string, unknown>>)
     : undefined;
   const egressRules = decidable(
     'SecurityGroupEgress',
-    withoutSiblingOwnedSgRules(
-      flattenIpPermissions(sg.IpPermissionsEgress ?? [], 'egress'),
-      owned('egress'),
-      'egress'
-    )
+    'egress',
+    flattenIpPermissions(sg.IpPermissionsEgress ?? [], 'egress')
   );
   return {
     SecurityGroupIngress: reconcileSgRules(ingressRules, stateIngress, 'ingress'),

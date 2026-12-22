@@ -1,10 +1,10 @@
 import {
   redactedSiblingsAmong,
   storedBaselineWithoutRedactedSiblings,
-} from '../../provisioning/sibling-owned-members/redacted-siblings.js';
-import type { ResourceState, StackState } from '../../types/state.js';
-import { leavesInOrderOf } from './off-template-echo.js';
-import { carryRedactionMarks } from './pairs.js';
+} from '../provisioning/sibling-owned-members/redacted-siblings.js';
+import type { ResourceState, StackState } from '../types/state.js';
+import { leavesInOrderOf } from './secret-redaction/off-template-echo.js';
+import { carryRedactionMarks } from './secret-redaction/pairs.js';
 
 type Siblings = ReturnType<typeof redactedSiblingsAmong>;
 
@@ -40,35 +40,56 @@ export function resourcesWithoutRedactedSiblingMembers<
 }
 
 const DROPPED_LISTS = ['orphans', 'supersededResources'] as const;
+type StateRecords = Pick<StackState, 'resources'> &
+  Partial<Pick<StackState, (typeof DROPPED_LISTS)[number]>>;
+
+function listed(
+  state: StateRecords,
+  key: (typeof DROPPED_LISTS)[number]
+): Array<{ logicalId?: string; state?: ResourceState }> {
+  const list: unknown = state[key];
+  return Array.isArray(list) ? list : [];
+}
+
+/** Redacted records the stack no longer manages, whose AWS side may still be live. */
+export function droppedRedactedSiblings(state: StateRecords): Siblings {
+  return redactedSiblingsAmong(
+    DROPPED_LISTS.flatMap((key) =>
+      listed(state, key).map((entry, i): [string, unknown] => [
+        `${entry?.logicalId} (${key}[${i}])`,
+        entry?.state,
+      ])
+    )
+  );
+}
+
+export function redactedSiblingsOf(state: StateRecords): Siblings {
+  return {
+    ...redactedSiblingsAmong(Object.entries(state.resources ?? {})),
+    ...droppedRedactedSiblings(state),
+  };
+}
 
 /**
  * The one gate every state write passes: a stored baseline holds no member that may be the value
  * a sibling record redacts, so a baseline an older cdkd wrote is healed by the next write.
  */
-export function stateWithoutRedactedSiblingMembers(state: StackState): StackState {
-  const listed = (key: (typeof DROPPED_LISTS)[number]): Array<{ state?: ResourceState }> => {
-    const list: unknown = state[key];
-    return Array.isArray(list) ? (list as Array<{ state?: ResourceState }>) : [];
-  };
-  const siblings = redactedSiblingsAmong([
-    ...Object.entries(state.resources ?? {}),
-    ...DROPPED_LISTS.flatMap((key) =>
-      listed(key).map((entry, i): [string, unknown] => [`${key}[${i}]`, entry?.state])
-    ),
-  ]);
+export function stateWithoutRedactedSiblingMembers(
+  state: StackState,
+  otherSiblings?: Siblings
+): StackState {
+  const siblings = { ...otherSiblings, ...redactedSiblingsOf(state) };
   if (Object.keys(siblings).length === 0) return state;
-  const out: StackState = {
-    ...state,
-    resources: resourcesWithoutRedactedSiblingMembers(state.resources ?? {}, siblings),
-  };
+  const resources = resourcesWithoutRedactedSiblingMembers(state.resources ?? {}, siblings);
+  let out = resources === (state.resources ?? {}) ? state : { ...state, resources };
   for (const key of DROPPED_LISTS) {
-    const list = listed(key);
+    const list = listed(state, key);
     const healed = list.map((entry) => {
       if (entry?.state === undefined) return entry;
       const record = recordWithoutRedactedSiblingMembers(entry.state, siblings);
       return record === entry.state ? entry : { ...entry, state: record };
     });
-    if (healed.some((entry, i) => entry !== list[i])) Object.assign(out, { [key]: healed });
+    if (healed.some((entry, i) => entry !== list[i])) out = { ...out, [key]: healed };
   }
   return out;
 }

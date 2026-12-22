@@ -271,12 +271,26 @@ run_drift
 expect_drift_rc 1 "Phase 2b (rule added out of band)"
 grep -qF '10.9.0.0/16' "${DRIFT_LOG}" \
   || { echo "FAIL: Phase 2b: the drift report does not name the added rule" >&2; exit 1; }
+echo "==> Phase 2b: --accept does not record it, and --revert keeps it and says so"
+run_drift --accept -y
+expect_drift_rc 0 "Phase 2b (--accept)"
+assert_state_clean "after --accept"
+if grep -qF '10.9.0.0/16' <<<"${STATE_JSON}"; then
+  echo "FAIL: Phase 2b: --accept recorded a rule that may be the secret one's" >&2
+  exit 1
+fi
 run_drift --revert -y
-expect_drift_rc 0 "Phase 2b (--revert)"
+expect_drift_rc 2 "Phase 2b (--revert)"
+grep -qF 'so it was kept' "${DRIFT_LOG}" \
+  || { echo "FAIL: Phase 2b: --revert does not say it kept the added rule" >&2; exit 1; }
+expect_ports "SgD ingress (after --revert)" "$(ports "${GROUP_D}" IpPermissions)" "6443"
 assert_secret_rules_live "after --revert"
 assert_state_clean "after --revert"
+# Revoking succeeds only while the added rule is still there.
+aws ec2 revoke-security-group-ingress --group-id "${GROUP_D}" --region "${REGION}" \
+  --ip-permissions 'IpProtocol=tcp,FromPort=6443,ToPort=6443,IpRanges=[{CidrIp=10.9.0.0/16}]' >/dev/null
 run_drift
-expect_drift_rc 0 "Phase 2b (reverted)"
+expect_drift_rc 0 "Phase 2b (added rule revoked)"
 
 echo "==> Phase 3: UPDATE SgA while the sibling rules exist"
 CDKD_TEST_UPDATE=inline node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \

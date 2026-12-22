@@ -3,16 +3,20 @@ import { join } from 'node:path';
 import type { S3Client } from '@aws-sdk/client-s3';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { compareDriftReadback } from '../../../src/cli/commands/drift/compare.js';
+import type { DriftOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildReadCurrentStateContext } from '../../../src/deployment/read-current-state-context.js';
 import { pruneMembersSiblingsStoppedWriting } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
-import { resourcesWithoutRedactedSiblingMembers } from '../../../src/deployment/secret-redaction/redacted-sibling-baselines.js';
+import { resourcesWithoutRedactedSiblingMembers } from '../../../src/deployment/sibling-redacted-baselines.js';
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import {
   SIBLING_WRITE_PAIRS,
   siblingOwnedRevertDesired,
 } from '../../../src/provisioning/sibling-owned-members.js';
+import { hasUnexplainedMember } from '../../../src/provisioning/sibling-owned-members/unexplained-members.js';
+import { settleUnseenSiblings } from '../../../src/deployment/unseen-sibling-baselines.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -163,7 +167,6 @@ const CASES: Record<string, PairCase> = {
 
 /** Pairs that need no rule here, each with why a sibling's secret cannot reach the parent. */
 const RECORDED_ID = 'the member is the recorded physical id of a record, held in clear there';
-const RUNTIME = 'the live value is a number its scaler sets, not the recorded one';
 const KEPT: Record<string, string> = {
   'AWS::IAM::ManagedPolicy|AWS::IAM::Role|ManagedPolicyArns': RECORDED_ID,
   'AWS::IAM::ManagedPolicy|AWS::IAM::User|ManagedPolicyArns': RECORDED_ID,
@@ -179,9 +182,9 @@ const KEPT: Record<string, string> = {
 };
 const keyOf = (p: { child: string; parent: string; key: string }): string =>
   `${p.child}|${p.parent}|${p.key}`;
-const scales = (p: { child: string; parent: string }): boolean =>
-  p.child.startsWith('AWS::ApplicationAutoScaling::ScalableTarget (') ||
-  p.parent === 'AWS::AutoScaling::AutoScalingGroup';
+/** The live value is a number its scaler sets, not the recorded one. */
+const scales = (p: { verdict: string }): boolean =>
+  p.verdict === 'live-owned';
 
 function put(path: string, value: unknown): Bag {
   return path
@@ -292,7 +295,6 @@ describe('population', () => {
       .filter((p) => !(keyOf(p) in CASES) && !(keyOf(p) in KEPT) && !scales(p))
       .map(keyOf);
     expect(undecided).toEqual([]);
-    expect(RUNTIME).not.toBe('');
     expect(REDACTED_SIBLING_SPECS.map(keyOf).sort()).toEqual(Object.keys(CASES).sort());
     const known = new Set(pairs.map(keyOf));
     expect([...Object.keys(CASES), ...Object.keys(KEPT)].filter((k) => !known.has(k))).toEqual([]);
@@ -308,7 +310,7 @@ describe('population', () => {
     });
     expect(writers).toEqual(['state/s3-state-backend/state-record.ts']);
     expect(readFileSync(join('src', writers[0]!), 'utf8')).toContain(
-      'stateWithoutRedactedSiblingMembers('
+      'withoutSeenRedactedSiblings('
     );
   });
 });
@@ -389,7 +391,6 @@ describe.each(Object.keys(CASES))('%s', (pair) => {
 
     it('a revert keeps the live member and never sends an older recorded one', () => {
       const s = scenario(pair, hidden);
-      if (!s.listed) return;
       const parent = s.parent(s.old, true);
       const desired = siblingOwnedRevertDesired(
         s.parentType,
@@ -399,7 +400,8 @@ describe.each(Object.keys(CASES))('%s', (pair) => {
         s.properties,
         buildReadCurrentStateContext({ resources: { Parent: parent, Child: s.child } }, 'Parent')
       );
-      expect(desired).toEqual(s.live);
+      // A key the sibling owns whole is not sent at all, so its live value stays.
+      expect(desired).toEqual(s.listed ? s.live : {});
     });
   });
 
@@ -513,5 +515,277 @@ describe('security group rules', () => {
     expect(text).toContain('Child');
     expect(s.leaks(text)).toBe(false);
     expect(text).not.toContain('resolve:');
+  });
+});
+
+describe('members a sibling may own only by part of its record', () => {
+  const claim = (pair: string, child: Bag, properties: Bag, live: unknown) => {
+    const s = scenario(pair, REFERENCE);
+    const parent = { ...s.parent(put(s.key, live), true), properties };
+    const record = { ...s.child, physicalId: 'child-1', properties: child };
+    const context = buildReadCurrentStateContext({ resources: { Parent: parent, Child: record } }, 'Parent');
+    return {
+      stored: () =>
+        resourcesWithoutRedactedSiblingMembers({ Parent: parent, Child: record })['Parent']!
+          .observedProperties,
+      reported: (baseline: unknown) =>
+        drift({ ...parent, observedProperties: put(s.key, baseline) }, record, put(s.key, live)),
+      reverted: (baseline: unknown) =>
+        siblingOwnedRevertDesired(s.parentType, s.parentId, put(s.key, baseline), put(s.key, live), properties, context),
+    };
+  };
+
+  it('leaves an unnamed inline EMR task group out when a named sibling hides its configuration', () => {
+    const group = { InstanceType: 'm5.xlarge', Configurations: [{ P: 'SECRET' }] };
+    const c = claim(
+      'AWS::EMR::InstanceGroupConfig|AWS::EMR::Cluster|Instances.TaskInstanceGroups',
+      { JobFlowId: PARENT, InstanceRole: 'TASK', Name: 'task', InstanceType: 'm5.xlarge', Configurations: REFERENCE },
+      { Instances: { TaskInstanceGroups: [{ InstanceType: 'm5.xlarge' }] } },
+      [{ Name: 'task', ...group }]
+    );
+    expect(JSON.stringify(c.stored())).not.toContain('SECRET');
+  });
+
+  it('gives a rule by group name and one by a hidden group id to neither side', () => {
+    const base = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443 };
+    const c = claim(
+      'AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress',
+      { GroupId: PARENT, ...base, SourceSecurityGroupId: REFERENCE },
+      { SecurityGroupIngress: [{ ...base, SourceSecurityGroupName: 'peer' }] },
+      [{ ...base, SourceSecurityGroupId: 'sg-own' }, { ...base, SourceSecurityGroupId: 'sg-SECRET' }]
+    );
+    expect(JSON.stringify(c.stored())).not.toContain('sg-SECRET');
+  });
+
+  it('tells network interfaces apart by device index', () => {
+    const live = [
+      { NetworkInterfaceId: 'eni-a', DeviceIndex: '0' },
+      { NetworkInterfaceId: 'eni-SECRET', DeviceIndex: '1' },
+    ];
+    const c = claim(
+      'AWS::EC2::NetworkInterfaceAttachment|AWS::EC2::Instance|NetworkInterfaces',
+      { InstanceId: PARENT, NetworkInterfaceId: REFERENCE, DeviceIndex: '1' },
+      { NetworkInterfaces: [{ DeviceIndex: '0' }] },
+      live
+    );
+    expect(c.stored()).toEqual({ NetworkInterfaces: [live[0]] });
+  });
+
+  it('keeps a readable IAM policy whose record hides only its principals', async () => {
+    const live = [{ PolicyName: 'p', PolicyDocument: { Sid: 'live' } }];
+    const c = claim(
+      'AWS::IAM::Policy|AWS::IAM::Role|Policies',
+      { Roles: ['***'], Users: ['***'], PolicyName: 'p', PolicyDocument: { Sid: 'recorded' } },
+      {},
+      live
+    );
+    expect(c.stored()).toEqual({ Policies: live });
+    expect(await c.reported([])).toHaveLength(1);
+  });
+
+  it('stores nothing of an inline policy a redacted sibling names too', () => {
+    const c = claim(
+      'AWS::IAM::Policy|AWS::IAM::Role|Policies',
+      { Roles: [PARENT], PolicyName: 'p', PolicyDocument: { Sid: REFERENCE } },
+      { Policies: [{ PolicyName: 'p', PolicyDocument: { Sid: 'own' } }] },
+      [{ PolicyName: 'p', PolicyDocument: { Sid: 'SECRET' } }]
+    );
+    expect(JSON.stringify(c.stored())).not.toContain('SECRET');
+  });
+
+  describe('an event bus that declares a policy beside a separate one', () => {
+    const mine = { Sid: 'own', Principal: 'a' };
+    const secret = { Sid: 'sib', Condition: 'SECRET' };
+    const bus = (statementId: string, statements: unknown[]) =>
+      claim(
+        'AWS::Events::EventBusPolicy|AWS::Events::EventBus|Policy',
+        { EventBusName: PARENT, StatementId: statementId, Condition: REFERENCE },
+        { Policy: { Statement: [mine] } },
+        { Statement: statements }
+      );
+
+    it('leaves the separate statement out, and still compares its own', async () => {
+      const c = bus('sib', [mine, secret]);
+      expect(c.stored()).toEqual({ Policy: { Statement: [mine] } });
+      expect(await c.reported({ Statement: [mine] })).toEqual([]);
+      const changed = bus('sib', [{ ...mine, Principal: 'b' }, secret]);
+      const changes = await changed.reported({ Statement: [mine] });
+      expect(changes).toHaveLength(1);
+      expect(JSON.stringify(changes)).not.toContain('SECRET');
+      expect(changed.reverted({ Statement: [mine] })).toEqual({ Policy: { Statement: [mine, secret] } });
+    });
+
+    it('keeps the separate statement when the recorded policy is JSON text', () => {
+      const desired = bus('sib', [mine, secret]).reverted(JSON.stringify({ Statement: [mine] }));
+      expect(desired).toEqual({ Policy: { Statement: [mine, secret] } });
+    });
+
+    it('leaves the whole policy out when the statement id is hidden', async () => {
+      const c = bus('***', [mine, secret]);
+      expect(c.stored()).toEqual({});
+      expect(await c.reported({ Statement: [mine] })).toEqual([]);
+    });
+  });
+
+  it('puts a live member back into a desired bag that lost its container', () => {
+    const s = scenario('AWS::EMR::InstanceFleetConfig|AWS::EMR::Cluster|Instances.TaskInstanceFleets', REFERENCE);
+    const context = buildReadCurrentStateContext({ resources: { Child: s.child } }, 'Parent');
+    const live = put(s.key, [s.member]);
+    expect(siblingOwnedRevertDesired(s.parentType, s.parentId, {}, live, {}, context)).toEqual(live);
+    expect(() =>
+      siblingOwnedRevertDesired(s.parentType, s.parentId, { Instances: 'x' }, live, {}, context)
+    ).toThrow('cannot be kept');
+  });
+});
+
+describe('unsettled properties', () => {
+  it('are compared without the sibling member', async () => {
+    const s = scenario('AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress', REFERENCE);
+    const parent = {
+      ...s.parent(s.clean, true),
+      properties: s.clean,
+      unsettledProperties: [s.key],
+    } as ResourceState;
+    const outcomes: DriftOutcome[] = [];
+    await compareDriftReadback({
+      region: 'us-east-1',
+      resolvePrincipalUniqueId: async () => undefined,
+      outcomes,
+      logger: { info: () => {}, warn: () => {}, debug: () => {} } as never,
+      secretResolvers: {} as never,
+      producerRegions: { regions: [] } as never,
+      stackSecretNames: new Map(),
+      resource: parent,
+      logicalId: 'Parent',
+      provider,
+      secrets: new Map(),
+      printing: new Map(),
+      aws: put(s.key, [s.stranger, s.added, s.member]),
+      readContext: buildReadCurrentStateContext(
+        { resources: { Parent: parent, Child: s.child } },
+        'Parent'
+      ),
+    });
+    const [outcome] = outcomes;
+    expect(outcome?.kind).toBe('drifted');
+    expect(s.leaks((outcome as { changes: unknown }).changes)).toBe(false);
+  });
+});
+
+describe('records a state no longer lists', () => {
+  const pair = 'AWS::SNS::Subscription|AWS::SNS::Topic|Subscription';
+  const backendOver = (objects: Record<string, unknown>) => {
+    const bodies = new Map(Object.entries(objects).map(([k, v]) => [k, JSON.stringify(v)]));
+    const saved: StackState[] = [];
+    const s3 = vi.fn(async (cmd: { constructor: { name: string }; input: Bag }) => {
+      const key = String(cmd.input['Key']);
+      if (cmd.constructor.name === 'PutObjectCommand' && key.endsWith('/state.json')) {
+        saved.push(JSON.parse(String(cmd.input['Body'])) as StackState);
+        return { ETag: '"2"' };
+      }
+      const body = bodies.get(key);
+      if (body === undefined) throw Object.assign(new Error('no'), { name: 'NoSuchKey' });
+      return { ETag: '"1"', Body: { transformToString: async () => body } };
+    });
+    const backend = new S3StateBackend(
+      { send: s3, config: { region: async () => 'us-east-1' } } as unknown as S3Client,
+      { bucket: 'b', prefix: 'cdkd' }
+    );
+    vi.spyOn(backend as unknown as { ensureClientForBucket: () => Promise<void> }, 'ensureClientForBucket').mockResolvedValue(undefined);
+    return { backend, saved };
+  };
+  const stateOf = (stackName: string, resources: Record<string, ResourceState>): StackState =>
+    ({ version: 18, stackName, region: 'us-east-1', resources, outputs: {}, lastModified: 0 }) as StackState;
+
+  it('heals a baseline in the very save that drops the sibling record', async () => {
+    const s = scenario(pair, REFERENCE);
+    const state = stateOf('S', { Parent: s.parent(s.live), Child: s.child });
+    const { backend, saved } = backendOver({ 'cdkd/S/us-east-1/state.json': state });
+    const loaded = (await backend.getState('S', 'us-east-1'))!.state;
+    await backend.saveState('S', 'us-east-1', { ...loaded, resources: { Parent: loaded.resources['Parent']! } });
+    expect(s.leaks(saved)).toBe(false);
+  });
+
+  it('heals a baseline from a record another stack holds once that was read', async () => {
+    const s = scenario(pair, REFERENCE);
+    const other = stateOf('Other', { Child: s.child });
+    const { backend, saved } = backendOver({ 'cdkd/Other/us-east-1/state.json': other });
+    await backend.getState('Other', 'us-east-1', { readOnly: true });
+    await backend.saveState('S', 'us-east-1', stateOf('S', { Parent: s.parent(s.live) }));
+    expect(s.leaks(saved)).toBe(false);
+  });
+
+  it.each(['orphans', 'supersededResources'] as const)('are siblings when kept in %s', (list) => {
+    const s = scenario(pair, REFERENCE);
+    const context = buildReadCurrentStateContext(
+      { resources: {}, [list]: [{ logicalId: 'Child', state: s.child }] },
+      'Parent'
+    );
+    expect(Object.keys(context.siblings!)).toEqual([`Child (${list}[0])`]);
+  });
+});
+
+describe("a deploy's own capture", () => {
+  const pair = 'AWS::SNS::Subscription|AWS::SNS::Topic|Subscription';
+  const settle = async (
+    state: Record<string, ResourceState>,
+    before: Record<string, ResourceState>,
+    other: Record<string, ResourceState> | Error
+  ) => {
+    const listStacks = vi.fn(async () => [
+      { stackName: 'S', region: 'us-east-1' },
+      { stackName: 'Other', region: 'us-east-1' },
+    ]);
+    const getState = vi.fn(async () => {
+      if (other instanceof Error) throw other;
+      return { state: { resources: other }, etag: 'e' };
+    });
+    const warn = vi.fn();
+    const resources = { ...state };
+    await settleUnseenSiblings({
+      stateBackend: { listStacks, getState } as never,
+      logger: { warn },
+      stackName: 'S',
+      region: 'us-east-1',
+      state: { resources },
+      before: new Map(Object.entries(before).map(([id, r]) => [id, r.observedProperties])),
+    });
+    return { resources, warn, reads: listStacks.mock.calls.length + getState.mock.calls.length };
+  };
+
+  it('reads no other stack when every member is explained or nothing was captured', async () => {
+    const s = scenario(pair, 'plain');
+    const own = { ...s.child, properties: s.child.properties };
+    const declared = { ...s.parent(s.clean), properties: s.clean };
+    const live = { ...s.parent(put(s.key, [s.stranger, { Protocol: 'https', Endpoint: 'plain' }])), properties: s.clean };
+    expect((await settle({ Parent: declared }, {}, {})).reads).toBe(0);
+    expect((await settle({ Parent: live, Child: own }, {}, {})).reads).toBe(0);
+    const old = s.parent(s.live);
+    expect((await settle({ Parent: old }, { Parent: old }, {})).reads).toBe(0);
+  });
+
+  it('leaves out a member that may be the secret of another stack', async () => {
+    const s = scenario(pair, REFERENCE);
+    const { resources, reads } = await settle({ Parent: s.parent(s.live) }, {}, { Child: s.child });
+    expect(reads).toBe(2);
+    expect(s.leaks(resources)).toBe(false);
+    expect(resources['Parent']!.observedProperties).toEqual(s.clean);
+  });
+
+  it('stores no baseline, and says so, when the other stack cannot be read', async () => {
+    const s = scenario(pair, REFERENCE);
+    const { resources, warn } = await settle({ Parent: s.parent(s.live) }, {}, new Error('denied'));
+    expect(resources['Parent']).toMatchObject({ observedCaptureMissed: true });
+    expect(resources['Parent']).not.toHaveProperty('observedProperties');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(s.leaks(warn.mock.calls)).toBe(false);
+  });
+
+  it.each(Object.keys(CASES))('finds the member of an unknown sibling unexplained: %s', (key) => {
+    const s = scenario(key, REFERENCE);
+    const known = (siblings: Record<string, ResourceState>) =>
+      hasUnexplainedMember(s.parentType, s.parentId, s.live, { ...s.properties, ...s.clean }, siblings);
+    expect(known({})).toBe(true);
+    expect(known({ Child: s.child })).toBe(false);
   });
 });

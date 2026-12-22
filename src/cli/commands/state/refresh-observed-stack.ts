@@ -1,3 +1,8 @@
+import {
+  type CrossStackWriterLoader,
+  NO_CROSS_STACK_WRITERS,
+} from '../drift/cross-stack-writers.js';
+import { hasUnexplainedMember } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
 import { getLogger } from '../../../utils/logger.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -67,6 +72,7 @@ export async function refreshObservedForStack(
     dryRun: boolean;
     logger: ReturnType<typeof getLogger>;
     lockRecovery?: LockRecoveryContext;
+    loadOtherStacks?: CrossStackWriterLoader;
     accept?: AcceptRefusedRequest;
   }
 ): Promise<RefreshObservedCounts> {
@@ -209,6 +215,8 @@ export async function refreshObservedForStack(
     let refusedBaseline = 0;
     let refusedSticky = 0;
 
+    const otherStacks =
+      (await opts.loadOtherStacks?.(stackName, region, state)) ?? NO_CROSS_STACK_WRITERS;
     const publicSsmProver = new PublicSsmProver(
       region,
       () => driftProducerRegionEvidence(state, stackName, region, stateBackend),
@@ -254,7 +262,7 @@ export async function refreshObservedForStack(
               logicalId,
               resource.resourceType,
               resource.properties ?? {},
-              buildReadCurrentStateContext(state, logicalId)
+              buildReadCurrentStateContext(state, logicalId, otherStacks.siblings)
             );
             if (observed === undefined) {
               unsupported++;
@@ -267,6 +275,24 @@ export async function refreshObservedForStack(
                 safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
                   safeMsg`(${displayIdent(resource.resourceType)}): ` +
                   `not found in AWS — it was deleted outside cdkd; 'cdkd drift' reports it as deleted.`
+              );
+              return;
+            }
+            if (
+              otherStacks.unreadableWriterStacks.length > 0 &&
+              hasUnexplainedMember(
+                resource.resourceType,
+                resource.physicalId,
+                observed,
+                resource.properties,
+                buildReadCurrentStateContext(state, logicalId, otherStacks.siblings).siblings ?? {}
+              )
+            ) {
+              failed++;
+              logger.warn(
+                safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                  safeMsg`(${displayIdent(resource.resourceType)}): not refreshed — AWS holds a member this stack does not record, ` +
+                  safeMsg`and the state of ${otherStacks.unreadableWriterStacks.join(', ')} could not be read, so it may be a secret of that stack.`
               );
               return;
             }

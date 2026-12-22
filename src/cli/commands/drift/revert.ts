@@ -1,4 +1,4 @@
-import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/secret-redaction/redacted-sibling-baselines.js';
+import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';

@@ -70,7 +70,7 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import { resourcesWithoutRedactedSiblingMembers } from '../secret-redaction/redacted-sibling-baselines.js';
+import { resourcesWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { redactedSiblingsAmong } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 
 /**

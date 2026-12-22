@@ -1,9 +1,9 @@
+import { noteRedactedSiblings, withoutSeenRedactedSiblings } from './redacted-siblings-seen.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   noteAndMaskCreateOnlyCredentials,
   noteCreateOnlyCredentials,
 } from '../../deployment/secret-redaction/create-only-credential-copies.js';
-import { stateWithoutRedactedSiblingMembers } from '../../deployment/secret-redaction/redacted-sibling-baselines.js';
 import type { S3StateBackend } from '../s3-state-backend.js';
 import { timePhase, timePhaseSync } from '../../utils/phase-timings.js';
 import {
@@ -187,6 +187,7 @@ export async function getState(
     );
     if (!bodyMayCarryReferences(bodyString)) markTokenFreeState(state);
     noteCreateOnlyCredentials(state);
+    noteRedactedSiblings(this.redactedSiblingsSeen, stackName, region, state);
     this.logger.debug(
       `Retrieved state: ${shownStackName} (${shownRegionName}), ETag: ${response.ETag}`
     );
@@ -223,6 +224,7 @@ export async function getState(
         `It will be migrated to the region-scoped layout on next save.`
     );
     noteCreateOnlyCredentials(legacy.state);
+    noteRedactedSiblings(this.redactedSiblingsSeen, stackName, region, legacy.state);
     return { ...legacy, migrationPending: true };
   }
 
@@ -320,7 +322,9 @@ export async function saveState(
     stackName,
     region,
   };
-  const body = noteAndMaskCreateOnlyCredentials(stateWithoutRedactedSiblingMembers(unmasked));
+  const body = noteAndMaskCreateOnlyCredentials(
+    withoutSeenRedactedSiblings(this.redactedSiblingsSeen, stackName, region, unmasked)
+  );
   const ownWriteSlot = ownStateWriteSlot(this.config.bucket, newKey);
   let bodySent: string | undefined;
 

@@ -62,7 +62,7 @@ function snsSubscriptionWrites(properties: Record<string, unknown>): SiblingWrit
   return topic === undefined || member === undefined ? [] : [{ parent: topic, member }];
 }
 
-function canonicalJson(value: unknown): string | undefined {
+export function canonicalJson(value: unknown): string | undefined {
   let doc = value;
   if (typeof doc === 'string') {
     try {

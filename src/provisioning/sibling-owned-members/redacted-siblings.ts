@@ -17,6 +17,7 @@ import {
   SIBLING_OWNED_ROWS,
   analyzerName,
   bareZoneId,
+  canonicalJson,
   ecsClusterNameOf,
   isPlainRecord,
 } from './rows.js';
@@ -57,6 +58,8 @@ export interface RedactedSiblingSpec {
   /** An undeclared IAM grant stays reported unless the sibling hides the grant itself. */
   grant?: true;
   emptyMeansAbsent?: boolean;
+  /** A whole key the parent may declare too, told apart by statement id. */
+  statementId?: string;
 }
 
 type RowKey = `${string}|${string}|${string}`;
@@ -111,7 +114,7 @@ const ROW_SPECS: Readonly<Record<RowKey, RowSpec>> = {
   },
   'AWS::EC2::NetworkInterfaceAttachment|AWS::EC2::Instance|NetworkInterfaces': {
     parentFields: ['InstanceId'],
-    fields: [{ name: 'NetworkInterfaceId' }],
+    fields: [{ name: 'NetworkInterfaceId' }, { name: 'DeviceIndex' }],
   },
   'AWS::EC2::EIPAssociation|AWS::EC2::EIP|InstanceId': {
     parentFields: ['AllocationId', 'EIP'],
@@ -170,6 +173,7 @@ export const REDACTED_SIBLING_SPECS: readonly RedactedSiblingSpec[] = [
     parent: 'AWS::Events::EventBus',
     key: 'Policy',
     parentFields: ['EventBusName'],
+    statementId: 'StatementId',
   },
   {
     child: 'AWS::EC2::SubnetCidrBlock',
@@ -192,19 +196,27 @@ export const REDACTED_SIBLING_SPECS: readonly RedactedSiblingSpec[] = [
   })),
 ];
 
-const SPECS_BY_PARENT = new Map<string, RedactedSiblingSpec[]>();
+export const SPECS_BY_PARENT = new Map<string, RedactedSiblingSpec[]>();
 for (const spec of REDACTED_SIBLING_SPECS) {
   SPECS_BY_PARENT.set(spec.parent, [...(SPECS_BY_PARENT.get(spec.parent) ?? []), spec]);
 }
-const CHILD_TYPES: ReadonlySet<string> = new Set(REDACTED_SIBLING_SPECS.map((s) => s.child));
+const PARENT_FIELDS = new Map<string, Set<string>>();
+for (const spec of REDACTED_SIBLING_SPECS) {
+  const fields =
+    PARENT_FIELDS.get(spec.child) ?? new Set(spec.parent === SG_PARENT ? ['GroupName'] : []);
+  for (const field of spec.parentFields) fields.add(field);
+  PARENT_FIELDS.set(spec.child, fields);
+}
 
-type Match = 'yes' | 'maybe' | 'no';
+export type Match = 'yes' | 'maybe' | 'no';
 
 interface Claim {
   logicalId: string;
   record: RedactedSiblingRecord;
   properties: Bag;
   parentKnown: boolean;
+  /** Redacted somewhere other than in what names the parent, so the member may show a secret. */
+  secretInMember: boolean;
   secretFields: string[];
 }
 
@@ -218,7 +230,7 @@ const isSg = (spec: RedactedSiblingSpec): boolean => spec.parent === SG_PARENT;
 const directionOf = (spec: RedactedSiblingSpec): 'ingress' | 'egress' =>
   (spec.key as SgKey) === 'SecurityGroupIngress' ? 'ingress' : 'egress';
 
-function getAt(bag: unknown, path: readonly string[]): unknown {
+export function getAt(bag: unknown, path: readonly string[]): unknown {
   let node: unknown = bag;
   for (const segment of path) {
     if (!isPlainRecord(node) || !hasOwnKey(node, segment)) return undefined;
@@ -232,7 +244,11 @@ function withAt(bag: Bag, path: readonly string[], value: unknown): Bag {
   if (head === undefined) return bag;
   if (rest.length > 0) {
     const child = bag[head];
-    return isPlainRecord(child) ? { ...bag, [head]: withAt(child, rest, value) } : bag;
+    if (isPlainRecord(child)) return { ...bag, [head]: withAt(child, rest, value) };
+    if (value === undefined) return bag;
+    if (child !== undefined)
+      throw new Error(`${head} is not an object, so its members cannot be kept`);
+    return { ...bag, [head]: withAt({}, rest, value) };
   }
   if (value !== undefined) return { ...bag, [head]: value };
   const { [head]: _removed, ...kept } = bag;
@@ -245,7 +261,7 @@ const foldedText = (value: unknown, fold: true | undefined): unknown => {
 };
 
 /** `undefined` when the record cannot tell whether it names this parent. */
-function namesParent(
+export function namesParent(
   spec: RedactedSiblingSpec,
   properties: Bag,
   parentId: string,
@@ -307,7 +323,7 @@ function claimsOn(
   if (specs === undefined || typeof parentId !== 'string' || parentId === '') return [];
   const redacted = Object.entries(siblings ?? {}).filter(
     ([, record]) =>
-      CHILD_TYPES.has(record.resourceType) &&
+      PARENT_FIELDS.has(record.resourceType) &&
       isPlainRecord(record.properties) &&
       isRedactedRecordedValue(record.properties)
   );
@@ -319,10 +335,11 @@ function claimsOn(
       if (record.resourceType !== spec.child || spec.applies?.(properties) === false) continue;
       const named = namesParent(spec, properties, parentId, groupNames);
       if (named === false) continue;
-      if (named === undefined && spec.grant) {
-        const own = Object.entries(properties).filter(([key]) => !spec.parentFields.includes(key));
-        if (!isRedactedRecordedValue(Object.fromEntries(own))) continue;
-      }
+      const naming = PARENT_FIELDS.get(spec.child)!;
+      const secretInMember = Object.entries(properties).some(
+        ([key, value]) => !naming.has(key) && isRedactedRecordedValue(value)
+      );
+      if (!secretInMember && (named === true || spec.grant)) continue;
       const entry = byKey.get(spec.key) ?? { spec, path: spec.key.split('.'), claims: [] };
       byKey.set(spec.key, entry);
       entry.claims.push({
@@ -330,6 +347,7 @@ function claimsOn(
         record,
         properties,
         parentKnown: named === true,
+        secretInMember,
         secretFields: secretFieldsOf(spec, properties, record.physicalId),
       });
     }
@@ -337,17 +355,23 @@ function claimsOn(
   return [...byKey.values()];
 }
 
-function matchSgRule(source: Bag, rule: Bag, direction: 'ingress' | 'egress'): Match {
-  let unsure = false;
+/** `moved`: the rule may have been given another protocol or port outside cdkd. */
+function matchSgRule(
+  source: Bag,
+  rule: Bag,
+  direction: 'ingress' | 'egress',
+  moved: boolean
+): Match {
+  let unsure = moved;
   const hidden = (key: string): boolean =>
     isRedactedRecordedValue(source[key]) || isRedactedRecordedValue(rule[key]);
-  if (hidden('IpProtocol')) unsure = true;
+  if (moved || hidden('IpProtocol')) unsure = true;
   else if (sgProtocolKey(source['IpProtocol']) !== sgProtocolKey(rule['IpProtocol'])) return 'no';
   // EC2 reports no ports for a protocol that has none, whatever the rule declared.
   if (rule['FromPort'] != null || rule['ToPort'] != null) {
     for (const key of ['FromPort', 'ToPort']) {
       const [a, b] = [cfnIngressPortValue(source[key]), cfnIngressPortValue(rule[key])];
-      if (hidden(key) || Number.isNaN(a) || Number.isNaN(b)) unsure = true;
+      if (moved || hidden(key) || Number.isNaN(a) || Number.isNaN(b)) unsure = true;
       else if (a !== b) return 'no';
     }
   } else if (source['FromPort'] != null || source['ToPort'] != null) unsure = true;
@@ -376,13 +400,14 @@ function matchSgRule(source: Bag, rule: Bag, direction: 'ingress' | 'egress'): M
   return unsure ? 'maybe' : 'yes';
 }
 
-function matchMember(
+export function matchMember(
   spec: RedactedSiblingSpec,
   source: Bag,
   physicalId: string | undefined,
-  member: Bag
+  member: Bag,
+  moved = false
 ): Match {
-  if (isSg(spec)) return matchSgRule(source, member, directionOf(spec));
+  if (isSg(spec)) return matchSgRule(source, member, directionOf(spec), moved);
   let unsure = false;
   for (const field of spec.fields ?? []) {
     const want = field.read ? field.read(source, physicalId) : source[field.name];
@@ -399,7 +424,7 @@ function matchMember(
   return unsure ? 'maybe' : 'yes';
 }
 
-function memberBag(spec: RedactedSiblingSpec, member: unknown): Bag | undefined {
+export function memberBag(spec: RedactedSiblingSpec, member: unknown): Bag | undefined {
   if (spec.scalarMembers) return { [spec.fields![0]!.name]: member };
   return isPlainRecord(member) ? member : undefined;
 }
@@ -418,39 +443,92 @@ const DEFAULT_EGRESS = [{ CidrIp: '0.0.0.0/0' }, { CidrIpv6: '::/0' }].map((peer
 );
 
 /**
- * `shared`: the parent declares a redacted member too, and nothing tells the two apart.
+ * The one decision every caller applies:
+ * - `parent` / `other`: certainly the parent's, or certainly no redacted sibling's. Compared,
+ *   printed, stored and reverted.
+ * - `sibling` / `shared`: may be a redacted sibling's (`shared`: may be one the parent declares
+ *   too). Never stored, never removed by a revert; compared only where the read told the two apart.
  */
-type Ownership = 'parent' | 'sibling' | 'shared';
+type Answer = 'parent' | 'other' | 'sibling' | 'shared';
 
-function ownershipOf(
-  { spec, path, claims }: ClaimedKey,
+export function declaredMatches(
+  { spec, path }: Pick<ClaimedKey, 'spec' | 'path'>,
   properties: Bag | undefined,
-  member: unknown
-): Ownership {
-  const bag = memberBag(spec, member);
-  if (bag === undefined) return 'parent';
-  if (!claims.some((c) => matchMember(spec, c.properties, c.record.physicalId, bag) !== 'no')) {
-    return 'parent';
-  }
+  bag: Bag
+): Match[] {
   const own = getAt(properties, path);
-  // AWS adds this rule to every group that declares no egress, so it is never a sibling's secret.
-  if (
-    spec.key === 'SecurityGroupEgress' &&
-    !declaresEgressRules(own) &&
-    DEFAULT_EGRESS.includes(identityOf(spec, member))
-  ) {
-    return 'parent';
-  }
-  let shared = false;
-  for (const entry of Array.isArray(own) ? own : []) {
+  return (Array.isArray(own) ? own : []).flatMap((entry) => {
     const declared = memberBag(spec, entry);
-    if (declared === undefined) continue;
-    const match = matchMember(spec, declared, undefined, bag);
-    if (match === 'no') continue;
-    if (match === 'yes' || secretFieldsOf(spec, declared, undefined).length === 0) return 'parent';
-    shared = true;
-  }
-  return shared ? 'shared' : 'sibling';
+    const match = declared && matchMember(spec, declared, undefined, bag);
+    return match === undefined || match === 'no' ? [] : [match];
+  });
+}
+
+/** AWS adds this rule to every group that declares no egress, so it is no sibling's secret. */
+export function isDefaultEgress(
+  { spec, path }: Pick<ClaimedKey, 'spec' | 'path'>,
+  properties: Bag | undefined,
+  bag: Bag
+): boolean {
+  return (
+    spec.key === 'SecurityGroupEgress' &&
+    !declaresEgressRules(getAt(properties, path)) &&
+    DEFAULT_EGRESS.includes(identityOf(spec, bag))
+  );
+}
+
+function answerFor(
+  claimed: ClaimedKey,
+  properties: Bag | undefined,
+  member: unknown,
+  moved: ReadonlySet<string> = new Set()
+): Answer {
+  const { spec, claims } = claimed;
+  const bag = memberBag(spec, member);
+  if (bag === undefined) return 'other';
+  if (isDefaultEgress(claimed, properties, bag)) return 'parent';
+  const matches = claims.map((c) => ({
+    claim: c,
+    match: matchMember(spec, c.properties, c.record.physicalId, bag, moved.has(c.logicalId)),
+  }));
+  if (matches.every((m) => m.match === 'no')) return 'other';
+  const own = declaredMatches(claimed, properties, bag);
+  // A certain match with the sibling too means its secret sits elsewhere in this very member.
+  const siblingCertain = matches.some((m) => m.match === 'yes' && m.claim.secretInMember);
+  if (own.includes('yes') && !siblingCertain) return 'parent';
+  return own.length > 0 ? 'shared' : 'sibling';
+}
+
+const mayBeSiblings = (answer: Answer): boolean => answer === 'sibling' || answer === 'shared';
+
+/**
+ * The siblings whose rule is not on the protocol and ports they record. EC2 keeps a rule's id
+ * while those change, so for these any rule with the same kind of peer may be theirs. Needs the
+ * group's whole live list.
+ */
+function movedSiblings(
+  claimed: ClaimedKey,
+  properties: Bag | undefined,
+  live: readonly unknown[]
+): Set<string> {
+  if (!isSg(claimed.spec)) return new Set();
+  const undeclared = live.filter(
+    (rule): rule is Bag =>
+      isPlainRecord(rule) &&
+      !isDefaultEgress(claimed, properties, rule) &&
+      !declaredMatches(claimed, properties, rule).includes('yes')
+  );
+  return new Set(
+    claimed.claims
+      .filter(
+        (c) =>
+          c.secretInMember &&
+          !undeclared.some(
+            (rule) => matchMember(claimed.spec, c.properties, undefined, rule) !== 'no'
+          )
+      )
+      .map((c) => c.logicalId)
+  );
 }
 
 function showsNoSecret({ spec, claims }: ClaimedKey, member: unknown): boolean {
@@ -462,6 +540,46 @@ function showsNoSecret({ spec, claims }: ClaimedKey, member: unknown): boolean {
         c.secretFields.length > 0 &&
         c.secretFields.every((f) => bag[f] == null || isRedactedRecordedValue(bag[f]))
     );
+}
+
+export function statementsOf(value: unknown): { policy: Bag; statements: unknown[] } | undefined {
+  let policy = value;
+  if (typeof policy === 'string') {
+    try {
+      policy = JSON.parse(policy) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isPlainRecord(policy) || !Array.isArray(policy['Statement'])) return undefined;
+  return { policy, statements: policy['Statement'] };
+}
+
+/** A key the sibling owns whole: what of `value` is certainly not the sibling's. */
+function splitWhole(
+  { spec, path, claims }: ClaimedKey,
+  properties: Bag | undefined,
+  value: unknown
+): { kept: unknown; siblings: unknown[] } {
+  const declared = getAt(properties, path);
+  if (value === undefined || declared === undefined) return { kept: undefined, siblings: [] };
+  const text = canonicalJson(declared);
+  if (text !== undefined && text === canonicalJson(value)) return { kept: value, siblings: [] };
+  const ids = claims.map((c) => (spec.statementId ? c.properties[spec.statementId] : undefined));
+  const split = statementsOf(value);
+  if (
+    split === undefined ||
+    ids.some((id) => typeof id !== 'string' || isRedactedRecordedValue(id)) ||
+    split.statements.some((s) => !isPlainRecord(s) || typeof s['Sid'] !== 'string')
+  ) {
+    return { kept: undefined, siblings: [] };
+  }
+  const isSibling = (s: unknown): boolean => ids.includes((s as Bag)['Sid']);
+  if (!split.statements.some(isSibling)) return { kept: value, siblings: [] };
+  return {
+    kept: { ...split.policy, Statement: split.statements.filter((s) => !isSibling(s)) },
+    siblings: split.statements.filter(isSibling),
+  };
 }
 
 function withMembers(
@@ -477,37 +595,62 @@ function withMembers(
   return withAt(bag, claimed.path, absent ? undefined : kept);
 }
 
-/** For a bag about to be stored: a member that may hold a sibling's secret is left out. */
+/**
+ * For a bag about to be stored: a member that may hold a sibling's secret is left out. `live`: the
+ * bag is a whole live list, with the baseline recorded before it.
+ */
 export function withoutRedactedSiblingMembers(
   resourceType: string,
   physicalId: string | undefined,
   bag: Bag,
   properties: Bag | undefined,
-  siblings: Siblings
+  siblings: Siblings,
+  live?: { previous: Readonly<Bag> | undefined }
 ): Bag {
   let out = bag;
-  for (const claimed of claimsOn(
-    resourceType,
-    physicalId,
-    siblings,
-    groupNamesOf(properties, bag)
-  )) {
-    const value = getAt(out, claimed.path);
-    if (value === undefined) continue;
+  for (const found of claimsOn(resourceType, physicalId, siblings, groupNamesOf(properties, bag))) {
+    const claims = found.claims.filter((c) => c.secretInMember);
+    const value = getAt(out, found.path);
+    if (value === undefined || claims.length === 0) continue;
+    const claimed = { ...found, claims };
     if (claimed.spec.fields === undefined) {
-      if (getAt(properties, claimed.path) === undefined) out = withAt(out, claimed.path, undefined);
+      const { kept } = splitWhole(claimed, properties, value);
+      if (kept !== value) out = withAt(out, claimed.path, kept);
       continue;
     }
     if (!Array.isArray(value)) continue;
-    const kept = value.filter(
-      (m) => ownershipOf(claimed, properties, m) === 'parent' || showsNoSecret(claimed, m)
-    );
+    const keep = live
+      ? storable(claimed, properties, value, live.previous)
+      : (m: unknown): boolean => !mayBeSiblings(answerFor(claimed, properties, m));
+    const kept = value.filter((m) => keep(m) || showsNoSecret(claimed, m));
     if (kept.length !== value.length) out = withMembers(out, claimed, properties, kept);
   }
   return out;
 }
 
-function groupNamesOf(...bags: Array<Bag | undefined>): unknown[] {
+/** A rule only its ports tell apart from a moved sibling's counts as known if it was recorded. */
+function storable(
+  claimed: ClaimedKey,
+  properties: Bag | undefined,
+  live: readonly unknown[],
+  previous: Readonly<Bag> | undefined
+): (member: unknown) => boolean {
+  const moved = movedSiblings(claimed, properties, live);
+  const recorded = getAt(previous, claimed.path);
+  const known = new Set(
+    Array.isArray(recorded) ? recorded.map((m) => identityOf(claimed.spec, m)) : []
+  );
+  return (member) => {
+    if (mayBeSiblings(answerFor(claimed, properties, member))) return false;
+    if (moved.size === 0 || !mayBeSiblings(answerFor(claimed, properties, member, moved))) {
+      return true;
+    }
+    const id = identityOf(claimed.spec, member);
+    return id !== undefined && known.has(id);
+  };
+}
+
+export function groupNamesOf(...bags: Array<Bag | undefined>): unknown[] {
   return bags
     .map((bag) => bag?.['GroupName'])
     .filter((name) => typeof name === 'string' && !isRedactedRecordedValue(name));
@@ -527,7 +670,12 @@ function readFiltered(
 export interface RedactedSiblingComparison {
   baseline: Bag;
   aws: Bag;
+  /** Live members left out of the comparison. */
   hidden: ReadonlyMap<string, readonly unknown[]>;
+  /** Every live member a revert must leave alone, compared or not. */
+  held: ReadonlyMap<string, readonly unknown[]>;
+  /** The keys where a held member is compared, so stays reported after a revert. */
+  reported: readonly string[];
 }
 
 /**
@@ -544,57 +692,74 @@ export function stripRedactedSiblingMembers(
 ): RedactedSiblingComparison {
   let out = { baseline, aws };
   const hidden = new Map<string, readonly unknown[]>();
+  const held = new Map<string, readonly unknown[]>();
+  const reported: string[] = [];
   const names = groupNamesOf(properties, aws);
   for (const claimed of claimsOn(resourceType, physicalId, context?.siblings, names)) {
     const { spec, path } = claimed;
     const live = getAt(out.aws, path);
     const recorded = getAt(out.baseline, path);
     if (spec.fields === undefined) {
-      if (getAt(properties, path) !== undefined) continue;
-      if (live !== undefined) hidden.set(spec.key, [live]);
+      const l = splitWhole(claimed, properties, live);
+      const r = splitWhole(claimed, properties, recorded);
+      const undecided =
+        (live !== undefined && l.kept === undefined) ||
+        (recorded !== undefined && r.kept === undefined);
+      if (live !== undefined && (undecided || l.kept !== live)) hidden.set(spec.key, [live]);
+      if (!undecided && l.siblings.length > 0) held.set(`${spec.key}.Statement`, l.siblings);
       out = {
-        baseline: recorded === undefined ? out.baseline : withAt(out.baseline, path, undefined),
-        aws: live === undefined ? out.aws : withAt(out.aws, path, undefined),
+        baseline: withAt(out.baseline, path, undecided ? undefined : r.kept),
+        aws: withAt(out.aws, path, undecided ? undefined : l.kept),
       };
       continue;
     }
-    const idsIn = (list: unknown): Set<string | undefined> =>
-      new Set(Array.isArray(list) ? list.map((m) => identityOf(spec, m)) : []);
+    const filtered = readFiltered(spec, context);
+    const list = Array.isArray(live) ? (live as unknown[]) : undefined;
+    const moved = filtered || !list ? undefined : movedSiblings(claimed, properties, list);
+    const idsIn = (members: unknown): Set<string | undefined> =>
+      new Set(Array.isArray(members) ? members.map((m) => identityOf(spec, m)) : []);
     const written = idsIn(getAt(context?.driftBaseline ?? properties, path));
     const recordedIds = idsIn(recorded);
     const ownSecret = (m: unknown): boolean => {
       const id = identityOf(spec, m);
       return id !== undefined && recordedIds.has(id) && !written.has(id);
     };
-    const comparable = (m: unknown): boolean => {
-      const ownership = ownershipOf(claimed, properties, m);
-      if (ownership === 'parent') return true;
-      return ownership === 'shared' ? ownSecret(m) : readFiltered(spec, context);
+    const settled = (m: unknown): Answer => {
+      const answer = answerFor(claimed, properties, m, moved);
+      return answer === 'shared' && ownSecret(m) ? 'parent' : answer;
     };
-    const keptLive = Array.isArray(live) ? live.filter(comparable) : undefined;
-    if (keptLive !== undefined && keptLive.length !== (live as unknown[]).length) {
-      hidden.set(
-        spec.key,
-        (live as unknown[]).filter((m) => !keptLive.includes(m))
-      );
+    const ambiguous = (list ?? []).filter((m) => mayBeSiblings(settled(m)));
+    const left = filtered ? ambiguous.filter((m) => settled(m) === 'shared') : ambiguous;
+    const keptLive = list?.filter((m) => !left.includes(m));
+    if (ambiguous.length > 0) held.set(spec.key, ambiguous);
+    if (keptLive !== undefined && left.length > 0) {
+      hidden.set(spec.key, left);
       out = { ...out, aws: withMembers(out.aws, claimed, properties, keptLive) };
     }
-    if (!Array.isArray(recorded)) continue;
     const liveIds = idsIn(keptLive);
-    const keptRecorded = recorded.filter((m) => {
-      const ownership = ownershipOf(claimed, properties, m);
-      if (ownership === 'parent' || (ownership === 'shared' && ownSecret(m))) return true;
+    const isLive = (m: unknown): boolean => {
       const id = identityOf(spec, m);
       return id !== undefined && liveIds.has(id);
+    };
+    if (ambiguous.some((m) => !left.includes(m) && !recordedIds.has(identityOf(spec, m)))) {
+      reported.push(spec.key);
+    }
+    if (!Array.isArray(recorded)) continue;
+    const keptRecorded = (recorded as unknown[]).filter((m) => {
+      const answer = settled(m);
+      if (answer === 'parent' || isLive(m)) return true;
+      if (answer !== 'other') return false;
+      // A rule the group does not declare and AWS lost may be a sibling's, recorded once moved.
+      return !isSg(spec) || !isPlainRecord(m) || declaredMatches(claimed, properties, m).length > 0;
     });
     if (keptRecorded.length !== recorded.length) {
       out = { ...out, baseline: withMembers(out.baseline, claimed, properties, keptRecorded) };
     }
   }
-  return { ...out, hidden };
+  return { ...out, hidden, held, reported };
 }
 
-/** A revert that rewrites a list sends back each live member the comparison left out. */
+/** A revert that rewrites a list sends back each live member that may be a redacted sibling's. */
 export function redactedSiblingRevertDesired(
   resourceType: string,
   physicalId: string | undefined,
@@ -612,17 +777,34 @@ export function redactedSiblingRevertDesired(
     context
   );
   let out = compared.baseline;
-  for (const [key, members] of compared.hidden) {
+  for (const [key, members] of compared.held) {
     const path = key.split('.');
-    const spec = SPECS_BY_PARENT.get(resourceType)?.find((s) => s.key === key);
-    if (spec?.fields === undefined) continue;
-    const list = getAt(out, path);
-    if (list !== undefined && !Array.isArray(list)) continue;
-    const present = new Set((list ?? []).map((m) => JSON.stringify(m)));
+    const policy = path[1] === 'Statement' ? statementsOf(out[path[0]!])?.policy : undefined;
+    if (policy) out = { ...out, [path[0]!]: policy };
+    const list = getAt(out, path) ?? [];
+    if (!Array.isArray(list))
+      throw new Error(`${key} is not a list, so its members cannot be kept`);
+    const present = new Set(list.map((m) => JSON.stringify(m)));
     const missing = members.filter((m) => !present.has(JSON.stringify(m)));
-    if (missing.length > 0) out = withAt(out, path, [...(list ?? []), ...missing]);
+    if (missing.length > 0) out = withAt(out, path, [...(list as unknown[]), ...missing]);
   }
   return out;
+}
+
+/** The keys a revert leaves reported, for the summary to name. */
+export function redactedSiblingsWithheld(
+  resourceType: string,
+  physicalId: string | undefined,
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag | undefined,
+  context: ReadCurrentStateContext | undefined
+): Array<{ path: string; reason: string }> {
+  const args = [resourceType, physicalId, baseline, aws, properties, context] as const;
+  return stripRedactedSiblingMembers(...args).reported.map((path) => ({
+    path,
+    reason: `a live ${path} member matches a separate record that holds a redacted value, so it was kept. Declare it on this resource, or remove it in AWS yourself.`,
+  }));
 }
 
 /** The siblings that limit the comparison, by key; never a value. */
@@ -658,30 +840,38 @@ export function redactedSiblingLimits(
   );
 }
 
-/** Logical id to recorded rule id, for each redacted sibling that may be on this group. */
+export interface RedactedSiblingRuleId {
+  id: string;
+  /** False when the record may name another group: then an id this group lacks settles it. */
+  onThisGroup: boolean;
+}
+
+/** By logical id, each redacted sibling that may be on this group and records a rule id. */
 export function redactedSiblingSgRuleIds(
   groupId: string,
   groupName: string | undefined,
   siblings: Siblings
-): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const { claims } of claimsOn(
-    SG_PARENT,
-    groupId,
-    siblings,
-    groupNamesOf({ GroupName: groupName })
-  )) {
+): Map<string, RedactedSiblingRuleId> {
+  const out = new Map<string, RedactedSiblingRuleId>();
+  const names = groupNamesOf({ GroupName: groupName });
+  for (const { claims } of claimsOn(SG_PARENT, groupId, siblings, names)) {
     for (const claim of claims) {
       const id = recordedRuleIdOf(claim.record);
-      if (id !== undefined && claim.secretFields.length > 0) out.set(claim.logicalId, id);
+      if (id !== undefined && (claim.secretFields.length > 0 || !claim.parentKnown)) {
+        out.set(claim.logicalId, { id, onThisGroup: claim.parentKnown });
+      }
     }
   }
   return out;
 }
 
-/** Drops each live rule that may be a redacted sibling's, bar the siblings found by rule id. */
+/**
+ * Drops each live rule that may be a redacted sibling's, bar the siblings found by rule id.
+ * `listed` is every rule of the group in this direction, `rules` those no readable sibling owns.
+ */
 export function withoutUndecidedSiblingSgRules(
   key: SgKey,
+  listed: Bag[],
   rules: Bag[],
   groupId: string,
   groupName: string | undefined,
@@ -690,13 +880,16 @@ export function withoutUndecidedSiblingSgRules(
   decided: ReadonlySet<string>
 ): Bag[] {
   const names = groupNamesOf({ GroupName: groupName });
-  for (const claimed of claimsOn(SG_PARENT, groupId, context?.siblings, names)) {
-    if (claimed.spec.key !== key) continue;
-    const claims = claimed.claims.filter((c) => !decided.has(c.logicalId));
-    const open = { ...claimed, claims };
-    return rules.filter((rule) => ownershipOf(open, properties, rule) !== 'sibling');
-  }
-  return rules;
+  const found = claimsOn(SG_PARENT, groupId, context?.siblings, names).find(
+    (c) => c.spec.key === key
+  );
+  const claims = found?.claims.filter((c) => !decided.has(c.logicalId)) ?? [];
+  if (found === undefined || claims.length === 0) return rules;
+  const open = { ...found, claims };
+  const previous = context?.previousBaseline ?? context?.driftBaseline;
+  const keep = storable(open, properties, listed, previous);
+  // A rule the group may declare itself is left to the caller, which holds its resolved value.
+  return rules.filter((rule) => keep(rule) || answerFor(open, properties, rule) === 'shared');
 }
 
 type StoredRecord = RedactedSiblingRecord & { observedProperties?: Bag | undefined };
@@ -710,7 +903,7 @@ export function redactedSiblingsAmong(
     if (
       isPlainRecord(record) &&
       typeof record['resourceType'] === 'string' &&
-      CHILD_TYPES.has(record['resourceType']) &&
+      PARENT_FIELDS.has(record['resourceType']) &&
       isRedactedRecordedValue(record['properties'])
     ) {
       out[logicalId] = record as unknown as RedactedSiblingRecord;

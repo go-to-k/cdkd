@@ -55,7 +55,8 @@ import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
-import { resourcesWithoutRedactedSiblingMembers } from '../secret-redaction/redacted-sibling-baselines.js';
+import { baselinesOf, settleUnseenSiblings } from '../unseen-sibling-baselines.js';
+import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import {
   checkNestedSsmNames,
@@ -157,7 +158,7 @@ export async function doDeployWithPrefetch(
     const currentEtag = currentStateData?.etag;
     const loadedRecord = snapshotLoadedRecord(currentState, currentStateData?.bodyText);
     // Before the journal copies any record: an older cdkd may have stored a sibling's secret.
-    currentState.resources = resourcesWithoutRedactedSiblingMembers(currentState.resources);
+    currentState.resources = stateWithoutRedactedSiblingMembers(currentState).resources;
     // The raw body may hold pre-scrub plaintext: keep it only in the snapshot.
     if (currentStateData) delete currentStateData.bodyText;
     if (!engine.options.parentStackInfo) {
@@ -559,6 +560,14 @@ export async function doDeployWithPrefetch(
       // Best-effort: never block the save.
     }
     await engine.observedCapture.drainObservedCaptures(newState.resources, currentState.resources);
+    await settleUnseenSiblings({
+      stateBackend: engine.stateBackend,
+      logger: engine.logger,
+      stackName,
+      region: engine.stackRegion,
+      state: newState,
+      before: baselinesOf(currentState.resources),
+    });
     pruneStoppedSiblingMembersBestEffort(
       engine.logger,
       currentState.resources,

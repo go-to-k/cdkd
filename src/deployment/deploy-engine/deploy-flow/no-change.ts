@@ -1,3 +1,4 @@
+import { baselinesOf, settleUnseenSiblings } from '../../unseen-sibling-baselines.js';
 import { retryCarriedSupersededResources } from '../superseded-retry.js';
 import {
   containsCreateOnlyCredential,
@@ -114,11 +115,20 @@ export async function deployWithoutChanges(
     );
     // Drain BEFORE deciding the outputs bag: a secret recorded during this await must be seen by
     // the save-time check.
+    const baselinesBefore = baselinesOf(currentState.resources);
     const observedRefresh =
       (await engine.observedCapture.drainObservedCaptures(
         currentState.resources,
         currentState.resources
       )) > 0;
+    await settleUnseenSiblings({
+      stateBackend: engine.stateBackend,
+      logger: engine.logger,
+      stackName,
+      region: engine.stackRegion,
+      state: currentState,
+      before: baselinesBefore,
+    });
 
     const resolutionFailed = Object.values(resolvedOutputs).some((v) => v === undefined);
     const currentEffectiveExports = new Set(importableOutputKeys(currentState));

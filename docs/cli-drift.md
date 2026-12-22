@@ -427,17 +427,23 @@ property:
 When state holds such a resource's value redacted (`***` or a
 `{{resolve:...}}` reference), cdkd cannot tell its member by that value. It
 then leaves out every member that may be that resource's: the member is not
-printed, not recorded in the other resource's snapshot by any command, and not
-removed by `--revert`. The run prints which resource limits the comparison. A
+printed, not recorded in the other resource's snapshot, and not removed by
+`--revert`. The run prints which resource limits the comparison. A
 member that cannot be that resource's (a rule on another port, a policy of
 another name) is still compared. A security-group rule recorded with its
 `sgr-` id is told apart by that id, so a rule someone adds on the same protocol
-and ports is still reported and `--revert` revokes it; `--accept` warns and
-does not record it. A snapshot an older cdkd wrote with such a value is cleaned
+and ports is still reported. `--accept` warns and does not record it, and
+`--revert` keeps it, says so and exits `2`: declare the rule on the group, or
+revoke it yourself. A snapshot an older cdkd wrote with such a value is cleaned
 by the next command that writes the stack's state, and drift does not print the
-value meanwhile. `cdkd deploy`, `cdkd state refresh-observed` and `cdkd import`
-know only their own stack's resources, so a redacted resource in another stack
-is recognized by `cdkd drift` alone.
+value meanwhile.
+
+`cdkd drift`, `cdkd state refresh-observed` and `cdkd import` read the state of
+the region's other stacks, so they also recognize a redacted resource there.
+`cdkd deploy` reads it only when a resource it snapshots holds a member that
+nothing in its own stack explains. When another stack's state cannot be read,
+such a resource gets no new snapshot, and the command says so. A redacted
+resource in another region or another state bucket is not recognized.
 
 ### Writers in other stacks
 

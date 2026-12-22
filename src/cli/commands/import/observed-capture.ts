@@ -1,3 +1,5 @@
+import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
+import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import { withAwsReadRecordedKeys } from '../../../state/unsettled-properties.js';
 import { getLogger } from '../../../utils/logger.js';
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
@@ -43,6 +45,14 @@ function hasNoComparableConfiguration(resourceType: string): boolean {
   );
 }
 
+export interface ObservedCaptureOptions {
+  /** Records of the region's other stacks. */
+  siblings?: ReadCurrentStateContext['siblings'];
+  only?: ReadonlySet<string>;
+  /** Asked before the readback reaches the baseline or the recorded properties. */
+  refuses?: (logicalId: string, readback: Record<string, unknown>) => boolean;
+}
+
 /**
  * Every captured bag must be redacted: readbacks hold decrypted secrets. Refused records must end
  * with no observedProperties.
@@ -54,9 +64,13 @@ export async function captureObservedForImportedResources(
   unsafeObservedBaselineLogicalIds: ObservedBaselineRefusals,
   rebuiltLogicalIds: ReadonlySet<string>,
   reconcile: 'reconcile-with-aws' | ReadonlySet<string>,
-  existingState?: StackState | null
+  existingState?: StackState | null,
+  options: ObservedCaptureOptions = {}
 ): Promise<void> {
-  const entries = Object.entries(stackState.resources ?? {});
+  const otherStackWriters = options.siblings;
+  const entries = Object.entries(stackState.resources ?? {}).filter(
+    ([logicalId]) => options.only?.has(logicalId) ?? true
+  );
   if (entries.length === 0) return;
   const reconciles = (logicalId: string): boolean =>
     rebuiltLogicalIds.has(logicalId) &&
@@ -130,14 +144,43 @@ export async function captureObservedForImportedResources(
             noteUncompared(logicalId, resource.resourceType);
             return;
           }
-          const observed = await provider.readCurrentState(
+          const captureContext = buildReadCurrentStateContext(
+            stackState,
+            logicalId,
+            otherStackWriters
+          );
+          const readback = await provider.readCurrentState(
             resource.physicalId,
             logicalId,
             resource.resourceType,
             resource.properties ?? {},
-            buildReadCurrentStateContext(stackState, logicalId)
+            captureContext
           );
+          // Not every provider leaves a sibling's member out, and the readback may be recorded as
+          // the declared properties too.
+          const observed =
+            readback === undefined || readback === RESOURCE_NOT_FOUND
+              ? readback
+              : withoutRedactedSiblingMembers(
+                  resource.resourceType,
+                  resource.physicalId,
+                  readback,
+                  resource.properties,
+                  captureContext.siblings
+                );
+          if (
+            observed !== undefined &&
+            observed !== RESOURCE_NOT_FOUND &&
+            options.refuses?.(logicalId, observed) === true
+          ) {
+            delete resource.observedProperties;
+            delete resource.observedMaskedLeaves;
+            resource.observedCaptureMissed = true;
+            noteUncompared(logicalId, resource.resourceType);
+            return;
+          }
           if (observed !== undefined && observed !== RESOURCE_NOT_FOUND) {
+            delete resource.observedCaptureMissed;
             // Redact by position before persisting: the readback can hold decrypted secrets, and
             // the secrets map is empty here, so value matching finds nothing.
             const marked = noEchoLeavesOf(resource) ?? [];
@@ -190,7 +233,11 @@ export async function captureObservedForImportedResources(
             });
             if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
             else delete resource.observedMaskedLeaves;
-            const readContext = buildReadCurrentStateContext(stackState, logicalId);
+            const readContext = buildReadCurrentStateContext(
+              stackState,
+              logicalId,
+              otherStackWriters
+            );
             let claimed = resource.properties ?? {};
             if (reconciles(logicalId)) {
               try {

@@ -1,15 +1,25 @@
 import { isReadableResourceEntry } from '../state/malformed-resources-bag.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import type { StackState } from '../types/state.js';
+import { droppedRedactedSiblings } from './sibling-redacted-baselines.js';
 
 export function buildReadCurrentStateContext(
-  state: Pick<StackState, 'resources'>,
+  state: Pick<StackState, 'resources'> &
+    Partial<Pick<StackState, 'orphans' | 'supersededResources'>>,
   excludedLogicalId: string,
   otherStackWriters?: NonNullable<ReadCurrentStateContext['siblings']>
 ): ReadCurrentStateContext {
   const siblings: NonNullable<ReadCurrentStateContext['siblings']> = {
     ...otherStackWriters,
   };
+  for (const [key, res] of Object.entries(droppedRedactedSiblings(state))) {
+    siblings[key] = {
+      resourceType: res.resourceType,
+      ...(res.physicalId !== undefined && { physicalId: res.physicalId }),
+      properties: res.properties ?? {},
+      attributes: { ...res.attributes },
+    };
+  }
   for (const [lid, res] of Object.entries(state.resources ?? {})) {
     if (lid === excludedLogicalId) continue;
     // state.json is unchecked: a sibling with no type (not only null) must not enter the map.

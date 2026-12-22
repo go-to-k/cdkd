@@ -6,17 +6,20 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
  * redacted address, through the real `EC2Provider`, over a mocked EC2.
  */
 
-vi.mock('../../../src/cli/commands/drift/revert-verify.js', () => ({
-  verifyRevertedStack: vi.fn(async () => ({ notApplied: 0, unverified: 0 })),
-}));
-
+vi.mock('../../../src/cli/commands/drift/revert-verify.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/cli/commands/drift/revert-verify.js')>();
+  const verify: typeof actual.verifyRevertedStack = (stack, region, reverted, redetect, logger) =>
+    actual.verifyRevertedStack(stack, region, reverted, redetect, logger, []);
+  return { ...actual, verifyRevertedStack: verify };
+});
+const secretsManager = vi.hoisted(() => ({ send: async () => ({ SecretString: '198.51.100.7/32' }) }));
 const mockEc2Send = vi.hoisted(() => vi.fn());
 const lines = vi.hoisted((): string[] => []);
 const saveState = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../src/utils/logger.js', () => {
   const log = (...args: unknown[]): void => void lines.push(args.map(String).join(' '));
-  const logger = { setLevel: () => {}, debug: log, info: log, warn: log, error: log };
+  const logger = { setLevel: () => {}, getLevel: () => 'info', debug: log, info: log, warn: log, error: log };
   return {
     reserveStdoutForPayload: () => {},
     getLogger: () => ({ ...logger, child: () => logger }),
@@ -26,10 +29,10 @@ vi.mock('../../../src/cli/config-loader.js', () => ({
   resolveStateBucketWithDefault: vi.fn(async () => 'test-bucket'),
 }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  AwsClients: vi.fn(() => ({ s3: {}, ec2: { send: mockEc2Send }, destroy: vi.fn() })),
+  AwsClients: vi.fn(() => ({ s3: {}, secretsManager, ec2: { send: mockEc2Send }, destroy: vi.fn() })),
   setAwsClients: vi.fn(),
   runWithStackAwsClients: (_clients: unknown, fn: () => unknown) => fn(),
-  getAwsClients: () => ({ ec2: { send: mockEc2Send }, ec2SingleSend: { send: mockEc2Send } }),
+  getAwsClients: () => ({ secretsManager, ec2: { send: mockEc2Send }, ec2SingleSend: { send: mockEc2Send } }),
 }));
 const mockGetState = vi.hoisted(() => vi.fn());
 const listStacks = vi.hoisted(() => vi.fn());
@@ -274,21 +277,34 @@ describe('a rule someone added on the same protocol and port', () => {
     mockGetState.mockResolvedValue({ state: record([INLINE], HIDDEN, id), etag: '"e"' });
   };
 
-  it('is reported and reverted when the rule id tells it from the sibling', async () => {
+  it('is reported, and kept by --revert, when the rule id tells it from the sibling', async () => {
     use(RULE_ID);
     const report = await drift();
     expect(report.code).toBe(1);
     expect(report.text).toContain(ADDED.cidr);
     expect(report.text).not.toContain(SECRET);
+    const revert = await drift('--revert', '--yes');
+    expect(revoked).toEqual([]);
+    expect(authorized).toEqual([]);
+    expect(revert.code).toBe(2);
+    expect(revert.text).toContain('so it was kept');
+    expect(revert.text).not.toContain(SECRET);
+  });
+
+  it('is dropped from an older baseline by a save, and still not revoked', async () => {
+    mockGetState.mockResolvedValue({ state: record([INLINE, ADDED], HIDDEN, RULE_ID), etag: '"e"' });
+    expect((await drift()).code).toBe(0);
+    live = [INLINE, SIBLING, ADDED, { id: 'sgr-0d', port: 8443, cidr: '192.0.2.9/32' }];
     await drift('--revert', '--yes');
-    expect(revoked).toEqual([ADDED.cidr]);
+    expect(revoked).toEqual(['192.0.2.9/32']);
   });
 
   it('is not stored by --accept, which says so', async () => {
     use(RULE_ID);
     const { text } = await drift('--accept', '--yes');
     expect(text).toContain('was NOT recorded');
-    expect(JSON.stringify(saveState.mock.calls)).not.toContain(ADDED.cidr);
+    expect(text).toContain('0 resource(s) accepted');
+    expect(saveState).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -354,5 +370,145 @@ describe('AWS calls', () => {
       expect(names().filter((n) => n === 'DescribeSecurityGroupRulesCommand')).toHaveLength(calls);
       expect(JSON.stringify(bag).includes(SECRET)).toBe(group !== GROUP);
     }
+  });
+});
+
+describe('reading the group', () => {
+  const read = (sibling: Record<string, unknown>, context: Record<string, unknown> = {}) =>
+    new EC2Provider().readCurrentState!(GROUP, 'Group', 'AWS::EC2::SecurityGroup', {}, {
+      siblings: {
+        Rule: {
+          resourceType: 'AWS::EC2::SecurityGroupIngress',
+          physicalId: RULE_ID,
+          properties: { ...cfn(SIBLING), CidrIp: HIDDEN, GroupId: GROUP },
+          attributes: { Id: RULE_ID },
+          ...sibling,
+        },
+      },
+      ...context,
+    } as never) as Promise<Record<string, unknown>>;
+  const moved: Live = { ...SIBLING, port: 9443 };
+
+  it('leaves out a sibling moved to another port, found by id or not', async () => {
+    live = [INLINE, moved];
+    expect(JSON.stringify(await read({}))).not.toContain(SECRET);
+    for (const context of [{ afterOwnWrite: true }, {}]) {
+      const bag = await read({ attributes: {} }, { ...context, previousBaseline: { SecurityGroupIngress: [cfn(INLINE)] } });
+      expect(bag['SecurityGroupIngress']).toEqual([cfn(INLINE)]);
+    }
+  });
+
+  it('does not trust an id whose rule changed after the group was read', async () => {
+    live = [INLINE, SIBLING];
+    mockEc2Send.mockImplementation(async (cmd: Parameters<typeof ec2>[0]) => {
+      const answer = await ec2(cmd);
+      if (cmd.constructor.name === 'DescribeSecurityGroupsCommand') {
+        live = [INLINE, { ...SIBLING, cidr: OLD_SECRET }];
+      }
+      return answer;
+    });
+    expect(JSON.stringify(await read({}))).not.toMatch(/198\.51\.100\./);
+  });
+
+  it('is not limited by a rule that hides its group and is on another one', async () => {
+    lines.length = 0;
+    live = [INLINE, ADDED];
+    const elsewhere = { properties: { ...cfn(SIBLING), CidrIp: HIDDEN, GroupId: HIDDEN } };
+    expect((await read(elsewhere))['SecurityGroupIngress']).toEqual([INLINE, ADDED].map(cfn));
+    expect(lines.join('\n')).not.toContain('is not compared or recorded');
+  });
+});
+
+describe('the redacted rule itself', () => {
+  const REFERENCE = '{{resolve:secretsmanager:s:SecretString}}';
+  const use = (cidr: string, extra: Partial<ResourceState> = {}): void => {
+    const provider = new EC2Provider();
+    providerOf.mockImplementation(() => provider);
+    mockGetState.mockImplementation(async () => {
+      const state = record([INLINE], cidr, RULE_ID);
+      Object.assign(state.resources['Rule']!, extra);
+      return { state, etag: '"e"' };
+    });
+  };
+
+  it.each([
+    ['a reference', REFERENCE, {}],
+    ['a marked mask', HIDDEN, { noEchoLeaves: [['CidrIp']] }],
+  ])('is compared by its rule id when it holds %s', async (_label, cidr, extra) => {
+    use(cidr, extra as Partial<ResourceState>);
+    live = [INLINE, SIBLING];
+    const clean = await drift();
+    expect(clean.text).not.toContain('unknown');
+    expect(clean.code).toBe(0);
+    live = [INLINE, { ...SIBLING, port: 9443 }];
+    const changed = await drift();
+    expect(changed.code).toBe(1);
+    expect(changed.text).toContain('9443');
+    expect(clean.text + changed.text).not.toContain(SECRET);
+  });
+
+  it('reports a changed address without either value', async () => {
+    use(REFERENCE);
+    live = [INLINE, { ...SIBLING, cidr: OLD_SECRET }];
+    const { code, text } = await drift();
+    expect(code).toBe(1);
+    expect(text).not.toMatch(/198\.51\.100\./);
+  });
+
+  it('stays unknown when its mask is not marked', async () => {
+    use(HIDDEN);
+    live = [INLINE, SIBLING];
+    const { code } = await drift();
+    expect(code).toBe(2);
+  });
+});
+
+describe('a rule the state keeps only as an orphan', () => {
+  it('is not printed, stored or revoked', async () => {
+    live = [INLINE, SIBLING, { id: 'sgr-0d', port: 8443, cidr: '192.0.2.9/32' }];
+    mockGetState.mockImplementation(async () => {
+      const state = record([INLINE], HIDDEN, undefined);
+      const { Group, Rule } = state.resources;
+      const orphans = [{ logicalId: 'Rule', orphanedAt: 0, state: Rule! }];
+      return { state: { ...state, resources: { Group: Group! }, orphans }, etag: '"e"' };
+    });
+    for (const flags of [[], ['--accept', '--yes'], ['--revert', '--yes']]) {
+      expect((await drift(...flags)).text).not.toContain(SECRET);
+    }
+    expect(revoked).toEqual(['192.0.2.9/32']);
+    expect(JSON.stringify(saveState.mock.calls)).not.toContain(SECRET);
+  });
+});
+
+describe('a property an earlier deploy left unsettled', () => {
+  it('is compared without the member of the redacted sibling', async () => {
+    const topic = 'arn:aws:sns:us-east-1:123456789012:t';
+    const own = { Protocol: 'email', Endpoint: 'ops@example.com' };
+    const endpoint = 'https://secret.example.com';
+    providerOf.mockReturnValue({
+      readCurrentState: async (_p: string, _l: string, type: string, props: unknown) =>
+        type === 'AWS::SNS::Topic'
+          ? { Subscription: [own, { Protocol: 'https', Endpoint: endpoint }] }
+          : props,
+    });
+    const state = record([], HIDDEN, undefined);
+    state.resources = {
+      Topic: {
+        physicalId: topic,
+        resourceType: 'AWS::SNS::Topic',
+        properties: { Subscription: [own] },
+        observedProperties: { Subscription: [own] },
+        unsettledProperties: ['Subscription'],
+      },
+      Sub: {
+        physicalId: `${topic}:1`,
+        resourceType: 'AWS::SNS::Subscription',
+        properties: { TopicArn: topic, Protocol: 'https', Endpoint: HIDDEN },
+      },
+    } as unknown as StackState['resources'];
+    mockGetState.mockImplementation(async () => ({ state, etag: '"etag-1"' }));
+    const { code, text } = await drift();
+    expect(text).not.toContain(endpoint);
+    expect(code).toBe(0);
   });
 });

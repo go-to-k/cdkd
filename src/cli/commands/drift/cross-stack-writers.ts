@@ -5,6 +5,7 @@ import { injectiveKey, producerRecordKey } from '../../../state/record-keys.js';
 import type { S3StateBackend, StackStateRef } from '../../../state/s3-state-backend.js';
 import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
+import { droppedRedactedSiblings } from '../../../deployment/sibling-redacted-baselines.js';
 
 export type WriterRecord = NonNullable<ReadCurrentStateContext['siblings']>[string];
 
@@ -51,7 +52,9 @@ export type CrossStackWriterLoader = (
   state: Pick<StackState, 'resources'>
 ) => Promise<CrossStackWriters>;
 
-type Loaded = { ok: true; resources: Record<string, unknown> } | { ok: false };
+type Loaded =
+  | { ok: true; resources: Record<string, unknown>; dropped?: Record<string, unknown> }
+  | { ok: false };
 
 export function createCrossStackWriterLoader(
   stateBackend: Pick<S3StateBackend, 'getState'>,
@@ -67,7 +70,11 @@ export function createCrossStackWriterLoader(
           const resources: unknown = result?.state?.resources;
           if (result === null || result === undefined) return { ok: true, resources: {} };
           return typeof resources === 'object' && resources !== null && !Array.isArray(resources)
-            ? { ok: true, resources: resources as Record<string, unknown> }
+            ? {
+                ok: true,
+                resources: resources as Record<string, unknown>,
+                dropped: droppedRedactedSiblings(result.state),
+              }
             : { ok: false };
         },
         (): Loaded => ({ ok: false })
@@ -107,7 +114,7 @@ export function createCrossStackWriterLoader(
         continue;
       }
       let damaged = false;
-      for (const [lid, res] of Object.entries(rec.resources)) {
+      for (const [lid, res] of Object.entries({ ...rec.resources, ...rec.dropped })) {
         if (!isReadableResourceEntry(res)) {
           damaged = true;
           continue;
@@ -124,4 +131,19 @@ export function createCrossStackWriterLoader(
     }
     return { siblings, unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort() };
   };
+}
+
+/** For a command that did not list the stacks yet: lists them only when a record needs it. */
+export async function loadCrossStackWriters(
+  stateBackend: Pick<S3StateBackend, 'getState' | 'listStacks'>,
+  stackName: string,
+  region: string,
+  state: Pick<StackState, 'resources'>
+): Promise<CrossStackWriters> {
+  const holdsParent = Object.values(state.resources ?? {}).some(
+    (r) => isReadableResourceEntry(r) && isWritableParentType((r as ResourceState).resourceType)
+  );
+  if (!holdsParent) return NO_CROSS_STACK_WRITERS;
+  const refs = await stateBackend.listStacks();
+  return createCrossStackWriterLoader(stateBackend, refs)(stackName, region, state);
 }
