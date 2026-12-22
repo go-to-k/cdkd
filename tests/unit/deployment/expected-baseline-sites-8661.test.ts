@@ -325,6 +325,39 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(await captured([statement('arn'), { ...literal, Principal: { Service: 's', AWS: '*' } }])).not.toEqual([]);
     expect(await captured([statement('arn', { Condition: {} }), literal])).not.toEqual([]);
     expect(await captured([...clean, statement('*')])).not.toEqual([]);
+    expect(await captured([statement(['arn', '*']), literal])).not.toEqual([]);
+    expect(await captured([statement('*'), statement('arn')])).not.toEqual([]);
+  });
+
+  it.each([
+    ['a scalar principal', { Statement: { Effect: 'Allow', Principal: { AWS: { Ref: 'R' } }, Action: 'a', Resource: '*' } },
+      { Statement: { Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' } }, false],
+    ['a bare account id', { Statement: [{ Effect: 'Allow', Principal: { AWS: '123456789012' }, Action: 'a', Resource: { Ref: 'R' } }] },
+      { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn:aws:iam::123456789012:root' }, Action: 'a', Resource: 'q' }] }, true],
+    ['two pairs of alike statements',
+      { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: { Ref: `R${i}` } }, Action, Resource: '*' })) },
+      { Statement: ['s', 's', 'r', 'r'].map((Action, i) => ({ Effect: 'Allow', Principal: { AWS: `arn${i}` }, Action, Resource: '*' })) }, true],
+  ])('a policy with an unresolved reference: %s', async (_n, declared, live, isClean) => {
+    const rec = (extra: Partial<ResourceState> = {}) =>
+      record({ PolicyDocument: declared, Queues: ['q'] }, { resourceType: 'AWS::SQS::QueuePolicy', ...extra });
+    const read = { PolicyDocument: live, Queues: ['q'] };
+    const out = await baselineHoldingExpected({ logicalId: ID, record: rec(), read, provider: provider(() => read) });
+    expect((await driftPaths(rec({ observedProperties: out.baseline }), read)).length === 0).toBe(isClean);
+  });
+
+  it('pairs a long list of alike items without repeating the work per item', async () => {
+    const rules = (group: (i: number) => unknown) =>
+      Array.from({ length: 400 }, (_, i) => ({ Port: 443, Group: group(i) }));
+    const read = { L: rules((i) => `g${i}`) };
+    const started = performance.now();
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ L: rules((i) => ({ Ref: `G${i}` })) }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+    expect(performance.now() - started).toBeLessThan(4000);
   });
 
   it("a document the template submits without `Version` keeps the service's 2008-10-17", async () => {

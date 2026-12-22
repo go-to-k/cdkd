@@ -487,7 +487,7 @@ function positionsWithoutReadback(
   const isSecretReference = secretReferenceTest();
   const out: NoEchoCoordinate[] = [
     ...(observedMaskedLeavesOf({ observedMaskedLeaves: previous }) ?? []),
-    ...prior.flatMap((record) => observedMaskedLeavesOf(record) ?? []),
+    ...prior.flatMap((record) => leavesInOrderOf(properties, record, isSecretReference)),
   ].filter((coordinate) => isOffTemplateByProperties(properties, coordinate));
   for (const record of prior) {
     if (!isPlainObject(record.properties)) continue;
@@ -519,9 +519,11 @@ export function leavesInOrderOf(
   const ordered = record.observedProperties ?? record.properties ?? {};
   return (observedMaskedLeavesOf(record) ?? []).flatMap((coordinate) => {
     const kept = [...coordinate];
-    if (!kept.some((segment) => typeof segment === 'number')) return [kept];
-    const at = readbackPathOf(bag, ordered, kept, isSecretReference);
-    if (at === undefined) return [kept];
+    const listed = kept.findLastIndex((segment) => typeof segment === 'number') + 1;
+    if (listed === 0) return [kept];
+    const item = readbackPathOf(bag, ordered, kept.slice(0, listed), isSecretReference);
+    if (item === undefined) return [kept];
+    const at = [...item, ...kept.slice(listed)];
     return record.observedProperties === undefined ? [kept, at] : [at];
   });
 }

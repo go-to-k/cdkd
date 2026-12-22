@@ -114,6 +114,8 @@ export function priorUnderKeysOf<T extends object>(
     const spelled = renamed(bag, other, name);
     if (spelled === bag) continue;
     next = { ...next, properties: spelled };
+    const snapshot = next['observedProperties'];
+    if (isBag(snapshot)) next['observedProperties'] = renamed(snapshot, other, name);
     for (const field of ['noEchoLeaves', 'observedMaskedLeaves']) {
       if (next[field] !== undefined) next[field] = repointed(next[field], other, name);
     }

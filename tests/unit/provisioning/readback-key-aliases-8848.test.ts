@@ -517,6 +517,32 @@ describe('a kept secret in a list AWS returns in another order', () => {
     expect(rec.observedMaskedLeaves).toContainEqual(['Columns', 1, 'Comment']);
   });
 
+  it('after the template and AWS both reorder the list', () => {
+    const next = withOffTemplateEchoesMasked(
+      record({ Columns: [{ Name: 'b' }, { Name: 'a' }] }),
+      {},
+      new Set(),
+      [listed(snapshot)]
+    );
+    expect(next.observedMaskedLeaves).toEqual([['Columns', 1, 'Comment']]);
+  });
+
+  it('after the template also switches the key spelling', () => {
+    const next = withOffTemplateEchoesMasked(
+      record({ [EXTENDED]: { Columns: [{ Name: 'b' }, { Name: 'a' }] } }),
+      {},
+      new Set(),
+      [
+        {
+          properties: { [LEGACY]: properties },
+          observedProperties: { [LEGACY]: snapshot },
+          observedMaskedLeaves: [[LEGACY, 'Columns', 0, 'Comment']],
+        },
+      ]
+    );
+    expect(next.observedMaskedLeaves).toEqual([[EXTENDED, 'Columns', 1, 'Comment']]);
+  });
+
   it('by state refresh-observed', async () => {
     const saved: string[] = [];
     await refreshObservedForStack(
