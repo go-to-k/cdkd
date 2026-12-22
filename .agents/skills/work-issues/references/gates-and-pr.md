@@ -43,8 +43,7 @@ number per decision (Policy 3).
 
 All green, then commit. The PR TITLE is release-please's subject: a
 `fix:` / `feat:` one with no `src/**` change is refused in CI (#2717). Push, open the PR from
-`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence and NO `--label` (the workflow copies the issue's; #6108,
-#6255), then STOP: the CI wait (`ship.md`'s poll) is
+`--body-file "$SCRATCHPAD/pr<issue>-body.md"`, never `/tmp` (#7417), with one `Closes #<n>` LINE per issue (`Closes #A, #B` closes only #A), a `Class-closure-test:` line for a recurrence and NO `--label` (the workflow copies the issue's; #6108), then STOP: the CI wait (`ship.md`'s poll) is
 the parent's or a probe lane's.
 A `gh pr merge` refused over a PEER's (unattributed or stale) sentinel is never
 routed around: BACKGROUND-poll a LIVE hunt until the files the refusal NAMES

@@ -63,8 +63,8 @@ A lane's `Agent` call goes in
 a LATER message, after the read-back below: sent beside a refused post, two
 lanes launched briefed "claim posted" (#5637). Before it, `git worktree list`
 and this run's claims show no live tree or branch on that slice already.
-A tests- or scripts-only fix runs every grep below too: #5889 and #5890 missed
-a suite and two `.claude/rules` files their fixes made false.
+A tests- or scripts-only fix runs every grep below too: such a fix can make a
+suite or a `.claude/rules` file false (#5889).
 **`<files>` is every file the lane will EDIT, and the lane is dispatched with
 that list**: beside the fix, its unit test and (user-visible) its
 `changelog.d/entries/` file, each EXISTING suite whose
@@ -115,7 +115,7 @@ sent off its CFn path (its own command, a renamed field) adds its
 command is sent more than once per resource (#5630); and the
 type's `docs/cli-deploy.md` wait-table row plus any `docs/cli-deploy-waits.md`
 section or destroy row and `docs/wait-modes.md` `--no-wait` bullet for it, as a
-newly sent member may need a wait (providers.md rule 5; #5719, #5780); a
+newly sent member may need a wait (providers.md rule 5); a
 `StateSchemaVersion` bump adds its `schema-v<N>-to-v<N+1>-migration` fixture, a
 merge gate (#6198); a file
 MOVE or split adds EVERY hit of `grep -rln

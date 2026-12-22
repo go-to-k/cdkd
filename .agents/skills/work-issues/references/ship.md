@@ -58,7 +58,7 @@ normalize, #6852); the parent appends them per `/run-integ` step 11 (normalize,
 commit) after its own push (#6610) —
 names only fixtures `ls tests/integration/` lists in the PR's OWN repo, PASTES `/run-integ` step 5's block
 with its `<region>` / `<bucket>` filled — PASTES, never names
-(#5150, #6852, #7538) —
+(#5150) —
 for the runner to run AS WRITTEN and UNWRAPPED in ONE launch call per fixture (its `wait` works only in the
 shell that ran the `&`), never step 5's SET loop (zsh leaves `set -- $p` unsplit;
 the brief QUOTES this ban, #6438) under the budget the PARENT computed with that block, named per
@@ -85,7 +85,7 @@ brief still out for the fixture (a lock exists only once a deploy starts: two
 runners got `route53` at once, #7683 batch 9), runs `/run-integ` step 4's live-lock check and lists
 open PRs touching each fixture: a held one gets a lock watcher, not a runner
 (#5190). An open peer PR changing `src/` the lane's new arm RELIES ON or exercises
-merges first, and the lane rebases before its integ (#6673; #6872's arm needed #6857). The PARENT Monitors those PIDs (`timeout_ms` 1800000,
+merges first, and the lane rebases before its integ (#6673). The PARENT Monitors those PIDs (`timeout_ms` 1800000,
 re-armed on expiry; in `bash -c`: zsh won't split `$pids`),
 read only from each line's `pid=` field (`grep -oE 'pid=[0-9]+'`),
 `SendMessage`s the runner as each exits, and alarms when no PID has run for 15
@@ -164,7 +164,7 @@ git rebase origin/main   # its OWN call, then `git status`: at most one conflict
 - **The integ ledger is the exception**: its rows record real-AWS RUNS, so
   upstream-whole drops this lane's row. GitHub ignores its `merge=union`, so
   a `main` row for the SAME or a name-ADJACENT fixture re-CONFLICTS the PR,
-  as does a peer's `docs/cli-flag-coverage.md` regen (#7328-#7335): rebase
+  as does a peer's `docs/cli-flag-coverage.md` regen (#7328): rebase
   locally, normalize (Merge).
   Once every other pre-merge step (Merge's up-to-date suite too) is done
   and the post-rebase push leaves `git status --porcelain` empty, arm
