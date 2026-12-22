@@ -283,6 +283,15 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     // go-to-k/cdkd#4583: the key id CreateAccessKey returned, while no cleanup
     // has deleted that key. Only the id is ever marked, never the secret.
     let leftBehindKeyId: string | undefined;
+    // A failed create's cleanup runs past --resource-timeout.
+    const deleteMintedKey = (id: string): Promise<void> =>
+      continueAfterDeadline(async () => {
+        await this.iamClient.send(
+          new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: id })
+        );
+        retractCreatedResource(logicalId, resourceType, id);
+        leftBehindKeyId = undefined;
+      });
     try {
       const createClient = await this.createClient.get();
       const response = await createClient.send(new CreateAccessKeyCommand({ UserName: userName }));
@@ -297,14 +306,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         // hits the 2-keys-per-user quota with a key cdkd never recorded.
         if (accessKeyId) {
           try {
-            // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
-            await continueAfterDeadline(async () => {
-              await this.iamClient.send(
-                new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
-              );
-              retractCreatedResource(logicalId, resourceType, accessKeyId);
-              leftBehindKeyId = undefined;
-            });
+            await deleteMintedKey(accessKeyId);
           } catch (cleanupError) {
             const lead = `Failed to clean up IAM access key ${logicalId} (${v(accessKeyId)}) minted by a partial CreateAccessKey response`;
             log.warn(
@@ -326,17 +328,10 @@ export class IAMAccessKeyProvider implements ResourceProvider {
           );
         } catch (innerError) {
           try {
-            // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
-            await continueAfterDeadline(async () => {
-              await this.iamClient.send(
-                new DeleteAccessKeyCommand({ UserName: userName, AccessKeyId: accessKeyId })
-              );
-              retractCreatedResource(logicalId, resourceType, accessKeyId);
-              leftBehindKeyId = undefined;
-              log.debug(
-                `Cleaned up partially-created IAM access key ${logicalId} (${v(accessKeyId)}) after status wiring failure`
-              );
-            });
+            await deleteMintedKey(accessKeyId);
+            log.debug(
+              `Cleaned up partially-created IAM access key ${logicalId} (${v(accessKeyId)}) after status wiring failure`
+            );
           } catch (cleanupError) {
             const lead = `Failed to clean up partially-created IAM access key ${logicalId} (${v(accessKeyId)})`;
             log.warn(
@@ -396,9 +391,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         noEchoAttributeNames: createOnlyCredentialAttributesOf('AWS::IAM::AccessKey'),
       };
     } catch (error) {
-      // Still under the user lock: whatever appeared since `baseline` did so
-      // during THIS attempt, and no sibling create could have run inside it.
-      // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+      // Under the user lock, whatever appeared since `baseline` is THIS attempt's; the cleanup
+      // runs past --resource-timeout.
       const reconciled = await continueAfterDeadline(() =>
         this.deleteOrphanFromFailedAttempt(userName, logicalId, baseline, attemptStartMs, log)
       );
