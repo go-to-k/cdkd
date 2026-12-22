@@ -1,5 +1,5 @@
 /**
- * DynamoDB and Secrets Manager tag reads lag a separate tag call, so a stale first answer must not
+ * DynamoDB and Secrets Manager tag reads lag a separate tag call: a stale first answer must not
  * become the drift baseline.
  */
 import { memberReadFailure } from './settle-after-own-write.js';

@@ -49,10 +49,6 @@ import { replicaTeardownPlan } from './delete-replicas.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
-/**
- * Order matters: protection check, replica removal, DeleteTable. NotFound is success only if the
- * client region matches the state region.
- */
 export async function deleteResource(
   this: DynamoDBGlobalTableProvider,
   logicalId: string,
@@ -79,7 +75,7 @@ export async function deleteResource(
     );
   } catch (error) {
     if (progress.stripped) markDeleteStarted(error);
-    // Defaults to failed so an unknown outcome retains the flip record.
+    // Defaults to 'failed' so an unknown outcome retains the flip record.
     let outcome: ProtectionCompensationOutcome = 'failed';
     try {
       outcome = await compensateRemovedDeletionProtection({
@@ -103,8 +99,6 @@ export async function deleteResource(
       // A throwing logger must not replace the delete error.
     }
     {
-      // Keep the flip record if the re-enable failed: it is still owed, and a later delete must be
-      // able to retry it.
       if (isTerminalDeleteFailure(error) && outcome !== 'failed') {
         this.protectionFlips.release(deleteBudgetKey(physicalId, context?.expectedRegion));
       }
@@ -123,15 +117,14 @@ export async function deleteGlobalTableResource(
   progress: DeleteProgress,
   properties?: Record<string, unknown>
 ): Promise<void> {
-  // The table name can be secret-derived; mask it as a value too.
   const deleteMask: SecretMasker = context?.maskSecrets ?? ((text: string) => text);
   const deleteLog = createMaskedLogSinks(this.logger, deleteMask);
   const loopLogger = maskedLogger(this.logger, context?.maskSecrets, physicalId);
   const shownTable = deleteMask(physicalId);
   this.logger.debug(deleteMask(`Deleting DynamoDB GlobalTable ${logicalId}: ${shownTable}`));
 
-  // One time budget for every wait below; acquire it before the first call so the protection-flip
-  // wait is clamped too.
+  // Acquire the shared delete budget before the first call so the protection-flip wait is clamped
+  // too.
   const budget = this.deleteBudgets.acquire(
     deleteBudgetKey(physicalId, context?.expectedRegion),
     resolveDynamoDbDeleteBudgetMs('AWS::DynamoDB::GlobalTable'),
@@ -142,8 +135,6 @@ export async function deleteGlobalTableResource(
   let beforeFlipId: string | undefined;
   if (context?.removeProtection === true) {
     try {
-      // Restore protection only if this run turned it off; observe it from AWS before flipping,
-      // since state can be stale.
       let observedProtectionOn = false;
       try {
         const before = await this.dynamoDBClient.send(
@@ -232,8 +223,6 @@ export async function deleteGlobalTableResource(
       new DescribeTableCommand({ TableName: physicalId })
     );
     const replicas = describe.Table?.Replicas ?? [];
-    // Take index names from AWS: state can be stale, and an orphaned scalable target is findable
-    // only by the real index name.
     preDeleteTable = describe.Table;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
       flip.flippedOffByThisRun = false;
@@ -246,8 +235,8 @@ export async function deleteGlobalTableResource(
         )
       );
     }
-    // Refuse before the first write if any copy is protected, or other replicas are stripped
-    // before the delete is refused.
+    // Refuse before the first write if any copy is protected, or replicas get stripped before the
+    // delete is refused.
     if (context?.removeProtection !== true) {
       const protectedRegions = await this.protectedRegionsBeforeDelete(
         physicalId,
@@ -276,8 +265,6 @@ export async function deleteGlobalTableResource(
     const tableIndexNames = (describe.Table?.GlobalSecondaryIndexes ?? [])
       .map((gsi) => gsi.IndexName)
       .filter((name): name is string => typeof name === 'string');
-    // A multi-Region strong consistency table refuses a lone replica's removal; drop every replica
-    // and witness in one call.
     const plan = replicaTeardownPlan(describe.Table, currentRegion);
     if (plan.batched) {
       await this.dropAllReplicasAtOnce({
@@ -312,7 +299,7 @@ export async function deleteGlobalTableResource(
         await this.applyAutoScalingDiff(
           physicalId,
           'dynamodb:table:ReadCapacityUnits',
-          {} /* placeholder; any non-undefined old settings forces teardown */,
+          {} /* Placeholder: any non-undefined old settings forces teardown. */,
           undefined,
           this.getRegionalAutoScalingClient(region),
           undefined,
@@ -335,7 +322,6 @@ export async function deleteGlobalTableResource(
             progress
           );
         }
-        // go-to-k/cdkd#8837: no replica drop past --resource-timeout.
         throwIfDeadlineExpired();
         await this.dropReplicaForDelete(
           physicalId,
@@ -355,8 +341,6 @@ export async function deleteGlobalTableResource(
           context?.maskSecrets
         );
         droppedReplicaRegions.add(region);
-        // The teardown above covers only reads; the replica's write target also survives the
-        // replica and table.
         await this.deregisterRemovedReplicaScalableTargets(physicalId, region, {
           budget,
           maskSecrets: deleteMask,
@@ -446,8 +430,6 @@ export async function deleteGlobalTableResource(
         ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
       });
     }
-    // Auto scaling can put an index into UPDATING after the settled check, so DeleteTable must
-    // also retry that refusal.
     await deleteTableWithIndexBusyRetry({
       logicalId,
       physicalId,
@@ -457,7 +439,6 @@ export async function deleteGlobalTableResource(
       logger: loopLogger,
       deleteTable: async () => {
         await this.dynamoDBClient.send(new DeleteTableCommand({ TableName: physicalId }));
-        // AWS accepted the delete: a later throw must not turn protection back on.
         flip.deleteAccepted = true;
       },
       reArm: () =>
@@ -498,7 +479,7 @@ export async function deleteGlobalTableResource(
       context?.maskSecrets
     );
     // Dropped replicas stay DELETING for minutes after the source stops listing them; wait so
-    // dependents are not deleted under a live copy.
+    // dependents aren't deleted under a live copy.
     await Promise.all(
       [...droppedReplicaRegions].map((region) =>
         waitForGoneAfterDelete({
@@ -560,7 +541,7 @@ export async function deleteGlobalTableResource(
       }
       throw error;
     }
-    // Do not release the delete budget on a throw: a re-entered delete() must keep spending it.
+    // Don't release the delete budget on a throw: a re-entered delete() must keep spending it.
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapDeleteError(
       deleteLog,

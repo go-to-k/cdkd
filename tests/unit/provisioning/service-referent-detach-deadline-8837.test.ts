@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#8837 round 2: a deadline stop while the kept ECS services are
- * detached from a target group ends the target group's delete. Before, the
- * catch warned "Could not detach" and returned 0, so the delete went on after
- * the deadline.
- */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
 const detach = vi.hoisted(() => ({ fn: vi.fn() }));

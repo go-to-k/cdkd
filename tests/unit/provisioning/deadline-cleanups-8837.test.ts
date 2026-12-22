@@ -1,12 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: a failed create's cleanup runs on past the per-resource
-// deadline (`--resource-timeout`). Each row drives the real `create()`: the
-// resource is made, the step after it fails only once the deadline has fired,
-// and the cleanup's delete still goes out. Where the cleanup waits or retries,
-// the row scripts AWS so it has to. Cloud Control's remnant delete is covered
-// by `cloud-control-remnant-deadline-8837.test.ts`.
-
 const { send, waitUntilInstanceRunning } = vi.hoisted(() => ({
   send: vi.fn(),
   waitUntilInstanceRunning: vi.fn(),
@@ -64,13 +57,11 @@ const FAIL_AT_MS = 700_000;
 
 let fired = false;
 
-/** The post-create step: rejects only after the deadline has fired. */
 const failsLate = (): Promise<never> =>
   new Promise((_resolve, reject) =>
     setTimeout(() => reject(new Error('post-create step failed')), FAIL_AT_MS)
   );
 
-/** Answers in turn, the last repeating; an `Error` is thrown, a function called. */
 function seq(...answers: unknown[]): () => unknown {
   let i = 0;
   return () => {
@@ -84,11 +75,9 @@ const named = (name: string): Error => Object.assign(new Error(name), { name });
 
 interface Row {
   name: string;
-  /** Command class name -> answer; anything else answers `{}`. */
   answers: () => Record<string, () => unknown>;
   create: () => Promise<unknown>;
   cleanup: string;
-  /** How many times the cleanup command goes out. */
   times: number;
 }
 
@@ -115,7 +104,6 @@ const rows: Row[] = [
         Table: { TableName: 't', TableStatus: 'ACTIVE', TableArn: 'arn:t', TableId: 'id-1' },
       }),
       UpdateContinuousBackupsCommand: seq(failsLate),
-      // A busy refusal first: the retry waits, past the expired deadline.
       DeleteTableCommand: seq(
         Object.assign(new Error('Cannot delete table while indexes are being created'), {
           name: 'ResourceInUseException',
@@ -142,7 +130,6 @@ const rows: Row[] = [
         CreateTableCommand: seq({ TableDescription: active }),
         DescribeTableCommand: seq(
           { Table: active },
-          // The cleanup's read finds another replica, which it drops first.
           { Table: { ...active, Replicas: [{ RegionName: 'eu-west-1' }] } },
           new TableNotFound({ message: 'gone', $metadata: {} })
         ),

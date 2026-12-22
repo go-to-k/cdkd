@@ -200,8 +200,7 @@ export class ElastiCacheProvider implements ResourceProvider {
 
   getClient(): ElastiCacheClient {
     if (!this.client) {
-      // Built together with the create client, so both capture the identity active at this one
-      // call.
+      // Build both clients in this one call so they capture the same active identity.
       this.client = new ElastiCacheClient({
         ...ambientClientDefaults(),
         ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -217,8 +216,8 @@ export class ElastiCacheProvider implements ResourceProvider {
   }
 
   /**
-   * Creates skip SDK 5xx retries: with no idempotency token, replaying a succeeded send fails
-   * "already exists" as if the name were someone else's.
+   * No SDK 5xx retry on creates: there is no idempotency token, so a replayed success fails
+   * "already exists".
    */
   getCreateClient(): ElastiCacheClient {
     this.getClient();
@@ -475,7 +474,7 @@ export class ElastiCacheProvider implements ResourceProvider {
   }
 
   /**
-   * DescribeCacheClusters has no SnapshotArns, SnapshotName or AZMode, and node zones cannot
+   * DescribeCacheClusters returns no SnapshotArns, SnapshotName or AZMode; node zones cannot
    * reveal AZMode.
    */
   getDriftUnknownPaths(resourceType: string): string[] {

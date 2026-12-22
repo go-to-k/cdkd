@@ -134,7 +134,7 @@ export async function createNamespace(
 }
 
 /**
- * Description '' is sent on purpose to clear it; removed Description or SOA TTL must be reset
+ * Description '' is sent on purpose to clear it; a removed Description or SOA TTL must be reset
  * explicitly since the change object merges.
  */
 export async function updateNamespace(

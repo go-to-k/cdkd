@@ -57,8 +57,8 @@ import {
 } from '../../../deployment/resource-deadline.js';
 
 /**
- * CloudFormation defaults `DesiredCount` to 1; the ECS API requires it for `REPLICA` and takes
- * none for `DAEMON`. Create only.
+ * Create only: CloudFormation defaults DesiredCount to 1; ECS requires it for REPLICA and takes
+ * none for DAEMON.
  */
 export function createDesiredCount(properties: Record<string, unknown>): number | undefined {
   const declared = properties['DesiredCount'];
@@ -66,7 +66,7 @@ export function createDesiredCount(properties: Record<string, unknown>): number 
   return properties['SchedulingStrategy'] === 'DAEMON' ? undefined : 1;
 }
 
-/** Must make no AWS call: a replacement runs this before deleting the old service. */
+/** Must make no AWS call: replacement runs it before deleting the old service. */
 export function serviceCreatePreflight(
   logicalId: string,
   resourceType: string,
@@ -226,8 +226,7 @@ export async function createService(
       reportCreatedResource(logicalId, resourceType, service.serviceArn);
     }
 
-    // Delete only on create, where state never records the service. On update the same delete
-    // would destroy a running, recorded service.
+    // Delete only on create: on update this would destroy a running, recorded service.
     try {
       await this.settleService(
         logicalId,
@@ -251,8 +250,8 @@ export async function createService(
         };
       }
       const aws = pasteableAwsCommand(log.mask);
-      // Keep the truthiness test: a non-string cluster withholds the command, while dropping
-      // `--cluster` would target the default cluster.
+      // Keep the truthiness test: dropping --cluster for a non-string cluster would target the
+      // default cluster.
       const cleanupCluster = properties['Cluster'] as string | undefined;
       const clusterArg = cleanupCluster ? aws` --cluster ${cleanupCluster}` : aws``;
       const listStopped = aws`aws ecs list-tasks${clusterArg} --desired-status STOPPED`;
@@ -267,7 +266,6 @@ export async function createService(
         );
       } else {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           const serviceArnNow = service.serviceArn;
           await continueAfterDeadline(async () => {
             await client.send(
@@ -340,8 +338,8 @@ export async function serviceNameHeld(
 }
 
 /**
- * The waiter's error message is JSON of every response, ARNs included; keep it out of the thrown
- * and persisted message.
+ * The waiter's message is JSON of every response, ARNs included; keep it out of the thrown and
+ * persisted message.
  */
 export function wrapWaiterResultError(
   this: ECSProvider,
@@ -362,8 +360,7 @@ export function wrapWaiterResultError(
     `the ServicesStable waiter ended in state ${state}${error.name && error.name !== 'Error' ? ` (${error.name})` : ''}.${verbosePointerTail()}`,
     { cause: error }
   );
-  // Keep the waiter's error name (`TimeoutError`): `isAmbiguousOutcomeError` and cause-chain walks
-  // read it.
+  // Keep the waiter's error name: isAmbiguousOutcomeError and cause-chain walks read it.
   reduced.name = error.name;
   return markRedactedCause(reduced);
 }
@@ -417,8 +414,8 @@ export async function settleService(
   }
   const waitSteady = async (signal?: AbortSignal): Promise<void> => {
     log.debug(`Waiting for ECS service ${logicalId} to reach steady state...`);
-    // The 600s floor is deliberate (a crash loop must not hold a deploy for 30m);
-    // `--resource-timeout` only raises it.
+    // The 600s floor is deliberate (a crash loop must not hold a deploy 30m); --resource-timeout
+    // only raises it.
     const maxWaitTime = Math.max(600, (resolvedResourceTimeoutMs('AWS::ECS::Service') ?? 0) / 1000);
     const client = this.getClient();
     const breakerVerdict = new AbortController();
@@ -457,10 +454,8 @@ export async function settleService(
       }
       throw this.wrapWaiterResultError(waiterError, logicalId, log);
     }
-    // The waiter can resolve on the same response that shows the requested deployment `FAILED`.
     if (failedRollout !== undefined) throw wrapBreakerFailedError(failedRollout);
-    // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns
-    // `COMPLETED`.
+    // The waiter can succeed seconds before the PRIMARY deployment's rolloutState turns COMPLETED.
     const rolloutDeadline = Date.now() + 120_000;
     let settledDeployment: Deployment | undefined;
     for (;;) {

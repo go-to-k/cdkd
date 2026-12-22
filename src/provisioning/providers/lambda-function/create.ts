@@ -286,8 +286,8 @@ export async function create(
     if (runtimeManagementConfig !== undefined) {
       await this.applyPostCreateConfig(
         async () => {
-          // PutRuntimeManagementConfig rejects a Pending function. Skip Managed Instances (settled
-          // above): this waiter never succeeds on it.
+          // PutRuntimeManagementConfig rejects a Pending function. Skip Managed Instances: this
+          // waiter never succeeds on it.
           if (capacityProviderConfig === undefined) {
             await waitUntilFunctionActiveV2(
               deadlineWaiterConfig({
@@ -322,8 +322,8 @@ export async function create(
       );
     }
 
-    // Do not wait for State=Active here (it slows deploys badly): consumers that reject a Pending
-    // function wait, some in the deploy engine through this note.
+    // Do not wait for State=Active here (slows deploys badly): consumers that reject a Pending
+    // function wait themselves, some via this note.
     if (response.State === 'Pending') {
       notePendingLambdaFunction(
         this.lambdaClient,
@@ -407,8 +407,8 @@ export async function applyPostCreateConfig(
     // Retry the delete: a still-Pending function answers ResourceConflictException and would be
     // orphaned.
     let cleanupFailure: AwsFailureText | undefined;
-    // go-to-k/cdkd#8837: no deadline check here: a failed create's cleanup
-    // runs on past the --resource-timeout (its sleep is kept going below).
+    // No deadline check: this cleanup must run past --resource-timeout, or the function is
+    // orphaned.
     for (let attempt = 0; attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS; attempt++) {
       try {
         await continueAfterDeadline(() =>
@@ -422,8 +422,6 @@ export async function applyPostCreateConfig(
         const deleteMessage = cleanupFailure.detail;
         if (!/currently in the following state|ResourceConflict/i.test(deleteMessage)) break;
         if (attempt < LAMBDA_CLEANUP_DELETE_MAX_ATTEMPTS - 1) {
-          // go-to-k/cdkd#8837: a cleanup that must finish, or the function
-          // is orphaned; the per-resource deadline does not stop it.
           await continueAfterDeadline(() =>
             deadlineSleep(this.cleanupDeleteRetryDelayMs * (attempt + 1))
           );

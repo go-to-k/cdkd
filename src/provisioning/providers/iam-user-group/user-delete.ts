@@ -40,8 +40,7 @@ export async function deleteUser(
       const readUser = async () => {
         const user = (await this.iamClient.send(new GetUserCommand({ UserName: physicalId }))).User;
         hadBoundary = user?.PermissionsBoundary !== undefined;
-        // IAM user names are case-insensitive and `GetUser` returns the stored spelling, so
-        // another case is the same user.
+        // IAM user names are case-insensitive and `GetUser` returns the stored spelling.
         return user?.UserName?.toLowerCase() === physicalId.toLowerCase() ? user.UserId : undefined;
       };
       await assertRecordedIdentity({
@@ -64,7 +63,6 @@ export async function deleteUser(
           physicalId
         );
         if (context?.failedCreateOrphan === true) {
-          // The name is left unmasked here; the caller's printing bag masks it.
           this.logger.info(
             safeMsg`  IAM user ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
           );

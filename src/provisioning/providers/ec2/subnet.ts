@@ -144,7 +144,7 @@ export async function prepareSubnetProperties(
   return prepared;
 }
 
-/** Must make no AWS call: a destroy-then-create replacement runs it before deleting the old subnet. */
+/** Must make no AWS call: replacement runs it before deleting the old subnet. */
 export function createSubnetPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -259,7 +259,6 @@ export async function createSubnet(
 
     const subnetId = response.Subnet!.SubnetId!;
     ec2IdsCreatedByThisProcess.add(subnetId);
-    // Report before the replay lookup and wiring.
     reportCreatedResource(logicalId, resourceType, subnetId);
     const subnetReplayWindow = replayedSendWindow(response, attemptStartMs);
     if (subnetReplayWindow !== undefined && orphanCidr !== undefined) {
@@ -287,8 +286,6 @@ export async function createSubnet(
 
       if (prepared['Ipv6CidrBlock'] !== undefined || inputs.ipv6PoolId !== undefined) {
         let associationId = response.Subnet?.Ipv6CidrBlockAssociationSet?.[0]?.AssociationId;
-        // CreateSubnet's response names a pool-allocated IPv6 block's association (state
-        // associating); the lookup is only a fallback.
         for (
           let attempt = 1;
           !associationId &&
@@ -355,7 +352,6 @@ export async function createSubnet(
       );
     } catch (innerError) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await this.ec2Client.send(new DeleteSubnetCommand({ SubnetId: subnetId }));
           retractCreatedResource(logicalId, resourceType, subnetId);
@@ -402,15 +398,15 @@ export async function createSubnet(
     );
     if (leftBehindId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, leftBehindId);
-      // Non-retryable for a pool-allocated subnet: no CIDR collides, so a retry would make another
-      // one.
+      // Non-retryable for a pool-allocated subnet: no CIDR collides, so a retry would make
+      // another.
       if (orphanCidr !== undefined && 'ipamPoolId' in orphanCidr) markNonRetryable(thrown);
     }
     throw thrown;
   }
 }
 
-/** Ipv6Native must stay last, after the `SUBNET_CREATE_ONLY_SENT` keys. */
+/** Ipv6Native must stay last, after the SUBNET_CREATE_ONLY_SENT keys. */
 export const SUBNET_IMMUTABLE_PROPERTIES: readonly ImmutableProperty[] = [
   ...SUBNET_CREATE_ONLY_SENT.map((key): ImmutableProperty => ({
     key,
@@ -524,8 +520,8 @@ async function updateSubnetInPlace(
       else prepared['Ipv6CidrBlock'] = previousProperties['Ipv6CidrBlock'];
     }
 
-    // CloudFormation keeps the live value when MapPublicIpOnLaunch is removed, so an absent
-    // desired value sends nothing.
+    // CloudFormation keeps the live MapPublicIpOnLaunch on removal, so an absent desired value
+    // sends nothing.
     const newMapPublicIp = coerceCfnBoolean(prepared['MapPublicIpOnLaunch']);
     const oldMapPublicIp = coerceCfnBoolean(previousProperties['MapPublicIpOnLaunch']);
     if (
@@ -610,7 +606,6 @@ async function updateSubnetInPlace(
         ? (declaredAaaa as boolean | undefined)
         : coerceCfnBoolean(prepared[attribute]);
     const restore = new Set<SubnetDetachAttribute>();
-    // What this update's own detach turned off and puts back (go-to-k/cdkd#8837).
     const restoreCleared = new Set<SubnetDetachAttribute>();
     let swapped = false;
     if (
@@ -627,8 +622,6 @@ async function updateSubnetInPlace(
         context?.markUnsettled
       );
       swapped = true;
-      // Restore cleared attributes only if a new block is attached and the template does not say
-      // false.
       for (const attribute of cleared) {
         if (attached && declaredDetachValue(attribute) !== false) {
           restore.add(attribute);
@@ -662,8 +655,8 @@ async function updateSubnetInPlace(
         (association) => association.Ipv6CidrBlockState?.State === 'associated'
       );
     }
-    // Resend a declared true that the live subnet holds off even if the record says true: a record
-    // can keep true over a skipped write.
+    // Resend a declared true the live subnet holds off: a record can keep true over a skipped
+    // write.
     const keptAssign =
       prepared['AssignIpv6AddressOnCreation'] !== properties['AssignIpv6AddressOnCreation'];
     const keptDns =
@@ -686,8 +679,8 @@ async function updateSubnetInPlace(
           AAAA_MEMBER
         ) !== true ||
           context?.unsettledProperties?.has('PrivateDnsNameOptionsOnLaunch') === true));
-    // A true write with no IPv6 block is skipped and recorded as false, so the next diff retries
-    // it; do not add a canonicalizer for this.
+    // A true write with no IPv6 block is skipped and recorded false so the next diff retries it;
+    // add no canonicalizer.
     let recorded = prepared;
     const skipOn = (key: string, value: unknown, member: string): void => {
       this.logger.warn(
@@ -736,11 +729,8 @@ async function updateSubnetInPlace(
         writeAaaaOn,
       ],
     ];
-    // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what its own
-    // detach turned off goes back on once the new block is attached, before
-    // any other write (a refusal of one must not strand the others off), every
-    // one of them past the deadline and a Ctrl-C too. The swap is whole then:
-    // Ctrl-C and the deadline stop here, before the other writes below.
+    // Restore cleared attributes before any other write, past the deadline and Ctrl-C, so a
+    // refusal cannot strand them off.
     const what = `Subnet ${logicalId} IPv6 block change`;
     if (restoreCleared.size > 0) {
       await finishCallerSwap(what, async () => {
@@ -774,7 +764,7 @@ async function updateSubnetInPlace(
 
     this.logger.debug(`Successfully updated Subnet ${logicalId}`);
 
-    // No attributes: a partial set would REPLACE the stored ones.
+    // No attributes: a partial set would replace the stored ones.
     return {
       physicalId,
       wasReplaced: false,

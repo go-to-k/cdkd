@@ -163,8 +163,8 @@ export async function deleteOnce(
 }
 
 /**
- * Late invocation logs can make Lambda recreate the group. Delete it again only if it has no
- * retention or KMS key; otherwise it is another owner's.
+ * Late invocation logs can make Lambda recreate the group. Delete again only if it has no
+ * retention or KMS key, else it is another owner's.
  */
 export async function deleteAgainIfLateLambdaLogsReturn(
   this: LogsLogGroupProvider,

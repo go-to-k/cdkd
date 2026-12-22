@@ -23,7 +23,7 @@ export const MANAGED_RULE_WAIT: Omit<ManagedRuleWait, 'sleep'> = {
 };
 
 /**
- * Never delete rules on the bus: they may be another owner's; only wait for AWS-managed rules to
+ * Never delete rules on the bus (they may be another owner's); only wait for AWS-managed rules to
  * disappear.
  */
 export async function deleteBusOnceManagedRulesClear(opts: {
@@ -43,7 +43,6 @@ export async function deleteBusOnceManagedRulesClear(opts: {
   const deadline = Date.now() + timeoutMs;
   const watch = startInterruptWatch(`EventBus ${logicalId} managed-rule wait`);
   let retriedEmptyListing = false;
-  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
   let lastRefusal: unknown;
   try {
     for (;;) {

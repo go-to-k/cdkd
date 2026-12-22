@@ -49,7 +49,7 @@ import {
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 
-/** Must make no AWS call: a replacement runs it before deleting the old gateway. */
+/** Must make no AWS call: replacement runs it before deleting the old gateway. */
 export function createInternetGatewayPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -139,10 +139,6 @@ export async function createInternetGateway(
   }
 }
 
-/**
- * `drift --revert` calls update() without replacement classification, so a create-only `VpcId`
- * change is refused here.
- */
 export async function updateTagsOnly(
   this: EC2Provider,
   logicalId: string,
@@ -218,8 +214,7 @@ export async function deleteInternetGateway(
   }
 }
 
-// EIP physicalId is `PublicIp|AllocationId`, the Cloud Control shape; existing state depends on
-// it.
+// EIP physicalId is `PublicIp|AllocationId` (Cloud Control shape); existing state depends on it.
 
 export function eipPhysicalId(
   this: EC2Provider,
@@ -276,7 +271,7 @@ export function wrapEipCreateError(
   );
 }
 
-/** Must make no AWS call: a replacement runs it before deleting the old address. */
+/** Must make no AWS call: replacement runs it before deleting the old address. */
 export function createEipPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -383,8 +378,6 @@ export async function createEip(
         maskerOrIdentity(context?.maskSecrets)
       );
 
-    // Under --no-wait the instance may be `pending`; AssociateAddress rejects that with
-    // `IncorrectInstanceState`, which is not retried.
     const instanceId = properties['InstanceId'] as string | undefined;
     if (instanceId) {
       let associate = true;
@@ -400,8 +393,6 @@ export async function createEip(
       }
       if (!associate) {
         this.logger.warn(
-          // The template's InstanceId is unvalidated under --no-wait, so print it only through
-          // `displayIdent`.
           `EIP ${logicalId} (${allocationId}) was NOT associated with ${displayIdent(instanceId)}: --no-wait skips the instance running-state wait, and AssociateAddress rejects an instance that is not yet running. Verify and associate once the instance is running: ${pasteableAwsCommand(context?.maskSecrets)`aws ec2 describe-instances --instance-ids ${instanceId} --query 'Reservations[].Instances[].State.Name' && aws ec2 associate-address --allocation-id ${allocationId} --instance-id ${instanceId}`.render()}`
         );
       } else {
@@ -417,7 +408,6 @@ export async function createEip(
     if (created) markAuxiliaryFailure(error, logicalId);
     if (createdId !== undefined && allocatedId !== undefined) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         const createdIdNow = createdId;
         await continueAfterDeadline(async () => {
           // NotFound does not prove release: a just-allocated address can read as not found.
@@ -427,8 +417,6 @@ export async function createEip(
             await withRetry(
               () => this.ec2Client.send(new ReleaseAddressCommand({ AllocationId: releaseId })),
               logicalId,
-              // go-to-k/cdkd#8837: runs on past the --resource-timeout: it
-              // releases the failed create's address, which nothing else would.
               {
                 maxRetries: 4,
                 initialDelayMs: 500,
@@ -458,8 +446,7 @@ export async function createEip(
     const thrown = wrapEipCreateError(this, logicalId, resourceType, error, context);
     if (createdId !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdId);
-      // AllocateAddress sends no idempotency token, so an engine retry would allocate a second
-      // address.
+      // AllocateAddress has no idempotency token, so a retry would allocate a second address.
       markNonRetryable(thrown);
     }
     throw thrown;
@@ -468,7 +455,6 @@ export async function createEip(
   // Stays outside the try, whose catch would report a refusal as an allocation failure.
   return {
     physicalId: this.eipPhysicalId(logicalId, publicIp, allocationId, {
-      // The refusal quotes the segment value, so always pass the masker.
       maskSecrets: context?.maskSecrets,
       ...(context?.replayingState === true && {
         onRefusal: (message: string) => this.logger.warn(message),
@@ -490,8 +476,7 @@ export async function updateEip(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // CloudFormation neither replaces nor changes the address on a `Domain` / `PublicIpv4Pool`
-  // change, so neither is applied.
+  // CloudFormation neither replaces nor changes the address on a Domain / PublicIpv4Pool change.
   this.logger.debug(`Updating EIP ${logicalId}: ${physicalId}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   const { allocationId } = this.parseEipPhysicalId(physicalId);
@@ -509,8 +494,6 @@ export async function updateEip(
     const newInstanceId = properties['InstanceId'] as string | undefined;
     if (oldInstanceId !== newInstanceId) {
       if (newInstanceId) {
-        // Attempt the association even under --no-wait: the target is often an already running
-        // instance.
         if (process.env['CDKD_NO_WAIT'] === 'true') {
           const ready = awaitDeferredResource(
             logicalId,
@@ -586,9 +569,8 @@ export async function deleteEip(
       await release();
     } catch (error) {
       // ReleaseAddress refuses an associated address; disassociate only the association this EIP's
-      // own `InstanceId` made.
+      // own InstanceId made.
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
-      // go-to-k/cdkd#8837: no disassociation once the deadline fired.
       throwIfDeadlineExpired(error);
       const freed = await disassociateOwnAssociation.call(
         this,
@@ -598,7 +580,6 @@ export async function deleteEip(
       );
       if (freed === 'not-ours') throw error;
       try {
-        // The disassociation can briefly lag the release, so retry that one refusal.
         for (let attempt = 1; ; attempt++) {
           try {
             throwIfDeadlineExpired();
@@ -675,15 +656,13 @@ async function disassociateOwnAssociation(
   this.logger.debug(
     safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
   );
-  // go-to-k/cdkd#8837: no disassociate once the deadline fired during the read.
   throwIfDeadlineExpired();
   try {
     await this.ec2Client.send(
       new DisassociateAddressCommand({ AssociationId: address.AssociationId })
     );
   } catch (error) {
-    // Not-found counts as disassociated by cdkd: an SDK retry can see it after the first attempt
-    // landed.
+    // Not-found counts as disassociated: an SDK retry can see it after the first attempt landed.
     if (!isNamedError(error, EIP_ASSOCIATION_NOT_FOUND_NAMES)) throw error;
   }
   return 'disassociated';

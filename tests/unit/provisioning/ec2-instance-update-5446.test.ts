@@ -13,15 +13,9 @@ import {
   StopInstancesCommand,
 } from '@aws-sdk/client-ec2';
 
-// Issue #5446: an AWS::EC2::Instance update applies InstanceType / UserData
-// (stop -> modify -> start), IamInstanceProfile, SecurityGroupIds and a
-// DeleteOnTermination-only BlockDeviceMappings change, as CloudFormation does
-// (measured, us-east-1), instead of reporting success with AWS unchanged.
-
 const { mockSend, deadline, interrupt } = vi.hoisted(() => ({
   mockSend: vi.fn(),
   deadline: { remainingMs: Number.POSITIVE_INFINITY, expired: false },
-  // Raised after this many isInterrupted() reads (Infinity: never).
   interrupt: { after: Number.POSITIVE_INFINITY, reads: 0, deferred: 0 },
 }));
 
@@ -29,11 +23,9 @@ vi.mock('../../../src/provisioning/interrupt-watch.js', async (importOriginal) =
   const actual = (await importOriginal()) as typeof import('../../../src/provisioning/interrupt-watch.js');
   return {
     ...actual,
-    // Inside runSwap's deferral a watch never fires, as the real one.
     deferInterrupts: <T,>(fn: () => T): T => {
       interrupt.deferred++;
       const out = fn();
-      // The caller handles `out`'s rejection; this derived one is swallowed.
       Promise.resolve(out)
         .finally(() => interrupt.deferred--)
         .catch(() => undefined);
@@ -90,8 +82,7 @@ import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors/m
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 
-// A fresh id per test: the provider remembers, per process, an instance it
-// left stopped, so a shared id would carry one test's outcome into the next.
+// A fresh id per test: the provider remembers, per process, an instance it left stopped.
 let idSeq = 0;
 let ID = 'i-0123456789abcdef0';
 const MUTATING = [
@@ -106,16 +97,16 @@ const MUTATING = [
 ];
 
 interface World {
-  states: string[]; // successive State.Name answers to DescribeInstances
+  states: string[];
   rootDeviceType?: string;
   association?: { AssociationId: string; State: string };
-  associationSeq?: Array<Array<{ AssociationId: string; State: string }>>; // successive describe answers
+  associationSeq?: Array<Array<{ AssociationId: string; State: string }>>;
   failModify?: (input: Record<string, unknown>) => Error | undefined;
-  failStart?: number; // reject the first N StartInstances calls
+  failStart?: number;
   failStop?: Error;
-  publicIp?: string; // PublicIpAddress DescribeInstances reports
-  publicIpAfterStart?: string; // what it becomes once StartInstances is called
-  associateErrors?: Error[]; // rejections for successive associate / replace calls
+  publicIp?: string;
+  publicIpAfterStart?: string;
+  associateErrors?: Error[];
   vpcId?: string | null;
   defaultGroups?: Array<{ GroupId: string }>;
 }
@@ -125,8 +116,8 @@ function install(): void {
   let describes = 0;
   mockSend.mockImplementation((command: unknown) => {
     if (command instanceof DescribeInstancesCommand) {
-      // The waits' sleep is stubbed, so a wait that never sees its target
-      // state would spin; fail it instead, as a red test rather than a hang.
+      // The waits' sleep is stubbed, so a wait that never reaches its state would spin; fail it
+      // instead of hanging.
       if (++describes > 50) return Promise.reject(new Error('runaway DescribeInstances poll'));
       const name = world.states.length > 1 ? world.states.shift()! : world.states[0];
       return Promise.resolve({
@@ -177,8 +168,6 @@ function install(): void {
     ) {
       return Promise.reject(world.associateErrors!.shift());
     }
-    // go-to-k/cdkd#7132: the association a call made settles, so the wait
-    // after it reads `associated` (or the association gone).
     if (
       command instanceof AssociateIamInstanceProfileCommand ||
       command instanceof ReplaceIamInstanceProfileAssociationCommand
@@ -292,9 +281,8 @@ describe('InstanceType / UserData: stop -> modify -> start', () => {
     world.states = ['running', 'running', 'stopped', 'pending'];
     await update({ ...BASE, InstanceType: 't3.micro' });
     expect(mutatingCalls().map((c) => c.name)).toContain('StartInstancesCommand');
-    // plan read + state read + one stop poll; no running poll after the start
     const describes = mockSend.mock.calls.filter((c) => c[0] instanceof DescribeInstancesCommand);
-    expect(describes.length).toBe(4); // + the attribute refresh
+    expect(describes.length).toBe(4);
     expect(world.states).toEqual(['pending']);
   });
 
@@ -326,7 +314,6 @@ describe('InstanceType / UserData: stop -> modify -> start', () => {
       (e: unknown) => e as Error
     );
     expect(err?.message).toMatch(/timed out waiting for instance .* to be stopped/);
-    // The wait's own error passes through updateInstance's wrap unchanged.
     expect(err?.message.startsWith('Inst (AWS::EC2::Instance): ')).toBe(true);
     expect(mutatingCalls().map((c) => c.name)).toEqual(['StopInstancesCommand']);
     expect(logs.warn.mock.calls.flat().join('\n')).toContain('aws ec2 start-instances');
@@ -439,8 +426,6 @@ describe('SecurityGroupIds', () => {
   });
 });
 
-// go-to-k/cdkd#6754: the drift readback returns a declared `SecurityGroups`
-// (group names, create-only), so `cdkd drift --revert` can bring a change here.
 describe('SecurityGroups (names) on a drift --revert', () => {
   const NAMED = { ImageId: 'ami-1', InstanceType: 't3.nano', SecurityGroups: ['web'] };
 
@@ -466,9 +451,6 @@ describe('SecurityGroups (names) on a drift --revert', () => {
   });
 
   it('a template change replaces the instance even without DescribeType', () => {
-    // The refusal above is only for a revert: the deploy engine routes a
-    // template change of the create-only names to a replacement, and the hand
-    // rule keeps that true when the DescribeType fallback is empty.
     const rules = new ReplacementRulesRegistry();
     expect(rules.requiresReplacement('AWS::EC2::Instance', 'SecurityGroups', ['ops'], ['web'])).toBe(
       true
@@ -529,7 +511,6 @@ describe('what counts as a change', () => {
     const rec = { ...BASE, UserData: '***' };
     await update(rec, rec, { removedProperties: new Set(), replayingState: true });
     expect(mutatingCalls()).toEqual([]);
-    // Unknowable whether the value behind the two masks moved: said, not sent.
     expect(logs.warn.mock.calls.flat().join('\n')).toContain(
       'both sides of the rollback record UserData as a stand-in'
     );
@@ -543,16 +524,13 @@ describe('what counts as a change', () => {
 });
 
 describe('fix round (#5457 review)', () => {
-  // go-to-k/cdkd#8837: the stop, the change and the start are one swap.
   it('Ctrl-C right after the stop waits it out and starts the instance again, unchanged', async () => {
     world.states = ['running', 'running', 'stopped', 'pending', 'running'];
-    interrupt.after = 1; // runSwap's check after the stop was accepted
+    interrupt.after = 1;
     const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
       () => undefined,
       (e: unknown) => e
     );
-    // The engine reads an interrupt through the cause chain; updateInstance
-    // adds no wrap of its own (update()'s shared wrapper keeps the cause).
     expect(isInterruptedWaitError(err)).toBe(true);
     expect((err as Error).message).not.toContain('Failed to update EC2 Instance');
     expect(mutatingCalls().map((c) => c.name)).toEqual(['StopInstancesCommand', 'StartInstancesCommand']);
@@ -561,7 +539,7 @@ describe('fix round (#5457 review)', () => {
 
   it('Ctrl-C while the change runs finishes it, then passes the interrupt through', async () => {
     world.states = ['running', 'running', 'stopped', 'pending', 'running'];
-    interrupt.after = 2; // the first read after the swap
+    interrupt.after = 2;
     const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
       () => undefined,
       (e: unknown) => e
@@ -574,11 +552,9 @@ describe('fix round (#5457 review)', () => {
     ]);
   });
 
-  // T7-2: the swap's caller checks Ctrl-C once the swap is whole, before the
-  // running-state wait reads anything.
   it('a Ctrl-C during the swap stops right after the start, before the running wait', async () => {
     world.states = ['running', 'running', 'stopped', 'pending', 'running'];
-    interrupt.after = 2; // the first read after the swap
+    interrupt.after = 2;
     const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
       () => undefined,
       (e: unknown) => e
@@ -595,12 +571,10 @@ describe('fix round (#5457 review)', () => {
     expect(names.slice(start + 1)).toEqual([]);
   });
 
-  // With no running wait after the start, only the swap's own finish reports
-  // the Ctrl-C: the update must not read as done.
   it('under --no-wait, a Ctrl-C during the swap is reported once the swap is whole', async () => {
     process.env['CDKD_NO_WAIT'] = 'true';
     world.states = ['running', 'running', 'stopped', 'pending'];
-    interrupt.after = 2; // the first read after the swap
+    interrupt.after = 2;
     const err = await update({ ...BASE, InstanceType: 't3.micro' }).then(
       () => undefined,
       (e: unknown) => e
@@ -625,7 +599,6 @@ describe('fix round (#5457 review)', () => {
     expect(logs.warn.mock.calls.flat().join('\n')).toMatch(
       /is stopped, with the new InstanceType already applied.*aws ec2 start-instances/
     );
-    // The rollback revert reads it stopped; the stop was cdkd's, so it starts it.
     mockSend.mockClear();
     world.states = ['stopped', 'stopped', 'pending', 'running'];
     await run(BASE, { ...BASE, InstanceType: 't3.micro' }, { replayingState: true });
@@ -799,7 +772,7 @@ describe('fix round (#5457 review)', () => {
 
 describe('fix round 2 (#5457 re-review)', () => {
   it('a stopped that persists after the start fails the wait even with no pending seen', async () => {
-    world.states = ['running', 'running', 'stopped']; // stays stopped after the start
+    world.states = ['running', 'running', 'stopped'];
     await expect(update({ ...BASE, InstanceType: 't3.micro' })).rejects.toThrow(
       /stopped again right after it was started/
     );
@@ -812,7 +785,6 @@ describe('fix round 2 (#5457 re-review)', () => {
     await expect(update({ ...BASE, InstanceType: 't3.micro' })).rejects.toThrow();
     mockSend.mockClear();
     world.states = ['stopped'];
-    // The rollback's InstanceType is a stand-in (skipped), so no stop member.
     await update(
       { ...BASE, InstanceType: '***' },
       { ...BASE, InstanceType: 't3.micro' },
@@ -888,11 +860,11 @@ describe('parent review round (#5457)', () => {
       { ...BASE, BlockDeviceMappings: bdm(true) }
     );
     expect(mutatingCalls().map((c) => c.name)).toEqual([
-      'ModifyInstanceAttributeCommand', // Groups
+      'ModifyInstanceAttributeCommand',
       'ReplaceIamInstanceProfileAssociationCommand',
-      'ModifyInstanceAttributeCommand', // BlockDeviceMappings
+      'ModifyInstanceAttributeCommand',
       'StopInstancesCommand',
-      'ModifyInstanceAttributeCommand', // InstanceType
+      'ModifyInstanceAttributeCommand',
       'StartInstancesCommand',
     ]);
   });
@@ -941,7 +913,6 @@ describe('parent review round (#5457)', () => {
     const { IamInstanceProfile: _none, ...rest } = BASE;
     await update({ ...BASE, IamInstanceProfile: 'profile-2' }, rest);
     expect(mutatingCalls().map((c) => c.name)).toEqual(['AssociateIamInstanceProfileCommand']);
-    // Two reads before the associate; the #7132 settle wait reads after it.
     const sent = mockSend.mock.calls.findIndex((c) => c[0] instanceof AssociateIamInstanceProfileCommand);
     expect(
       mockSend.mock.calls

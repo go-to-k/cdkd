@@ -56,8 +56,8 @@ export function findIcebergTableInputKey(properties: Record<string, unknown>): s
 }
 
 /**
- * No IcebergTableInput shape deploys, so template creates refuse it. State replays only warn: a
- * state record cannot be fixed from the template.
+ * No IcebergTableInput shape deploys: template creates refuse it; state replays only warn, as
+ * state cannot be fixed from the template.
  */
 export function enforceIcebergTableInputAbsent(
   logicalId: string,
@@ -304,7 +304,7 @@ export function coerceNumber(value: unknown): unknown {
   return value;
 }
 
-/** CFn Tags is a map, but drift --revert hands back the {Key,Value} list: accept both. */
+/** CFn Tags is a map, but drift --revert hands back a {Key,Value} list: accept both. */
 const GLUE_TAGS_WHAT =
   'a map of tag keys to scalar values or a list of tags with a non-empty string Key and a scalar Value';
 
@@ -370,8 +370,8 @@ export function pickDefined(obj: Record<string, unknown>): Record<string, unknow
 }
 
 /**
- * UpdateJob/UpdateTrigger unset omitted members and refuse placeholders such as '' or 0. Strip
- * read-back bags only, never a template's.
+ * UpdateJob/UpdateTrigger unset omitted members and refuse '' or 0 placeholders. Strip read-back
+ * bags only, never a template's.
  */
 export function withoutReadbackPlaceholders(
   properties: Record<string, unknown>,

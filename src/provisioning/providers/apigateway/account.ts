@@ -10,14 +10,6 @@ import {
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 
-// ─── AWS::ApiGateway::Account ───────────────────────────────────────
-
-/**
- * Create API Gateway Account settings
- *
- * Uses UpdateAccountCommand because API Gateway Account is a singleton.
- * Retries on "not authorized" errors due to IAM role trust propagation delays.
- */
 export async function createAccount(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -55,9 +47,6 @@ export async function createAccount(
   }
 }
 
-/**
- * Update API Gateway Account settings
- */
 export async function updateAccount(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -97,18 +86,8 @@ export async function updateAccount(
   }
 }
 
-/**
- * Delete API Gateway Account settings: sends nothing (go-to-k/cdkd#7322).
- *
- * The account's CloudWatch role is one setting per account and region, which
- * other stacks' REST APIs log through. CloudFormation's delete leaves it set
- * ("When you delete a stack containing this resource, API Gateway can still
- * assume the provided IAM role to write API logs to CloudWatch Logs", the
- * AWS::ApiGateway::Account template reference; the handler's only delete
- * permission is apigateway:GET), so this delete drops only cdkd's record.
- * Removing `CloudWatchRoleArn` from the template still clears it, as
- * CloudFormation's update does (`removalDefaults`).
- */
+// held-key guard: sends nothing. CloudFormation's delete does the same: the CloudWatch role is one
+// account/region setting other REST APIs log through.
 export function deleteAccount(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -122,15 +101,6 @@ export function deleteAccount(
   return Promise.resolve();
 }
 
-/**
- * Update Account with retry logic for IAM propagation delays
- *
- * When a new IAM role is created and immediately assigned as the API Gateway
- * CloudWatch role, API Gateway may reject it with "not authorized" because
- * the IAM trust relationship hasn't fully propagated yet.
- *
- * `log` is the calling operation's masked sink (issue #2177).
- */
 export async function updateAccountWithRetry(
   this: ApiGatewayProvider,
   cloudWatchRoleArn: string | undefined,
@@ -138,15 +108,7 @@ export async function updateAccountWithRetry(
   _resourceType: string,
   log: MaskedLogSinks
 ): Promise<void> {
-  // Use `!== undefined` rather than a truthy gate so that an explicit
-  // empty string `''` (the cdkd-state representation of "no
-  // CloudWatchRole configured", produced by readCurrentStateAccount
-  // and by `removalDefaults` for a removed property) reaches AWS as a legitimate
-  // `replace /cloudwatchRoleArn ''` patch operation. A truthy gate
-  // would silently drop `''` and produce an empty patchOperations
-  // list, so `cdkd drift --revert` would succeed with no actual
-  // AWS-side change and the very next `cdkd drift` would re-detect
-  // the same drift — a silent fail mode.
+  // Not a truthy gate: `''` must reach AWS to clear the role (drift revert, removed property).
   const patchOperations =
     cloudWatchRoleArn !== undefined
       ? [
@@ -164,9 +126,7 @@ export async function updateAccountWithRetry(
       await this.apiGatewayClient.send(new UpdateAccountCommand({ patchOperations }));
       return;
     } catch (error) {
-      // `.detail`, never `.summary`: the substring test below is what keeps this
-      // degradation alive, and it matches AWS's OWN wording. Byte-identical to
-      // the ternary it replaced, minus that ternary's throw.
+      // Use `.detail`, not `.summary`: the substring test below matches AWS's own wording.
       const message = describeAwsFailure(error).detail;
       const isIamPropagationError =
         message.toLowerCase().includes('not authorized') ||

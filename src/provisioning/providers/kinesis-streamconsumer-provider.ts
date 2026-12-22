@@ -58,7 +58,7 @@ import { deadlineSleep } from '../../deployment/resource-deadline.js';
 const CONSUMER_DELETE_POLL_INTERVAL_MS = 1_000;
 const CONSUMER_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
 
-/** Split at the LAST `/consumer/` marker: a stream may itself be named `consumer`. */
+/** Split at the LAST `/consumer/`: a stream may itself be named `consumer`. */
 function consumerArnParts(
   consumerArn: string
 ): { streamArn: string; consumerName: string } | undefined {
@@ -77,10 +77,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('KinesisStreamConsumerProvider');
 
-  /**
-   * `build` runs twice, so it must be a side-effect-free constructor call, with `error` as
-   * `cause`.
-   */
+  /** `build` runs twice: it must be a side-effect-free constructor call, with `error` as `cause`. */
   private wrapCaughtError(
     mask: MaskerFn,
     error: unknown,
@@ -291,8 +288,8 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     const newStreamArn = properties['StreamARN'];
     const oldStreamArn = previousProperties['StreamARN'];
 
-    // Secret values are recorded as references but arrive resolved; the consumer ARN decides
-    // whether they changed.
+    // Secrets are recorded as references but arrive resolved; the consumer ARN decides whether
+    // they changed.
     const fromArn = consumerArnParts(physicalId);
     const unchanged = async (
       key: string,

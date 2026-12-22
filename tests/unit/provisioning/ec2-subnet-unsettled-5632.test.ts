@@ -74,8 +74,6 @@ describe('subnet partial-update recovery (#5632)', () => {
     })).rejects.toThrow(/DNS64 (write refused|response lost)/);
     expect((await provider.readCurrentState('subnet-test', 'Subnet', type) as Record<string, unknown>)[key]).toBe(desired[key]);
     failure = undefined;
-    // The failed update did not replace the recorded bag. Use the same live
-    // substitution and proof as deploy, rollback and drift recovery.
     const previous = await settleUnsettledPrevious({ ...identity(), names, previous: original, desired: original });
     await provider.update('Subnet', 'subnet-test', type, original, previous, { replayingState: true, unsettledProperties: names });
     expect((await provider.readCurrentState('subnet-test', 'Subnet', type) as Record<string, unknown>)[key]).toBe(original[key]);
@@ -174,15 +172,13 @@ describe('subnet partial-update recovery (#5632)', () => {
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).message).toContain('Timed out waiting');
     expect(isMarkedNonRetryable(error)).toBe(true);
-    // Thirty reads in the update and thirty in its bounded recovery attempt,
-    // each preceded by one live baseline read.
+    // 62 = 30 reads in the update and 30 in its bounded recovery, each preceded by one live
+    // baseline read.
     expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(62);
     expectOnlyDetach();
   });
 
   it('stops a pending detach on SIGINT without replacement or compensation writes', async () => {
-    // go-to-k/cdkd#8837: the recovery runs on Ctrl-C too (its own bounded
-    // reads), and writes nothing while the detach is pending.
     keepDetachPending();
     const names = new Set<string>();
     disarmInterruptWatchForTests();
@@ -198,7 +194,7 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect(isInterruptedWaitError(error)).toBe(true);
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      // Two in the update, then the recovery's baseline and 30 bounded reads.
+      // 33 = two reads in the update, then the recovery's baseline and 30 bounded reads.
       expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(33);
     } finally {
       disarmInterruptWatchForTests();
@@ -219,7 +215,6 @@ describe('subnet partial-update recovery (#5632)', () => {
     try {
       const error: unknown = await provider.update('Subnet', 'subnet-test', type, { ...original, Ipv6CidrBlock: second }, original).catch(error => error);
       expect(isInterruptedWaitError(error)).toBe(true);
-      // The new block was never attached; the old one was put back.
       expect(send.mock.calls.filter(([command]) => command instanceof AssociateSubnetCidrBlockCommand).map(([command]) => command.input.Ipv6CidrBlock)).toEqual([first]);
       expect(associations.filter(item => item.Ipv6CidrBlockState?.State === 'associated').map(item => item.Ipv6CidrBlock)).toEqual([first]);
     } finally {
@@ -246,9 +241,6 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect((error as Error).message).toContain('Timed out waiting');
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      // go-to-k/cdkd#8837 (runSwap): the detach went out, so its wait runs on
-      // its own bound past the deadline, then the recovery's own bounded
-      // attempt (a baseline and 30 reads).
       expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(62);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -259,7 +251,6 @@ describe('subnet partial-update recovery (#5632)', () => {
   it('omits a normalized secret from exhausted DNS64 readback diagnostics', async () => {
     const mask = createSecretMasker(new Map([['TRUE', '{{resolve:secretsmanager:fake}}']]));
     vi.spyOn(provider as unknown as { sleep(ms: number): Promise<void> }, 'sleep').mockResolvedValue();
-    // AWS accepts the write, but all six reads still return the old value.
     const implementation = send.getMockImplementation()!;
     send.mockImplementation(async (command: unknown) => command instanceof ModifySubnetAttributeCommand ? {} : implementation(command));
     await provider.update('Subnet', 'subnet-test', type, { ...original, EnableDns64: 'TRUE' }, original, { maskSecrets: mask });
