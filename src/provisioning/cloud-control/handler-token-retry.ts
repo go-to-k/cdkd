@@ -3,8 +3,8 @@ import { waitUnlessInterrupted } from './handler-settle.js';
 
 /**
  * Types whose Cloud Control update handler refuses its own credentials at random: the request was
- * accepted with the caller's, and the same patch succeeds seconds later (measured, 2 of 19 updates,
- * also ones that change only the name). Add a type only with such a measurement.
+ * accepted with the caller's, and the same patch succeeds 5 to 15 s later (measured, 5 of 31 updates
+ * that change only the name). Add a type only with such a measurement.
  */
 const TYPES: ReadonlySet<string> = new Set(['AWS::GlobalAccelerator::CrossAccountAttachment']);
 /** The handler fails for some seconds: one re-send at once failed too. */

@@ -33,7 +33,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ] && ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" --region "${REGION}"; then
+  if [ -n "${STATE_BUCKET:-}" ] && [ -f "${LOCAL_DIST}" ] && ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET:-}" --key "${STATE_KEY}" --region "${REGION}"); then
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1 ||
       echo "WARN: state destroy of ${STACK} failed; check for a leftover stream ${STREAM:-}, document ${DOC:-} and attachment ${ATTACHMENT:-}" >&2
   fi

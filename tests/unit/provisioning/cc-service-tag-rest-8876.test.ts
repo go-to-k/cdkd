@@ -5,6 +5,7 @@ import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-conve
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { retryHandlerToken } from '../../../src/provisioning/cloud-control/handler-token-retry.js';
 import { fakeAttempts } from './fake-attempts.js';
 
@@ -375,6 +376,25 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     expect(send).toHaveBeenCalledTimes(1);
     await expect(retryHandlerToken(TYPE, send, options)).rejects.toBe(error);
     expect(send).toHaveBeenCalledTimes(5);
+  });
+
+  it('sends nothing again once the resource deadline has passed', async () => {
+    vi.useRealTimers();
+    const error = Object.assign(new Error('Error Code: UnrecognizedClientException'), {
+      ccErrorCode: 'GeneralServiceException',
+    });
+    const send = vi.fn(() => Promise.reject(error));
+    let expire = (): void => undefined;
+    const expired = new Promise<void>((resolve) => (expire = resolve));
+    let retry: Promise<unknown> | undefined;
+    const run = withResourceDeadline(
+      () => (retry = retryHandlerToken(TYPE, send, { sleep: () => expired, debug: () => undefined })),
+      { warnAfterMs: 5, timeoutMs: 20, onTimeout: () => new Error('timed out') }
+    );
+    await expect(run).rejects.toThrow('timed out');
+    expire();
+    await expect(retry).rejects.toThrow('--resource-timeout');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('marks both unsettled when AWS shows neither yet', async () => {
