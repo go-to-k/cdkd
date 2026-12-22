@@ -300,7 +300,8 @@ export async function deleteDBClusterOnce(
     flip.deleteAccepted = true;
   } catch (error) {
     if (error instanceof RecordedIdentityError) {
-      if (detachedFrom !== undefined) this.logger.warn(detachedBeforeRefusal('RDS DB cluster', logicalId));
+      if (detachedFrom !== undefined)
+        this.logger.warn(detachedBeforeRefusal('RDS DB cluster', logicalId));
       // Do not re-enable protection here: it goes by name, and the cluster under that name is not
       // proven ours.
       if (flip.flippedOffByThisRun && !flip.deleteAccepted) {

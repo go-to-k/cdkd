@@ -268,7 +268,8 @@ export async function deleteDBClusterOnce(
   } catch (error) {
     if (error instanceof RecordedIdentityError) {
       keepFlippedProtectionOff(flip, this.logger, 'DocDB DBCluster', logicalId);
-      if (detachedFrom !== undefined) this.logger.warn(detachedBeforeRefusal('DocDB DBCluster', logicalId));
+      if (detachedFrom !== undefined)
+        this.logger.warn(detachedBeforeRefusal('DocDB DBCluster', logicalId));
       throw error;
     }
     if (error instanceof GlobalClusterDetachError) {
