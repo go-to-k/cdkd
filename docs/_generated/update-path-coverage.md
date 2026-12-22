@@ -12,10 +12,10 @@ For every SDK provider type and every top-level property its `handledProperties`
 
 ## Summary
 
-- SDK provider types: **153**
-- Handled properties classified: **1624**
-- Read on the update path: **1185**
-- Replacement: **417**
+- SDK provider types: **154**
+- Handled properties classified: **1627**
+- Read on the update path: **1187**
+- Replacement: **418**
 - Allow-listed (does NOT block CI): **22**
 - Handled names outside the schema's writable properties (not classified): **13**
 - **Gaps (blocks CI): 0**
@@ -108,6 +108,7 @@ For every SDK provider type and every top-level property its `handledProperties`
 | `AWS::EC2::Subnet` | `EC2Provider` | AssignIpv6AddressOnCreation, EnableDns64, Ipv6CidrBlock, MapPublicIpOnLaunch, PrivateDnsNameOptionsOnLaunch, Tags | AvailabilityZone, AvailabilityZoneId, CidrBlock, Ipv4IpamPoolId, Ipv4NetmaskLength, Ipv6IpamPoolId, Ipv6Native, Ipv6NetmaskLength, VpcId |
 | `AWS::EC2::SubnetNetworkAclAssociation` | `EC2Provider` |  | NetworkAclId, SubnetId |
 | `AWS::EC2::SubnetRouteTableAssociation` | `EC2Provider` |  | RouteTableId, SubnetId |
+| `AWS::EC2::TransitGatewayMeteringPolicy` | `EC2TransitGatewayMeteringPolicyProvider` | MiddleboxAttachmentIds, Tags | TransitGatewayId |
 | `AWS::EC2::VPC` | `EC2Provider` | EnableDnsHostnames, EnableDnsSupport, InstanceTenancy, Tags | CidrBlock, Ipv4IpamPoolId, Ipv4NetmaskLength, VpcEncryptionControl |
 | `AWS::EC2::VPCEndpoint` | `EC2VPCEndpointProvider` | DnsOptions, IpAddressType, PolicyDocument, PrivateDnsEnabled, RouteTableIds, SecurityGroupIds, SubnetIds, Tags | ResourceConfigurationArn, ServiceName, ServiceNetworkArn, ServiceRegion, VpcEndpointType, VpcId |
 | `AWS::EC2::VPCGatewayAttachment` | `EC2Provider` | InternetGatewayId, VpnGatewayId | VpcId |

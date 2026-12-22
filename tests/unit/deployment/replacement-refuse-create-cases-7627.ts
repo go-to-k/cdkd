@@ -21,6 +21,7 @@ import { LambdaNetworkConnectorProvider } from '../../../src/provisioning/provid
 import { LambdaWebFunctionEndpointProvider } from '../../../src/provisioning/providers/lambda-web-function-endpoint-provider.js';
 import { LambdaWebFunctionRevisionProvider } from '../../../src/provisioning/providers/lambda-web-function-revision-provider.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { EC2TransitGatewayMeteringPolicyProvider } from '../../../src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.js';
 import { EC2VPCEndpointProvider } from '../../../src/provisioning/providers/ec2-vpc-endpoint-provider.js';
 import { EC2VPNGatewayRoutePropagationProvider } from '../../../src/provisioning/providers/ec2-vpn-gateway-route-propagation-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
@@ -423,6 +424,13 @@ export const REFUSE_CREATE_CASES: RefuseCreateCase[] = [
     why: 'no VpcId',
     refused: {},
     says: /VpcId and exactly one of InternetGatewayId \/ VpnGatewayId are required/,
+  },
+  {
+    resourceType: 'AWS::EC2::TransitGatewayMeteringPolicy',
+    provider: () => new EC2TransitGatewayMeteringPolicyProvider(),
+    why: 'no TransitGatewayId',
+    refused: {},
+    says: /TransitGatewayId must be a transit gateway id for transit gateway metering policy/,
   },
   {
     resourceType: 'AWS::EC2::VPCEndpoint',

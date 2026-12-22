@@ -1,9 +1,9 @@
 {
   "issue": 7132,
-  "total": 179,
+  "total": 182,
   "counts": {
-    "no-wait-by-design": 54,
-    "waits": 125
+    "no-wait-by-design": 55,
+    "waits": 127
   },
   "rows": [
     {
@@ -1583,6 +1583,33 @@
       }
     },
     {
+      "key": "ec2:CreateTransitGatewayMeteringPolicy",
+      "client": "ec2",
+      "operation": "CreateTransitGatewayMeteringPolicy",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "TransitGatewayMeteringPolicy.State: TransitGatewayMeteringPolicyState (deleting, modifying, pending)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForAvailable"
+        ],
+        "failureStatuses": [
+          "deleting",
+          "deleted"
+        ]
+      }
+    },
+    {
       "key": "ec2:CreateVpc",
       "client": "ec2",
       "operation": "CreateVpc",
@@ -1641,6 +1668,27 @@
           "deleted"
         ],
         "note": "--no-wait defers it to deferReadiness (runs only if the deploy needs the resource)"
+      }
+    },
+    {
+      "key": "ec2:DeleteTransitGatewayMeteringPolicy",
+      "client": "ec2",
+      "operation": "DeleteTransitGatewayMeteringPolicy",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "TransitGatewayMeteringPolicy.State: TransitGatewayMeteringPolicyState (deleting, modifying, pending)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "classification": {
+        "verdict": "no-wait-by-design",
+        "reason": "settled when AWS answers: the first DescribeTransitGatewayMeteringPolicies read answers not found, and the gateway takes a new policy (#8878)"
       }
     },
     {
@@ -1764,6 +1812,33 @@
         ],
         "failureStatuses": [],
         "note": "waits for State applied (pending ~0.8 s in 1 of 8 trials); --no-wait skips it (docs/cli-deploy.md); CloudFormation's update step read applied (#7132)"
+      }
+    },
+    {
+      "key": "ec2:ModifyTransitGatewayMeteringPolicy",
+      "client": "ec2",
+      "operation": "ModifyTransitGatewayMeteringPolicy",
+      "evidence": [
+        {
+          "signal": "transitional-enum",
+          "detail": "TransitGatewayMeteringPolicy.State: TransitGatewayMeteringPolicyState (deleting, modifying, pending)"
+        }
+      ],
+      "files": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "units": [
+        "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts"
+      ],
+      "classification": {
+        "verdict": "waits",
+        "helpers": [
+          "waitForAvailable"
+        ],
+        "failureStatuses": [
+          "deleting",
+          "deleted"
+        ]
       }
     },
     {

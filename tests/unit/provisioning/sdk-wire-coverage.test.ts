@@ -60,6 +60,7 @@ import { CASES_SSM_DOCUMENT } from './sdk-wire-cases-ssm-document.js';
 import { CASES_LIGHTSAIL } from './sdk-wire-cases-lightsail.js';
 import { CASES_CONNECT } from './sdk-wire-cases-connect.js';
 import { CASES_GAMELIFT } from './sdk-wire-cases-gamelift.js';
+import { CASES_TGW_METERING_POLICY } from './sdk-wire-cases-tgw-metering-policy.js';
 import { CASES_VPC_ENDPOINT } from './sdk-wire-cases-vpc-endpoint.js';
 import { CASES_7236 } from './sdk-wire-cases-7236.js';
 import { CASES_NO_PROPERTIES } from './sdk-wire-cases-no-properties.js';
@@ -965,6 +966,11 @@ const CASE_LISTS: { cases: TypeCase[]; name: string; file: string }[] = [
     file: 'sdk-wire-coverage-gamelift.test.ts',
   },
   {
+    cases: CASES_TGW_METERING_POLICY,
+    name: 'CASES_TGW_METERING_POLICY',
+    file: 'sdk-wire-coverage-tgw-metering-policy.test.ts',
+  },
+  {
     cases: CASES_VPC_ENDPOINT,
     name: 'CASES_VPC_ENDPOINT',
     file: 'sdk-wire-coverage-vpc-endpoint.test.ts',
@@ -1064,7 +1070,7 @@ describe('SDK wire coverage ledger', () => {
 describe('the read-back revert check ledger (#7025)', () => {
   // Every cased type runs the check inside `describeWireCases` unless it is
   // exempt or handles no properties; a new exemption lowers this by hand.
-  const CHECKED_TYPES = 138;
+  const CHECKED_TYPES = 139;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('exempts only cased types, and checks the rest', () => {
@@ -1101,7 +1107,7 @@ describe('the refuseCreate ledger (#7627)', () => {
   // refuseCreate, or an unwired row deleted unwired, changes the count instead
   // of dropping out silently. Wiring a listed type keeps it; a newly refusing
   // type raises it.
-  const POPULATION = 149;
+  const POPULATION = 150;
   const cased = new Set(ALL_CASES.filter((t) => !t.noProperties).map((t) => t.resourceType));
 
   it('lists only cased types', () => {

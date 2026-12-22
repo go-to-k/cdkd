@@ -102,6 +102,7 @@ export const NOT_A_CREATE_PATH: ReadonlyMap<string, string> = new Map([
   ['src/provisioning/providers/route53-provider.ts CreateQueryLoggingConfig', 'Route 53 QueryLoggingConfig follow-up'],
   ['src/provisioning/providers/budgets-budget-provider.ts CreateSubscriber', 'Budgets subscriber follow-up'],
   ['src/provisioning/providers/ec2-provider.ts CreateTags', 'EC2 tag follow-up'],
+  ['src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts CreateTags', 'EC2 tag follow-up'],
   ['src/provisioning/providers/ec2-vpc-endpoint-provider.ts CreateTags', 'EC2 tag follow-up'],
   ['src/provisioning/providers/codebuild-provider.ts CreateWebhook', 'CodeBuild Triggers follow-up'],
   ['src/provisioning/providers/lambda-function-provider.ts PublishVersion', 'Lambda version follow-up'],

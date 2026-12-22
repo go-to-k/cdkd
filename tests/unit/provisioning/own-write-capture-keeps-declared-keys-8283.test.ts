@@ -122,6 +122,7 @@ const NOT_READ: readonly string[] = [
   'AWS::EC2::Route',
   'AWS::EC2::SubnetNetworkAclAssociation',
   'AWS::EC2::SubnetRouteTableAssociation',
+  'AWS::EC2::TransitGatewayMeteringPolicy',
   'AWS::EC2::VPCEndpoint',
   'AWS::EC2::VPCGatewayAttachment',
   'AWS::EMR::InstanceFleetConfig',

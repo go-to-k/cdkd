@@ -133,6 +133,7 @@ const MESSAGE_SINK_FACTORIES: ReadonlySet<string> = new Set([
   'zoneSwitchRefusalError',
   'revertReplacementRefusal',
   'vpcEndpointRefusal',
+  'meteringPolicyRefusal',
   'handleError',
   'wrapError',
   'wrapUpdateError',

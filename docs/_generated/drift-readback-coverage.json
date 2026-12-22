@@ -1,9 +1,9 @@
 {
   "summary": {
-    "types": 153,
+    "types": 154,
     "noReadback": 1,
-    "properties": 1633,
-    "read": 1530,
+    "properties": 1636,
+    "read": 1533,
     "unknown": 84,
     "baseline": 19,
     "gap": 0,
@@ -2954,6 +2954,27 @@
         },
         {
           "property": "SubnetId",
+          "status": "read"
+        }
+      ],
+      "unresolved": []
+    },
+    {
+      "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "file": "src/provisioning/providers/ec2-transit-gateway-metering-policy-provider.ts",
+      "className": "EC2TransitGatewayMeteringPolicyProvider",
+      "hasReadback": true,
+      "properties": [
+        {
+          "property": "MiddleboxAttachmentIds",
+          "status": "read"
+        },
+        {
+          "property": "Tags",
+          "status": "read"
+        },
+        {
+          "property": "TransitGatewayId",
           "status": "read"
         }
       ],

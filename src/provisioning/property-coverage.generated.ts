@@ -1526,6 +1526,17 @@ export const PROPERTY_COVERAGE_BY_TYPE: ReadonlyMap<string, PropertyCoverage> = 
     },
   ],
   [
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    {
+      handled: new Set<string>(['MiddleboxAttachmentIds', 'Tags', 'TransitGatewayId']),
+      sdkUnwired: new Map<string, string>(),
+      createOnlyDrops: new Set<string>(),
+      readOnly: new Set<string>(['State', 'TransitGatewayMeteringPolicyId', 'UpdateEffectiveAt']),
+      primaryIdentifier: new Set<string>(['TransitGatewayMeteringPolicyId']),
+      ccRouteUnavailable: true,
+    },
+  ],
+  [
     'AWS::EC2::VPC',
     {
       handled: new Set<string>([

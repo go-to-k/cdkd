@@ -145,6 +145,7 @@ export const SDK_PHYSICAL_ID_CLASSES: ReadonlyArray<readonly [string, IdClass, s
   ['AWS::EC2::Subnet', 'minted', 'AWS-assigned subnet id'],
   ['AWS::EC2::SubnetNetworkAclAssociation', 'minted', 'AWS-assigned new association id per create'],
   ['AWS::EC2::SubnetRouteTableAssociation', 'minted', 'AWS-assigned association id'],
+  ['AWS::EC2::TransitGatewayMeteringPolicy', 'minted', 'AWS-assigned tgw-mp id'],
   ['AWS::EC2::VPC', 'minted', 'AWS-assigned vpc id'],
   ['AWS::EC2::VPCEndpoint', 'minted', 'AWS-assigned vpce id'],
   [

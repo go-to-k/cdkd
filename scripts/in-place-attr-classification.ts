@@ -572,6 +572,14 @@ const HAND_CLASSIFICATION: Classification = {
     Ipv6CidrBlocks: never('a VPCCidrBlock resource moves it'),
     'VpcEncryptionControl.*': never('VpcEncryptionControl is create-only'),
   },
+  'AWS::EC2::TransitGatewayMeteringPolicy': {
+    TransitGatewayMeteringPolicyId: ID,
+    State: never('recorded only from an `available` read, as CloudFormation serves it'),
+    UpdateEffectiveAt: movedBy(
+      ['MiddleboxAttachmentIds'],
+      'EC2 sets when the latest change takes effect (#8878)'
+    ),
+  },
   'AWS::EC2::VPCEndpoint': {
     Id: ID,
     CreationTimestamp: CREATED,
