@@ -1,5 +1,5 @@
 ---
-description: cdkd S3 state schema - StackState v1-v18 and per-field semantics
+description: cdkd S3 state schema - StackState v1-v19 and per-field semantics
 paths:
   - 'src/state/**'
   - 'src/types/state.ts'
@@ -12,7 +12,7 @@ The S3 state record is the user contract: **migration must be transparent** — 
 
 ```typescript
 interface StackState {
-  version: 1 | 2 | ... | 18; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`
+  version: 1 | 2 | ... | 19; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`, 19 only with `heldForCredentialReaders`
   minReaderVersion?: StateSchemaVersion; // no bump (#6440): absent = version; bump rule: state-schema-internals
   stackName: string;
   region?: string; // required on v2+ (the S3 key); on READ the KEY wins and a disagreeing body warns
@@ -23,7 +23,7 @@ interface StackState {
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
   orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
-  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped for good once a record holds it (#5111; `dropHeldSuperseded` before a record goes or moves, #8842); `heldForConsumers`: kept while an importer names it (#7017); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
+  supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped for good once a record holds it (#5111; `dropHeldSuperseded` before a record goes or moves, #8842); `heldForConsumers`: kept while an importer names it (#7017); `heldForCredentialReaders` (v19): a rotated key's copy kept until each recorded reader's live leaf is proven off its keyed MAC (`credential-held-superseded.ts`, #8841); diff / `--require-approval` count each as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
   parentStack?: string; // v6+: nested-stack CHILD records only (absent = top-level); key cdkd/{parentStack}~{parentLogicalId}/{region}/state.json
   parentLogicalId?: string; // v6+: the child's row logical id in the parent

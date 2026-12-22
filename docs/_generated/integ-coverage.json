@@ -8402,13 +8402,17 @@
       "resourceType": "AWS::IAM::AccessKey",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
-        "iam-access-key"
+        "iam-access-key",
+        "schema-v18-to-v19-migration"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
           "l1"
         ],
         "iam-access-key": [
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "literal"
         ]
       }
@@ -9608,7 +9612,8 @@
         "import-attribute-readback-misc",
         "import-heal-prefix-record",
         "infra-security",
-        "rollback-type-change-same-id"
+        "rollback-type-change-same-id",
+        "schema-v18-to-v19-migration"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
@@ -9673,6 +9678,10 @@
           "l2"
         ],
         "rollback-type-change-same-id": [
+          "l2",
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "l2",
           "literal"
         ]
@@ -14676,6 +14685,7 @@
         "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
         "schema-v17-to-v18-migration",
+        "schema-v18-to-v19-migration",
         "secret-substring-literal",
         "secrets-array-nested",
         "secrets-dynamic-ref",
@@ -14812,6 +14822,10 @@
           "l2"
         ],
         "schema-v17-to-v18-migration": [
+          "l2",
+          "literal"
+        ],
+        "schema-v18-to-v19-migration": [
           "l2",
           "literal"
         ],

@@ -24,6 +24,9 @@
      src/deployment/rollback-executor/landed-credential-readers.ts
      src/deployment/rotated-credential-macs.ts
      src/deployment/credential-reads.ts
+     src/deployment/credential-holder-read.ts
+     src/deployment/rollback-executor/credential-hold.ts
+     src/deployment/deploy-engine/credential-held-superseded.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -77,6 +80,15 @@
                  A copy no record can keep is refused, never deleted, under
                  such a holder (`refuseRemovingOrphanReadersCopy`).
 
+     HoldCheck   (go-to-k/cdkd#8841) a kept copy is a superseded entry that a
+                 later deploy's cleanup deletes (`NextDeploy`).  A record
+                 holding its physical id keeps it, but a credential reader's
+                 record holds only the mask.  The entry carries the holders
+                 (`heldForCredentialReaders`, credential-hold.ts) and the
+                 cleanup deletes it only once each is proven off it
+                 (`credentialHeldCopies`); an unreadable one keeps it.
+                 `MoveOff` is a later deploy updating a reader.
+
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
    `O-ran-prefix` witness: the order lets the copy's step run first);
@@ -84,19 +96,21 @@
    witness) and `RefuseUnkeepable = FALSE` deletes an unkeepable copy (the
    `O-keep-prefix` witness), both found in review.  `RefuseUnrestorable =
    FALSE` is main before #8832 (the `O-cred-prefix` witness), and `MacCheck =
-   FALSE` main before #8841 (the `O-landed-prefix` witness). *)
+   FALSE` main before #8841 (the `O-landed-prefix` witness); `HoldCheck =
+   FALSE` lets the next deploy delete a kept copy its credential readers still
+   hold (the `O-held-prefix` witness). *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          MacCheck
+          MacCheck, HoldCheck
 
 Readers == {"R1", "R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable
+          fwdFailed, landed, unreadable, held
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable>>
+          fwdFailed, landed, unreadable, held>>
 
 Init ==
   \* Readers whose forward update failed: no completed op, so no step here.
@@ -117,6 +131,7 @@ Init ==
   /\ failed = {}
   /\ on = [r \in Readers |-> IF r \in fwdFailed \ landed THEN "old" ELSE "copy"]
   /\ copy = "live"
+  /\ held = {}
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -131,7 +146,7 @@ Revert(r) ==
                    /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
                 THEN failed \cup {r} ELSE failed
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
-                 fwdFailed, landed, unreadable>>
+                 fwdFailed, landed, unreadable, held>>
 
 \* The readers the copy's step sees as still using it.
 \* What the replay knows: a failed revert, or an orphaned reader.
@@ -151,12 +166,33 @@ Remove ==
              \* An arm that cannot keep the copy deletes it under a failed
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
+  /\ held' = IF copy' = "kept" THEN Holders ELSE held
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
                  fwdFailed, landed, unreadable>>
 
+\* A later deploy's cleanup of the kept copy.  A non-credential orphaned
+\* reader's record names the copy's physical id; a credential reader's holds
+\* only the mask, so only the hold keeps the copy for it.
+NextDeploy ==
+  /\ copy = "kept"
+  /\ ran = Readers
+  /\ copy' = IF (\E r \in orphaned \ credential : on[r] = "copy")
+                \/ (HoldCheck /\ \E r \in held : on[r] = "copy" \/ r \in unreadable)
+             THEN "kept" ELSE "deleted"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
+                 fwdFailed, landed, unreadable, held>>
+
+\* A later deploy moves a reader off the kept copy.
+MoveOff(r) ==
+  /\ copy = "kept"
+  /\ on[r] = "copy"
+  /\ on' = [on EXCEPT ![r] = "moved"]
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
+                 fwdFailed, landed, unreadable, held>>
+
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
-Next == (\E r \in Readers : Revert(r)) \/ Remove \/ Done
+Next == (\E r \in Readers : Revert(r) \/ MoveOff(r)) \/ Remove \/ NextDeploy \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -165,8 +201,9 @@ TypeOK ==
   /\ credential \subseteq Readers /\ failed \subseteq Readers
   /\ newer \subseteq orphaned /\ ran \subseteq Readers
   /\ landed \subseteq fwdFailed /\ unreadable \subseteq fwdFailed
-  /\ on \in [Readers -> {"copy", "old"}]
+  /\ on \in [Readers -> {"copy", "old", "moved"}]
   /\ copy \in {"live", "deleted", "kept", "refused"}
+  /\ held \subseteq Readers
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
@@ -182,8 +219,9 @@ NoReaderOnDeletedKeepable ==
 
 \* The guard never keeps a copy nothing uses (no false keep): once every
 \* reader moved off it, it is deleted, unless a reader's value could not be
-\* read (kept fail-closed).
+\* read (kept fail-closed).  A reader a later deploy moved off waits for the
+\* next cleanup.
 NoNeedlessKeep ==
   (copy \in {"kept", "refused"} /\ ran = Readers) =>
-    \E r \in Readers : on[r] = "copy" \/ (MacCheck /\ r \in unreadable)
+    \E r \in Readers : on[r] \in {"copy", "moved"} \/ (MacCheck /\ r \in unreadable)
 =============================================================================

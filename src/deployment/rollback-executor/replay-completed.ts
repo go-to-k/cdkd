@@ -65,6 +65,8 @@ export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { landedCredentialReaders, type LandedReaderVerdict } from './landed-credential-readers.js';
+import { credentialHoldFor } from './credential-hold.js';
+import type { HeldCredentialReaders } from '../../types/state.js';
 export { replaySingle } from './replay-single.js';
 
 /**
@@ -292,7 +294,10 @@ export async function replayRollbackUnbound(
   );
   const pendingNewDeletes = new Map<
     CompletedOperation,
-    { finish: () => Promise<void>; keep: ((reason: string) => void) | undefined }
+    {
+      finish: () => Promise<void>;
+      keep: ((reason: string, held?: HeldCredentialReaders) => void) | undefined;
+    }
   >();
   // The split reversals whose re-create ran ahead, its new copy's delete
   // deferred to their `delete-new` step.
@@ -374,6 +379,8 @@ export async function replayRollbackUnbound(
       settledLanded: landedReadersOf(target, 'landed'),
       settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
       recordSuperseded: options.onSuperseded,
+      credentialHold: () =>
+        credentialHoldFor(target, settled, options.failedOperations, stateResources),
     };
   }
   function readersAmong(
@@ -804,7 +811,8 @@ export async function replayRollbackUnbound(
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
             : credential.length > 0 && readers.blocking.length === 0
               ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
-              : 'a resource that references it did not revert'
+              : 'a resource that references it did not revert',
+          readers.credentialHold?.()
         );
       } else {
         await pending?.finish();

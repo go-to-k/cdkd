@@ -164,6 +164,13 @@ things are outside its reach:
   fails), it keeps the new copy. A nested stack's revert also keeps it when an
   Output reads the secret, since the parent's reader is outside the child's
   rollback.
+  A kept copy stays in state with the readers that may hold it. Each later
+  `cdkd deploy` reads those readers again the same way and deletes the copy
+  once every one is shown to read another value (or is gone); until then it
+  warns, naming the copy and its readers. Rotate the key again, or update the
+  reader. `cdkd destroy` deletes the copy with the stack. A stack holding such
+  a copy writes state schema version 19, which an older cdkd refuses
+  (`Upgrade cdkd`) until the copy is deleted.
 
 ### Resources with a `DeletionPolicy`
 

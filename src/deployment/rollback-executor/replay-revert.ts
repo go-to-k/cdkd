@@ -324,11 +324,13 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       current.physicalId
     );
     if (verifiable) {
+      const held = readers.credentialHold?.();
       readers.recordSuperseded!({
         logicalId: op.logicalId,
         supersededAt: Date.now(),
         state: current,
         ...recorded,
+        ...(held !== undefined && { heldForCredentialReaders: held }),
       });
     }
     logger.warn(

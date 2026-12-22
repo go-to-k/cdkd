@@ -1,4 +1,5 @@
 import type {
+  HeldCredentialReaders,
   ResourceState,
   StackOrphanRecord,
   SupersededResourceRecord,
@@ -59,6 +60,8 @@ export interface NewCopyReaders {
   /** Failed readers that may hold the new copy's credential: nothing ruled it out. */
   readonly settledUnconfirmed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
+  /** What a kept credential copy's entry must carry; absent for anything else. */
+  readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
@@ -105,7 +108,10 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  * the new resource.
  */
 export interface ReplayDeferral {
-  defer(finish: () => Promise<void>, keep?: (reason: string) => void): void;
+  defer(
+    finish: () => Promise<void>,
+    keep?: (reason: string, held?: HeldCredentialReaders) => void
+  ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;
   postpone?: (() => void) | undefined;

@@ -464,9 +464,10 @@ region the CDK app declares.
 ## Schema version history
 
 
-Writers emit `stateSchemaVersionFor(state)`: `version: 18` for a state that
-holds a `versionsSent` attestation, else `version: 17` for one that holds a
-`noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
+Writers emit `stateSchemaVersionFor(state)`: `version: 19` for a state with a
+`supersededResources` entry held for credential readers, else `version: 18`
+for one that holds a `versionsSent` attestation, else `version: 17` for one
+that holds a `noEchoValueMacs` entry, `version: 16` otherwise. Readers accept every
 earlier version and upgrade it in memory; the next write persists the current
 shape. A binary that meets a version newer than it knows refuses the record
 with an "Upgrade cdkd" error, unless the record names a `minReaderVersion` it
@@ -492,6 +493,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 16 | `stackIdFromInstance` on the stack |
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
+| 19 | `supersededResources[].heldForCredentialReaders`; written only for a state that holds one, else 18, 17 or 16 |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -1861,6 +1863,32 @@ only when some record carries an attestation, so a stack holding no
 secret-referenced measured write-only key stays at 17 or 16 and readable by
 older binaries. A v17 document is read unchanged (nothing attested: the first
 deploy re-sends and attests).
+
+### `version: 19` adds `heldForCredentialReaders` (written only with a hold)
+
+Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
+(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)). A rollback keeps
+a rotated access key's new copy when a reader may hold its secret: a failed
+reader update that landed or could not be ruled out, or a completed reader the
+rollback left on it. The entry records each such reader (logical id, type,
+physical id, the attribute and position it reads), the copy's journaled KMS
+keyed MACs and their binding: never a value, never a hash. A credential
+reader's record holds only `***`, so no record names the copy's physical id and
+the ordinary superseded retry would delete it.
+
+At each later deploy's cleanup (only when such an entry exists), cdkd reads
+every recorded reader's live leaf concurrently and MACs it. The copy is deleted
+only once every reader is proven off it (a verbatim read that differs twice, or
+the reader gone) or the copy itself is gone; any other answer keeps it and warns
+with the logical ids. `cdkd destroy` deletes it like any superseded entry.
+
+A bump, because the field is a protection flag: an older binary ignores it and
+deletes the copy a reader still uses. Conditional like 17 and 18, and with no
+`minReaderVersion`, since even an older binary's read-only consumer is refused
+rather than trusted to skip the entry. A v18 document is read unchanged.
+
+The `heldForConsumers` mark (#7017) was added without a bump although it is
+also a protection flag; it is unchanged here.
 ### `skippedOutputs` (informational, no version bump)
 
 An Output the deploy could NOT resolve is SKIPPED — warned about when the

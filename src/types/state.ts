@@ -17,9 +17,11 @@ export type StateSchemaVersion =
   | 15
   | 16
   | 17
-  | 18;
+  | 18
+  | 19;
 export const STATE_SCHEMA_VERSION_LEGACY: StateSchemaVersion = 1;
-export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 18;
+export const STATE_SCHEMA_VERSION_CURRENT: StateSchemaVersion = 19;
+export const STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION: StateSchemaVersion = 18;
 export const STATE_SCHEMA_VERSION_WITH_NOECHO_MACS: StateSchemaVersion = 17;
 export const STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS: StateSchemaVersion = 16;
 
@@ -44,11 +46,24 @@ function carriesVersionAttestation(record: unknown): boolean {
 }
 
 export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVersion {
+  if (holdsCredentialCopy(state)) return STATE_SCHEMA_VERSION_CURRENT;
   const records = storedRecordsOf(state);
-  if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_CURRENT;
+  if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
   return records.some(carriesNoEchoValueMacs)
     ? STATE_SCHEMA_VERSION_WITH_NOECHO_MACS
     : STATE_SCHEMA_VERSION_WITHOUT_NOECHO_MACS;
+}
+
+function holdsCredentialCopy(state: StoredRecordHolder): boolean {
+  return (
+    Array.isArray(state.supersededResources) &&
+    (state.supersededResources as unknown[]).some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined
+    )
+  );
 }
 
 export interface StoredRecordHolder {
@@ -76,7 +91,7 @@ export function storedRecordsOf(state: StoredRecordHolder): unknown[] {
 }
 
 export const STATE_SCHEMA_VERSIONS_READABLE: readonly StateSchemaVersion[] = [
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
 ];
 
 /**
@@ -139,6 +154,8 @@ export type {
   StackOrphanRecord,
   SupersededResourceRecord,
   SupersededJournalSegment,
+  HeldCredentialReaders,
+  HeldCredentialHolder,
 } from './state/stack-state.js';
 export type { ResourceState } from './state/resource-state.js';
 export {

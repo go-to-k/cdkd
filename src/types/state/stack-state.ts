@@ -154,6 +154,24 @@ export interface StackOrphanRecord {
   state: ResourceState;
 }
 
+/** Only the copy's KMS keyed MAC and where each holder reads it: never a value or a hash. */
+export interface HeldCredentialReaders {
+  /** attribute -> `kms-hmac-sha256:<keyArn>:<base64>` */
+  macs: Record<string, string>;
+  binding?: { stackName: string; region: string };
+  holders: HeldCredentialHolder[];
+}
+
+export interface HeldCredentialHolder {
+  logicalId: string;
+  resourceType?: string;
+  physicalId?: string;
+  provisionedBy?: 'sdk' | 'cc-api';
+  attribute: string;
+  /** Absent: the holder reads it inside a longer value, or where is unknown. */
+  path?: string[];
+}
+
 export interface SupersededResourceRecord {
   logicalId: string;
 
@@ -173,6 +191,12 @@ export interface SupersededResourceRecord {
 
   /** Delete only once no stack importing this stack's outputs names it in its records. */
   heldForConsumers?: true;
+
+  /**
+   * v19+: a rotated credential copy a failed reader may hold. Deleted only once every holder is
+   * proven to hold another value; an older binary ignoring it would delete the copy under them.
+   */
+  heldForCredentialReaders?: HeldCredentialReaders;
 
   forceDataDelete?: true;
 

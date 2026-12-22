@@ -57,9 +57,9 @@ function makeClient(): { send: ReturnType<typeof vi.fn> } & Record<string, unkno
   };
 }
 
-/** A record a future cdkd writes at schema 19, whose bump only added `futureField`. */
+/** A record a future cdkd writes at schema 20, whose bump only added `futureField`. */
 const newerRecord = (extra: Record<string, unknown> = {}) => ({
-  version: 19,
+  version: 20,
   minReaderVersion: 17,
   stackName: 'S',
   region: 'us-east-1',
@@ -87,20 +87,20 @@ describe('classifyStateRecordAccess (go-to-k/cdkd#6440)', () => {
   });
 
   it.each([
-    [19, 17],
-    [20, 16],
+    [20, 17],
+    [21, 16],
     [40, 1],
   ])('version %s naming readable minReaderVersion %s is read-only', (version, min) => {
     expect(classifyStateRecordAccess(version, min)).toEqual({ kind: 'read-only', version });
   });
 
   it.each([
-    ['no minReaderVersion', 19, undefined],
-    ['a minReaderVersion this binary does not read', 20, 19],
-    ['a string minReaderVersion', 19, '17'],
-    ['a zero minReaderVersion', 19, 0],
-    ['a non-integer version', 19.5, 17],
-    ['a string version', '19', 17],
+    ['no minReaderVersion', 20, undefined],
+    ['a minReaderVersion this binary does not read', 21, 20],
+    ['a string minReaderVersion', 20, '17'],
+    ['a zero minReaderVersion', 20, 0],
+    ['a non-integer version', 20.5, 17],
+    ['a string version', '20', 17],
     ['a null version', null, 17],
     ['a version past a safe integer', 2 ** 53, 17],
     ['a version below 1', 0, 1],
@@ -144,9 +144,9 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
     const caught = await backend.getState('S', 'us-east-1').catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(StateError);
     const message = (caught as Error).message;
-    expect(message).toContain('written by a newer cdkd (state schema version 19)');
+    expect(message).toContain('written by a newer cdkd (state schema version 20)');
     expect(message).toContain('can read it but must not write it');
-    expect(message).toContain('Upgrade cdkd to a version that supports schema 19.');
+    expect(message).toContain('Upgrade cdkd to a version that supports schema 20.');
     // One GET, nothing written.
     expect(client.send).toHaveBeenCalledTimes(1);
   });
@@ -157,8 +157,8 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
     expect(got?.etag).toBe('"e"');
     const state = got!.state as unknown as Record<string, unknown>;
     expect(JSON.parse(JSON.stringify(state))).toEqual(newerRecord());
-    expect(readOnlyStateVersionOf(got!.state)).toBe(19);
-    expect((got!.state as unknown as Record<symbol, unknown>)[READ_ONLY_STATE_MARK]).toBe(19);
+    expect(readOnlyStateVersionOf(got!.state)).toBe(20);
+    expect((got!.state as unknown as Record<symbol, unknown>)[READ_ONLY_STATE_MARK]).toBe(20);
     // The mark is a symbol key, so no serialization carries it.
     expect(JSON.stringify(state)).not.toContain('readOnly');
   });
@@ -166,14 +166,14 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
   it('a newer record naming no readable minReaderVersion is refused even read-only, as today', async () => {
     for (const body of [
       newerRecord({ minReaderVersion: undefined }),
-      newerRecord({ minReaderVersion: 19 }),
+      newerRecord({ minReaderVersion: 20 }),
     ]) {
       serve(JSON.stringify(body));
       const caught = await backend
         .getState('S', 'us-east-1', { readOnly: true })
         .catch((e: unknown) => e);
       expect(caught).toBeInstanceOf(StateError);
-      expect((caught as Error).message).toMatch(/Unsupported state schema version 19/);
+      expect((caught as Error).message).toMatch(/Unsupported state schema version 20/);
       expect((caught as Error).message).toMatch(/Upgrade cdkd/);
     }
   });
@@ -183,13 +183,13 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
     serve(JSON.stringify(newerRecord()));
     const caught = await backend.getState('S', 'us-east-1').catch((e: unknown) => e);
     expect(caught).toBeInstanceOf(StateError);
-    expect((caught as Error).message).toContain('state schema version 19');
+    expect((caught as Error).message).toContain('state schema version 20');
 
     client.send.mockRejectedValueOnce(Object.assign(new Error('missing'), { name: 'NoSuchKey' }));
     serve(JSON.stringify(newerRecord()));
     const got = await backend.getState('S', 'us-east-1', { readOnly: true });
     expect(got?.migrationPending).toBe(true);
-    expect(readOnlyStateVersionOf(got!.state)).toBe(19);
+    expect(readOnlyStateVersionOf(got!.state)).toBe(20);
   });
 
   it.each([
@@ -213,8 +213,8 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
     expect(caught).toBeInstanceOf(StateError);
     const message = (caught as Error).message;
     expect(message).toContain('Refusing to save state for stack');
-    expect(message).toContain('written by a newer cdkd (state schema version 19)');
-    expect(message).toContain('Upgrade cdkd to a version that supports schema 19.');
+    expect(message).toContain('written by a newer cdkd (state schema version 20)');
+    expect(message).toContain('Upgrade cdkd to a version that supports schema 20.');
     expect(client.send).not.toHaveBeenCalled();
   });
 
@@ -249,7 +249,7 @@ describe('S3StateBackend with a newer-but-readable record (go-to-k/cdkd#6440)', 
 
 describe('read-only consumers load read-only (go-to-k/cdkd#6440)', () => {
   const readOnlyRecord = (): StackState =>
-    markReadOnlyState(newerRecord() as unknown as StackState, 19);
+    markReadOnlyState(newerRecord() as unknown as StackState, 20);
 
   /** A backend that returns the newer record ONLY to a read-only load, as the real one does. */
   const fakeBackend = () => {
@@ -269,9 +269,9 @@ describe('read-only consumers load read-only (go-to-k/cdkd#6440)', () => {
     expect(result.found).toBe(true);
     expect(Object.keys(result.state.resources)).toEqual(['R']);
     expect(result.deployRefusals).toEqual([
-      'The state record was written by a newer cdkd (state schema version 19). ' +
+      'The state record was written by a newer cdkd (state schema version 20). ' +
         "This preview read it; 'cdkd deploy' with this cdkd binary refuses to write it. " +
-        'Upgrade cdkd to a version that supports schema 19.',
+        'Upgrade cdkd to a version that supports schema 20.',
     ]);
   });
 

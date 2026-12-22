@@ -8,6 +8,7 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
+import { stateSchemaVersionFor } from '../../../src/types/state.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { setCredentialRereadDelayMs } from '../../../src/deployment/rollback-executor/landed-credential-readers.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -478,6 +479,44 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       for (const state of saves) expect(JSON.stringify(state)).not.toContain(NEW);
     });
 
+    it('landed: the kept copy is held for its readers (MAC, binding, position), which stamps v19', async () => {
+      await deploy(['Param']);
+      const final = saves.at(-1)!;
+      const entry = final.supersededResources?.find((s) => s.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(entry?.heldForCredentialReaders).toEqual({
+        macs: { SecretAccessKey: expect.stringMatching(/^kms-hmac-sha256:arn:aws:kms:/) },
+        binding: { stackName: STACK, region: 'us-east-1' },
+        holders: [
+          {
+            logicalId: 'Param',
+            resourceType: 'AWS::SSM::Parameter',
+            physicalId: '/app/k',
+            attribute: 'SecretAccessKey',
+            path: ['Value'],
+          },
+        ],
+      });
+      expect(stateSchemaVersionFor(final)).toBe(19);
+    });
+
+    it('without --revert-failed: the re-adopt keep is held for the landed reader', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      const host: Pick<StackState, 'supersededResources'> = {};
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(false, host),
+      });
+      expect(host.supersededResources?.[0]?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
+    });
+
+    it('rejected: no copy is held', async () => {
+      live['/app/k'] = OLD;
+      await deploy(['Param']);
+      expect(
+        saves.flatMap((state) => state.supersededResources ?? []).some((e) => e.heldForCredentialReaders !== undefined)
+      ).toBe(false);
+    });
+
     it('rejected: the reader still holds the old secret, so the rotation reverses', async () => {
       live['/app/k'] = OLD;
       const err = await deploy(['Param']);
@@ -583,6 +622,48 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(result.failures).toBe(0);
       expectKeptFor('Param', LANDED);
       expect(host.supersededResources?.map((s) => s.state.physicalId)).toEqual(['AKIANEWEXAMPLE']);
+    });
+
+    it('a re-created old key leaves the new one recorded held from its first record', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      // The old key's delete was not confirmed and AWS reports it gone: the old key is re-created.
+      (ops[0] as { oldResourceMaySurvive?: string }).oldResourceMaySurvive = 'unconfirmed';
+      const { RESOURCE_NOT_FOUND } = await import('../../../src/types/resource/read-state.js');
+      const read = provider.readCurrentState.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.readCurrentState.mockImplementation((id: string, ...rest: unknown[]) =>
+        id === 'AKIAOLDEXAMPLE' ? Promise.resolve(RESOURCE_NOT_FOUND) : read(id, ...rest)
+      );
+      provider.create.mockImplementation(() =>
+        Promise.resolve({
+          physicalId: 'AKIAREMADEEXAMPLE',
+          attributes: { Id: 'AKIAREMADEEXAMPLE' },
+          noEchoAttributeNames: ['SecretAccessKey'],
+        })
+      );
+      const firstRecorded: Array<StackState['supersededResources']> = [];
+      let list: StackState['supersededResources'];
+      const host = {} as Pick<StackState, 'supersededResources'>;
+      Object.defineProperty(host, 'supersededResources', {
+        get: () => list,
+        set: (v: StackState['supersededResources']) => {
+          list = v;
+          firstRecorded.push(structuredClone(v));
+        },
+        enumerable: true,
+        configurable: true,
+      });
+      const result = await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      expect(result.failures).toBe(0);
+      expect(deletedNewKey()).toBe(false);
+      for (const entries of [firstRecorded[0], host.supersededResources]) {
+        const kept = entries?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+        expect(kept?.heldForCredentialReaders?.holders).toEqual([
+          expect.objectContaining({ logicalId: 'Param', path: ['Value'] }),
+        ]);
+      }
     });
 
     it('without --revert-failed: rejected reverses', async () => {

@@ -1,0 +1,435 @@
+#!/usr/bin/env bash
+# go-to-k/cdkd#8841: state schema v18 -> v19. A rotated access key whose secret a
+# failed reader update already holds is kept by the rollback, marked
+# `heldForCredentialReaders`; that mark makes the save stamp 19, which older
+# binaries refuse. Phases:
+#   0  install the released binary (reads up to 18).
+#   1  deploy under the released binary: version 16.
+#   2  the local binary reads the released record without writing it.
+#   3  local rotation whose secret update lands, then fails on its tag: the
+#      rollback keeps the new key held for the secret; state is 19, both keys
+#      live, no plaintext in state.
+#   4  the released binary refuses the v19 record without a write.
+#   5  a local deploy with nothing to change keeps the held key (the secret
+#      still holds it) and says so.
+#   6  the secret moves to a literal: the cleanup reads it, deletes the held
+#      key, and the state drops below 19.
+#   7  hold a key again, then cdkd destroy deletes everything, held key included.
+
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+export AWS_PAGER=""
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+
+. ../s3-versions.sh
+
+STACK="CdkdSchemaV18ToV19Migration"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+USER_NAME="cdkd-schema-v18-v19-user"
+HOLD_LINE="whose failed update already holds its new credential in AWS"
+KEPT_LINE="The replaced copy of Key was not deleted: Secret may still read its credential."
+
+RELEASED_CDKD_PACKAGE="@cdkd/cli"
+RELEASED_CDKD_VERSION="0.384.23"
+RELEASED_TMPDIR=""
+RELEASED_BIN=""
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+
+schema_version_of_dist() { # <dist dir>
+  cat "$1"/*.js 2>/dev/null | awk '
+    !inside && !done && /STATE_SCHEMA_VERSIONS_READABLE = \[/ {
+      inside = 1
+      sub(/.*STATE_SCHEMA_VERSIONS_READABLE = \[/, "")
+    }
+    inside {
+      line = $0
+      closes = (line ~ /\]/)
+      sub(/\].*/, "", line)
+      n = split(line, parts, ",")
+      for (i = 1; i <= n; i++) {
+        gsub(/[^0-9]/, "", parts[i])
+        if (parts[i] != "") last = parts[i]
+      }
+      if (closes) { inside = 0; done = 1 }
+    }
+    END { if (done) print last }
+  '
+}
+LOCAL_SCHEMA_VERSION="$(schema_version_of_dist ../../../dist)"
+case "${LOCAL_SCHEMA_VERSION}" in
+  '' | *[!0-9]*)
+    echo "FAIL: could not read the readable schema versions from the built dist/ (is it built?)" >&2
+    exit 1
+    ;;
+esac
+if [ "${LOCAL_SCHEMA_VERSION}" -lt 19 ]; then
+  echo "FAIL: the local binary reads up to schema ${LOCAL_SCHEMA_VERSION}; this fixture needs a v19+ local binary" >&2
+  exit 1
+fi
+
+ASSERTIONS_RUN=0
+STATE_FILE=""
+DEPLOY_LOG=""
+JSON_OUT=""
+SECRET_ARN=""
+
+cleanup() {
+  rc=$?
+  set +eu
+  echo "==> cleanup (rc=${rc})"
+  case "${STACK}" in
+    CdkdSchemaV18ToV19?*) ;;
+    *)
+      echo "WARN: teardown sweep refused -- STACK='${STACK}' is outside this fixture's scope" >&2
+      set -eu
+      return
+      ;;
+  esac
+  if [ -f "${LOCAL_DIST}" ]; then
+    node "${LOCAL_DIST}" destroy "${STACK}" \
+      --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
+  fi
+  case "${USER_NAME}" in
+    cdkd-schema-v18-v19-?*)
+      for kid in $(aws iam list-access-keys --user-name "${USER_NAME}" \
+        --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
+        aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${kid}" >/dev/null 2>&1
+      done
+      aws iam delete-user --user-name "${USER_NAME}" >/dev/null 2>&1
+      ;;
+    *)
+      echo "WARN: teardown sweep refused -- USER_NAME='${USER_NAME}' is outside this fixture's scope" >&2
+      ;;
+  esac
+  [ -n "${SECRET_ARN}" ] && aws secretsmanager delete-secret --secret-id "${SECRET_ARN}" \
+    --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
+  # Purge NONCURRENT versions only: a failed run may still need the current state.json.
+  s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent || true
+  if [ -n "${RELEASED_TMPDIR}" ] && [ -d "${RELEASED_TMPDIR}" ]; then
+    rm -rf "${RELEASED_TMPDIR}"
+  fi
+  rm -rf "${STATE_FILE:-}" "${DEPLOY_LOG:-}" "${JSON_OUT:-}"
+  set -eu
+}
+
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+if [ -z "${STATE_BUCKET:-}" ]; then
+  echo "FAIL: STATE_BUCKET env var is required" >&2
+  exit 1
+fi
+if [ ! -f "${LOCAL_DIST}" ]; then
+  echo "FAIL: local binary not built at ${LOCAL_DIST} — run 'vp run build' from repo root first" >&2
+  exit 1
+fi
+
+echo "==> Installing fixture deps"
+if [ ! -d node_modules ]; then
+  pnpm install --ignore-workspace --prefer-offline
+fi
+
+echo "==> Pre-run cleanup"
+cleanup || true
+
+STATE_FILE="$(mktemp)"
+DEPLOY_LOG="$(mktemp)"
+JSON_OUT="$(mktemp)"
+
+pass() {
+  echo "    OK: $1"
+  ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
+}
+fail() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+
+fetch_state() { # usage: fetch_state <label> — strict
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_FILE}" >/dev/null
+  [ -s "${STATE_FILE}" ] || fail "$1: s3://${STATE_BUCKET}/${STATE_KEY} is empty"
+}
+
+state_field() { # <jq expression>
+  jq -r "$1" "${STATE_FILE}"
+}
+
+assert_eq() { # <label> <actual> <expected>
+  if [ "$2" != "$3" ]; then
+    fail "$1: got '$2', expected '$3'"
+  fi
+  pass "$1"
+}
+
+assert_version() { # <label> <expected>
+  assert_eq "$1: state.version" "$(state_field '.version')" "$2"
+}
+
+state_version_id() {
+  local out
+  out="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
+    --query VersionId --output text)" || return 1
+  [ -n "${out}" ] && [ "${out}" != "None" ] || fail "state.json has no VersionId (is bucket versioning on?)"
+  printf '%s' "${out}"
+}
+
+run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
+  local expect="$1" label="$2" bin="$3" rc
+  shift 3
+  set +e
+  AWS_REGION="${REGION}" node "${bin}" "$@" >"${DEPLOY_LOG}" 2>&1
+  rc=$?
+  set -e
+  if [ "${expect}" = "ok" ] && [ "${rc}" -ne 0 ]; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "${label}: exited ${rc}"
+  fi
+  if [ "${expect}" = "fail" ] && [ "${rc}" -eq 0 ]; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "${label}: exited 0, expected a refusal"
+  fi
+  pass "${label}: exited ${rc} (${expect})"
+}
+
+run_cdkd_json() { # <label> <binary> <args...>
+  local label="$1" bin="$2" rc
+  shift 2
+  set +e
+  AWS_REGION="${REGION}" node "${bin}" "$@" >"${JSON_OUT}" 2>"${DEPLOY_LOG}"
+  rc=$?
+  set -e
+  if [ "${rc}" -ne 0 ]; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "${label}: exited ${rc}"
+  fi
+  jq -e . "${JSON_OUT}" >/dev/null 2>&1 || fail "${label}: stdout is not one JSON document"
+  pass "${label}: exited 0 with a JSON document"
+}
+
+assert_refusal() { # <label>
+  if grep -qF "Unsupported state schema version" "${DEPLOY_LOG}" \
+    && ! grep -qF "Unsupported state schema version 19" "${DEPLOY_LOG}"; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "$1: the output refuses a schema version, but not 19 (sentinel: wording or version drifted)"
+  fi
+  if ! grep -qF "Unsupported state schema version 19" "${DEPLOY_LOG}"; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "$1: output lacks 'Unsupported state schema version 19'"
+  fi
+  if ! grep -qF "Upgrade cdkd" "${DEPLOY_LOG}"; then
+    tail -40 "${DEPLOY_LOG}" >&2
+    fail "$1: output lacks 'Upgrade cdkd'"
+  fi
+  pass "$1: output refuses schema 19 and says 'Upgrade cdkd'"
+}
+
+# A line of cdkd's own, with an independent sentinel on the same line.
+assert_line() { # <label> <line> <sentinel>
+  if grep -F "$3" "${DEPLOY_LOG}" | grep -qvF "$2"; then
+    if ! grep -qF "$2" "${DEPLOY_LOG}"; then
+      tail -40 "${DEPLOY_LOG}" >&2
+      fail "$1: a line names '$3' but not '$2' (sentinel: the wording drifted)"
+    fi
+  fi
+  grep -qF "$2" "${DEPLOY_LOG}" || { tail -40 "${DEPLOY_LOG}" >&2; fail "$1: output lacks '$2'"; }
+  pass "$1: output says '$2'"
+}
+
+user_keys() { # the user's access key ids, sorted, strict
+  local out
+  out="$(aws iam list-access-keys --user-name "${USER_NAME}" \
+    --query 'AccessKeyMetadata[].AccessKeyId' --output text)" || return 1
+  printf '%s\n' ${out} | sort | tr '\n' ' ' | sed 's/ $//'
+}
+
+held_count() {
+  jq '[.supersededResources[]? | select(.heldForCredentialReaders != null)] | length' "${STATE_FILE}"
+}
+
+secret_value() { # strict
+  aws secretsmanager get-secret-value --secret-id "${SECRET_ARN}" --region "${REGION}" \
+    --query SecretString --output text
+}
+
+assert_state_keyless() { # <label>: the secret's current value never appears in state.json
+  local raw
+  raw="$(secret_value)" || fail "$1: could not read the secret"
+  # Pass the value to node on stdin, never argv (visible to `ps`).
+  if printf '%s' "${raw}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.exit(s!==""&&require("fs").readFileSync(process.argv[1],"utf8").includes(s)?0:1)})' "${STATE_FILE}"; then
+    raw=""
+    fail "$1: state.json holds the secret's value"
+  fi
+  raw=""
+  pass "$1: state.json holds no plaintext"
+}
+
+deploy_env() { # reset every fixture toggle, then apply the arguments
+  unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN
+  local kv
+  for kv in "$@"; do export "${kv?}"; done
+}
+
+echo "==> Phase 0: the released binary (${RELEASED_CDKD_PACKAGE}@${RELEASED_CDKD_VERSION})"
+RELEASED_TMPDIR="$(mktemp -d)"
+(cd "${RELEASED_TMPDIR}" && npm init -y >/dev/null && npm install --silent "${RELEASED_CDKD_PACKAGE}@${RELEASED_CDKD_VERSION}" >/dev/null)
+RELEASED_BIN="${RELEASED_TMPDIR}/node_modules/${RELEASED_CDKD_PACKAGE}/dist/cli.js"
+RELEASED_DIR="${RELEASED_TMPDIR}/node_modules/${RELEASED_CDKD_PACKAGE}/dist"
+[ -f "${RELEASED_BIN}" ] || fail "the released binary was not installed at ${RELEASED_BIN}"
+RELEASED_SCHEMA_VERSION="$(schema_version_of_dist "${RELEASED_DIR}")"
+case "${RELEASED_SCHEMA_VERSION}" in
+  '' | *[!0-9]*)
+    echo "FAIL: could not read the readable schema versions from the released binary's dist/" >&2
+    exit 1
+    ;;
+esac
+assert_eq "premise: the released binary reads at most schema 18" "${RELEASED_SCHEMA_VERSION}" "18"
+
+echo "==> Phase 1: deploy under the released binary"
+deploy_env CDKD_TEST_SERIAL=1
+run_cdkd ok "released deploy" "${RELEASED_BIN}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+fetch_state "released deploy"
+SECRET_ARN="$(state_field '.resources.Secret.physicalId')"
+[ -n "${SECRET_ARN}" ] && [ "${SECRET_ARN}" != "null" ] || fail "no secret recorded"
+KEY_1="$(state_field '.resources.Key.physicalId')"
+assert_version "released deploy" "16"
+assert_eq "released deploy: the user holds the one recorded key" "$(user_keys)" "${KEY_1}"
+VID_RELEASED="$(state_version_id)"
+
+echo "==> Phase 2: the local binary READS the released record"
+run_cdkd_json "local state show (v16)" "${LOCAL_DIST}" state show "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json
+assert_eq "local state show (v16): the record is version 16" "$(jq -r '.state.version' "${JSON_OUT}")" "16"
+assert_eq "local reads (v16): state.json VersionId is unchanged" "$(state_version_id)" "${VID_RELEASED}"
+
+echo "==> Phase 3: a rotation whose secret update lands, then fails: the new key is held"
+deploy_env CDKD_TEST_SERIAL=2 CDKD_TEST_TAG_REJECTED=true
+run_cdkd fail "local rotation (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local rotation (tag rejected)" "${HOLD_LINE}" "still uses it"
+fetch_state "local rotation (tag rejected)"
+assert_version "local rotation (tag rejected)" "19"
+assert_eq "local rotation: state re-adopted the old key" "$(state_field '.resources.Key.physicalId')" "${KEY_1}"
+KEY_2="$(state_field '[.supersededResources[]? | select(.logicalId == "Key")][0].state.physicalId // ""')"
+[ -n "${KEY_2}" ] && [ "${KEY_2}" != "${KEY_1}" ] || fail "local rotation: no new key is recorded superseded"
+pass "local rotation: the new key is recorded superseded"
+assert_eq "local rotation: the held entry names the secret at SecretString" \
+  "$(state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.holders[] | "\(.logicalId):\(.path | join("."))"] | join(",")')" \
+  "Secret:SecretString"
+state_field '[.supersededResources[] | select(.logicalId == "Key") | .heldForCredentialReaders.macs.SecretAccessKey][0]' |
+  grep -qE '^kms-hmac-sha256:arn:aws:kms:[^:]+:[0-9]{12}:key/[0-9a-f-]+:[A-Za-z0-9+/]+=*$' ||
+  fail "local rotation: the held entry's MAC is not a KMS keyed MAC (value withheld)"
+pass "local rotation: the held entry carries a KMS keyed MAC"
+assert_eq "local rotation: both keys are live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
+assert_state_keyless "local rotation"
+VID_V19="$(state_version_id)"
+
+echo "==> Phase 4: the released binary refuses the v19 record"
+run_cdkd fail "released state show over v19" "${RELEASED_BIN}" state show "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}"
+assert_refusal "released state show over v19"
+run_cdkd fail "released deploy over v19" "${RELEASED_BIN}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_refusal "released deploy over v19"
+assert_eq "released refusals: state.json VersionId is unchanged" "$(state_version_id)" "${VID_V19}"
+
+echo "==> Phase 5: a deploy with nothing to change keeps the held key: the secret still holds it"
+deploy_env CDKD_TEST_SERIAL=1
+run_cdkd ok "local deploy (no change)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local deploy (no change)" "${KEPT_LINE}" "rotate it again or update that reader"
+fetch_state "local deploy (no change)"
+assert_eq "local deploy (no change): the held entry is kept" "$(held_count)" "1"
+assert_eq "local deploy (no change): both keys are still live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
+
+echo "==> Phase 6: the secret moves off the key: the cleanup deletes the held key"
+deploy_env CDKD_TEST_SERIAL=1 CDKD_TEST_SECRET_PLAIN=true
+run_cdkd ok "local deploy (secret literal)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if grep -qF "${KEPT_LINE}" "${DEPLOY_LOG}"; then
+  tail -40 "${DEPLOY_LOG}" >&2
+  fail "local deploy (secret literal): the held key was kept though the secret moved off it"
+fi
+pass "local deploy (secret literal): no kept line"
+fetch_state "local deploy (secret literal)"
+V="$(state_field '.version')"
+[ "${V}" -lt 19 ] || fail "local deploy (secret literal): state.version is ${V}, expected below 19"
+pass "local deploy (secret literal): state.version ${V} is below 19"
+assert_eq "local deploy (secret literal): no held entry is left" "$(held_count)" "0"
+assert_eq "local deploy (secret literal): only the recorded key is live" "$(user_keys)" "${KEY_1}"
+
+echo "==> Phase 7: hold a key again, then cdkd destroy deletes everything"
+deploy_env CDKD_TEST_SERIAL=3 CDKD_TEST_TAG_REJECTED=true
+run_cdkd fail "local rotation again (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+fetch_state "local rotation again"
+assert_version "local rotation again" "19"
+assert_eq "local rotation again: one held entry" "$(held_count)" "1"
+deploy_env CDKD_TEST_SERIAL=1
+run_cdkd ok "local destroy" "${LOCAL_DIST}" destroy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after the destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+pass "the state file is gone after the destroy"
+assert_gone "user ${USER_NAME} (and so its held key) still exists after the destroy" \
+  aws iam get-user --user-name "${USER_NAME}"
+pass "the user and every key are gone after the destroy"
+# A deleted secret may still answer describe with DeletedDate set (scheduled deletion): that
+# counts as deleted.
+if gone_probe aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" --region "${REGION}"; then
+  SECRET_DELETED="GONE"
+elif ! SECRET_DELETED="$(aws secretsmanager describe-secret --secret-id "${SECRET_ARN}" \
+    --region "${REGION}" --query DeletedDate --output text 2>&1)"; then
+  # The secret can vanish between gone_probe and this requery.
+  grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${SECRET_DELETED}" \
+    && SECRET_DELETED="GONE" \
+    || fail "describe-secret requery undetermined: ${SECRET_DELETED}"
+fi
+[ "${SECRET_DELETED}" = "GONE" ] || { [ -n "${SECRET_DELETED}" ] && [ "${SECRET_DELETED}" != "None" ]; } \
+  || fail "secret ${SECRET_ARN} is still active after the destroy"
+pass "the secret is deleted after the destroy"
+
+trap - EXIT INT TERM
+cleanup
+# Purge AFTER cleanup: its sweeps can write delete markers.
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
+  "schema-v18-to-v19-migration state teardown"
+ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
+
+# Exact count maintained by hand: update it when adding or removing an assertion.
+EXPECTED_ASSERTIONS=38
+if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
+  echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
+  echo "      so this run proves less than it claims." >&2
+  exit 1
+fi
+
+echo ""
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret update landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving the secret off it deletes it and drops below 19, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "[verify] PASS -- schema-v18-to-v19-migration"

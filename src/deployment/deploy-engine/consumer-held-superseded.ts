@@ -8,6 +8,7 @@ import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
 import { supersededResourcesOf } from '../superseded-resources.js';
 import { inRunStackKey } from '../export-change-guard.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
+import { credentialHeldCopies } from './credential-held-superseded.js';
 
 /** Mutates in place: other holders share these objects and removal matches by identity. */
 export function markHeldForConsumers(host: Pick<StackState, 'supersededResources'>): boolean {
@@ -27,8 +28,12 @@ export async function carriedNotHeldByConsumers(
   live: Record<string, ResourceState>
 ): Promise<SupersededResourceRecord[]> {
   const checked = carried.filter((entry) => entry.heldForConsumers === true);
-  if (checked.length === 0) return [...carried];
-  const { named, unread } = await consumersNaming(engine, stackName, checked, live);
+  const [credentialHeld, consumers] = await Promise.all([
+    credentialHeldCopies(engine, carried, live),
+    checked.length === 0 ? undefined : consumersNaming(engine, stackName, checked, live),
+  ]);
+  if (consumers === undefined) return carried.filter((entry) => !credentialHeld.has(entry));
+  const { named, unread } = consumers;
   const kept = new Set<SupersededResourceRecord>();
   for (const entry of checked) {
     const names = [...(named.get(entry) ?? []), ...unread];
@@ -41,7 +46,7 @@ export async function carriedNotHeldByConsumers(
       )
     );
   }
-  return carried.filter((entry) => !kept.has(entry));
+  return carried.filter((entry) => !kept.has(entry) && !credentialHeld.has(entry));
 }
 
 export interface ConsumerRecordsReader {
