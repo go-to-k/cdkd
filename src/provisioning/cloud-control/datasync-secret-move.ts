@@ -101,8 +101,8 @@ export async function resendWhileSecretNameHeld<T>(
         throwIfDeadlineExpired(error);
         const event = await send(withoutKey);
         options.warn(
-          safeMsg`  ${options.logicalId}: DataSync could not use the KMS key its secret had before this ` +
-            `deploy, which the template does not declare, so the secret is stored under the ` +
+          safeMsg`  ${options.logicalId}: DataSync could not store the secret under the KMS key it had before this ` +
+            `deploy, which the template does not declare, so it is stored under the ` +
             `AWS managed key. Declare CmkSecretConfig with a usable key to encrypt it with your own.`
         );
         return event;

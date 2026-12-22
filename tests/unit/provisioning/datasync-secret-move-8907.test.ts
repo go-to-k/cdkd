@@ -277,6 +277,7 @@ describe('the name of the secret DataSync just deleted', () => {
         : answer(cmd)
     );
   }
+  let sentKeys: readonly string[] | undefined;
   function run(
     desired: Bag,
     previous: Bag,
@@ -289,7 +290,7 @@ describe('the name of the secret DataSync just deleted', () => {
       .mockImplementation(async () => void (await onSleep()));
     const outcome = provider
       .update('R', ID, type, desired, previous, context)
-      .then(() => undefined)
+      .then((result) => void (sentKeys = result.sentTopLevelKeys))
       .catch((error: unknown) => error);
     return outcome.then((error) => ({
       error,
@@ -341,6 +342,8 @@ describe('the name of the secret DataSync just deleted', () => {
     expect(error).toBeUndefined();
     const keyed = patches.map((patch) => at(JSON.parse(patch) as PatchOp[], 'CmkSecretConfig').length);
     expect(keyed).toEqual([1, 1, 1, 1, 1, 0]);
+    expect(sentKeys).toBeDefined();
+    expect(sentKeys).not.toContain('CmkSecretConfig');
     expect(JSON.stringify(logged.mock.calls)).toContain('stored under the AWS managed key');
   });
 
@@ -404,6 +407,32 @@ describe('the name of the secret DataSync just deleted', () => {
     expect(settled?.patches).toHaveLength(1);
   });
 
+  it('does not give up the KMS key once the resource deadline has passed', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    onTestFinished(() => void vi.useRealTimers());
+    wireRefusals(Array<string>(5).fill(HELD), custom);
+    const answer = send.getMockImplementation()!;
+    let sends = 0;
+    send.mockImplementation(async (cmd: { constructor: { name: string } }) => {
+      if (cmd.constructor.name === 'UpdateResourceCommand' && ++sends === 5) {
+        await vi.advanceTimersByTimeAsync(120_000);
+      }
+      return answer(cmd);
+    });
+    let outcome: ReturnType<typeof run> | undefined;
+    await withResourceDeadline(
+      () =>
+        (outcome = run(managed, custom, undefined, {
+          replayingState: true,
+          restoredObservedProperties: { ...managed, CmkSecretConfig: LIVE_CMK },
+        })),
+      { warnAfterMs: 1_000, timeoutMs: 100_000, onTimeout: () => new Error('deadline fired') } as never
+    ).catch(() => undefined);
+    const settled = await outcome;
+    expect(settled?.error).toBeDefined();
+    expect(settled?.patches).toHaveLength(5);
+  });
+
   it('sends nothing more after Ctrl-C', async () => {
     beginCommandInterruptScope();
     // The command's own handler: the watch force-quits when it is the only listener.
@@ -434,6 +463,21 @@ it('names CustomSecretConfig as a way out when only the secret is dropped', () =
   expect(
     ccWriteOnlyRemovalText('R', 'AWS::RDS::DBInstance', 'MasterUserPassword').nextStep
   ).toContain('declare ManageMasterUserPassword: true in its place');
+});
+
+it('never reads an object as a managed-password flag', () => {
+  const flag = { Nested: { Ref: 'P' } };
+  expect(
+    planRefusals(
+      'AWS::RDS::DBInstance',
+      { MasterUserPassword: SECRET },
+      { ManageMasterUserPassword: flag },
+      (pc) =>
+        pc.path === 'ManageMasterUserPassword'
+          ? { ...pc, newValueKnownAfterDeploy: true, newValueTemplate: flag }
+          : pc
+    )
+  ).toEqual(['MasterUserPassword']);
 });
 
 describe('the locations that need a DataSync agent to measure', () => {

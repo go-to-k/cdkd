@@ -243,6 +243,18 @@ assert_kind cmk "phase 3c" ""
 fail_move_to custom cmk "phase 3c" ""
 assert_key "phase 3c"
 
+echo "==> Phase 3d: the same with a key AWS can no longer use: the secret comes back without it"
+aws kms disable-key --region "${REGION}" --key-id "${KEY_ID}"
+fail_move_to custom managed "phase 3d" ""
+if ! grep -qF 'so it is stored under the AWS managed key' "${WORK}/fail-custom.log"; then
+  echo "FAIL: phase 3d: no warning names the KMS key cdkd gave up" >&2
+  exit 1
+fi
+aws kms enable-key --region "${REGION}" --key-id "${KEY_ID}"
+sleep 30
+move_to cmk "phase 3d"
+assert_key "phase 3d"
+
 echo "==> Phase 4: move to the customer-managed secret"
 move_to custom "phase 4"
 if ! grep -F 'patch operations for Loc:' "${WORK}/move-custom.log" | grep -qF '/CmkSecretConfig/KmsKeyArn'; then

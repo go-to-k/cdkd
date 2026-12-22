@@ -638,8 +638,11 @@ export async function applyUpdateInIdLogScope(
               if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
               updateSent = true;
               live.invalidate();
-              sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(ops));
-              return resendWhileSecretNameHeld(resourceType, ops, submit, {
+              const submitRecorded = (patch: readonly JsonPatchOp[]) => {
+                sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
+                return submit(patch);
+              };
+              return resendWhileSecretNameHeld(resourceType, ops, submitRecorded, {
                 owner: idLog,
                 logicalId,
                 sleep: (ms) => this.sleep(ms),

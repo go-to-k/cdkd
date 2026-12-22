@@ -24,7 +24,8 @@
      DropKey  the last send without a key that the template does not declare,
               with a warning (DropDeadKey, main)
      Not modelled, pinned by unit tests (datasync-secret-move-8907.test.ts):
-     the resource deadline, Ctrl-C, the budget shared by the callers that
+     the resource deadline (one too short for the next wait also ends the
+     revert before DropKey), Ctrl-C, the budget shared by the callers that
      re-send around this one.
 
    AWS traits (per run):
