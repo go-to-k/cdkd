@@ -30,6 +30,9 @@ const TYPE = 'AWS::CustomerProfiles::ObjectType';
 const refusal = (name: string): string =>
   `Object type ${name} not found (Service: CustomerProfiles, Status Code: 404, Request ID: 8f02487c) (SDK Attempt Count: 1)`;
 
+/** Measured 2026-12-22: the delete is refused as not found and the object type still reads. */
+const MEASURED = ['_airBooking', '_airPreference', '_airSegment', '_asset', '_case', '_communicationRecord', '_contact', '_device', '_hotelPreference', '_hotelReservation', '_hotelStayRevenue', '_loyalty', '_loyaltyPromotion', '_loyaltyTransaction', '_order', '_webAnalytics'];
+
 /** Every delete is answered NotFound with `message`; the resource always reads. */
 function wire(message: string): void {
   send.mockImplementation((cmd: { constructor: { name: string } }) => {
@@ -59,11 +62,11 @@ describe('a built-in Customer Profiles object type (#8953)', () => {
       (e: unknown) => e
     );
 
-  it('names the 16 measured built-in types', () => {
-    expect(BUILT_IN_OBJECT_TYPE_NAMES.size).toBe(16);
+  it('names exactly the 16 measured built-in types', () => {
+    expect([...BUILT_IN_OBJECT_TYPE_NAMES].sort()).toEqual([...MEASURED].sort());
   });
 
-  it.each([...BUILT_IN_OBJECT_TYPE_NAMES])('%s: one delete, then gone, and says where it stays', async (name) => {
+  it.each(MEASURED)('%s: one delete, then gone, and says where it stays', async (name) => {
     wire(refusal(name));
     expect(await del(`dom|${name}`)).toBe('gone');
     expect(deletes()).toBe(1);

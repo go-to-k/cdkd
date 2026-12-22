@@ -89,11 +89,20 @@ const userTags = <T extends { Key: string }>(tags: T[]): T[] =>
 const isUnset = (value: unknown): boolean => value === undefined || value === null || value === '';
 
 /** Not Attachments: whether AWS compares them, or keeps removed ones, was not measured. */
-const VERSION_METADATA: ReadonlySet<string> = new Set([
-  'DocumentFormat',
-  'TargetType',
-  'VersionName',
-]);
+const VERSION_METADATA = ['DocumentFormat', 'TargetType', 'VersionName'] as const;
+
+/** The changed keys name nothing the live version lacks; a removed one stays there. */
+function holdsVersionChanges(
+  live: DocumentDescription,
+  changes: readonly string[],
+  properties: Record<string, unknown>
+): boolean {
+  return changes.every((change) => {
+    const key = VERSION_METADATA.find((known) => known === change);
+    if (key === undefined) return false;
+    return isUnset(properties[key]) || live[key] === String(properties[key]);
+  });
+}
 
 function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommandInput): boolean {
   const hash = createHash('sha256')
@@ -104,9 +113,6 @@ function isSentVersion(latest: DocumentDescription, input: UpdateDocumentCommand
     latest.Hash === hash &&
     // An omitted TargetType keeps the previous one, so compare only a sent one.
     (input.TargetType === undefined || latest.TargetType === input.TargetType) &&
-    (input.DocumentFormat === undefined ||
-      latest.DocumentFormat === undefined ||
-      latest.DocumentFormat === input.DocumentFormat) &&
     latest.VersionName === input.VersionName
   );
 }
@@ -490,9 +496,20 @@ export class SSMDocumentProvider implements ResourceProvider {
         : immutablePropertyChange(spec, properties, previousProperties, context) !== undefined
     ).map((spec) => spec.key);
     const newVersion = isNewVersionUpdate(properties);
-    const versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
+    let versionChanges = (newVersion ? NEW_VERSION_PROPERTIES : REPLACE_METHOD_PROPERTIES).filter(
       changed
     );
+    // A rollback to UpdateMethod Replace of a removal AWS kept: the live document has the values.
+    if (
+      !newVersion &&
+      isNewVersionUpdate(previousProperties) &&
+      createOnly.length === 0 &&
+      versionChanges.length > 0 &&
+      versionChanges.every((key) => isUnset(previousProperties[key])) &&
+      (await this.defaultVersionHolds(physicalId, versionChanges, properties))
+    ) {
+      versionChanges = [];
+    }
     if (createOnly.length > 0 || (!newVersion && versionChanges.length > 0)) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -560,19 +577,15 @@ export class SSMDocumentProvider implements ResourceProvider {
         }
         const attachments = attachmentsParameter(properties['Attachments']);
         if (attachments !== undefined) input.Attachments = attachments;
-        const metadataOnly = versionChanges.every((key) => VERSION_METADATA.has(key));
-        const removedOnly = metadataOnly && versionChanges.every((key) => isUnset(properties[key]));
-        const sent = await this.sendNewVersion(
-          input,
-          logicalId,
-          mask,
-          (latest) => metadataOnly && (removedOnly || isSentVersion(latest, input))
+        const removed = versionChanges.filter((key) => isUnset(properties[key]));
+        const sent = await this.sendNewVersion(input, logicalId, mask, (latest) =>
+          holdsVersionChanges(latest, versionChanges, properties)
         );
         if (sent === 'unchanged') {
-          if (removedOnly) {
+          if (removed.length > 0) {
             this.logger.warn(
               mask(
-                safeMsg`SSM document ${logicalId}: the removal of ${versionChanges.join(', ')} changed nothing: Systems Manager makes no new version when nothing else changes, so the live document keeps the previous values, as CloudFormation leaves it. Change Content in the same deploy to make a version without a removed VersionName.`
+                safeMsg`SSM document ${logicalId}: the removal of ${removed.join(', ')} changed nothing: Systems Manager makes no new version when nothing else changes, so the live document keeps the previous values, as CloudFormation leaves it. Change Content in the same deploy to make a version without a removed VersionName.`
               )
             );
           }
@@ -610,10 +623,26 @@ export class SSMDocumentProvider implements ResourceProvider {
     }
   }
 
+  private async defaultVersionHolds(
+    physicalId: string,
+    changes: readonly string[],
+    properties: Record<string, unknown>
+  ): Promise<boolean> {
+    if (!changes.every((key) => VERSION_METADATA.some((known) => known === key))) return false;
+    try {
+      const { Document } = await this.ssmClient.send(
+        new DescribeDocumentCommand({ Name: physicalId })
+      );
+      return Document !== undefined && holdsVersionChanges(Document, changes, properties);
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * DuplicateDocumentContent compares with $LATEST: if it is not the default, an earlier attempt
-   * failed to promote it, so take it up. 'unchanged': the default version is already what was sent,
-   * or lacks only a removal, which CloudFormation completes with the values kept
+   * failed to promote it, so take it up. 'unchanged': the default version has every changed value,
+   * or only a removal is missing, which CloudFormation completes with the values kept
    * (cfn-verdict: ssm-document-new-version-removal).
    */
   private async sendNewVersion(

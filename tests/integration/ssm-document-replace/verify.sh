@@ -261,7 +261,7 @@ named_live() {
   aws ssm describe-document --name "${NAMED_DOC}" --region "${REGION}" \
     --query 'join(`|`, [Document.LatestVersion, Document.DefaultVersion, Document.VersionName, Document.TargetType])' --output text
 }
-WANT_NAMED="${NAMED_LATEST_V2}|${NAMED_LATEST_V2}|release-v2|/AWS::EC2::Instance"
+WANT_NAMED="${NAMED_LATEST_V2}|${NAMED_LATEST_V2}|release-v2|/AWS::SSM::ManagedInstance"
 [ "$(named_live)" = "${WANT_NAMED}" ] ||
   { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' before the removal, expected '${WANT_NAMED}'" >&2; exit 1; }
 CDKD_TEST_UPDATE=true CDKD_TEST_VERSION_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -280,6 +280,9 @@ echo "==> Phase 4c: declare both again (what a rollback of 4b sends)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(named_live)" = "${WANT_NAMED}" ] ||
   { echo "FAIL: ${NAMED_DOC} reads '$(named_live)' after declaring both again, expected '${WANT_NAMED}'" >&2; exit 1; }
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
+  jq -e --arg id "${NAMED_LOGICAL}" '.resources[$id].properties | has("VersionName") and has("TargetType")' >/dev/null ||
+  { echo "FAIL: the record of ${NAMED_LOGICAL} does not name both properties again" >&2; exit 1; }
 echo "    nothing to change: the live document already holds both"
 
 echo "==> Phase 5: destroy"

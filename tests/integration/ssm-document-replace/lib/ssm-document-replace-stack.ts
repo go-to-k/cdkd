@@ -34,7 +34,7 @@ export class SsmDocumentReplaceStack extends cdk.Stack {
       updateMethod: 'NewVersion',
       content: content('named'),
       versionName: kept ? undefined : `release-${marker}`,
-      targetType: kept ? undefined : '/AWS::EC2::Instance',
+      targetType: kept ? undefined : '/AWS::SSM::ManagedInstance',
       tags,
     });
 

@@ -550,6 +550,26 @@ describe('SSMDocumentProvider', () => {
         expect(warn).not.toHaveBeenCalled();
       });
 
+      it('completes the rollback of one removal after an earlier one kept its value', async () => {
+        refuse();
+        await provider.update('Doc', 'my-doc', TYPE, without('VersionName'), without('VersionName', 'TargetType'));
+        expect(warn).not.toHaveBeenCalled();
+      });
+
+      it('completes the rollback of a removal made together with the switch to NewVersion', async () => {
+        const before = { ...all, UpdateMethod: 'Replace' };
+        mockSend.mockResolvedValueOnce({ Document: live }).mockResolvedValue({});
+        await provider.update('Doc', 'my-doc', TYPE, before, { ...without('VersionName'), Tags: [] });
+        expect(sentOf(UpdateDocumentCommand)).toHaveLength(0);
+        expect(sentOf(AddTagsToResourceCommand)).toHaveLength(1);
+
+        mockSend.mockReset();
+        mockSend.mockResolvedValueOnce({ Document: { ...live, VersionName: 'other' } });
+        await expect(
+          provider.update('Doc', 'my-doc', TYPE, before, without('VersionName'))
+        ).rejects.toThrow(/a change to VersionName replaces the document/);
+      });
+
       const attachments = [{ Key: 'SourceUrl', Values: ['s3://b/k'] }];
       it.each<[string, Record<string, unknown>, Record<string, unknown>, object]>([
         ['a changed value sits beside the removal', { ...without('TargetType'), VersionName: 'vn2' }, all, live],

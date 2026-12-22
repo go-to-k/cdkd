@@ -2219,7 +2219,6 @@
         "remove-protection",
         "remove-protection-compensation",
         "sgw-file-share-encryption-removal",
-        "ssm-document-replace",
         "wait-condition-ec2-signal"
       ],
       "signals": {
@@ -2275,9 +2274,6 @@
         ],
         "sgw-file-share-encryption-removal": [
           "l2"
-        ],
-        "ssm-document-replace": [
-          "literal"
         ],
         "wait-condition-ec2-signal": [
           "l2"
@@ -15577,6 +15573,7 @@
     "AWS::SSM::MaintenanceWindow",
     "AWS::SSM::MaintenanceWindowTarget",
     "AWS::SSM::MaintenanceWindowTask",
+    "AWS::SSM::ManagedInstance",
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",

@@ -764,7 +764,8 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
   // removed Tags entry is untagged under CloudFormation too; removing
   // DocumentFormat, TargetType or VersionName alone makes no version (AWS answers
   // DuplicateDocumentContent) and completes, under both; beside a Content change
-  // the new version is sent without it (go-to-k/cdkd#8952).
+  // the new version is sent without it. Removing DocumentFormat YAML from an
+  // object Content changes the text, so a version is made (go-to-k/cdkd#8952).
   'AWS::SSM::Document': {
     DocumentFormat: '#8040',
     Tags: '#8040',

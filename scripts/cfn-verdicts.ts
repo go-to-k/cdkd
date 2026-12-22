@@ -1154,7 +1154,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     kind: 'runtime',
     measuredOn: '2026-12-22',
     evidence: '#8952',
-    remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_COMPLETE and no new document version. Changing VersionName alone still fails "has the same metadata and content"',
+    remeasure: 'a NewVersion Command document declaring VersionName / TargetType / DocumentFormat; remove one per update; expect UPDATE_COMPLETE and no new document version (an object Content whose DocumentFormat YAML is removed does make one). Changing VersionName alone still fails "has the same metadata and content"',
   },
   {
     id: 'customer-profiles-built-in-object-type-delete',
