@@ -3,7 +3,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
 /**
- * go-to-k/cdkd#8829: resolve `cdkd bootstrap --state-kms-key <key>` to the key
+ * go-to-k/cdkd#8829: resolve `cdkd bootstrap --state-kms-key-id <key>` to the key
  * ARN the state bucket records, refusing before any bucket write.
  *
  * S3 accepts any string as `KMSMasterKeyID` and only fails at the first
