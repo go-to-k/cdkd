@@ -99,6 +99,10 @@ export function startRotatedCredentialMacs(
 
 const STOP_POLL_MS = 50;
 
+export function hasPendingCredentialMacs(ops: readonly object[]): boolean {
+  return ops.some((op) => pending.has(op));
+}
+
 /**
  * Waits for every MAC {@link startRotatedCredentialMacs} started on `ops`, or until `stop()` turns
  * true (polled), leaving a still-pending MAC out: a missing MAC keeps the copy.

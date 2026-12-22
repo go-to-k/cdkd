@@ -83,7 +83,7 @@ async function holding(
   return (await resourceGone(target, engine)) ? 'not-held' : 'unknown';
 }
 
-/** Swaps `entry` in `host` for a copy whose holders are `remaining`, so a later deploy keeps the proof. */
+/** Narrows `entry`'s holders in `host` to `remaining`, so a later deploy keeps the proof. */
 function narrowHolders(
   host: Pick<StackState, 'supersededResources'>,
   entry: SupersededResourceRecord,
@@ -102,13 +102,8 @@ function narrowHolders(
   );
 }
 
-/**
- * The carried entries a rotated credential's holder may still read: kept unless every holder is
- * proven off the copy (a write this deploy declared over its value, a verbatim read that differs
- * twice unless its failed update may still land, or AWS reporting the holder gone twice). A holder proven off leaves the entry in `host`, so
- * the proof outlives this deploy. A copy AWS reports gone is dropped from `host` and never sent a
- * delete: an eventually consistent read can miss a live key. Reads nothing without a held entry.
- */
+// Kept unless every holder is proven off the copy; a copy AWS reports gone twice leaves `host`
+// without a delete, since an eventually consistent read can miss a live key.
 export async function credentialHeldCopies(
   engine: Pick<DeployEngine, 'providerRegistry' | 'stackRegion' | 'logger' | 'replacementRun'>,
   carried: readonly SupersededResourceRecord[],
@@ -140,7 +135,8 @@ export async function credentialHeldCopies(
       if (copyGone) {
         if (host !== undefined) removeSuperseded(host, entry);
         engine.logger.info(
-          safeMsg`  The replaced copy of ${shownLogicalId(entry.logicalId)} is gone from AWS; cdkd no longer tracks it`
+          safeMsg`  The replaced copy of ${shownLogicalId(entry.logicalId)} is gone from AWS; ` +
+            'cdkd no longer tracks it'
         );
         return;
       }

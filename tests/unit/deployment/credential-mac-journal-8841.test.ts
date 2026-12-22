@@ -98,6 +98,17 @@ describe('the journal write and a pending credential MAC (#8841)', () => {
     answer();
   });
 
+  it('a write with no pending MAC never asks whether the user interrupted', async () => {
+    const interrupted = vi.fn(() => false);
+    const { deps, appended } = harness(interrupted);
+    const plain = { logicalId: 'Q', changeType: 'UPDATE', resourceType: 'AWS::SQS::Queue' };
+    await expect(
+      writeRollbackJournalSegment(deps, 'S', [plain as never], [], 'no-rollback-failure', false)
+    ).resolves.toBe(true);
+    expect(interrupted).not.toHaveBeenCalled();
+    expect(appended).toHaveLength(1);
+  });
+
   it('an interrupted run writes at once, without the pending MAC', async () => {
     const { op, deps, answer, appended } = harness(true);
     await expect(writeRollbackJournalSegment(deps, 'S', [op], [], 'interrupted', false)).resolves.toBe(true);

@@ -10,7 +10,10 @@ import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
-import { settleRotatedCredentialMacs } from '../../rotated-credential-macs.js';
+import {
+  hasPendingCredentialMacs,
+  settleRotatedCredentialMacs,
+} from '../../rotated-credential-macs.js';
 
 /**
  * Returns true only if THIS call appended; otherwise popping the newest segment removes an older
@@ -38,7 +41,11 @@ export async function writeRollbackJournalSegment(
   noteChildProgress(stackName, 'written');
   const write = async (): Promise<void> => {
     // An interrupted run writes now: a MAC still pending is left out, which keeps the new copy.
-    if (reason !== 'interrupted' && !deps.userInterrupted()) {
+    if (
+      reason !== 'interrupted' &&
+      hasPendingCredentialMacs(completedOperations) &&
+      !deps.userInterrupted()
+    ) {
       await settleRotatedCredentialMacs(completedOperations, () => deps.userInterrupted());
     }
     const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
@@ -77,11 +84,10 @@ export async function writeRollbackJournalSegment(
     };
     await deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment);
   };
+  // Read before write() starts, so a throw here leaves no write promise unawaited.
+  const trackedStack = deps.options.parentStackInfo === undefined ? stackName : undefined;
   try {
-    await trackJournalWrite(
-      write(),
-      deps.options.parentStackInfo === undefined ? stackName : undefined
-    );
+    await trackJournalWrite(write(), trackedStack);
     deps.logger.debug(safeMsg`Rollback journal segment written (${reason})`);
     return true;
   } catch (journalError) {
