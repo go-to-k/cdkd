@@ -381,7 +381,7 @@ AWS::ElasticLoadBalancingProxy::Proxy Attributes CustomerKmsKeyArn Tags
 AWS::ElasticLoadBalancingV2::Listener MutualAuthentication
 AWS::ElasticLoadBalancingV2::LoadBalancer Ipv4IpamPoolId MinimumLoadBalancerCapacity
 AWS::ElasticLoadBalancingV2::TargetGroup QuicCidEncryption
-AWS::Elasticsearch::Domain AccessPolicies AdvancedOptions CognitoOptions DomainEndpointOptions EBSOptions ElasticsearchClusterConfig ElasticsearchVersion EncryptionAtRestOptions LogPublishingOptions NodeToNodeEncryptionOptions SnapshotOptions Tags VPCOptions
+AWS::Elasticsearch::Domain AccessPolicies AdvancedOptions CognitoOptions DomainEndpointOptions EBSOptions ElasticsearchClusterConfig EncryptionAtRestOptions LogPublishingOptions NodeToNodeEncryptionOptions SnapshotOptions Tags VPCOptions
 AWS::ElementalInference::Dictionary Tags
 AWS::ElementalInference::Feed AccessRoleArn Tags
 AWS::EntityResolution::IdMappingWorkflow Description IdMappingIncrementalRunConfig OutputSourceConfig Tags
@@ -818,7 +818,7 @@ AWS::Route53RecoveryReadiness::ResourceSet Tags
 AWS::Route53Resolver::FirewallRuleGroupAssociation MutationProtection Name Tags
 AWS::Route53Resolver::OutpostResolver InstanceCount Tags
 AWS::Route53Resolver::ResolverEndpoint Dns64Enabled Ipv6InternetAccessEnabled ResolverEndpointType
-AWS::Route53Resolver::ResolverRule DelegationRecord DomainName ResolverEndpointId
+AWS::Route53Resolver::ResolverRule DelegationRecord ResolverEndpointId
 AWS::S3::AccessGrant AccessGrantsLocationConfiguration ApplicationArn
 AWS::S3::AccessGrantsInstance IdentityCenterArn
 AWS::S3::Bucket MetadataTableConfiguration
@@ -876,7 +876,6 @@ AWS::SageMaker::ClusterSchedulerConfig Description Tags
 AWS::SageMaker::ComputeQuota ActivationState Description Tags
 AWS::SageMaker::Device Device Tags
 AWS::SageMaker::DeviceFleet Description Tags
-AWS::SageMaker::Domain VpcId
 AWS::SageMaker::Extension ConfigurationValues ExtensionVersion Tags
 AWS::SageMaker::FeatureGroup OnlineStoreConfig
 AWS::SageMaker::HumanTaskUi Tags
@@ -968,7 +967,7 @@ AWS::WellArchitected::AgentProfile BusinessOverview DeletionProtection Descripti
 AWS::WellArchitected::Lens Tags
 AWS::WellArchitected::Profile Tags
 AWS::WellArchitected::Workload DiscoveryConfig
-AWS::Wisdom::KnowledgeBase RenderingConfiguration VectorIngestionConfiguration
+AWS::Wisdom::KnowledgeBase RenderingConfiguration
 AWS::Wisdom::MessageTemplate GroupingConfiguration
 AWS::Wisdom::MessageTemplateVersion MessageTemplateContentSha256
 AWS::Wisdom::QuickResponse GroupingConfiguration

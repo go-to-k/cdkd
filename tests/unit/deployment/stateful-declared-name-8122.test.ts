@@ -29,6 +29,7 @@ import type {
   StackState,
 } from '../../../src/types/state.js';
 import { refuseStatefulReplaceResourceTargets } from '../../../src/deployment/replace-resource-targets.js';
+import { findTopLevelRequiredViolation } from '../../../src/provisioning/top-level-required.js';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const fixture = (name: string): Record<string, unknown> =>
@@ -187,7 +188,11 @@ describe('every stateful type x {named, unnamed, renamed}', () => {
     if (message!.includes('it replaces only when the name changes too')) return;
     expect(message).toContain(NAMED_ARM);
     expect(message).toContain(`declares ${property}`);
-    expect(message).toContain(`Change or remove ${property} as well`);
+    // A name the schema requires cannot be removed.
+    const required = findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing ?? [];
+    expect(message).toContain(
+      `To replace it, ${required.includes(property) ? 'change' : 'change or remove'} ${property} as well`
+    );
     expect(message).not.toContain(BARE_FLAG);
   });
 
@@ -374,5 +379,56 @@ describe('the --replace-resource pre-flight (create-first too)', () => {
   it('says nothing more for an undeclared or renamed one', () => {
     expect(run({}, {})).not.toContain('the template declares');
     expect(run({ ReplicationGroupId: 'g2' }, { ReplicationGroupId: 'g' })).not.toContain('the template declares');
+  });
+});
+
+describe('a name the schema requires is never advised to be removed (#8875)', () => {
+  const advice = (resourceType: string, property: string): string =>
+    findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing.includes(property)
+      ? 'change it as well'
+      : 'change or remove it as well';
+
+  it.each([
+    ['AWS::RDS::DBClusterEndpoint', 'DBClusterEndpointIdentifier', 'change it as well'],
+    ['AWS::DynamoDB::Table', 'TableName', 'change or remove it as well'],
+  ])('--replace-resource on %s', (resourceType, property, expected) => {
+    const Properties = { [property]: 'kept' };
+    expect(() =>
+      refuseStatefulReplaceResourceTargets({
+        targetIds: ['Res'],
+        state: {
+          resources: { Res: { physicalId: 'old', resourceType, properties: Properties } },
+        } as unknown as StackState,
+        template: { Resources: { Res: { Type: resourceType, Properties } } },
+        forceStatefulRecreation: false,
+        replace: false,
+      })
+    ).toThrow(`collide on: ${expected}`);
+  });
+
+  it('a nested name may be removed although its block is required', () => {
+    const message = refusal({
+      resourceType: 'AWS::Glue::Database',
+      desired: { DatabaseInput: { Name: 'db' }, [IMMUTABLE]: 'b' },
+    });
+    expect(message).toContain('To replace it, change or remove DatabaseInput.Name as well');
+  });
+
+  it('a protected resource', () => {
+    const seen = new Set<string>();
+    for (const resourceType of STATEFUL_TYPES) {
+      const property = declaredNamePropertyFor(resourceType);
+      if (property === undefined) continue;
+      const message = refusal({
+        resourceType,
+        desired: { [property]: 'kept-name', [IMMUTABLE]: 'b' },
+        currentProps: { DeletionProtection: true, DeletionProtectionEnabled: true },
+      });
+      if (!message?.includes('The template also declares')) continue;
+      seen.add(advice(resourceType, property));
+      expect(message, resourceType).toContain(`collide on: ${advice(resourceType, property)}`);
+    }
+    // Today no stateful type has both a protection flag and a required name.
+    expect(seen).toContain('change or remove it as well');
   });
 });

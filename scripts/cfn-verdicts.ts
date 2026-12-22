@@ -1183,4 +1183,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     evidence: '#8799 (measured in PR #8809)',
     remeasure: 'a thing type with `ThingTypeProperties: { Mqtt5Configuration: { PropagatingAttributes: [{ UserPropertyKey: k1, ConnectionAttribute: iot:ClientId }] } }`; UPDATE removing the block; expect UPDATE_FAILED "Must specify thing type properties" and the same physical id',
   },
+  {
+    id: 'rds-cluster-endpoint-member-removal',
+    file: 'src/analyzer/replacement-rules/removal-arm.ts',
+    subject:
+      '`AWS::RDS::DBClusterEndpoint` removing `StaticMembers` or `ExcludedMembers` under the same identifier (planned as a replacement, which cdkd refuses until the identifier changes)',
+    kind: 'runtime',
+    measuredOn: '2026-12-22',
+    evidence: '#8875',
+    remeasure:
+      'an endpoint with one static member; UPDATE removing the list; expect UPDATE_FAILED "cannot update a stack when a custom-named resource requires replacing"',
+  },
 ];
