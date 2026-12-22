@@ -19,9 +19,9 @@ const read = (rel: string): string => readFileSync(join(REPO_ROOT, rel), 'utf8')
 
 /** Registered in .claude/settings.json only, with the reason Codex has no counterpart. */
 const CLAUDE_ONLY: Record<string, string> = {
-  // An inline command, keyed by event: it asks Claude Code to record state in
-  // its TodoWrite tool before compaction, which Codex does not have.
-  'PreCompact:inline': 'names a Claude Code tool (TodoWrite)',
+  // An inline command, keyed by event: Claude Code takes its stdout as
+  // instructions for the compaction summary.
+  'PreCompact:inline': 'its stdout is instructions for a Claude Code compaction summary',
 };
 /** Registered in .codex/hooks.json only, with the reason Claude Code needs none. */
 const CODEX_ONLY: Record<string, string> = {

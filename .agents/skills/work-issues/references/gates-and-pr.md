@@ -16,8 +16,9 @@ grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -
 
 A touched `.claude/rules/**` or skill file ends no larger than
 `git show "$(git merge-base origin/main HEAD)":<file> | wc -c`; trim in the
-same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
-`grep -oE '#[0-9]+|[A-Za-z0-9_./-]+\.ts'` before and after (#8159).
+same PR: every rule and `*.ts` path survives (diff
+`grep -oE '[A-Za-z0-9_./-]+\.ts'`), at most one issue
+number per decision (Policy 3).
 
 - **Run the SKILL, not a hand-rolled command list** —
   step 1 adds `vp check --fix` and `vp run check`, where Prettier lives. A

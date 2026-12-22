@@ -45,11 +45,10 @@ division of labour, the caps are what to revisit, not this filter.
 ## Verdict arms — exactly one runs
 
 - Any **blocker** surviving the pre-filters → **do not merge**; address the
-  blockers and re-run `/review-pr <N>` **from step 0**, on the PR's CURRENT diff.
-  Step 0 and not step 1, because a fix-round re-review is exactly the case step 0
-  exists for. A fix round can also change WHICH reviewers the PR needs — it may
-  newly touch a security surface, or a schema field — so re-read the `paths`
-  after every round rather than reusing the first round's answer.
+  blockers, then redo steps 0-4 on the PR's CURRENT diff: a fix round can change
+  WHICH reviewers the PR needs (it may newly touch a security surface, or a
+  schema field). Send the delta to the SAME reviewers (`SendMessage`); dispatch
+  fresh only a reviewer the new diff adds.
 - Every finding minor / nit / clean → the review round is CLOSED. Say so
   explicitly in the synthesis, naming the head sha you reviewed and which
   reviewers ran, so a later push is visibly un-reviewed. Nothing records this

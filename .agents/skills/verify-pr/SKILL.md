@@ -11,13 +11,13 @@ offered, else numbered options ending the turn, then wait for the answer.
 
 Heavy pre-merge check, before creating or merging a PR — NOT before every commit
 (that is `/check`). No hook or marker enforces it; the checklist still applies in
-full and is the recommended procedure before `gh pr create` / `gh pr merge`.
+full.
 
 Steps 6, 8 and 10-12 live in `references/*.md`, read at the step that uses them.
 
 ## Checklist
 
-Run each check and report pass/fail:
+Report pass/fail for each:
 
 0. **Worktree pre-flight**: `mise trust`, then `[ -d node_modules ] || vp install`.
    `mise trust` is unconditional — an untrusted `.mise.toml` makes every
@@ -51,8 +51,9 @@ Run each check and report pass/fail:
      the `tla-sync` review.
 
 3. **CI status**
-   - PR number: argument, else `gh pr view --json number -q .number`, else ask
-     via `AskUserQuestion`.
+   - PR number: argument, else `gh pr view --json number -q .number`. No PR yet
+     (called from `/create-pr`): report this step and step 8 as pending;
+     its step 8 runs them later.
    - FIRST: `gh pr view <PR> --json mergeStateStatus,mergeable`. At
      `mergeable=CONFLICTING state=DIRTY` the CI workflow NEVER fires, however
      long you wait, and neither close+reopen nor a force-push of unchanged

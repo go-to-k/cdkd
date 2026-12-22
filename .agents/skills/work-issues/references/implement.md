@@ -227,7 +227,6 @@ a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
 completion still waiting on a reply you already sent crossed it: resend the
 reply (#6512).
-A subagent's Bash bypasses the PreToolUse hooks.
 
 **Guardrails every lane prompt must carry:**
 

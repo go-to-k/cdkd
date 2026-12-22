@@ -157,18 +157,18 @@ are batch boundaries:
   an engine / instance tier the fixture hardcodes), and a fixture whose own
   previous run blocks the next because it pins a name AWS holds a cooldown on
   (`export` recreates one FIXED S3 bucket, and S3's same-name cooldown of up to
-  ~58 min answers `OperationAborted` before phase 1). Record it as such and
-  queue the fixture fix. A run whose only purpose is to refresh the
+  ~58 min answers `OperationAborted` before phase 1). Record it so and
+  queue the fix. A run whose only purpose is to refresh the
   `integ-destroy` marker takes a SIBLING from the broad set instead; the SWEEP
   does not — the `FAIL` row keeps it a candidate, so re-schedule it after the
   window rather than counting it covered.
 
 ## Important
 
-- Tests run serially — one AWS account; mind VPC / EIP / NAT limits.
-- The ledger is only as good as its discipline; treat an absent or
-  impossibly-old row as stale.
+- Different fixtures may run in parallel (`/run-integ` step 4's isolation
+  rules); mind VPC / EIP / NAT limits.
+- The ledger is only as good as its discipline; an absent or
+  impossibly-old row is stale.
 - "Recently green + untouched" tests are scheduled LAST, not dropped — surface
   the count either way.
-- Pure docs / `.claude/skills` / test-only diffs usually need NO integ; say so
-  rather than padding the list.
+- Pure docs / `.claude/skills` / test-only diffs usually need NO integ; say so.
