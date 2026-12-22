@@ -208,7 +208,9 @@ function filledFromRead(expected: unknown, live: unknown): unknown {
     }
     return out;
   }
-  return live !== null && typeof live !== 'object' && String(live) === String(expected)
+  return live !== null &&
+    typeof live !== 'object' &&
+    String(live as string | number) === String(expected)
     ? expected
     : UNPAIRED;
 }
