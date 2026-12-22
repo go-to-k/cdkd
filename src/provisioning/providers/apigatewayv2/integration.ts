@@ -35,6 +35,7 @@ import { injectiveKey } from '../../../state/record-keys.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { collectOrphanIds, reportPossibleOrphans } from '../orphan-report.js';
 import { replayedSendWindow, type AmbiguousCreateWindow } from '../ambiguous-create.js';
+import { responseParametersWithRemovals } from './response-parameters.js';
 import type { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import {
   createIntegrationLatch,
@@ -513,7 +514,19 @@ export async function updateIntegration(
     input.PassthroughBehavior = properties['PassthroughBehavior'] as PassthroughBehavior;
     changed = true;
   }
-  if (
+  if (restoreFromAws) {
+    const merged =
+      properties['RequestTemplates'] != null
+        ? this.mapWithRemovals(
+            properties['RequestTemplates'],
+            previousProperties['RequestTemplates']
+          )
+        : undefined;
+    if (merged !== undefined) {
+      input.RequestTemplates = merged;
+      changed = true;
+    }
+  } else if (
     properties['RequestTemplates'] != null &&
     !this.deepEqual(properties['RequestTemplates'], previousProperties['RequestTemplates'])
   ) {
@@ -524,7 +537,13 @@ export async function updateIntegration(
     properties['ResponseParameters'] != null &&
     !this.deepEqual(properties['ResponseParameters'], previousProperties['ResponseParameters'])
   ) {
-    input.ResponseParameters = this.toSdkResponseParameters(properties['ResponseParameters'], log);
+    const next = this.toSdkResponseParameters(properties['ResponseParameters'], log);
+    input.ResponseParameters = restoreFromAws
+      ? responseParametersWithRemovals(
+          next,
+          this.toSdkResponseParameters(previousProperties['ResponseParameters'], log)
+        )
+      : next;
     changed = true;
   }
   if (

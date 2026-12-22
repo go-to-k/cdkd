@@ -23,6 +23,7 @@ import {
   STAGE_REFERENTS,
   keptReferentDetachOps,
   warnKeptMethodSettingFields,
+  accessLogFormatClears,
   withKeptAccessLogMembers,
   withKeptOverrides,
   withKeptRemovals,
@@ -422,9 +423,17 @@ export async function updateStage(
       patchOperations.push({ op: 'remove', path: '/accessLogSettings' });
     }
   } else {
+    const clearsFormat = accessLogFormatClears(
+      keep,
+      rawAccessLog as Record<string, unknown>,
+      prevAccessLog
+    );
+    // AWS refuses removing `format` alone: remove the block and set the destination again in the
+    // same request.
+    if (clearsFormat) patchOperations.push({ op: 'remove', path: '/accessLogSettings' });
     if (
       accessLog.DestinationArn !== undefined &&
-      accessLog.DestinationArn !== prevAccessLog?.DestinationArn
+      (clearsFormat || accessLog.DestinationArn !== prevAccessLog?.DestinationArn)
     ) {
       patchOperations.push({
         op: 'replace',

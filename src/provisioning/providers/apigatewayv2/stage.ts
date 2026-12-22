@@ -373,6 +373,9 @@ export async function updateStage(
 
   try {
     await this.getClient().send(new UpdateStageCommand(input));
+    if (restoreFromAws) {
+      await resetRouteSettings.call(this, apiId, physicalId, properties, previousProperties);
+    }
     await this.applyStageRemovals(apiId, physicalId, accessLogRemoved, droppedRouteSettingKeys);
     await this.applyTagDiff(stageTagPath(apiId, physicalId), tagDiff);
     return { physicalId, wasReplaced: false };
@@ -391,4 +394,55 @@ export async function updateStage(
         )
     );
   }
+}
+
+/**
+ * UpdateStage keeps a route's omitted members. Run this only after it accepted the recorded
+ * settings, so that a refusal leaves no route without them.
+ */
+async function resetRouteSettings(
+  this: ApiGatewayV2Provider,
+  apiId: string,
+  stageName: string,
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>
+): Promise<void> {
+  const recorded = properties['RouteSettings'] as Record<string, RouteSettings>;
+  for (const routeKey of routeKeysWithDroppedMembers(
+    recorded,
+    previousProperties['RouteSettings']
+  )) {
+    await this.applyStageRemovals(apiId, stageName, false, [routeKey]);
+    try {
+      await this.getClient().send(
+        new UpdateStageCommand({
+          ApiId: apiId,
+          StageName: stageName,
+          RouteSettings: { [routeKey]: recorded[routeKey]! },
+        })
+      );
+    } catch (error) {
+      throw new Error(
+        `route "${routeKey}" now uses the stage's default settings, because sending its recorded ` +
+          `ones failed (${error instanceof Error ? error.message : String(error)}). Run ` +
+          '`cdkd drift --revert` again to restore them',
+        { cause: error }
+      );
+    }
+  }
+}
+
+function routeKeysWithDroppedMembers(next: unknown, previous: unknown): string[] {
+  const settingsOf = (value: unknown): Record<string, unknown> =>
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const kept = settingsOf(next);
+  return Object.entries(settingsOf(previous)).flatMap(([routeKey, live]) => {
+    if (!Object.hasOwn(kept, routeKey)) return [];
+    const recorded = settingsOf(kept[routeKey]);
+    return Object.entries(settingsOf(live)).some(
+      ([member, value]) => value !== undefined && recorded[member] === undefined
+    )
+      ? [routeKey]
+      : [];
+  });
 }
