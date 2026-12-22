@@ -600,7 +600,7 @@ a bare token value. This applies to every list-shaped type alike, because the
 refusal asks the coercion what it destroyed rather than consulting a list of
 type names.
 
-## Exit `3`: the five conditions and the nodes that raise them
+## Exit `3`: the conditions and the nodes that raise them
 
 The preview is complete when this fires: every resource row, every Outputs row
 and every nested stack is printed first, and the reasons follow under a
@@ -694,8 +694,8 @@ the deploy runs it: a parent row it creates, or updates other than in its
 `DeletionPolicy` / `UpdateReplacePolicy`. Under a nested-stack row whose
 `Condition` the diff could not settle, its refusals are warnings.
 
-The first, fourth and fifth conditions, and a pre-flight refusal of a stack
-the deploy runs, are raised at every node the preview diffs.
+The first, fourth and fifth conditions, and a binding or pre-flight refusal of
+a stack the deploy runs, are raised at every node the preview diffs.
 Only the TOP-LEVEL stack raises the second and third, as a
 conservative choice: a deploy skips an unchanged nested-stack row, and an
 `UPDATE` that moves only `DeletionPolicy` / `UpdateReplacePolicy` never diffs

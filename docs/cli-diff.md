@@ -421,7 +421,7 @@ Seven cases are warnings and do not exit `3`:
   with `If condition <name> holds on deploy:`.
 
 The full rules are in
-[cdkd diff internals](cli-diff-internals.md#exit-3-the-five-conditions-and-the-nodes-that-raise-them).
+[cdkd diff internals](cli-diff-internals.md#exit-3-the-conditions-and-the-nodes-that-raise-them).
 
 ## Options
 
