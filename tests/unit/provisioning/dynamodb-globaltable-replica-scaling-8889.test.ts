@@ -56,6 +56,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
+import fc from 'fast-check';
 import { ResourceNotFoundException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
 import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity.js';
@@ -899,6 +900,96 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     await update(desired, template(fixed(9)), nextContext(desired, first));
     expect(aws.targets.get(`${WEST} table Read`)).toBe('5-10');
     expect(sent.filter((call) => call.startsWith('Deregister'))).toEqual([]);
+  });
+});
+
+/** The property twin of `specs/tla/replica-scaling`: ReadAfterIndex and NoForgottenTarget. */
+describe('any run of updates with refused scaling calls (generated)', () => {
+  type Read = 'fixed' | 'scaled';
+  interface Shape {
+    west: Read;
+    index: Read | undefined;
+  }
+  const readOf = (kind: Read): Rec => (kind === 'scaled' ? scaled(5, 10) : fixed(9));
+  const templateOf = ({ west, index }: Shape): Rec =>
+    template(readOf(west), index && { east: fixed(6), west: readOf(index) });
+  const declared = ({ west, index }: Shape): string[] =>
+    [
+      `${EAST} table Write`,
+      `${WEST} table Write`,
+      ...(west === 'scaled' ? [`${WEST} table Read`] : []),
+      ...(index ? [`${EAST} gsi Write`, `${WEST} gsi Write`] : []),
+      ...(index === 'scaled' ? [`${WEST} gsi Read`] : []),
+    ].sort();
+  const reads = fc.constantFrom<Read>('fixed', 'scaled');
+  const shapes = fc.record({ west: reads, index: fc.option(reads, { nil: undefined }) });
+
+  it('leaves exactly the declared targets once AWS refuses nothing', async () => {
+    const reset = mockAutoScalingSend.getMockImplementation()!;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.tuple(shapes, fc.array(fc.boolean(), { maxLength: 8 })), {
+          minLength: 1,
+          maxLength: 5,
+        }),
+        async (steps) => {
+          mockAutoScalingSend.mockImplementation(reset);
+          aws.targets.clear();
+          twoRegions();
+          const policies = new Set<string>();
+          let refusals: boolean[] = [];
+          refuse = (call) => {
+            const [name, ...key] = call.split(' ');
+            if (refusals.shift()) return denied();
+            if (name === 'PutScalingPolicy') policies.add(key.join(' '));
+            if (name === 'DeleteScalingPolicy') policies.delete(key.join(' '));
+            return undefined;
+          };
+          const isScaled = (key: string) => aws.targets.has(key) && policies.has(key);
+          /** What the engine reads back: a target without its policy is no scaling. */
+          const live = (keys: ReadonlySet<string>, recorded: Rec): Rec => {
+            const index = aws.tables[EAST]!.indexes['gsi'] && {
+              east: fixed(6),
+              west: readOf(isScaled(`${WEST} gsi Read`) ? 'scaled' : 'fixed'),
+            };
+            const now = template(
+              readOf(isScaled(`${WEST} table Read`) ? 'scaled' : 'fixed'),
+              index || undefined
+            );
+            const previous = { ...recorded };
+            for (const key of keys) {
+              if (now[key] === undefined) delete previous[key];
+              else previous[key] = now[key];
+            }
+            return previous;
+          };
+          let recorded = template(fixed(9));
+          let context: UpdateContext = {};
+          const run = async (desired: Rec) => {
+            const result = await update(
+              desired,
+              live(context.unsettledProperties ?? new Set(), recorded),
+              context
+            );
+            recorded = desired;
+            context = nextContext(desired, result);
+          };
+          for (const [shape, refused] of steps) {
+            refusals = [...refused];
+            await run(templateOf(shape));
+          }
+          refusals = [];
+          const last = steps.at(-1)![0];
+          if ((context.unsettledProperties?.size ?? 0) > 0) await run(templateOf(last));
+          expect(context.unsettledProperties?.size ?? 0).toBe(0);
+          const settled = [...aws.targets.keys()].sort();
+          // The first table's own write targets are not this run's to make.
+          const made = declared(last).filter((key) => !key.endsWith('table Write'));
+          expect(settled.filter((key) => !key.endsWith('table Write'))).toEqual(made);
+        }
+      ),
+      { numRuns: 150 }
+    );
   });
 });
 
