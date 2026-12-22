@@ -67,6 +67,7 @@ import {
   markNonRetryable,
   relayedNameCollision,
 } from '../../deployment/retryable-errors.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'EncryptionConfiguration',
@@ -508,6 +509,7 @@ export class S3VectorsProvider implements ResourceProvider {
       }
     }
     for (let attempt = 1; ; attempt++) {
+      throwIfDeadlineExpired();
       try {
         await this.getClient().send(
           new DeleteVectorBucketCommand({
@@ -620,7 +622,7 @@ export class S3VectorsProvider implements ResourceProvider {
       poll < S3VectorsProvider.HELD_MAX_POLLS && unchanged < S3VectorsProvider.HELD_STABLE_POLLS;
       poll++
     ) {
-      await new Promise((resolve) => setTimeout(resolve, S3VectorsProvider.HELD_POLL_MS));
+      await deadlineSleep(S3VectorsProvider.HELD_POLL_MS);
       const next = await this.listHeldIndexes(vectorBucketName);
       if (next.names.length === 0) return 'empty';
       unchanged = key(next) === key(held) ? unchanged + 1 : 0;

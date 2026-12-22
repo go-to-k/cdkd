@@ -23,6 +23,10 @@ import {
   declaresArchivePolicy,
   unsubscribeTopicSubscriptions,
 } from './unsubscribe-before-delete.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 function wrapTopicCreateError(
   provider: SNSTopicProvider,
@@ -199,6 +203,7 @@ export async function create(
       }
 
       for (const [attributeName, attributeValue] of deliveryStatusAttributes) {
+        throwIfDeadlineExpired();
         await this.snsClient.send(
           new SetTopicAttributesCommand({
             TopicArn: topicArn,
@@ -211,6 +216,7 @@ export async function create(
       if (Array.isArray(properties['Subscription'])) {
         const subscriptions = properties['Subscription'] as Array<Record<string, unknown>>;
         for (const sub of subscriptions) {
+          throwIfDeadlineExpired();
           await this.subscribeInline(topicArn, sub, logicalId, maskSecrets);
         }
       }
@@ -230,24 +236,27 @@ export async function create(
           properties['Subscription'].length > 0 &&
           !declaresArchivePolicy(properties);
         try {
-          // Inline subscriptions outlive DeleteTopic and would deliver to the retry's topic of the
-          // same name.
-          if (hasInline) {
-            await unsubscribeTopicSubscriptions({
-              client: this.snsClient,
-              topicArn,
-              logicalId,
-              resourceType,
-              warn,
-              mask: maskSecrets,
-              strict: true,
-            });
-          }
-          await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
-          retractCreatedResource(logicalId, resourceType, topicArn);
-          this.logger.debug(
-            `Cleaned up partially-created SNS topic ${logicalId} (${topicArn}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            // Inline subscriptions outlive DeleteTopic and would deliver to the retry's topic of the
+            // same name.
+            if (hasInline) {
+              await unsubscribeTopicSubscriptions({
+                client: this.snsClient,
+                topicArn,
+                logicalId,
+                resourceType,
+                warn,
+                mask: maskSecrets,
+                strict: true,
+              });
+            }
+            await this.snsClient.send(new DeleteTopicCommand({ TopicArn: topicArn }));
+            retractCreatedResource(logicalId, resourceType, topicArn);
+            this.logger.debug(
+              `Cleaned up partially-created SNS topic ${logicalId} (${topicArn}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           leftBehindArn = topicArn;
           const cleanupFailure = describeAwsFailure(cleanupError);

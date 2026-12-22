@@ -37,6 +37,7 @@ import {
   DEPLOY_SKIP_CAVEAT,
   readPolicyTargetLists,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function deleteImpl(
   this: IAMPolicyProvider,
@@ -308,12 +309,14 @@ export async function deleteImpl(
 
     if (roles) {
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         if (claimed('role', roleName)) continue;
         const roleTarget = { kind: 'Roles', name: roleName };
         if (await settledByVerdict('role', roleName, `role ${mask(roleName)}`, roleTarget)) {
           continue;
         }
         try {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new DeleteRolePolicyCommand({
               RoleName: roleName,
@@ -334,12 +337,14 @@ export async function deleteImpl(
 
     if (groups) {
       for (const groupName of groups) {
+        throwIfDeadlineExpired();
         if (claimed('group', groupName)) continue;
         const groupTarget = { kind: 'Groups', name: groupName };
         if (await settledByVerdict('group', groupName, `group ${mask(groupName)}`, groupTarget)) {
           continue;
         }
         try {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new DeleteGroupPolicyCommand({
               GroupName: groupName,
@@ -360,12 +365,14 @@ export async function deleteImpl(
 
     if (users) {
       for (const userName of users) {
+        throwIfDeadlineExpired();
         if (claimed('user', userName)) continue;
         const userTarget = { kind: 'Users', name: userName };
         if (await settledByVerdict('user', userName, `user ${mask(userName)}`, userTarget)) {
           continue;
         }
         try {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new DeleteUserPolicyCommand({
               UserName: userName,

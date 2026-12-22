@@ -47,6 +47,7 @@ import {
   assertArnInClientRegion,
   splitQualifiedArn,
 } from './lambda-emulator-qualified.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const TYPE = 'AWS::Lambda::Alias';
 type Bag = Record<string, unknown>;
@@ -117,7 +118,7 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
   private codeDeployHost(): CodeDeployAliasHost {
     return {
       logger: this.logger,
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      sleep: (ms) => deadlineSleep(ms),
       startedAliasDeployments: this.startedAliasDeployments,
       codeDeployAliasClients: () =>
         buildCodeDeployAliasClients(() => this.client().config.region()),
@@ -244,8 +245,11 @@ export class EmulatorLambdaAliasProvider implements ResourceProvider {
       const wrapped = this.wrapCallError('create', context, error, logicalId, created ?? req.name);
       if (created !== undefined) {
         try {
-          await this.client().send(
-            new DeleteAliasCommand({ FunctionName: req.functionName, Name: req.name })
+          // go-to-k/cdkd#8837: a failed create's cleanup finishes past the deadline.
+          await continueAfterDeadline(() =>
+            this.client().send(
+              new DeleteAliasCommand({ FunctionName: req.functionName, Name: req.name })
+            )
           );
         } catch (cleanup) {
           this.logger.warn(

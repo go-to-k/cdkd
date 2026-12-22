@@ -26,6 +26,7 @@ import {
   TABLE_GONE_WAIT_ATTEMPTS,
 } from './capacity.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 // ─── Polling helpers ─────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ export async function waitForTableActive(
         tableName
       );
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await deadlineSleep(1000);
   }
   throw new ProvisioningError(
     maskSecrets(`Table ${maskSecrets(tableName)} did not reach ACTIVE within ${maxAttempts}s`),
@@ -149,7 +150,7 @@ export async function waitForTableActiveAfterUpdate(
       tableReachedActive = true;
       if (!hasTransitionalTableIndex(response.Table)) return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await deadlineSleep(1000);
   }
   // Both exits name WHICH clock ended the wait, and both count the polls
   // actually RUN rather than the ones granted — the loop can also stop
@@ -309,7 +310,7 @@ export async function waitForReplicaActive(
         `Replica ${region} status: ${replica?.ReplicaStatus} (attempt ${attempt}/${maxAttempts})`
       )
     );
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await deadlineSleep(1000);
   }
   throw new ProvisioningError(
     maskSecrets(
@@ -368,7 +369,7 @@ export async function waitForReplicaGone(
           response.Table?.Replicas?.find((r) => r.RegionName === region) ??
           response.Table?.GlobalTableWitnesses?.find((w) => w.RegionName === region);
         if (!replica) return;
-        await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
+        await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return;
         throw err;
@@ -424,6 +425,7 @@ export async function readReplicaTableRetired(
       () => this.getRegionalClient(region).send(new DescribeTableCommand({ TableName: tableName })),
       `${tableName} in ${region}`,
       {
+        stopAtResourceDeadline: true,
         isRetryable: (_message, error) => isThrottlingError(error),
         maxRetries: autoScalingRetriesWithinDeleteBudget(budget, AUTO_SCALING_TEARDOWN_MAX_RETRIES),
         isInterrupted: watch.isInterrupted,
@@ -496,7 +498,7 @@ export async function waitForTableGone(
       }
       try {
         await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: tableName }));
-        await new Promise((resolve) => setTimeout(resolve, INDEX_SETTLE_POLL_INTERVAL_MS));
+        await deadlineSleep(INDEX_SETTLE_POLL_INTERVAL_MS);
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return;
         throw err;

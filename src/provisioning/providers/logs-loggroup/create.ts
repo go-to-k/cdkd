@@ -22,6 +22,7 @@ import { reportCreatedResource, retractCreatedResource } from '../../created-res
 import { isAbsentRetention, assertUsableRetention } from './shared.js';
 import { licensedNameHolder } from '../../licensed-name-holder.js';
 import { createLogGroupLatch, logGroupCreateClient, ownReplayedGroup } from './own-replay.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 function wrapLogGroupCreateError(
   provider: LogsLogGroupProvider,
@@ -253,12 +254,15 @@ export async function create(
     } catch (innerError) {
       if (createdNewLogGroup) {
         try {
-          await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName }));
-          leftBehind = false;
-          retractCreatedResource(logicalId, resourceType, logGroupName);
-          this.logger.debug(
-            `Cleaned up partially-created log group ${displaySafe(logicalId)} (${displaySafe(logGroupName)}) after wiring failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.logsClient.send(new DeleteLogGroupCommand({ logGroupName }));
+            leftBehind = false;
+            retractCreatedResource(logicalId, resourceType, logGroupName);
+            this.logger.debug(
+              `Cleaned up partially-created log group ${displaySafe(logicalId)} (${displaySafe(logGroupName)}) after wiring failure`
+            );
+          });
         } catch (cleanupError) {
           // Mask the name before displaySafe, which rewrites characters the masker matches on.
           const mask = maskerOrIdentity(context?.maskSecrets);

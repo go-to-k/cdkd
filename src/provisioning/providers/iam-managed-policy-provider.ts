@@ -70,6 +70,7 @@ import {
 import { injectiveKey } from '../../state/record-keys.js';
 import { diffPrincipalNames } from '../iam-policy-targets.js';
 import type { InlinePolicyPrincipalKind } from '../../types/resource.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 const MANAGED_POLICY_TYPE = 'AWS::IAM::ManagedPolicy';
 
@@ -391,6 +392,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     const { value: v } = log;
     if (groups && Array.isArray(groups)) {
       for (const groupName of groups) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachGroupPolicyCommand({ GroupName: groupName, PolicyArn: policyArn })
         );
@@ -399,6 +401,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
     if (roles && Array.isArray(roles)) {
       for (const roleName of roles) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachRolePolicyCommand({ RoleName: roleName, PolicyArn: policyArn })
         );
@@ -407,6 +410,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
     if (users && Array.isArray(users)) {
       for (const userName of users) {
+        throwIfDeadlineExpired();
         await this.iamClient.send(
           new AttachUserPolicyCommand({ UserName: userName, PolicyArn: policyArn })
         );
@@ -432,12 +436,14 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     const roles = diffPrincipalNames(newRoles, oldRoles);
     const users = diffPrincipalNames(newUsers, oldUsers);
     for (const g of groups.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(
         new AttachGroupPolicyCommand({ GroupName: g, PolicyArn: policyArn })
       );
       log.debug(`Attached ${v(policyArn)} to group ${v(g)}`);
     }
     for (const g of groups.removed) {
+      throwIfDeadlineExpired();
       if (strangers.has(injectiveKey('group', g))) continue;
       try {
         await this.iamClient.send(
@@ -451,10 +457,12 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
 
     for (const r of roles.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(new AttachRolePolicyCommand({ RoleName: r, PolicyArn: policyArn }));
       log.debug(`Attached ${v(policyArn)} to role ${v(r)}`);
     }
     for (const r of roles.removed) {
+      throwIfDeadlineExpired();
       if (strangers.has(injectiveKey('role', r))) continue;
       try {
         await this.iamClient.send(
@@ -468,10 +476,12 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
     }
 
     for (const u of users.added) {
+      throwIfDeadlineExpired();
       await this.iamClient.send(new AttachUserPolicyCommand({ UserName: u, PolicyArn: policyArn }));
       log.debug(`Attached ${v(policyArn)} to user ${v(u)}`);
     }
     for (const u of users.removed) {
+      throwIfDeadlineExpired();
       if (strangers.has(injectiveKey('user', u))) continue;
       try {
         await this.iamClient.send(
@@ -546,16 +556,19 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
       : [];
     if (undeclared.length > 0) return undeclared;
     for (const p of attached) {
+      throwIfDeadlineExpired();
       try {
         if (p.kind === 'Groups') {
           await this.iamClient.send(
             new DetachGroupPolicyCommand({ GroupName: p.name, PolicyArn: policyArn })
           );
         } else if (p.kind === 'Roles') {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new DetachRolePolicyCommand({ RoleName: p.name, PolicyArn: policyArn })
           );
         } else {
+          throwIfDeadlineExpired();
           await this.iamClient.send(
             new DetachUserPolicyCommand({ UserName: p.name, PolicyArn: policyArn })
           );
@@ -573,6 +586,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
       let marker: string | undefined;
       // eslint-disable-next-line no-constant-condition
       while (true) {
+        throwIfDeadlineExpired();
         const resp = await this.iamClient.send(
           new ListPolicyVersionsCommand({
             PolicyArn: policyArn,
@@ -580,6 +594,7 @@ export class IAMManagedPolicyProvider implements ResourceProvider {
           })
         );
         for (const v of resp.Versions ?? []) {
+          throwIfDeadlineExpired();
           if (v.IsDefaultVersion) continue;
           if (!v.VersionId) continue;
           try {

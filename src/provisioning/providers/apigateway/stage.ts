@@ -40,6 +40,7 @@ import {
   type CfnStageMethodSetting,
   buildMethodSettingsPatchOps,
 } from './shared.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 // ─── AWS::ApiGateway::Stage ──────────────────────────────────────
 
@@ -205,8 +206,11 @@ export async function createStage(
         // Cloud Control create-remnant fix, PR #957). Best-effort delete,
         // then rethrow the original failure.
         try {
-          await this.apiGatewayClient.send(new DeleteStageCommand({ restApiId, stageName }));
-          retractCreatedResource(logicalId, resourceType, stageName);
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.apiGatewayClient.send(new DeleteStageCommand({ restApiId, stageName }));
+            retractCreatedResource(logicalId, resourceType, stageName);
+          });
         } catch (cleanupError) {
           stageLeftBehind = true;
           // An AWS-authored failure is named by its class at warn, and AWS's

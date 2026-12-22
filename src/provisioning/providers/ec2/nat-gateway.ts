@@ -43,6 +43,11 @@ import {
 } from './nat-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { sdkWaitPolls, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import {
+  deadlineWaiterConfig,
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs it before deleting the old
@@ -153,12 +158,12 @@ export async function createNatGateway(
     if (process.env['CDKD_NO_WAIT'] !== 'true') {
       this.logger.debug(`Waiting for NatGateway ${natGatewayId} to reach available state...`);
       const waited = await waitUntilNatGatewayAvailable(
-        {
+        deadlineWaiterConfig({
           client: this.ec2Client,
           maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
           minDelay: 5,
           maxDelay: 10,
-        },
+        }),
         { NatGatewayIds: [natGatewayId] }
       );
       described = (waited.reason as { NatGateways?: NatGateway[] } | undefined)?.NatGateways?.find(
@@ -171,13 +176,15 @@ export async function createNatGateway(
       );
       deferReadiness(logicalId, resourceType, natGatewayId, (signal) =>
         waitUntilNatGatewayAvailable(
-          {
-            client: this.ec2Client,
-            maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
-            minDelay: 5,
-            maxDelay: 10,
-            abortSignal: signal,
-          },
+          deadlineWaiterConfig(
+            {
+              client: this.ec2Client,
+              maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
+              minDelay: 5,
+              maxDelay: 10,
+            },
+            signal
+          ),
           { NatGatewayIds: [natGatewayId] }
         )
       );
@@ -426,6 +433,7 @@ export async function applyNatGatewayZoneAddresses(
     );
   }
   for (const entry of plan.associate) {
+    throwIfDeadlineExpired();
     await this.ec2Client.send(
       new AssociateNatGatewayAddressCommand({
         NatGatewayId: physicalId,
@@ -639,15 +647,18 @@ export async function deleteNatGateway(
   this.logger.debug(`Waiting for NatGateway ${physicalId} to reach deleted state...`);
   try {
     await waitUntilNatGatewayDeleted(
-      {
+      deadlineWaiterConfig({
         client: this.ec2Client,
         maxWaitTime: sdkWaiterSeconds('AWS::EC2::NatGateway', 15 * 60 * 1000, 5),
         minDelay: 5,
         maxDelay: 10,
-      },
+      }),
       { NatGatewayIds: [physicalId] }
     );
   } catch (error) {
+    // go-to-k/cdkd#8837: stopped at the --resource-timeout, not a timeout of
+    // its own; never swallowed into a delete reported done.
+    rethrowIfDeadlineStopped(error);
     // Warn, never re-throw: re-throwing would block the downstream Subnet / VPC deletes.
     const waitHead = `Wait for NatGateway ${physicalId} deletion did not complete cleanly: `;
     this.logger.warn(

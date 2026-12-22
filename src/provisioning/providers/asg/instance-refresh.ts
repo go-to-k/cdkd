@@ -22,6 +22,12 @@ import {
   rollingUpdatePolicy,
   willReplaceGroup,
 } from './update-policy.js';
+import {
+  throwIfDeadlineExpired,
+  continueAfterDeadline,
+  deadlineRetrySleep,
+  isResourceDeadlineStop,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6437: `UpdatePolicy.AutoScalingRollingUpdate` and
@@ -502,11 +508,12 @@ export async function runInstanceRefresh(
   const start = async (): Promise<string> => {
     for (let attempt = 1; ; attempt++) {
       try {
+        throwIfDeadlineExpired();
         return await startOnce();
       } catch (error) {
         const transient = error instanceof Error && isRetryableTransientError(error, error.message);
         if (!transient || attempt >= START_ATTEMPTS) throw error;
-        await provider.sleep(2_000 * attempt);
+        await deadlineRetrySleep(2_000 * attempt, error, (ms) => provider.sleep(ms));
       }
     }
   };
@@ -630,6 +637,13 @@ export async function runInstanceRefresh(
         );
       }
     }
+  } catch (error) {
+    // go-to-k/cdkd#8837: the deadline stopping the wait (its sleep or a read)
+    // leaves the accepted refresh running: cancel it, past the deadline too.
+    if (isResourceDeadlineStop(error)) {
+      await cancelIfActive(provider, logicalId, physicalId, refreshId, mask, true);
+    }
+    throw error;
   } finally {
     watch.dispose();
   }
@@ -725,7 +739,15 @@ async function activeRefreshId(
  * check. `warn` reports an unreadable or failed cancel itself; otherwise the
  * caller words the outcome.
  */
-async function cancelIfActive(
+function cancelIfActive(
+  ...args: Parameters<typeof cancelRefreshIfActive>
+): ReturnType<typeof cancelRefreshIfActive> {
+  // go-to-k/cdkd#8837: it stops this process's own refresh, so it runs on
+  // past the --resource-timeout from every caller.
+  return continueAfterDeadline(() => cancelRefreshIfActive(...args));
+}
+
+async function cancelRefreshIfActive(
   provider: ASGProvider,
   logicalId: string,
   physicalId: string,

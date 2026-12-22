@@ -22,7 +22,13 @@ import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-
 import { reportCreatedResource, retractCreatedResource } from '../../created-resource-sink.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  deadlineWaiterConfig,
+  enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
   describedInstanceAttributes,
@@ -216,12 +222,12 @@ export async function createInstance(
       if (waitsForRunning) {
         this.logger.debug(`Waiting for instance ${instanceId} to be running...`);
         await waitUntilInstanceRunning(
-          {
+          deadlineWaiterConfig({
             client: this.ec2Client,
             maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
             minDelay: 2,
             maxDelay: 5,
-          },
+          }),
           { InstanceIds: [instanceId] }
         );
       } else {
@@ -230,13 +236,15 @@ export async function createInstance(
         );
         deferReadiness(logicalId, resourceType, instanceId, (signal) =>
           waitUntilInstanceRunning(
-            {
-              client: this.ec2Client,
-              maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
-              minDelay: 2,
-              maxDelay: 5,
-              abortSignal: signal,
-            },
+            deadlineWaiterConfig(
+              {
+                client: this.ec2Client,
+                maxWaitTime: sdkWaiterSeconds('AWS::EC2::Instance', 300_000, 2),
+                minDelay: 2,
+                maxDelay: 5,
+              },
+              signal
+            ),
             { InstanceIds: [instanceId] }
           )
         );
@@ -290,6 +298,7 @@ export async function createInstance(
       }
 
       for (const volume of volumes) {
+        throwIfDeadlineExpired(); // go-to-k/cdkd#8837
         await this.attachInstanceVolume(logicalId, instanceId, resourceType, volume, () => {
           volumeAttachIssued = true;
         });
@@ -326,6 +335,7 @@ export async function createInstance(
           );
         }
         for (const volumeId of volumeIds) {
+          throwIfDeadlineExpired(); // go-to-k/cdkd#8837
           await this.applyTags(
             volumeId,
             desiredTags,
@@ -350,7 +360,7 @@ export async function createInstance(
     } catch (innerError) {
       if (createdAssociationId !== undefined) {
         try {
-          await this.deleteSsmAssociationById(createdAssociationId);
+          await continueAfterDeadline(() => this.deleteSsmAssociationById(createdAssociationId!));
         } catch (associationError) {
           const head = `Could not delete the SSM association ${createdAssociationId} of the partially-created EC2 Instance ${logicalId} (${instanceId}): `;
           this.logger.warn(
@@ -359,11 +369,15 @@ export async function createInstance(
         }
       }
       try {
-        await this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }));
+        await continueAfterDeadline(() =>
+          this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }))
+        );
         // An attached volume stays `in-use` until termination finishes, which would block the
         // rollback from deleting it.
         const terminated = volumeAttachIssued
-          ? await this.waitForFailedLaunchTerminated(logicalId, instanceId)
+          ? await continueAfterDeadline(() =>
+              this.waitForFailedLaunchTerminated(logicalId, instanceId)
+            )
           : undefined;
         if (terminated !== undefined && terminated !== 'terminated') {
           this.logger.warn(
@@ -468,11 +482,15 @@ export async function ensureIamInstanceProfileAssociated(
       throw markNonRetryable(notConfirmed('did not read associated before the resource timeout'));
     }
   };
-  const pause = (ms: number): Promise<void> =>
-    this.sleep(Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs())));
+  const pause = async (ms: number): Promise<void> => {
+    await sleepWithinDeadline(Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs())), (t) =>
+      this.sleep(t)
+    );
+  };
   const maxAttempts = 10;
   try {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      throwIfDeadlineExpired();
       checkpoint();
       try {
         await this.ec2Client.send(

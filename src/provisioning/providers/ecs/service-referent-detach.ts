@@ -14,6 +14,7 @@ import {
   type ServiceReferent,
 } from './service-removal-keep.js';
 import { isEcsErrorNamed, recordedServiceNames } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * ELB deletes a target group still in use; Cloud Map refuses one with instances. Detach first,
@@ -30,6 +31,7 @@ export async function detachStackServices(
   let detached = 0;
   try {
     for (const service of holding) {
+      throwIfDeadlineExpired();
       const sent = await oneAtATime(service.physicalId, () =>
         detachOne(client, service, referent, log)
       );
@@ -107,6 +109,7 @@ async function detachOne(
   );
   if (kept.length === list.length) return false;
   try {
+    throwIfDeadlineExpired();
     const updated = await client.send(
       new UpdateServiceCommand({
         service: ref.service,

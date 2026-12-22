@@ -126,6 +126,7 @@ import {
 import { readAppSyncAbsence } from './appsync/absence.js';
 import { waitForSchemaCreation } from './appsync/schema-wait.js';
 import { readDataSource, readResolver, readApiKey, importImpl } from './appsync/read-children.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const GRAPHQL_API_READBACK_KEYS = [
   'AdditionalAuthenticationProviders',
@@ -219,7 +220,7 @@ export class AppSyncProvider implements ResourceProvider {
    */
   arnCache = new Map<string, string>();
   /** The schema-status wait's clock and pause (go-to-k/cdkd#7127); tests replace them. */
-  sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  sleep = (ms: number): Promise<void> => deadlineSleep(ms);
   now = (): number => Date.now();
 
   handledProperties = new Map<string, ReadonlySet<string>>([

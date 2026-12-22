@@ -13,7 +13,12 @@ import {
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { isRefusedByName, markDeleteStarted } from '../../delete-started.js';
 import { markNotGone } from '../../not-gone.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+  deadlineRetrySleep,
+} from '../../../deployment/resource-deadline.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
@@ -190,7 +195,7 @@ export async function waitForFunctionGone(
       markDeleteStarted(stillDeleting);
       throw stillDeleting;
     }
-    await new Promise((resolve) => setTimeout(resolve, this.latestPublishedPollMs));
+    await deadlineSleep(this.latestPublishedPollMs);
   }
 }
 
@@ -238,6 +243,7 @@ export async function deleteEniWithRetry(
     deadline
   );
   for (;;) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new DeleteNetworkInterfaceCommand({ NetworkInterfaceId: eniId }));
       this.logger.debug(`Deleted Lambda ENI ${eniId} for ${functionName}`);
@@ -255,7 +261,11 @@ export async function deleteEniWithRetry(
         );
         return;
       }
-      await this.sleep(Math.min(this.eniDeleteRetryIntervalMs, giveUpAt - now));
+      await deadlineRetrySleep(
+        Math.min(this.eniDeleteRetryIntervalMs, giveUpAt - now),
+        error,
+        (ms) => this.sleep(ms)
+      );
     }
   }
 }

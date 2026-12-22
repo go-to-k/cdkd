@@ -4,6 +4,7 @@ import {
   NotFoundException,
   type SNSClient,
 } from '@aws-sdk/client-sns';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export const membershipTiming = { absentRecheckMs: 2000 };
 
@@ -40,7 +41,7 @@ export async function confirmTopicMembership(
   };
   let verdict = await read();
   if (verdict === 'absent') {
-    await new Promise((resolve) => setTimeout(resolve, membershipTiming.absentRecheckMs));
+    await deadlineSleep(membershipTiming.absentRecheckMs);
     verdict = await read();
   }
   if (verdict === 'listed' || verdict === 'unconfirmable') return verdict;

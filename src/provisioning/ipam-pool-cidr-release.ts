@@ -7,6 +7,7 @@ import {
 import { waitForGoneAfterDelete } from './delete-gone-wait.js';
 import { halfTimeoutWaitCapMs } from './resource-timeout-registry.js';
 import { safeMsg } from '../utils/display-safe.js';
+import { deadlineSleep } from '../deployment/resource-deadline.js';
 
 /** Minimal logger surface used here (avoids coupling to the full Logger type). */
 type ReleaseLogger = {
@@ -191,7 +192,7 @@ export async function waitForLingeringIpamAllocations(opts: {
   sleep?: (ms: number) => Promise<void>;
 }): Promise<IpamReleaseVerdict> {
   const startedAt = Date.now();
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep = opts.sleep ?? ((ms: number) => deadlineSleep(ms));
   let sawLingering = false;
   let released = false;
   let lastTotal = 0;

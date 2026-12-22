@@ -270,6 +270,7 @@ export const namespaceSteps: CcDeleteAround = async (args, deleteViaCc) => {
   const watch = startInterruptWatch(`Cloud Map namespace ${args.logicalId}`);
   try {
     return await withRetry(deleteViaCc, args.logicalId, {
+      stopAtResourceDeadline: true,
       ...NAMESPACE_DRAIN_RETRY,
       isRetryable: (_message, error) => isCcDeleteRefusal(error, NAMESPACE_HAS_SERVICES),
       logger: args.provider.logger,

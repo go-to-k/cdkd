@@ -43,8 +43,10 @@ import { clearOwnWriteRemovals, recordOwnWriteRemoval } from '../../own-write-re
 import { sgRemovalRuleKey } from '../../sg-own-write-rules.js';
 import { cleanupLambdaEnisInScope } from './lambda-eni-cleanup.js';
 import {
+  continueAfterDeadline,
   enclosingDeadlineExpired,
   sleepWithinDeadline,
+  throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 import { markNotGone } from '../../not-gone.js';
 import {
@@ -159,11 +161,14 @@ export async function createSecurityGroup(
       }
     } catch (innerError) {
       try {
-        await this.ec2Client.send(new DeleteSecurityGroupCommand({ GroupId: groupId }));
-        retractCreatedResource(logicalId, resourceType, groupId);
-        this.logger.debug(
-          `Cleaned up partially-created SecurityGroup ${logicalId} (${groupId}) after wiring failure`
-        );
+        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+        await continueAfterDeadline(async () => {
+          await this.ec2Client.send(new DeleteSecurityGroupCommand({ GroupId: groupId }));
+          retractCreatedResource(logicalId, resourceType, groupId);
+          this.logger.debug(
+            `Cleaned up partially-created SecurityGroup ${logicalId} (${groupId}) after wiring failure`
+          );
+        });
       } catch (cleanupError) {
         leftBehindId = groupId;
         const cleanupHead = `Failed to clean up partially-created SecurityGroup ${logicalId} (${groupId}): `;
@@ -351,6 +356,7 @@ export async function deleteSecurityGroup(
 
   const maxAttempts = 10;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.ec2Client.send(new DeleteSecurityGroupCommand({ GroupId: physicalId }));
       this.logger.debug(`Successfully deleted SecurityGroup ${logicalId}`);
@@ -651,6 +657,7 @@ export async function applySecurityGroupRuleDiff(
   }
 
   for (const rule of toRevoke) {
+    throwIfDeadlineExpired();
     if (direction === 'ingress' && logicalId !== undefined) {
       const holder = stackIngressRuleHolder(
         getStackRecords()?.survivors(),
@@ -666,6 +673,7 @@ export async function applySecurityGroupRuleDiff(
       }
     }
     try {
+      throwIfDeadlineExpired();
       const response =
         direction === 'egress'
           ? await this.ec2Client.send(
@@ -715,6 +723,7 @@ export async function applySecurityGroupRuleDiff(
   }
 
   for (const rule of toAuthorize) {
+    throwIfDeadlineExpired();
     try {
       if (direction === 'egress') {
         await this.ec2Client.send(
@@ -724,6 +733,7 @@ export async function applySecurityGroupRuleDiff(
           })
         );
       } else {
+        throwIfDeadlineExpired();
         await this.ec2Client.send(
           new AuthorizeSecurityGroupIngressCommand({
             GroupId: groupId,

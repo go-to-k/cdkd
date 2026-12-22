@@ -12,7 +12,7 @@ import {
 } from '../../../src/provisioning/cloud-control/sc-provisioned-product-tags.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { ServiceCatalogClient } from '@aws-sdk/client-service-catalog';
-import { runUpdateSteps } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 
 // go-to-k/cdkd#8180: Cloud Control's update handler for a Service Catalog

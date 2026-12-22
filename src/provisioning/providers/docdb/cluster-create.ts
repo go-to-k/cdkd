@@ -7,7 +7,10 @@ import {
   RestoreDBClusterToPointInTimeCommand,
   type DBCluster,
 } from '@aws-sdk/client-docdb';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
@@ -446,6 +449,7 @@ export async function sendRestoreFollowUp(
     // AWS refuses a call whole: one group at a time finds what it refused.
     const keys: string[] = [];
     for (const group of declared) {
+      throwIfDeadlineExpired();
       if (declared.length === 1 || (await refused(group))) {
         keys.push(
           ...Object.keys(group).filter(

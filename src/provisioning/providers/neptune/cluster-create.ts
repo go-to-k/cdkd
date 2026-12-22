@@ -5,7 +5,10 @@ import {
   RestoreDBClusterFromSnapshotCommand,
   RestoreDBClusterToPointInTimeCommand,
 } from '@aws-sdk/client-neptune';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
@@ -295,6 +298,7 @@ export async function sendRestoreFollowUp(
   if (declared.length > 0 && (await refused(Object.assign({}, ...declared) as object))) {
     const keys: string[] = [];
     for (const group of declared) {
+      throwIfDeadlineExpired();
       if (declared.length === 1 || (await refused(group))) keys.push(...Object.keys(group));
     }
     const refusedKeys = keys.filter((key) => key !== 'AllowMajorVersionUpgrade');

@@ -13,6 +13,7 @@ import {
 } from './rollback-executor/replaced-survivor.js';
 import type { ResourceProvider, SurvivorIdentityRead } from '../types/resource.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
+import { deadlineSleep } from './resource-deadline.js';
 
 /**
  * How often a holder that did not answer is read, and the wait between
@@ -87,7 +88,7 @@ export async function judgeJournaledHolder(input: {
   for (let attempt = 0; attempt < journaledHolderRead.attempts; attempt++) {
     if (attempt > 0) {
       if (input.interrupted()) return 'interrupted';
-      await new Promise((resolve) => setTimeout(resolve, journaledHolderRead.delayMs));
+      await deadlineSleep(journaledHolderRead.delayMs);
     }
     judged = judge(await readHolder(input), input.journaled, input.resourceType);
     if (judged !== 'unreadable') break;
