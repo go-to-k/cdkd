@@ -210,7 +210,7 @@ export function explainRefusedUpdate(resourceType: string, error: unknown): unkn
   if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) return error;
   const lead =
     `\ncdkd: Cloud Control refuses every update of ${resourceType}, because the model it reads ` +
-    `back fails its own schema (go-to-k/cdkd#8873), so nothing was changed. `;
+    `back fails its own schema (go-to-k/cdkd#8873), so this update did not change the resource. `;
   const remedy =
     type === undefined
       ? 'To change its tags, remove the app from the template and deploy, then add it back with the new tags and deploy again.'

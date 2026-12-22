@@ -107,7 +107,7 @@ describe('CloudControlProvider.update of a type Cloud Control cannot update (#88
       bag({ a: 'old', gone: 'x' })
     );
     await expect(failed).rejects.toThrow(
-      /required key \[ProviderConfigurationInput\] not found[^]*nothing was changed\. cdkd can change its Tags/
+      /required key \[ProviderConfigurationInput\] not found[^]*did not change the resource\. cdkd can change its Tags/
     );
     expect(updates().length).toBeGreaterThan(0);
     expect(broker).not.toHaveBeenCalled();

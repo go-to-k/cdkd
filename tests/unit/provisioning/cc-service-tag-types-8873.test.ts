@@ -213,7 +213,7 @@ describe('a refused update', () => {
 
   it('says what can be changed, and what to do for a SageMaker app', () => {
     expect(text('AWS::SCN::Dataset')).toMatch(
-      /^Model validation failed\n.*nothing was changed\. cdkd can change its Tags, in an update that changes nothing else on this dataset/
+      /^Model validation failed\n.*did not change the resource\. cdkd can change its Tags, in an update that changes nothing else on this dataset/
     );
     expect(text('AWS::SageMaker::App')).toContain('remove the app from the template');
   });
