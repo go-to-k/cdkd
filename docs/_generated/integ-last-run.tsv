@@ -277,7 +277,7 @@ elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc 
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)
 elasticsearch-domain-removal-replace	2026-12-22T10:12:56Z	PASS	3049	verify.sh	rc ok, orph clean
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
-elb-classic-policy-detach	2026-12-22T16:21:34Z	PASS	556	verify.sh	rc 0, 0 orphans; HEAD 7828766b58, us-east-1 (PR #8909)
+elb-classic-policy-detach	2026-12-22T19:05:12Z	PASS	642	verify.sh	rc ok, orph clean; #8906 phase 1c
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-17T16:07:50Z	PASS	2418	verify.sh	rc ok, orph clean, phases 3f/3g
 emr-instance-configs	2026-12-18T23:13:12Z	PASS	1959	verify.sh	rc ok, orph clean
