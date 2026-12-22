@@ -364,6 +364,26 @@ describe('measured rows act on the first send', () => {
       expect(sent).toEqual([[{ op: 'add', path: '/Attributes', value }]]);
     });
 
+    it('keeps the attribute AWS refuses to reset when the record is its own full list', async () => {
+      const error = failed(
+        'Cannot remove proxy attribute(s) [waf.web_acl_arn] because the service does not expose a default value to reset them to. Keep them in the template.'
+      );
+      const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Attributes' }];
+      const { sent, outcome } = await drive({
+        type,
+        live,
+        desired: {},
+        previous: live,
+        patch,
+        errors: [error],
+      });
+      expect(outcome).toBe('done');
+      expect(sent).toEqual([
+        [{ op: 'add', path: '/Attributes', value: [] }],
+        [{ op: 'add', path: '/Attributes', value: [waf] }],
+      ]);
+    });
+
     it('a tag change sends no attributes', async () => {
       const patch: JsonPatchOp[] = [{ op: 'remove', path: '/Tags' }];
       const { sent } = await drive({ type, live, desired: previous, previous, patch });

@@ -15,11 +15,14 @@ interface RowInput {
   readonly desired: Readonly<Json>;
   readonly previous: Readonly<Json>;
   readonly live: Readonly<Json>;
+  /** What `namedIn` read from this update's refusals. */
+  readonly named: ReadonlySet<string>;
 }
 
 export interface CcReadModelRow {
   readonly evidence: string;
   readonly apply: (input: RowInput) => JsonPatchOp[];
+  readonly namedIn?: (refusal: string) => string[];
 }
 
 const touches = (patch: readonly JsonPatchOp[], key: string): boolean =>
@@ -44,17 +47,24 @@ function derivedFrom(driver: string, member: readonly string[]): CcReadModelRow[
 
 /**
  * The read model lists every attribute with its default, and AWS refuses to reset some of them:
- * drop only the keys the template dropped.
+ * drop only the keys the template dropped. `previous` can be AWS's own full list, so the keys a
+ * refusal names stay as well.
  */
 function wholeAttributeList(key: string): CcReadModelRow['apply'] {
   const keyOf = (entry: unknown): unknown => (isPlainObject(entry) ? entry['Key'] : undefined);
   const list = (bag: Readonly<Json> | undefined): unknown[] =>
     Array.isArray(bag?.[key]) ? bag[key] : [];
-  return ({ patch, previous, live }) => {
+  return ({ patch, previous, live, named }) => {
     if (!touches(patch, key) || !Array.isArray(live[key])) return [...patch];
     const written = list(appliedModel({ ...live }, patch));
-    const mine = new Set([...written, ...list(previous)].map(keyOf));
-    const value = [...list(live).filter((entry) => !mine.has(keyOf(entry))), ...written];
+    const own = new Set(written.map(keyOf));
+    const dropped = new Set(
+      list(previous)
+        .map(keyOf)
+        .filter((k) => !named.has(String(k)))
+    );
+    const kept = (k: unknown): boolean => !own.has(k) && !dropped.has(k);
+    const value = [...list(live).filter((entry) => kept(keyOf(entry))), ...written];
     return [
       ...patch.filter((op) => parsePointer(op.path)?.[0] !== key),
       { op: 'add', path: toPointer([key]), value: structuredClone(value) },
@@ -95,7 +105,10 @@ function routeTargetAlias(): CcReadModelRow['apply'] {
 }
 
 /** Add a row only by measurement: no schema shows these relations. */
-export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map([
+export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
+  string,
+  CcReadModelRow
+>([
   [
     'AWS::BedrockAgentCore::Runtime',
     {
@@ -133,6 +146,10 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map([
       evidence:
         '"Cannot remove proxy attribute(s) [waf.web_acl_arn] because the service does not expose a default value"; the list without only the dropped key resets that key',
       apply: wholeAttributeList('Attributes'),
+      namedIn: (refusal) =>
+        [...refusal.matchAll(/Cannot remove proxy attribute\(s\) \[([^\]]+)\]/g)].flatMap((m) =>
+          m[1]!.split(',').map((name) => name.trim())
+        ),
     },
   ],
   [
@@ -154,15 +171,20 @@ export function hasCcReadModelRow(resourceType: string): boolean {
   return CC_READ_MODEL_ROWS.has(resourceType);
 }
 
+export function namedByCcReadModelRow(resourceType: string, refusal: string): string[] {
+  return CC_READ_MODEL_ROWS.get(resourceType)?.namedIn?.(refusal) ?? [];
+}
+
 export function withCcReadModelRow(
   resourceType: string,
   patch: readonly JsonPatchOp[],
   desired: Readonly<Json>,
   previous: Readonly<Json>,
-  live: Json | undefined
+  live: Json | undefined,
+  named: ReadonlySet<string>
 ): JsonPatchOp[] {
   const row = CC_READ_MODEL_ROWS.get(resourceType);
   if (row === undefined || live === undefined || patch.length === 0) return [...patch];
   if (patch.some((op) => parsePointer(op.path) === undefined)) return [...patch];
-  return row.apply({ patch, desired, previous, live });
+  return row.apply({ patch, desired, previous, live, named });
 }

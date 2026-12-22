@@ -1,7 +1,11 @@
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { refusalText } from '../cc-up-front-removal-fallback.js';
 import { isContentRefusalCode } from '../cc-named-member-retry.js';
-import { hasCcReadModelRow, withCcReadModelRow } from '../cc-read-model-rows.js';
+import {
+  hasCcReadModelRow,
+  namedByCcReadModelRow,
+  withCcReadModelRow,
+} from '../cc-read-model-rows.js';
 import {
   isSystemTagRefusal,
   readModelSchema,
@@ -19,6 +23,7 @@ type Model = Record<string, unknown>;
 interface Learned {
   systemTags: boolean;
   unset: string[][];
+  rowNames: Set<string>;
 }
 
 const learnedBy = new WeakMap<object, Learned>();
@@ -26,7 +31,7 @@ const learnedBy = new WeakMap<object, Learned>();
 function learnedOf(owner: object): Learned {
   let learned = learnedBy.get(owner);
   if (learned === undefined) {
-    learned = { systemTags: false, unset: [] };
+    learned = { systemTags: false, unset: [], rowNames: new Set() };
     learnedBy.set(owner, learned);
   }
   return learned;
@@ -64,7 +69,7 @@ export function readModelReconcilingSend<T>(args: {
     }
     rowWithoutModel = live === undefined && hasCcReadModelRow(resourceType);
     if (live === undefined) return [...patch];
-    let out = withCcReadModelRow(resourceType, patch, desired, previous, live);
+    let out = withCcReadModelRow(resourceType, patch, desired, previous, live, learned.rowNames);
     if (!refused) return out;
     const schema = await lookup(resourceType);
     if (schema === undefined) return out;
@@ -78,6 +83,10 @@ export function readModelReconcilingSend<T>(args: {
     if (text === undefined) return false;
     if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) return false;
     let news = rowWithoutModel;
+    for (const name of namedByCcReadModelRow(resourceType, text)) {
+      news ||= !learned.rowNames.has(name);
+      learned.rowNames.add(name);
+    }
     if (!learned.systemTags && isSystemTagRefusal(text)) {
       news = learned.systemTags = true;
     }
