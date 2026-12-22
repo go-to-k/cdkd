@@ -15,7 +15,7 @@
 
    The engine re-creates a child stored in a parent it re-created under the
    same physical id WITHOUT deleting the old one
-   (src/deployment/child-of-recreated-parent.ts:51, mode `recreate`), so
+   (src/deployment/child-of-recreated-parent.ts#CHILD_STORED_IN_PARENT, mode `recreate`), so
    before the fix the old subscription stayed live and untracked.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
@@ -25,15 +25,15 @@
      src/deployment/child-of-recreated-parent.ts
 
    Code map:
-     Sweep        delete.ts:35 (SDK route) and cloud-control/delete.ts:499
+     Sweep        delete.ts#deleteImpl (SDK route) and cloud-control/delete.ts#deleteInIdLogScope
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
-                  (unsubscribe-before-delete.ts:97), the listing is read again
-                  (unsubscribe-before-delete.ts:33) and one still listed after
-                  the last pass refuses the delete (unsubscribe-before-delete.ts:37)
-     DeleteTopic  delete.ts:45 / Cloud Control DeleteResource; leaves `live`
+                  (unsubscribe-before-delete.ts#unsubscribeOne), the listing is read again
+                  (unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions) and one still listed after
+                  the last pass refuses the delete (unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions)
+     DeleteTopic  delete.ts#deleteImpl / Cloud Control DeleteResource; leaves `live`
      CreateTopic  the re-create under the same name
-     ReChild      child-of-recreated-parent.ts:51: a new subscription,
+     ReChild      child-of-recreated-parent.ts#CHILD_STORED_IN_PARENT: a new subscription,
                   recorded in place of the old record, the old one never
                   unsubscribed
      Destroy      the subscription's own delete (Unsubscribe of the recorded

@@ -29,6 +29,7 @@ import { recreateDestroyThenCreate } from './update-replace/recreate.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { prefixRenameReason } from '../../analyzer/diff-calculator/prefix-rename.js';
 import { replaceCreateFirst } from './update-replace/create-first.js';
+import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   customResourcePayloadLeaves,
   customResourcePayloadLeavesField,
@@ -324,6 +325,22 @@ export async function updateByReplacement(
 
   if (equalIdIsSameResource && createResult.physicalId === currentResource.physicalId) {
     engine.replacementRun.recreatedUnderSameId.add(logicalId);
+  }
+  // The plan promoted no reader of a child it never planned to replace; a NoEcho-fed
+  // replacement is raised only at deploy time, so its readers were not promoted either.
+  if (
+    lostWithParent !== undefined &&
+    !(change.propertyChanges ?? []).some(
+      (pc) => pc.requiresReplacement && pc.noEchoPromoted !== true
+    )
+  ) {
+    markReplacedFromInPlaceRow(engine.replacementRun, {
+      logicalId,
+      resourceType,
+      newPhysicalId: createResult.physicalId,
+      oldRecord: currentResource,
+      resolvedProperties: resolvedProps,
+    });
   }
 
   const recordedReplacementProperties = propertiesToRecord(

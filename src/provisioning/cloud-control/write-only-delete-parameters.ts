@@ -264,6 +264,11 @@ export const WRITE_ONLY_DELETE_PARAMETERS: readonly WriteOnlyDeleteParameterRow[
   notOnDelete('AWS::Timestream::InfluxDBBackup', 'RetentionDays'),
   notOnDelete('AWS::XRay::ResourcePolicy', 'BypassPolicyLockoutCheck'),
   notOnDelete(
+    'AWS::ACMPCA::CertificateAuthority',
+    'ServiceAffiliation',
+    'a create-only affiliation (#8865); DeleteCertificateAuthority takes the ARN and PermanentDeletionTimeInDays only, and the doc names Region replicas that block the delete'
+  ),
+  notOnDelete(
     'AWS::Cognito::ManagedLoginBranding',
     'ClientId',
     'the app client the style is assigned to at create; the doc mentions deleting the style'

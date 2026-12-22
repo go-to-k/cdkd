@@ -7,7 +7,7 @@ unlisted: true
 
 # Spec-replacement candidates
 
-Source: `@aws-cdk/aws-service-spec` 0.1.241 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
+Source: `@aws-cdk/aws-service-spec` 0.1.242 and `tests/fixtures/cfn-docs-updates-not-supported.json`, against `tests/fixtures/cfn-registry-create-only-paths.json`.
 
 Every property the spec calls a replacement (`causesReplacement: yes` or `maybe`), or the
 CloudFormation reference documents as "Updates are not supported" (`not-supported`,
@@ -16,7 +16,7 @@ what cdkd does; `update` and `baseline` rows keep the in-place update, and a `ha
 is decided by `src/analyzer/replacement-rules/rules.ts` or a provider-replacement planner.
 Evidence: `REPLACEMENT_EVIDENCE`.
 
-Candidates: 487 (replace 35, update 334, baseline 13, hand rule 105).
+Candidates: 485 (replace 35, update 333, baseline 13, hand rule 104).
 
 | Candidate | Spec | Verdict |
 | --- | --- | --- |
@@ -371,8 +371,6 @@ Candidates: 487 (replace 35, update 334, baseline 13, hand rule 105).
 | `AWS::Logs::LogGroup#LogGroupClass` | not-supported | hand rule |
 | `AWS::MediaLive::Channel#InputAttachments.*.InputId` | yes | baseline |
 | `AWS::MediaStore::Container#CorsPolicy.*.AllowedMethods` | yes | update |
-| `AWS::NetworkFirewall::Firewall#NatGatewayMappings` | yes | update |
-| `AWS::NetworkFirewall::Firewall#VpcEndpoint` | yes | hand rule |
 | `AWS::Omics::SequenceStore#Description` | yes | update |
 | `AWS::Omics::SequenceStore#FallbackLocation` | yes | update |
 | `AWS::Omics::SequenceStore#Name` | yes | update |

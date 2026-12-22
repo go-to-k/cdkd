@@ -41,6 +41,7 @@ const MEASURED_VERDICTS: Readonly<Record<string, string>> = {
   'AWS::IAM::UserPolicy': 'removed-by-cdkd-delete',
   'AWS::IAM::UserToGroupAddition': 'survives-detached',
   'AWS::Lambda::Alias': 'deleted-by-aws',
+  'AWS::Lambda::LayerVersion': 'deleted-by-aws',
   'AWS::Lambda::Permission': 'deleted-by-aws',
   'AWS::Lambda::Version': 'deleted-by-aws',
   'AWS::Logs::LogStream': 'deleted-by-aws',
@@ -64,7 +65,7 @@ describe('child-of-recreated-parent table provenance (go-to-k/cdkd#8229)', () =>
   const entries = childEntryProvenance();
 
   it('reads the whole table', () => {
-    expect(entries.length).toBeGreaterThanOrEqual(21);
+    expect(entries.length).toBeGreaterThanOrEqual(22);
   });
 
   it.each(entries.map((e) => [e.childType, e] as const))(

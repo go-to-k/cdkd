@@ -301,6 +301,45 @@ const REASONED: Classification = {
     LocationUri: movedBy(['Subdirectory'], 'the container URL and subdirectory'),
   },
   'AWS::Deadline::Monitor': { Url: movedBy(['Subdomain'], 'the monitor subdomain host') },
+  'AWS::BackupExternal::Appliance': {
+    ApplianceArn: never('the primary identifier, kept by an update; ApplianceIamRoleArn is a field'),
+    ApplianceId: never('the id segment of the primary-identifier ApplianceArn'),
+    ApplianceOperationMode: OPERATIONAL_STATUS,
+    PatchedAt: never('stamped by a service software patch; an update of the appliance applies none'),
+    SoftwareVersion: never('the appliance software level, moved by a service patch'),
+  },
+  'AWS::BackupExternal::ResourceProvider': {
+    Arn: never('the primary identifier, kept by an update; SecretConfigurationArn is a field'),
+    AgentVersionCurrent: never('the installed backup agent level, moved by an agent upgrade'),
+    AgentVersionLatest: never('the newest backup agent AWS offers, a service catalog'),
+    LastSyncStartedAt: anyUpdate('a discovery sync time; an update may start a sync'),
+    LastSyncCompletedAt: anyUpdate('a discovery sync time; an update may start a sync'),
+  },
+  'AWS::BackupExternal::ResourceTarget': {
+    ExternalIdentifier: never('the id in the external system the provider discovered it from'),
+    ExternalName: never('the name in the external system; only that system renames it'),
+    ProviderArn: never('the provider that discovered the create-only target'),
+    ProviderType: never('the type of the provider that discovered the target'),
+    TargetType: never('the kind of the discovered target'),
+    LastSyncedAt: anyUpdate('a provider sync time; an update may re-sync the target'),
+  },
+  'AWS::CloudFormation::TypePolicy': {
+    OrganizationId: never("the organization of the type's owner; only PolicyDocument is in place"),
+  },
+  'AWS::ObservabilityAdmin::Connector': {
+    Provider: never('the cloud of the create-only ConnectorConfiguration'),
+  },
+  'AWS::RDS::Integration': {
+    Statistics: anyUpdate('replication statistics; an in-place filter change re-scopes them'),
+    'Statistics.*': anyUpdate('replication statistics; an in-place filter change re-scopes them'),
+  },
+  'AWS::RolesAnywhere::CRL': { AliasArn: movedBy(['AliasName'], 'the alias ARN of AliasName') },
+  'AWS::RolesAnywhere::Profile': {
+    AliasArn: movedBy(['AliasName'], 'the alias ARN of AliasName'),
+  },
+  'AWS::RolesAnywhere::TrustAnchor': {
+    AliasArn: movedBy(['AliasName'], 'the alias ARN of AliasName'),
+  },
 };
 
 const HAND_CLASSIFICATION: Classification = {
