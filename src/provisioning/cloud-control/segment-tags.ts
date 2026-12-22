@@ -7,6 +7,7 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { planTagDiff, readTagList } from '../tag-list.js';
 import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
+import { holdsStandIn } from './unapplied-update.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 export const SEGMENT_TYPE = 'AWS::CustomerProfiles::SegmentDefinition';
@@ -30,18 +31,31 @@ function dimensionsMatch(model: Model, matches: (dimension: object) => boolean):
  * A failed update's accepted tag additions can appear after settleUnsettledPrevious reads, so
  * resend just those live keys.
  */
-export function segmentTagBaseline(previous: Model, live: Model, context?: UpdateContext): Model {
+export function segmentTagBaseline(
+  previous: Model,
+  desired: Model,
+  live: Model,
+  context?: UpdateContext
+): Model {
   const attempted = context?.unsettledItems?.get('Tags');
   const recorded = readTagList(previous['Tags'], 'recorded');
   const held = readTagList(live['Tags'], 'recorded');
   if (recorded.kind !== 'tags' || held.kind !== 'tags') return previous;
   if (context?.previousIsAttempted === true) {
-    // Only an attempted key is cdkd's to remove. AWS never took another one, or held it before.
-    const live = new Set(held.tags.map((t) => t.Key));
-    const Tags = ((previous['Tags'] as Array<{ Key: string }> | undefined) ?? []).filter(
-      ({ Key }) => attempted?.has(Key) || !live.has(Key)
-    );
-    if (Tags.length < recorded.tags.length) previous = { ...previous, Tags };
+    // The failed update set a tag if the record says so, or if AWS shows the value it meant to send.
+    // Any other key is another owner's.
+    const live = new Map(held.tags.map((t) => [t.Key, t.Value]));
+    const wanted = readTagList(desired['Tags'], 'desired');
+    const desiredKeys = new Set(wanted.kind === 'tags' ? wanted.tags.map((t) => t.Key) : []);
+    const kept = new Set(recorded.tags.map((t) => t.Key));
+    for (const { Key, Value } of recorded.tags) {
+      const own = holdsStandIn(Value) || live.get(Key) === Value;
+      if (!attempted?.has(Key) && !own && !desiredKeys.has(Key)) kept.delete(Key);
+    }
+    if (kept.size < recorded.tags.length) {
+      const Tags = (previous['Tags'] as Array<{ Key: string }>).filter(({ Key }) => kept.has(Key));
+      previous = { ...previous, Tags };
+    }
   }
   if (!attempted?.size) return previous;
   const additions = held.tags.filter(
@@ -138,7 +152,7 @@ export async function applySegmentTags(input: {
     resourceType: SEGMENT_TYPE,
     noun: 'segment',
     service: 'Customer Profiles',
-    previous: segmentTagBaseline(input.previous, before, context),
+    previous: segmentTagBaseline(input.previous, desired, before, context),
     before,
     open: async () => {
       const { CustomerProfilesClient, TagResourceCommand, UntagResourceCommand } =

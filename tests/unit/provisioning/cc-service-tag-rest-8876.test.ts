@@ -263,31 +263,41 @@ describe('an attachment whose tags Cloud Control cannot change (#8876)', () => {
     });
 
     // `rollback --revert-failed`: the previous side is what the failed update meant to send.
-    it.each([
-      ['another value', 'external', ['Name', 'Tags']],
-      ['the same value', 'mine', ['Name', 'Tags']],
-      ['another value, and the Cloud Control half failed', 'external', ['Name']],
-      ['the same value, and the Cloud Control half failed', 'mine', ['Name']],
-    ])("keeps another owner's tag with %s", async (_, owner, unsettled) => {
-      const previous = bag('new', { a: 'old', owner: 'mine' });
-      live = { Name: 'new', tags: { a: 'old', owner } };
-      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
-        replayingState: true,
-        previousIsAttempted: true,
-        unsettledProperties: new Set(unsettled),
-      });
-      expect(live).toEqual({ Name: 'old', tags: { a: 'old', owner } });
-    });
-
-    it('removes a tag the failed update is recorded as having set', async () => {
-      const previous = bag('new', { a: 'old', owner: 'mine' });
-      live = { Name: 'new', tags: { a: 'old', owner: 'mine' } };
-      await provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), previous, {
+    const revertFailed = (extra: object = {}) =>
+      provider.update('R', ARN, TYPE, bag('old', { a: 'old' }), bag('new', { a: 'old', owner: 'mine' }), {
         replayingState: true,
         previousIsAttempted: true,
         unsettledProperties: new Set(['Name', 'Tags']),
-        unsettledItems: new Map([['Tags', new Set(['owner'])]]),
+        ...extra,
       });
+
+    it.each([
+      ['the tag call failed', ['Name', 'Tags']],
+      ['the Cloud Control half failed', ['Name']],
+    ])("keeps another owner's tag, and writes no tag, when %s", async (_, unsettled) => {
+      live = { Name: 'new', tags: { a: 'old', owner: 'external' } };
+      order.length = 0;
+      await revertFailed({ unsettledProperties: new Set(unsettled) });
+      expect(live).toEqual({ Name: 'old', tags: { a: 'old', owner: 'external' } });
+      if (!unsettled.includes('Tags')) expect(order).toEqual(['/Name']);
+    });
+
+    it('sends no removal of a tag the listing does not show', async () => {
+      live = { Name: 'new', tags: { a: 'old' } };
+      order.length = 0;
+      await revertFailed();
+      expect(order).not.toContain('UntagResourceCommand');
+    });
+
+    it('removes a tag AWS shows as sent, although a force quit lost the record of it', async () => {
+      live = { Name: 'new', tags: { a: 'old', owner: 'mine' } };
+      await revertFailed();
+      expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
+    });
+
+    it('removes a tag the failed update is recorded as having set, also one changed since', async () => {
+      live = { Name: 'new', tags: { a: 'old', owner: 'changed' } };
+      await revertFailed({ unsettledItems: new Map([['Tags', new Set(['owner'])]]) });
       expect(live).toEqual({ Name: 'old', tags: { a: 'old' } });
     });
 

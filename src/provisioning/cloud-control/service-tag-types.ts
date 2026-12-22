@@ -296,7 +296,7 @@ export async function applyTypeTags(
       resourceType,
       noun: type.noun,
       service: type.service,
-      previous: segmentTagBaseline(input.previous, held ?? before, input.context),
+      previous: segmentTagBaseline(input.previous, input.desired, held ?? before, input.context),
       before: held ?? before,
       open: () => type.open(region, physicalId),
       ...(list && {

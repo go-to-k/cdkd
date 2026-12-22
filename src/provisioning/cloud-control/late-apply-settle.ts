@@ -220,7 +220,7 @@ export async function confirmLateApplyRevert(
     lastLive = live;
     const previous =
       live && serviceTagged
-        ? segmentTagBaseline(input.previous ?? {}, live, context)
+        ? segmentTagBaseline(input.previous ?? {}, desired, live, context)
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
           : undefined;
