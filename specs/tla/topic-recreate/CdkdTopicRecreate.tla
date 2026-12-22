@@ -25,13 +25,13 @@
      src/deployment/child-of-recreated-parent.ts
 
    Code map:
-     Sweep        delete.ts#deleteImpl (SDK route) and cloud-control/delete.ts#deleteInIdLogScope
+     Sweep        sns-topic/delete.ts#deleteImpl (SDK route) and cloud-control/delete.ts#deleteInIdLogScope
                   (Cloud Control route), each before the topic's delete:
                   every listed subscription is unsubscribed
                   (unsubscribe-before-delete.ts#unsubscribeOne), the listing is read again
                   (unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions) and one still listed after
                   the last pass refuses the delete (unsubscribe-before-delete.ts#unsubscribeTopicSubscriptions)
-     DeleteTopic  delete.ts#deleteImpl / Cloud Control DeleteResource; leaves `live`
+     DeleteTopic  sns-topic/delete.ts#deleteImpl / Cloud Control DeleteResource; leaves `live`
      CreateTopic  the re-create under the same name
      ReChild      child-of-recreated-parent.ts#CHILD_STORED_IN_PARENT: a new subscription,
                   recorded in place of the old record, the old one never

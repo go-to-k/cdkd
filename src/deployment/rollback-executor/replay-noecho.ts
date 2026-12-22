@@ -1,4 +1,5 @@
 import { holdsMaskLeaf, isMaskRun } from '../secret-redaction/recorded-secrecy.js';
+import { underDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import { isMaskedPlaceholderAt } from '../../provisioning/cloud-control/read-masked-members.js';
 import type { ResourceState } from '../../types/state.js';
 import { CdkdError } from '../../utils/error-handler.js';
@@ -285,7 +286,7 @@ async function readLive(
     if (result === undefined || result === null || typeof result !== 'object') {
       return { failure: 'not-readable' };
     }
-    return { live: result };
+    return { live: underDeclaredKeys(live.resourceType, baseline.properties, result) };
   } catch (error) {
     // The error is dropped, never printed: its message could echo the value.
     // Only an access denial's identifier-shaped action and class are kept.

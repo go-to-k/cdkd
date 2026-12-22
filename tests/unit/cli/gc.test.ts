@@ -332,7 +332,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockStsSend.mockResolvedValue({ Account: ACCOUNT });
   // Issue #2052 — no abandoned response placeholders by default.
-  stateBackendMocks.listRawObjects.mockResolvedValue([]);
+  stateBackendMocks.listRawObjects.mockImplementation(async (prefix: string) =>
+    prefix === ''
+      ? (((await stateBackendMocks.listRawKeys('')) ?? []) as string[]).map((key) => ({
+          key,
+          lastModified: new Date(0),
+          size: 1,
+          etag: '"e"',
+        }))
+      : []
+  );
   stateBackendMocks.deleteRawObjects.mockResolvedValue(undefined);
 
   // Default scripting: marker present, two state files (default + custom

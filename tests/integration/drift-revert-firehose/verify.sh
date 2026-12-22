@@ -413,6 +413,15 @@ if [ -z "${HTTP_STREAM}" ] || [ "${HTTP_RECORD}" != "sdk false http/" ]; then
   echo "FAIL: Phase 9d: premise: the HttpEndpoint record is '${HTTP_RECORD}' (stream '${HTTP_STREAM}'), want 'sdk false http/'" >&2
   exit 1
 fi
+BARE_ID="$(logical_id_at "${STACK}/LegacyBare")"
+BARE_STREAM="$(pid_of "${BARE_ID}")"
+BARE_RECORD="$(jq -r --arg id "${BARE_ID}" \
+  '.resources[$id] | "\(.provisionedBy) \(has("observedProperties") and .observedProperties != null) \(.properties.S3DestinationConfiguration.Prefix)"' \
+  <<<"${STATE_JSON}")"
+if [ -z "${BARE_STREAM}" ] || [ "${BARE_RECORD}" != "sdk false bare/" ]; then
+  echo "FAIL: Phase 9d: premise: the LegacyBare record is '${BARE_RECORD}' (stream '${BARE_STREAM}'), want 'sdk false bare/'" >&2
+  exit 1
+fi
 backup_prefix() { # usage: backup_prefix <stream> <destination description key>
   aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "$1" \
     --query "DeliveryStreamDescription.Destinations[0].$2.S3DestinationDescription.Prefix" --output text
@@ -423,7 +432,41 @@ if grep -qF "S3Configuration" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 9d: the clean drift names S3Configuration (go-to-k/cdkd#7734)" >&2
   exit 1
 fi
-echo "    ok: Phase 9d: Splunk and HttpEndpoint streams compare clean against their templates"
+echo "    ok: Phase 9d: Splunk, HttpEndpoint and legacy S3 streams compare clean against their templates"
+
+echo "==> Phase 9d2: a legacy S3 stream without a snapshot: a moved prefix is reported and reverted (go-to-k/cdkd#8848)"
+update_dest "${BARE_STREAM}" '{"Prefix":"moved/"}'
+run_drift
+expect_drift_rc 1 "Phase 9d2 (drift)"
+if ! grep -qE "(^|[^A-Za-z])S3DestinationConfiguration\.Prefix" "${DRIFT_LOG}"; then
+  echo "FAIL: Phase 9d2: the drift report does not name the moved prefix" >&2
+  exit 1
+fi
+run_drift --revert -y
+expect_drift_rc 0 "Phase 9d2 (revert)"
+if [ "$(stream_dest "${BARE_STREAM}" Prefix)" != '"bare/"' ]; then
+  echo "FAIL: Phase 9d2: the live prefix is $(stream_dest "${BARE_STREAM}" Prefix) after --revert, want bare/" >&2
+  exit 1
+fi
+run_drift
+expect_drift_rc 0 "Phase 9d2 (after the revert)"
+update_dest "${BARE_STREAM}" '{"Prefix":"accepted/"}'
+run_drift --accept -y
+expect_drift_rc 0 "Phase 9d2 (accept)"
+BARE_ACCEPTED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c --arg id "${BARE_ID}" \
+  '.resources[$id].observedProperties | [.S3DestinationConfiguration.Prefix, has("ExtendedS3DestinationConfiguration")]')"
+if [ "${BARE_ACCEPTED}" != '["accepted/",false]' ]; then
+  echo "FAIL: Phase 9d2: the accepted snapshot holds ${BARE_ACCEPTED}, want the declared key at accepted/" >&2
+  exit 1
+fi
+update_dest "${BARE_STREAM}" '{"FileExtension":".oob"}'
+run_drift
+expect_drift_rc 1 "Phase 9d2 (a member only the extended shape has)"
+run_drift --revert -y
+expect_drift_rc 0 "Phase 9d2 (its revert)"
+run_drift
+expect_drift_rc 0 "Phase 9d2 (after its revert)"
+echo "    ok: Phase 9d2: the legacy S3 stream's changes are reported, reverted and accepted under its own key"
 
 # Each destination's update mapper sends `S3Configuration` as `S3Update`:
 # Splunk through mapSplunkConfigToUpdate, HttpEndpoint through
@@ -658,7 +701,7 @@ echo "    ok: Phase 9g: the Kinesis source is drift, and its revert writes nothi
 
 echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
-for stream in "${L2_STREAM}" "${LEGACY_STREAM}" "${SPLUNK_STREAM}" "${HTTP_STREAM}"; do
+for stream in "${L2_STREAM}" "${LEGACY_STREAM}" "${SPLUNK_STREAM}" "${HTTP_STREAM}" "${BARE_STREAM}"; do
   assert_gone "delivery stream ${stream} leaked" aws firehose describe-delivery-stream --region "${REGION}" --delivery-stream-name "${stream}"
 done
 assert_gone "function ${PROCESSOR} leaked" aws lambda get-function --region "${REGION}" --function-name "${PROCESSOR}"

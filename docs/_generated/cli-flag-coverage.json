@@ -941,6 +941,7 @@
         "eventbridge-archive",
         "eventbridge-pipes",
         "fsx-lustre",
+        "gc-custom-asset-names",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
         "globaltable-fix-forward-orphan",

@@ -400,9 +400,9 @@ export async function listRawKeys(this: S3StateBackend, keyPrefix: string): Prom
 export async function listRawObjects(
   this: S3StateBackend,
   keyPrefix: string
-): Promise<Array<{ key: string; lastModified: Date; size: number }>> {
+): Promise<Array<{ key: string; lastModified: Date; size: number; etag?: string }>> {
   await this.ensureClientForBucket();
-  const objects: Array<{ key: string; lastModified: Date; size: number }> = [];
+  const objects: Array<{ key: string; lastModified: Date; size: number; etag?: string }> = [];
   let continuationToken: string | undefined;
   do {
     const response = await this.s3Client.send(
@@ -443,6 +443,7 @@ export async function listRawObjects(
         key: decodeListingKey(obj.Key) ?? obj.Key,
         lastModified: obj.LastModified,
         size: obj.Size,
+        ...(obj.ETag !== undefined && { etag: obj.ETag }),
       });
     }
     continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;

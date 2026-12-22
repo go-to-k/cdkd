@@ -2,6 +2,7 @@ import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlOperationFailedError } from './shared.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
+import { underReportedKeys } from '../readback-key-aliases.js';
 import { unsettledWithoutNeverApplied } from '../write-only-kept-immutable.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
@@ -69,10 +70,14 @@ export function updateWithConflictResend(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
+  requested: Record<string, unknown>,
+  recorded: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
+  // A revert's bags come from the read, which spells a key as the record declares it.
+  const reverting = context?.desiredFromAwsReadback === true;
+  const properties = reverting ? underReportedKeys(resourceType, requested) : requested;
+  const previousProperties = reverting ? underReportedKeys(resourceType, recorded) : recorded;
   const unsettled = context?.unsettledProperties;
   const kept = unsettledWithoutNeverApplied(
     resourceType,

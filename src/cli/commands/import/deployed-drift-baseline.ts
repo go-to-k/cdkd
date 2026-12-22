@@ -3,6 +3,12 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { getLogger } from '../../../utils/logger.js';
 import type { ExpectedBaseline } from '../../../deployment/expected-baseline.js';
 
+const UNSEEDED_REASONS: Record<ExpectedBaseline['unseeded'][number]['reason'], string> = {
+  secret: 'holds a secret',
+  'tags-shape': 'tags in a shape cdkd cannot merge',
+  unresolved: 'holds a reference cdkd could not resolve',
+};
+
 /** Log logical ids, types and keys only, never a value. */
 export function reportDeployedDifferences(
   logger: Pick<ReturnType<typeof getLogger>, 'info' | 'warn'>,
@@ -24,10 +30,7 @@ export function reportDeployedDifferences(
   for (const [id, o] of sorted) {
     if (o.outcome.unseeded.length === 0) continue;
     const keys = o.outcome.unseeded
-      .map(
-        (u) =>
-          `${u.key} (${u.reason === 'secret' ? 'holds a secret' : 'tags in a shape cdkd cannot merge'})`
-      )
+      .map((u) => `${u.key} (${UNSEEDED_REASONS[u.reason]})`)
       .join(', ');
     logger.warn(
       safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel} differs in AWS from the ` +
