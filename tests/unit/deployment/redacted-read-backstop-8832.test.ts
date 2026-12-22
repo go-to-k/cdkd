@@ -1,9 +1,3 @@
-/**
- * go-to-k/cdkd#8832: the provision-time backstop, `refuseRedactedAttributeReads`.
- * It lets through exactly the reader UPDATE the plan allowed, and only while
- * every property the plan named stays unsent; a cross-stack read names the
- * credential's cause and remedy before the general list.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { refuseRedactedAttributeReads } from '../../../src/deployment/deploy-engine/masking.js';
 import type { RedactedAttributeRead } from '../../../src/deployment/intrinsic-resolver/context/refusals.js';

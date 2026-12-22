@@ -271,6 +271,7 @@ eks-service-omissions	2026-12-15T21:03:50Z	PASS	1111	verify.sh	us-east-1: preser
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc ok, orph clean; Step 2a4 unsettled NumNodeGroups heals (#8750)
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)
+elasticsearch-domain-removal-replace	2026-12-22T10:12:56Z	PASS	3049	verify.sh	rc ok, orph clean
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
 elb-classic-policy-detach	2026-12-12T20:33:08Z	PASS	436	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
@@ -380,7 +381,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
-lambda	2026-12-22T07:09:10Z	PASS	120	verify.sh	c1b137f47 us-east-1; orph clean
+lambda	2026-12-22T10:24:03Z	PASS	125	verify.sh	rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -519,6 +520,7 @@ propagation-races-2	2026-11-29T12:44:26Z	PASS	112	verify.sh	rc ok, orph clean; #
 raw-cfn-conditions-params	2026-12-13T17:47:08Z	PASS	84	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 rds-aurora	2026-12-17T11:16:21Z	PASS	4533	verify.sh	rc ok, orph clean, re-run after #8537
 rds-cluster-az-removal	2026-12-20T07:44:12Z	PASS	260	verify.sh	us-east-1, new fixture, rc ok, orph clean (#8709)
+rds-cluster-endpoint-member-removal	2026-12-22T09:50:36Z	PASS	1762	verify.sh	rc ok, orph clean; member swap in place (#8875)
 rds-dbcluster-pitr-restore	2026-11-29T10:32:03Z	PASS	716	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-additional-storage-volumes	2026-11-29T08:26:55Z	PASS	2362	verify.sh	rc ok, orph clean; #7208 full sweep
 rds-dbinstance-backfill	2026-12-20T14:59:54Z	PASS	5295	verify.sh	rc ok, orph clean; rds: automated snapshots expire (batch11 #8741)

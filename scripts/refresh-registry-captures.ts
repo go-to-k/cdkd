@@ -1,6 +1,7 @@
 import { relative, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  CONDITIONAL_CREATE_ONLY_SNAPSHOT_PATH,
   CLOSED_OBJECTS_SNAPSHOT_PATH,
   NESTED_REQUIRED_SNAPSHOT_PATH,
   PROPERTY_SHAPES_SNAPSHOT_PATH,
@@ -61,6 +62,7 @@ const MEASURE_PROPERTY_SHAPE = 'scripts/measure-property-shape.ts';
 
 export const REFRESH_CAPTURES: readonly RefreshCapture[] = [
   registry(CREATE_ONLY_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
+  registry(CONDITIONAL_CREATE_ONLY_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
   registry(READ_ONLY_SNAPSHOT_PATH, CREATE_ONLY_TASK, CREATE_ONLY_SCRIPT),
   registry(
     TOP_LEVEL_REQUIRED_SNAPSHOT_PATH,

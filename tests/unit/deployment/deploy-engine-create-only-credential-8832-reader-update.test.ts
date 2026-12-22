@@ -10,13 +10,6 @@ import type {
   StackState,
 } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8832 maintainer decision: a reader UPDATE whose credential-
-// bearing property is unchanged goes ahead on the one route proven not to
-// send it (the SDK AWS::SecretsManager::Secret provider skips an unchanged
-// SecretString); every other reader UPDATE is refused at plan. Driven through
-// the real engine, resolver and Secrets Manager provider (its client mocked),
-// from a state the engine itself wrote at the key's create deploy.
-
 vi.mock('../../../src/utils/logger.js', () => ({
   getLogger: () => ({
     debug: vi.fn(),
@@ -68,7 +61,6 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
   beforeEach(() => {
     smSend.mockReset();
     liveTags = [];
-    // The post-write tag capture reads the tags back (DescribeSecret).
     smSend.mockImplementation(() =>
       Promise.resolve({ ARN, Name: 'k', VersionId: 'v1', Tags: liveTags })
     );
@@ -151,7 +143,6 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
   const lastSave = (): StackState =>
     stateBackend['saveState']!.mock.calls.at(-1)![2] as StackState;
 
-  /** Deploy 1: the key and its reader are created; returns the state it saved. */
   async function createDeploy(props: Record<string, unknown>): Promise<StackState> {
     diffCalculator['calculateDiff']!.mockResolvedValue(
       new Map<string, ResourceChange>([
@@ -181,7 +172,6 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
     return saved;
   }
 
-  /** Deploy 2 from `saved`: the key unchanged, the reader updated by `rows`. */
   async function updateDeploy(
     saved: StackState,
     props: Record<string, unknown>,
@@ -363,7 +353,6 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
     );
     expect(failure).toBeDefined();
     const updates = commandsSent().filter((c) => c.name === 'UpdateSecretCommand');
-    // The forward update (d2) and its rollback (d1), neither sending SecretString.
     expect(updates.map((u) => u.input['Description'])).toEqual(['d2', 'd1']);
     for (const u of updates) expect(u.input).not.toHaveProperty('SecretString');
     for (const call of smSend.mock.calls) expect(JSON.stringify(call[0])).not.toContain('***');
@@ -410,9 +399,6 @@ describe('DeployEngine - a reader UPDATE of a masked access key secret (#8832)',
   });
 
   it('refuses at the provision backstop when the fingerprint proves a move the plan did not see', async () => {
-    // The record's input fingerprint no longer matches today's inputs (a
-    // move the plan's diff row missed): the provision sees SecretString
-    // moved, so the backstop refuses before any call.
     const saved = await createDeploy(secretProps(getAtt));
     const record = saved.resources['Secret']!;
     const bound = record.maskedPropertyInputFingerprints!['SecretString']!;
