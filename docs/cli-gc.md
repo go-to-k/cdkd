@@ -143,7 +143,7 @@ an asset as unreferenced and delete it, even one the deploy just uploaded when
 | --- | --- | --- |
 | Before deleting | Writes `_cdkd-gc/<region>.json` in the state bucket as `running`, refusing a second live run. | — |
 | While deleting | Renews the marker between delete batches, and stops deleting before the marker could look abandoned. | Waits while the marker is `running` and was renewed recently. |
-| After deleting | Writes the marker `done`, also when the run fails, and removes its earlier versions. | Checks again that each asset it uses still exists. |
+| After deleting | Writes the marker `done`, also when the run fails, and removes its earlier versions. When a call timed out, S3 may still complete it, so the marker stays `running` and ends after 5 minutes instead. | Checks again that each asset it uses still exists. |
 
 Every deploy that uses the region's cdkd asset storage reads the marker with
 one request beside its state read. A deploy with no asset there makes no

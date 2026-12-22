@@ -161,6 +161,19 @@ describe('withDeletionWindow', () => {
     expect(calls).toEqual(['head', 'put:running', 'delete', 'put:done', 'purge:_cdkd-gc/us-east-1.json']);
   });
 
+  it.each([
+    ['a TimeoutError', Object.assign(new Error('t'), { name: 'TimeoutError' })],
+    ['an AbortError', Object.assign(new Error('a'), { name: 'AbortError' })],
+    ['GC_CALL_TIMEOUT', Object.assign(new Error('c'), { code: 'GC_CALL_TIMEOUT' })],
+  ])('leaves running to age out after %s, which S3 may still complete', async (_label, error) => {
+    await expect(run(async () => Promise.reject(error))).rejects.toBe(error);
+    expect(calls).toEqual(['head', 'put:running', 'list']);
+    expect(marker?.meta['cdkd-gc-state']).toBe('running');
+    expect(vi.mocked((logger as { warn: () => void }).warn)).toHaveBeenCalledWith(
+      expect.stringMatching(/stays running and ends 5 minutes after its last renewal: deploys .* wait up to that long/)
+    );
+  });
+
   it('writes done when the deletion fails, and the deletion error wins', async () => {
     await expect(run(async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
     expect(calls.slice(-2)).toEqual(['put:done', 'purge:_cdkd-gc/us-east-1.json']);

@@ -182,7 +182,11 @@ NoLiveAssetDeleted == ~deleted
    on each send), and deletion-window.ts#withDeletionWindow checks the lease
    less that bound after each renewal, each list page and before each
    delete, so no delete starts that could end past the lease.  Time is not
-   modelled; that check is what makes the atomic GDelete sound. *)
+   modelled; that check is what makes the atomic GDelete sound.  A run whose
+   call timed out or was aborted writes no `done` (GClose does not happen):
+   S3 may still complete that request, so `running` ages out instead.
+   `bootstrap --destroy`'s DeleteRepository (force) may run on at S3 past
+   that bound, which is acceptable: the whole storage is going away. *)
 
 DHead ==
   /\ dpc = "idle"

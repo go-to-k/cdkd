@@ -164,10 +164,27 @@ export async function withDeletionWindow<T>(
       }
     }
     await window.heartbeat();
-    return await fn(window);
-  } finally {
+    const result = await fn(window);
     await closeWindow(input, key, { runId, heartbeatMs: now() }, etag);
+    return result;
+  } catch (error) {
+    // A timed-out or aborted request may still complete at S3: `done` now would let a waiting
+    // deploy check its assets before that delete lands, so `running` ages out instead.
+    if (isCallCutShort(error)) {
+      input.logger.warn(
+        safeMsg`An S3 or ECR call in the deletion window timed out, and the request may still complete. ${key} stays running and ends ${GC_MARKER_TTL_MS / 60000} minutes after its last renewal: deploys using this region's asset storage wait up to that long.`
+      );
+      throw error;
+    }
+    await closeWindow(input, key, { runId, heartbeatMs: now() }, etag);
+    throw error;
   }
+}
+
+/** A call this process gave up on, which the server may still be running. */
+export function isCallCutShort(error: unknown): boolean {
+  const e = error as { name?: string; code?: string } | null;
+  return e?.name === 'TimeoutError' || e?.name === 'AbortError' || e?.code === 'GC_CALL_TIMEOUT';
 }
 
 async function closeWindow(
