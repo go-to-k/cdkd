@@ -429,7 +429,8 @@ const FLOORS = {
   builderAssignments: 76,
 };
 // A cap, not a floor: growth means a new deep chain the walk no longer sees, so investigate it.
-const DEPTH_DROPPED_CAP = 63;
+// The SDK response behind each metering policy attribute is past the depth (#8878).
+const DEPTH_DROPPED_CAP = 68;
 
 function allowListVerdict(
   scan: Scan,

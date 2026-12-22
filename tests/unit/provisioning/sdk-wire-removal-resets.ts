@@ -350,6 +350,10 @@ export const REMOVAL_RESETS: Record<string, Record<string, Evidence>> = {
     InstanceTenancy: '#7538',
     Tags: '#7538',
   },
+  'AWS::EC2::TransitGatewayMeteringPolicy': {
+    MiddleboxAttachmentIds: '#8878',
+    Tags: '#8878',
+  },
   'AWS::EC2::VPCEndpoint': {
     PolicyDocument: '#7538',
     RouteTableIds: '#7538',

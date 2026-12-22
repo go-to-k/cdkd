@@ -279,7 +279,6 @@ export const CC_IN_PLACE_UPDATE_DERIVED_ATTRS: Readonly<Record<string, readonly 
   'AWS::EC2::TransitGateway': ['EncryptionSupportState'],
   'AWS::EC2::TransitGatewayConnect': ['State'],
   'AWS::EC2::TransitGatewayConnectPeer': ['State'],
-  'AWS::EC2::TransitGatewayMeteringPolicy': ['State'],
   'AWS::EC2::TransitGatewayMeteringPolicyEntry': ['State'],
   'AWS::EC2::TransitGatewayMulticastDomain': ['State'],
   'AWS::EC2::TransitGatewayMulticastDomainAssociation': ['State'],

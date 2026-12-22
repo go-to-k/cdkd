@@ -195,6 +195,9 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     `${T}dynamodb-globaltable-provider-roundtrip.test.ts`,
     'waits until the eu-west-1 copy reads ResourceNotFound, not only DELETING'
   ),
+  'AWS::EC2::TransitGatewayMeteringPolicy': released(
+    'measured, us-east-1 (#8878): the policy has no name and a transit gateway holds one policy; a create on the same gateway right after the delete returned succeeded every time'
+  ),
   'AWS::EC2::VPCEndpoint': held(
     `${API}vpc/latest/privatelink/interface-endpoints.html (with private DNS, one endpoint per VPC owns the service's DNS name; a deleting endpoint still holds it and its network interfaces)`,
     `${P}ec2-vpc-endpoint-provider.ts`,
