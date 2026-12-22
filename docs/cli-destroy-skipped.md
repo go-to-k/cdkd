@@ -318,8 +318,9 @@ What the deploy does depends on which delete was skipped:
   when its delete had not been sent) and then deletes the new one. A skip of
   that last delete only warns, because the revert itself succeeded. State keeps
   the new resource as an old copy, and the next `cdkd deploy` or `cdkd destroy`
-  tries the delete again. When state cannot keep it (an inline IAM policy, or a
-  resource with a `NoEcho` value), the warning tells you to delete it by hand.
+  tries the delete again. When state cannot keep it (an inline IAM policy, a
+  resource with a `NoEcho` value, or an S3 bucket cdkd could not read), the
+  warning tells you to delete it by hand.
 - **A custom resource whose Lambda function is gone.** On a deploy cdkd drops
   the entry with a warning. CloudFormation likewise ignores delete failures in
   the cleanup phase of an update.

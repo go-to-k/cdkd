@@ -37,6 +37,11 @@ import {
   failedActionLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
+import {
+  addRestoredMoves,
+  replayMovesOf,
+  type RevisionMoves,
+} from '../../../deployment/rollback-executor/revision-readers.js';
 
 /**
  * What {@link printRollbackPlanSegments} reads from the enclosing
@@ -73,6 +78,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     stackName,
     orphanLogicalIds,
   } = ctx;
+  // What an earlier, stopped run moved: the replay reads it, so the plan does.
+  const moves: RevisionMoves = new Map();
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     logger.info(
@@ -140,7 +147,13 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         );
       }
     }
-    const plan = planRollback(completedOps.replay, planStateView, orphanLogicalIds);
+    addRestoredMoves(moves, segment.restoredMoves);
+    const plan = planRollback(
+      completedOps.replay,
+      planStateView,
+      orphanLogicalIds,
+      replayMovesOf(moves)
+    );
     for (const item of plan) {
       logger.info(actionLabel(item, options.skipFinalSnapshot === true));
       // Issue #3754: a nested row's revert replays its CHILD's journal, so

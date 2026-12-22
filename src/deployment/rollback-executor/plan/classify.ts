@@ -181,6 +181,8 @@ function recreatedNewCopy(
  * go-to-k/cdkd#8842: a rolled-back CREATE's op, naming the id a newer journal
  * segment's replay re-created its copy under ({@link recreatedNewCopy}): read
  * by the journaled id, the resource would be left in AWS as a later attempt's.
+ * With the record's properties: a delete addressed through its parent
+ * (`RestApiId`) must name the parent as re-created too.
  */
 export function withRecreatedId(
   op: CompletedOperation,
@@ -191,7 +193,7 @@ export function withRecreatedId(
     ? stateResources[op.logicalId]
     : undefined;
   return op.changeType === 'CREATE' && current && recreatedNewCopy(op, current, moves)
-    ? { ...op, physicalId: current.physicalId }
+    ? { ...op, physicalId: current.physicalId, properties: current.properties }
     : op;
 }
 

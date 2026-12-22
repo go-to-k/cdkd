@@ -28,7 +28,7 @@ import {
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
-import { readDeferralIdentity } from '../replaced-survivor.js';
+import { readDeferralIdentity, SURVIVOR_LIVE_READ_TYPES } from '../replaced-survivor.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -381,8 +381,15 @@ export async function finishReverseReplacement(
   // A delete sent right away is recorded too (go-to-k/cdkd#8842): one that
   // fails, or a run killed before it, leaves the copy for the next deploy.
   const hooks = deferral ?? s.movedIdCleanups;
+  // A bucket whose generation could not be read is not: a later delete by its
+  // name could not tell it from another owner's.
+  const verifiable =
+    identity !== undefined || SURVIVOR_LIVE_READ_TYPES[op.resourceType] === undefined;
   const recordSuperseded =
-    deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
+    deletesNew &&
+    verifiable &&
+    hooks?.onSuperseded !== undefined &&
+    canRecordSuperseded(current, {});
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);

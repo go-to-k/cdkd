@@ -53,7 +53,8 @@ interface MovedIdCleanup {
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
-  readonly onSupersededSettled: ((entry: SupersededResourceRecord) => void) | undefined;
+  /** Answers `true` when it forgot an entry, so a caller saves only then. */
+  readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
 }
 
 /**
@@ -66,7 +67,7 @@ export interface MovedIdCleanupQueue {
  */
 export function newMovedIdCleanupQueue(hooks: {
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
-  onSupersededSettled?: ((entry: SupersededResourceRecord) => void) | undefined;
+  onSupersededSettled?: ((entry: SupersededResourceRecord) => unknown) | undefined;
 }): MovedIdCleanupQueue {
   return {
     pending: [],
@@ -94,19 +95,23 @@ export function segmentCleanupOptions(
   base?: Pick<StackState, 'supersededResources'>
 ): {
   onSuperseded: (entry: SupersededResourceRecord) => void;
-  onSupersededSettled: (entry: SupersededResourceRecord) => void;
+  onSupersededSettled: (entry: SupersededResourceRecord) => boolean;
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
   const hooks = {
     onSuperseded: (entry: SupersededResourceRecord) => addSuperseded(host, entry),
     onSupersededSettled: (entry: SupersededResourceRecord) => {
-      removeSuperseded(host, entry);
-      if (base === undefined) return;
-      for (const own of supersededResourcesOf(base)) {
-        if (namesSameResource(own.state, entry.state)) {
-          removeSuperseded(base, own);
+      // By the resource, not the entry: a copy found gone was recorded by an
+      // earlier replay of this run, or by an earlier deploy.
+      let removed = false;
+      for (const list of base === undefined ? [host] : [host, base]) {
+        for (const own of supersededResourcesOf(list)) {
+          if (!namesSameResource(own.state, entry.state)) continue;
+          removeSuperseded(list, own);
+          removed = true;
         }
       }
+      return removed;
     },
   };
   return shared ? { ...hooks, movedIdCleanups: newMovedIdCleanupQueue(hooks) } : hooks;

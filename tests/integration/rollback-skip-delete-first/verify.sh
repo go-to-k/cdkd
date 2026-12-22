@@ -40,7 +40,7 @@
 # Phases:
 #   1. Deploy the internal ALB (and its public-subnet VPC). Record its ARN.
 #   2. Deploy the internet-facing ALB (DeletionPolicy Retain, UpdateReplacePolicy
-#      Delete) with --replace and a 30 s per-type --resource-timeout. MUST
+#      Delete) with --replace and an 8 s per-type --resource-timeout. MUST
 #      exit 1. Assert:
 #        - premise: the old ALB is gone (delete-first ran), the deadline fired
 #          (the timeout line, and the RESOURCE_FAILED event), and the journal
@@ -122,9 +122,10 @@ JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 LB_NAME="cdkd-rb-skip-delete-first"
 LB_TYPE="AWS::ElasticLoadBalancingV2::LoadBalancer"
 LB_LOGICAL_ID="Alb"
-# Inside the 1-5 s the provider takes to report the new ARN, and far below the
-# 90-180 s its active-state wait takes, so the deadline fires inside the wait.
-LB_TIMEOUT="30s"
+# Past the 1-5 s the provider takes to report the new ARN. Its active-state wait
+# (90-180 s) ends itself before a deadline that leaves it room (#8744) and never
+# runs for less than 6 s, so a deadline this short fires inside the wait.
+LB_TIMEOUT="8s"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 CLI="node ${LOCAL_DIST}"

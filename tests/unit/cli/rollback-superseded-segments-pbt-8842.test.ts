@@ -65,8 +65,11 @@ import {
   supersededAfterRollback,
 } from '../../../src/deployment/superseded-resources.js';
 import { removeMovedRecords } from '../../../src/state/logical-id-rename.js';
+import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { popRollbackJournalSegment } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
@@ -87,6 +90,8 @@ interface Plan {
   goneByHand: number[];
   /** How many deletes AWS refuses before it takes them again. */
   refusals: number;
+  /** Whether a refused delete ran all the same: only its answer was lost. */
+  answersLost: boolean;
   /** How many re-creates AWS refuses before it takes them again. */
   createRefusals: number;
 }
@@ -103,6 +108,7 @@ const planOf = (segments: number): fc.Arbitrary<Plan> =>
     ),
     goneByHand: fc.array(fc.nat({ max: 8 }), { maxLength: 2 }),
     refusals: fc.nat({ max: 2 }),
+    answersLost: fc.boolean(),
     createRefusals: fc.nat({ max: 2 }),
   });
 const anyPlan = fc.integer({ min: 1, max: 4 }).chain(planOf);
@@ -111,6 +117,8 @@ interface World {
   live: Map<string, Record<string, unknown>>;
   /** The ids AWS answered as gone, minus those created again since. */
   seenGone: Set<string>;
+  /** The ids whose delete ran but answered an error: still owed, as far as cdkd can tell. */
+  lost: Set<string>;
   state: StackState;
   segments: Array<{ runId: string; initialDeploy: boolean; operations: CompletedOperation[] }>;
 }
@@ -121,6 +129,7 @@ function forward(plan: Plan): World {
   let minted = 0;
   let { refusals, createRefusals } = plan;
   const seenGone = new Set<string>();
+  const lost = new Set<string>();
   const refused = (type: string, id: string, code: string): ProvisioningError =>
     new ProvisioningError(
       `test: ${code}`,
@@ -212,6 +221,10 @@ function forward(plan: Plan): World {
     delete: async (id: string, physicalId: string, type: string) => {
       if (refusals > 0) {
         refusals--;
+        if (plan.answersLost) {
+          live.delete(physicalId);
+          lost.add(physicalId);
+        }
         throw refused(type, id, 'ConflictException');
       }
       live.delete(physicalId);
@@ -225,6 +238,7 @@ function forward(plan: Plan): World {
   return {
     live,
     seenGone,
+    lost,
     state: {
       version: 10,
       stackName: 'S',
@@ -242,9 +256,12 @@ function forward(plan: Plan): World {
 function expectNoStaleEntry(world: World, saved: StackState): void {
   const held = Object.values(saved.resources).map((r) => r.physicalId);
   const entries = (saved.supersededResources ?? []).map((e) => e.state.physicalId);
-  expect(entries.filter((id) => !world.live.has(id)), 'entries naming nothing in AWS').toEqual([]);
+  expect(entries.filter((id) => !world.live.has(id) && !world.lost.has(id)), 'entries naming nothing in AWS').toEqual([]);
   expect(entries.filter((id) => held.includes(id)), 'entries a record holds').toEqual([]);
-  expect([...held, ...entries].sort(), 'every live copy is tracked').toEqual([...world.live.keys()].sort());
+  expect(
+    [...held, ...entries].filter((id) => world.live.has(id)).sort(),
+    'every live copy is tracked'
+  ).toEqual([...world.live.keys()].sort());
 }
 
 const originalNames = (plan: Plan): string[] =>
@@ -333,10 +350,24 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           exportIndexStore: {},
           dispose: () => undefined,
         }));
+        const info = vi.mocked(getLogger().info);
         for (let run = 0; run < 10 && journal.segments.length > 0; run++) {
+          info.mockClear();
+          const before = Object.entries(saved.resources);
           await rollbackCommand('S', { statePrefix: 'cdkd', verbose: false, force: true } as never).catch(
             () => undefined
           );
+          // The user confirms the plan: a resource it skips is never deleted.
+          const lines = info.mock.calls.map((c) => String(c[0]));
+          expect(lines.some((l) => l.includes('Segment 1/')), 'the plan was printed').toBe(true);
+          const onlySkipped = (id: string): boolean => {
+            const rows = lines.filter((l) => /^ +- /.test(l) && l.includes(` ${id} (`));
+            return rows.length > 0 && rows.every((l) => l.includes('physical id changed'));
+          };
+          expect(
+            before.filter(([id, r]) => onlySkipped(id) && !world.live.has(r.physicalId)),
+            'deleted though the plan said skip'
+          ).toEqual([]);
           // An op that stopped keeps its entries' copies live, so the
           // invariant holds after a partial run too.
           const entries = saved.supersededResources ?? [];
@@ -356,7 +387,37 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         expect(recordedNames(saved)).toEqual(originalNames(plan));
         expectNoStaleEntry(world, saved);
       }),
-      { seed: SEED, numRuns: NUM_RUNS }
+      {
+        seed: SEED,
+        numRuns: NUM_RUNS,
+        // Stopped once the newer segment popped: only its moves tell the
+        // re-run's plan that the first deploy's CREATE is still to delete.
+        examples: [
+          [
+            {
+              initial: true,
+              resources: [{ minted: true, names: [0, 1] }],
+              goneByHand: [0],
+              refusals: 2,
+              answersLost: false,
+              createRefusals: 0,
+            },
+          ],
+          // A -> B -> A, B gone: the re-created B's rollback loses the answer
+          // of A's delete, and the older segment finds that A gone while its
+          // re-create is refused, on every run.
+          [
+            {
+              initial: false,
+              resources: [{ minted: false, names: [1, 0] }],
+              goneByHand: [1],
+              refusals: 1,
+              answersLost: true,
+              createRefusals: 0,
+            },
+          ],
+        ],
+      }
     );
   }, 120_000);
 
@@ -460,7 +521,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         );
         const stale = saved
           .supersededResources!.map((e) => e.state.physicalId)
-          .filter((id) => undone.has(id) && !world.live.has(id));
+          .filter((id) => undone.has(id) && !world.live.has(id) && !world.lost.has(id));
         expect(stale).toEqual([]);
         const tracked = new Set([
           ...Object.values(resources).map((r) => r.physicalId),
@@ -474,7 +535,40 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     );
   }, 120_000);
 
-  it("records a bucket whose delete failed with its generation, so another owner's is told apart", async () => {
+  it('deletes a re-created child under its re-created parent, never the journaled one', () => {
+    const TYPE = 'AWS::ApiGateway::Authorizer';
+    const op = {
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      physicalId: 'auth-1',
+      properties: { RestApiId: 'api-1' },
+    } as CompletedOperation;
+    const record = {
+      physicalId: 'auth-2',
+      resourceType: TYPE,
+      properties: { RestApiId: 'api-2' },
+      attributes: {},
+      dependencies: ['Api'],
+    } as ResourceState;
+    const moves = replayMovesOf(
+      new Map([
+        ['A', new Map([['auth-1', 'auth-2']])],
+        ['Api', new Map([['api-1', 'api-2']])],
+      ])
+    );
+    expect(withRecreatedId(op, { A: record }, moves)).toMatchObject({
+      physicalId: 'auth-2',
+      properties: { RestApiId: 'api-2' },
+    });
+    // A later attempt's copy, which no replay moved, is not this op's.
+    expect(withRecreatedId(op, { A: record }, replayMovesOf(new Map()))).toBe(op);
+  });
+
+  it.each([
+    ['its generation, so another owner\'s is told apart', 'owned', ['generation-1']],
+    ['no entry when its generation could not be read', 'unknown', []],
+  ])('records a bucket whose delete failed with %s', async (_label, kind, identities) => {
     const BUCKET = 'AWS::S3::Bucket';
     const bucket = (physicalId: string): ResourceState => ({
       physicalId,
@@ -497,7 +591,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       },
       readCurrentState: async () => RESOURCE_NOT_FOUND,
       replacedSurvivorIdentity: async (id: string) =>
-        id === 'new' ? { kind: 'owned', identity: 'generation-1' } : { kind: 'gone' },
+        id !== 'new' ? { kind: 'gone' } : kind === 'owned' ? { kind, identity: 'generation-1' } : { kind },
     };
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
     const state = { resources: { B: bucket('new') } } as unknown as StackState;
@@ -537,12 +631,9 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       'S',
       state
     );
-    expect(result.superseded).toEqual([
-      expect.objectContaining({
-        identity: 'generation-1',
-        state: expect.objectContaining({ physicalId: 'new' }),
-      }),
-    ]);
+    expect(result.superseded.map((e) => [e.state.physicalId, e.identity])).toEqual(
+      identities.map((identity) => ['new', identity])
+    );
   });
 
   it('cdkd import, orphan and refactor drop the entry of a copy a record holds, and no other', async () => {

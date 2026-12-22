@@ -3,7 +3,13 @@ import type { Logger } from '../../types/config.js';
 import { type CompletedOperation, type RollbackPlanItem } from './types.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
-import { classifyRollbackOp, isReplacementOp, recordNamesOldCopy } from './plan/classify.js';
+import {
+  classifyRollbackOp,
+  isReplacementOp,
+  recordNamesOldCopy,
+  withRecreatedId,
+  type ReplayMoves,
+} from './plan/classify.js';
 import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
 import { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
@@ -55,10 +61,16 @@ export {
  * listed once, at its re-create.
  */
 export function planRollback(
-  operations: CompletedOperation[],
+  journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
-  orphanLogicalIds: Set<string> = new Set()
+  orphanLogicalIds: Set<string> = new Set(),
+  /** The ids an earlier run moved (`restoredMoves`), read as the replay reads them. */
+  moves?: ReplayMoves
 ): RollbackPlanItem[] {
+  const operations =
+    moves === undefined
+      ? journaled
+      : journaled.map((op) => withRecreatedId(op, stateResources, moves));
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
   for (const step of replaySteps(operations, stateResources, orphanLogicalIds)) {
@@ -67,7 +79,7 @@ export function planRollback(
     ordered.push(step.op);
   }
   return ordered.map((op) => {
-    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     return {
       op,
       action,

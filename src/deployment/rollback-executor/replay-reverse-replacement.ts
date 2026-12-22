@@ -321,9 +321,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     // go-to-k/cdkd#8842: its entry names nothing now (the re-create's id may differ), and is
     // saved now: a re-create AWS refuses reaches no save of its own.
     const state = { ...prev, resourceType: oldType };
-    s.movedIdCleanups?.onSupersededSettled?.({ logicalId: op.logicalId, supersededAt: 0, state });
-    if (deferredDeleteStillPending(ctx.supersededResources, prev, oldType))
-      await s.afterOp?.(op.logicalId);
+    const settled = { logicalId: op.logicalId, supersededAt: 0, state };
+    if (s.movedIdCleanups?.onSupersededSettled?.(settled) === true) await s.afterOp?.(op.logicalId);
     // go-to-k/cdkd#6713: the deploy sent this delete, so it is what took it.
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(
