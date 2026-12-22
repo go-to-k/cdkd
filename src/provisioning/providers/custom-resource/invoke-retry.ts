@@ -167,8 +167,7 @@ export async function invokeCustomResourceWithRetry(
       let logResult: string | undefined;
       // Hoisted out of the `try` so the catch can sweep the placeholder object
       // this attempt minted. Without it every replayed attempt leaves an empty
-      // object behind in the state bucket, and nothing else collects them —
-      // `cdkd gc` scans the ASSET bucket, not this prefix.
+      // object behind in the state bucket until `cdkd gc`'s placeholder sweep.
       let invocation: { requestId: string; responseKey: string; responseURL: string } | undefined;
 
       try {

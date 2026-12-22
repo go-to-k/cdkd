@@ -817,6 +817,8 @@ async function disassociateOwnAssociation(
   this.logger.debug(
     safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
   );
+  // go-to-k/cdkd#8837: no disassociate once the deadline fired during the read.
+  throwIfDeadlineExpired();
   try {
     await this.ec2Client.send(
       new DisassociateAddressCommand({ AssociationId: address.AssociationId })

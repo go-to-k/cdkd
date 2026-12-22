@@ -268,6 +268,7 @@ export async function applyConfigurations(
   for (const id of previousMetrics.keys()) {
     if (desired.metrics.has(id)) continue;
     markUnsettled('MetricsConfigurations');
+    throwIfDeadlineExpired();
     await this.deleteItemIdempotently(
       new DeleteBucketMetricsConfigurationCommand({ Bucket: bucketName, Id: id })
     );
@@ -298,6 +299,7 @@ export async function applyConfigurations(
   for (const id of previousInventory.keys()) {
     if (desired.inventory.has(id)) continue;
     markUnsettled('InventoryConfigurations');
+    throwIfDeadlineExpired();
     await this.deleteItemIdempotently(
       new DeleteBucketInventoryConfigurationCommand({ Bucket: bucketName, Id: id })
     );

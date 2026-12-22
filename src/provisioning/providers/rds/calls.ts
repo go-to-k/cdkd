@@ -340,6 +340,7 @@ export async function sendHttpEndpointChange(
       'pending changes to settle before the Data API call'
     );
     try {
+      throwIfDeadlineExpired();
       await this.getClient().send(
         enable
           ? new EnableHttpEndpointCommand({ ResourceArn: arn })

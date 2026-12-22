@@ -5,6 +5,7 @@ import {
   isProceedDbStatus,
   isTerminalDbWaitStatus,
 } from './deletion-protection-compensation.js';
+import { deadlineRetrySleep, throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * Issue #5194: the longest an RDS-family instance update waits, across every
@@ -118,12 +119,17 @@ export async function modifyDbInstanceWhenAvailable(
   let delay = 5_000;
   let refusals = 0;
   let lastStatus: string | undefined;
+  let lastRefusal: unknown;
   for (;;) {
+    // go-to-k/cdkd#8837: no resend once the deadline fired during the status
+    // read; the refusal being waited out is what the loop reports.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       await opts.send();
       return;
     } catch (error) {
       if (!(opts.isRefusal ?? isModifyNotAvailableRefusal)(error)) throw error;
+      lastRefusal = error;
       const subject =
         opts.nounText !== undefined
           ? `the ${opts.nounText} is`
@@ -151,7 +157,7 @@ export async function modifyDbInstanceWhenAvailable(
             { cause: error }
           );
         }
-        await opts.sleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => opts.sleep(ms));
         delay = Math.min(delay * 2, 10_000);
         const status = await opts.readStatus();
         lastStatus = status;

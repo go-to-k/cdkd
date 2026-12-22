@@ -307,6 +307,7 @@ export async function create(
       if (Array.isArray(properties['Subscription'])) {
         const subscriptions = properties['Subscription'] as Array<Record<string, unknown>>;
         for (const sub of subscriptions) {
+          throwIfDeadlineExpired();
           await this.subscribeInline(topicArn, sub, logicalId, maskSecrets);
         }
       }

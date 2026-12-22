@@ -93,6 +93,7 @@ export async function updateSubnetIpv6CidrBlock(
   // it back on. The CloudFormation AWS::EC2::Subnet handler source is not
   // published, so this follows the measured EC2 behavior.
   const cleared = new Set<SubnetDetachAttribute>();
+  let detached = false;
   try {
     if (current) {
       if (!current.AssociationId) {
@@ -116,6 +117,8 @@ export async function updateSubnetIpv6CidrBlock(
         cleared.add(blocker.attribute);
       }
       markUnsettled?.('Ipv6CidrBlock');
+      throwIfDeadlineExpired();
+      detached = true;
       await this.ec2Client.send(
         new DisassociateSubnetCidrBlockCommand({ AssociationId: current.AssociationId })
       );
@@ -129,6 +132,7 @@ export async function updateSubnetIpv6CidrBlock(
     }
     if (desired !== undefined) {
       markUnsettled?.('Ipv6CidrBlock');
+      throwIfDeadlineExpired();
       const associated = await this.ec2Client.send(
         new AssociateSubnetCidrBlockCommand({
           SubnetId: physicalId,
@@ -157,32 +161,34 @@ export async function updateSubnetIpv6CidrBlock(
     // A failed attach must not silently leave the old record on a subnet
     // with no IPv6 block. Recover only the live block this call detached,
     // and what it turned off for the detach.
-    if (
-      current?.Ipv6CidrBlock !== undefined &&
-      recoverOnFailure &&
-      !isInterruptedWaitError(error) &&
-      !enclosingDeadlineExpired()
-    ) {
+    // go-to-k/cdkd#8837: the recovery runs on past the --resource-timeout
+    // (it puts back only what this call changed); a Ctrl-C skips it, so a
+    // change left behind is warned about too.
+    const block = current?.Ipv6CidrBlock;
+    const warnRecovery = (): void =>
+      this.logger.warn(
+        safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
+      );
+    if (block !== undefined && recoverOnFailure && !isInterruptedWaitError(error)) {
       try {
-        await this.updateSubnetIpv6CidrBlock(
-          logicalId,
-          physicalId,
-          resourceType,
-          current.Ipv6CidrBlock,
-          false,
-          markUnsettled
-        );
-        // go-to-k/cdkd#8837: the recovery puts back what this run cleared.
         await continueAfterDeadline(async () => {
+          await this.updateSubnetIpv6CidrBlock(
+            logicalId,
+            physicalId,
+            resourceType,
+            block,
+            false,
+            markUnsettled
+          );
           for (const attribute of cleared) {
             await this.writeSubnetAttribute(physicalId, attribute, true);
           }
         });
       } catch {
-        this.logger.warn(
-          safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
-        );
+        warnRecovery();
       }
+    } else if (recoverOnFailure && (detached || cleared.size > 0)) {
+      warnRecovery();
     }
     throw error;
   }

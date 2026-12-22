@@ -9,6 +9,7 @@ import {
   isRetryableTransientError,
 } from '../../deployment/retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../deployment/prior-attempt-scope.js';
+import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
@@ -700,7 +701,7 @@ async function createDeployment(
     } catch (error) {
       const transient = error instanceof Error && isRetryableTransientError(error, error.message);
       if (!transient || attempt >= CREATE_ATTEMPTS) throw error;
-      await host.sleep(2_000 * attempt);
+      await deadlineRetrySleep(2_000 * attempt, error, (ms) => host.sleep(ms));
     }
   }
 }

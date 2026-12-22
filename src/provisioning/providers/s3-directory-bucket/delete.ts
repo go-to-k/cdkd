@@ -232,6 +232,7 @@ export async function deleteBucketWithEmptyRetry(
     }
   }
   // Final attempt after emptying
+  throwIfDeadlineExpired();
   await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
   this.logger.debug(`Successfully deleted S3 Express Directory Bucket ${logicalId}`);
 }

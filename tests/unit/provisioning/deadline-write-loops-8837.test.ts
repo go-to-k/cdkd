@@ -211,6 +211,32 @@ describe('loops that write past --resource-timeout (#8837 round 2)', () => {
     expect(sent(ec2Send, DisassociateAddressCommand)).toHaveLength(0);
   });
 
+  it('EIP: a read that answers past the deadline disassociates nothing', async () => {
+    // Without the check after the read, the disassociate would go out here.
+    ec2Send.mockImplementation(async (cmd: unknown) => {
+      if (cmd instanceof ReleaseAddressCommand) throw awsError('InvalidIPAddress.InUse');
+      if (cmd instanceof DescribeAddressesCommand) {
+        return later(5_000, () => ({
+          Addresses: [{ AssociationId: 'eipassoc-1', InstanceId: 'i-1' }],
+        }));
+      }
+      return {};
+    });
+    const provider = new EC2Provider();
+    const { inner } = await underDeadline(1_000, () =>
+      provider.delete(
+        'Eip',
+        '203.0.113.10|eipalloc-1',
+        'AWS::EC2::EIP',
+        { InstanceId: 'i-1' },
+        { expectedRegion: 'us-east-1' }
+      )
+    );
+    expect(await caught(inner)).toBeInstanceOf(Error);
+    expect(sent(ec2Send, DescribeAddressesCommand)).toHaveLength(1);
+    expect(sent(ec2Send, DisassociateAddressCommand)).toHaveLength(0);
+  });
+
   it('CloudWatch alarm: a deadline during the throttle backoff keeps the refusal', async () => {
     const throttle = Object.assign(new Error('Rate exceeded'), { name: 'Throttling' });
     cloudWatchSend.mockImplementation(async (cmd: unknown) => {

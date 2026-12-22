@@ -143,6 +143,7 @@ async function detachOne(
   );
   if (kept.length === list.length) return false;
   try {
+    throwIfDeadlineExpired();
     const updated = await client.send(
       new UpdateServiceCommand({
         service: ref.service,

@@ -67,6 +67,7 @@ import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
 import {
   continueAfterDeadline,
+  deadlineRetrySleep,
   deadlineSleep,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
@@ -153,6 +154,10 @@ export class ConnectInstanceProvider implements ResourceProvider {
     timeoutMs: 900_000,
     sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
+  private retryWait = (error: unknown): Promise<void> =>
+    deadlineRetrySleep(this.instanceWait.pollIntervalMs, error, (ms) =>
+      this.instanceWait.sleep(ms)
+    );
 
   getClient(): ConnectClient {
     // `CreateInstance` carries an idempotency token (`ClientToken`), so the
@@ -337,9 +342,8 @@ export class ConnectInstanceProvider implements ResourceProvider {
         }
       }
       createToken.release();
-      // Under --no-wait the status read is the readiness one, which a later
-      // GetAtt would be answered from long after it stopped being true: left
-      // out, so that GetAtt reads the instance live.
+      // Under --no-wait the status read is the readiness one, stale for a later
+      // GetAtt: left out, so that GetAtt reads the instance live.
       return {
         physicalId: arn,
         attributes: { ...attributesOf(instance, noWait), Id: instanceId, Arn: arn },
@@ -411,7 +415,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
             mask(`Connect instance ${logicalId}: alias ${alias} still being released, retrying`)
           );
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+          await this.retryWait(error);
         }
       }
     } finally {
@@ -448,12 +452,9 @@ export class ConnectInstanceProvider implements ResourceProvider {
   }
 
   /**
-   * `DeleteInstance`, confirmed. An instance in its first seconds answers
-   * `DeleteInstance` with not-found while `DescribeInstance` already finds it
-   * (measured, go-to-k/cdkd#6912: refused for about 20 s after
-   * `CreateInstance`), so a not-found is checked with `DescribeInstance`, and
-   * the delete is retried while the instance is still there. `'gone'` means
-   * the first answer was not-found and the instance is not there either.
+   * `DeleteInstance`, confirmed: for ~20 s after `CreateInstance` it answers not-found while
+   * `DescribeInstance` finds the instance (measured, go-to-k/cdkd#6912), so it is retried while
+   * the instance is there. `'gone'`: the first answer was not-found and the instance is gone.
    */
   private async deleteInstanceConfirmed(instanceId: string): Promise<'deleted' | 'gone'> {
     const deadline = this.deadline();
@@ -474,7 +475,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
           }
           if (Date.now() >= deadline) throw error;
           if (watch.isInterrupted()) throw watch.onInterrupted();
-          await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+          await this.retryWait(error);
         }
       }
     } finally {
@@ -647,7 +648,7 @@ export class ConnectInstanceProvider implements ResourceProvider {
         if (!(error instanceof ResourceNotFoundException) && !isTransientRead(error)) throw error;
         if (Date.now() >= deadline) throw error;
         this.logger.debug(mask(`Connect instance ${logicalId}: ${key} not writable yet, retrying`));
-        await this.instanceWait.sleep(this.instanceWait.pollIntervalMs);
+        await this.retryWait(error);
       }
     }
   }

@@ -78,22 +78,14 @@ reaches stdout, so the payload is the LAST stdout line. Contract in
   floor in `src/provisioning/slow-cc-operation-timeouts.ts`, which ALSO lifts
   `CloudControlProvider`'s internal poll cap so a CC-routed slow DELETE is not
   aborted mid-delete.
-  The warn timer mutates the live renderer's task label in place; the hard timer
-  throws `ResourceTimeoutError`, wrapped as `ProvisioningError` like any other
-  provider failure, so rollback and state preservation are
-  unchanged. Rejected at parse time: zero, negative, missing or unknown unit, a
-  malformed `TYPE`, and `warn >= timeout` (globally and per type). Cancellation
-  is `Promise.race`-style — the provider call keeps running after the timer
-  fires; a retry loop the deadline times starts no new attempt after it
-  (`withRetry`'s `stopAtResourceDeadline`, opt-in per call site;
-  `sleepWithinDeadline`). A provider loop sleeps via `deadlineSleep` (a retry
-  of an AWS refusal via `deadlineRetrySleep`, which reports that refusal), checks
-  `throwIfDeadlineExpired()` before each write a loop sends after an await
-  (a helper that checks first counts), and wraps an SDK
-  waiter's config in `deadlineWaiterConfig(...)`; a cleanup that must finish
-  (every failed create's) runs under `continueAfterDeadline` (#8837, fenced by
-  `deadline-loop-population.test.ts`). The timeout error and a stopped loop's
-  refusal carry `markNotGone`, and a rollback runs outside it (#8836). Helper `src/deployment/resource-deadline.ts`.
+  The hard timer throws `ResourceTimeoutError`, wrapped as `ProvisioningError`,
+  so rollback and state preservation are unchanged. Rejected at parse time:
+  zero, negative, missing or unknown unit, a malformed `TYPE`, and
+  `warn >= timeout` (globally and per type). Cancellation is
+  `Promise.race`-style — the provider call keeps running after the timer
+  fires, so its loops stop themselves and its cleanups run under
+  `continueAfterDeadline`: helpers in `src/deployment/resource-deadline.ts`,
+  the population in `deadline-loop-population.test.ts` (#8836, #8837).
 
 ## Confirmation prompts
 

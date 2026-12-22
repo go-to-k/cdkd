@@ -23,6 +23,10 @@ import {
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Update an IAM inline policy
@@ -373,6 +377,7 @@ export async function update(
       for (const name of desired) {
         const respell = held.has(name.toLowerCase()) ? respelled : [];
         for (const policyName of respell) {
+          throwIfDeadlineExpired();
           try {
             await remove(name, policyName);
           } catch (error) {
@@ -383,6 +388,9 @@ export async function update(
           );
         }
         try {
+          // go-to-k/cdkd#8837: inside the `try`, so a deadline that stops the
+          // put after a respelled copy was removed still puts that copy back.
+          throwIfDeadlineExpired();
           await put(name, newPolicyName);
         } catch (error) {
           // One spelling is put back (IAM holds one policy for all of them),
@@ -393,7 +401,7 @@ export async function update(
             let restored = false;
             if (previousDoc !== undefined && !holdsSecretDerivedEntry(recordedDocument)) {
               try {
-                await put(name, restoreName, previousDoc);
+                await continueAfterDeadline(() => put(name, restoreName, previousDoc));
                 restored = true;
               } catch {
                 // warned below
@@ -422,6 +430,7 @@ export async function update(
             continue;
           }
           if (!stays.has(name.toLowerCase()) && settledByVerdict(kind, name)) continue;
+          throwIfDeadlineExpired();
           try {
             await remove(name, policyName);
             log.debug(`Removed inline policy ${v(policyName)} from ${kind} ${v(name)}`);

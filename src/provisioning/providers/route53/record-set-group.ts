@@ -639,6 +639,7 @@ export async function deleteRecordSetGroup(
           safeMsg`Hosted zone ${hostedZoneId} is mid AcceleratedRecovery transition (marked disabled for mutation); waiting for it to settle before retrying delete of record set group ${logicalId}`
         );
         await this.waitForAcceleratedRecoveryMutable(hostedZoneId, logicalId, resourceType);
+        throwIfDeadlineExpired(error);
         changeIds.push(changeIdOf(await send(sets)));
       }
     };

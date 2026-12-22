@@ -401,6 +401,7 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       'pre-delete'
     );
     try {
+      throwIfDeadlineExpired();
       if (type === CLUSTER)
         await client.send(
           new DeleteDBClusterParameterGroupCommand({ DBClusterParameterGroupName: physicalId })

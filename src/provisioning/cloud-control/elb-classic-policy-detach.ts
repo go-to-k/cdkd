@@ -11,6 +11,7 @@ import {
 } from './lakeformation-role-switch.js';
 import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
 import { carriedLivePaths, markCarriedFromLive } from '../cc-nested-create-only-patch.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#8080: an `AWS::ElasticLoadBalancing::LoadBalancer` (Classic
@@ -864,6 +865,7 @@ export async function prepareClassicElbUpdate(
         log.info(
           `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
         );
+        throwIfDeadlineExpired();
         await client.setListener(physicalId, step.port, step.policyNames);
       }
     },
@@ -882,6 +884,7 @@ export async function prepareClassicElbUpdate(
       log.info(
         `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
       );
+      throwIfDeadlineExpired();
       if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
       else await client.setListener(physicalId, step.port, step.keep);
     }
@@ -890,6 +893,7 @@ export async function prepareClassicElbUpdate(
       log.info(
         `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
       );
+      throwIfDeadlineExpired();
       await client.deletePolicy(physicalId, name);
     }
     const model = await keepLive(finish.plan.length > 0 || deleted.length > 0);

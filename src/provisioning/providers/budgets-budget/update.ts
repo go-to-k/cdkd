@@ -248,6 +248,7 @@ export async function createNotificationOrSubscribers(
     this.logger.debug(safeMsg`Notification ${key} already exists, creating its subscribers`);
   }
   for (const subscriber of nws.Subscribers ?? []) {
+    throwIfDeadlineExpired();
     await this.sendCreateIdempotent(
       new CreateSubscriberCommand({
         AccountId: accountId,
@@ -348,6 +349,7 @@ export async function reconcileNotifications(
   // Removed notifications (their subscribers are deleted with them).
   for (const [key, nws] of oldByKey) {
     if (newByKey.has(key)) continue;
+    throwIfDeadlineExpired();
     await this.sendDeleteIdempotent(
       new DeleteNotificationCommand({
         AccountId: accountId,
@@ -386,6 +388,7 @@ export async function reconcileNotifications(
 
     for (const [subKey, subscriber] of newSubs) {
       if (oldSubs.has(subKey)) continue;
+      throwIfDeadlineExpired();
       await this.sendCreateIdempotent(
         new CreateSubscriberCommand({
           AccountId: accountId,
@@ -399,6 +402,7 @@ export async function reconcileNotifications(
     }
     for (const [subKey, subscriber] of oldSubs) {
       if (newSubs.has(subKey)) continue;
+      throwIfDeadlineExpired();
       await this.sendDeleteIdempotent(
         new DeleteSubscriberCommand({
           AccountId: accountId,

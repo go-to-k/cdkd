@@ -6,6 +6,10 @@
 
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { Logger } from '../../../types/config.js';
+import {
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * go-to-k/cdkd#5639 / #5995: how long an RDS-family `--remove-protection`
@@ -296,19 +300,23 @@ export async function deleteAfterProtectionFlipWithFinalSnapshot(
   await settleBeforeFinalSnapshot(opts, startTime, budgetMs);
   let delay = 5_000;
   let refusals = 0;
+  let lastRefusal: unknown;
   for (;;) {
+    // go-to-k/cdkd#8837: no resend once the deadline fired during the read.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       await opts.send();
       return;
     } catch (error) {
       if (!isFinalSnapshotNotAvailableRefusal(error, opts.stateFault)) throw error;
+      lastRefusal = error;
       refusals += 1;
       opts.logger.debug(
         safeMsg`${opts.label} ${opts.logicalId}: final-snapshot delete refused as not 'available' (refusal ${String(refusals)}); waiting for it to return to 'available' before retrying`
       );
       for (;;) {
         if (Date.now() - startTime + delay >= budgetMs) throw error;
-        await opts.sleep(delay);
+        await deadlineRetrySleep(delay, error, (ms) => opts.sleep(ms));
         delay = Math.min(delay * 2, 10_000);
         const current = await opts.read();
         if (current === undefined) break;

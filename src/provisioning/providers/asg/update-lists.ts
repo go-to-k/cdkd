@@ -36,7 +36,10 @@ import {
   type FoldedMetrics,
   foldMetricsCollection,
 } from './shared.js';
-import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Read every list property of both sides, refusing a malformed one before
@@ -432,11 +435,21 @@ export async function applyMetricsCollectionDiff(
       }
     }
   }
-  for (const metrics of disables) await disable(metrics);
-  for (const [granularity, metrics] of nextBy) {
-    throwIfDeadlineExpired();
-    if (disables.length > 0 || changed.has(granularity)) await enable(granularity, metrics);
+  if (disables.length === 0) {
+    for (const [granularity, metrics] of nextBy) {
+      throwIfDeadlineExpired();
+      if (changed.has(granularity)) await enable(granularity, metrics);
+    }
+    return;
   }
+  throwIfDeadlineExpired();
+  // go-to-k/cdkd#8837: once a Disable has gone out, every desired granularity
+  // is enabled again past the --resource-timeout too, or the deadline leaves
+  // metrics off that both the template and the group had on.
+  await continueAfterDeadline(async () => {
+    for (const metrics of disables) await disable(metrics);
+    for (const [granularity, metrics] of nextBy) await enable(granularity, metrics);
+  });
 }
 
 export async function applyLifecycleHooksDiff(
