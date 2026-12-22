@@ -176,11 +176,14 @@ const stateBody = (namesB: boolean, saves: number) =>
 const quiet = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined };
 
 /** Fails when B is missing at the moment the deploy reads it or names it. */
-async function deploy(violations: string[]): Promise<void> {
+async function deploy(violations: string[], start: number, gap: number): Promise<void> {
+  await idle(start);
   const ledger = new ReusedAssetLedger({ assetBucket: BUCKET, containerRepo: 'cdkd-repo' });
   await w.step();
   if (w.asset !== null) ledger.noteFile(BUCKET, B, 'us-east-1');
   else w.asset = { lastModified: new Date() };
+  // Publishing the other assets: minutes between the existence check and the lock.
+  await idle(gap);
   await w.step();
   w.state.set(LOCK, '{}');
   try {
@@ -204,15 +207,19 @@ async function deploy(violations: string[]): Promise<void> {
   }
 }
 
-const gc = () =>
-  gcCommand({
+async function idle(steps: number): Promise<void> {
+  for (let i = 0; i < steps; i++) await w.step();
+}
+
+const gc = (start: number) =>
+  idle(start).then(() => gcCommand({
     stateBucket: 'cdkd-state',
     region: 'us-east-1',
     olderThan: 30 * 24 * 60 * 60 * 1000,
     dryRun: false,
     yes: true,
     verbose: false,
-  }).catch((error: { code?: string }) => {
+  })).catch((error: { code?: string }) => {
     const expected = ['GC_LOCKED', 'GC_STATE_CHANGED', 'GC_CONCURRENT_RUN'];
     if (!expected.includes(error.code ?? '')) throw error;
   });
@@ -220,19 +227,28 @@ const gc = () =>
 describe('a deploy reusing an asset never loses it to a concurrent gc (#8870)', () => {
   it('B exists whenever the deploy reads it or its state names it', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.scheduler(), fc.boolean(), async (s, secondGc) => {
+      fc.asyncProperty(
+        fc.scheduler(),
+        fc.boolean(),
+        fc.array(fc.nat({ max: 24 }), { minLength: 4, maxLength: 4 }),
+        async (s, secondGc, [deployStart, gap, gc1Start, gc2Start]) => {
         w.step = () => s.schedule(Promise.resolve()).then(() => undefined);
         w.state = new Map([[STATE, stateBody(false, 0)]]);
         w.marker = null;
         w.markerWrites = 0;
         w.asset = { lastModified: new Date(0) };
         const violations: string[] = [];
-        const runs = [deploy(violations), gc(), ...(secondGc ? [gc()] : [])];
+        const runs = [
+          deploy(violations, deployStart!, gap!),
+          gc(gc1Start!),
+          ...(secondGc ? [gc(gc2Start!)] : []),
+        ];
         await s.waitFor(Promise.all(runs));
         const named = (w.state.get(STATE) ?? '').includes(B);
         if (named && w.asset === null) violations.push('state names B, which a gc deleted');
         expect(violations).toEqual([]);
-      }),
+        }
+      ),
       { numRuns, ...(seed !== undefined && { seed }) }
     );
   }, 60_000);
