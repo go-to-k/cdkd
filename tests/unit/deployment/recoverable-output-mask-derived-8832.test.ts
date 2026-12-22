@@ -9,10 +9,6 @@ import {
   credentialFingerprint,
 } from '../../../src/utils/ambient-client-defaults.js';
 
-// go-to-k/cdkd#8832: an output resolved from an attribute held only as the
-// mask (`prefix-***`, or the mask's base64) is no plaintext. It must not be
-// remembered for an in-process consumer, which would send it to AWS.
-
 describe('rememberRecoverableMaskedOutputs: mask-derived values (go-to-k/cdkd#8832)', () => {
   afterEach(() => clearRecoverableMaskedOutputs());
 

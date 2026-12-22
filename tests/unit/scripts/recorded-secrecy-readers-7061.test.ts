@@ -1,55 +1,3 @@
-/**
- * go-to-k/cdkd#7061: a reader of a recorded or desired value asks
- * `secret-redaction/recorded-secrecy.ts` whether it carries a redaction marker,
- * and never tests for the marker by hand.
- *
- * THE POPULATION. Every `.ts` file of each MIGRATED module group in
- * {@link GROUPS}, parsed with a real parser, so a comment is never read. A
- * MARKER is `SECRET_MASK`, any constant bound anywhere under `src/` to a string
- * spelling `***` or `{{resolve`, or such a
- * string or template literal itself. Literals are FOLDED first: a `+` chain, a
- * template literal, `[...].join(sep)` and `.concat(...)` over literal parts
- * read as the text they build (`'{{' + 'resolve:'`). A marker FRAGMENT is a
- * literal run of two or more `*` (`'**'`) or a prefix of the opener at least two
- * characters long (`'{{'`). A HAND TEST is:
- * - an equality (`===`, `!==`, `==`, `!=`), an `Object.is` or a `switch` case
- *   with a marker or a fragment;
- * - a string search or edit (`includes`, `startsWith`, `endsWith`, `indexOf`,
- *   `lastIndexOf`, `search`, `match`, `matchAll`, `split`, `replace`,
- *   `replaceAll`, `localeCompare`), by name or computed key, whose first
- *   argument is a marker or a fragment;
- * - an `includes` / `has` / `indexOf` on an array or `Set` literal holding one;
- * - a regular expression (a literal, or `RegExp(...)` of a marker) that
- *   matches a marker and not the same text with one character changed;
- * - a local binding of a marker literal (a second mask constant);
- * - any reference to `carriesSecretMask` (a call, a callback, a default
- *   parameter), under any local name: the helper's `holdsMaskLeaf` is the one
- *   spelling of that question;
- * - a string search whose RECEIVER is a marker (`'***'.localeCompare(v)`).
- * A marker includes either branch of a ternary or a logical operator, and a
- * local alias of one (`const m = SECRET_MASK`) is a marker too.
- * Each one fails here unless {@link NOT_A_READER} lists it, and an entry that
- * matches nothing fails too.
- *
- * BOUNDS. The groups grow one PR at a time (#7061's plan): update compare and
- * preflight, rollback and drift, and export and import, delete, nested child
- * resolution and scrub (with the legacy-row output mask) are here; the diff
- * rendering with the cross-stack preview follows. A file outside every group
- * is outside the fence. Within a group, the fence finds hand
- * tests for a MARKER only: a reader that compares, sends or addresses a
- * recorded value with no secrecy test at all is not seen, and neither is a
- * marker reached through a value no constant names (a string built at run
- * time from parts that are not literals, `String.fromCharCode(42, 42, 42)`,
- * `''.padStart(3, '*')`), nor a one-character piece of one (`'*'`, which an
- * IAM wildcard spells too, so neither is a per-character walk
- * `[...v].every((c) => c === '*')`), nor a regular expression that matches the
- * marker only inside surrounding text (`/=\*\*\*$/`), nor a marker used as an
- * object KEY in a lookup table, nor a marker handed to a function in ANOTHER
- * module (a deep-equality helper). A marker handed to a SAME-FILE function
- * that compares that parameter (`same(v, SECRET_MASK)`) is a hand test at the
- * call (go-to-k/cdkd#7151). The record-provenance entry point and the fence
- * arm that routes record readers onto it are later steps of the same plan.
- */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { parseSync } from 'vite-plus';
@@ -79,7 +27,6 @@ function isNode(v: unknown): v is Node {
   return typeof v === 'object' && v !== null && typeof (v as Node).type === 'string';
 }
 
-/** Parse `text`, refusing a file the parser cannot read (a scan of half a file proves nothing). */
 function parseOrThrow(file: string, text: string): Node {
   const parsed = parseSync(file, text);
   if (parsed.errors.length > 0) throw new Error(`cannot parse ${file}: ${parsed.errors[0]!.message}`);
@@ -96,7 +43,6 @@ function tsFiles(dir: string): string[] {
   return out;
 }
 
-/** The migrated module groups: directories (recursive) and single files. */
 const GROUPS: Readonly<Record<string, readonly string[]>> = {
   'update compare and preflight': [
     'src/analyzer/diff-calculator',
@@ -146,7 +92,6 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
     'src/provisioning/providers/dynamodb-table/drift.ts',
     'src/provisioning/providers/ec2/drift.ts',
     'src/provisioning/providers/rds/drift.ts',
-    // The journal's readers of an attempted bag or name, and the token-free body test.
     'src/deployment/deploy-engine/deploy-flow/journal-at-start.ts',
     'src/state/unsettled-properties.ts',
     'src/state/token-free-state.ts',
@@ -219,10 +164,7 @@ const GROUPS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/**
- * Hand tests that read no recorded or desired value, keyed
- * `<file>#<enclosing function>#<source text>`, with how many and why.
- */
+/** Keyed `<file>#<enclosing function>#<source text>`. */
 const NOT_A_READER: Readonly<Record<string, { count: number; why: string }>> = {};
 
 const SEARCHES = new Set([
@@ -241,9 +183,8 @@ const SEARCHES = new Set([
 ]);
 const COLLECTION_SEARCHES = new Set(['includes', 'has', 'indexOf']);
 const MARKER_TEXT = /\*\*\*|\{\{resolve/;
-/** A CONSTANT's whole text that is a marker (the mask, the opener, an opener with its service), not prose naming one. */
 const MARKER_CONSTANT = /^(?:\*{3,4}|\{\{resolve:(?:[a-z-]+:)?)$/;
-/** Each marker, and the same text with one character changed: a pattern matching the first but not the second names the marker. */
+/** Pairs of marker and one-character variant: a pattern matching only the first names the marker. */
 const MARKER_SAMPLES: ReadonlyArray<readonly [string, string]> = [
   ['***', '*+*'],
   ['"***"', '"*+*"'],
@@ -260,7 +201,6 @@ function groupFiles(): string[] {
     for (const entry of entries) {
       const abs = join(ROOT, entry);
       const files = entry.endsWith('.ts') ? [abs] : tsFiles(abs);
-      // A group entry that names nothing is a stale group, not an empty one.
       if (files.length === 0) throw new Error(`group entry ${entry} holds no module`);
       for (const f of files) out.add(relative(ROOT, f).split('\\').join('/'));
     }
@@ -268,7 +208,6 @@ function groupFiles(): string[] {
   return [...out].sort();
 }
 
-/** The operands of a `+` chain, left to right (`a + b + c` is `(a + b) + c`). */
 function plusOperands(raw: unknown): unknown[] {
   const node = unwrap(raw);
   if (isNode(node) && node.type === 'BinaryExpression' && node['operator'] === '+') {
@@ -277,12 +216,6 @@ function plusOperands(raw: unknown): unknown[] {
   return [node];
 }
 
-/**
- * The text a string expression folds to from literals alone, else undefined: a
- * string literal, a template literal whose parts all fold, a `+` of folding
- * operands, `[...].join(sep)` over folding elements and `s.concat(...)` of
- * folding parts (`'{{' + 'resolve:'`, `['*', '**'].join('')`).
- */
 function literalText(raw: unknown): string | undefined {
   const node = unwrap(raw);
   if (!isNode(node)) return undefined;
@@ -303,7 +236,6 @@ function literalText(raw: unknown): string | undefined {
     }
     return out;
   }
-  // `String.raw\`...\``: the raw text of its parts.
   if (node.type === 'TaggedTemplateExpression') {
     const tag = unwrap(node['tag']);
     const quasi = node['quasi'] as Node;
@@ -358,11 +290,6 @@ function literalText(raw: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * The literal runs of a string expression: the text of each maximal stretch of
- * a `+` chain or template literal that folds, with whatever does not fold
- * breaking the run (`'{{' + 'resolve:' + x` holds the run `{{resolve:`).
- */
 function literalRuns(raw: unknown): string[] {
   const node = unwrap(raw);
   if (!isNode(node)) return [];
@@ -395,29 +322,16 @@ function literalRuns(raw: unknown): string[] {
   return runs;
 }
 
-/**
- * A literal that is a marker TOKEN, not prose naming one: some literal run
- * spells a marker and holds no whitespace (`'{{resolve:'`, `` `${OPEN}ssm:` ``,
- * never `' (checks only {{resolve:...}} values)'`). A marker never holds a space.
- */
+/** A marker never holds a space, so a run with whitespace is prose. */
 function spellsMarkerToken(node: unknown): boolean {
   return literalRuns(node).some((run) => MARKER_TEXT.test(run) && !/\s/.test(run));
 }
 
-/** A literal spelling a marker: a string, a fold of literals, or a template literal or `+` chain any run of which does. */
 function spellsMarkerLiteral(node: unknown): boolean {
   return literalRuns(node).some((run) => MARKER_TEXT.test(run));
 }
 
-/**
- * A PIECE of a marker that only a marker test searches for: a run of two or
- * more `*` (`v.startsWith('**')` answers for the mask), or a prefix of the
- * reference opener at least two characters long (`'{{'`, `'{{resol'`), or a
- * text that opens with `resolve:` (`'resolve:secretsmanager:'`), in any literal
- * run of the expression (`'**' + s`). One
- * character (`'*'`, `'{'`) is no such piece: an IAM wildcard or a brace test
- * spells it too.
- */
+/** One character (`*`, `{`) is not a fragment: IAM wildcards and brace tests spell it too. */
 function isMarkerFragment(raw: unknown): boolean {
   return literalRuns(raw).some(
     (text) =>
@@ -428,10 +342,6 @@ function isMarkerFragment(raw: unknown): boolean {
 
 type ModuleBinding = { readonly name: string; readonly init: unknown };
 
-/**
- * MODULE-level variable bindings of one file (exported or not): a function's
- * local of the same name is no constant another module can import.
- */
 function moduleBindings(abs: string, text: string): ModuleBinding[] {
   const out: ModuleBinding[] = [];
   for (const stmt of parseOrThrow(abs, text)['body'] as Node[]) {
@@ -445,12 +355,6 @@ function moduleBindings(abs: string, text: string): ModuleBinding[] {
   return out;
 }
 
-/**
- * {@link moduleBindings}, memoized by path and reused only for byte-identical
- * text: a probe re-reads all of `src/` with one module added, and every other
- * module's bindings are the same. The fixpoint in {@link markerNames} still runs
- * over the whole set on every call, and only reads the binding inits.
- */
 const moduleBindingsCache = new Map<string, { text: string; result: readonly ModuleBinding[] }>();
 function cachedModuleBindings(abs: string, text: string): readonly ModuleBinding[] {
   const hit = moduleBindingsCache.get(abs);
@@ -460,11 +364,6 @@ function cachedModuleBindings(abs: string, text: string): readonly ModuleBinding
   return result;
 }
 
-/**
- * Every module-level name bound under `src/` to a marker: a marker literal, a
- * list or `Set` of them, or another marker name (`export const MASK = SECRET_MASK`,
- * resolved to a fixpoint across modules). The helper's own private one aside.
- */
 function markerNames(extraModules: Readonly<Record<string, string>> = {}): Set<string> {
   const names = new Set(['SECRET_MASK']);
   const aliases: Array<{ name: string; init: unknown }> = [];
@@ -481,7 +380,6 @@ function markerNames(extraModules: Readonly<Record<string, string>> = {}): Set<s
       return names.has(n['property']['name'] as string);
     }
     if (n.type === 'ArrayExpression') return (n['elements'] as unknown[]).some(namesMarker);
-    // A template or `+` chain of a marker name with token text (`` `${OPEN}ssm:` ``).
     if (n.type === 'TemplateLiteral' || (n.type === 'BinaryExpression' && n['operator'] === '+')) {
       const parts = n.type === 'TemplateLiteral' ? (n['expressions'] as unknown[]) : plusOperands(n);
       return parts.some(namesMarker) && literalRuns(n).every((run) => !/\s/.test(run));
@@ -499,8 +397,6 @@ function markerNames(extraModules: Readonly<Record<string, string>> = {}): Set<s
     const text = extraModules[rel] ?? readFileSync(abs, 'utf8');
     aliases.push(...cachedModuleBindings(abs, text));
   }
-  // A marker constant, a list or Set of them (`MASKS.includes(v)`), or an alias
-  // of one: repeat until no binding joins.
   for (let grew = true; grew; ) {
     grew = false;
     for (const { name, init } of aliases) {
@@ -530,7 +426,6 @@ function memberName(callee: Node): string | undefined {
   return property.type === 'Identifier' ? (property['name'] as string) : undefined;
 }
 
-/** Strip value-position wrappers that change nothing: `(x)`, `x as T`, `x satisfies T`, `x!`. */
 function unwrap(node: unknown): unknown {
   let n = node;
   while (
@@ -542,7 +437,6 @@ function unwrap(node: unknown): unknown {
   return n;
 }
 
-/** The file's own spellings of a marker name: a renamed import, or a destructuring alias. */
 function aliasesIn(program: Node, names: ReadonlySet<string>): Set<string> {
   const local = new Set(names);
   const nameOf = (n: unknown): string | undefined =>
@@ -576,7 +470,6 @@ function aliasesIn(program: Node, names: ReadonlySet<string>): Set<string> {
 
 const FUNCTION_TYPES = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'];
 
-/** The file's named functions: `function f() {}` and `const f = (...) => ...`, by name. */
 function sameFileFunctions(program: Node): Map<string, Node> {
   const helpers = new Map<string, Node>();
   const find = (node: Node): void => {
@@ -606,29 +499,21 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
   const out: string[] = [];
   const program = parseOrThrow(file, text);
   const names = aliasesIn(program, globalNames);
-  // `carriesSecretMask` under any local name (a renamed import, a destructured alias).
   const maskWalkers = aliasesIn(program, new Set(['carriesSecretMask']));
   const isMarker = (raw: unknown): boolean => {
     const node = unwrap(raw);
     if (!isNode(node)) return false;
     if (node.type === 'Identifier') return names.has(node['name'] as string);
-    // A namespace import's member (`sr.SECRET_MASK`).
     if (node.type === 'MemberExpression' && node['computed'] !== true && isNode(node['property'])) {
       if (names.has(node['property']['name'] as string)) return true;
     }
-    // A template literal interpolating one (`${SECRET_MASK}`), or a `+` chain holding one.
     if (node.type === 'TemplateLiteral' && (node['expressions'] as unknown[]).some(isMarker)) return true;
     if (node.type === 'BinaryExpression' && node['operator'] === '+' && plusOperands(node).some(isMarker)) return true;
-    // Either branch of a ternary, either side of `??` / `||` / `&&`.
     if (node.type === 'ConditionalExpression') return isMarker(node['consequent']) || isMarker(node['alternate']);
     if (node.type === 'LogicalExpression') return isMarker(node['left']) || isMarker(node['right']);
     return spellsMarkerLiteral(node);
   };
-  // A value that IS a marker wherever it is read, so a binding of it is an
-  // alias: a marker name, or a template / `+` chain of one with token text, or a
-  // `??` / `||` fallback TO one (`const m = o ?? SECRET_MASK`: a marker by
-  // default). Not a ternary that MAY yield one (`const s = c ? SECRET_MASK : v`):
-  // that binding is a value, and its uses compare a value.
+  // A `??`/`||` fallback to a marker is an alias; a ternary that only MAY yield one is a value.
   const isAlias = (raw: unknown): boolean => {
     const node = unwrap(raw);
     if (!isNode(node)) return false;
@@ -639,7 +524,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
     if (node.type === 'LogicalExpression' && ['??', '||'].includes(node['operator'] as string)) {
       return isAlias(node['right']) || spellsMarkerToken(node['right']);
     }
-    // A ternary yielding a marker on BOTH branches is one whichever it takes.
     if (node.type === 'ConditionalExpression') {
       const branch = (b: unknown): boolean => isAlias(b) || spellsMarkerToken(b);
       return branch(node['consequent']) && branch(node['alternate']);
@@ -666,10 +550,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
     }
     return false;
   };
-  // go-to-k/cdkd#7151: a marker handed to a SAME-FILE comparator
-  // (`same(v, SECRET_MASK)`, `function same(a, b) { return a === b; }`) is a
-  // hand test at the CALL: the helper compares the parameter at that position
-  // (an equality, a `switch` case, a string search by it or on it).
   const comparators = sameFileFunctions(program);
   const comparedParams = new Map<Node, Set<number>>();
   const comparesParam = (helper: Node, index: number): boolean => {
@@ -712,11 +592,9 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
     return found.has(index);
   };
   const walk = (node: Node, fn: string): void => {
-    // An import binds a name and tests nothing; its USES are what is read.
     if (node.type === 'ImportDeclaration') return;
     let here = fn;
     if (node.type === 'FunctionDeclaration' && isNode(node['id'])) here = node['id']['name'] as string;
-    // `const name = (...) => ...`: the binding names the function.
     if (
       node.type === 'VariableDeclarator' &&
       isNode(node['id']) &&
@@ -726,7 +604,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
       here = (node['id'] as Node)['name'] as string;
     }
     if (node.type === 'MethodDefinition' && isNode(node['key'])) here = (node['key'] as Node)['name'] as string;
-    // An object literal's method or function-valued property.
     if (
       node.type === 'Property' &&
       isNode(node['key']) &&
@@ -747,7 +624,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
       const args = node['arguments'] as Node[];
       const name = memberName(callee);
       if (node.type === 'CallExpression' && name !== undefined && SEARCHES.has(name) && isMarkerOrFragment(args[0])) flag();
-      // A marker as the RECEIVER: `'***'.localeCompare(v)`, `OPENER.startsWith(v)`.
       else if (node.type === 'CallExpression' && name !== undefined && SEARCHES.has(name) && isMarker(callee['object'])) flag();
       else if (name !== undefined && COLLECTION_SEARCHES.has(name) && holdsMarker(callee['object'] as Node)) flag();
       else if (
@@ -773,8 +649,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
         }
       }
     }
-    // ANY reference to `carriesSecretMask` (a call, a callback `xs.some(carriesSecretMask)`,
-    // a default parameter), under any local name or as a namespace member.
     if (node.type === 'Identifier' && maskWalkers.has(node['name'] as string)) flag();
     if (node.type === 'Literal' && typeof node['regex'] === 'object' && node['regex'] !== null) {
       const { pattern, flags } = node['regex'] as { pattern: string; flags: string };
@@ -788,20 +662,15 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
           ((node['init'] as Node)['elements'] as unknown[]).some(spellsMarkerToken)))
     ) {
       flag();
-      // ...and every later use of it is a hand test too.
       if (isNode(node['id']) && node['id'].type === 'Identifier') names.add(node['id']['name'] as string);
     } else if (node.type === 'VariableDeclarator' && isNode(node['id']) && node['id'].type === 'Identifier') {
-      // A local holding a fragment is a second marker constant; a local alias of a
-      // marker (`const m = SECRET_MASK`) is no test itself, but its uses are.
       if (isMarkerFragment(node['init'])) {
         flag();
         names.add(node['id']['name'] as string);
       } else if (isAlias(node['init']) || (isNode(node['init']) && holdsMarker(node['init'] as Node))) {
-        // ...a local list or Set of markers (`const S = new Set([SECRET_MASK])`) too.
         names.add(node['id']['name'] as string);
       }
     }
-    // A default parameter of a marker (`(v, mask = SECRET_MASK) => v === mask`).
     if (node.type === 'AssignmentPattern' && isNode(node['left']) && node['left'].type === 'Identifier') {
       if (isAlias(node['right'])) names.add(node['left']['name'] as string);
     }
@@ -817,11 +686,6 @@ function handTestsIn(file: string, text: string, globalNames: ReadonlySet<string
   return out;
 }
 
-/**
- * The text predicates of `recorded-secrecy.ts` (and `carriesSecretMask`): a
- * call of one on a RECORD's bag reads the value's text where the record's
- * provenance has an answer (`recordedSecrecyOf`).
- */
 const TEXT_PREDICATES = new Set([
   'isMaskLeaf',
   'holdsMaskLeaf',
@@ -836,14 +700,11 @@ const TEXT_PREDICATES = new Set([
   'isMaskRun',
   'carriesSecretMask',
 ]);
-/** The record bags a provenance answer exists for. */
 const RECORD_FIELDS = new Set(['properties', 'attributes', 'observedProperties']);
 
-/** Does the expression read a record bag: `x.attributes`, `record.properties?.[k]`, or a local named like one? */
 function readsRecordField(raw: unknown): boolean {
   if (!isNode(raw)) return false;
   if (raw.type === 'MemberExpression' && isNode(raw['property'])) {
-    // `x.attributes`, or `x['attributes']`.
     const key = raw['computed'] === true ? literalText(raw['property']) : (raw['property']['name'] as string);
     if (key !== undefined && RECORD_FIELDS.has(key)) return true;
   }
@@ -851,32 +712,12 @@ function readsRecordField(raw: unknown): boolean {
   return Object.values(raw).some((v) => (Array.isArray(v) ? v.some(readsRecordField) : readsRecordField(v)));
 }
 
-/**
- * Each text-predicate call on a record bag, keyed `<file>#<enclosing
- * function>#<source text>` (go-to-k/cdkd#7061, the narrowed fence). A reader
- * deciding whether a RECORDED position is a secret asks `recordedSecrecyOf`.
- *
- * A HEURISTIC, by name: a bag is recognised by the names `properties`,
- * `attributes` and `observedProperties`. It follows one local copy, and one
- * call hop into a SAME-FILE helper (argument to parameter); that is what
- * {@link READS_RECORD_TEXT} pins. With `deep` (go-to-k/cdkd#7151) it also
- * follows any number of local copies, a chain of same-file helpers, and a
- * call into a function another module of `src/` imports by name, to a fixed
- * point; what only that reach sees is pinned by count in
- * `recorded-secrecy-deep-readers-7151.ts` and triaged by go-to-k/cdkd#7156.
- * Neither follows a callback parameter fed by a bag's walk, a re-export
- * (`export { f } from`), a namespace import's member call, a default
- * export, or a bag stored in an object or returned from a function. So the
- * pinned tables count what the heuristic sees, not every reader of a record.
- */
-/** A call handing a record bag to a function another module exports: `<module>` `<name>` at `index`. */
 interface OutgoingBagCall {
   readonly module: string;
   readonly name: string;
   readonly index: number;
 }
 
-/** The module a relative import names, as a `src/...ts` path, or `undefined` for a package. */
 function importedModule(file: string, source: string): string | undefined {
   if (!source.startsWith('.')) return undefined;
   const parts = file.split('/').slice(0, -1);
@@ -897,11 +738,6 @@ function recordFieldTextReadsIn(
 ): { hits: string[]; outgoing: OutgoingBagCall[] } {
   const out: string[] = [];
   const outgoing: OutgoingBagCall[] = [];
-  // One hop through a local copy: `const v = record.attributes.Arn`, a member
-  // of one (`const attrs = record.attributes; attrs[k]`), a destructured one
-  // (`const { Arn } = record.attributes`) or a `for...of` / `for...in` binding
-  // (`for (const [, value] of Object.entries(attributes))`), looked up through
-  // the enclosing functions until a parameter of that name shadows it.
   const FUNCTIONS = ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'];
   const patternNames = (pattern: unknown): string[] => {
     const p = unwrap(pattern);
@@ -947,7 +783,6 @@ function recordFieldTextReadsIn(
     scopes.set(scope, found);
     return found;
   };
-  /** The names an expression reads as values (not the property names of `a.b`). */
   const namesRead = (raw: unknown): string[] => {
     const n = unwrap(raw);
     if (!isNode(n)) return [];
@@ -960,11 +795,6 @@ function recordFieldTextReadsIn(
       key === 'key' && n.type === 'Property' ? [] : Array.isArray(v) ? v.flatMap(namesRead) : namesRead(v)
     );
   };
-  // A call into a same-file helper: `f(record.properties)` makes `f`'s
-  // parameter at that position a record bag (`function f(bag) { holdsMaskLeaf(bag.K) }`),
-  // and so does an argument reaching a bag through a copy or another helper's
-  // parameter, to a fixed point (go-to-k/cdkd#7151). `seeds` are the
-  // parameters another module's calls make bags.
   const helpers = sameFileFunctions(program);
   const recordParams = new Map<Node, Set<string>>();
   const markParam = (helper: Node, index: number): boolean => {
@@ -979,8 +809,6 @@ function recordFieldTextReadsIn(
     const helper = helpers.get(name);
     if (helper !== undefined) for (const index of indexes) markParam(helper, index);
   }
-  // A local copy, through any number of copies (`const a = record.attributes;
-  // const b = a; b.Arn`), looked up from the scope that binds it.
   const copiedFromRecord = (name: string, chain: readonly Node[], seen: Set<string> = new Set()): boolean => {
     for (let i = chain.length - 1; i >= 0; i--) {
       const { copies, params } = scopeOf(chain[i]!);
@@ -1024,7 +852,6 @@ function recordFieldTextReadsIn(
     if (round === 32) throw new Error(`${file}: the helper reach did not settle in 32 rounds`);
     unsettled = findBagCalls(program, [program]);
   }
-  // The functions this file imports from another module of `src/`, by local name.
   const imported = new Map<string, { module: string; name: string }>();
   for (const statement of program['body'] as Node[]) {
     if (statement.type !== 'ImportDeclaration' || !isNode(statement['source'])) continue;
@@ -1068,8 +895,6 @@ function recordFieldTextReadsIn(
       if (name !== undefined && TEXT_PREDICATES.has(name) && (node['arguments'] as unknown[]).some((arg) => readsRecordIn(arg, inChain))) {
         out.push(`${file}#${here}#${text.slice(node.start, node.end).replace(/\s+/g, ' ')}`);
       }
-      // A predicate handed over as a callback of a record bag's walk:
-      // `Object.values(record.attributes).some(holdsMaskLeaf)`.
       else if (
         callee.type === 'MemberExpression' &&
         readsRecordIn(callee['object'], inChain) &&
@@ -1092,15 +917,10 @@ function recordFieldTextReadsIn(
   return { hits: out, outgoing };
 }
 
-/**
- * The record readers that still read a record bag's TEXT, each pinned with
- * how many and why (go-to-k/cdkd#7061). Every other one asks
- * `recordedSecrecyOf`. An entry here is a reader whose verdict the
- * provenance answer would CHANGE rather than only widen, or one with no
- * record in hand; moving one needs its own decision.
- */
 const BOTH = 'reads the provenance field already, and the text narrows it to the positions that still hold the mask; `masked` from the field alone would change the verdict';
 const INVERSE = 'skips what already IS the mask and masks the rest: a wider `masked` would mask LESS';
+// Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
+// needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
   'src/deployment/create-only-credential-reads.ts#producerHoldsOnlyMask#holdsMaskLeaf(recorded)': {
     count: 1,
@@ -1187,7 +1007,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: BOTH,
   },
-  // Reached through a local copy (the fence follows one hop).
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(value)': { count: 1, why: BOTH },
   'src/cli/commands/drift/revert-write-only.ts#revertWriteOnlyResendNames#holdsMaskLeaf(value)': {
     count: 1,
@@ -1247,7 +1066,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a wider `masked` would SKIP the delete, leaving the resource in place, for a payload the record holds in plaintext; that needs its own decision',
   },
-  // Reached through one call hop: a bag handed to a same-file helper.
   'src/analyzer/orphan-rewriter/recorded-attributes.ts#secretIn#carriesSecretMask(value)': {
     count: 1,
     why: 'the helper sees only a recorded attribute value, not the record: a provenance answer needs the record threaded in, and would widen the refusal; that needs its own decision',
@@ -1256,7 +1074,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
   },
-  // go-to-k/cdkd#7191: the same question over an orphan's or superseded record's value.
   'src/cli/commands/scrub/noecho-stored.ts#persisted#holdsMaskLeaf(value)': {
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
@@ -1284,11 +1101,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   },
 };
 
-/**
- * {@link recordFieldTextReadsIn}, memoized by file, text, reach and seeds: the
- * probes re-scan the whole tree with one file added, and every other file's
- * answer is the same.
- */
 const recordFieldTextCache = new Map<string, { text: string; result: ReturnType<typeof recordFieldTextReadsIn> }>();
 function cachedRecordFieldTextReads(
   file: string,
@@ -1303,27 +1115,20 @@ function cachedRecordFieldTextReads(
   const program = parseOrThrow(file, text);
   const result = recordFieldTextReadsIn(file, text, deep, seeds, program);
   recordFieldTextCache.set(key, { text, result });
-  // Every whole-tree scan starts with an unseeded pass over every file, and
-  // the deep-reach case runs BOTH reaches over the same tree: scan the other
-  // reach's unseeded pass from this parse rather than parsing the file again.
   if (seedKey === '[]') {
     const otherKey = `${deep ? 'shallow' : 'deep'}|${file}|${seedKey}`;
     const other = recordFieldTextCache.get(otherKey);
     if (other === undefined || other.text !== text) {
-      // Best effort: a reach that throws here is left uncached, so the scan
-      // that asks for it reaches the same throw itself, and a scan that never
-      // asks (a shallow-only probe) cannot fail on the other reach's error.
       try {
         recordFieldTextCache.set(otherKey, { text, result: recordFieldTextReadsIn(file, text, !deep, seeds, program) });
       } catch {
-        // Deliberately uncached; see above.
+        // Deliberately left uncached when the scan throws.
       }
     }
   }
   return result;
 }
 
-/** Every record text read in `src/` (plus `extra`), keyed as {@link READS_RECORD_TEXT} is. */
 function recordTextReads(extra: Record<string, string>, deep: boolean): string[] {
   const files = new Set([
     ...tsFiles(join(ROOT, 'src')).map((f) => relative(ROOT, f).split('\\').join('/')),
@@ -1331,8 +1136,6 @@ function recordTextReads(extra: Record<string, string>, deep: boolean): string[]
   ]);
   const texts = new Map<string, string>();
   for (const file of files) if (file !== HELPER) texts.set(file, extra[file] ?? readFileSync(join(ROOT, file), 'utf8'));
-  // go-to-k/cdkd#7151 (`deep`): a bag handed to a function ANOTHER module
-  // exports makes that function's parameter a bag there, to a fixed point.
   const seeds = new Map<string, Map<string, Set<number>>>();
   const results = new Map<string, string[]>();
   let pending = new Set(texts.keys());
@@ -1381,12 +1184,6 @@ function recordTextProblems(extra: Record<string, string> = {}): string[] {
   return pinProblems(countsOf(recordTextReads(extra, false)), READS_RECORD_TEXT, 'record text read');
 }
 
-/**
- * The readers only the DEEP reach sees (go-to-k/cdkd#7151): a bag reached
- * through two or more local copies, through a chain of same-file helpers, or
- * through a function another module exports, beyond what
- * {@link recordTextProblems} pins.
- */
 function deepRecordTextProblems(extra: Record<string, string> = {}): string[] {
   const shallow = countsOf(recordTextReads(extra, false));
   const deep = countsOf(recordTextReads(extra, true));
@@ -1398,12 +1195,6 @@ function deepRecordTextProblems(extra: Record<string, string> = {}): string[] {
   return pinProblems(only, READS_RECORD_TEXT_DEEP, 'deep record text read');
 }
 
-/**
- * {@link handTestsIn}, memoized by file, text and the marker names it was
- * given: a probe re-scans every migrated file with one file changed (and a
- * cross-module probe with a different name set), and every other file's answer
- * is the same. An entry is reused only for byte-identical text AND names.
- */
 const handTestsCache = new Map<string, { text: string; result: readonly string[] }>();
 function cachedHandTestsIn(file: string, text: string, names: ReadonlySet<string>): readonly string[] {
   const key = `${file}|${[...names].sort().join(',')}`;
@@ -1440,24 +1231,19 @@ function violations(
   return problems;
 }
 
-// The first whole-tree scans parse all of `src/` and take seconds on a loaded
-// runner, past the default 5 s; later probes re-scan only the files whose text
-// (or marker names) changed, through the memos above.
+// The first whole-tree scans take seconds on a loaded runner, past the default 5 s.
 describe(
   'readers ask recorded-secrecy, never test a marker by hand (go-to-k/cdkd#7061)',
   { timeout: CONTENDED_CASE_TIMEOUT_MS },
   () => {
   it('no migrated group holds a hand test', () => {
-    // A floor the scan does not read: a group that lost its files proves nothing.
     expect(groupFiles().length).toBeGreaterThanOrEqual(332);
     expect(violations()).toEqual([]);
   });
 
   it('no reader the deep reach sees tests a record bag by its text outside its pinned table (go-to-k/cdkd#7151)', () => {
-    // A floor the scan does not read: an empty table would pass a reach that follows nothing.
     expect(Object.keys(READS_RECORD_TEXT_DEEP).length).toBeGreaterThanOrEqual(80);
     expect(deepRecordTextProblems()).toEqual([]);
-    // Every entry is triaged (go-to-k/cdkd#7156): a new one needs its `why`.
     const untriaged = Object.entries(READS_RECORD_TEXT_DEEP).filter(([, entry]) => typeof entry.why !== 'string' || entry.why.trim() === '');
     expect(untriaged.map(([key]) => key)).toEqual([]);
   });
@@ -1482,13 +1268,11 @@ describe(
     };
     expect(recordTextProblems(extra)).toEqual([]);
     expect(deepRecordTextProblems(extra)).toEqual([`deep record text read: ${helper}#deepCheck#holdsMaskLeaf(input.K)`]);
-    // The same helper called with no bag is no reader.
     const unfed = { ...extra, [caller]: "import { deepCheck } from './zz-probe-deep-helper.js';\nexport const caller = (desired: Record<string, unknown>) => deepCheck(desired);" };
     expect(deepRecordTextProblems(unfed)).toEqual([]);
   });
 
   it('no reader tests a record bag by its text outside the pinned table', () => {
-    // A floor the scan does not read: an empty table would pass a broken scan.
     expect(Object.keys(READS_RECORD_TEXT).length).toBeGreaterThanOrEqual(36);
     expect(recordTextProblems()).toEqual([]);
   });
@@ -1527,7 +1311,7 @@ describe(
   });
 
   it('probe: a module-level alias or collection of a marker is a marker name, across modules', () => {
-    // The importing module is read FIRST: one pass would miss its alias.
+    // The importing module must be listed FIRST, so a single pass would miss its alias.
     const names = markerNames({
       'src/zz-probe-b.ts': "import { MASK_ALIAS } from './zz-probe-a.js';\nexport const ALIAS_OF_ALIAS = MASK_ALIAS;",
       'src/zz-probe-a.ts': 'export const MASK_ALIAS = SECRET_MASK;\nexport const UNSENT = new Set([MASK_ALIAS]);',
@@ -1606,8 +1390,7 @@ describe(
     }
   });
 
-  // Each line's ONLY hand test is the USE of a local binding: the binding is
-  // read as a marker alias, or the use passes unseen.
+  // Each line's ONLY hand test must be the USE of a local binding, or the alias goes untested.
   it.each([
     ['a local alias behind ??', 'export const q1 = (v: string, o?: string) => { const m = o ?? SECRET_MASK; return v === m; };', 'q1#v === m'],
     ['a local alias behind ||', 'export const q2 = (v: string, o?: string) => { const m = o || SECRET_MASK; return v.includes(m); };', 'q2#v.includes(m)'],
@@ -1651,7 +1434,6 @@ describe(
         'export const PROBE_PROSE = `${PROBE_OPEN} names a reference`;',
     });
     expect(names.has('PROBE_SSM_OPEN')).toBe(true);
-    // A template holding prose names no marker.
     expect(names.has('PROBE_PROSE')).toBe(false);
     const problems = violations(
       { [NAME]: `${real(NAME)}\nexport const q7 = (v: string) => v.startsWith(PROBE_SSM_OPEN);\n` },
@@ -1664,8 +1446,6 @@ describe(
   });
 
   it('probe: a module whose text changed is read again, not answered from the memo', () => {
-    // The same path, first binding a marker and then not: a memo keyed by path
-    // alone would keep the first answer and miss the removal.
     const file = 'src/zz-probe-memo.ts';
     expect(markerNames({ [file]: "export const PROBE_MEMO = '{{resolve:';" }).has('PROBE_MEMO')).toBe(true);
     expect(markerNames({ [file]: "export const PROBE_MEMO = 'arn:';" }).has('PROBE_MEMO')).toBe(false);
@@ -1674,12 +1454,8 @@ describe(
       `hand test: ${NAME}#memo1#v === SECRET_MASK`,
     ]);
     expect(violations({ [NAME]: NAME_TEXT })).toEqual([]);
-    // ...and an UNCHANGED file is scanned again when the marker names change:
-    // another module binding a marker under a name `name-change.ts` already
-    // compares turns that comparison into a hand test with no edit to the file.
-    // (`generatedMove` is a function LOCAL there; the fence matches names
-    // without scope, the documented over-approximation this relies on. A
-    // scope-aware fence would need another name for this memo pin.)
+    // `generatedMove` must match a local in the scanned file: the fence matches names without
+    // scope.
     expect(violations({}, { 'src/zz-probe-memo.ts': "export const generatedMove = '***';" })).toContain(
       `hand test: ${NAME}#checkReplacementNameChange#change === generatedMove`
     );
@@ -1742,7 +1518,6 @@ describe(
     expect(violations({ [file]: text })).toEqual([`hand test: ${file}#${key}`]);
   });
 
-  // The helper keeps each hand test's meaning exactly.
   it.each<[string, unknown, boolean]>([
     ['the mask', '***', true],
     ['an embedded mask', 'a-***', false],
@@ -1761,7 +1536,6 @@ describe(
     ['plain', { a: 'b' }, false],
   ])('mentionsMask(%s)', (_what, value, expected) => {
     expect(mentionsMask(value)).toBe(expected);
-    // Both hand spellings it replaced: a string's own `includes`, and the JSON substring.
     expect(mentionsMask(value)).toBe((JSON.stringify(value) ?? '').includes('***'));
     if (typeof value === 'string') expect(mentionsMask(value)).toBe(value.includes('***'));
   });
@@ -1818,10 +1592,8 @@ describe(
       const opening = `${OPENER}${service}:`;
       expect(mentionsDynamicReferenceTo(text, service)).toBe(text.includes(opening));
       expect(opensDynamicReferenceTo(text, service)).toBe(text.startsWith(opening));
-      // scrub's per-service count: `leaf.split(opening).length - 1`.
       expect(countDynamicReferenceOpenings(text, service)).toBe(text.split(opening).length - 1);
     }
-    // import's opener count: the indexOf loop.
     let count = 0;
     for (let from = 0; ; ) {
       const at = text.indexOf(OPENER, from);
@@ -1847,7 +1619,6 @@ describe(
     [7, undefined],
   ])('usableRecordedName(%j)', (value, expected) => {
     expect(usableRecordedName(value)).toBe(expected);
-    // The hand test it replaced, verbatim.
     const before =
       typeof value !== 'string' || value === '' || value === '***' || value.includes('{{resolve:')
         ? undefined

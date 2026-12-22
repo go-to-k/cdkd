@@ -35,7 +35,6 @@ import {
   unappliedS3BackupModeDestination,
 } from './shared.js';
 
-/** The create-only source properties, which no Firehose update call can change. */
 const CREATE_ONLY_SOURCE_KEYS = [
   'DeliveryStreamType',
   'KinesisStreamSourceConfiguration',
@@ -43,122 +42,6 @@ const CREATE_ONLY_SOURCE_KEYS = [
   'DirectPutSourceConfiguration',
 ] as const;
 
-/**
- * Apply in-place updates to a Firehose delivery stream via the per-shape
- * AWS APIs (#477):
- *
- *   - **Tags** (`TagDeliveryStream` / `UntagDeliveryStream`) — always
- *     supported; runs first since it is destination-independent.
- *   - **`ExtendedS3DestinationConfiguration`** (`UpdateDestination` with
- *     an `ExtendedS3DestinationUpdate` payload) — recovers
- *     `CurrentDeliveryStreamVersionId` + `DestinationId` from a
- *     `DescribeDeliveryStream` call, then applies the diff. Only fires
- *     when the destination shape actually differs.
- *
- *   - `RedshiftDestinationConfiguration` (#549) — same flow as
- *     ExtendedS3: `DescribeDeliveryStream` recovers VersionId +
- *     DestinationId, then `UpdateDestinationCommand` issues the
- *     diff with a `RedshiftDestinationUpdate` payload produced by
- *     {@link mapRedshiftConfigToUpdate}. Handles `CopyCommand`,
- *     `RetryOptions`, `S3Configuration` → `S3Update`,
- *     `S3BackupConfiguration` → `S3BackupUpdate`,
- *     `ProcessingConfiguration`, `S3BackupMode`,
- *     `CloudWatchLoggingOptions`, `Username` / `Password` /
- *     `RoleARN` / `ClusterJDBCURL`.
- *
- *   - `SplunkDestinationConfiguration` (#549) — same flow as
- *     Redshift: `DescribeDeliveryStream` recovers VersionId +
- *     DestinationId, then `UpdateDestinationCommand` issues the
- *     diff with a `SplunkDestinationUpdate` payload produced by
- *     {@link mapSplunkConfigToUpdate}. Handles `HECEndpoint`,
- *     `HECEndpointType`, `HECToken`,
- *     `HECAcknowledgmentTimeoutInSeconds`, `RetryOptions`,
- *     `S3BackupMode`, `S3Configuration` → `S3Update`,
- *     `ProcessingConfiguration`, `CloudWatchLoggingOptions`,
- *     `BufferingHints`, `SecretsManagerConfiguration`. Splunk has
- *     no S3 backup destination shape (no `S3BackupConfiguration`
- *     field) — unlike Redshift / ExtendedS3.
- *
- *   - `AmazonopensearchserviceDestinationConfiguration` (#549) —
- *     `AmazonopensearchserviceDestinationUpdate` payload produced
- *     by {@link mapAmazonopensearchserviceConfigToUpdate}. Handles
- *     `RoleARN`, `DomainARN`, `ClusterEndpoint`, `IndexName`,
- *     `TypeName`, `IndexRotationPeriod`, `BufferingHints`,
- *     `RetryOptions`, `S3Configuration` → `S3Update`,
- *     `ProcessingConfiguration`, `CloudWatchLoggingOptions`,
- *     `DocumentIdOptions`. `VpcConfiguration` has no Update member;
- *     it is create-only in the CloudFormation schema, so the diff
- *     plans a replacement for a change there.
- *
- *   - `AmazonOpenSearchServerlessDestinationConfiguration` (#549) —
- *     `AmazonOpenSearchServerlessDestinationUpdate` payload
- *     produced by {@link mapAmazonOpenSearchServerlessConfigToUpdate}.
- *     Simpler than the service variant — `RoleARN`,
- *     `CollectionEndpoint`, `IndexName`, `BufferingHints`,
- *     `RetryOptions`, `S3Configuration` → `S3Update`,
- *     `ProcessingConfiguration`, `CloudWatchLoggingOptions`.
- *
- *   - `S3BackupMode` on the three OpenSearch / Elasticsearch
- *     destinations has no Update member: a change is not sent, as
- *     CloudFormation does, and is warned (#5386,
- *     {@link warnUnappliedS3BackupMode}).
- *
- *   - `HttpEndpointDestinationConfiguration` (#549) —
- *     `HttpEndpointDestinationUpdate` payload produced by
- *     {@link mapHttpEndpointConfigToUpdate}. Handles
- *     `EndpointConfiguration`, `BufferingHints`,
- *     `CloudWatchLoggingOptions`, `RequestConfiguration`,
- *     `ProcessingConfiguration`, `RoleARN`, `RetryOptions`,
- *     `S3BackupMode`, `S3Configuration` → `S3Update`,
- *     `SecretsManagerConfiguration`.
- *
- *   - `ElasticsearchDestinationConfiguration` (#549) —
- *     `ElasticsearchDestinationUpdate` payload produced by
- *     {@link mapElasticsearchConfigToUpdate}. Legacy variant of
- *     `Amazonopensearchservice*`; same field shape sans
- *     `VpcConfiguration` (also create-only, so replaced).
- *
- *   - `IcebergDestinationConfiguration` (#549) —
- *     `IcebergDestinationUpdate` payload produced by
- *     {@link mapIcebergConfigToUpdate}. Handles
- *     `DestinationTableConfigurationList`,
- *     `SchemaEvolutionConfiguration`,
- *     `TableCreationConfiguration`, `BufferingHints`,
- *     `CloudWatchLoggingOptions`, `ProcessingConfiguration`,
- *     `s3BackupMode` (CloudFormation's spelling), `RetryOptions`,
- *     `RoleARN`, `AppendOnly`, `S3Configuration`; never the create-only
- *     `CatalogConfiguration`. **Quirk**: the
- *     SDK Update shape's S3 field is named `S3Configuration` (full
- *     `S3DestinationConfiguration` shape), NOT `S3Update` — unlike
- *     every other destination type. The reverse-mapper forwards it
- *     verbatim without renaming.
- *
- *   - `SnowflakeDestinationConfiguration` (#549) —
- *     `SnowflakeDestinationUpdate` payload produced by
- *     {@link mapSnowflakeConfigToUpdate}. Handles many connector
- *     credentials (`AccountUrl` / `PrivateKey` / `KeyPassphrase` /
- *     `User` / `Database` / `Schema` / `Table` /
- *     `SnowflakeRoleConfiguration`) plus the standard suite
- *     (`DataLoadingOption`, `MetaDataColumnName`,
- *     `ContentColumnName`, `CloudWatchLoggingOptions`,
- *     `ProcessingConfiguration`, `RoleARN`, `RetryOptions`,
- *     `S3BackupMode`, `S3Configuration` → `S3Update`,
- *     `SecretsManagerConfiguration`, `BufferingHints`).
- *
- *   - **`DeliveryStreamEncryptionConfigurationInput`** (#5357) —
- *     `StartDeliveryStreamEncryption` / `StopDeliveryStreamEncryption`,
- *     waiting for the asynchronous transition; see
- *     {@link applyEncryptionUpdate}. Runs after the destination update.
- *
- *   - The legacy `S3DestinationConfiguration` (#5439) —
- *     `S3DestinationUpdate` payload produced by
- *     {@link mapS3ConfigToUpdate}; see {@link applyS3DestinationUpdate}.
- *
- * Destination-type SWITCHES (e.g. ExtendedS3 → Redshift) are refused with
- * `ResourceUpdateNotSupportedError` so the caller can `cdkd deploy
- * --replace`, except ExtendedS3 ↔ S3, which updates in place
- * ({@link isS3ShapeSwitch}, #7538).
- */
 export async function update(
   this: FirehoseProvider,
   logicalId: string,
@@ -168,10 +51,8 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#2613: the physical id is the delivery stream NAME, so a client in another region
-  // than the state record would retag and update a same-named stream cdkd does not manage.
-  // Outside the try, ahead of `applyUpdate`'s first call. Refuse before any call; the client's
-  // region is resolved only when there is one to compare with.
+  // The physical id is only the stream NAME: assert the region before any call, or a same-named
+  // stream elsewhere is changed.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -190,10 +71,8 @@ export async function update(
       context
     );
   } catch (error) {
-    // Pass through every cdkd-typed error untouched: the destination-switch
-    // guard below raises ResourceUpdateNotSupportedError, which the deploy
-    // engine matches BY CLASS to fall back to replacement, and an inner
-    // ProvisioningError already carries better context than a re-wrap.
+    // Rethrow cdkd errors unwrapped: the deploy engine matches ResourceUpdateNotSupportedError by
+    // class to replace.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -222,8 +101,8 @@ export async function applyUpdate(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Firehose delivery stream ${logicalId}: ${physicalId}`);
 
-  // UpdateDestination keeps an omitted member. Only a drift revert clears one: a deploy or a
-  // rollback keeps it, as CloudFormation does. Only the extended S3 shape can send every member.
+  // UpdateDestination keeps omitted members; only a drift revert clears them (deploy/rollback
+  // keep, like CloudFormation).
   const reverting = context?.desiredFromAwsReadback === true;
   const previousProperties = reverting ? underReportedKeys(resourceType, previous) : previous;
   const properties = reverting
@@ -234,16 +113,10 @@ export async function applyUpdate(
       )
     : requested;
 
-  // Like the destination checks below, refused before any mutating call.
   const desiredEncryption = readEncryptionInput(
     properties[ENCRYPTION_KEY],
     context?.desiredFromAwsReadback === true
   );
-  // go-to-k/cdkd#5380: an earlier update's Start / Stop that did not finish
-  // left the key unsettled, so the stream may hold either block although the
-  // template and the record agree. `applyEncryptionUpdate` reads the stream
-  // and sends only what it lacks. An unusable block is not forced: it was
-  // never sent, and refusing it now would fail a deploy that sent nothing.
   const encryptionChanged =
     !sameEncryptionInput(
       properties[ENCRYPTION_KEY],
@@ -257,8 +130,6 @@ export async function applyUpdate(
     const message =
       `${ENCRYPTION_KEY} of Firehose delivery stream ${logicalId} is not an object with a ` +
       `string KeyType (and a string KeyARN, if any)`;
-    // A state record has no template-side remedy: leave the stream's
-    // encryption as it is and record the previous block (issue #3141).
     if (context?.replayingState !== true) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -273,20 +144,13 @@ export async function applyUpdate(
     encryptionSkipped = true;
   }
 
-  // Validate destination shape BEFORE issuing any mutating call so a
-  // Tags+rejected-destination combined diff does not write Tags then
-  // throw — otherwise AWS would carry new tags while cdkd state was
-  // never updated (m1 in PR review).
+  // Validate the destination before ANY mutating call, or a rejected update leaves tags changed in
+  // AWS but not in state.
   const destKey = this.findDestinationKey(properties);
   const prevDestKey = this.findDestinationKey(previousProperties);
 
-  // go-to-k/cdkd#7538: a template that removes the stream's only destination
-  // block fails on CloudFormation before any change ("At least one
-  // destination or source configuration update must be provided", real
-  // CloudFormation A/B on ExtendedS3 and S3, 2026-12-03; the stream kept its
-  // destination). cdkd would send an empty UpdateDestination, which Firehose
-  // accepts as a no-op (measured: version unchanged), and record a stream
-  // with no destination. The template path refuses it before any call.
+  // CloudFormation refuses removing the only destination; Firehose silently accepts the empty
+  // UpdateDestination, so refuse here.
   // cfn-verdict: firehose-only-destination-removal (dated in scripts/cfn-verdicts.ts, #8006)
   if (
     destKey === undefined &&
@@ -306,11 +170,9 @@ export async function applyUpdate(
     );
   }
 
+  // Refuse destination-type switches, as CloudFormation does for those measured, except between
+  // the two S3 shapes, which update in place.
   // cfn-verdict: firehose-destination-type-switch (dated in scripts/cfn-verdicts.ts, #8006)
-  // A destination-type switch is refused (CloudFormation refuses the ones it
-  // was measured on: "Changing the destination type to or from HttpEndpoint
-  // is not supported at this time"), except between the two S3 shapes
-  // (go-to-k/cdkd#7538, isS3ShapeSwitch).
   if (destKey && prevDestKey && destKey !== prevDestKey && !isS3ShapeSwitch(destKey, prevDestKey)) {
     throw new ResourceUpdateNotSupportedError(
       resourceType,
@@ -319,11 +181,8 @@ export async function applyUpdate(
     );
   }
 
-  // go-to-k/cdkd#8603: the source is create-only and UpdateDestination has no
-  // member for it, so a changed source never reached AWS while the record took
-  // the new one. Refuse with the class `--replace` replaces on, as
-  // CloudFormation replaces the stream. Template path only: a replayed or read-back bag
-  // carries what an earlier deploy recorded, which no update can apply either.
+  // Source is create-only (no UpdateDestination member); refuse so --replace applies.
+  // Replayed/readback bags are exempt.
   if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
     const changedSource = CREATE_ONLY_SOURCE_KEYS.find(
       (key) => !isDeepStrictEqual(properties[key], previousProperties[key])
@@ -337,21 +196,11 @@ export async function applyUpdate(
     }
   }
 
-  // Every destination key findDestinationKey returns has an in-place
-  // UpdateDestination branch below.
   const activeDest = destKey ?? prevDestKey;
 
-  // Now that destination validity is established, apply Tags
-  // (TagDeliveryStream / UntagDeliveryStream is independent of
-  // destination type but must not run BEFORE the rejection branches —
-  // otherwise a partial AWS write strands tags on a stream whose
-  // destination diff was rejected).
   const nextTagsOk = isReadableTagList(properties['Tags']);
   const prevTagsOk = isReadableTagList(previousProperties['Tags']);
   if (!nextTagsOk || !prevTagsOk) {
-    // Names the side only, never record content. A recorded value holding a
-    // dynamic reference or its mask must not be answered with "write the
-    // value into state.json"; `[]` removes nothing and re-applies the tags.
     const recordedSecret = !prevTagsOk && holdsSecretDerivedEntry(previousProperties['Tags']);
     throw markNonRetryable(
       new ProvisioningError(
@@ -375,7 +224,6 @@ export async function applyUpdate(
 
   if (activeDest === 'ExtendedS3DestinationConfiguration') {
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
-    // On an S3-shape switch the previous side is the other shape's block.
     const prevDest = (previousProperties[prevDestKey ?? activeDest] ?? {}) as Record<
       string,
       unknown
@@ -387,7 +235,6 @@ export async function applyUpdate(
 
   if (activeDest === 'S3DestinationConfiguration') {
     const nextDest = (properties[activeDest] ?? {}) as Record<string, unknown>;
-    // On an S3-shape switch the previous side is the other shape's block.
     const prevDest = (previousProperties[prevDestKey ?? activeDest] ?? {}) as Record<
       string,
       unknown
@@ -396,7 +243,6 @@ export async function applyUpdate(
       await this.applyS3DestinationUpdate(logicalId, physicalId, nextDest);
     }
     if (prevDestKey === 'ExtendedS3DestinationConfiguration') {
-      // A block declared disabled (`{ Enabled: false }`) has no effect to keep.
       const kept = Object.keys(prevDest).filter((key) => {
         const value = prevDest[key];
         const disabled =
@@ -470,9 +316,8 @@ export async function applyUpdate(
   }
 
   if (activeDest === 'SnowflakeDestinationConfiguration') {
-    // go-to-k/cdkd#8458: a revert's bags are a read, which never holds a
-    // credential, plus recorded subtrees, which may: none is sent, and the
-    // update merges into the stored destination (`firehose/snowflake.ts`).
+    // Never send Snowflake credentials on a revert: recorded subtrees may hold them; the update
+    // merges into the stored destination.
     const [next, prev] =
       context?.desiredFromAwsReadback === true
         ? [withoutSnowflakeCredentials(properties), withoutSnowflakeCredentials(previousProperties)]
@@ -495,13 +340,9 @@ export async function applyUpdate(
     );
   }
 
-  // Pull current AWS state for the result envelope.
   const description = await this.getClient().send(
     new DescribeDeliveryStreamCommand({ DeliveryStreamName: physicalId })
   );
-  // go-to-k/cdkd#5386: named after the last call that could fail, so a
-  // failed update (and its retry) never prints it, and confirmed against
-  // this same read rather than a second one.
   this.warnUnappliedS3BackupMode(
     logicalId,
     properties,
@@ -517,8 +358,8 @@ export async function applyUpdate(
   return {
     physicalId,
     wasReplaced: false,
-    // No `attributes` without the ARN: the map REPLACES the record, so `{}`
-    // would erase the recorded `Arn` (go-to-k/cdkd#7009).
+    // Omit `attributes` without an ARN: the map REPLACES the record, so {} would erase the
+    // recorded Arn.
     ...(desc?.DeliveryStreamARN !== undefined && { attributes: { Arn: desc.DeliveryStreamARN } }),
     ...(encryptionSkipped && {
       effectiveProperties: this.withRecordedEncryption(
@@ -530,7 +371,6 @@ export async function applyUpdate(
   };
 }
 
-/** The members `S3DestinationConfiguration` has (CloudFormation schema). */
 const S3_SHAPE_MEMBERS: ReadonlySet<string> = new Set([
   'BucketARN',
   'BufferingHints',
@@ -548,35 +388,16 @@ const S3_SHAPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * go-to-k/cdkd#7538: whether a destination switch is between the legacy
- * `S3DestinationConfiguration` and `ExtendedS3DestinationConfiguration`.
- * CloudFormation updates either switch in place (real CloudFormation A/B:
- * `UPDATE_COMPLETE`, same stream), and Firehose holds both as one S3
- * destination (`DescribeDeliveryStream` lists an `S3DestinationDescription`
- * and an `ExtendedS3DestinationDescription` for a stream created with either
- * shape). `UpdateDestination` takes the NEW shape's update on either stream
- * (measured us-east-1: `S3DestinationUpdate` on an ExtendedS3-created stream
- * and `ExtendedS3DestinationUpdate` on an S3-created one each applied in
- * place, stream ARN and `CreateTimestamp` unchanged), so `update()` diffs the
- * new block against the old shape's and sends the new shape's update. A member
- * only the extended shape has, left out by a switch to the legacy shape, is
- * not sent and so stays live, as on any removed member (#1160); `update()`
- * warns naming each one, since the legacy shape cannot clear it.
+ * UpdateDestination takes the NEW S3 shape's update on either stream; extended-only members stay
+ * live on a switch to legacy.
  */
 export function isS3ShapeSwitch(destKey: string, prevDestKey: string): boolean {
   return destKey !== prevDestKey && S3_SHAPES.has(destKey) && S3_SHAPES.has(prevDestKey);
 }
 
 /**
- * Warn that the `S3BackupMode` change {@link unappliedS3BackupModeDestination}
- * found was not applied (go-to-k/cdkd#5386), unless the live stream already
- * holds the declared mode. The state records the declared value, never
- * applied, so a template-to-state difference alone also fires on a rollback
- * revert, on a template reverted to what AWS holds, and on a mode declared at
- * the value AWS already has. `live` is the update's own closing
- * `DescribeDeliveryStream` answer. When it does not report the destination's
- * mode, the warning is kept: it cannot be confirmed either way, and the
- * update itself has succeeded.
+ * Check the live mode: state records the never-applied value, so a state diff alone also fires on
+ * reverts.
  */
 export function warnUnappliedS3BackupMode(
   this: FirehoseProvider,
@@ -604,11 +425,8 @@ export function warnUnappliedS3BackupMode(
 }
 
 /**
- * The desired bag with the encryption block an update SKIPPED replaced by
- * what the stream holds: an absent previous drops the key, and a present one
- * records the live reading, in the shape `readCurrentState` emits. The
- * recorded previous is never trusted as-is: on a rollback it can be a block a
- * failed update never applied.
+ * Never trust the recorded previous block: on rollback it may be one a failed update never
+ * applied.
  */
 export function withRecordedEncryption(
   this: FirehoseProvider,
@@ -621,16 +439,6 @@ export function withRecordedEncryption(
   return { ...rest, [ENCRYPTION_KEY]: liveEncryptionAsCfn(live) };
 }
 
-/**
- * Recover `CurrentDeliveryStreamVersionId` + `DestinationId` from
- * `DescribeDeliveryStream` and issue `UpdateDestination` with the new
- * ExtendedS3 shape. The reverse-mapper at
- * {@link mapExtendedS3ConfigToUpdate} produces the
- * `ExtendedS3DestinationUpdate` payload (CFn property names →
- * SDK camelCase, omitting `Prefix` / `BufferingHints` / etc. when the
- * source is undefined), which keeps a removed sub-field live as
- * CloudFormation does (#1160).
- */
 export async function applyExtendedS3DestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -666,15 +474,6 @@ export async function applyExtendedS3DestinationUpdate(
   );
 }
 
-/**
- * The legacy `S3DestinationConfiguration` (go-to-k/cdkd#5439):
- * `UpdateDestination` with an `S3DestinationUpdate` payload from
- * {@link mapS3ConfigToUpdate}, as CloudFormation does. Measured in
- * us-east-1: a change set changing `BufferingHints` / `Prefix` /
- * `CompressionFormat` planned `Replacement: False` and kept the stream ARN,
- * and one removing `Prefix` and `BufferingHints` beside a sibling change
- * kept both live values, so a removed sub-field is not sent (#1160).
- */
 export async function applyS3DestinationUpdate(
   this: FirehoseProvider,
   logicalId: string,
@@ -705,15 +504,6 @@ export async function applyS3DestinationUpdate(
   );
 }
 
-/**
- * Diff and apply changes to a Firehose delivery stream's Tags via the
- * `TagDeliveryStream` / `UntagDeliveryStream` AWS APIs.
- *
- * Tags shape is `[{Key, Value}]`. Removed keys go through
- * `UntagDeliveryStream` (key-only); added / modified entries go through
- * `TagDeliveryStream` (full {Key, Value}). No-op when before/after JSON
- * is identical.
- */
 export async function applyTagsDiff(
   this: FirehoseProvider,
   physicalId: string,
@@ -722,7 +512,6 @@ export async function applyTagsDiff(
 ): Promise<void> {
   if (JSON.stringify(next ?? []) === JSON.stringify(prev ?? [])) return;
   type CfnTag = { Key?: string; Value?: string };
-  // Both sides were validated by the caller: absent reads as the empty list.
   const nextEntries = (next ?? []) as CfnTag[];
   const prevEntries = (prev ?? []) as CfnTag[];
   const nextByKey = new Map<string, CfnTag>();

@@ -37,59 +37,16 @@ import {
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
-/**
- * The rollback replay of a `NoEcho` leaf (go-to-k/cdkd#4043, Phase C, design
- * section 4.4).
- *
- * Since schema v11 a record holds a `NoEcho` parameter's value (or a declared
- * `NoEcho` attribute's, read through `Fn::GetAtt`) only as `***`, at the
- * coordinates its `noEchoLeaves` names. A revert replays that record to
- * `provider.update()`, and neither the journal nor an out-of-process `cdkd
- * rollback` holds the value. So the replay asks AWS: the leaf is left exactly
- * as AWS holds it, which is the one value the replay can send without guessing.
- *
- * - The resource is read ONCE, routed by the LIVE record (type and
- *   `provisionedBy`), and handed that record with every marked coordinate
- *   masked, so a provider echoing the bag it was handed for a field AWS does
- *   not return reports `***`, which is never substituted.
- * - A value that is absent, itself carries the mask, or sits under a list the
- *   readback reordered with no identity field to pair it, is NOT READABLE: the
- *   op refuses with `ROLLBACK_REDACTED_BASELINE` and sends nothing. So does a
- *   resource with no readback, and a read that fails or outlives its cap.
- * - Each substituted value becomes a mask-only needle of the op's bag (the
- *   persisted record and every printed line) AND a log-only one (no length
- *   floor, every printed spelling, a number included), so the record and the
- *   op's lines and events mask it.
- *
- * A consequence the design accepts: a `NoEcho` parameter change the reverted
- * op made is NOT reverted. The next deploy with the old value restores it.
- */
-
 const SECRETS_MANAGER_SECRET_TYPE = 'AWS::SecretsManager::Secret';
 
-/** How long one readback may take before the op refuses as `read-failed`. */
 export const NOECHO_REPLAY_READBACK_TIMEOUT_MS = 30_000;
 
-/** What {@link substituteMarkedNoEchoLeaves} returns. */
 export interface NoEchoReplaySubstitution {
-  /** The desired bag with AWS's value at every marked coordinate it masked. */
   readonly desired: Record<string, unknown> | undefined;
-  /**
-   * Put the same value at the corresponding coordinates of the OTHER side of the diff
-   * (`previousProperties`), where that side holds the mask, so a patch
-   * provider sees no change there and writes nothing to the leaf.
-   */
   readonly onPreviousSide: (
     bag: Record<string, unknown> | undefined
   ) => Record<string, unknown> | undefined;
-  /**
-   * Marked coordinates left holding the mask because nothing sends them: a
-   * nested stack row's revert replays the child's journal and reads none of
-   * the row's `properties` (`NestedStackProvider`'s `replayingState` arm), so
-   * its `Parameters.<P>` mask is inert and not refused.
-   */
   readonly inert: readonly NoEchoCoordinate[];
-  /** What was substituted where, for {@link maskRestoredNoEchoRecord}'s attribute arm. */
   readonly substituted: readonly SubstitutedLeaf[];
 }
 
@@ -101,7 +58,6 @@ interface FailedRead {
   readonly denied?: ReadDenial;
 }
 
-/** One value the revert put at a marked coordinate. */
 export interface SubstitutedLeaf {
   readonly coordinate: NoEchoCoordinate;
   readonly value: unknown;
@@ -121,12 +77,6 @@ function shownPaths(coordinates: readonly NoEchoCoordinate[]): string {
     .join(', ');
 }
 
-/**
- * The refusal for a marked leaf the replay could not read back. The message
- * names `cdkd` commands, so each path is shown only when plain
- * (go-to-k/cdkd#4214). No value is ever in it: the path is a template
- * property name.
- */
 function unreadableNoEchoLeafRefusal(
   logicalId: string,
   coordinates: readonly NoEchoCoordinate[],
@@ -154,12 +104,6 @@ function unreadableNoEchoLeafRefusal(
   );
 }
 
-/**
- * The refusal for a marked leaf of a resource the replay must re-CREATE
- * (reverse-replacement): there is no live resource to read the value from,
- * and the replay holds no parameters. Thrown only when EVERY mask of `props`
- * sits at a marked coordinate; any other mask keeps the general refusal.
- */
 export function refuseMarkedNoEchoRecreate(
   props: Record<string, unknown> | undefined,
   marked: readonly NoEchoCoordinate[] | undefined,
@@ -181,11 +125,6 @@ export function refuseMarkedNoEchoRecreate(
   );
 }
 
-/**
- * Does every mask `props` carries sit at (or inside) one of `marked`? A mask
- * is a whole `***` leaf, as {@link holdsMaskLeaf} reads it; one elsewhere
- * is another population's, which keeps its own refusal.
- */
 export function masksOnlyAt(
   props: Record<string, unknown>,
   marked: readonly NoEchoCoordinate[]
@@ -193,10 +132,6 @@ export function masksOnlyAt(
   return maskedLeafCoordinatesOf(props).every((c) => isMarkedCoordinate(c, marked));
 }
 
-/**
- * A readback leaf that is no value: cdkd's mask, or a service's own
- * all-asterisk placeholder (`****`), anywhere inside it.
- */
 function holdsPlaceholder(value: unknown): boolean {
   if (typeof value === 'string') return isMaskRun(value);
   if (Array.isArray(value)) return value.some(holdsPlaceholder);
@@ -223,8 +158,7 @@ function replaceAtCoordinate<T>(bag: T, coordinate: NoEchoCoordinate, value: unk
     node = next;
   }
   const last = coordinate[coordinate.length - 1]!;
-  // `defineProperty`, never `node[last] = ...`: a property literally named
-  // `__proto__` is an own key of a parsed bag (go-to-k/cdkd#2776).
+  // `defineProperty`, not assignment: `__proto__` can be an own key of a parsed bag.
   Object.defineProperty(node, last, {
     value,
     enumerable: true,
@@ -252,12 +186,8 @@ async function readLive(
     return { failure: 'not-readable' };
   }
   if (readCurrentState === undefined) return { failure: 'not-readable' };
-  // The live record masked at every marked coordinate: in process it may
-  // still hold the failed deploy's resolved value, and an echoing provider
-  // must not hand that back as what AWS holds.
-  // Masked by index AND through the identity pairing the substitution reads
-  // by, so a list the failed deploy reordered cannot hand back an unmasked
-  // element (the whole list is masked where nothing pairs).
+  // Mask the live record (by index and identity pairing): it may hold the resolved value, and an
+  // echoing provider must not return it.
   const handed = maskReadbackAtCoordinates(
     maskAtCoordinates(live.properties ?? {}, [...marked, ...(noEchoLeavesOf(live) ?? [])]),
     baseline.properties,
@@ -265,9 +195,8 @@ async function readLive(
     baseline.resourceType
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
-  // go-to-k/cdkd#7269: a throttle is re-asked inside the deadline, never the
-  // refusal at once; the retry prints nothing (the error could echo the value)
-  // and stops when the deadline passes.
+  // Throttles retry inside the deadline; the retry prints nothing, since the error could echo the
+  // value.
   const done = new AbortController();
   try {
     const result = await Promise.race([
@@ -288,8 +217,7 @@ async function readLive(
     }
     return { live: underDeclaredKeys(live.resourceType, baseline.properties, result) };
   } catch (error) {
-    // The error is dropped, never printed: its message could echo the value.
-    // Only an access denial's identifier-shaped action and class are kept.
+    // Never print the error: its message could echo the value.
     const denied = readDenialOf(error);
     return { failure: 'read-failed', ...(denied !== undefined && { denied }) };
   } finally {
@@ -298,42 +226,20 @@ async function readLive(
   }
 }
 
-/**
- * Substitute AWS's value at every coordinate of `desired` that `baseline`
- * marks and that holds the mask. See the module doc. Throws
- * `ROLLBACK_REDACTED_BASELINE` for a leaf it cannot read; returns `desired`
- * unchanged when no marked coordinate holds the mask.
- */
 export async function substituteMarkedNoEchoLeaves(input: {
   desired: Record<string, unknown> | undefined;
-  /** The record the replay restores TO: its `noEchoLeaves` and list pairing. */
   baseline: ResourceState;
-  /** The record of the resource as it is now: routing, and the bag handed. */
   live: ResourceState;
   logicalId: string;
   ctx: RollbackExecutorContext;
   secrets: RecordedSecretValues;
-  /**
-   * The routing of the arm's `update()`: the hint it asked with and the route
-   * the registry RETURNED (a pre-v7 record has no hint, and a provider-less
-   * type routes to Cloud Control anyway). Either naming Cloud Control rules
-   * out the nested row's inert arm.
-   */
   routedVia: readonly (string | undefined)[];
-  /** The stack the op belongs to: a public token the containment arm spares. */
   stackName: string;
-  /**
-   * The records the replay runs over: the inert Secrets Manager arm checks
-   * that the masked `SecretString` reads an access key's secret alone.
-   * Absent (the `--revert-failed` replay), the arm never applies and the
-   * readback refuses: fail closed.
-   */
   stateResources?: Readonly<Record<string, ResourceState>> | undefined;
 }): Promise<NoEchoReplaySubstitution> {
   const { desired, baseline, live, logicalId, ctx, secrets, routedVia, stackName } = input;
-  // The Method provider derives DELETE targets from previousProperties,
-  // even if the desired side has no NoEcho leaf to substitute. Never let a
-  // masked or ambiguous code reach the first child operation.
+  // The Method provider derives DELETE targets from previousProperties: a masked or ambiguous code
+  // must never reach the first child operation.
   const checkedResponses = (
     bag: Record<string, unknown> | undefined,
     replacing: readonly NoEchoCoordinate[] = []
@@ -367,11 +273,11 @@ export async function substituteMarkedNoEchoLeaves(input: {
     holdsMaskLeaf(valueAtCoordinate(desired, coordinate))
   );
   if (pending.length === 0) return identity;
-  // Substituting a whole list would copy the *current* set of response
-  // codes over the old one, silently keeping additions and removals.
+  // Substituting a whole list would copy the current response codes over the old ones, silently
+  // keeping additions and removals.
   checkedResponses(desired, pending);
-  // Not on a Cloud Control route, which WOULD send the row's properties:
-  // neither the record's nor the one the update is routed on.
+  // The nested row's mask is inert, but not on a Cloud Control route, which would send the row's
+  // properties.
   if (
     live.resourceType === NESTED_STACK_TYPE &&
     baseline.resourceType === NESTED_STACK_TYPE &&
@@ -380,15 +286,8 @@ export async function substituteMarkedNoEchoLeaves(input: {
   ) {
     return { ...identity, inert: pending };
   }
-  // go-to-k/cdkd#8832: a Secrets Manager secret whose whole `SecretString`
-  // is a bare `Fn::GetAtt` of an access key's secret (both records' text
-  // fingerprints equal that spelling's) and whose live and desired leaves
-  // are the mask: the allowed Description / Tags update left it unsent, and
-  // the key was not replaced (`unrestorableCredentialProducers` refuses that
-  // first). AWS cannot read it back (`DescribeSecret` omits it), so the mask
-  // is inert here, as the forward's unsent leaf was. A `NoEcho` parameter or
-  // any other source fails the spelling proof and takes the readback, which
-  // refuses. Never on a Cloud Control route, which would send it.
+  // DescribeSecret omits SecretString, so an unsent access-key-secret GetAtt is inert here; never
+  // on Cloud Control, which would send it.
   if (
     live.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
     baseline.resourceType === SECRETS_MANAGER_SECRET_TYPE &&
@@ -421,8 +320,6 @@ export async function substituteMarkedNoEchoLeaves(input: {
       path !== undefined && path.length === coordinate.length
         ? valueAtCoordinate(read.live, path)
         : undefined;
-    // `null` is no value either: AWS returning nothing there; nor is a
-    // member the read returns masked (go-to-k/cdkd#8506).
     if (
       value === undefined ||
       value === null ||
@@ -438,13 +335,7 @@ export async function substituteMarkedNoEchoLeaves(input: {
     throw unreadableNoEchoLeafRefusal(logicalId, unreadable, 'not-readable');
   let substituted: Record<string, unknown> = desired;
   for (const { coordinate, value } of values) {
-    // Every scalar leaf, at any depth: `recordLogOnlyParameterValue` spells a
-    // scalar or a list, and an object value's leaves are values too.
     for (const leaf of loggableLeavesOf(value)) recordLogOnlyParameterValue(secrets, leaf);
-    // The deploy's value arm for a NoEcho parameter: a FRESH mask-only needle
-    // AND a containment needle, so a leaf EMBEDDING the value under another
-    // name (`postgres://u:<value>@host`) is flattened whole in the restored
-    // record. The region and the stack name stay out of the containment arm.
     recordNoEchoParameterFreshValue(value, secrets, new Set([ctx.region, stackName]));
     substituted = replaceAtCoordinate(substituted, coordinate, value);
   }
@@ -477,7 +368,6 @@ export async function substituteMarkedNoEchoLeaves(input: {
   };
 }
 
-/** A value's scalar leaves, and each list whole (its joined spelling prints too). */
 function loggableLeavesOf(value: unknown): unknown[] {
   if (value === null || typeof value !== 'object') return [value];
   if (Array.isArray(value)) {
@@ -496,25 +386,12 @@ function declaredNoEchoAttributeNames(record: ResourceState): string[] {
 }
 
 /**
- * The POSITIONAL arm over a record the replay restores (go-to-k/cdkd#4043,
- * Phase C): every coordinate `baseline` marks is `***` in `properties`, and
- * every attribute it declares `NoEcho` is `***` in `attributes`, whatever the
- * value's type or length. The value arm (`redactRollbackRecord`) cannot mask a
- * number or a value under `MIN_NEEDLE_LENGTH`, and a provider's
- * `effectiveProperties` / returned attributes can carry what AWS holds. The
- * record keeps `baseline`'s `noEchoLeaves`, following a Method response to
- * its new position when the provider returned it under the same status code.
+ * Masks by position: the value arm cannot mask numbers or short values, and providers can return
+ * what AWS holds.
  */
 export function maskRestoredNoEchoRecord(
   record: ResourceState,
   baseline: ResourceState,
-  /**
-   * What the revert substituted. An attribute of the SAME NAME as a
-   * substituted coordinate's property that equals its value is masked too,
-   * whatever its type or length (the deploy's echo rule); one equal to the
-   * physical id stays, since that only names the resource. A string of needle
-   * length under another name is the value arm's.
-   */
   substituted: readonly SubstitutedLeaf[] = []
 ): ResourceState {
   const marked = noEchoLeavesOf(baseline) ?? [];
@@ -532,12 +409,6 @@ export function maskRestoredNoEchoRecord(
       attributes = replaceAtCoordinate(attributes, [name], maskWholeValue(value));
     }
   }
-  // Follow a Method response when its status code proves a move. Otherwise
-  // mask by index first. For a list that differs from the baseline's
-  // after that (a provider's `effectiveProperties` returned it in another
-  // order or shape), through the identity pairing too, which masks that whole
-  // list where nothing pairs. Decided per coordinate, so a difference
-  // elsewhere in the bag never masks a list that kept its order.
   const positioned = marked.map((coordinate) => {
     const list = coordinate.findIndex((segment) => typeof segment === 'number');
     if (list < 0 || !statusCodeKeyedListAt(baseline.resourceType, coordinate.slice(0, list)).length)
@@ -548,8 +419,8 @@ export function maskRestoredNoEchoRecord(
       coordinate,
       baseline.resourceType
     );
-    // A shorter path would mask the entire list even on a byte-identical
-    // replay. Only the reshaped-list arm below may widen a mask.
+    // A shorter path would mask the entire list even on an identical replay; only the
+    // reshaped-list arm may widen a mask.
     return target && target.length === coordinate.length ? target : coordinate;
   });
   const byIndex = maskAtCoordinates(record.properties, positioned);
@@ -566,9 +437,8 @@ export function maskRestoredNoEchoRecord(
     reshaped.length === 0
       ? byIndex
       : maskReadbackAtCoordinates(byIndex, baseline.properties, reshaped, baseline.resourceType);
-  // A list masked WHOLE (nothing paired an element) is named by its own path,
-  // so every `***` the record holds stays a coordinate it lists: drift and
-  // export read an unlisted mask as another population's.
+  // A list masked whole must be listed by its own path: drift and export read an unlisted mask as
+  // another kind.
   const widened = reshaped
     .map((coordinate) =>
       readbackPathFor(byIndex, baseline.properties, coordinate, baseline.resourceType)
@@ -588,11 +458,6 @@ export function maskRestoredNoEchoRecord(
   };
 }
 
-/**
- * Whether both records' `SecretString` text fingerprint is a bare
- * `Fn::GetAtt` of a create-only credential attribute of a resource the
- * records name as a dependency and `resources` holds as a credential type.
- */
 function readsAccessKeySecretAlone(
   baseline: ResourceState,
   live: ResourceState,
@@ -601,13 +466,11 @@ function readsAccessKeySecretAlone(
 ): boolean {
   if (resources === undefined) return false;
   const before = maskedPropertyFingerprintsOf(baseline).get('SecretString');
-  // The live record the automatic rollback holds in memory has none yet (the
-  // save writes it); a saved one (`cdkd rollback`) must carry a match.
+  // The in-memory live record has no fingerprint yet (the save writes it); a saved one must carry
+  // a match.
   const after = maskedPropertyFingerprintsOf(live).get('SecretString');
   if (before === undefined) return false;
   if (after === undefined ? !liveInMemory : before !== after) return false;
-  // The producer must be a dependency of BOTH records: a live record with no
-  // fingerprint proves its source only through its own dependency.
   const liveDependencies = Array.isArray(live.dependencies) ? live.dependencies : [];
   const producers = (Array.isArray(baseline.dependencies) ? baseline.dependencies : []).filter(
     (producer) => liveDependencies.includes(producer)
