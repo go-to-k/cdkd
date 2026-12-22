@@ -2,6 +2,7 @@ import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { stackInstanceIdCarriedFrom, type ResourceState, type StackState } from '../types/state.js';
 import { defineOwnKey, hasOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
+import { dropHeldSuperseded } from '../deployment/superseded-resources.js';
 import { retiredNameGenerationsAfter, withNameGenerationReached } from './name-generation.js';
 
 export interface LogicalIdRename {
@@ -240,11 +241,14 @@ export function removeMovedRecords(state: StackState, moves: readonly LogicalIdM
     }
     defineOwnKey(resources, logicalId, withoutDependencies(record, leavingIds));
   }
-  const { skippedOutputs: _dropped, ...rest } = state;
+  // Left behind, the entry would make this stack's next deploy delete the destination's resource.
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources);
+  const { skippedOutputs: _dropped, ...rest } = carried;
   void _dropped;
   return {
     ...rest,
-    ...stackInstanceIdCarriedFrom(state),
+    ...stackInstanceIdCarriedFrom(carried),
     resources,
     ...retiredNameGenerationsAfter(state, leaving),
     ...(Array.isArray(state.orphans) && {

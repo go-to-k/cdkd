@@ -37,6 +37,7 @@ import {
   type StackState,
 } from '../../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
+import { dropHeldSuperseded } from '../../../deployment/superseded-resources.js';
 import { stackShown } from './overrides.js';
 import type { ImportRow } from './types.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
@@ -647,7 +648,7 @@ export function buildStackState(
     // State schema v13: the stack's lifetime id travels with its record; a
     // record built from nothing gets the one its caller resolves before the
     // save (`stackInstanceIdForFirstWrite`).
-    ...(existingState ? stackInstanceIdCarriedFrom(existingState) : {}),
+    ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState)) : {}),
     // The cross-stack reads travel too (go-to-k/cdkd#6400): `state.imports` is
     // what the destroy-time strong-reference scan refuses a producer destroy
     // on, and a resource this import keeps or re-imports still makes the reads
@@ -739,4 +740,14 @@ export function importedNameGenerationFields(
   } catch {
     return reachedField(retiredReached);
   }
+}
+
+/**
+ * Against `state`'s own records only: an IMPORTED record's properties are not resolved yet, so they
+ * cannot tell two resources of one id apart.
+ */
+export function withoutHeld(state: StackState): StackState {
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources ?? {});
+  return carried;
 }

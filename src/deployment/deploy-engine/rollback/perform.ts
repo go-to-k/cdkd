@@ -38,6 +38,7 @@ import {
 } from '../../rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
 import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
+import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
@@ -215,7 +216,10 @@ async function performRollbackBody(
   const inlinePolicyWriters = new RollbackInlinePolicyWriters();
   // go-to-k/cdkd#6120: one cleanup queue for the unsettled revert and the
   // completed-op replay, so an id a revert moved off is deleted after both.
-  const cleanup = segmentCleanupOptions(true, supersededHost);
+  // Over the loaded state: the caller's save carries its entries.
+  // Before the replay moves the records that hold those copies.
+  dropHeldSuperseded(previousState, stateResources);
+  const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
   // Issue #3754: a nested-stack row reverted here replays its child's
   // journal segments for THIS run, which `NestedStackProvider` reads from
   // the scope, and reports back into it.

@@ -356,6 +356,26 @@ export function removeSuperseded(
 }
 
 /**
+ * Every writer that removes a record, or points it at another resource, calls this first: an entry
+ * only hidden while a record holds it comes back, and a deploy then deletes whatever took the name.
+ */
+export function dropHeldSuperseded(
+  host: Pick<StackState, 'supersededResources'>,
+  resources: Record<string, ResourceState>
+): void {
+  for (const entry of supersededResourcesOf(host)) {
+    if (isSupersededHeldBySameType(entry, resources)) removeSuperseded(host, entry);
+  }
+}
+
+export function recordsToReplay(
+  state: Pick<StackState, 'resources' | 'supersededResources'>
+): Record<string, ResourceState> {
+  dropHeldSuperseded(state, state.resources);
+  return { ...state.resources };
+}
+
+/**
  * go-to-k/cdkd#5064: a rollback save's `supersededResources`: the state's own
  * entries, plus the new resources a renamed reversal's deferred delete has yet
  * to remove (`pending`).
@@ -367,16 +387,19 @@ export function removeSuperseded(
  * reader it awaits a delete. It is the whole field: a save spreading the old
  * state must leave the old field out (`withoutSuperseded`), or an empty
  * answer keeps what the rollback took back.
+ *
+ * MUTATES `base` and `pending`: every later save of the same run starts from them again.
  */
 export function supersededAfterRollback(
   base: Pick<StackState, 'supersededResources'>,
   pending: Pick<StackState, 'supersededResources'>,
   resources: Record<string, ResourceState>
 ): Pick<StackState, 'supersededResources'> {
+  dropHeldSuperseded(base, resources);
+  // An older segment can take back the very name a newer one's failed delete recorded.
+  dropHeldSuperseded(pending, resources);
   const added = Array.isArray(pending.supersededResources) ? pending.supersededResources : [];
-  const own = ownNotPending(base, added).filter(
-    (entry) => !isSupersededResourceRecord(entry) || !isSupersededHeldBySameType(entry, resources)
-  );
+  const own = ownNotPending(base, added);
   const all = [...own, ...added];
   return all.length > 0 ? { supersededResources: all } : {};
 }
