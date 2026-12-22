@@ -41,7 +41,10 @@ import {
   renderCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
 import { isPinnedToCcApi } from '../routing.js';
-import { isCertainReplacement } from '../../../analyzer/replacement-certainty.js';
+import {
+  isCertainReplacement,
+  isPlainTemplateDiffRow,
+} from '../../../analyzer/replacement-certainty.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
 import {
@@ -385,18 +388,8 @@ export async function refuseUnsafePlan(
 }
 
 /**
- * go-to-k/cdkd#7963: the stateful guard (`refuseStatefulPropertyReplacement`)
- * over every replacement the plan already knows is certain: a `Type` change, a
- * replacing property change that is no ceiling (`isCertainReplacement`), or a
- * prefix rename, as `provision-update.ts` decides `propertyDrivenReplacement`,
- * or a reference reading a renamed resource's name (go-to-k/cdkd#8687).
- * Exempt as at the resource: `UpdateReplacePolicy: Retain`, and the `exempt`
- * ids (flag targets checked elsewhere). A record with accepted create-only
- * drops is left to the resource, where #2790 refuses it first. A replacement that reads a stored
- * secret reference against a plain template value is left to the resource,
- * where the deploy repairs it without sending (go-to-k/cdkd#7037). A ceiling
- * settled at run time still meets the guard there. Reads state only; returns
- * the refusal messages, so `cdkd diff` can print them as warnings.
+ * The stateful guard (`refuseStatefulPropertyReplacement`) over every replacement the plan can
+ * prove. Any other is left to the resource, where the deploy may settle it as unchanged.
  */
 export function findStatefulTemplateReplacementRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
@@ -426,15 +419,17 @@ export function findStatefulTemplateReplacementRefusals(input: {
     if (acceptedCreateOnlyDropsOf(record).size > 0) continue;
     const typeChanged = record.resourceType !== change.resourceType;
     const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
-    // One settled row is enough: the resource's guard refuses whatever the others resolve to.
-    const settled = replacing.some(
+    // One proven row is enough: the resource's guard refuses whatever the others resolve to.
+    const proven = replacing.filter(
       (pc) =>
         isNameDerivedPropagatedReplacement(pc, logicalId, input) ||
-        (isCertainReplacement(pc) && !planCannotSettle(pc))
+        (isPlainTemplateDiffRow(pc) && !planCannotSettle(pc))
     );
-    // The deploy may still settle an unreadable value as unchanged, with no replacement at all.
-    const renamed = change.prefixRename !== undefined && !replacing.some(planCannotSettle);
-    if (!typeChanged && !settled && !renamed) continue;
+    // Without one, the deploy may still settle an unreadable value as unchanged.
+    const certain =
+      (change.prefixRename !== undefined || replacing.some(isCertainReplacement)) &&
+      !replacing.some(planCannotSettle);
+    if (!typeChanged && proven.length === 0 && !certain) continue;
     try {
       refuseStatefulPropertyReplacement(
         {
@@ -450,6 +445,9 @@ export function findStatefulTemplateReplacementRefusals(input: {
           oldResourceType: record.resourceType,
           resourceType: change.resourceType,
           typeChanged,
+          ...(proven.length > 0 && {
+            pending: new Set(replacing.filter((pc) => !proven.includes(pc))),
+          }),
         }
       );
     } catch (error) {

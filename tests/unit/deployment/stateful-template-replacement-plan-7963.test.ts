@@ -306,6 +306,8 @@ type Shape =
   | 'masked-span-new'
   | 'reference-new'
   | 'intrinsic-new'
+  | 'known-after-deploy'
+  | 'masked-expression'
   | 'no-replacement';
 
 const SHAPES: readonly Shape[] = [
@@ -320,10 +322,18 @@ const SHAPES: readonly Shape[] = [
   'masked-span-new',
   'reference-new',
   'intrinsic-new',
+  'known-after-deploy',
+  'masked-expression',
   'no-replacement',
 ];
 /** The shapes the plan knows replace for certain. */
-const CERTAIN: ReadonlySet<Shape> = new Set(['certain', 'type-change', 'prefix-rename']);
+const CERTAIN: ReadonlySet<Shape> = new Set([
+  'certain',
+  'type-change',
+  'prefix-rename',
+  'known-after-deploy',
+  'masked-expression',
+]);
 
 function changeOf(shape: Shape, resourceType: string): ResourceChange {
   const pc = (over: Partial<PropertyChange> = {}): PropertyChange =>
@@ -375,6 +385,11 @@ function changeOf(shape: Shape, resourceType: string): ResourceChange {
       };
     case 'intrinsic-new':
       return { ...base, propertyChanges: [pc({ newValue: { 'Fn::GetAtt': ['Other', 'Arn'] } })] };
+    // A producer's pre-update value: it may resolve back to the recorded one.
+    case 'known-after-deploy':
+      return { ...base, propertyChanges: [pc({ newValueKnownAfterDeploy: true })] };
+    case 'masked-expression':
+      return { ...base, propertyChanges: [pc({ maskedExpressionChanged: true })] };
     case 'no-replacement':
       return { ...base, propertyChanges: [pc({ requiresReplacement: false })] };
   }
@@ -448,8 +463,6 @@ describe('findStatefulTemplateReplacementRefusals - population (go-to-k/cdkd#796
   }
 });
 
-// go-to-k/cdkd#8844: two rows on one resource. One row the plan can settle is
-// enough, whatever the other is; a prefix rename yields to an unreadable row.
 describe('findStatefulTemplateReplacementRefusals - pairs of rows (go-to-k/cdkd#8844)', () => {
   const UNREADABLE: ReadonlySet<Shape> = new Set([
     'legacy-spelling',
@@ -479,7 +492,8 @@ describe('findStatefulTemplateReplacementRefusals - pairs of rows (go-to-k/cdkd#
           const certain =
             pair.includes('type-change') ||
             pair.includes('certain') ||
-            (pair.includes('prefix-rename') && !pair.some((shape) => UNREADABLE.has(shape)));
+            (pair.some((shape) => CERTAIN.has(shape)) &&
+              !pair.some((shape) => UNREADABLE.has(shape)));
           const found = findStatefulTemplateReplacementRefusals({
             changes: new Map([['R', change]]),
             state: { resources: { R: record } },
@@ -495,6 +509,56 @@ describe('findStatefulTemplateReplacementRefusals - pairs of rows (go-to-k/cdkd#
       });
     }
   }
+});
+
+describe('findStatefulTemplateReplacementRefusals - what a pending row says', () => {
+  const messageOf = (resourceType: string, rows: PropertyChange[], replace = false): string => {
+    const change: ResourceChange = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType,
+      currentProperties: Object.fromEntries(rows.map((r) => [r.path, r.oldValue])),
+      desiredProperties: Object.fromEntries(rows.map((r) => [r.path, r.newValue])),
+      propertyChanges: rows,
+    };
+    const found = findStatefulTemplateReplacementRefusals({
+      changes: new Map([['R', change]]),
+      state: { resources: { R: rec('r-old', resourceType, change.currentProperties!, []) } },
+      template: { Resources: { R: { Type: resourceType } } },
+      stackRegion: REGION,
+      replace,
+    });
+    expect(found).toHaveLength(1);
+    return found[0]!;
+  };
+  const row = (path: string, over: Partial<PropertyChange> = {}): PropertyChange => ({
+    path,
+    oldValue: 'a',
+    newValue: 'b',
+    requiresReplacement: true,
+    ...over,
+  });
+  const pendingRow = (path: string) =>
+    row(path, { newValue: { 'Fn::GetAtt': ['P', 'X'] }, replacementPropagated: true });
+  const COLLIDES = /Its new (\w+) is not known before the deploy: if it stays the same/;
+
+  it('names only the proven row as changed', () => {
+    const text = messageOf('AWS::StepFunctions::StateMachineVersion', [
+      row('Description'),
+      pendingRow('StateMachineRevisionId'),
+    ]);
+    expect(text).toContain('(immutable property changed: Description)');
+    expect(text).not.toMatch(COLLIDES);
+  });
+
+  it.each([
+    ['a type CloudFormation keeps the name of', 'AWS::CloudFront::KeyValueStore', 'ImportSource', 'Name'],
+    ['a declared name', 'AWS::DynamoDB::Table', 'KeySchema', 'TableName'],
+  ])('warns that a pending name may collide: %s', (_label, type, path, name) => {
+    expect(COLLIDES.exec(messageOf(type, [row(path), pendingRow(name)]))?.[1]).toBe(name);
+    // Both proven: the name moves, so nothing collides.
+    expect(messageOf(type, [row(path), row(name)])).not.toMatch(COLLIDES);
+  });
 });
 
 describe('findStatefulTemplateReplacementRefusals - accepted create-only drops (#2790)', () => {

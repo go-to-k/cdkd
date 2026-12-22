@@ -28,3 +28,17 @@ export function updateReplacesForCertain(
   if (recordedType !== undefined && recordedType !== change.resourceType) return true;
   return (change.propertyChanges ?? []).some(isCertainReplacement);
 }
+
+/** The row compares the template with the record, with no value the deploy has yet to settle. */
+export function isPlainTemplateDiffRow(pc: PropertyChange): boolean {
+  return (
+    pc.replacementPropagated !== true &&
+    pc.inPlacePropagated !== true &&
+    pc.noEchoPromoted !== true &&
+    pc.maskedExpressionChanged !== true &&
+    pc.unsettled !== true &&
+    pc.readProvenancePromoted !== true &&
+    pc.updatePolicyReplacement !== true &&
+    pc.newValueKnownAfterDeploy !== true
+  );
+}
