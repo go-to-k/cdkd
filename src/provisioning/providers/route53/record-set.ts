@@ -207,6 +207,7 @@ export async function updateRecordSet(
   const identityChanged =
     context?.desiredFromAwsReadback !== true &&
     recordIdentityChanged(previousProperties, properties);
+  if (identityChanged) await context?.beforeReplace?.();
 
   try {
     const resourceRecordSet = stateBorne

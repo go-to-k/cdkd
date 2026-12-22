@@ -23,6 +23,7 @@ import type {
   CreateContext,
   ResourceCreateResult,
   ResourceUpdateResult,
+  UpdateContext,
 } from '../../../types/resource.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
@@ -125,7 +126,8 @@ export async function updateResource(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
-  driftRevert = false
+  driftRevert = false,
+  beforeReplace?: UpdateContext['beforeReplace']
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Resource ${logicalId}: ${physicalId}`);
 
@@ -140,6 +142,7 @@ export async function updateResource(
         "its PathPart differs from the live resource's, and cdkd would re-create the resource to revert it"
       );
     }
+    await beforeReplace?.();
     log.debug(
       `PathPart changed from "${log.value(oldPathPart)}" to "${log.value(newPathPart)}", replacing resource`
     );

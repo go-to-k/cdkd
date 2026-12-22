@@ -4,7 +4,7 @@ import { survivesParent } from '../../child-of-recreated-parent.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
-import { clearExportsForProviderUpdate, clearExportsForReplacement } from '../late-export-check.js';
+import { clearExportsForReplacement } from '../late-export-check.js';
 import { updateByReplacement } from '../update-replace.js';
 import {
   getCurrentStackInstanceId,
@@ -176,7 +176,13 @@ export async function finishUpdate(
     return outcome;
   };
   if (needsReplacement) {
-    const exportClearance = await clearExportsForReplacement(engine, stackName, logicalId);
+    const exportClearance = await clearExportsForReplacement(engine, {
+      stackName,
+      logicalId,
+      template,
+      stateResources,
+      conditions,
+    });
     const { generation: nextGeneration, fields: nameGenerationFields } = replacementNameGeneration(
       currentResource,
       logicalId,
@@ -301,7 +307,6 @@ export async function finishUpdate(
     resolvedProps,
     changedProperties
   );
-  await clearExportsForProviderUpdate(engine, stackName, logicalId, currentResource, resolvedProps);
   return markRestored(
     await updateInPlace(engine, {
       conditions,

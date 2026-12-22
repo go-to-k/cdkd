@@ -491,3 +491,33 @@ export function withRecreatedAttachmentsDropped(input: {
   }
   return parents.length > 0 ? { previous: out, parents } : undefined;
 }
+
+/** Every resource AWS deletes with `parentId` when it is re-created under the same id. */
+export function childrenLostWith(
+  parentId: string,
+  input: {
+    templateResources: Readonly<
+      Record<string, { Type: string; Properties?: Record<string, unknown> }>
+    >;
+    recordedTypeOf: (logicalId: string) => string | undefined;
+    conditions?: Readonly<Record<string, boolean>> | undefined;
+  }
+): ReadonlySet<string> {
+  const gone = new Set([parentId]);
+  for (let before = 0; before !== gone.size;) {
+    before = gone.size;
+    for (const [id, resource] of Object.entries(input.templateResources)) {
+      if (gone.has(id) || input.recordedTypeOf(id) !== resource.Type) continue;
+      const lost = childLostWithRecreatedParent({
+        resourceType: resource.Type,
+        templateProperties: resource.Properties,
+        recreatedUnderSameId: gone,
+        recordedTypeOf: input.recordedTypeOf,
+        conditions: input.conditions,
+      });
+      if (lost?.mode === 'recreate') gone.add(id);
+    }
+  }
+  gone.delete(parentId);
+  return gone;
+}

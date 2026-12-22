@@ -193,6 +193,10 @@ saw_request '"REQUEST Update" v2' \
   || { echo "FAIL: the handler never saw the deploy's Update returning v2" >&2; exit 1; }
 
 echo "==> Step 1d: a replacement only the deploy can see is refused before the queue is touched (go-to-k/cdkd#8949)"
+late_name_version() {
+  aws ssm get-parameter --name "${P_LATE_NAME}" --region "${AWS_REGION}" --query Parameter.Version --output text
+}
+LATE_V0=$(late_name_version)
 LATE_RC=0
 LATE_OUT=$(CDKD_TEST_LATE_NAME="${QL2}" ${CDKD} deploy "${LATEPROD}" --exclusively --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}" 2>&1) || LATE_RC=$?
@@ -202,8 +206,14 @@ if ! grep -q "  - ${LATECONS} (${AWS_REGION}): imports export '.*', which this d
   echo "FAIL: the refusal does not name ${LATECONS} with 'would change'" >&2
   exit 1
 fi
+if ! grep -q "The change was known only while this deploy was updating its resources" <<<"${LATE_OUT}"; then
+  echo "FAIL: the refusal did not come from the deploy-time check" >&2
+  exit 1
+fi
 queue_url "${QL1}" >/dev/null
 assert_gone "the refused deploy created ${QL2}" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
+# The refused deploy updated the parameter, and the rollback wrote it back: two versions.
+expect_eq "versions of the queue name parameter" "$(late_name_version)" "$((LATE_V0 + 2))"
 expect_eq "the queue name parameter after the rollback" "$(param "${P_LATE_NAME}")" "${QL1}"
 expect_eq "consumer's late-named queue ARN after the refusal" "$(param "${P_LATE}")" "$(queue_arn "${QL1}")"
 
@@ -251,6 +261,7 @@ assert_gone "role ${R_NAMED1} survived its replacement" aws iam get-role --role-
 aws iam get-role --role-name "${R_BYVAL2}" --query Role.RoleName --output text >/dev/null
 assert_gone "role ${R_BYVAL1} survived its replacement" aws iam get-role --role-name "${R_BYVAL1}"
 expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn "${QL2}")"
+queue_url "${QL2}" >/dev/null
 assert_gone "${QL1} survived its replacement" aws sqs get-queue-url --queue-name "${QL1}" --region "${AWS_REGION}"
 expect_eq "embrace consumer's value" "$(param "${P_EMBRACE}")" "inlined"
 assert_gone "bucket ${BUCKET} survived its removal" aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"

@@ -21,6 +21,12 @@ export interface UpdateContext extends SecretMaskingContext {
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
 
+  /**
+   * An `update()` that replaces the resource itself must await this before it creates or deletes
+   * anything. It throws when another stack still imports an export that reads the resource.
+   */
+  beforeReplace?: (() => Promise<void>) | undefined;
+
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 
   declaredTrueProperties?: ReadonlySet<string> | undefined;

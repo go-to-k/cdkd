@@ -5,6 +5,8 @@
  * reads the resource. CloudFormation refuses to change the export and rolls
  * back with the old resource in place (measured 2026-12-23).
  */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vite-plus/test';
 
 const log = vi.hoisted(() => {
@@ -41,7 +43,11 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { inRunStackKey } from '../../../src/deployment/export-change-guard.js';
+import {
+  findAffectedExports,
+  inRunStackKey,
+  type UnmovedExport,
+} from '../../../src/deployment/export-change-guard.js';
 import {
   ExportInUseError,
   ResourceUpdateNotSupportedError,
@@ -66,7 +72,12 @@ interface Case {
   levels: string[][];
   options?: Record<string, unknown>;
   imported?: boolean;
-  update?: (id: string, props: Props) => Record<string, unknown> | undefined;
+  conditions?: Record<string, unknown>;
+  update?: (
+    id: string,
+    props: Props,
+    beforeReplace: () => Promise<void>
+  ) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
 }
 
 function attributesOf(type: string, props: Props): Record<string, unknown> {
@@ -77,6 +88,7 @@ function attributesOf(type: string, props: Props): Record<string, unknown> {
 function physicalIdOf(type: string, props: Props, tag: string): string {
   if (type === QUEUE) return `https://sqs.us-east-1.amazonaws.com/123456789012/${String(props['QueueName'])}`;
   if (type === PARAM) return String(props['Name']);
+  if (type === 'AWS::Lambda::Function') return String(props['FunctionName']);
   return `${TOPIC_ARN}:${tag}`;
 }
 
@@ -87,10 +99,24 @@ async function deploy(c: Case) {
       calls.push(`create ${id}`);
       return { physicalId: physicalIdOf(type, props, 'new'), attributes: attributesOf(type, props) };
     }),
-    update: vi.fn(async (id: string, pid: string, type: string, props: Props) => {
-      calls.push(`update ${id}`);
-      return { physicalId: pid, attributes: attributesOf(type, props), ...c.update?.(id, props) };
-    }),
+    update: vi.fn(
+      async (
+        id: string,
+        pid: string,
+        type: string,
+        props: Props,
+        _previous: Props,
+        context?: { beforeReplace?: () => Promise<void> }
+      ) => {
+        calls.push(`update ${id}`);
+        const beforeReplace = async (): Promise<void> => context?.beforeReplace?.();
+        return {
+          physicalId: pid,
+          attributes: attributesOf(type, props),
+          ...(await c.update?.(id, props, beforeReplace)),
+        };
+      }
+    ),
     delete: vi.fn(async (id: string) => {
       calls.push(`delete ${id}`);
     }),
@@ -123,7 +149,9 @@ async function deploy(c: Case) {
         ? []
         : [{ sourceStack: 'Producer', sourceRegion: 'us-east-1', exportName: EXPORT }],
   };
+  const saved: StackState[] = [];
   const template = {
+    ...(c.conditions && { Conditions: c.conditions }),
     Resources: Object.fromEntries(
       Object.entries(c.resources).map(([id, r]) => [id, { Type: r.type, Properties: r.next }])
     ),
@@ -139,7 +167,10 @@ async function deploy(c: Case) {
         name === 'Producer' ? { state: producer, etag: 'e0' } : { state: consumer, etag: 'c0' }
       ),
       listStacks,
-      saveState: vi.fn(async () => 'etag'),
+      saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
+        saved.push(structuredClone(state));
+        return 'etag';
+      }),
       getStateIfExists: vi.fn(async () => ({ state: producer, etag: 'e0' })),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
@@ -173,7 +204,7 @@ async function deploy(c: Case) {
   await engine.deploy('Producer', template).catch((e: unknown) => {
     thrown = e;
   });
-  return { calls, thrown, listStacks };
+  return { calls, thrown, listStacks, saved };
 }
 
 const param = (old: string, next: string) => ({
@@ -249,6 +280,9 @@ describe('a replacement found during the deploy, of a resource an imported expor
     const run = await deploy(named('q2'));
     refusedNaming(run.thrown);
     expect(run.calls).toEqual(['update P', 'update P']);
+    const saved = run.saved.at(-1)!;
+    expect(saved.resources['Q']?.properties).toEqual({ QueueName: 'q1' });
+    expect(saved.resources['P']?.properties?.['Value']).toBe('q1');
   });
 
   it('replaces the queue when no stack imports the export', async () => {
@@ -293,6 +327,7 @@ describe('a replacement found during the deploy, of a resource an imported expor
       })
     );
     refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update Q', 'create Q', 'delete Q']);
   });
 
   it('accepts a provider replacement that keeps the exported value', async () => {
@@ -309,15 +344,122 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).toEqual([]);
   });
 
-  it('refuses before the update call when only the settled value makes the provider replace', async () => {
-    const run = await deploy(subscription(VALUE));
+  it('refuses before the provider deletes, when only the provider finds it must replace', async () => {
+    const steps: string[] = [];
+    const run = await deploy({
+      ...inPlaceQueue({}),
+      update: async (_id, _props, beforeReplace) => {
+        steps.push('decided');
+        await beforeReplace();
+        steps.push('deleted the old one');
+        return { physicalId: 'q-new', wasReplaced: true };
+      },
+    });
     refusedNaming(run.thrown);
-    expect(run.calls).not.toContain('update S');
+    expect(steps).toEqual(['decided']);
+    expect(run.calls).toEqual(['update Q']);
   });
+
+  it('refuses a same-name replacement before it deletes an exported child', async () => {
+    const fn = { FunctionName: 'f', Role: 'arn:aws:iam::123456789012:role/r' };
+    const run = await deploy({
+      resources: {
+        F: {
+          type: 'AWS::Lambda::Function',
+          old: { ...fn, Description: 'a' },
+          next: { ...fn, Description: 'b' },
+        },
+        V: {
+          type: 'AWS::Lambda::Version',
+          old: { FunctionName: 'f' },
+          next: { FunctionName: { Ref: 'F' } },
+        },
+      },
+      exportValue: { Ref: 'V' },
+      published: `${TOPIC_ARN}:old`,
+      levels: [['F'], ['V']],
+      options: { replace: true, forceStatefulRecreation: true },
+      update: unsupported,
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update F']);
+  });
+
+  it('refuses at plan time when the export reads the queue through a computed attribute name', async () => {
+    const run = await deploy({
+      ...inPlaceQueue({}),
+      resources: {
+        Q: { type: QUEUE, old: { QueueName: 'q1' }, next: { QueueName: 'q2' } },
+      },
+      exportValue: { 'Fn::GetAtt': ['Q', { Ref: 'AWS::NoSuchName' }] },
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual([]);
+  });
+
+  it('ignores a read in the arm of Fn::If that is not taken', async () => {
+    const run = await deploy({
+      ...named('q2'),
+      conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
+      exportValue: { 'Fn::If': ['Off', { 'Fn::GetAtt': ['Q', 'Arn'] }, 'fixed'] },
+      published: 'fixed',
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.listStacks).not.toHaveBeenCalled();
+  });
+
+  it('under --no-rollback keeps the old queue recorded and the parameter as updated', async () => {
+    const run = await deploy({ ...named('q2'), options: { noRollback: true } });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update P']);
+    const saved = run.saved.at(-1)!;
+    expect(saved.resources['Q']?.properties).toEqual({ QueueName: 'q1' });
+    expect(saved.resources['P']?.properties?.['Value']).toBe('q2');
+    expect(saved.outputs[EXPORT]).toBe(arnOf('q1'));
+  });
+
+  it.each(['pre-***', 'pre-{{resolve:secretsmanager:s}}'])(
+    'never compares an export recorded as %s',
+    async (published) => {
+      const unmoved: UnmovedExport[] = [];
+      await findAffectedExports({
+        template: {
+          Resources: {},
+          Outputs: { O: { Value: { Ref: 'S' }, Export: { Name: EXPORT } } },
+        } as unknown as CloudFormationTemplate,
+        conditions: {},
+        changes: new Map(),
+        currentState: { outputs: { [EXPORT]: published }, exportNames: [EXPORT] },
+        resolve: async () => published,
+        replaces: () => false,
+        unmoved,
+      });
+      expect(unmoved.map((entry) => entry.comparable)).toEqual([false]);
+    }
+  );
 
   it('refuses an in-place move of the exported attribute at plan time', async () => {
     const run = await deploy({ ...named('q2'), exportValue: VALUE, published: 'q1' });
     refusedNaming(run.thrown);
     expect(run.calls).toEqual([]);
+  });
+});
+
+/** A provider that replaces on its own must ask first; the scan is over every provider source. */
+describe('providers that replace inside update()', () => {
+  const root = join(import.meta.dirname, '../../../src/provisioning/providers');
+  const replacing = readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.ts'))
+    .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const)
+    .filter(([, text]) => /wasReplaced: (true|identityChanged)\b/.test(text));
+  // Issues a new URL and deletes nothing; the comparison after the updates covers it.
+  const exempt = new Set(['wait-condition-handle-provider.ts']);
+
+  it('finds the known ones', () => {
+    expect(replacing.length).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each(replacing.filter(([file]) => !exempt.has(file)))('%s awaits beforeReplace', (_f, text) => {
+    expect(text).toMatch(/await (context\?\.)?beforeReplace\?\.\(\)/);
   });
 });

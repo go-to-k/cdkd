@@ -1,5 +1,6 @@
-import { providerReplacementReason } from '../../analyzer/diff-calculator/provider-replacement.js';
+import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import { childrenLostWith } from '../child-of-recreated-parent.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { AffectedExport } from '../export-change-guard.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
@@ -20,12 +21,37 @@ export interface ExportClearance {
  */
 export async function clearExportsForReplacement(
   engine: DeployEngine,
-  stackName: string,
-  logicalId: string
+  {
+    stackName,
+    logicalId,
+    template,
+    stateResources,
+    conditions,
+  }: {
+    stackName: string;
+    logicalId: string;
+    template: CloudFormationTemplate | undefined;
+    stateResources: Readonly<Record<string, ResourceState>>;
+    conditions: Readonly<Record<string, boolean>> | undefined;
+  }
 ): Promise<ExportClearance> {
-  if (engine.replacementRun.noteLateReplacement(logicalId)) {
-    const affected = (engine.replacementRun.lateExports?.unmoved ?? [])
-      .filter((entry) => entry.reads.has(logicalId))
+  const run = engine.replacementRun;
+  const late = run.noteLateReplacement(logicalId);
+  const watched = run.lateExports?.unmoved ?? [];
+  if (watched.length > 0) {
+    // A same-name replacement also deletes what AWS stores in the resource, so refuse before the
+    // parent goes.
+    const moving = new Set([
+      ...(late ? [logicalId] : []),
+      ...childrenLostWith(logicalId, {
+        templateResources: template?.Resources ?? {},
+        recordedTypeOf: (id) =>
+          Object.hasOwn(stateResources, id) ? stateResources[id]?.resourceType : undefined,
+        conditions,
+      }),
+    ]);
+    const affected = watched
+      .filter((entry) => [...moving].some((id) => entry.reads.has(id)))
       .map(({ exportName }): AffectedExport => ({ exportName, reason: 'changed' }));
     try {
       await refuseInUseExports(engine, stackName, affected, { afterProvisioning: true });
@@ -34,19 +60,6 @@ export async function clearExportsForReplacement(
     }
   }
   return {} as ExportClearance;
-}
-
-/** The provider's own `update()` replaces these, so the check must come before the call. */
-export async function clearExportsForProviderUpdate(
-  engine: DeployEngine,
-  stackName: string,
-  logicalId: string,
-  record: ResourceState,
-  resolvedProps: Readonly<Record<string, unknown>>
-): Promise<void> {
-  if (providerReplacementReason(record.resourceType, record, resolvedProps) !== undefined) {
-    await clearExportsForReplacement(engine, stackName, logicalId);
-  }
 }
 
 /** The exports to compare after the create / update phase: none unless a replacement came late. */

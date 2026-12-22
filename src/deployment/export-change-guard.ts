@@ -25,6 +25,7 @@ import {
   ANOMALY_DETECTOR_ID_ATTRIBUTES,
   ANOMALY_DETECTOR_TYPE,
 } from '../provisioning/anomaly-detector-id.js';
+import { takenFnIfArms } from './recreate-target-readers.js';
 import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -128,8 +129,12 @@ export async function findAffectedExports({
       unmoved?.push({
         exportName,
         value: output.Value,
-        reads: referencedLogicalIds(output),
-        comparable: compared.equal,
+        reads: referencedLogicalIds({ Value: takenFnIfArms(output.Value, conditions) }),
+        // The later comparison resolves plaintext, which a redacted record never equals.
+        comparable:
+          compared.equal &&
+          !mentionsMask(currentState.outputs[exportName]) &&
+          !valueMentionsDynamicReference(currentState.outputs[exportName]),
         respelledRefs,
       });
     }
@@ -162,7 +167,12 @@ async function valueMayChange(
   let readsUpdatedCustomResource = false;
   const legacyPlaintexts: string[] = [];
   const anomalyDetectorReads: string[] = [];
-  for (const [logicalId, reads] of extractGetAttRefs(output.Value)) {
+  // A read whose attribute name is not a literal still names its resource.
+  const refs = extractGetAttRefs(output.Value);
+  for (const logicalId of referencedLogicalIds({ Value: output.Value })) {
+    if (!refs.has(logicalId) && replaces(logicalId)) return 'changed';
+  }
+  for (const [logicalId, reads] of refs) {
     if (reads.has(REF_READ)) {
       const respelled = respelledRefOf(resources?.[logicalId]);
       if (respelled !== undefined) respelledRefs.push(respelled);
