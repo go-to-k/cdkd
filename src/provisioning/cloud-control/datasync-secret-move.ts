@@ -92,10 +92,13 @@ export async function resendWhileSecretNameHeld<T>(
   }
 ): Promise<T> {
   if (!MEASURED_LOCATIONS.has(resourceType) || !leavesCustomSecret(patch)) return send(patch);
+  let refusal: unknown;
   for (;;) {
+    throwIfDeadlineExpired(refusal);
     try {
       return await send(patch);
     } catch (error) {
+      refusal = error;
       const used = resendsUsed.get(options.owner) ?? 0;
       const delay = SECRET_RESEND_DELAYS_MS[used];
       if (!nameHeld(error)) throw error;
@@ -105,7 +108,6 @@ export async function resendWhileSecretNameHeld<T>(
           // The refusal itself would make the re-sends around this one send again.
           throw Object.assign(new InterruptedWaitError(what), { cause: error });
         }
-        throwIfDeadlineExpired(error);
       };
       const withoutKey = patch.filter((op) => op.path !== '/CmkSecretConfig');
       if (
@@ -116,6 +118,7 @@ export async function resendWhileSecretNameHeld<T>(
       ) {
         // The key may be gone since the template dropped it: the declared secret still goes back.
         await waitOrStop(0);
+        throwIfDeadlineExpired(error);
         const event = await send(withoutKey).catch((refusal: unknown) => {
           // The name is held for good; another refusal is for the re-sends around this one.
           if (nameHeld(refusal)) sentWithoutKey.add(options.owner);

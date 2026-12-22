@@ -224,6 +224,14 @@ describe.each(LOCATIONS)('%s', (type, secretKey, secret, base) => {
     expect(at(patch, secretKey)).toEqual([]);
   });
 
+  it('sends nothing for a KMS key the template drops without moving, as CloudFormation does', async () => {
+    wire({ ...base, CmkSecretConfig: LIVE_CMK });
+    await update({ ...managed, Tags: [{ Key: 'k', Value: 'v' }] }, cmk);
+    const patch = patchSent();
+    expect(at(patch, 'Tags')).toHaveLength(1);
+    expect(at(patch, 'CmkSecretConfig')).toEqual([]);
+  });
+
   it('sends no remove Cloud Control would refuse when AWS already dropped the block', async () => {
     wire({ ...base });
     await update(custom, cmk);
