@@ -2498,6 +2498,14 @@ describe('IntrinsicFunctionResolver - Fn::GetAtt with a dynamic (intrinsic) attr
     expect(dynamic).toBe('the-arn-value');
   });
 
+  it('reads a Number parameter as its text (go-to-k/cdkd#8950)', async () => {
+    const context = mkContext(1);
+    context.resources['Res']!.attributes = { '1': 'one' };
+    await expect(
+      resolver.resolve({ 'Fn::GetAtt': ['Res', { Ref: 'AttrNameParam' }] }, context)
+    ).resolves.toBe('one');
+  });
+
   it('throws a clear error when the resolved attribute name is not a string', async () => {
     // Parameter resolves to a non-string (e.g. a numeric CommaDelimitedList
     // entry coerced upstream); the GetAtt attribute name must be a string.

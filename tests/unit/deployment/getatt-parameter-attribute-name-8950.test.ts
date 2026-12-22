@@ -37,17 +37,17 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
-import { ExportInUseError } from '../../../src/utils/error-handler.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 
 const TOPIC_ARN = 'arn:aws:sns:us-east-1:123456789012:t';
-const state = (): StackState =>
+const state = (displayName = 'v1'): StackState =>
   ({
     version: STATE_SCHEMA_VERSION_CURRENT,
     stackName: 'Producer',
@@ -64,7 +64,7 @@ const state = (): StackState =>
       Topic: {
         physicalId: TOPIC_ARN,
         resourceType: 'AWS::SNS::Topic',
-        properties: { TopicName: 't', DisplayName: 'v1' },
+        properties: { TopicName: 't', DisplayName: displayName },
         attributes: { TopicArn: TOPIC_ARN },
         dependencies: ['Src'],
         provisionedBy: 'sdk',
@@ -74,9 +74,12 @@ const state = (): StackState =>
     exportNames: ['shared'],
     lastModified: 0,
   }) as unknown as StackState;
-const template = (attribute: unknown, noEcho = false): CloudFormationTemplate =>
+const template = (
+  attribute: unknown,
+  parameter: Record<string, unknown> = {}
+): CloudFormationTemplate =>
   ({
-    Parameters: { Attr: { Type: 'String', Default: 'Value', ...(noEcho && { NoEcho: true }) } },
+    Parameters: { Attr: { Type: 'String', Default: 'Value', ...parameter } },
     Resources: {
       Src: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/p', Type: 'String', Value: 'v2' } },
       Topic: {
@@ -89,22 +92,10 @@ const template = (attribute: unknown, noEcho = false): CloudFormationTemplate =>
 const REF = { Ref: 'Attr' };
 const JOIN = { 'Fn::Join': ['', ['Val', 'ue']] };
 
-const backend = (imported: boolean) => ({
-  getState: vi.fn(async (name: string) =>
-    name === 'Producer'
-      ? { state: state(), etag: 'e' }
-      : {
-          state: {
-            imports: imported
-              ? [{ sourceStack: 'Producer', sourceRegion: 'us-east-1', exportName: 'shared' }]
-              : [],
-          },
-          etag: 'c',
-        }
-  ),
+const backend = (displayName?: string) => ({
+  getState: vi.fn(async () => ({ state: state(displayName), etag: 'e' })),
   listStacks: vi.fn().mockResolvedValue([
     { stackName: 'Producer', region: 'us-east-1' },
-    { stackName: 'Consumer', region: 'us-east-1' },
   ]),
   saveState: vi.fn(async () => 'etag'),
   loadRollbackJournal: vi.fn().mockResolvedValue(null),
@@ -116,7 +107,11 @@ const backend = (imported: boolean) => ({
   deleteRollbackJournal: vi.fn(),
 });
 
-async function deploy(attribute: unknown, imported = false, noEcho = false) {
+async function deploy(
+  attribute: unknown,
+  parameter?: Record<string, unknown>,
+  displayName?: string
+) {
   const updates: Array<[string, unknown]> = [];
   const provider = {
     create: vi.fn(),
@@ -130,7 +125,7 @@ async function deploy(attribute: unknown, imported = false, noEcho = false) {
     getAttribute: vi.fn(),
   };
   const engine = new DeployEngine(
-    backend(imported) as never,
+    backend(displayName) as never,
     { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
     new DagBuilder(),
     new DiffCalculator(),
@@ -145,7 +140,7 @@ async function deploy(attribute: unknown, imported = false, noEcho = false) {
     'us-east-1'
   );
   let thrown: unknown;
-  await engine.deploy('Producer', template(attribute, noEcho)).catch((e: unknown) => {
+  await engine.deploy('Producer', template(attribute, parameter)).catch((e: unknown) => {
     thrown = e;
   });
   return { updates, thrown };
@@ -162,7 +157,7 @@ describe('an attribute name taken from a parameter (#8950)', () => {
   });
 
   it('updates the reader when the name comes from a NoEcho parameter', async () => {
-    const run = await deploy(REF, false, true);
+    const run = await deploy(REF, { NoEcho: true });
     expect(run.thrown).toBeUndefined();
     expect(run.updates).toEqual([
       ['Src', 'v2'],
@@ -170,10 +165,10 @@ describe('an attribute name taken from a parameter (#8950)', () => {
     ]);
   });
 
-  it('refuses at plan time when another stack imports the export that reads it', async () => {
-    const run = await deploy(REF, true);
-    expect(run.thrown).toBeInstanceOf(ExportInUseError);
-    expect(run.updates).toEqual([]);
+  it('leaves the reader alone when the parameter names an attribute that does not move', async () => {
+    const run = await deploy(REF, { Default: 'Type' }, 'String');
+    expect(run.thrown).toBeUndefined();
+    expect(run.updates).toEqual([['Src', 'v2']]);
   });
 
   it('refuses an attribute name CloudFormation rejects, before anything is changed', async () => {
@@ -182,16 +177,31 @@ describe('an attribute name taken from a parameter (#8950)', () => {
     expect(run.updates).toEqual([]);
   });
 
-  it('shows the reader in the diff', async () => {
-    const result = await computeStackDiff(
-      state(),
-      template(REF),
+  const diff = (
+    attribute: unknown,
+    parameter?: Record<string, unknown>,
+    options = {},
+    displayName?: string
+  ) =>
+    computeStackDiff(
+      state(displayName),
+      template(attribute, parameter),
       'us-east-1',
       'Producer',
-      backend(false) as unknown as S3StateBackend,
+      backend() as unknown as S3StateBackend,
       new DiffCalculator(),
-      {}
+      options
     );
-    expect(result.changes.get('Topic')?.changeType).toBe('UPDATE');
+
+  it('shows the reader in the diff only when the attribute it names moves', async () => {
+    const moved = await diff(REF);
+    expect(moved.changes.get('Topic')?.changeType).toBe('UPDATE');
+    const still = await diff(REF, { Default: 'Type' }, {}, 'String');
+    expect(still.changes.get('Topic')?.changeType).toBe('NO_CHANGE');
+  });
+
+  it('reports a rejected attribute name as blocking in the diff', async () => {
+    const result = await diff(JOIN, undefined, { preflight: { registry: new ProviderRegistry() } });
+    expect(JSON.stringify(result.blocking)).toContain('The attribute name in a Fn::GetAtt of Src');
   });
 });

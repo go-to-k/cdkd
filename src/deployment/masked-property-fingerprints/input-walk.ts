@@ -1,4 +1,3 @@
-import { getAttAsWritten } from '../../analyzer/getatt-attribute-names.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction.js';
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
@@ -443,7 +442,6 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     };
   }
   if (!isPlainObject(value)) return { form: value, concrete: true };
-  value = getAttAsWritten(value);
   const key = intrinsicKey(value);
   if (key === undefined) {
     const entries = Object.keys(value);

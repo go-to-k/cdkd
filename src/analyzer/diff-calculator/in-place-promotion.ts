@@ -1,3 +1,4 @@
+import { visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { subTarget } from '../../utils/sub-target.js';
 import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
@@ -142,15 +143,18 @@ export function promoteInPlaceAttributeDependents(
   return added;
 }
 
-/** Stands for a `Fn::GetAtt` whose attribute name only the deploy knows (a NoEcho parameter). */
-const COMPUTED_READ = '<computed attribute name>';
+/** Stands for a `Fn::GetAtt` whose attribute name the plan does not know: it may read any. */
+export const COMPUTED_READ = '<computed attribute name>';
 
-/** `extractGetAttRefs` plus the owners of computed reads, which may read any attribute. */
-export function getAttRefsForPromotion(value: unknown): Map<string, Set<string>> {
+/** `extractGetAttRefs` plus the computed reads, by the name `nameOf` finds or as `COMPUTED_READ`. */
+export function getAttRefsForPromotion(
+  value: unknown,
+  nameOf?: (name: unknown) => string | undefined
+): Map<string, Set<string>> {
   const refs = extractGetAttRefs(value);
-  for (const owner of computedGetAttOwners(value)) {
-    refs.set(owner, new Set([...(refs.get(owner) ?? []), COMPUTED_READ]));
-  }
+  visitComputedGetAtts(value, (ownerId, name) => {
+    refs.set(ownerId, new Set([...(refs.get(ownerId) ?? []), nameOf?.(name) ?? COMPUTED_READ]));
+  });
   return refs;
 }
 

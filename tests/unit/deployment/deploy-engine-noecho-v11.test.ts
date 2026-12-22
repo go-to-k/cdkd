@@ -968,13 +968,13 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
         expect(cr.noEchoAttributeNames).toEqual(['Name']);
       });
 
-      it('declares nothing on equality when a NoEcho parameter names the attribute (never written into the template, go-to-k/cdkd#8950)', async () => {
+      it('declares nothing on equality when a template names an attribute through an expression', async () => {
         crReturns({ Other: 'abc' });
         await makeEngine().deploy(
           STACK,
           template(TOKEN, {
             Cr: CR,
-            Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/app/r', Type: 'String', Value: { 'Fn::GetAtt': ['Cr', { Ref: 'Short' }] } } },
+            Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/app/r', Type: 'String', Value: { 'Fn::GetAtt': ['Cr', { Ref: 'Plain' }] } } },
           })
         );
         expect(lastSaved().resources['Cr']!.noEchoAttributeNames).toBeUndefined();

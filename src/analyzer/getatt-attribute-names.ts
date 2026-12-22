@@ -1,51 +1,7 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { isListParameterType } from '../utils/parameter-types.js';
-import { valueMentionsDynamicReference } from '../deployment/secret-redaction/recorded-secrecy.js';
-
-type AttributeName = { readonly logicalId: string; readonly name: unknown };
-
-const writtenForms = new WeakMap<object, object>();
-
-/** The template's own form of a bound read. State fingerprints hash it, so they must not move. */
-export function getAttAsWritten<T>(value: T): T {
-  return value !== null && typeof value === 'object'
-    ? ((writtenForms.get(value) as T | undefined) ?? value)
-    : value;
-}
-
-/** Calls `visit` on every array-form `Fn::GetAtt`; returns `value` itself when nothing changed. */
-function mapGetAtts(value: unknown, visit: (read: AttributeName) => unknown): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
-    let out: unknown[] = value;
-    value.forEach((item, at) => {
-      const next = mapGetAtts(item, visit);
-      if (next === item) return;
-      if (out === value) out = [...value];
-      out[at] = next;
-    });
-    return out;
-  }
-  const source = value as Record<string, unknown>;
-  const operand = source['Fn::GetAtt'];
-  if (Array.isArray(operand) && operand.length === 2 && typeof operand[0] === 'string') {
-    if (typeof operand[1] === 'string') return value;
-    const name = visit({ logicalId: operand[0], name: operand[1] });
-    if (name === operand[1]) return value;
-    const bound = { ...source, 'Fn::GetAtt': [operand[0], name] };
-    writtenForms.set(bound, value);
-    return bound;
-  }
-  let out = source;
-  for (const [key, item] of Object.entries(source)) {
-    const next = mapGetAtts(item, visit);
-    if (next === item) continue;
-    if (out === source) out = { ...source };
-    out[key] = next;
-  }
-  return out;
-}
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
 
 function parameterRef(name: unknown): string | undefined {
   if (name === null || typeof name !== 'object' || Array.isArray(name)) return undefined;
@@ -53,40 +9,38 @@ function parameterRef(name: unknown): string | undefined {
   return typeof ref === 'string' && Object.keys(name).length === 1 ? ref : undefined;
 }
 
-/**
- * Writes the value of a parameter used as a `Fn::GetAtt` attribute name into the template, so
- * every reader (graph, diff, export check, redaction) sees a plain read. A NoEcho or withheld
- * parameter stays as it is: its value must not reach a plan or a log.
- */
-export function bindGetAttAttributeNames(
-  template: CloudFormationTemplate,
-  parameterValues: Readonly<Record<string, unknown>> | undefined,
-  withheld: ReadonlySet<string> = new Set()
-): CloudFormationTemplate {
-  if (parameterValues === undefined) return template;
-  const bind = ({ name }: AttributeName): unknown => {
-    const parameter = parameterRef(name);
-    if (parameter === undefined || withheld.has(parameter)) return name;
-    if (!Object.hasOwn(template.Parameters ?? {}, parameter)) return name;
-    const noEcho = (template.Parameters?.[parameter] as { NoEcho?: unknown }).NoEcho;
-    if (noEcho === true || noEcho === 'true') return name;
-    const value = Object.hasOwn(parameterValues, parameter)
-      ? parameterValues[parameter]
-      : undefined;
-    return typeof value === 'string' && value !== '' && !valueMentionsDynamicReference(value)
-      ? value
-      : name;
-  };
-  const Resources = mapGetAtts(template.Resources, bind) as CloudFormationTemplate['Resources'];
-  const Outputs = mapGetAtts(template.Outputs, bind) as CloudFormationTemplate['Outputs'];
-  if (Resources === template.Resources && Outputs === template.Outputs) return template;
-  return { ...template, Resources, ...(Outputs !== undefined && { Outputs }) };
+/** Calls `visit` for every `Fn::GetAtt` whose attribute name is not a string. */
+export function visitComputedGetAtts(
+  value: unknown,
+  visit: (ownerId: string, name: unknown) => void
+): void {
+  if (value === null || typeof value !== 'object') return;
+  const getAtt = (value as Record<string, unknown>)['Fn::GetAtt'];
+  if (Array.isArray(getAtt) && typeof getAtt[0] === 'string' && typeof getAtt[1] !== 'string') {
+    visit(getAtt[0], getAtt[1]);
+  }
+  for (const item of Object.values(value)) visitComputedGetAtts(item, visit);
 }
 
-/** One message per attribute name CloudFormation rejects when it validates the template. */
+/**
+ * The parameter an attribute name refers to, when a plan may use its value. Not a NoEcho one: the
+ * plan would then depend on a value it must not show.
+ */
+export function plannableNameParameter(
+  name: unknown,
+  template: CloudFormationTemplate,
+  withheld: ReadonlySet<string> | undefined
+): string | undefined {
+  const parameter = parameterRef(name);
+  if (parameter === undefined || withheld?.has(parameter) === true) return undefined;
+  if (!Object.hasOwn(template.Parameters ?? {}, parameter)) return undefined;
+  return declaresNoEcho(template.Parameters?.[parameter]) ? undefined : parameter;
+}
+
+/** One message per resource read through an attribute name CloudFormation's validation rejects. */
 export function invalidGetAttAttributeNames(template: CloudFormationTemplate): string[] {
   const owners = new Set<string>();
-  const check = ({ logicalId, name }: AttributeName): unknown => {
+  const check = (ownerId: string, name: unknown): void => {
     const ref = parameterRef(name);
     const type =
       ref !== undefined && Object.hasOwn(template.Parameters ?? {}, ref)
@@ -97,14 +51,13 @@ export function invalidGetAttAttributeNames(template: CloudFormationTemplate): s
         ? name !== null && typeof name === 'object'
         : Object.hasOwn(template.Resources ?? {}, ref) ||
           (typeof type === 'string' && isListParameterType(type));
-    if (rejected) owners.add(logicalId);
-    return name;
+    if (rejected) owners.add(ownerId);
   };
-  mapGetAtts(template.Resources, check);
-  mapGetAtts(template.Outputs, check);
+  visitComputedGetAtts(template.Resources, check);
+  visitComputedGetAtts(template.Outputs, check);
   return [...owners].map(
-    (logicalId) =>
-      `The attribute name in a Fn::GetAtt of ${displayIdent(logicalId)} must be a string or a Ref to a ` +
+    (ownerId) =>
+      `The attribute name in a Fn::GetAtt of ${displayIdent(ownerId)} must be a string or a Ref to a ` +
       `non-list parameter; CloudFormation rejects any other form. Write the attribute name as a ` +
       `literal, or pass it through a String parameter.`
   );

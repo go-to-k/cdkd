@@ -1,3 +1,4 @@
+import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -30,10 +31,6 @@ import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
 import { previewBindingRefusals } from './binding-refusals.js';
 import { SSM_VALUE_PARAMETER_PREFIX, type MayWriteSsm } from './run-written-ssm.js';
 import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
-import {
-  bindGetAttAttributeNames,
-  invalidGetAttAttributeNames,
-} from '../../../analyzer/getatt-attribute-names.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
@@ -138,7 +135,6 @@ export async function bindParametersAndConditions({
   inheritedForResolver,
   inheritedSecrets,
   parentUnresolvedParameters,
-  inheritedNoEchoParameters,
   attributeHealer,
   deployBinds,
   mayWriteSsm,
@@ -153,7 +149,6 @@ export async function bindParametersAndConditions({
   inheritedSecrets: RecordedSecretValues | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
-  inheritedNoEchoParameters: ReadonlySet<string> | undefined;
   /** False where the deploy runs no engine for this stack, so its refusals never surface. */
   deployBinds: boolean;
   mayWriteSsm: MayWriteSsm | undefined;
@@ -243,6 +238,7 @@ export async function bindParametersAndConditions({
       }
     }
   }
+  if (deployBinds) refusals.push(...invalidGetAttAttributeNames(template));
   mergedParameters = { ...parameters, ...templateParameters };
   for (const name of tokenParameterNames) {
     const declaredType = (template.Parameters?.[name] as { Type?: unknown } | undefined)?.Type;
@@ -252,18 +248,7 @@ export async function bindParametersAndConditions({
     );
   }
 
-  if (deployBinds) refusals.push(...invalidGetAttAttributeNames(template));
-  const boundTemplate = bindGetAttAttributeNames(
-    template,
-    mergedParameters,
-    new Set([
-      ...unboundParameterNames,
-      ...(parentUnresolvedParameters ?? []),
-      ...(inheritedNoEchoParameters ?? []),
-      ...Object.keys(mergedParameters).filter((name) => holdsMaskLeaf(mergedParameters?.[name])),
-    ])
-  );
-  let effectiveTemplate = boundTemplate;
+  let effectiveTemplate = template;
   let conditions: Record<string, boolean> | undefined;
   const unknownConditions = unknownConditionNames(
     template,
@@ -377,7 +362,7 @@ export async function bindParametersAndConditions({
     for (const [name, verdict] of Object.entries(recordedVerdicts)) evaluated[name] = verdict;
     conditions = evaluated;
     trustedConditions = trustedConditionNames(template, evaluated, trustedParameters);
-    effectiveTemplate = new TemplateParser().filterResourcesByCondition(boundTemplate, conditions);
+    effectiveTemplate = new TemplateParser().filterResourcesByCondition(template, conditions);
     everyConditionKnown = unboundParameterNames.size === 0 && unknownConditions.size === 0;
   } catch (error) {
     const message = `Diff condition evaluation for stack ${displayStackName(stackName)} skipped: ${describeAwsFailure(error).detail}`;

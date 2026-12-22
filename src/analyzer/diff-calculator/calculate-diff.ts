@@ -1,5 +1,10 @@
+import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
-import { holdsMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { markUpdatePolicyReplacements } from './update-policy-replacement.js';
 import { keepOnlineReshardingInPlace } from './elasticache-online-resharding.js';
@@ -55,6 +60,30 @@ import {
   siblingsOf,
 } from './shared.js';
 
+/** Finds the attribute name a parameter holds. An unusable value leaves the name unknown. */
+async function attributeNameLookup(
+  template: CloudFormationTemplate,
+  resolveFn: IntrinsicResolveFn | undefined,
+  withheld: ReadonlySet<string> | undefined
+): Promise<(name: unknown) => string | undefined> {
+  const names = new Map<string, string>();
+  const wanted = new Set<string>();
+  visitComputedGetAtts(template.Resources, (_ownerId, name) => {
+    const parameter = plannableNameParameter(name, template, withheld);
+    if (parameter !== undefined) wanted.add(parameter);
+  });
+  for (const parameter of resolveFn === undefined ? [] : wanted) {
+    const value = await resolveFn!({ Ref: parameter }).catch(() => undefined);
+    if (typeof value !== 'string' || value === '') continue;
+    if (mentionsMask(value) || valueMentionsDynamicReference(value)) continue;
+    names.set(parameter, value);
+  }
+  return (name) => {
+    const parameter = plannableNameParameter(name, template, withheld);
+    return parameter === undefined ? undefined : names.get(parameter);
+  };
+}
+
 export async function calculateDiff(
   this: DiffCalculator,
   currentState: StackState,
@@ -99,12 +128,13 @@ export async function calculateDiff(
 
   const processedLogicalIds = new Set<string>();
 
+  const nameOf = await attributeNameLookup(desiredTemplate, resolveFn, freshParameters);
   const rawGetAttRefs = new Map<string, Map<string, Map<string, Set<string>>>>();
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
     if (desiredResource.Type === 'AWS::CDK::Metadata') continue;
     const perProp = new Map<string, Map<string, Set<string>>>();
     for (const [propKey, propValue] of Object.entries(desiredResource.Properties ?? {})) {
-      const refs = getAttRefsForPromotion(propValue);
+      const refs = getAttRefsForPromotion(propValue, nameOf);
       if (refs.size > 0) perProp.set(propKey, refs);
     }
     if (perProp.size > 0) rawGetAttRefs.set(logicalId, perProp);

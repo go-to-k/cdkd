@@ -82,6 +82,7 @@ export class TemplateParser {
       const getAtt = obj['Fn::GetAtt'];
       if (Array.isArray(getAtt) && getAtt.length >= 1 && typeof getAtt[0] === 'string') {
         dependencies.add(getAtt[0]);
+        this.extractRefsFromValue(getAtt[1], dependencies);
       } else if (typeof getAtt === 'string') {
         const split = splitGetAttStringForm(getAtt);
         if (split !== undefined) dependencies.add(split.logicalId);

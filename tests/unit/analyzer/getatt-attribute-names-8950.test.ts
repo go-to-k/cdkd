@@ -4,11 +4,10 @@
  * intrinsic (measured 2026-12-23).
  */
 import { describe, it, expect } from 'vite-plus/test';
-import {
-  bindGetAttAttributeNames,
-  invalidGetAttAttributeNames,
-} from '../../../src/analyzer/getatt-attribute-names.js';
-import { extractGetAttRefs } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
+import { invalidGetAttAttributeNames } from '../../../src/analyzer/getatt-attribute-names.js';
+import { siblingMovedValueReader } from '../../../src/analyzer/diff-calculator/sibling-moved-attrs.js';
+import { TemplateParser } from '../../../src/analyzer/template-parser.js';
+import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const template = (name: unknown, parameter: Record<string, unknown> = { Type: 'String' }) =>
@@ -24,37 +23,6 @@ const template = (name: unknown, parameter: Record<string, unknown> = { Type: 'S
     Outputs: { O: { Value: { 'Fn::GetAtt': ['Src', name] } } },
   }) as unknown as CloudFormationTemplate;
 const REF = { Ref: 'Attr' };
-const readsOf = (t: CloudFormationTemplate) => [
-  extractGetAttRefs(t.Resources['Reader']!.Properties),
-  extractGetAttRefs(t.Outputs!['O']!.Value),
-];
-const PLAIN = new Map([['Src', new Set(['Value'])]]);
-
-describe('bindGetAttAttributeNames (#8950)', () => {
-  it('turns the parameter into a plain read, in resources and outputs, without mutating', () => {
-    const source = template(REF);
-    const before = structuredClone(source);
-    const bound = bindGetAttAttributeNames(source, { Attr: 'Value' });
-    expect(readsOf(bound)).toEqual([PLAIN, PLAIN]);
-    expect(source).toEqual(before);
-    expect(bound.Resources['Src']).toBe(source.Resources['Src']);
-  });
-
-  it('returns the same template when no attribute name is a parameter', () => {
-    const source = template('Value');
-    expect(bindGetAttAttributeNames(source, { Attr: 'Arn' })).toBe(source);
-  });
-
-  it.each([
-    ['a NoEcho parameter', { Type: 'String', NoEcho: true }, { Attr: 'Value' }, []],
-    ['a withheld parameter', { Type: 'String' }, { Attr: 'Value' }, ['Attr']],
-    ['an unbound parameter', { Type: 'String' }, {}, []],
-    ['a dynamic reference', { Type: 'String' }, { Attr: '{{resolve:ssm:/x}}' }, []],
-  ])('leaves %s alone', (_label, parameter, values, withheld) => {
-    const source = template(REF, parameter);
-    expect(bindGetAttAttributeNames(source, values, new Set(withheld))).toBe(source);
-  });
-});
 
 describe('invalidGetAttAttributeNames (#8950)', () => {
   it.each([
@@ -78,5 +46,40 @@ describe('invalidGetAttAttributeNames (#8950)', () => {
     const refusals = invalidGetAttAttributeNames(template(name, parameter));
     expect(refusals).toHaveLength(1);
     expect(refusals[0]).toContain('Src');
+  });
+
+  it('refuses one that only an output holds', () => {
+    const source = template({ 'Fn::Sub': 'Value' });
+    delete source.Resources['Reader'];
+    expect(invalidGetAttAttributeNames(source)).toHaveLength(1);
+  });
+});
+
+describe('other readers of an attribute name (#8950)', () => {
+  it('collects the parameter as a reference, so an SSM parameter value is fetched', () => {
+    const refs = new TemplateParser().extractReferences({ 'Fn::GetAtt': ['Src', REF] });
+    expect([...refs].sort()).toEqual(['Attr', 'Src']);
+  });
+
+  it('counts a computed read of an owner that a sibling moves', () => {
+    const TG = 'AWS::ElasticLoadBalancingV2::TargetGroup';
+    const LISTENER = 'AWS::ElasticLoadBalancingV2::Listener';
+    const desired = {
+      Resources: {
+        Tg: { Type: TG, Properties: {} },
+        L: {
+          Type: LISTENER,
+          Properties: { DefaultActions: [{ Type: 'forward', TargetGroupArn: { Ref: 'Tg' } }] },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const changes = new Map([
+      ['L', { logicalId: 'L', changeType: 'CREATE', resourceType: LISTENER } as ResourceChange],
+    ]);
+    const state = { resources: {} } as unknown as StackState;
+    const reads = siblingMovedValueReader(changes, desired, state);
+    expect(reads({ 'Fn::GetAtt': ['Tg', 'LoadBalancerArns'] })).toBe(true);
+    expect(reads({ 'Fn::GetAtt': ['Tg', REF] })).toBe(true);
+    expect(reads({ 'Fn::GetAtt': ['Tg', 'TargetGroupName'] })).toBe(false);
   });
 });
