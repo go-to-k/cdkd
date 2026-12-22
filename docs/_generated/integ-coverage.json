@@ -15690,6 +15690,7 @@
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
+    "AWS::SageMaker::FeatureGroup",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
     "AWS::Scheduler::ScheduleGroup",
