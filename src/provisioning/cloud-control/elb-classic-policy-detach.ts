@@ -457,6 +457,9 @@ export function keepUndeclaredLivePolicies(
     const managedBefore = previousManagedNames(previous, desired, options.previousPoliciesReadBack);
     const declared = new Set([
       ...[...declaredPolicies(previous).keys()].filter((name) => managedBefore.has(name)),
+      ...(options.previousPoliciesReadBack ?? []).flatMap((side) => [
+        ...declaredPolicies(side).keys(),
+      ]),
       ...declaredPolicies(desired).keys(),
     ]);
     const keep = live.filter((entry) =>

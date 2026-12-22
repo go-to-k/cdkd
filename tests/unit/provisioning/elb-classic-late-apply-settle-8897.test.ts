@@ -709,6 +709,14 @@ describe('a replay whose record declares an SSL policy named like its reference 
     expect(plan.flatMap((step) => step.drop)).toContain(TLS12);
   });
 
+  it("leaves it out of a re-send's patch when AWS lists it only after the first send", () => {
+    const patch = [{ op: 'replace', path: '/Policies', value: [] }];
+    const kept = keepUndeclaredLivePolicies(patch, { Policies: [] }, desired, readBack, {
+      previousPoliciesReadBack: recorded,
+    });
+    expect(kept?.kept ?? []).not.toContain(TLS12);
+  });
+
   it('leaves it out of the patch', () => {
     const patch = [{ op: 'replace', path: '/Policies', value: [] }];
     const kept = keepUndeclaredLivePolicies(patch, readBack, desired, readBack, {
