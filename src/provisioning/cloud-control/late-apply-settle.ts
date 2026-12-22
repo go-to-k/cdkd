@@ -267,7 +267,9 @@ export async function confirmLateApplyRevert(
               ? previous
               : withManagedClassicElbPolicies(
                   withRemovalsToResend(previous ?? input.previous, removals, off, live),
-                  elbPolicies('Policies') ? previouslyManaged : undefined
+                  elbPolicies('Policies') && removals.has('Policies')
+                    ? previouslyManaged
+                    : undefined
                 )
           );
           lastSend = now();
