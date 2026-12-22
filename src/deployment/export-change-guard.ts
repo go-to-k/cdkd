@@ -10,6 +10,7 @@ import {
 } from './secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  computedGetAttOwners,
   extractGetAttRefs,
   hasComputedGetAtt,
   inPlaceMoveVerdict,
@@ -170,8 +171,9 @@ async function valueMayChange(
   // A read whose attribute name is not a literal still names its resource.
   const read = takenFnIfArms(output.Value, conditions);
   const refs = extractGetAttRefs(read);
+  const computed = new Set(computedGetAttOwners(read));
   for (const logicalId of referencedLogicalIds({ Value: read })) {
-    if (refs.has(logicalId)) continue;
+    if (refs.has(logicalId) && !computed.has(logicalId)) continue;
     if (replaces(logicalId)) return 'changed';
     // Any attribute may be the one read, so compare after the update.
     if (changes.get(logicalId)?.changeType === 'UPDATE') {
@@ -225,7 +227,7 @@ async function valueMayChange(
   if (readsUpdatedCustomResource && mentionsMask(publishedValue)) {
     return 'changed';
   }
-  if (holdsDynamicReference(output.Value)) return touchesChangedResource ? 'changed' : 'unchanged';
+  if (holdsDynamicReference(read)) return touchesChangedResource ? 'changed' : 'unchanged';
   let desired: unknown;
   try {
     desired = await resolve(output.Value);

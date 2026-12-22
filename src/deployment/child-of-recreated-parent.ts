@@ -492,12 +492,25 @@ export function withRecreatedAttachmentsDropped(input: {
   return parents.length > 0 ? { previous: out, parents } : undefined;
 }
 
+/** `my-fn:live`: a Lambda permission may name the function with a version or alias. */
+function namesQualifiedFunction(
+  value: unknown,
+  parent: { resourceType: string; physicalId: string }
+): boolean {
+  if (parent.resourceType !== LAMBDA_FUNCTION || typeof value !== 'string') return false;
+  const parts = value.split(':');
+  return parts.length === 2 && parts[0] === parent.physicalId;
+}
+
 /** Every resource AWS deletes with `parentId` when it is re-created under the same id. */
 export function childrenLostWith(
   parentId: string,
   input: {
     templateResources: Readonly<
-      Record<string, { Type: string; Properties?: Record<string, unknown> }>
+      Record<
+        string,
+        { Type: string; Properties?: Record<string, unknown>; UpdateReplacePolicy?: string }
+      >
     >;
     records: Readonly<
       Record<
@@ -520,8 +533,10 @@ export function childrenLostWith(
         const parent = recordOf(id);
         return (
           parent !== undefined &&
+          input.templateResources[id]?.UpdateReplacePolicy !== 'Retain' &&
           typesFor(entry, property).includes(parent.resourceType) &&
-          namesPhysicalId(properties[property], parent.physicalId)
+          (namesPhysicalId(properties[property], parent.physicalId) ||
+            namesQualifiedFunction(properties[property], parent))
         );
       })
     );

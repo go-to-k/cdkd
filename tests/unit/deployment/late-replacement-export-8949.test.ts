@@ -65,7 +65,8 @@ const arnOf = (name: unknown): string => `arn:aws:sqs:us-east-1:123456789012:${S
 
 type Props = Record<string, unknown>;
 interface Case {
-  resources: Record<string, { type: string; old: Props; next: Props }>;
+  resources: Record<string, { type: string; old: Props; next: Props; retain?: boolean }>;
+  parameters?: Record<string, unknown>;
   exportValue: unknown;
   published: string;
   /** Levels of the DAG, in order. */
@@ -151,9 +152,13 @@ async function deploy(c: Case) {
   };
   const saved: StackState[] = [];
   const template = {
+    ...(c.parameters && { Parameters: c.parameters }),
     ...(c.conditions && { Conditions: c.conditions }),
     Resources: Object.fromEntries(
-      Object.entries(c.resources).map(([id, r]) => [id, { Type: r.type, Properties: r.next }])
+      Object.entries(c.resources).map(([id, r]) => [
+        id,
+        { Type: r.type, Properties: r.next, ...(r.retain && { UpdateReplacePolicy: 'Retain' }) },
+      ])
     ),
     Outputs: { Exported: { Value: c.exportValue, Export: { Name: EXPORT } } },
   } as unknown as CloudFormationTemplate;
@@ -400,15 +405,86 @@ describe('a replacement found during the deploy, of a resource an imported expor
     expect(run.calls).toEqual([]);
   });
 
-  it('compares, after the update, an export whose computed attribute name may read what moved', async () => {
+  const byName = { 'Fn::GetAtt': ['P', { Ref: 'Attr' }] };
+  it.each([
+    ['alone', byName, 'q1'],
+    ['beside a literal read of it', { 'Fn::Join': ['-', [{ Ref: 'P' }, byName]] }, '/p-q1'],
+  ])('compares, after the update, an export read through a computed attribute name %s', async (_l, exportValue, published) => {
     const run = await deploy({
+      parameters: { Attr: { Type: 'String', Default: 'Value', NoEcho: true } },
       resources: { P: param('q1', 'q2') },
-      exportValue: { 'Fn::GetAtt': ['P', { 'Fn::Join': ['', ['Val', 'ue']] }] },
-      published: 'q1',
+      exportValue,
+      published,
       levels: [['P']],
     });
     refusedNaming(run.thrown);
     expect(run.calls).toEqual(['update P', 'update P']);
+  });
+
+  it('refuses a same-name replacement before it deletes an exported permission of an alias', async () => {
+    const fn = { FunctionName: 'f', Role: 'arn:aws:iam::123456789012:role/r' };
+    const permission = { FunctionName: 'f:live', Action: 'lambda:InvokeFunction', Principal: '*' };
+    const run = await deploy({
+      resources: {
+        F: {
+          type: 'AWS::Lambda::Function',
+          old: { ...fn, Description: 'a' },
+          next: { ...fn, Description: 'b' },
+        },
+        Perm: { type: 'AWS::Lambda::Permission', old: permission, next: permission },
+      },
+      exportValue: { Ref: 'Perm' },
+      published: `${TOPIC_ARN}:old`,
+      levels: [['F'], ['Perm']],
+      options: { replace: true, forceStatefulRecreation: true },
+      update: unsupported,
+    });
+    refusedNaming(run.thrown);
+    expect(run.calls).toEqual(['update F']);
+  });
+
+  it('ignores a dynamic reference in the arm of Fn::If that is not taken', async () => {
+    const run = await deploy({
+      parameters: { Attr: { Type: 'String', Default: 'Type', NoEcho: true } },
+      conditions: { Off: { 'Fn::Equals': ['a', 'b'] } },
+      resources: { P: param('q1', 'q2') },
+      exportValue: {
+        'Fn::If': [
+          'Off',
+          '{{resolve:secretsmanager:s:SecretString:k}}',
+          { 'Fn::GetAtt': ['P', { Ref: 'Attr' }] },
+        ],
+      },
+      published: 'String',
+      levels: [['P']],
+    });
+    expect(run.thrown).toBeUndefined();
+  });
+
+  it('allows a late rename that retains the function a literally named child is stored in', async () => {
+    const role = 'arn:aws:iam::123456789012:role/r';
+    const run = await deploy({
+      resources: {
+        P: param('f', 'g'),
+        F: {
+          type: 'AWS::Lambda::Function',
+          old: { FunctionName: 'f', Role: role },
+          next: { FunctionName: VALUE, Role: role },
+          retain: true,
+        },
+        V: {
+          type: 'AWS::Lambda::Version',
+          old: { FunctionName: 'f' },
+          next: { FunctionName: 'f' },
+        },
+      },
+      exportValue: { Ref: 'V' },
+      published: `${TOPIC_ARN}:old`,
+      levels: [['P'], ['F'], ['V']],
+      options: { forceStatefulRecreation: true },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toEqual(['update P', 'create F']);
   });
 
   it('ignores a planned replacement read only in the arm of Fn::If that is not taken', async () => {
@@ -475,7 +551,7 @@ describe('providers that replace inside update()', () => {
   const replacing = readdirSync(root, { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.ts'))
     .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const)
-    .filter(([, text]) => /\bwasReplaced(: (true|identityChanged)\b|,)/.test(text));
+    .filter(([, text]) => /\bwasReplaced(: (?!false\b|boolean\b)|,)/.test(text));
   // Issues a new URL and deletes nothing; the comparison after the updates covers it.
   // A custom resource's handler replaces it; only the update's answer tells.
   const exempt = new Set([
