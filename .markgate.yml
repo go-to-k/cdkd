@@ -247,6 +247,10 @@ gates:
     include:
       - "docs/provider-rules.md"
       - "specs/tla/**"
+      - "src/cli/commands/bootstrap-destroy.ts"
+      - "src/cli/commands/state-file-keys.ts"
+      - "src/cli/commands/gc/command.ts"
+      - "src/cli/commands/gc/scan.ts"
       - "src/analyzer/dag-builder.ts"
       - "src/cli/commands/deploy/helpers.ts"
       - "src/cli/commands/local-profile-credentials-file.ts"
@@ -435,6 +439,7 @@ gates:
       - "src/provisioning/providers/s3-bucket/accelerate-restore.ts"
       - "src/provisioning/providers/s3-bucket/apply-diffs.ts"
       - "src/provisioning/providers/stepfunctions/removal-restore.ts"
+      - "src/provisioning/providers/stepfunctions/update.ts"
       - "src/provisioning/refuse-create.ts"
       - "src/provisioning/undeclared-unset-recapture.ts"
       - "src/cli/commands/drift/compare-changes.ts"
