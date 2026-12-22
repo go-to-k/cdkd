@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   versionPages: 1,
   onDelete: undefined as (() => void) | undefined,
   onList: undefined as (() => void) | undefined,
+  onVersions: undefined as (() => void) | undefined,
 }));
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
@@ -53,6 +54,7 @@ const s3Send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<
     };
   }
   if (name === 'ListObjectVersionsCommand') {
+    h.onVersions?.();
     const page = Number(cmd.input['KeyMarker'] ?? 0) + 1;
     return {
       Versions: [{ Key: `garbage-${page}.bin`, VersionId: 'v1' }],
@@ -128,6 +130,7 @@ vi.mock('../../../src/utils/error-handler.js', async (importOriginal) => {
 
 import { gcCommand } from '../../../src/cli/commands/gc/command.js';
 import { stillCandidates } from '../../../src/cli/commands/gc/candidates.js';
+import { GC_LEASE_MARGIN_MS } from '../../../src/cli/commands/gc/deletion-window.js';
 import { bootstrapDestroyCommand } from '../../../src/cli/commands/bootstrap-destroy.js';
 
 const STATE = 'cdkd/App/us-east-1/state.json';
@@ -174,6 +177,7 @@ beforeEach(() => {
   h.versionPages = 1;
   h.onDelete = undefined;
   h.onList = undefined;
+  h.onVersions = undefined;
   h.objects.set('cdkd-bootstrap/us-east-1.json', { body: MARKER_BODY, ver: 1 });
   h.objects.set(STATE, { body: JSON.stringify({ resources: {}, lastModified: 1 }), ver: 1 });
 });
@@ -301,6 +305,26 @@ describe('the deletion heartbeats between chunks (go-to-k/cdkd#8870)', () => {
     const beat = h.calls.indexOf('marker:running:"running"');
     expect(beat).toBeGreaterThan(h.calls.lastIndexOf('s3:ListObjectsV2Command'));
     expect(beat).toBeLessThan(h.calls.indexOf('s3:DeleteObjectsCommand'));
+  });
+
+  it('gc stops after a candidate re-list page that ran past the lease, deleting nothing', async () => {
+    let lists = 0;
+    h.onList = () => {
+      if (++lists === 2) offset += GC_LEASE_MARGIN_MS;
+    };
+    await expect(runGc()).rejects.toMatchObject({ code: 'GC_CONCURRENT_RUN' });
+    expect(h.calls).not.toContain('s3:DeleteObjectsCommand');
+    expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('bootstrap --destroy stops after a version page that ran past the lease, deleting nothing', async () => {
+    h.onVersions = () => {
+      offset += GC_LEASE_MARGIN_MS;
+    };
+    await expect(runTeardown()).rejects.toMatchObject({ code: 'GC_CONCURRENT_RUN' });
+    expect(h.calls).not.toContain('s3:DeleteObjectsCommand');
+    expect(h.calls).not.toContain('ecr:DeleteRepositoryCommand');
+    expect(h.calls.at(-1)).toBe('marker:done:"running"');
   });
 
   it('gc renews running between S3 delete chunks', async () => {

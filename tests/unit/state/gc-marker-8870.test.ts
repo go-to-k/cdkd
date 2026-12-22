@@ -73,6 +73,31 @@ describe('readGcMarker', () => {
     expect(marker!.clockOffsetMs).toBeLessThanOrEqual(3_600_000);
   });
 
+  it('measures the offset at receipt, so a slow response does not skew it', async () => {
+    const sentAt = 1_000_000_000_000;
+    let local = sentAt;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => local);
+    const answeredAt = new Date(sentAt + 10_000);
+    send.mockImplementation(async (cmd: HeadObjectCommand) => {
+      local = sentAt + 10_000;
+      const handler = cmd.middlewareStack.resolve(
+        async () =>
+          ({
+            output: { ETag: '"e"', LastModified: new Date(1000), Metadata: {} },
+            response: { headers: { date: answeredAt.toUTCString() } },
+          }) as never,
+        {} as never
+      );
+      return (await handler({ input: cmd.input } as never)).output;
+    });
+    try {
+      const marker = await readGcMarker(backend, 'us-east-1');
+      expect(marker!.clockOffsetMs).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('falls back to the local clock when no Date header is seen', async () => {
     send.mockResolvedValue({ ETag: '"e"', LastModified: new Date(1000), Metadata: {} });
     const before = Date.now();

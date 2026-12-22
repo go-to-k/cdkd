@@ -48,7 +48,7 @@ import {
   type ListedStateObject,
 } from './state-file-keys.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
-import { withDeletionWindow } from './gc/deletion-window.js';
+import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
@@ -211,7 +211,6 @@ async function emptyAndDeleteBucket(
   let keyMarker: string | undefined;
   let versionIdMarker: string | undefined;
   do {
-    await beforeChunk?.();
     const page = await s3Client.send(
       new ListObjectVersionsCommand({
         // Without EncodingType, a CR in a key becomes an LF.
@@ -228,6 +227,8 @@ async function emptyAndDeleteBucket(
       // listing-key-raw-ok: `v.Key` here is the DECODED value the `.map` above
       // already produced, not a raw listing key.
       .map((v) => ({ Key: v.Key!, ...(v.VersionId && { VersionId: v.VersionId }) }));
+    // After the page arrived and before its delete: a slow page must not outlive the lease.
+    await beforeChunk?.();
     if (entries.length > 0) {
       const response = await s3Client.send(
         new DeleteObjectsCommand({
@@ -261,13 +262,15 @@ async function deleteContainerRepo(
   containerRepo: string,
   region: string,
   profile: string | undefined,
-  logger: Logger
+  logger: Logger,
+  bounded = false
 ): Promise<void> {
-  const ecrClient = new ECRClient({
+  const client = new ECRClient({
     ...awsClientDefaults({ profile }),
     region,
     ...(profile && { profile }),
   });
+  const ecrClient = bounded ? boundedClient(client) : client;
   try {
     await ecrClient.send(
       new DeleteRepositoryCommand({ repositoryName: containerRepo, force: true })
@@ -281,7 +284,7 @@ async function deleteContainerRepo(
       throw normalizeAwsError(error, { operation: 'DeleteRepository' });
     }
   } finally {
-    ecrClient.destroy();
+    client.destroy();
   }
 }
 
@@ -616,7 +619,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
         },
         async (window) => {
           await emptyAndDeleteBucket(
-            awsClients.s3,
+            boundedClient(awsClients.s3),
             storage.assetBucket,
             accountId,
             'Asset bucket',
@@ -625,7 +628,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
             window.heartbeat
           );
           await window.heartbeat();
-          await deleteContainerRepo(storage.containerRepo, region, options.profile, logger);
+          await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);
           // The bucket is versioned: purge old marker versions, even when the delete partly fails.
           try {
             await stateBackend.deleteRawObjects([resolvedMarkerKey]);

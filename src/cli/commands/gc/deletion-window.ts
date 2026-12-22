@@ -6,8 +6,10 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { proseQuoted } from '../../../utils/pasteable-command.js';
 import {
+  GC_CALL_TIMEOUT_MS,
   GC_HEARTBEAT_INTERVAL_MS,
   GC_MARKER_TTL_MS,
+  boundedCallSignal,
   gcMarkerKey,
   isFreshRunning,
   readGcMarker,
@@ -21,11 +23,41 @@ import {
 } from '../state-file-keys.js';
 
 export interface DeletionWindow {
-  /**
-   * Renews the marker once the interval passed. Throws, so nothing more is deleted, when another
-   * run took the marker over or this run's last beat is old enough to read as dead.
-   */
+  /** Renews the marker once the interval passed, then `assertAlive`; call before every delete. */
   readonly heartbeat: () => Promise<void>;
+  /**
+   * Throws, so nothing more is deleted, once the last renewal may have aged past the lease by the
+   * time a call started now ends. Call after every list page.
+   */
+  readonly assertAlive: () => void;
+}
+
+/** The longest a renewal may go unrenewed before this run stops deleting. */
+export const GC_LEASE_MARGIN_MS = GC_MARKER_TTL_MS - GC_HEARTBEAT_INTERVAL_MS - GC_CALL_TIMEOUT_MS;
+
+interface Sender {
+  send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown>;
+}
+
+/** Every send through it is aborted after `GC_CALL_TIMEOUT_MS`, retries included. */
+export function boundedClient<T>(client: T): T {
+  const inner = client as unknown as Sender;
+  return {
+    send: (command: unknown) => inner.send(command, { abortSignal: boundedCallSignal() }),
+  } as unknown as T;
+}
+
+/** For a call that takes no signal: stop waiting on it after `GC_CALL_TIMEOUT_MS`. */
+export function withinCallTimeout<T>(call: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(new CdkdError('An S3 call in the deletion window timed out.', 'GC_CALL_TIMEOUT')),
+      GC_CALL_TIMEOUT_MS
+    );
+  });
+  return Promise.race([call, timeout]).finally(() => clearTimeout(timer));
 }
 
 export interface DeletionWindowInput {
@@ -93,14 +125,17 @@ export async function withDeletionWindow<T>(
   if (first === 'conflict') throw concurrentRunRefusal(input.rerun, key);
   let etag = first.etag;
 
+  // `lastBeat` is taken before each PUT is sent, so S3's LastModified is never older than it.
+  const assertAlive = (): void => {
+    if (now() - lastBeat >= GC_LEASE_MARGIN_MS) {
+      throw stoppedRefusal(input.rerun, key, 'the marker was not renewed in time');
+    }
+  };
   const window: DeletionWindow = {
+    assertAlive,
     heartbeat: async () => {
-      const elapsed = now() - lastBeat;
-      // Elapsed on this host's clock: past this bound a reader could already see the marker dead.
-      if (elapsed >= GC_MARKER_TTL_MS - GC_HEARTBEAT_INTERVAL_MS) {
-        throw stoppedRefusal(input.rerun, key, 'the marker was not renewed in time');
-      }
-      if (elapsed < GC_HEARTBEAT_INTERVAL_MS) return;
+      assertAlive();
+      if (now() - lastBeat < GC_HEARTBEAT_INTERVAL_MS) return;
       const beat = now();
       const written = await writeGcMarker(
         input.backend,
@@ -113,14 +148,16 @@ export async function withDeletionWindow<T>(
       }
       etag = written.etag;
       lastBeat = beat;
+      assertAlive();
     },
   };
 
   try {
+    assertAlive();
     if (input.scanListing !== undefined) {
       const { changed, locked } = unsettledDuringScan(
         input.scanListing,
-        await input.backend.listRawObjects('')
+        await withinCallTimeout(input.backend.listRawObjects(''))
       );
       if (changed.length > 0 || locked.length > 0) {
         throw changedDuringPromptRefusal(input.rerun, changed, locked);

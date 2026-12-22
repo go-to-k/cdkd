@@ -4,8 +4,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { withDeletionWindow } from '../../../src/cli/commands/gc/deletion-window.js';
-import { GC_HEARTBEAT_INTERVAL_MS, GC_MARKER_TTL_MS } from '../../../src/state/gc-marker.js';
+import {
+  GC_LEASE_MARGIN_MS,
+  boundedClient,
+  withDeletionWindow,
+  withinCallTimeout,
+} from '../../../src/cli/commands/gc/deletion-window.js';
+import {
+  GC_CALL_TIMEOUT_MS,
+  GC_HEARTBEAT_INTERVAL_MS,
+  GC_MARKER_TTL_MS,
+} from '../../../src/state/gc-marker.js';
 import type { ListedStateObject } from '../../../src/cli/commands/state-file-keys.js';
 
 const STATE = 'cdkd/App/us-east-1/state.json';
@@ -19,6 +28,8 @@ let failPut: Error | undefined;
 let sneakBeforePut: boolean;
 let failPurge: Error | undefined;
 let listRawObjectsHook: (() => void) | undefined;
+/** How long the next PUT's response takes, on the window's clock. */
+let slowPut: number;
 const calls: string[] = [];
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
 
@@ -34,10 +45,10 @@ const send = vi.fn(async (cmd: unknown) => {
     const { IfMatch, IfNoneMatch, Metadata } = cmd.input;
     calls.push(`put:${Metadata?.['cdkd-gc-state']}`);
     if (failPut) throw failPut;
+    clock += slowPut;
+    slowPut = 0;
     if (sneakBeforePut) {
       sneakBeforePut = false;
-  failPurge = undefined;
-  listRawObjectsHook = undefined;
       marker = { meta: { 'cdkd-gc-state': 'running' }, etag: '"sneak"' };
     }
     const ok = IfNoneMatch === '*' ? marker === null : marker !== null && IfMatch === marker.etag;
@@ -88,6 +99,9 @@ beforeEach(() => {
   clock = 1_000_000;
   failPut = undefined;
   sneakBeforePut = false;
+  failPurge = undefined;
+  listRawObjectsHook = undefined;
+  slowPut = 0;
   listing = [{ key: STATE, etag: '"s1"' }];
   calls.length = 0;
 });
@@ -152,13 +166,14 @@ describe('withDeletionWindow', () => {
     expect(calls.slice(-2)).toEqual(['put:done', 'purge:_cdkd-gc/us-east-1.json']);
   });
 
-  it('reports a lost done write without hiding the outcome', async () => {
+  it('reports a lost done write without hiding the outcome, and purges nothing then', async () => {
     await run(async () => {
       marker = { meta: { 'cdkd-gc-state': 'running' }, etag: '"usurper"' };
     });
     expect(vi.mocked((logger as { warn: () => void }).warn)).toHaveBeenCalledWith(
       expect.stringContaining('another run rewrote it first')
     );
+    expect(calls.filter((c) => c.startsWith('purge:'))).toEqual([]);
   });
 
   it("purges the marker's noncurrent versions after done, and only warns when that fails", async () => {
@@ -230,6 +245,31 @@ describe('withDeletionWindow', () => {
       expect(calls.filter((c) => c === 'put:running')).toHaveLength(1);
     });
 
+    it('stops after a renewal whose response came back too late, deleting nothing more', async () => {
+      const deleted: string[] = [];
+      await expect(
+        withDeletionWindow(
+          { backend, region: 'us-east-1', scanListing: undefined, rerun: 'cdkd gc', logger, now: () => clock },
+          async (window) => {
+            clock += GC_HEARTBEAT_INTERVAL_MS;
+            slowPut = GC_LEASE_MARGIN_MS;
+            await window.heartbeat();
+            deleted.push('chunk');
+          }
+        )
+      ).rejects.toMatchObject({ code: 'GC_CONCURRENT_RUN' });
+      expect(deleted).toEqual([]);
+      // The renewal landed, so the run's own done still closes the window.
+      expect(calls.slice(-2)).toEqual(['put:done', 'purge:_cdkd-gc/us-east-1.json']);
+    });
+
+    it('stops after a slow first write, before the re-list', async () => {
+      slowPut = GC_LEASE_MARGIN_MS;
+      await expect(run()).rejects.toMatchObject({ code: 'GC_CONCURRENT_RUN' });
+      expect(calls).not.toContain('list');
+      expect(calls).not.toContain('delete');
+    });
+
     it('stops the deletion when another run took the marker over', async () => {
       const deleted: string[] = [];
       await expect(
@@ -245,5 +285,47 @@ describe('withDeletionWindow', () => {
       ).rejects.toMatchObject({ code: 'GC_CONCURRENT_RUN' });
       expect(deleted).toEqual([]);
     });
+  });
+});
+
+describe('every call in the window is bounded', () => {
+  it('the lease margin leaves room for one bounded call after the last renewal', () => {
+    expect(GC_LEASE_MARGIN_MS).toBe(GC_MARKER_TTL_MS - GC_HEARTBEAT_INTERVAL_MS - GC_CALL_TIMEOUT_MS);
+    expect(GC_LEASE_MARGIN_MS).toBeGreaterThan(GC_HEARTBEAT_INTERVAL_MS);
+  });
+
+  it('boundedClient sends with an abort signal that fires after the call timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const inner = { send: vi.fn(async (_cmd: unknown, _opts?: { abortSignal?: AbortSignal }) => 'ok') };
+      await boundedClient(inner).send('cmd' as never);
+      const signal = inner.send.mock.calls[0]![1]!.abortSignal!;
+      expect(signal.aborted).toBe(false);
+      vi.advanceTimersByTime(GC_CALL_TIMEOUT_MS);
+      expect(signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withinCallTimeout stops waiting on a call that takes no signal', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = withinCallTimeout(new Promise(() => undefined));
+      const outcome = stalled.catch((e: { code?: string }) => e.code);
+      vi.advanceTimersByTime(GC_CALL_TIMEOUT_MS);
+      await expect(outcome).resolves.toBe('GC_CALL_TIMEOUT');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the marker read and write pass a bounded signal', async () => {
+    await run();
+    for (const [cmd, opts] of send.mock.calls as unknown as [unknown, { abortSignal?: AbortSignal }][]) {
+      if (cmd instanceof HeadObjectCommand || cmd instanceof PutObjectCommand) {
+        expect(opts?.abortSignal).toBeInstanceOf(AbortSignal);
+      }
+    }
   });
 });

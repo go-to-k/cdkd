@@ -15,6 +15,26 @@ export const GC_MARKER_TTL_MS = 5 * 60 * 1000;
 
 export const GC_HEARTBEAT_INTERVAL_MS = 60 * 1000;
 
+/**
+ * The longest one S3 / ECR call inside a deletion window may take, retries included: its send is
+ * aborted then. The lease check subtracts it, so a call cannot outlive the lease.
+ */
+export const GC_CALL_TIMEOUT_MS = 30 * 1000;
+
+/** A signal that aborts after `GC_CALL_TIMEOUT_MS`, or with `parent`. */
+export function boundedCallSignal(parent?: AbortSignal): AbortSignal {
+  const timeout = new AbortController();
+  const timer = setTimeout(
+    () =>
+      timeout.abort(
+        Object.assign(new Error('The call exceeded its time bound.'), { name: 'TimeoutError' })
+      ),
+    GC_CALL_TIMEOUT_MS
+  );
+  timer.unref();
+  return parent === undefined ? timeout.signal : AbortSignal.any([timeout.signal, parent]);
+}
+
 export type GcMarkerState = 'running' | 'done';
 
 export interface GcMarkerFields {
@@ -30,9 +50,9 @@ export interface GcMarker {
   etag: string;
   /** S3's clock: every heartbeat rewrites the object. */
   lastModifiedMs: number;
-  /** S3's clock at this read (the response `Date`), else the local clock. */
+  /** S3's clock at this read (the response `Date`); the local clock at receipt when absent. */
   serverNowMs: number;
-  /** `serverNowMs` minus the local clock at this read. */
+  /** `serverNowMs` minus the local clock when the response arrived. */
   clockOffsetMs: number;
 }
 
@@ -61,7 +81,8 @@ export function isFreshRunning(marker: GcMarker | null): boolean {
  */
 export async function readGcMarker(
   backend: GcMarkerBackend,
-  region: string
+  region: string,
+  options: { abortSignal?: AbortSignal } = {}
 ): Promise<GcMarker | null> {
   await backend.ensureClientForBucket();
   const command = new HeadObjectCommand({
@@ -82,10 +103,11 @@ export async function readGcMarker(
     },
     { step: 'deserialize', name: 'cdkdGcMarkerServerDate' }
   );
-  const localNow = Date.now();
   let response;
   try {
-    response = await backend.s3Client.send(command);
+    response = await backend.s3Client.send(command, {
+      abortSignal: boundedCallSignal(options.abortSignal),
+    });
   } catch (error) {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
     if (isNoSuchKey(error) || (error as { name?: string }).name === 'NotFound' || status === 404) {
@@ -93,6 +115,8 @@ export async function readGcMarker(
     }
     throw error;
   }
+  // The receive time: the `Date` header is stamped as S3 answers, not as the request was sent.
+  const localNow = Date.now();
   const serverNowMs = serverDate ?? localNow;
   const meta = response.Metadata ?? {};
   return {
@@ -128,7 +152,8 @@ export async function writeGcMarker(
           [META_HEARTBEAT]: String(fields.heartbeatMs),
         },
         ...(etag === null ? { IfNoneMatch: '*' } : { IfMatch: etag }),
-      })
+      }),
+      { abortSignal: boundedCallSignal() }
     );
     return { etag: response.ETag ?? '' };
   } catch (error) {

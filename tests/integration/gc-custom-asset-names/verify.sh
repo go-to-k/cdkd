@@ -527,10 +527,25 @@ fi
 aws s3api delete-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/null
 assert_gone "premise: the code asset ${CODE_KEY} still exists after its delete" \
   aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}"
+# Conditional, as cdkd's own writes are: replace only the version read, or create only when absent.
+GC_MARKER_CONDITION=(--if-none-match '*')
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}"; then
+  if ! GC_MARKER_READ_ETAG=$(aws s3api head-object --bucket "${STATE_BUCKET}" \
+    --key "${GC_MARKER_KEY}" --query ETag --output text); then
+    echo "FAIL: could not read the gc marker's ETag before writing it" >&2
+    exit 1
+  fi
+  GC_MARKER_CONDITION=(--if-match "${GC_MARKER_READ_ETAG}")
+fi
 GC_MARKER_BODY="$(mktemp)"
 printf '{"state":"done","runId":"integ-8870"}' >"${GC_MARKER_BODY}"
-aws s3api put-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" --body "${GC_MARKER_BODY}" \
-  --metadata "cdkd-gc-state=done,cdkd-gc-run-id=integ-8870,cdkd-gc-heartbeat=$(date +%s)000" >/dev/null
+if ! GC_MARKER_OWN_ETAG=$(aws s3api put-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --body "${GC_MARKER_BODY}" "${GC_MARKER_CONDITION[@]}" \
+  --metadata "cdkd-gc-state=done,cdkd-gc-run-id=integ-8870,cdkd-gc-heartbeat=$(date +%s)000" \
+  --query ETag --output text); then
+  echo "FAIL: the conditional write of the gc marker failed (another run wrote it meanwhile?)" >&2
+  exit 1
+fi
 rm -f "${GC_MARKER_BODY}"
 GC_MARKER_BODY=""
 
@@ -586,14 +601,13 @@ if ! aws s3api head-object --bucket "${ASSET_BUCKET}" --key "${CODE_KEY}" >/dev/
   exit 1
 fi
 echo "    OK: the plain deploy uploaded the asset again and succeeded"
-# Remove the marker this phase wrote, and only that one: a run of another gc may have replaced it.
-if ! GC_MARKER_RUN_ID=$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
-  --query 'Metadata."cdkd-gc-run-id"' --output text); then
-  echo "FAIL: could not read the gc marker this phase wrote" >&2
-  exit 1
-fi
-if [ "${GC_MARKER_RUN_ID}" = "integ-8870" ]; then
-  aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" >/dev/null
+# Remove the marker this phase wrote, and only that version: IfMatch on the ETag of our own write.
+# Where S3 refuses the condition, leave the done marker: it only makes deploys check again.
+if GC_MARKER_DELETE_OUT=$(aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${GC_MARKER_KEY}" \
+  --if-match "${GC_MARKER_OWN_ETAG}" 2>&1); then
+  echo "    removed the gc marker this phase wrote"
+else
+  echo "    left the gc marker in place (not ours any more, or no conditional delete): $(tail -1 <<<"${GC_MARKER_DELETE_OUT}")"
 fi
 
 echo "==> Phase 4: destroy"

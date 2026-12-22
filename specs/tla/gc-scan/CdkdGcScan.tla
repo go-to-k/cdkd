@@ -177,8 +177,12 @@ NoLiveAssetDeleted == ~deleted
    modelled.  S3 is strongly consistent for HEAD, PUT and LIST; no run
    dies (a dead run's `running` ages past gc-marker.ts#GC_MARKER_TTL_MS on
    S3's clock and reads as closed, which re-checks); a live run stops
-   deleting before its last renewal is that old (deletion-window.ts's
-   heartbeat). *)
+   deleting before its last renewal is that old: every S3 / ECR call in the
+   window is aborted after gc-marker.ts#GC_CALL_TIMEOUT_MS (the abort signal
+   on each send), and deletion-window.ts#withDeletionWindow checks the lease
+   less that bound after each renewal, each list page and before each
+   delete, so no delete starts that could end past the lease.  Time is not
+   modelled; that check is what makes the atomic GDelete sound. *)
 
 DHead ==
   /\ dpc = "idle"

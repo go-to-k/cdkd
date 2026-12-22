@@ -35,7 +35,7 @@ import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { awsClientDefaults } from '../../../utils/aws-client-defaults.js';
 import { s3ClientDefaults } from '../../../utils/s3-client-defaults.js';
 import { scanReferencedAssets } from './scan.js';
-import { withDeletionWindow } from './deletion-window.js';
+import { boundedClient, withDeletionWindow } from './deletion-window.js';
 import type { ListedStateObject } from '../state-file-keys.js';
 import type { AssetReferences } from './asset-references.js';
 import {
@@ -311,6 +311,8 @@ export async function gcCommand(options: GcOptions): Promise<void> {
           logger,
         },
         async (window) => {
+          const s3 = boundedClient(awsClients.s3);
+          const ecr = boundedClient(ecrClient);
           // Re-list under `running`: an asset uploaded again since the plan (newer than the cutoff)
           // is kept, rather than deleted under a deploy that would then refuse.
           const s3Now =
@@ -319,12 +321,13 @@ export async function gcCommand(options: GcOptions): Promise<void> {
               : stillCandidates(
                   s3Candidates,
                   await listS3Candidates(
-                    awsClients.s3,
+                    s3,
                     marker.assetBucket,
                     accountId,
                     refs,
                     cutoffMs,
-                    logger
+                    logger,
+                    window.assertAlive
                   ),
                   (c) => c.key
                 );
@@ -333,17 +336,18 @@ export async function gcCommand(options: GcOptions): Promise<void> {
               ? []
               : stillCandidates(
                   ecrCandidates,
-                  await listEcrCandidates(ecrClient, marker.containerRepo, refs, cutoffMs, logger),
+                  await listEcrCandidates(
+                    ecr,
+                    marker.containerRepo,
+                    refs,
+                    cutoffMs,
+                    logger,
+                    window.assertAlive
+                  ),
                   (c) => c.digest
                 );
           if (s3Now.length > 0) {
-            await deleteS3Candidates(
-              awsClients.s3,
-              marker.assetBucket,
-              accountId,
-              s3Now,
-              window.heartbeat
-            );
+            await deleteS3Candidates(s3, marker.assetBucket, accountId, s3Now, window.heartbeat);
             logger.info(
               `✓ Deleted ${s3Now.length} object(s) ` +
                 `(${formatBytes(s3Now.reduce((sum, c) => sum + c.size, 0))}) from ` +
@@ -351,7 +355,7 @@ export async function gcCommand(options: GcOptions): Promise<void> {
             );
           }
           if (ecrNow.length > 0) {
-            await deleteEcrCandidates(ecrClient, marker.containerRepo, ecrNow, window.heartbeat);
+            await deleteEcrCandidates(ecr, marker.containerRepo, ecrNow, window.heartbeat);
             logger.info(
               `✓ Deleted ${ecrNow.length} image(s) ` +
                 `(${formatBytes(ecrNow.reduce((sum, c) => sum + c.size, 0))}) from ` +

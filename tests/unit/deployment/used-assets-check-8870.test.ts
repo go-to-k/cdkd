@@ -22,6 +22,7 @@ import {
   GC_WINDOW_SLACK_MS,
   readGcMarkersForUsedAssets,
   settleUsedAssets,
+  resetGcMarkerWarningsForTest,
   type GcMarkerReads,
 } from '../../../src/deployment/deploy-engine/deploy-flow/used-assets-check.js';
 import { UsedAssetLedger, type UsedAsset } from '../../../src/assets/used-assets.js';
@@ -75,6 +76,7 @@ const slow = () => Object.assign(new Error('SlowDown'), { name: 'SlowDown', $met
 beforeEach(() => {
   clock = START + 60_000;
   interrupted = false;
+  resetGcMarkerWarningsForTest();
 });
 
 type Read = GcMarker | null | { unreadable: unknown };
@@ -252,6 +254,14 @@ describe('settleUsedAssets', () => {
     expect(exists.mock.calls.map((c) => c[0].region)).toEqual(['eu-west-1']);
   });
 
+  it('warns once per deploy run, not once per stack, naming s3:ListBucket too', async () => {
+    logger.warn.mockClear();
+    await settle(ledger(), { unreadable: denied() });
+    await settle(ledger(), { unreadable: denied() });
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls[0]![0]).toContain('s3:ListBucket');
+  });
+
   it('refuses, and does not warn, on a failure other than AccessDenied', async () => {
     logger.warn.mockClear();
     await expect(settle(ledger(), { unreadable: slow() }, [slow(), slow()])).rejects.toMatchObject({
@@ -289,6 +299,29 @@ describe('settleUsedAssets', () => {
     ).rejects.toBeInstanceOf(InterruptedError);
     expect(sleep).toHaveBeenCalledTimes(1);
     expect(readMarker).not.toHaveBeenCalled();
+  });
+
+  it('ends the wait on Ctrl-C even while a marker read is in flight', async () => {
+    const running = marker({ state: 'running', lastModifiedMs: clock, serverNowMs: clock });
+    let seen: AbortSignal | undefined;
+    const readMarker = vi.fn(
+      (_region: string, signal?: AbortSignal) =>
+        new Promise<GcMarker | null>((_, reject) => {
+          seen = signal;
+          signal?.addEventListener('abort', () => reject(signal.reason));
+          interrupted = true;
+        })
+    );
+    const started = Date.now();
+    await expect(
+      settleUsedAssets(
+        engine({}),
+        { ledger: ledger(), markers: new Map([['us-east-1', running]]) } as GcMarkerReads,
+        { now: () => clock, sleep, exists, readMarker }
+      )
+    ).rejects.toBeInstanceOf(InterruptedError);
+    expect(seen).toBeDefined();
+    expect(Date.now() - started).toBeLessThan(1500);
   });
 
   it('settles each region on its own marker', async () => {
@@ -356,6 +389,23 @@ describe('the default existence probes', () => {
     );
     const describe = sdk.ecr.mock.calls[0]![0] as DescribeImagesCommand;
     expect(describe.input).toEqual({ repositoryName: 'cdkd-repo', imageIds: [{ imageTag: 'img-tag' }] });
+  });
+
+  it('checks again with one S3 and one ECR client per region', async () => {
+    const { S3Client } = await import('@aws-sdk/client-s3');
+    const { ECRClient } = await import('@aws-sdk/client-ecr');
+    vi.mocked(S3Client).mockClear();
+    vi.mocked(ECRClient).mockClear();
+    sdk.s3.mockResolvedValue({});
+    sdk.ecr.mockResolvedValue({ imageDetails: [{}] });
+    const l = ledger();
+    l.noteFile('cdkd-assets', 'second.zip', 'us-east-1');
+    l.noteImage('cdkd-repo', 'second-tag', 'us-east-1');
+    await settleUsedAssets(engine({}), reads(l), { now: () => clock });
+    expect(sdk.s3).toHaveBeenCalledTimes(2);
+    expect(sdk.ecr).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(S3Client)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(ECRClient)).toHaveBeenCalledTimes(1);
   });
 
   it('propagates a probe failure it cannot read as gone', async () => {

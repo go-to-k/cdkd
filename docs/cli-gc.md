@@ -147,8 +147,13 @@ an asset as unreferenced and delete it, even one the deploy just uploaded when
 
 Every deploy that uses the region's cdkd asset storage reads the marker with
 one request beside its state read. A deploy with no asset there makes no
-extra call. The deploy compares the marker's times with S3's own clock, so a
-skewed local clock cannot shorten the wait.
+extra call. The deploy compares the marker's times with S3's own clock, read
+from the response's `Date` header, so a skewed local clock cannot shorten the
+wait. Where a response carries no `Date` header, the local clock is used.
+
+gc and `bootstrap --destroy` abort any one S3 or ECR call that takes over 30
+seconds, and stop deleting once their last renewal is too old for a call to
+finish before the marker could look abandoned.
 
 - **An asset is gone.** The deploy refuses before it provisions anything
   (`ASSET_DELETED_BY_GC`). Running the deploy again uploads the asset.
@@ -158,12 +163,13 @@ skewed local clock cannot shorten the wait.
 - **Reading the marker is denied.** The deploy warns once per region and
   continues without the wait or the check, so it has no protection against a
   concurrent gc there. Grant `s3:GetObject` on
-  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix)
-  to turn the check on.
+  [`_cdkd-gc/*`](state-management-backup-and-security.md#a-policy-scoped-to-one-state-prefix),
+  and `s3:ListBucket` on the bucket (without it a missing marker reads as denied
+  too), to turn the check on. The warning appears once per run.
 - **A run died.** A marker left `running` and not renewed for 5 minutes
   counts as ended, and the deploy checks its assets.
-- **Ctrl-C while waiting.** The deploy stops within a second and releases its
-  stack lock.
+- **Ctrl-C while waiting.** The deploy stops within a second, a marker read
+  in flight included, and releases its stack lock.
 
 ## Which region is collected
 

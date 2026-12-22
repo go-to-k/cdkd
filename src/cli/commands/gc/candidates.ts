@@ -33,7 +33,8 @@ export async function listS3Candidates(
   accountId: string,
   refs: AssetReferences,
   cutoffMs: number,
-  logger: Logger
+  logger: Logger,
+  afterPage?: () => void
 ): Promise<S3Candidate[]> {
   const candidates: S3Candidate[] = [];
   let continuationToken: string | undefined;
@@ -55,9 +56,12 @@ export async function listS3Candidates(
         if (!obj.LastModified || obj.LastModified.getTime() >= cutoffMs) continue;
         candidates.push({ key: objKey, size: obj.Size ?? 0, lastModified: obj.LastModified });
       }
+      afterPage?.();
       continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
     } while (continuationToken);
   } catch (error) {
+    // The window's own refusal from `afterPage`, not an AWS failure.
+    if (error instanceof CdkdError) throw error;
     const err = error as { name?: string; $metadata?: { httpStatusCode?: number } };
     if (err.name === 'NoSuchBucket' || err.name === 'NotFound') {
       logger.info(`Asset bucket ${bucket} does not exist — skipping`);
@@ -119,7 +123,8 @@ export async function listEcrCandidates(
   repositoryName: string,
   refs: AssetReferences,
   cutoffMs: number,
-  logger: Logger
+  logger: Logger,
+  afterPage?: () => void
 ): Promise<EcrCandidate[]> {
   const candidates: EcrCandidate[] = [];
   let nextToken: string | undefined;
@@ -145,9 +150,11 @@ export async function listEcrCandidates(
           pushedAt: image.imagePushedAt,
         });
       }
+      afterPage?.();
       nextToken = response.nextToken;
     } while (nextToken);
   } catch (error) {
+    if (error instanceof CdkdError) throw error;
     const err = error as { name?: string };
     if (err.name === 'RepositoryNotFoundException') {
       logger.info(`Container-asset repository ${repositoryName} does not exist — skipping`);

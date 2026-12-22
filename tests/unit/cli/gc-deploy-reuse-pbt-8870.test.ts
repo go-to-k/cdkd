@@ -39,6 +39,7 @@ const notFound = () =>
 
 async function markerSend(
   cmd: { constructor: { name: string }; input: Record<string, unknown> },
+  _options?: unknown,
   fromDeploy = false
 ) {
   await w.step();
@@ -206,7 +207,7 @@ async function deploy(violations: string[], start: number, gap: number): Promise
       logger: quiet,
       stateBackend: {
         ...markerBackend,
-        s3Client: { send: (cmd: Parameters<typeof markerSend>[0]) => markerSend(cmd, true) },
+        s3Client: { send: (cmd: Parameters<typeof markerSend>[0]) => markerSend(cmd, undefined, true) },
       },
       interrupted: false,
       interruptCause: null,

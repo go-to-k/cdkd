@@ -196,7 +196,8 @@ arn:aws:s3:::cdkd-state-123456789012/_cdkd-gc/*
   `cdkd bootstrap --destroy` need `s3:PutObject` there to delete anything.
 - A deploy that uses cdkd asset storage reads the marker with `s3:GetObject`.
   The grant is recommended, not required: without it the deploy warns and
-  continues, unprotected against a gc that runs at the same time.
+  continues, unprotected against a gc that runs at the same time. Without
+  `s3:ListBucket` on the bucket, a missing marker also reads as denied.
 
 ## Earlier versions of deleted objects
 
