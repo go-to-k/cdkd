@@ -676,10 +676,17 @@ describe('a stack deployed before the fix (#8915)', () => {
       0,
     ],
     [
-      'a masked address, never compared with what AWS holds',
+      'a masked address, left out while the default put back is reported',
       [],
       [V4, HTTPS],
-      { siblings: { R: byIdentity({ ...HTTPS, CidrIp: '***' }) } },
+      { ccApiRead: true, siblings: { R: byIdentity({ ...HTTPS, CidrIp: '***' }) } },
+      1,
+    ],
+    [
+      'a masked address and nothing added',
+      [],
+      [HTTPS],
+      { ccApiRead: true, siblings: { R: byIdentity({ ...HTTPS, CidrIp: '***' }) } },
       0,
     ],
     [
@@ -692,7 +699,11 @@ describe('a stack deployed before the fix (#8915)', () => {
   ] as Array<[string, Rule[], Rule[], object, number]>)(
     'drift with %s',
     async (_name, observed, liveRules, context, count) => {
-      expect(await drift(observed, liveRules, context)).toHaveLength(count);
+      const changes = await drift(observed, liveRules, context);
+      expect(changes).toHaveLength(count);
+      if (JSON.stringify(context).includes('***')) {
+        expect(JSON.stringify(changes)).not.toContain(HTTPS['CidrIp']);
+      }
     }
   );
 

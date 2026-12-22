@@ -4856,6 +4856,7 @@
           "l1"
         ],
         "drift-sg-sibling-rules": [
+          "l1",
           "literal"
         ],
         "export": [

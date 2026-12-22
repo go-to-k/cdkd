@@ -1,3 +1,4 @@
+import { createCrossStackWriterLoader } from '../drift/cross-stack-writers.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -192,6 +193,7 @@ async function stateRefreshObservedCommand(
     let totalRefusedBaseline = 0;
     let totalRefusedSticky = 0;
 
+    const loadOtherStacks = createCrossStackWriterLoader(setup.stateBackend, stateRefs);
     for (const target of regionScoped) {
       const targetRegion = target.region;
       const scope = stackRegionScope(targetRegion);
@@ -206,6 +208,7 @@ async function stateRefreshObservedCommand(
             dryRun: options.dryRun ?? false,
             logger,
             lockRecovery,
+            loadOtherStacks,
             ...(accept && { accept }),
           }
         )

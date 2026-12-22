@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   createCrossStackWriterLoader,
+  unreadableStacksFor,
   isWritableParentType,
   writerLabel,
   type WriterRecord,
@@ -136,11 +137,11 @@ describe('createCrossStackWriterLoader', () => {
   const role = { resourceType: 'AWS::IAM::Role', physicalId: ROLE, properties: {} };
   const writer = WRITER_CASES[0]!.writer;
 
-  it('reads every other stack of the region once, keyed by stack, never this stack or another region', async () => {
+  it('reads every other stack of the region once, keyed by stack, never this stack, and only IAM records of another region', async () => {
     const b = backend({
       'us-east-1/Cons': { resources: { Pol: writer } },
       'us-east-1/Other': { resources: { Q: { resourceType: 'AWS::SQS::Queue', properties: {} } } },
-      'eu-west-1/Far': { resources: { Pol: writer } },
+      'eu-west-1/Far': { resources: { Pol: writer, Sub: { resourceType: 'AWS::SNS::Subscription', properties: {} } } },
     });
     const load = createCrossStackWriterLoader(b as never, [
       { stackName: 'Prod', region: 'us-east-1' },
@@ -154,14 +155,28 @@ describe('createCrossStackWriterLoader', () => {
       { stackName: 'Far' },
     ]);
     const out = await load('Prod', 'us-east-1', stateOf({ Role: role }));
-    expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Other', 'Q')].sort());
+    expect(Object.keys(out.siblings).sort()).toEqual([injectiveKey('Cons', 'Pol'), injectiveKey('Far (eu-west-1)', 'Pol'), injectiveKey('Other', 'Q')].sort());
     expect(out.siblings[injectiveKey('Cons', 'Pol')]).toMatchObject({ resourceType: 'AWS::IAM::Policy' });
     // The legacy record names no region, so it may be this one's: named.
     expect(out.unreadableWriterStacks).toEqual(['Far', 'Legacy']);
     await load('Prod2', 'us-east-1', stateOf({ Role: role }));
     const reads = b.getState.mock.calls.map(([s, r]) => `${r}/${s}`).sort();
-    expect(reads).toEqual(['us-east-1/Cons', 'us-east-1/Other', 'us-east-1/Prod']);
+    expect(reads).toEqual(['eu-west-1/Far', 'us-east-1/Cons', 'us-east-1/Other', 'us-east-1/Prod']);
     for (const call of b.getState.mock.calls) expect(call[2]).toEqual({ readOnly: true });
+  });
+
+  it('reads no other region for a stack with no global parent, and names an unreadable one apart', async () => {
+    const b = backend({ 'us-east-1/Prod': { resources: {} } });
+    const load = createCrossStackWriterLoader(
+      { getState: (s: string, r: string) => (r === 'eu-west-1' ? Promise.reject(new Error('denied')) : b.getState(s, r)) } as never,
+      [{ stackName: 'Prod', region: 'us-east-1' }, { stackName: 'Far', region: 'eu-west-1' }]
+    );
+    const topic = { resourceType: 'AWS::SNS::Topic', physicalId: 't', properties: {} };
+    expect(await load('Prod', 'us-east-1', stateOf({ Topic: topic } as never))).toEqual({ siblings: {}, unreadableWriterStacks: [] });
+    const writers = await load('Prod', 'us-east-1', stateOf({ Role: role }));
+    expect(writers.unreadableWriterStacks).toEqual([]);
+    expect(unreadableStacksFor(writers, 'AWS::IAM::Role')).toEqual(['Far (eu-west-1)']);
+    expect(unreadableStacksFor(writers, 'AWS::SNS::Topic')).toEqual([]);
   });
 
   it('reads nothing for a stack holding no type a writer can write into', async () => {

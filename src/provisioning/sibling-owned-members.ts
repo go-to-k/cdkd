@@ -22,12 +22,17 @@ import {
   type SiblingWrite,
 } from './sibling-owned-members/rows.js';
 
+import {
+  redactedSiblingRevertDesired,
+  stripRedactedSiblingMembers,
+} from './sibling-owned-members/redacted-siblings.js';
 import { withLiveHelperOwnedMembers } from './sibling-owned-members/helper-readd.js';
 import {
   scalingOwnedPaths,
   withLiveScalingOwnedValues,
 } from './sibling-owned-members/scaling-owned.js';
 
+export { redactedSiblingLimits } from './sibling-owned-members/redacted-siblings.js';
 export { SIBLING_OWNED_ROWS } from './sibling-owned-members/rows.js';
 export { SIBLING_WRITE_PAIRS, type SiblingWritePair } from './sibling-owned-members/pairs.js';
 export {
@@ -249,6 +254,15 @@ export function stripSiblingOwnedParentMembers(
       aws: withoutOwned(out.aws, row, owned, properties),
     };
   }
+  const compared = stripRedactedSiblingMembers(
+    resourceType,
+    physicalId,
+    out.baseline,
+    out.aws,
+    properties,
+    context
+  );
+  out = { baseline: compared.baseline, aws: compared.aws };
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   if (scaled.length === 0) return out;
   return { baseline: withLiveScalingOwnedValues(out.baseline, out.aws, scaled), aws: out.aws };
@@ -374,6 +388,7 @@ export function siblingOwnedRevertDesired(
         ? stripped
         : setAt(stripped, path, result);
   }
+  out = redactedSiblingRevertDesired(resourceType, physicalId, out, aws, properties, context);
   const scaled = scalingOwnedPaths(resourceType, physicalId, properties, context);
   return scaled.length === 0 ? out : withLiveScalingOwnedValues(out, aws, scaled);
 }

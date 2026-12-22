@@ -129,6 +129,7 @@ import {
   parseStateBody,
   type StateReadOptions,
 } from './s3-state-backend/legacy.js';
+import type { RedactedSiblingsSeen } from './s3-state-backend/redacted-siblings-seen.js';
 export {
   LEGACY_KEY_DEPTH,
   parseRetainedResources,
@@ -172,6 +173,8 @@ export class S3StateBackend {
   readonly siblingPrefetches = new Map<string, Promise<StackInstanceIdentity | null>>();
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   readonly siblingVersionsWritten = new Map<string, string>();
+  /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it. */
+  readonly redactedSiblingsSeen: RedactedSiblingsSeen = new Map();
 
   constructor(s3Client: S3Client, config: StateBackendConfig, clientOpts: S3ClientOptions = {}) {
     this.s3Client = s3Client;
