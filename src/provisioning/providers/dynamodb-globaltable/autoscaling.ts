@@ -25,6 +25,15 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { markUnsettled } from './projection.js';
 import {
+  applyRegionalTarget,
+  leaveRemovedReplicaTargets,
+  scalingPropertyKey,
+} from './scaling-leftovers.js';
+import {
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
+import {
   isDynamoDBScalableDimension,
   autoScalingTargetKey,
   autoScalingResourceId,
@@ -48,13 +57,8 @@ export async function applyAutoScalingDiff(
   budget?: ElapsedBudget,
   maskSecrets: SecretMasker = (text) => text,
   progress?: DeleteProgress
-): Promise<{ minCapacity: number; maxCapacity: number } | void> {
-  const autoScalingKey =
-    indexName !== undefined
-      ? 'GlobalSecondaryIndexes'
-      : dimension.includes('Write')
-        ? 'WriteProvisionedThroughputSettings'
-        : 'Replicas';
+): Promise<{ minCapacity: number; maxCapacity: number; policyRefused?: true } | 'refused' | void> {
+  const autoScalingKey = scalingPropertyKey({ dimension, indexName });
   const warn = (message: string): void => this.logger.warn(maskSecrets(message));
   // Retries are funded only from surplus delete budget; at zero the call is still issued once.
   const asMaxRetries = autoScalingRetriesWithinDeleteBudget(
@@ -80,7 +84,14 @@ export async function applyAutoScalingDiff(
   }
 
   const watch = startInterruptWatch(maskSecrets(`DynamoDB auto-scaling for ${tableName}`));
+  // A cleanup after a Ctrl-C must still run, so only one that arrives here stops the second write.
+  const interruptedBefore = watch.isInterrupted();
+  const checkBeforeSecondWrite = (): void => {
+    if (!interruptedBefore && watch.isInterrupted()) throw watch.onInterrupted();
+    throwIfDeadlineExpired();
+  };
   try {
+    throwIfDeadlineExpired();
     if (newEnabled) {
       // Not `Number()`: must read the value as `pickAutoScalingCapacity` does.
       const minCapacity = coerceCfnInteger(newSettings!['MinCapacity'] ?? 0);
@@ -122,6 +133,7 @@ export async function applyAutoScalingDiff(
             ...(autoScalingRetryDelays.sleep ? { sleep: autoScalingRetryDelays.sleep } : {}),
           }
         );
+        if (progress) progress.registered = true;
       } catch (err) {
         if (isInterruptedWaitError(err)) throw err;
         warn(
@@ -129,7 +141,7 @@ export async function applyAutoScalingDiff(
             `${describeAwsFailure(err).detail}. ` +
             `Run: ${pasteableAwsCommand(maskSecrets)`aws application-autoscaling register-scalable-target --service-namespace dynamodb --resource-id ${resourceId} --scalable-dimension ${dimension} --min-capacity ${String(minCapacity)} --max-capacity ${String(maxCapacity)}`.render()}`
         );
-        return;
+        return 'refused';
       }
 
       const tttCfg = (newSettings!['TargetTrackingScalingPolicyConfiguration'] ?? {}) as Record<
@@ -167,6 +179,7 @@ export async function applyAutoScalingDiff(
       if (tttCfg['DisableScaleIn'] !== undefined) {
         targetTrackingConfig['DisableScaleIn'] = Boolean(tttCfg['DisableScaleIn']);
       }
+      checkBeforeSecondWrite();
       try {
         markUnsettled(autoScalingKey);
         await withRetry(
@@ -201,6 +214,7 @@ export async function applyAutoScalingDiff(
             `${describeAwsFailure(err).detail}. ` +
             `Run: ${pasteableAwsCommand(maskSecrets)`aws application-autoscaling put-scaling-policy --policy-name ${policyName} --service-namespace dynamodb --resource-id ${resourceId} --scalable-dimension ${dimension} --policy-type TargetTrackingScaling`.render()}`
         );
+        return { minCapacity, maxCapacity, policyRefused: true };
       }
       return { minCapacity, maxCapacity };
     }
@@ -251,6 +265,7 @@ export async function applyAutoScalingDiff(
         );
       }
     }
+    checkBeforeSecondWrite();
     try {
       markUnsettled(autoScalingKey);
       await withRetry(
@@ -285,6 +300,7 @@ export async function applyAutoScalingDiff(
             `${describeAwsFailure(err).detail}. ` +
             `Run: ${pasteableAwsCommand(maskSecrets)`aws application-autoscaling deregister-scalable-target --service-namespace dynamodb --resource-id ${resourceId} --scalable-dimension ${dimension}`.render()}`
         );
+        return 'refused';
       }
     }
   } finally {
@@ -420,14 +436,13 @@ export async function reconcileAutoScalingTargets(
       continue;
     }
     const client = await this.autoScalingClientForRegion(spec.region, localRegion);
-    await this.applyAutoScalingDiff(
+    await applyRegionalTarget(
+      this,
       tableName,
-      spec.dimension,
+      spec,
       previous?.settings,
       spec.settings,
       client,
-      spec.indexName,
-      undefined,
       maskSecrets
     );
   }
@@ -435,16 +450,7 @@ export async function reconcileAutoScalingTargets(
   for (const [key, spec] of previousByKey) {
     if (handled.has(key)) continue;
     const client = await this.autoScalingClientForRegion(spec.region, localRegion);
-    await this.applyAutoScalingDiff(
-      tableName,
-      spec.dimension,
-      spec.settings,
-      undefined,
-      client,
-      spec.indexName,
-      undefined,
-      maskSecrets
-    );
+    await applyRegionalTarget(this, tableName, spec, spec.settings, undefined, client, maskSecrets);
   }
 }
 
@@ -460,12 +466,15 @@ export async function deregisterRemovedReplicaScalableTargets(
     readonly budget?: ElapsedBudget | undefined;
     readonly maskSecrets?: SecretMasker | undefined;
     readonly progress?: DeleteProgress | undefined;
+    /** A later update's retry: a live table there is no longer this table's replica. */
+    readonly retry?: boolean;
   } = {}
 ): Promise<void> {
   const mask: SecretMasker = options.maskSecrets ?? ((text: string) => text);
   const tableResourceId = autoScalingResourceId(tableName);
   const indexPrefix = `${tableResourceId}/index/`;
   const leaveTargets = (reason: string, awsDetail?: string): void => {
+    if (!options.retry || awsDetail !== undefined) leaveRemovedReplicaTargets(region);
     this.logger.warn(
       mask(
         `The ${region} replica of ${tableName} was removed, but its application-autoscaling ` +
@@ -495,6 +504,7 @@ export async function deregisterRemovedReplicaScalableTargets(
       let nextToken: string | undefined;
       do {
         if (watch.isInterrupted()) throw watch.onInterrupted();
+        throwIfDeadlineExpired();
         const token = nextToken;
         const res: DescribeScalableTargetsCommandOutput | undefined = await withRetry(
           () =>
@@ -533,8 +543,11 @@ export async function deregisterRemovedReplicaScalableTargets(
         }
         nextToken = res?.NextToken;
       } while (nextToken);
+      // The calls below take a Ctrl-C from before them for one of an earlier wait.
+      if (watch.isInterrupted()) throw watch.onInterrupted();
     } catch (err) {
       if (isInterruptedWaitError(err)) throw err;
+      rethrowIfDeadlineStopped(err);
       const failure = describeAwsFailure(err);
       leaveTargets(`listing them failed (${failure.summary})`, failure.detail);
       return;
@@ -544,7 +557,7 @@ export async function deregisterRemovedReplicaScalableTargets(
   }
 
   for (const target of found) {
-    await this.applyAutoScalingDiff(
+    const outcome = await this.applyAutoScalingDiff(
       tableName,
       target.dimension,
       {},
@@ -555,6 +568,7 @@ export async function deregisterRemovedReplicaScalableTargets(
       mask,
       options.progress
     );
+    if (outcome === 'refused') leaveRemovedReplicaTargets(region);
   }
   if (found.length > 0) {
     this.logger.debug(

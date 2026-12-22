@@ -589,6 +589,13 @@ describe('DynamoDBGlobalTableProvider masked log sinks (issue #2177)', () => {
         .mockResolvedValue(undefined);
       try {
         fakeDynamo(OLD);
+        const respond = mockSend.getMockImplementation() as (c: unknown) => Promise<{
+          Table?: Record<string, unknown>;
+        }>;
+        mockSend.mockImplementation(async (command: unknown) => {
+          const { Table } = await respond(command);
+          return Table ? { Table: { ...Table, Replicas: [{ RegionName: 'eu-west-1' }] } } : {};
+        });
         const previous = autoscaledProps(OLD_REF);
         previous['Replicas'] = [
           ...(previous['Replicas'] as unknown[]),

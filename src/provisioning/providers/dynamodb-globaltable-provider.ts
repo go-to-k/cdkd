@@ -236,6 +236,9 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
    */
   attributeCache = new Map<string, unknown>();
 
+  /** Per physical id: the scaling targets a failed `update()` still owes. */
+  readonly owedByFailedUpdate = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+
   /**
    * Keyed by physical id: a re-entered `delete()` must continue the same allowance, and tables are
    * deleted concurrently.
