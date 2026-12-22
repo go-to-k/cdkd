@@ -112,7 +112,12 @@ export async function scanStateReferences(
         `(a deploy or rollback in flight can reference it before its state says so):\n` +
         `${listKeysForRefusal(heldLocks)}\n` +
         `Wait for the operation(s) to finish, or clear a stale lock with ` +
-        `${pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command}; --force skips this check.`,
+        `${
+          pasteableCommand('cdkd force-unlock', [
+            { hole: 'stack' },
+            { flag: '--stack-region', hole: 'region' },
+          ]).command
+        }; --force skips this check.`,
       'ASSET_STORAGE_LOCKED'
     );
   }

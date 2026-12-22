@@ -258,6 +258,7 @@ describe('gc reads a pending rollback journal for asset references', () => {
     expect((error as { code?: string }).code).toBe('ASSET_STORAGE_LOCKED');
     expect((error as Error).message).toContain(LOCK);
     expect((error as Error).message).toContain('cdkd force-unlock');
+    expect((error as Error).message).toContain('--stack-region');
     expect(store.getRawObject).not.toHaveBeenCalled();
   });
 

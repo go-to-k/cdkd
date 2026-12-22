@@ -380,7 +380,12 @@ async function refuseWhileLocked(stateBackend: S3StateBackend): Promise<void> {
       `(a deploy in flight may have published assets whose state write has not ` +
       `landed yet):\n${listing}\n` +
       `Wait for the operation(s) to finish — or clear a stale lock with ` +
-      `${pasteableCommand('cdkd force-unlock', [{ hole: 'stack' }]).command} — then re-run ${proseQuoted(cdkdRemedy('cdkd gc'))}.`,
+      `${
+        pasteableCommand('cdkd force-unlock', [
+          { hole: 'stack' },
+          { flag: '--stack-region', hole: 'region' },
+        ]).command
+      } — then re-run ${proseQuoted(cdkdRemedy('cdkd gc'))}.`,
     'GC_LOCKED'
   );
 }
