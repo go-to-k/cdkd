@@ -686,6 +686,7 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
       expect(alias).toHaveLength(1);
       expect((alias[0]![2] as Record<string, unknown>)['Description']).toBe('new');
       expect(saved('Alias')?.physicalId).toBe(aliasArn2);
+      expect(callsFor(sdk.update, 'Alias')).toHaveLength(0);
       const param = callsFor(sdk.update, 'AParam');
       expect(param).toHaveLength(1);
       expect((param[0]![3] as Record<string, unknown>)['Value']).toBe(aliasArn2);
