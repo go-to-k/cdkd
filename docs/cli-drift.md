@@ -475,7 +475,7 @@ one), and the command says so and how to go on.
 they updated holds a member that is new since its last snapshot and that
 nothing in the stack, and no AWS default, explains. An ordinary deploy reads
 none, and neither does an update that leaves alone a list the resource declares
-itself. If another stack's state cannot be read then, the snapshot leaves that
+itself, unless that list holds a secret of its own. If another stack's state cannot be read then, the snapshot leaves that
 member out, and cdkd names the stack: make its state readable
 (`cdkd state show <stack>` prints why it is not) and run
 `cdkd state refresh-observed`. A member another stack records as redacted is
