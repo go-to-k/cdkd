@@ -1,3 +1,4 @@
+import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from './masking.js';
 import { phaseScopeForStack, timePhase } from '../../utils/phase-timings.js';
 import { writeRollbackJournalSegment } from './rollback.js';
@@ -106,6 +107,7 @@ async function executeDeploymentBody(
   engine.deployChanges = changes;
   const newResources: Record<string, ResourceState> = { ...currentState.resources };
   engine.deployStateResources = newResources;
+  recordStackAccessKeys({ resources: newResources });
   const actualCounts: ProvisionCounts = {
     created: 0,
     updated: 0,
@@ -626,6 +628,7 @@ async function executeDeploymentBody(
       try {
         try {
           await cleanup(carriedSuperseded, actualCounts);
+          actualCounts.deleteSkipped += engine.replacementRun.refusedOldCopies;
         } finally {
           await timePhase(phaseScope, 'wait for queued saves (cleanup)', () => saveChain);
         }

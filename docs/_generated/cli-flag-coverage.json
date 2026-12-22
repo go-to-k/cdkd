@@ -148,6 +148,7 @@
       "flag": "--force",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "acm-certificate",
         "agentcore-tools",
         "alb",
@@ -1032,6 +1033,7 @@
       "flag": "--output",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "acm-certificate",
         "agentcore-tools",
         "alb",
@@ -1859,6 +1861,7 @@
     {
       "flag": "--region",
       "integs": [
+        "access-key-foreign-user",
         "acm-certificate",
         "agentcore-tools",
         "alb",
@@ -2711,6 +2714,7 @@
       "flag": "--state-bucket",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "acm-certificate",
         "agentcore-tools",
         "alb",
@@ -3606,6 +3610,7 @@
     {
       "flag": "--yes",
       "integs": [
+        "access-key-foreign-user",
         "acm-certificate",
         "agentcore-tools",
         "alb",

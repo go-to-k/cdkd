@@ -65,6 +65,7 @@ import { ElastiCacheProvider } from '../../../src/provisioning/providers/elastic
 import { CloudTrailProvider } from '../../../src/provisioning/providers/cloudtrail-provider.js';
 import { CloudFrontDistributionProvider } from '../../../src/provisioning/providers/cloudfront-distribution-provider.js';
 import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-access-key-provider.js';
+import { noteOwnAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
@@ -389,8 +390,11 @@ describe('IAMAccessKeyProvider (go-to-k/cdkd#2319)', () => {
     {
       op: 'delete',
       run: (p: IAMAccessKeyProvider) =>
-        p.delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', { UserName: 'u' }, {
-          maskSecrets,
+        withStackAccessKeys(false, () => {
+          noteOwnAccessKey('AKIAKEY');
+          return p.delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', { UserName: 'u' }, {
+            maskSecrets,
+          });
         }),
       prefix: 'Failed to delete IAM access key Key',
     },
@@ -455,7 +459,10 @@ describe('IAMAccessKeyProvider (go-to-k/cdkd#2319)', () => {
   it('keeps a cdkd-authored failure text in the delete wrap', async () => {
     mockSend.mockImplementation(() => Promise.resolve({}));
     const error = await thrown(
-      new IAMAccessKeyProvider().delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', {})
+      withStackAccessKeys(false, () => {
+        noteOwnAccessKey('AKIAKEY');
+        return new IAMAccessKeyProvider().delete('Key', 'AKIAKEY', 'AWS::IAM::AccessKey', {});
+      })
     );
     expect(error.message).toBe(
       'Failed to delete IAM access key Key: cannot resolve the owning user for access key AKIAKEY'
@@ -595,7 +602,8 @@ describe('IAMAccessKeyProvider default-verbosity warnings (go-to-k/cdkd#2319)', 
               lists === 1 ? [] : [{ AccessKeyId: 'AKIAORPHAN', CreateDate: new Date() }],
           });
         case 'CreateAccessKeyCommand':
-          return Promise.reject(awsError('ServiceFailure', 'response lost', 500));
+          // A partial response names the key: this attempt provably minted it.
+          return Promise.resolve({ AccessKey: { AccessKeyId: 'AKIAORPHAN' } });
         default:
           return Promise.reject(denied);
       }

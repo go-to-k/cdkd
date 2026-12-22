@@ -91,6 +91,9 @@ const { IAMManagedPolicyProvider } = await import(
 const { IAMInstanceProfileProvider } = await import(
   '../../../src/provisioning/providers/iam-instance-profile-provider.js'
 );
+const { noteOwnAccessKey, withStackAccessKeys } = await import(
+  '../../../src/deployment/stack-access-keys.js'
+);
 const { IAMAccessKeyProvider } = await import(
   '../../../src/provisioning/providers/iam-access-key-provider.js'
 );
@@ -301,7 +304,10 @@ const DELETES: DeleteCase[] = [
     prefix: 'Failed to delete IAM access key Res: ',
     command: 'DeleteAccessKeyCommand',
     run: () =>
-      new IAMAccessKeyProvider().delete('Res', 'AKIA1', 'AWS::IAM::AccessKey', { UserName: 'u' }, ctx),
+      withStackAccessKeys(false, () => {
+        noteOwnAccessKey('AKIA1');
+        return new IAMAccessKeyProvider().delete('Res', 'AKIA1', 'AWS::IAM::AccessKey', { UserName: 'u' }, ctx);
+      }),
   },
   {
     site: 'EventBridge bus',

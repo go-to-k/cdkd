@@ -1,3 +1,5 @@
+import { holdStartedRotations } from '../../rollback-executor/started-credential-readers.js';
+import { recordStackAccessKeys } from '../../stack-access-keys.js';
 import {
   attemptUsesCompletedCreate,
   readsRegeneratingSecret,
@@ -135,6 +137,10 @@ async function performRollbackBody(
   // records.
   dropHeldSuperseded(previousState, stateResources);
   const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
+  recordStackAccessKeys({ resources: stateResources });
+  recordStackAccessKeys(supersededHost);
+  // Before the failed-op pass, which may reach a rotated key's user first.
+  holdStartedRotations(completedOperations);
   const runId = deps.options.eventRecorder?.runId;
   // Must run before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);

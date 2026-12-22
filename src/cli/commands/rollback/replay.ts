@@ -1,3 +1,4 @@
+import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -316,6 +317,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const revisionMoves: RevisionMoves = new Map();
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     const orphanLogicalIds = new Set(options.orphan ?? []);
+    recordStackAccessKeys({ resources: stateResources });
+    recordStackAccessKeys(supersededHost);
 
     const newestSegment = journal.segments[journal.segments.length - 1];
     if (newestSegment?.roleArn && !options.roleArn) {
@@ -520,6 +523,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     ]);
     await snapshotSegmentSurvivors(ctx, journal.segments);
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
+    // Before any pass of any segment, the failed-op passes included.
+    holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
     try {
       while (journal.segments.length > 0) {
         if (interrupted) break;

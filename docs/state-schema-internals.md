@@ -281,11 +281,13 @@ replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
 `newCredentialOutputReads`. Before any op that reads the credential is sent,
-the same journal write marks the rotation op `readerStarted: true` and adds
-the reader's logical id to `startedReaders`: names only, never a value. The
-mark sits on the rotation op, so filtering or dropping the reader's own entry
-loses nothing. The rollback keeps the new copy when the mark is set, or when
-`readersPresent` is absent or any mark is malformed (an older binary's
+the rotation op is marked `readerStarted: true` and the reader's logical id
+added to `startedReaders` (names only, never a value). The mark is in memory
+until the failure-time journal write, which records it. The rotation itself
+writes `readerStarted: false` with `readersPresent`. The mark sits on the
+rotation op, so filtering or dropping the reader's own entry loses nothing.
+The rollback keeps the new copy when the mark is set, or when either field is
+absent, malformed or contradicts `startedReaders` (an older binary's
 journal). All additive, no `journalVersion` bump: a bump makes an older binary
 refuse every journal; that binary instead ignores these fields and deletes the
 new copy as it did before.
@@ -491,7 +493,7 @@ reads ([below](#minreaderversion-reading-a-newer-record-read-only)).
 | 16 | `stackIdFromInstance` on the stack |
 | 17 | `noEchoValueMacs` on each resource; written only for a state that holds one, else 16 |
 | 18 | `referenceProvenance[token].versionsSent`; written only for a state that holds one, else 17 or 16 |
-| 19 | `supersededResources[].heldForCredentialReaders`; written only for a state that holds one, else 18, 17 or 16 |
+| 19 | `heldForCredentialReaders` on a superseded entry or a resource record; written only for a state that holds one, else 18, 17 or 16 |
 
 `version: 2` and `version: 4` have no section of their own below: the first is
 the key layout every later section assumes, and the second is described with
@@ -1865,7 +1867,9 @@ deploy re-sends and attests).
 ### `version: 19` adds `heldForCredentialReaders` (written only with a hold)
 
 Schema `version: 19` adds `SupersededResourceRecord.heldForCredentialReaders`
-(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)). A rollback keeps
+(issue [#8841](https://github.com/go-to-k/cdkd/issues/8841)), and the same
+field on a current resource record: `cdkd rollback --orphan` leaves a rotated
+key at its new state while a reader may hold it. A rollback keeps
 a rotated access key's new copy when any reader's operation in the failed
 deploy started ([What a rollback cannot bring back](rollback.md#what-a-rollback-cannot-bring-back)).
 The entry names those readers (`holders`: logical id, type, physical id) and,

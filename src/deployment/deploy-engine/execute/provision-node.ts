@@ -455,7 +455,8 @@ export async function provisionCreateUpdateNode(
       Object.entries(currentState.resources).some(
         ([id, record]) => id !== logicalId && record.dependencies?.includes(logicalId) === true
       );
-    engine.replacementRun.rotatedCredentialProducers.add(logicalId);
+    completedOp.readerStarted = false;
+    engine.replacementRun.rotatedCredentialProducers.set(logicalId, completedOp);
   }
 
   engine.deferredReadiness.record(
@@ -503,9 +504,11 @@ function markRotationsThisOpReads(run: DeployRun, logicalId: string): void {
     parameters: run.parameterValues,
   });
   const producers = new Set(
-    reads === undefined ? rotated : reads.map((read) => read.producer).filter((p) => rotated.has(p))
+    reads === undefined
+      ? rotated.keys()
+      : reads.map((read) => read.producer).filter((p) => rotated.has(p))
   );
-  if (producers.size > 0) markReaderStarted(run.completedOperations, logicalId, producers);
+  if (producers.size > 0) markReaderStarted([...rotated.values()], logicalId, producers);
 }
 
 export async function awaitUpstreamDeferredReadiness(

@@ -1,3 +1,4 @@
+import { recordStackAccessKeys, withStackAccessKeys } from '../stack-access-keys.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { stackInstanceIdCarriedFrom } from '../../types/state/helpers.js';
@@ -177,7 +178,7 @@ function keepUsersOfHeldKeys(
     if (!engine.replacementRun.supersededEntries.has(logicalId)) continue;
     deferred.delete(logicalId);
     engine.logger.warn(
-      safeMsg`  ⚠ The old ${logicalId} (IAM user ${entry.physicalId}) was not deleted: it owns an access key cdkd keeps for its readers. A later deploy deletes it once that key is gone.`
+      safeMsg`  ⚠ The old ${logicalId} (IAM user ${displayPhysicalId(entry.resourceType, entry.physicalId)}) was not deleted: it owns an access key cdkd keeps for its readers. A later deploy deletes it once that key is gone.`
     );
   }
 }
@@ -421,7 +422,13 @@ async function runQueuedNestedCleanup(
         deleted: [],
         notOwed: [],
       };
-      await pass(stillOwed, counts, queued);
+      const refusedBefore = run.refusedOldCopies;
+      // Its own scope from the state re-read under its lock: the caller's may be another stack's.
+      await withStackAccessKeys(false, () => {
+        recordStackAccessKeys(read.state);
+        return pass(stillOwed, counts, queued);
+      });
+      counts.deleteSkipped += run.refusedOldCopies - refusedBefore;
       // Compare by key, not identity: a delete that failed may swap its row for one without the
       // owed snapshot.
       const after = supersededResourcesOf(host);

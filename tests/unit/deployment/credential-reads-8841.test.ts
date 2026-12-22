@@ -34,6 +34,35 @@ describe('credentialReadsOf', () => {
     expect(credentialReadsOf(template({ Value: value }), 'Reader', { conditions: { C: false } })).toEqual([READ]);
   });
 
+  // The resolver dispatches on key presence, so a multi-key intrinsic still resolves and reads.
+  it('a multi-key Fn::GetAtt, Fn::Sub or Fn::If reads as the resolver resolves it', () => {
+    const extra = { Extra: 'x' };
+    expect(credentialReadsOf(template({ Value: { ...SECRET, ...extra } }), 'Reader')).toEqual([READ]);
+    expect(
+      credentialReadsOf(template({ Value: { 'Fn::Sub': '${Key.SecretAccessKey}', ...extra } }), 'Reader')
+    ).toEqual([READ]);
+    expect(
+      credentialReadsOf(template({ Value: { 'Fn::If': ['C', 'x', SECRET], ...extra } }), 'Reader', {
+        conditions: { C: false },
+      })
+    ).toEqual([READ]);
+    expect(
+      credentialReadsOf(
+        template({ Value: { 'Fn::GetAtt': ['Key', { Ref: 'Attr', ...extra }] } }),
+        'Reader',
+        { parameters: { Attr: 'SecretAccessKey' } }
+      )
+    ).toEqual([READ]);
+    // A bound non-credential attribute reads nothing, as the resolver reads it.
+    expect(
+      credentialReadsOf(
+        template({ Value: { 'Fn::GetAtt': ['Key', { Ref: 'Attr', ...extra }] } }),
+        'Reader',
+        { parameters: { Attr: 'Id' } }
+      )
+    ).toEqual([]);
+  });
+
   it('an Fn::Sub placeholder its variable map shadows reads nothing', () => {
     const value = { 'Fn::Sub': ['${Key.SecretAccessKey}', { 'Key.SecretAccessKey': 'x' }] };
     expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([]);

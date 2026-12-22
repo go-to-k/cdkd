@@ -31,23 +31,29 @@ function userNameOf(key: { properties?: unknown }): unknown {
 
 export { deleteKeptKeyCommand } from '../stack-access-keys.js';
 
-/**
- * Whether an IAM user may own a kept key among `rows`, built once: by name, or for every user
- * when a kept key's owner name is unreadable (masked or not a plain string).
- */
-export function keptKeyOwnerTest(
-  rows: readonly { state: ResourceState; heldForCredentialReaders?: unknown }[]
-): (userName: unknown) => boolean {
+/** Lower-cased owner names of the kept keys among `rows`: what display and execution both read. */
+export function keptKeyOwnerNames(
+  rows: Iterable<{ state: ResourceState; heldForCredentialReaders?: unknown }>
+): Set<string> {
   const names = new Set<string>();
-  let unreadable = false;
   for (const row of rows) {
     if (row.heldForCredentialReaders === undefined) continue;
     if (row.state?.resourceType !== 'AWS::IAM::AccessKey') continue;
     const owner = userNameOf(row.state);
-    if (typeof owner === 'string' && /^[\w+=,.@-]+$/.test(owner)) names.add(owner.toLowerCase());
-    else unreadable = true;
+    // IAM user names are case-insensitive.
+    if (typeof owner === 'string' && owner !== '') names.add(owner.toLowerCase());
   }
-  if (unreadable) return () => true;
+  return names;
+}
+
+/**
+ * Whether an IAM user owns a kept key among `rows`, by name only: an unreadable owner excludes no
+ * user, so its delete stays listed and the user delete itself refuses the key.
+ */
+export function keptKeyOwnerTest(
+  rows: readonly { state: ResourceState; heldForCredentialReaders?: unknown }[]
+): (userName: unknown) => boolean {
+  const names = keptKeyOwnerNames(rows);
   return (userName) => typeof userName === 'string' && names.has(userName.toLowerCase());
 }
 

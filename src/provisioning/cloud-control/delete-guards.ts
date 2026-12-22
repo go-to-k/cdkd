@@ -134,7 +134,8 @@ export const CC_DELETE_HAND_OFFS = {
   },
   'iam-user': {
     types: new Set(['AWS::IAM::User']),
-    when: (c: DeleteContext | undefined) => c?.deletionPolicy !== 'Retain',
+    // Unconditional: the Cloud Control handler would strip every access key the user has.
+    when: () => true,
   },
   'remove-protection': {
     types: new Set(REMOVE_PROTECTION_SDK_DELETE_FAMILIES.keys()),

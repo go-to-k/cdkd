@@ -1,3 +1,4 @@
+import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 /**
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
@@ -548,6 +549,8 @@ async function revertNestedChildScoped(args: {
     const mintedOrphans: StackOrphanRecord[] = [];
     const rolledBackCreates: RolledBackCreate[] = [];
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
+    recordStackAccessKeys({ resources: stateResources });
+    recordStackAccessKeys(supersededHost);
     // Use the oldest segment that CARRIES a snapshot: segments[0] may be the child's own failure
     // segment, which has none.
     const restoredOutputs = segments.find((s) => s.previousOutputs)?.previousOutputs;
@@ -649,6 +652,10 @@ async function revertNestedChildScoped(args: {
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
     await snapshotSegmentSurvivors(execCtx, segments);
+    holdStartedRotations(
+      segments.flatMap((segment) => segment.operations ?? []),
+      true
+    );
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();

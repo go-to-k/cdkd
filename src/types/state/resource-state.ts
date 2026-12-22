@@ -1,3 +1,4 @@
+import type { HeldCredentialReaders } from './stack-state.js';
 import type { ReferenceProvenance } from './stack-state.js';
 
 export interface ResourceState {
@@ -85,6 +86,12 @@ export interface ResourceState {
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
 
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
+
+  /**
+   * v19+: a rotated access key `--orphan` left current while a reader may hold it. Only the
+   * stack's destroy deletes it; a replacement keeps the old copy held.
+   */
+  heldForCredentialReaders?: HeldCredentialReaders | undefined;
 
   /** Absent means `sdk` (pre-v7). `cc-api` is sticky by default. */
   provisionedBy?: 'sdk' | 'cc-api' | undefined;

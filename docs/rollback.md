@@ -196,6 +196,13 @@ things are outside its reach:
   cdkd warns with each key's `aws iam delete-access-key` command, keeps the
   record and exits 2, as CloudFormation fails such a delete with
   `DeleteConflict`. Delete or move those keys, then run the command again.
+  A key the stack keeps (a `Retain` or `RetainExceptOnCreate` policy on an
+  earlier key, or a resource left with `--orphan`) is not its own to delete,
+  and no delete outside a stack's deploy, rollback or destroy removes a key.
+  A rollback holds every rotation a reader started before it replays
+  anything, so an earlier step reaching the key's user cannot remove the key.
+  A key left by `cdkd rollback --orphan` while a reader may hold it is marked
+  in state and kept the same way.
 
 ### Resources with a `DeletionPolicy`
 

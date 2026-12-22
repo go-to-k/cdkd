@@ -87,8 +87,16 @@ describe('Cloud Control delete hand-offs and their deadline floor (#8549)', () =
   });
 
   it('no branch opens without its condition', () => {
-    for (const [, type] of ROWS) {
+    for (const [branch, type] of ROWS) {
+      // The user hand-off is unconditional: the handler would strip every key the user has.
+      if (branch === 'iam-user') continue;
       expect(ccDeleteMayHandOff(type, { deletionPolicy: 'Retain' }), type).toBe(false);
+    }
+  });
+
+  it('the IAM user hand-off opens under any DeletionPolicy', () => {
+    for (const deletionPolicy of [undefined, 'Delete', 'Retain'] as const) {
+      expect(ccDeleteHandsOff('iam-user', 'AWS::IAM::User', { deletionPolicy })).toBe(true);
     }
   });
 

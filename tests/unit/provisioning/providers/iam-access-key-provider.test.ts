@@ -36,6 +36,10 @@ vi.mock('../../../../src/utils/logger.js', () => {
 });
 
 import { IAMAccessKeyProvider } from '../../../../src/provisioning/providers/iam-access-key-provider.js';
+import {
+  noteOwnAccessKey,
+  withStackAccessKeys,
+} from '../../../../src/deployment/stack-access-keys.js';
 import { findSdkUnwiredProperties } from '../../../../src/provisioning/property-coverage.js';
 import { ProvisioningError } from '../../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../../src/types/resource.js';
@@ -249,10 +253,16 @@ describe('IAMAccessKeyProvider', () => {
   });
 
   describe('delete', () => {
+    // A delete needs the operating stack's scope owning the key (go-to-k/cdkd#8902).
+    const del = (...args: Parameters<IAMAccessKeyProvider['delete']>) =>
+      withStackAccessKeys(false, () => {
+        noteOwnAccessKey(args[1]);
+        return provider.delete(...args);
+      });
     it('deletes with the state-recorded UserName', async () => {
       mockSend.mockResolvedValueOnce({});
 
-      await provider.delete('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' });
+      await del('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' });
 
       const deletes = callsOf(DeleteAccessKeyCommand);
       expect(deletes).toHaveLength(1);
@@ -263,7 +273,7 @@ describe('IAMAccessKeyProvider', () => {
     it('recovers UserName via GetAccessKeyLastUsed when properties are absent', async () => {
       mockSend.mockResolvedValueOnce({ UserName: 'recovered-user' }).mockResolvedValueOnce({});
 
-      await provider.delete('CiKey', KEY_ID, TYPE);
+      await del('CiKey', KEY_ID, TYPE);
 
       expect(callsOf(GetAccessKeyLastUsedCommand)[0]!['AccessKeyId']).toBe(KEY_ID);
       expect(callsOf(DeleteAccessKeyCommand)[0]).toMatchObject({
@@ -275,7 +285,7 @@ describe('IAMAccessKeyProvider', () => {
     it('never sends DeleteAccessKey without an owning UserName (would target the caller identity)', async () => {
       mockSend.mockResolvedValueOnce({});
 
-      await expect(provider.delete('CiKey', KEY_ID, TYPE)).rejects.toThrow(
+      await expect(del('CiKey', KEY_ID, TYPE)).rejects.toThrow(
         /cannot resolve the owning user/
       );
       expect(callsOf(DeleteAccessKeyCommand)).toHaveLength(0);
@@ -285,7 +295,7 @@ describe('IAMAccessKeyProvider', () => {
       mockSend.mockRejectedValueOnce(notFound());
 
       await expect(
-        provider.delete('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' }, { expectedRegion: 'us-east-1' })
+        del('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' }, { expectedRegion: 'us-east-1' })
       ).resolves.toBeUndefined();
     });
 
@@ -293,7 +303,7 @@ describe('IAMAccessKeyProvider', () => {
       mockSend.mockRejectedValueOnce(notFound());
 
       await expect(
-        provider.delete(
+        del(
           'CiKey',
           KEY_ID,
           TYPE,
@@ -305,7 +315,7 @@ describe('IAMAccessKeyProvider', () => {
 
     it('wraps other SDK errors in ProvisioningError', async () => {
       mockSend.mockRejectedValueOnce(new Error('DeleteConflict'));
-      await expect(provider.delete('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' })).rejects.toThrow(
+      await expect(del('CiKey', KEY_ID, TYPE, { UserName: 'ci-user' })).rejects.toThrow(
         ProvisioningError
       );
     });

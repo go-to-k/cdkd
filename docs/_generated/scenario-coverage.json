@@ -408,6 +408,11 @@
       "scenarios": []
     },
     {
+      "name": "access-key-foreign-user",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "acm-certificate",
       "annotated": false,
       "scenarios": []
@@ -5153,6 +5158,7 @@
   ],
   "unannotatedFixtures": [
     "access-key-cloudmap-fix-forward-orphan",
+    "access-key-foreign-user",
     "acm-certificate",
     "alb-listener-rule-update",
     "api-gateway-retained-references",

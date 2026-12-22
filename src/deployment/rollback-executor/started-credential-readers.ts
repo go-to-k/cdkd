@@ -4,6 +4,7 @@
  */
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import type { CompletedOperation } from './types.js';
+import { noteHeldAccessKey } from '../stack-access-keys.js';
 
 /** A completed create-first replacement of a type with a create-only credential. */
 export function isCredentialRotation(op: CompletedOperation): boolean {
@@ -30,11 +31,15 @@ export function startedCredentialReaders(
   const readers = new Set<string>();
   const present: unknown = target.readersPresent;
   const started: unknown = target.readerStarted;
-  // Absent or malformed marks are an older journal's: keep.
-  if (typeof present !== 'boolean' || (started !== undefined && started !== true)) {
+  const names: unknown = target.startedReaders;
+  // Absent, malformed or contradictory marks keep: only an explicit `false` proves none started.
+  if (
+    typeof present !== 'boolean' ||
+    typeof started !== 'boolean' ||
+    (started === false && names !== undefined)
+  ) {
     readers.add(UNNAMED_READER);
-  } else if (started === true) {
-    const names: unknown = target.startedReaders;
+  } else if (started) {
     for (const name of Array.isArray(names) ? names : []) {
       if (typeof name === 'string' && /^[A-Za-z0-9]+$/.test(name)) readers.add(name);
     }
@@ -61,5 +66,16 @@ export function markReaderStarted(
     op.readerStarted = true;
     const names = Array.isArray(op.startedReaders) ? op.startedReaders : [];
     if (!names.includes(reader)) op.startedReaders = [...names, reader];
+  }
+}
+
+/** Holds each rotation's new key a reader may hold, before the first destructive step. */
+export function holdStartedRotations(
+  ops: Iterable<CompletedOperation>,
+  outputsPublished = false
+): void {
+  for (const op of ops) {
+    if (startedCredentialReaders(op, outputsPublished).length > 0)
+      noteHeldAccessKey(op.physicalId!);
   }
 }

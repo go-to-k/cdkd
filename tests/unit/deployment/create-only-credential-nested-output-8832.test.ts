@@ -109,6 +109,24 @@ describe('a new reader of a masked nested stack output (go-to-k/cdkd#8832)', () 
     }
   });
 
+  // The resolver dispatches on key presence: an extra key does not hide the read.
+  it.each([
+    ['Fn::GetAtt', { ...READ, Extra: 'x' }],
+    ['Fn::Sub', { 'Fn::Sub': 'pre-${Child.Outputs.KeySecret}', Extra: 'x' }],
+  ])('refuses a multi-key %s read too', async (_name, value) => {
+    const original = template.Resources!['Reader']!.Properties!['Value'];
+    template.Resources!['Reader']!.Properties!['Value'] = value;
+    try {
+      const found = await find('***', [
+        ['Child', 'NO_CHANGE'],
+        ['Reader', 'CREATE'],
+      ]);
+      expect(found).toEqual([expect.objectContaining({ consumer: 'Reader', nestedRow: 'Child' })]);
+    } finally {
+      template.Resources!['Reader']!.Properties!['Value'] = original;
+    }
+  });
+
   it('leaves the create alone when the nested row runs in this deploy (its child supplies the value)', async () => {
     expect(
       await find('***', [

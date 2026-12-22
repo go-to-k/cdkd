@@ -1,3 +1,4 @@
+import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
 import { updatePartialMessage } from '../update-outcome.js';
@@ -225,6 +226,7 @@ export async function updateByReplacement(
     if (retainOld) {
       engine.replacementRun.retainedOldOnReplacement.add(logicalId);
       await noteRetainedResource(oldResourceType, logicalId);
+      noteAccessKeyLetGo(oldResourceType, currentResource.physicalId);
       engine.logger.warn(
         safeMsg`  ⚠ ${logicalId} has UpdateReplacePolicy: Retain — ${recreateFlagName} leaves the old physical resource (${displayPhysicalId(currentResource.resourceType, currentResource.physicalId)}) in place, no longer tracked by cdkd.`
       );

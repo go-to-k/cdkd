@@ -1,3 +1,4 @@
+import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { createUnionSecretMasker } from '../secret-redaction.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
@@ -85,6 +86,7 @@ export async function provisionDelete(
     );
     delete stateResources[logicalId];
     await noteRetainedResource(resourceType, logicalId);
+    noteAccessKeyLetGo(resourceType, currentResource.physicalId);
     // A stack without an instance id records only what a later create re-adopts: a wider record
     // would end the generated-name guard's history fallback.
     const recorded =

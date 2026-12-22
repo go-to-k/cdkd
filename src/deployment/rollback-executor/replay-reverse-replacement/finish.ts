@@ -1,3 +1,4 @@
+import { noteAccessKeyLetGo } from '../../stack-access-keys.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
@@ -293,6 +294,7 @@ export async function finishReverseReplacement(
       survivorReason = survivorMessages.reason;
       result.warnings++;
       await noteRetainedResource(op.resourceType, op.logicalId);
+      noteAccessKeyLetGo(op.resourceType, survivorId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
         const finalSnapshotIdentifier = rollbackFinalSnapshotId(

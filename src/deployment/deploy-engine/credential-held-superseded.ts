@@ -1,3 +1,5 @@
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { keptKeyOwnerNames } from '../rollback-executor/credential-hold.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import type { StackState, SupersededResourceRecord } from '../../types/state.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
@@ -25,7 +27,7 @@ export function warnHeldCredentialCopies(
     const held = entry.heldForCredentialReaders as { holders?: unknown };
     logger.warn(
       safeMsg`⚠ ${displayStackName(stackName)}: the replaced copy of ${shownLogicalId(entry.logicalId)} ` +
-        safeMsg`(access key id ${String(entry.state?.physicalId)}) is kept: ` +
+        safeMsg`(access key id ${displayPhysicalId(entry.state?.resourceType, entry.state?.physicalId)}) is kept: ` +
         safeMsg`${heldCopyReaderNames(held?.holders)} may still read its secret. ` +
         safeMsg`${heldCopyRemedy(entry.state ?? { physicalId: undefined }, entry.heldForCredentialReaders)}.`
     );
@@ -83,12 +85,5 @@ export async function credentialHeldCopies(
 
 /** The user names owning a kept rotated key among `kept`. */
 export function heldKeyUserNames(kept: Iterable<SupersededResourceRecord>): Set<string> {
-  const names = new Set<string>();
-  for (const entry of kept) {
-    if (!isHeld(entry) || entry.state?.resourceType !== 'AWS::IAM::AccessKey') continue;
-    const userName = (entry.state.properties as Record<string, unknown> | undefined)?.['UserName'];
-    // Lower-cased: IAM user names are case-insensitive.
-    if (typeof userName === 'string' && userName !== '') names.add(userName.toLowerCase());
-  }
-  return names;
+  return keptKeyOwnerNames(kept);
 }

@@ -538,6 +538,7 @@ assert_line "local rotation over the kept key: the remedy command" \
 deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
 run_cdkd ok "local deploy (readers off the kept key)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+echo "==> Phase 6d: removing the user owning the kept key refuses, as CloudFormation does"
 # A user with a key its stack does not strip (the kept one) refuses to delete, as CFn does.
 deploy_env CDKD_TEST_NO_USER=true
 run_cdkd fail "local deploy removing the user owning the kept key" "${LOCAL_DIST}" deploy "${STACK}" \

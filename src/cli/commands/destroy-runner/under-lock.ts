@@ -5,7 +5,7 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
-import { ACCESS_KEY_SKIP_REASON } from '../../../deployment/stack-access-keys.js';
+import { isAccessKeySkipReason } from '../../../deployment/stack-access-keys.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
@@ -438,8 +438,8 @@ export async function destroyStackUnderLock({
           outcome.kind === 'notDeleted'
             ? outcome.reason
             : maskSecretsInText(describeAwsFailure(outcome.error).detail, bag);
-        // Another stack's kept key: the guard warned, the record and state are kept.
-        if (outcome.kind === 'notDeleted' && outcome.reason === ACCESS_KEY_SKIP_REASON) {
+        // A key this stack may not delete: the guard warned, the record and state are kept.
+        if (outcome.kind === 'notDeleted' && isAccessKeySkipReason(outcome.reason)) {
           result.skippedCount++;
           return false;
         }

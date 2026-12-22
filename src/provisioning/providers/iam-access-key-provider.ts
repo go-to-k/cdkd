@@ -264,7 +264,15 @@ export class IAMAccessKeyProvider implements ResourceProvider {
       };
     } catch (error) {
       const reconciled = await continueAfterDeadline(() =>
-        this.deleteOrphanFromFailedAttempt(userName, logicalId, baseline, attemptStartMs, log)
+        this.deleteOrphanFromFailedAttempt(
+          userName,
+          logicalId,
+          baseline,
+          attemptStartMs,
+          log,
+          'failed',
+          leftBehindKeyId
+        )
       );
       if (leftBehindKeyId !== undefined && reconciled.has(leftBehindKeyId)) {
         retractCreatedResource(logicalId, resourceType, leftBehindKeyId);
@@ -315,8 +323,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   }
 
   /**
-   * Delete only keys absent from the baseline, created since the attempt began (less clock skew)
-   * and not recorded by this process; a wrong delete is worse.
+   * Deletes only `minted`, the key this attempt's own response named; any other new key may be
+   * another process's, so it is reported, never deleted.
    */
   private async deleteOrphanFromFailedAttempt(
     userName: string,
@@ -324,7 +332,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     baseline: ReadonlySet<string> | undefined,
     attemptStartMs: number,
     log: MaskedLogSinks,
-    cause: 'failed' | 'replayed' = 'failed'
+    cause: 'failed' | 'replayed' = 'failed',
+    minted?: string
   ): Promise<ReadonlySet<string>> {
     const { value: v } = log;
     const aws = pasteableAwsCommand(log.mask);
@@ -348,10 +357,14 @@ export class IAMAccessKeyProvider implements ResourceProvider {
         );
         continue;
       }
+      if (accessKeyId !== minted) {
+        log.warn(
+          `IAM access key ${v(accessKeyId)} appeared on user ${v(userName)} while creating ${logicalId}${cause === 'replayed' ? ' (the AWS SDK sent CreateAccessKey again)' : ''}, but cdkd cannot prove this attempt created it: another process may have. Leaving it in place. If it is an orphan of this deploy, its secret is lost; delete it with: ${aws`aws iam delete-access-key --user-name ${userName} --access-key-id ${accessKeyId}`.render()}`
+        );
+        continue;
+      }
       log.warn(
-        cause === 'replayed'
-          ? `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by the CreateAccessKey attempt for ${logicalId} that the AWS SDK then sent again, and its secret was lost with that attempt's response, so it is unusable and unrecorded; deleting it (the key the replay returned is recorded)`
-          : `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by this failed attempt at ${logicalId} and its secret was lost with the response, so it is unusable and unrecorded; deleting it before the retry`
+        `IAM access key ${v(accessKeyId)} was minted on user ${v(userName)} by this failed attempt at ${logicalId} and its secret was lost with the response, so it is unusable and unrecorded; deleting it before the retry`
       );
       try {
         throwIfDeadlineExpired();

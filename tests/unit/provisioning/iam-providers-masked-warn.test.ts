@@ -1237,12 +1237,11 @@ describe('IAMAccessKeyProvider paste-ready commands (issue #2177)', () => {
 
   it('withholds the orphan-reconcile commands, on both the minted and the unattributable arm', async () => {
     let lists = 0;
+    // A partial response names the key, so this attempt provably minted it.
     answerIam(
+      { DeleteAccessKeyCommand: new Error('delete failed') },
       {
-        CreateAccessKeyCommand: new Error('response lost'),
-        DeleteAccessKeyCommand: new Error('delete failed'),
-      },
-      {
+        CreateAccessKeyCommand: { AccessKey: { AccessKeyId: 'AKIAMINTED' } },
         ListAccessKeysCommand: () =>
           ++lists === 1
             ? { AccessKeyMetadata: [] }
@@ -1256,7 +1255,7 @@ describe('IAMAccessKeyProvider paste-ready commands (issue #2177)', () => {
     );
     await expect(
       new IAMAccessKeyProvider().create('MyKey', TYPE, { UserName: SECRET }, { maskSecrets })
-    ).rejects.toThrow('response lost');
+    ).rejects.toThrow('returned no AccessKeyId/SecretAccessKey');
     expectCommandsWithheld('Failed to delete the orphaned IAM access key AKIAMINTED');
     expectCommandsWithheld('IAM access key AKIAOLDKEY appeared on user');
   });
@@ -1518,8 +1517,9 @@ describe('masking leaves the wire and the recorded ids alone (issue #2177 review
   it('IAMAccessKeyProvider deletes the orphan by its PLAINTEXT user name', async () => {
     let lists = 0;
     answerIam(
-      { CreateAccessKeyCommand: new Error('response lost') },
+      {},
       {
+        CreateAccessKeyCommand: { AccessKey: { AccessKeyId: 'AKIAMINTED' } },
         ListAccessKeysCommand: () =>
           ++lists === 1
             ? { AccessKeyMetadata: [] }
@@ -1528,7 +1528,7 @@ describe('masking leaves the wire and the recorded ids alone (issue #2177 review
     );
     await expect(
       new IAMAccessKeyProvider().create('K', 'AWS::IAM::AccessKey', { UserName: SECRET }, { maskSecrets })
-    ).rejects.toThrow('response lost');
+    ).rejects.toThrow('returned no AccessKeyId/SecretAccessKey');
     expect(inputsOf('DeleteAccessKeyCommand')[0]).toMatchObject({
       UserName: SECRET,
       AccessKeyId: 'AKIAMINTED',

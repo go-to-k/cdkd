@@ -11,7 +11,9 @@ import {
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
 import {
-  heldAccessKeyRefusal,
+  ACCESS_KEY_HELD_REASON,
+  noteOwnAccessKey,
+  recordStackAccessKeys,
   stackRecordsAccessKey,
   strippableAccessKey,
   withStackAccessKeys,
@@ -246,11 +248,19 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
 
   function deploy(
     readers: readonly string[],
-    opts: { noRollback?: boolean; rotate?: boolean; keyChange?: 'CREATE'; held?: boolean; failPlan?: boolean } = {}
+    opts: {
+      noRollback?: boolean;
+      rotate?: boolean;
+      keyChange?: 'CREATE';
+      held?: boolean;
+      failPlan?: boolean;
+      keyMarked?: boolean;
+    } = {}
   ): Promise<Error | undefined> {
     const rotate = opts.rotate !== false;
     const prior = priorOf(readers);
     if (opts.keyChange === 'CREATE') delete prior['Key'];
+    if (opts.keyMarked) prior['Key']!.heldForCredentialReaders = { holders: [{ logicalId: 'Param' }] };
     backend['getState']!.mockResolvedValue({
       state: {
         version: 18,
@@ -581,8 +591,14 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
   });
 
   describe("the rollback's scope holds every kept key, so no delete of the operation takes it", () => {
-    const inScope = <T>(fn: () => Promise<T>): Promise<T> => withStackAccessKeys(false, fn);
-    const held = (): boolean => heldAccessKeyRefusal('AKIANEWEXAMPLE', 'u') !== undefined;
+    // The failed deploy created the new key: it is the stack's own, so only a hold refuses it.
+    const inScope = <T>(fn: () => Promise<T>): Promise<T> =>
+      withStackAccessKeys(false, () => {
+        noteOwnAccessKey('AKIANEWEXAMPLE');
+        return fn();
+      });
+    // Held, or let go (a Retain survivor): either way no delete of the operation takes it.
+    const held = (): boolean => !strippableAccessKey('AKIANEWEXAMPLE');
 
     it('a rollback holds the key it keeps, before any arm runs', async () => {
       const { ops, failed, state } = await journaled(['Param']);
@@ -665,6 +681,20 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(provider.readCurrentState.mock.calls.some((c) => c[0] === 'AKIAHELDEXAMPLE')).toBe(false);
     });
 
+    it('an in-place update of a current key marked held keeps the mark', async () => {
+      expect(await deploy([], { rotate: false, keyMarked: true })).toBeUndefined();
+      expect(saves.at(-1)?.resources['Key']?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
+    });
+
+    it('a rotation of a current key marked held records the refused old key with its mark', async () => {
+      // The real key provider refuses a held key's delete (stack-access-keys-8841.test.ts).
+      provider.delete.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_HELD_REASON });
+      await deploy([], { keyMarked: true });
+      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(true);
+      const row = saves.at(-1)?.supersededResources?.find((e) => e.state.physicalId === 'AKIAOLDEXAMPLE');
+      expect(row?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
+    });
+
     it('warns nothing without a kept key', async () => {
       await deploy(['Param'], { failPlan: true });
       expect(logs.lines.some((l) => l.includes('delete-access-key'))).toBe(false);
@@ -675,6 +705,43 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     it('a failed reader keeps the new key, with and without --revert-failed', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);
+    });
+
+    it('--orphan leaves the new key current and marks it held, in schema 19', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      expect(state['Key']?.physicalId).toBe('AKIANEWEXAMPLE');
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        orphanLogicalIds: new Set(['Key']),
+      });
+      expect(deletedNewKey()).toBe(false);
+      expect(state['Key']?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
+      const saved = JSON.parse(JSON.stringify({ resources: state })) as StackState;
+      expect(stateSchemaVersionFor(saved)).toBe(19);
+    });
+
+    it.each([
+      ['--orphan', 'flag'],
+      ['DeletionPolicy: Retain', 'retain'],
+    ])('a created key left by %s is let go, though the loaded state records it', async (_l, how) => {
+      expect(await deploy(['Param'], { noRollback: true, keyChange: 'CREATE' })).toBeDefined();
+      const ops = segments.flatMap((s) => s.operations) as CompletedOperation[];
+      const failed = segments.flatMap((s) => s.failedOperations ?? []) as FailedOperation[];
+      const state = structuredClone(saves.at(-1)!.resources);
+      expect(state['Key']?.physicalId).toBe('AKIANEWEXAMPLE');
+      // The loaded copy predates the policy: only the let-go note revokes the key.
+      const loaded = { resources: structuredClone(state) } as unknown as StackState;
+      if (how === 'retain') state['Key']!.deletionPolicy = 'Retain';
+      await withStackAccessKeys(false, async () => {
+        recordStackAccessKeys(loaded);
+        await replayRollback(ops, state, STACK, replayCtx(), {
+          failedOperations: failed,
+          ...(how === 'flag' && { orphanLogicalIds: new Set(['Key']) }),
+        });
+        expect(deletedNewKey()).toBe(false);
+        expect(state['Key']).toBeUndefined();
+        expect(strippableAccessKey('AKIANEWEXAMPLE')).toBe(false);
+      });
     });
 
     it('with nowhere to record the kept key, it is still never deleted', async () => {

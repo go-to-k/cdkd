@@ -211,7 +211,10 @@ export async function listAllAccessKeyIds(
       marker = resp.IsTruncated === true ? resp.Marker : undefined;
     } while (marker !== undefined);
   } catch (error) {
-    if (error instanceof NoSuchEntityException) return [];
+    // Only the first page's NoSuchEntity means the user is gone; a later one aborts the delete.
+    if (error instanceof NoSuchEntityException && ids.length === 0 && marker === undefined) {
+      return [];
+    }
     throw error;
   }
   return ids;

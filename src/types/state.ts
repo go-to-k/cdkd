@@ -53,6 +53,12 @@ export function stateSchemaVersionFor(state: StoredRecordHolder): StateSchemaVer
       typeof entry === 'object' &&
       (entry as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined;
   });
+  holdsCredentialCopy ||= records.some(
+    (record) =>
+      record !== null &&
+      typeof record === 'object' &&
+      (record as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined
+  );
   if (holdsCredentialCopy) return STATE_SCHEMA_VERSION_CURRENT;
   if (records.some(carriesVersionAttestation)) return STATE_SCHEMA_VERSION_WITH_VERSION_ATTESTATION;
   return records.some(carriesNoEchoValueMacs)

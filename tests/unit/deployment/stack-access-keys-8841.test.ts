@@ -20,11 +20,14 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import {
-  ACCESS_KEY_SKIP_REASON,
-  heldAccessKeyRefusal,
+  ACCESS_KEY_HELD_REASON,
+  ACCESS_KEY_REFUSED_REASON,
+  accessKeyDeleteRefusal,
+  noteAccessKeyLetGo,
   noteHeldAccessKey,
   noteOwnAccessKey,
   recordStackAccessKeys,
+  userAccessKeysRefusal,
   stackRecordsAccessKey,
   strippableAccessKey,
   withStackAccessKeys,
@@ -34,7 +37,8 @@ import { IAMAccessKeyProvider } from '../../../src/provisioning/providers/iam-ac
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { StackState } from '../../../src/types/state.js';
 
-const SKIPPED = { outcome: 'skipped', reason: ACCESS_KEY_SKIP_REASON };
+const HELD = { outcome: 'skipped', reason: ACCESS_KEY_HELD_REASON };
+const REFUSED = { outcome: 'skipped', reason: ACCESS_KEY_REFUSED_REASON };
 const key = (id: string) => ({ physicalId: id, resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'Owner' } });
 const STATE = {
   resources: { Key: key('AKIAOWNEXAMPLE'), User: { physicalId: 'Owner', resourceType: 'AWS::IAM::User', properties: {} } },
@@ -85,7 +89,7 @@ describe('the stack scope', () => {
       expect(strippableAccessKey('AKIAOLDEXAMPLE')).toBe(true);
       expect(strippableAccessKey('AKIAHELDEXAMPLE')).toBe(false);
       expect(strippableAccessKey('AKIAFOREIGNEXAMPLE')).toBe(false);
-      expect(heldAccessKeyRefusal('AKIAHELDEXAMPLE', 'Owner')).toContain(
+      expect(accessKeyDeleteRefusal('AKIAHELDEXAMPLE', 'Owner')?.message).toContain(
         'aws iam delete-access-key --user-name Owner --access-key-id AKIAHELDEXAMPLE'
       );
       noteOwnAccessKey('AKIANEWEXAMPLE');
@@ -96,7 +100,7 @@ describe('the stack scope', () => {
     await withStackAccessKeys(true, async () => {
       recordStackAccessKeys(STATE);
       expect(strippableAccessKey('AKIAHELDEXAMPLE')).toBe(true);
-      expect(heldAccessKeyRefusal('AKIAHELDEXAMPLE', 'Owner')).toBeUndefined();
+      expect(accessKeyDeleteRefusal('AKIAHELDEXAMPLE', 'Owner')).toBeUndefined();
     });
     expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(false);
     expect(stackRecordsAccessKey('AKIAOWNEXAMPLE')).toBe(false);
@@ -123,11 +127,11 @@ describe('the IAM user delete (SDK)', () => {
   });
 
   it.each([
-    ['a kept key', 'AKIAHELDEXAMPLE'],
-    ["another stack's or an out-of-band key", 'AKIAFOREIGNEXAMPLE'],
-  ])('%s refuses the delete before any strip', async (_l, id) => {
+    ['a kept key', 'AKIAHELDEXAMPLE', HELD],
+    ["another stack's or an out-of-band key", 'AKIAFOREIGNEXAMPLE', REFUSED],
+  ])('%s refuses the delete before any strip', async (_l, id, skipped) => {
     const calls = iam([{ ids: ['AKIAOWNEXAMPLE', id] }]);
-    expect(await deleteUser()).toEqual(SKIPPED);
+    expect(await deleteUser()).toEqual(skipped);
     expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
   });
 
@@ -146,7 +150,7 @@ describe('the IAM user delete (SDK)', () => {
 
   it('with no scope every key refuses', async () => {
     const calls = iam([{ ids: ['AKIAOWNEXAMPLE'] }]);
-    expect(await new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User')).toEqual(SKIPPED);
+    expect(await new IAMUserGroupProvider().delete('User', 'Owner', 'AWS::IAM::User')).toEqual(REFUSED);
     expect(calls).not.toContain('DeleteUserCommand');
   });
 
@@ -159,7 +163,7 @@ describe('the IAM user delete (SDK)', () => {
   // Codex M32: the check and the strip read one full listing.
   it('a key on a later page refuses; a truncated page with no marker or a failed listing refuses before any strip', async () => {
     let calls = iam([{ ids: ['AKIAOWNEXAMPLE'], truncated: true, marker: 'm' }, { ids: ['AKIAHELDEXAMPLE'] }]);
-    expect(await deleteUser()).toEqual(SKIPPED);
+    expect(await deleteUser()).toEqual(HELD);
     expect(calls.some((c) => c.startsWith('DeleteAccessKey') || c.startsWith('Remove') || c.startsWith('Detach'))).toBe(false);
     calls = iam([{ ids: ['AKIAOWNEXAMPLE'], truncated: true }]);
     await expect(deleteUser()).rejects.toThrow(/truncated/);
@@ -167,6 +171,25 @@ describe('the IAM user delete (SDK)', () => {
     calls = iam(new Error('AccessDenied'));
     await expect(deleteUser()).rejects.toThrow();
     expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand']);
+  });
+
+  it('a NoSuchEntity on a later page aborts before any strip; only a first-page one reads as gone', async () => {
+    const calls: string[] = [];
+    let page = 0;
+    sends.iam.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
+      const name = command.constructor.name;
+      calls.push(name);
+      if (command instanceof GetUserCommand) return { User: { UserName: 'Owner', UserId: 'AIDA1' } };
+      if (command instanceof ListAccessKeysCommand) {
+        if (page++ === 0) {
+          return { AccessKeyMetadata: [{ AccessKeyId: 'AKIAOWNEXAMPLE' }], IsTruncated: true, Marker: 'm' };
+        }
+        throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
+      }
+      return {};
+    });
+    await expect(deleteUser()).rejects.toThrow(/NoSuch/);
+    expect(calls).toEqual(['GetUserCommand', 'ListAccessKeysCommand', 'ListAccessKeysCommand']);
   });
 
   it('a user IAM reports gone between the reads strips nothing', async () => {
@@ -187,7 +210,7 @@ describe('the IAM user delete on the Cloud Control route', () => {
     calls = iam([{ ids: ['AKIAFOREIGNEXAMPLE'] }]);
     await withStackAccessKeys(false, async () => {
       recordStackAccessKeys(STATE);
-      expect(await new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).toEqual(SKIPPED);
+      expect(await new CloudControlProvider().delete('User', 'Owner', 'AWS::IAM::User', {})).toEqual(REFUSED);
     });
     expect(calls).not.toContain('DeleteUserCommand');
     expect(sends.cc).not.toHaveBeenCalled();
@@ -204,7 +227,7 @@ describe('the access key delete', () => {
       recordStackAccessKeys(STATE);
       return make().delete('Key', 'AKIAHELDEXAMPLE', 'AWS::IAM::AccessKey', { UserName: 'Owner' });
     });
-    expect(result).toEqual(SKIPPED);
+    expect(result).toEqual(HELD);
     expect(sends.iam).not.toHaveBeenCalledWith(expect.any(DeleteAccessKeyCommand));
     expect(sends.cc).not.toHaveBeenCalled();
   });
@@ -218,5 +241,122 @@ describe('the access key delete', () => {
       });
     });
     expect(calls).toContain('DeleteAccessKeyCommand:AKIAHELDEXAMPLE');
+  });
+});
+
+describe('ownership is not permission', () => {
+  const retained = (policy: Record<string, string>) =>
+    ({
+      resources: {
+        Key: { ...key('AKIARETAINEXAMPLE'), ...policy },
+        User: { physicalId: 'Owner', resourceType: 'AWS::IAM::User', properties: {} },
+      },
+    }) as unknown as StackState;
+
+  it('a Retain key is kept even by the explicit destroy; RetainExceptOnCreate only once created', async () => {
+    for (const explicitDestroy of [false, true]) {
+      await withStackAccessKeys(explicitDestroy, async () => {
+        recordStackAccessKeys(retained({ deletionPolicy: 'Retain' }));
+        expect(strippableAccessKey('AKIARETAINEXAMPLE')).toBe(false);
+        expect(accessKeyDeleteRefusal('AKIARETAINEXAMPLE', 'Owner')?.reason).toBe(
+          ACCESS_KEY_REFUSED_REASON
+        );
+      });
+    }
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys(retained({ deletionPolicy: 'RetainExceptOnCreate' }));
+      expect(strippableAccessKey('AKIARETAINEXAMPLE')).toBe(false);
+      noteOwnAccessKey('AKIARETAINEXAMPLE');
+      expect(strippableAccessKey('AKIARETAINEXAMPLE')).toBe(true);
+    });
+  });
+
+  it("a current record's UpdateReplacePolicy does not keep it; an old copy's does", async () => {
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys(retained({ updateReplacePolicy: 'Retain' }));
+      expect(strippableAccessKey('AKIARETAINEXAMPLE')).toBe(true);
+    });
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys({
+        resources: {},
+        supersededResources: [
+          { logicalId: 'Key', supersededAt: 1, state: { ...key('AKIARETAINEXAMPLE'), updateReplacePolicy: 'Retain' } },
+        ],
+      } as unknown as StackState);
+      expect(strippableAccessKey('AKIARETAINEXAMPLE')).toBe(false);
+    });
+  });
+
+  it('a key the run let go is revoked at once, its record still loaded', async () => {
+    await withStackAccessKeys(true, async () => {
+      recordStackAccessKeys(STATE);
+      noteAccessKeyLetGo('AWS::IAM::User', 'AKIAOWNEXAMPLE');
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(true);
+      noteAccessKeyLetGo('AWS::IAM::AccessKey', 'AKIAOWNEXAMPLE');
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(false);
+    });
+  });
+
+  it('a record dropped since the scope began counts as gone (the state is read at the delete)', async () => {
+    const state = structuredClone(STATE) as unknown as { resources: Record<string, unknown> };
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys(state as unknown as StackState);
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(true);
+      delete state.resources['Key'];
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(false);
+    });
+  });
+
+  it('a user refusal is the intended hold only when every blocking key is held', async () => {
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys(STATE);
+      expect(userAccessKeysRefusal('Owner', ['AKIAHELDEXAMPLE'])?.reason).toBe(ACCESS_KEY_HELD_REASON);
+      expect(userAccessKeysRefusal('Owner', ['AKIAHELDEXAMPLE', 'AKIAFOREIGNEXAMPLE'])?.reason).toBe(
+        ACCESS_KEY_REFUSED_REASON
+      );
+      expect(userAccessKeysRefusal('Owner', ['AKIAOWNEXAMPLE'])).toBeUndefined();
+    });
+  });
+
+  it("a hold on another stack's key never grants it, even to an explicit destroy", async () => {
+    await withStackAccessKeys(true, async () => {
+      recordStackAccessKeys(STATE);
+      noteHeldAccessKey('AKIAFOREIGNEXAMPLE');
+      expect(strippableAccessKey('AKIAFOREIGNEXAMPLE')).toBe(false);
+    });
+  });
+
+  it("an --orphan'ed current key marked held is kept by a later process outside its destroy", async () => {
+    const state = {
+      resources: {
+        Key: { ...key('AKIAOWNEXAMPLE'), heldForCredentialReaders: { holders: [{ logicalId: 'Fn' }] } },
+      },
+    } as unknown as StackState;
+    const roundTripped = JSON.parse(JSON.stringify(state)) as StackState;
+    await withStackAccessKeys(false, async () => {
+      recordStackAccessKeys(roundTripped);
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(false);
+      expect(accessKeyDeleteRefusal('AKIAOWNEXAMPLE', 'Owner')?.reason).toBe(ACCESS_KEY_HELD_REASON);
+    });
+    await withStackAccessKeys(true, async () => {
+      recordStackAccessKeys(roundTripped);
+      expect(strippableAccessKey('AKIAOWNEXAMPLE')).toBe(true);
+    });
+  });
+
+  it('an access key delete with no scope refuses, on both routes', async () => {
+    const calls = iam([]);
+    expect(
+      await new IAMAccessKeyProvider().delete('Key', 'AKIAOWNEXAMPLE', 'AWS::IAM::AccessKey', {
+        UserName: 'Owner',
+      })
+    ).toEqual(REFUSED);
+    expect(
+      await new CloudControlProvider().delete('Key', 'AKIAOWNEXAMPLE', 'AWS::IAM::AccessKey', {
+        UserName: 'Owner',
+      })
+    ).toEqual(REFUSED);
+    expect(calls.some((c) => c.startsWith('DeleteAccessKey'))).toBe(false);
+    expect(sends.cc).not.toHaveBeenCalled();
   });
 });

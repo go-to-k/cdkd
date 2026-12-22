@@ -1,16 +1,7 @@
 import type { ResourceDeleteResult } from '../types/resource.js';
-import {
-  ACCESS_KEY_SKIP_REASON,
-  heldAccessKeyRefusal,
-  userAccessKeysRefusal,
-} from '../deployment/stack-access-keys.js';
+import { accessKeyDeleteRefusal, userAccessKeysRefusal } from '../deployment/stack-access-keys.js';
 
-export const accessKeySkipped: ResourceDeleteResult = {
-  outcome: 'skipped',
-  reason: ACCESS_KEY_SKIP_REASON,
-};
-
-/** Skips deleting a key the operating stack keeps for its readers, outside its explicit destroy. */
+/** Skips deleting an access key the operating stack may not delete (kept, or no stack scope). */
 export function heldAccessKeyDeleteSkip(
   resourceType: string,
   physicalId: string,
@@ -18,10 +9,10 @@ export function heldAccessKeyDeleteSkip(
   logger: { warn: (message: string) => void }
 ): ResourceDeleteResult | undefined {
   if (resourceType !== 'AWS::IAM::AccessKey') return undefined;
-  const refusal = heldAccessKeyRefusal(physicalId, properties?.['UserName']);
+  const refusal = accessKeyDeleteRefusal(physicalId, properties?.['UserName']);
   if (refusal === undefined) return undefined;
-  logger.warn(refusal);
-  return accessKeySkipped;
+  logger.warn(refusal.message);
+  return { outcome: 'skipped', reason: refusal.reason };
 }
 
 /** Skips deleting `userName` while it has a key the operating stack may not delete. */
@@ -32,6 +23,6 @@ export function userAccessKeysDeleteSkip(
 ): ResourceDeleteResult | undefined {
   const refusal = userAccessKeysRefusal(userName, keyIds);
   if (refusal === undefined) return undefined;
-  logger.warn(refusal);
-  return accessKeySkipped;
+  logger.warn(refusal.message);
+  return { outcome: 'skipped', reason: refusal.reason };
 }

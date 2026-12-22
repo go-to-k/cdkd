@@ -1,3 +1,4 @@
+import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
 import {
@@ -361,8 +362,10 @@ export function credentialReadSites(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, ctx.conditions, (branch) => walk(branch, path, false));
         return;
@@ -432,8 +435,7 @@ function getAttOperand(
   const ref =
     attribute !== null &&
     typeof attribute === 'object' &&
-    !Array.isArray(attribute) &&
-    Object.keys(attribute).length === 1
+    dispatchedIntrinsicKeyOf(attribute) === 'Ref'
       ? (attribute as Record<string, unknown>)['Ref']
       : undefined;
   if (typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)) {
@@ -566,8 +568,10 @@ function nestedOutputReadNodes(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, conditions, walk);
         return;
@@ -676,8 +680,10 @@ function crossStackReadNodes(
     }
     if (value === null || typeof value !== 'object') return;
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 1) {
-      const [name, operand] = entries[0]!;
+    // The resolver's dispatch rule: a multi-key object is an intrinsic too.
+    const name = dispatchedIntrinsicKeyOf(value);
+    if (name !== undefined) {
+      const operand = (value as Record<string, unknown>)[name];
       if (name === 'Fn::If') {
         walkIf(operand, conditions, (branch) => walk(branch, path, frozen));
         return;

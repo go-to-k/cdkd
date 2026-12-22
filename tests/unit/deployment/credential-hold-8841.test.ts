@@ -30,6 +30,7 @@ const KEY: CompletedOperation = {
   physicalId: 'AKIANEWEXAMPLE',
   previousState: { physicalId: 'AKIAOLDEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: {} },
   readersPresent: true,
+  readerStarted: false,
 } as CompletedOperation;
 const op = (logicalId: string, extra: Partial<CompletedOperation> = {}): CompletedOperation =>
   ({ logicalId, changeType: 'UPDATE', resourceType: 'AWS::SSM::Parameter', physicalId: `/app/${logicalId}`, ...extra }) as CompletedOperation;
@@ -54,11 +55,17 @@ describe('startedCredentialReaders (go-to-k/cdkd#8841)', () => {
     expect(startedCredentialReaders({ ...KEY, readersPresent: false }, false)).toEqual([]);
   });
 
-  it('an older journal (no readersPresent) or malformed marks keep the copy', () => {
+  it('an older journal (no readersPresent), missing, malformed or contradictory marks keep the copy', () => {
     const { readersPresent: _p, ...legacy } = KEY;
     expect(startedCredentialReaders(legacy as CompletedOperation, false)).toEqual([UNNAMED_READER]);
     expect(startedCredentialReaders({ ...KEY, readersPresent: 'yes' as never }, false)).toEqual([UNNAMED_READER]);
-    expect(startedCredentialReaders({ ...KEY, readerStarted: false as never }, false)).toEqual([UNNAMED_READER]);
+    const { readerStarted: _s, ...unmarked } = KEY;
+    expect(startedCredentialReaders(unmarked as CompletedOperation, false)).toEqual([UNNAMED_READER]);
+    expect(startedCredentialReaders({ ...KEY, readerStarted: 'no' as never }, false)).toEqual([UNNAMED_READER]);
+    expect(startedCredentialReaders({ ...KEY, startedReaders: ['Fn'] }, false)).toEqual([UNNAMED_READER]);
+    expect(
+      startedCredentialReaders({ ...unmarked, startedReaders: ['Fn'] } as CompletedOperation, false)
+    ).toEqual([UNNAMED_READER]);
     expect(
       startedCredentialReaders({ ...KEY, readerStarted: true, startedReaders: ['x y', 7] as never }, false)
     ).toEqual([UNNAMED_READER]);
@@ -83,7 +90,8 @@ describe('markReaderStarted (go-to-k/cdkd#8841)', () => {
     markReaderStarted(ops, 'Secret', new Set(['Key']));
     expect(key.readerStarted).toBe(true);
     expect(key.startedReaders).toEqual(['Fn', 'Secret']);
-    expect(other.readerStarted).toBeUndefined();
+    expect(other.readerStarted).toBe(false);
+    expect(other.startedReaders).toBeUndefined();
     expect(notRotation.readerStarted).toBeUndefined();
     markReaderStarted(ops, 'Key', new Set(['Key']));
     expect(key.startedReaders).toEqual(['Fn', 'Secret']);
@@ -109,9 +117,10 @@ describe('keptKeyOwnerTest (go-to-k/cdkd#8841)', () => {
     expect(owns('bob')).toBe(false);
     expect(keptKeyOwnerTest([])('alice')).toBe(false);
   });
-  it('a masked or unreadable owner name keeps every user', () => {
-    expect(keptKeyOwnerTest([kept('***')])('bob')).toBe(true);
-    expect(keptKeyOwnerTest([kept({ Ref: 'U' })])('bob')).toBe(true);
+  it('a masked or unreadable owner name excludes no user: display and execution agree', () => {
+    expect(keptKeyOwnerTest([kept('***')])('bob')).toBe(false);
+    expect(keptKeyOwnerTest([kept({ Ref: 'U' })])('bob')).toBe(false);
+    expect(heldKeysOfUser([kept('***')], 'bob')).toEqual([]);
   });
 });
 

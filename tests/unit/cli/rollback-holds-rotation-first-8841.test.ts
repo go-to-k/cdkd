@@ -1,0 +1,180 @@
+/**
+ * go-to-k/cdkd#8841 (Codex M40): `cdkd rollback` holds every started rotation's new key before any
+ * replay pass, so a newer segment or a failed-op pass reaching the key's user cannot strip it.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import type { StackState } from '../../../src/types/state.js';
+import { readAtKeyRegion } from '../_state-read-double.js';
+
+const logger = vi.hoisted(() => {
+  const l: Record<string, unknown> = {};
+  Object.assign(l, {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => l,
+  });
+  return l;
+});
+vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+
+const provider = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  delete: vi.fn(),
+}));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
+  startRunRecorder: () => ({ record: vi.fn(), finalize: vi.fn().mockResolvedValue(undefined) }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  AwsClients: vi.fn(() => ({ destroy: vi.fn() })),
+  setAwsClients: vi.fn(),
+  runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
+  getAwsClients: vi.fn(() => ({})),
+}));
+vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
+  withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
+}));
+vi.mock('../../../src/provisioning/resource-name.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  withNameGeneration: (_binding: unknown, fn: () => unknown) => fn(),
+  isNameGeneration: (value: unknown) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0,
+  stackInstanceNameSuffix: () => '000000000000',
+  withStackScope: (_name: string, fn: () => unknown) => fn(),
+  withSkipPrefix: (_skip: boolean, fn: () => unknown) => fn(),
+  getCurrentSkipPrefix: () => true,
+  explicitNamePropertyFor: () => undefined,
+}));
+
+const setupMock = vi.fn();
+vi.mock('../../../src/cli/commands/state.js', async () => {
+  const actual = await vi.importActual<typeof import('../../../src/cli/commands/state.js')>(
+    '../../../src/cli/commands/state.js'
+  );
+  return { ...actual, setupStateBackend: (...args: unknown[]) => setupMock(...args) };
+});
+
+import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { strippableAccessKey } from '../../../src/deployment/stack-access-keys.js';
+
+const REGION = 'us-east-1';
+const STACK = 'S';
+const KEY = 'AWS::IAM::AccessKey';
+const USER = 'AWS::IAM::User';
+
+const rotation = {
+  logicalId: 'Key',
+  changeType: 'UPDATE',
+  resourceType: KEY,
+  physicalId: 'AKIANEWEXAMPLE',
+  wasReplaced: true,
+  provisionedBy: 'sdk',
+  readersPresent: true,
+  readerStarted: true,
+  startedReaders: ['Fn'],
+  previousState: {
+    physicalId: 'AKIAOLDEXAMPLE',
+    resourceType: KEY,
+    properties: { UserName: 'u' },
+    provisionedBy: 'sdk',
+  },
+};
+const userCreate = {
+  logicalId: 'User',
+  changeType: 'CREATE',
+  resourceType: USER,
+  physicalId: 'u',
+  properties: { UserName: 'u' },
+  provisionedBy: 'sdk',
+};
+
+function install(segments: Record<string, unknown>[]): void {
+  const record: StackState = {
+    version: 19,
+    stackName: STACK,
+    region: REGION,
+    resources: {
+      Key: {
+        physicalId: 'AKIANEWEXAMPLE',
+        resourceType: KEY,
+        properties: { UserName: 'u' },
+        provisionedBy: 'sdk',
+        dependencies: ['User'],
+      },
+      User: { physicalId: 'u', resourceType: USER, properties: { UserName: 'u' }, provisionedBy: 'sdk' },
+    } as StackState['resources'],
+    outputs: {},
+    lastModified: 1,
+  };
+  const backend = {
+    listTopLevelPrefixes: vi.fn().mockResolvedValue([]),
+    getRegistryMarker: vi.fn().mockResolvedValue(null),
+    claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
+    listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
+    listRawKeys: vi.fn().mockResolvedValue([]),
+    getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
+    loadRollbackJournal: vi.fn().mockResolvedValue({
+      journalVersion: 1,
+      stackName: STACK,
+      region: REGION,
+      segments: structuredClone(segments),
+    }),
+    saveState: vi.fn().mockResolvedValue('etag-2'),
+    popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
+    setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
+    deleteState: vi.fn().mockResolvedValue(undefined),
+    deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+  };
+  setupMock.mockResolvedValue({
+    stateBackend: backend,
+    lockManager: {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    },
+    awsClients: {},
+    region: REGION,
+    bucket: 'b',
+    prefix: 'cdkd',
+    exportIndexStore: {},
+    dispose: vi.fn(),
+  });
+}
+
+describe('cdkd rollback holds a started rotation before its first destructive step (go-to-k/cdkd#8841)', () => {
+  let strippableAtUserDelete: boolean[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    strippableAtUserDelete = [];
+    provider.update.mockResolvedValue({ physicalId: 'x', wasReplaced: false });
+    provider.create.mockResolvedValue({ physicalId: 'x' });
+    provider.delete.mockImplementation(async (_l: string, _id: string, type: string) => {
+      if (type === USER) strippableAtUserDelete.push(strippableAccessKey('AKIANEWEXAMPLE'));
+      return undefined;
+    });
+  });
+
+  it.each([
+    ["a newer segment reaching the key's user first", [{ operations: [rotation] }, { operations: [userCreate] }]],
+  ])('%s', async (_l, segments) => {
+    install(segments as Record<string, unknown>[]);
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(
+      () => undefined
+    );
+    expect(strippableAtUserDelete.length).toBeGreaterThan(0);
+    expect(strippableAtUserDelete.every((strippable) => !strippable)).toBe(true);
+  });
+});

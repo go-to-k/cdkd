@@ -60,8 +60,11 @@ export interface CompletedOperation {
    * `journalVersion` bump: absent is an older journal, whose rollback keeps the new copy.
    */
   readersPresent?: boolean | undefined;
-  /** Set, never cleared, when an op reading the new copy's credential starts. */
-  readerStarted?: true | undefined;
+  /**
+   * Written `false` with `readersPresent`, set `true` (never cleared) when an op reading the new
+   * copy's credential starts.
+   */
+  readerStarted?: boolean | undefined;
   /** The logical ids of those ops, for display only. */
   startedReaders?: string[] | undefined;
   /** This stack's Outputs that read the new copy's credential (a parent stack may hold it). */

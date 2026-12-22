@@ -11,7 +11,12 @@
  * failed revert, never a silent "restored"), and the LOCK (held for the replay,
  * released on every path).
  */
-import { noteOwnAccessKey, stackRecordsAccessKey, withStackAccessKeys } from '../../../src/deployment/stack-access-keys.js';
+import {
+  noteOwnAccessKey,
+  stackRecordsAccessKey,
+  strippableAccessKey,
+  withStackAccessKeys,
+} from '../../../src/deployment/stack-access-keys.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -393,6 +398,36 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       replay.duringReplay = undefined;
     }
     expect(seen).toEqual([true, false]);
+  });
+
+  it("holds a started rotation's new key before the newest segment replays", async () => {
+    const rotation = {
+      logicalId: 'Key',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      physicalId: 'AKIANEWEXAMPLE',
+      wasReplaced: true,
+      readersPresent: true,
+      readerStarted: true,
+      startedReaders: ['Fn'],
+    };
+    const h = harness({
+      // The newer segment (replayed first) reaches the key's user before the rotation's.
+      segments: [seg('run-1', [], { operations: [rotation] as never }), seg('run-1', ['User'])],
+      state: childState({
+        Key: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } },
+      }),
+    });
+    const seen: boolean[] = [];
+    replay.duringReplay = () => {
+      seen.push(strippableAccessKey('AKIANEWEXAMPLE'));
+    };
+    try {
+      await h.run('run-1');
+    } finally {
+      replay.duringReplay = undefined;
+    }
+    expect(seen).toEqual([false, false]);
   });
 
   it('runs each replay as the child: its name, no templates, the same run', async () => {

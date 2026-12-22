@@ -45,7 +45,8 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import {
-  ACCESS_KEY_SKIP_REASON,
+  ACCESS_KEY_HELD_REASON,
+  ACCESS_KEY_REFUSED_REASON,
   stackRecordsAccessKey,
   strippableAccessKey,
 } from '../../../src/deployment/stack-access-keys.js';
@@ -122,8 +123,8 @@ describe('a destroy over a superseded user owning a kept key', () => {
     expect(seen[0]).toEqual([true, strip]);
   });
 
-  it("another stack's destroy keeps the record and the state", async () => {
-    providerDelete.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_SKIP_REASON });
+  it.each([ACCESS_KEY_HELD_REASON, ACCESS_KEY_REFUSED_REASON])("another stack's destroy keeps the record and the state: %s", async (reason) => {
+    providerDelete.mockResolvedValue({ outcome: 'skipped', reason });
     const { result, saveState, deleteState } = run('Other', true);
     expect((await result).skippedCount).toBe(1);
     expect(deleteState).not.toHaveBeenCalled();

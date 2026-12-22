@@ -20,7 +20,10 @@ import {
   retryDeferredReplacedDeletes,
 } from '../../../src/deployment/deploy-engine/replacement.js';
 import { carriedSupersededRetrier } from '../../../src/deployment/deploy-engine/superseded-retry.js';
-import { ACCESS_KEY_SKIP_REASON } from '../../../src/deployment/stack-access-keys.js';
+import {
+  ACCESS_KEY_HELD_REASON,
+  ACCESS_KEY_REFUSED_REASON,
+} from '../../../src/deployment/stack-access-keys.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
@@ -31,7 +34,7 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
   let provider: ResourceProvider;
 
   beforeEach(() => {
-    reason = ACCESS_KEY_SKIP_REASON;
+    reason = ACCESS_KEY_HELD_REASON;
     provider = {
       create: vi.fn(),
       update: vi.fn(),
@@ -58,19 +61,26 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
   const replace = (e: DeployEngine) =>
     deleteReplacedAfterCreate(e.replacementRun, e.replacementDeps(), 'User', 'AWS::IAM::User', USER, provider, {}, undefined, undefined, new Map(), 'sdk');
 
+  // The intended hold is no unaddressed delete; a refusal (a key it may not delete) exits 2.
   it.each([
-    ['inline', false],
-    ['deferred to the cleanup', true],
-  ])('the replaced user, %s, is recorded as an old copy and stays recorded', async (_l, deferred) => {
+    ['inline, held', false, ACCESS_KEY_HELD_REASON, false],
+    ['deferred to the cleanup, held', true, ACCESS_KEY_HELD_REASON, false],
+    ['inline, refused', false, ACCESS_KEY_REFUSED_REASON, true],
+    ['deferred to the cleanup, refused', true, ACCESS_KEY_REFUSED_REASON, true],
+  ])('the replaced user, %s, is recorded as an old copy and stays recorded', async (_l, deferred, why, skip) => {
+    reason = why;
+    const counts = { updated: 1, updatePartial: 0 };
     const { engine: e, host } = engine(deferred);
     await replace(e);
     if (deferred) {
-      await retryDeferredReplacedDeletes(e.replacementRun, e.replacementDeps(), 'S', { updated: 1, updatePartial: 0 });
+      await retryDeferredReplacedDeletes(e.replacementRun, e.replacementDeps(), 'S', counts);
+      expect(counts.updatePartial).toBe(skip ? 1 : 0);
+    } else {
+      expect(e.replacementRun.replacedDeleteSkips.has('User')).toBe(skip);
     }
     expect(provider.delete).toHaveBeenCalledTimes(1);
     expect(host.supersededResources?.map((r) => r.state)).toEqual([USER]);
     expect(e.replacementRun.replacedOldMaySurvive.get('User')).toBe('kept');
-    expect(e.replacementRun.replacedDeleteSkips.has('User')).toBe(false);
   });
 
   it('another skip leaves it untracked (the control)', async () => {
@@ -82,9 +92,10 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
   });
 
   it.each([
-    [ACCESS_KEY_SKIP_REASON, 1],
-    ['some other reason', 0],
-  ])('a carried old user skipped for %s stays recorded: %i', async (why, kept) => {
+    [ACCESS_KEY_HELD_REASON, 1, 0],
+    [ACCESS_KEY_REFUSED_REASON, 1, 1],
+    ['some other reason', 0, 0],
+  ])('a carried old user skipped for %s stays recorded: %i, counted unaddressed: %i', async (why, kept, refused) => {
     reason = why;
     const { engine: e } = engine();
     const entry: SupersededResourceRecord = { logicalId: 'User', supersededAt: 1, state: USER };
@@ -92,5 +103,6 @@ describe('a skipped delete of a user owning a kept key keeps its record', () => 
     await carriedSupersededRetrier(e, host, {})(entry);
     expect(provider.delete).toHaveBeenCalledTimes(1);
     expect((host.supersededResources ?? []).length).toBe(kept);
+    expect(e.replacementRun.refusedOldCopies).toBe(refused);
   });
 });

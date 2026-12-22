@@ -21,7 +21,7 @@ import {
   supersededHolderOf,
 } from '../superseded-resources.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
-import { ACCESS_KEY_SKIP_REASON } from '../stack-access-keys.js';
+import { ACCESS_KEY_REFUSED_REASON, isAccessKeySkipReason } from '../stack-access-keys.js';
 
 /**
  * Run after creates/updates/deletes so users of the old resource have moved off. MUTATES
@@ -137,8 +137,12 @@ export function carriedSupersededRetrier(
           );
           return;
         }
-        // The guard warned: a user owning a kept key stays recorded.
-        if (outcome.kind === 'notDeleted' && outcome.reason === ACCESS_KEY_SKIP_REASON) return;
+        // The guard warned: the row stays recorded; a refusal is an unaddressed delete.
+        if (outcome.kind === 'notDeleted' && isAccessKeySkipReason(outcome.reason)) {
+          if (outcome.reason === ACCESS_KEY_REFUSED_REASON)
+            engine.replacementRun.refusedOldCopies++;
+          return;
+        }
         removeSuperseded(host, entry);
         changed = true;
         if (outcome.kind === 'gone') {

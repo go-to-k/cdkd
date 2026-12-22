@@ -8499,11 +8499,15 @@
       "resourceType": "AWS::IAM::AccessKey",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "iam-access-key",
         "schema-v18-to-v19-migration"
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
+          "l1"
+        ],
+        "access-key-foreign-user": [
           "l1"
         ],
         "iam-access-key": [
@@ -9702,6 +9706,7 @@
       "resourceType": "AWS::IAM::User",
       "integs": [
         "access-key-cloudmap-fix-forward-orphan",
+        "access-key-foreign-user",
         "cc-model-dependent-deletes",
         "cc-readback-omitted-removal",
         "cc-to-sdk-reroute-common-types-2",
@@ -9724,6 +9729,9 @@
       ],
       "signals": {
         "access-key-cloudmap-fix-forward-orphan": [
+          "l1"
+        ],
+        "access-key-foreign-user": [
           "l1"
         ],
         "cc-model-dependent-deletes": [

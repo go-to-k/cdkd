@@ -466,7 +466,7 @@ export async function deployWithoutChanges(
     created: 0,
     updated: 0,
     deleted: 0,
-    deleteSkipped: journaledOrphansLeft,
+    deleteSkipped: journaledOrphansLeft + engine.replacementRun.refusedOldCopies,
     updatePartial: 0,
     ...(owedCopies > 0 && { queuedRemovals: owedCopies }),
     unchanged: Object.keys(currentState.resources).length,

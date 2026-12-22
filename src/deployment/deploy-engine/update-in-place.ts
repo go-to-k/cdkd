@@ -621,6 +621,10 @@ export async function updateInPlace(
       result.attributes === undefined && !result.wasReplaced ? currentResource : undefined
     ),
     ...(!result.wasReplaced &&
+      currentResource.heldForCredentialReaders !== undefined && {
+        heldForCredentialReaders: currentResource.heldForCredentialReaders,
+      }),
+    ...(!result.wasReplaced &&
       currentResource.noEchoAttributeNames !== undefined && {
         noEchoAttributeNames: currentResource.noEchoAttributeNames,
       }),
