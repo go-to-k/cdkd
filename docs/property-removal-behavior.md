@@ -36,8 +36,9 @@ Check which settings remain in the **new** template. If a condition requires
 unchanged membership, compare the old and new lists, ignoring order.
 
 CloudFormation refuses to update an `AWS::Events::Archive` when you remove the last of
-`Description`, `EventPattern` and `RetentionDays`. Keeping any one of them
-allows the update and preserves the omitted setting.
+`Description`, `EventPattern` and `RetentionDays` and declare no
+`KmsKeyIdentifier`. Keeping any one of the four allows the update and preserves
+the omitted setting.
 
 > [!IMPORTANT]
 > After a **Keep** result, cdkd can save the new template without the key.

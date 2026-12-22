@@ -1945,7 +1945,10 @@ Service Catalog provisioned product's or a virtual MFA device's `Tags`). A
 later read that holds the key wins. A key no entry names whose
 `observedProperties` lacks it only warns: that bag may come from a read after
 an update that never sent the key, or from a refresh, drift accept or import,
-where AWS may simply hold no value. Neither: a recorded value equal to the
+where AWS may simply hold no value. A row of `CC_READBACK_OMITTED_REMOVALS`
+needs no proof from the record: a removal CloudFormation is measured to fail
+is refused, and one it completes while AWS never showed the value deploys with
+a warning that names the read to check (#8874). Neither: a recorded value equal to the
 schema `default` (`TOP_LEVEL_DEFAULTS`), an empty value, a key outside the
 type's registry schema, a reviewed request-only argument
 (`CC_READBACK_OMITTED_ACCEPTED`), and a key a write-only, required or
