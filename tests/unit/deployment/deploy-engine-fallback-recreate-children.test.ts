@@ -448,6 +448,212 @@ describe('DeployEngine - children of a fallback same-id re-create (go-to-k/cdkd#
     expect(warned.some((line) => line.includes('Perm') && line.includes('record is dropped'))).toBe(false);
   });
 
+  describe('a lost child that comes back under a new physical id', () => {
+    const V1 = 'arn:aws:lambda:us-east-1:123456789012:function:my-fn:1';
+    const V2 = 'arn:aws:lambda:us-east-1:123456789012:function:my-fn:2';
+    const READER_FN_PROPS = { FunctionName: 'reader', Runtime: 'nodejs22.x' };
+
+    const rec = (
+      physicalId: string,
+      resourceType: string,
+      properties: Record<string, unknown>,
+      dependencies: string[],
+      attributes: Record<string, unknown> = {}
+    ): ResourceState =>
+      ({
+        physicalId,
+        resourceType,
+        properties,
+        observedProperties: properties,
+        attributes,
+        dependencies,
+        provisionedBy: 'sdk',
+      }) as ResourceState;
+
+    /** `Ver` is stored in `Fn`; `VParam` and `ReaderFn` read it and are otherwise unchanged. */
+    function withVersion(extra: (state: StackState, t: CloudFormationTemplate) => void = () => {}): CloudFormationTemplate {
+      const state = priorState();
+      state.resources['Ver'] = rec(V1, 'AWS::Lambda::Version', { FunctionName: 'my-fn' }, ['Fn'], { Version: '1' });
+      state.resources['VParam'] = rec('vp', PARAM_TYPE, { Name: 'vp', Type: 'String', Value: V1 }, ['Ver']);
+      state.resources['ReaderFn'] = rec(
+        'reader',
+        FN_TYPE,
+        { ...READER_FN_PROPS, Environment: { Variables: { VERSION: V1 } } },
+        ['Ver']
+      );
+      const t = changedTemplate();
+      t.Resources['Ver'] = { Type: 'AWS::Lambda::Version', Properties: { FunctionName: { Ref: 'Fn' } } };
+      t.Resources['VParam'] = { Type: PARAM_TYPE, Properties: { Name: 'vp', Type: 'String', Value: { Ref: 'Ver' } } };
+      t.Resources['ReaderFn'] = {
+        Type: FN_TYPE,
+        Properties: { ...READER_FN_PROPS, Environment: { Variables: { VERSION: { Ref: 'Ver' } } } },
+      };
+      extra(state, t);
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      sdk.create.mockImplementation((logicalId: string) =>
+        Promise.resolve(
+          logicalId === 'Fn'
+            ? { physicalId: 'my-fn', attributes: {} }
+            : logicalId === 'Ver'
+              ? { physicalId: V2, attributes: { Version: '2' } }
+              : { physicalId: `${logicalId}-new`, attributes: {} }
+        )
+      );
+      return t;
+    }
+
+    it('updates the unchanged readers of a re-published version with its new ARN, in AWS and in state', async () => {
+      const t = withVersion();
+
+      await makeEngine().deploy(STACK, t);
+
+      expect(callsFor(sdk.create, 'Ver')).toHaveLength(1);
+      expect(callsFor(sdk.delete, 'Ver')).toHaveLength(0);
+      expect(saved('Ver')?.physicalId).toBe(V2);
+      const param = callsFor(sdk.update, 'VParam');
+      expect(param).toHaveLength(1);
+      expect((param[0]![3] as Record<string, unknown>)['Value']).toBe(V2);
+      expect(saved('VParam')?.properties?.['Value']).toBe(V2);
+      const reader = callsFor(sdk.update, 'ReaderFn');
+      expect(reader).toHaveLength(1);
+      expect((reader[0]![3] as Record<string, unknown>)['Environment']).toEqual({
+        Variables: { VERSION: V2 },
+      });
+      expect(saved('ReaderFn')?.properties?.['Environment']).toEqual({
+        Variables: { VERSION: V2 },
+      });
+    });
+
+    it('follows the chain: a reader of the promoted reader is updated with the new value too', async () => {
+      const t = withVersion((state, template) => {
+        state.resources['Chained'] = rec('chained', PARAM_TYPE, { Name: 'chained', Type: 'String', Value: V1 }, ['VParam']);
+        template.Resources['Chained'] = {
+          Type: PARAM_TYPE,
+          Properties: { Name: 'chained', Type: 'String', Value: { 'Fn::GetAtt': ['VParam', 'Value'] } },
+        };
+      });
+      sdk.getAttribute.mockImplementation((physicalId: string, _type: string, attr: string) =>
+        Promise.resolve(physicalId === 'vp' && attr === 'Value' ? V2 : undefined)
+      );
+
+      await makeEngine().deploy(STACK, t);
+
+      const chained = callsFor(sdk.update, 'Chained');
+      expect(chained).toHaveLength(1);
+      expect((chained[0]![3] as Record<string, unknown>)['Value']).toBe(V2);
+    });
+
+    it('updates a reader the plan already updates once, and a reader that is itself a lost child is only re-created', async () => {
+      const t = withVersion((state, template) => {
+        state.resources['Joined'] = rec('joined', PARAM_TYPE, { Name: 'joined', Type: 'String', Value: `${V1}-v1` }, ['Ver']);
+        template.Resources['Joined'] = {
+          Type: PARAM_TYPE,
+          Properties: { Name: 'joined', Type: 'String', Value: { 'Fn::Join': ['-', [{ Ref: 'Ver' }, 'v2']] } },
+        };
+        const aliasArn = 'arn:aws:lambda:us-east-1:123456789012:function:my-fn:live';
+        state.resources['Alias'] = rec(
+          aliasArn,
+          'AWS::Lambda::Alias',
+          { FunctionName: 'my-fn', FunctionVersion: '1', Name: 'live' },
+          ['Fn', 'Ver']
+        );
+        template.Resources['Alias'] = {
+          Type: 'AWS::Lambda::Alias',
+          Properties: { FunctionName: { Ref: 'Fn' }, FunctionVersion: { 'Fn::GetAtt': ['Ver', 'Version'] }, Name: 'live' },
+        };
+      });
+
+      await makeEngine().deploy(STACK, t);
+
+      const joined = callsFor(sdk.update, 'Joined');
+      expect(joined).toHaveLength(1);
+      expect((joined[0]![3] as Record<string, unknown>)['Value']).toBe(`${V2}-v2`);
+      const alias = callsFor(sdk.create, 'Alias');
+      expect(alias).toHaveLength(1);
+      expect((alias[0]![2] as Record<string, unknown>)['FunctionVersion']).toBe('2');
+      expect(callsFor(sdk.update, 'Alias')).toHaveLength(0);
+      expect(callsFor(sdk.delete, 'Alias')).toHaveLength(0);
+    });
+
+    it('updates once a reader the plan already promoted, when the parent is a planned re-create', async () => {
+      const t = withVersion();
+      const recreateTargets = { stackName: STACK, viaCcApi: new Set<string>(), viaSdkProvider: new Set(['Fn']) };
+
+      await makeEngine({ recreateTargets }).deploy(STACK, t);
+
+      expect(callsFor(sdk.update, 'Fn')).toHaveLength(0);
+      expect(callsFor(sdk.create, 'Ver')).toHaveLength(1);
+      const param = callsFor(sdk.update, 'VParam');
+      expect(param).toHaveLength(1);
+      expect((param[0]![3] as Record<string, unknown>)['Value']).toBe(V2);
+      expect(callsFor(sdk.update, 'ReaderFn')).toHaveLength(1);
+    });
+
+    // ReaderOnLiveChild, CdkdLostChildReaders.tla:106, over every route, child id and own change.
+    const cases = (['planned', 'fallback'] as const).flatMap((route) =>
+      [false, true].flatMap((newId) =>
+        [false, true].flatMap((paramOwn) =>
+          [false, true].map((fnOwn) => ({ route, newId, paramOwn, fnOwn }))
+        )
+      )
+    );
+    it.each(cases)('leaves every reader on the child\'s live id, written at most once: %o', async ({ route, newId, paramOwn, fnOwn }) => {
+      const t = withVersion((state, template) => {
+        if (paramOwn) {
+          template.Resources['VParam']!.Properties!['Value'] = { 'Fn::Join': ['', [{ Ref: 'Ver' }, '#own']] };
+        }
+        if (fnOwn) state.resources['ReaderFn']!.properties!['Runtime'] = 'nodejs20.x';
+      });
+      if (!newId) {
+        sdk.create.mockImplementation((logicalId: string) =>
+          Promise.resolve(
+            logicalId === 'Fn'
+              ? { physicalId: 'my-fn', attributes: {} }
+              : logicalId === 'Ver'
+                ? { physicalId: V1, attributes: { Version: '1' } }
+                : { physicalId: `${logicalId}-new`, attributes: {} }
+          )
+        );
+      }
+      const options =
+        route === 'planned'
+          ? { recreateTargets: { stackName: STACK, viaCcApi: new Set<string>(), viaSdkProvider: new Set(['Fn']) } }
+          : {};
+
+      await makeEngine(options).deploy(STACK, t);
+
+      const live = saved('Ver')?.physicalId;
+      expect(live).toBe(newId ? V2 : V1);
+      expect(saved('VParam')?.properties?.['Value']).toBe(`${live}${paramOwn ? '#own' : ''}`);
+      expect(saved('ReaderFn')?.properties?.['Environment']).toEqual({ Variables: { VERSION: live } });
+      for (const id of ['VParam', 'ReaderFn']) {
+        expect(callsFor(sdk.update, id).length, id).toBeLessThanOrEqual(1);
+        expect(callsFor(sdk.create, id), id).toHaveLength(0);
+      }
+    });
+
+    it('leaves the readers of a lost child that keeps its physical id untouched', async () => {
+      const state = priorState();
+      state.resources['PermReader'] = rec('pr', PARAM_TYPE, { Name: 'pr', Type: 'String', Value: PERMISSION_ID }, ['Perm']);
+      stateBackend.getState.mockResolvedValue({ state, etag: 'etag-old' });
+      sdk.create.mockImplementation((logicalId: string) =>
+        Promise.resolve({ physicalId: logicalId === 'Fn' ? 'my-fn' : PERMISSION_ID, attributes: {} })
+      );
+      const t = changedTemplate();
+      t.Resources['PermReader'] = { Type: PARAM_TYPE, Properties: { Name: 'pr', Type: 'String', Value: { Ref: 'Perm' } } };
+
+      await makeEngine().deploy(STACK, t);
+
+      expect(callsFor(sdk.create, 'Perm')).toHaveLength(1);
+      expect(saved('Perm')?.physicalId).toBe(PERMISSION_ID);
+      for (const fn of [sdk.create, sdk.update, sdk.delete]) {
+        expect(callsFor(fn, 'PermReader')).toHaveLength(0);
+      }
+      const lines = vi.mocked(getLogger().info).mock.calls.map((c) => String(c[0]));
+      expect(lines.filter((l) => l.includes('PermReader reads Perm'))).toEqual([]);
+    });
+  });
+
   // go-to-k/cdkd#5118 (review S2): the fallback deleted the function first, so
   // only the user's interrupt stops its re-create -- a sibling's failure, which
   // claims the engine's interrupt flag, must not leave neither copy.
