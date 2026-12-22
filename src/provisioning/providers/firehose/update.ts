@@ -20,6 +20,7 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { underReportedKeys } from '../../readback-key-aliases.js';
 import { withClearedMembersForRevert } from './revert-clears.js';
 import { withEmptyBlocksAsNone } from './s3-destination.js';
 import { withoutSnowflakeCredentials } from './snowflake.js';
@@ -216,21 +217,22 @@ export async function applyUpdate(
   physicalId: string,
   resourceType: string,
   requested: Record<string, unknown>,
-  previousProperties: Record<string, unknown>,
+  previous: Record<string, unknown>,
   context: UpdateContext | undefined
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating Firehose delivery stream ${logicalId}: ${physicalId}`);
 
   // UpdateDestination keeps an omitted member. Only a drift revert clears one: a deploy or a
-  // rollback keeps it, as CloudFormation does.
-  const properties =
-    context?.desiredFromAwsReadback === true
-      ? withClearedMembersForRevert(
-          requested,
-          previousProperties,
-          context.revertTemplateProperties ?? {}
-        )
-      : requested;
+  // rollback keeps it, as CloudFormation does. Only the extended S3 shape can send every member.
+  const reverting = context?.desiredFromAwsReadback === true;
+  const previousProperties = reverting ? underReportedKeys(resourceType, previous) : previous;
+  const properties = reverting
+    ? withClearedMembersForRevert(
+        underReportedKeys(resourceType, requested),
+        previousProperties,
+        context.revertTemplateProperties ?? {}
+      )
+    : requested;
 
   // Like the destination checks below, refused before any mutating call.
   const desiredEncryption = readEncryptionInput(

@@ -30,7 +30,7 @@
                  (drift-calculator.ts:124)
      AddWriter   the writer's create sets K on the parent
      Recapture   an in-place update of a declared property (the drain,
-                 observed-capture.ts:233) or a rollback revert
+                 observed-capture.ts:237) or a rollback revert
                  (replay-observed-refresh.ts:132, :156).  The baseline takes
                  the read (`read` is what it read); with Name, a key the
                  earlier capture held unset, or already named, that now reads

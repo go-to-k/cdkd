@@ -5,10 +5,14 @@
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
+import { collectUnresolvedIntrinsicObjectPaths } from '../cli/commands/drift/revert-merge.js';
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
 import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
 import {
+  canonicalPolicyFoldForm,
   isOmittedVersionDefault,
+  NOT_A_POLICY_PATH,
+  policyFoldLeafEqual,
   verbatimEchoDriftKeys,
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
@@ -23,7 +27,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TAGS = 'Tags';
 
-type UnseededReason = 'secret' | 'tags-shape';
+type UnseededReason = 'secret' | 'tags-shape' | 'unresolved';
 
 export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
@@ -111,6 +115,15 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
+      const { differs, standsIn } = keepReadAtIntrinsics(
+        baseline,
+        read,
+        declared,
+        key,
+        verbatimEchoDriftKeys(record.resourceType)
+      );
+      if (standsIn) unseeded.push({ key, reason: 'unresolved' });
+      if (!differs) continue;
     }
     seeded.add(key);
   }
@@ -120,6 +133,420 @@ async function seedExpected(
     unseeded,
     compared: true,
   };
+}
+
+/**
+ * The record knows no value at an unresolved intrinsic, so AWS's stands there. A list AWS's items
+ * do not pair with keeps the intrinsic: taking AWS's list would hide an item added outside cdkd.
+ */
+function keepReadAtIntrinsics(
+  baseline: Record<string, unknown>,
+  read: Record<string, unknown>,
+  declared: Record<string, unknown>,
+  key: string,
+  policyKeys: readonly string[]
+): { differs: boolean; standsIn: boolean } {
+  const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
+  let standsIn = false;
+  const isPolicyKey = policyKeys.includes(key);
+  if (
+    paths.length > 0 &&
+    (isPolicyKey || holdsPolicyDocument(declared[key]) || holdsPolicyDocument(read[key]))
+  ) {
+    const filled = filledFromRead(
+      declared[key],
+      read[key],
+      isPolicyKey ? { path: key, keys: policyKeys } : undefined
+    );
+    standsIn = filled !== UNPAIRED && fillsAlike(declared[key], filled);
+    setOwn(baseline, key, structuredClone(standsIn ? filled : declared[key]));
+    return { differs: !isDeepStrictEqual(baseline[key], read[key]), standsIn };
+  }
+  const filledLists = new Set<string>();
+  for (const path of paths) {
+    const segments = objectPathIn(path, declared) ?? [key];
+    const held = valueAt(read, segments);
+    const expected = valueAt(declared, segments);
+    if (Array.isArray(expected)) {
+      const id = JSON.stringify(segments);
+      if (filledLists.has(id)) continue;
+      filledLists.add(id);
+      const filled = filledFromRead(expected, held);
+      // Unpaired, the declared list replaces the merge, which may have fused an intrinsic item with
+      // a live one.
+      if (filled !== UNPAIRED) standsIn = true;
+      setLeaf(baseline, segments, structuredClone(filled === UNPAIRED ? expected : filled));
+      continue;
+    }
+    if (shapeDiffersAbove(read, segments)) {
+      setLeaf(baseline, segments.slice(0, 1), structuredClone(declared[key]));
+      continue;
+    }
+    // A member AWS lacks stays as declared, so drift reports its removal.
+    if (held === undefined || !standsForOne(held, undefined, expected)) {
+      setLeaf(baseline, segments, structuredClone(expected));
+      continue;
+    }
+    standsIn = true;
+    setLeaf(baseline, segments, structuredClone(held));
+  }
+  if (standsIn && !fillsAlike(declared[key], baseline[key])) {
+    setOwn(baseline, key, structuredClone(declared[key]));
+    standsIn = false;
+  }
+  return { differs: !isDeepStrictEqual(baseline[key], read[key]), standsIn };
+}
+
+const UNPAIRED = Symbol('unpaired');
+
+type Bag = Record<string, unknown>;
+
+/** A read that holds another shape there does not lack the value. */
+function shapeDiffersAbove(read: Bag, segments: readonly string[]): boolean {
+  let at: unknown = read;
+  for (const segment of segments) {
+    if (at === undefined) return false;
+    if (!isPlainRecord(at)) return true;
+    at = hasOwnKey(at, segment) ? at[segment] : undefined;
+  }
+  return false;
+}
+
+const intrinsicPaths = new WeakMap<object, readonly string[]>();
+
+function intrinsicPathsOf(value: unknown): readonly string[] {
+  if (typeof value !== 'object' || value === null) return [];
+  let paths = intrinsicPaths.get(value);
+  if (paths === undefined) {
+    paths = collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value']));
+    intrinsicPaths.set(value, paths);
+  }
+  return paths;
+}
+
+const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).length > 0;
+
+const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
+
+/** A WAF rule has a `Statement` too, without an `Effect`. */
+function isPolicyDocument(value: unknown): boolean {
+  if (!isPlainRecord(value) || !hasOwnKey(value, 'Statement')) return false;
+  return [value['Statement']].flat().some((item) => isPlainRecord(item) && 'Effect' in item);
+}
+
+/** By shape, as an unmeasured or nested policy key is no less a grant. */
+function holdsPolicyDocument(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return /^\s*[[{]/.test(value) && value.includes('"Statement"') && value.includes('"Effect"');
+  }
+  if (Array.isArray(value)) return value.some(holdsPolicyDocument);
+  if (!isPlainRecord(value)) return false;
+  return isPolicyDocument(value) || Object.values(value).some(holdsPolicyDocument);
+}
+
+const unwrapped = (value: unknown): unknown =>
+  Array.isArray(value) && value.length === 1 ? value[0] : value;
+
+const jsonOf = (value: unknown): string => JSON.stringify(value) ?? '';
+
+const spellsWildcard = (value: unknown): boolean => jsonOf(value).includes('*');
+
+function formWithoutIntrinsics(value: unknown): unknown {
+  if (isIntrinsic(value)) return { intrinsic: spellsWildcard(value) };
+  if (Array.isArray(value)) return value.map(formWithoutIntrinsics);
+  if (!isPlainRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, member]) => [key, formWithoutIntrinsics(member)])
+  );
+}
+
+/** Items alike apart from their references were paired in an arbitrary order, so they share a slot. */
+interface Slot {
+  readonly references: string[];
+  readonly values: string[];
+}
+
+function collectSlots(
+  expected: unknown,
+  filled: unknown,
+  path = '',
+  slots = new Map<string, Slot>()
+): Map<string, Slot> {
+  if (!holdsIntrinsic(expected)) return slots;
+  if (isIntrinsic(expected)) {
+    const slot = slots.get(path) ?? { references: [], values: [] };
+    slot.references.push(jsonOf(expected));
+    slot.values.push(jsonOf(unwrapped(filled)));
+    slots.set(path, slot);
+  } else if (Array.isArray(expected)) {
+    const items: readonly unknown[] = Array.isArray(filled) ? filled : [filled];
+    expected.forEach((item, i) => {
+      if (!holdsIntrinsic(item)) return;
+      collectSlots(item, items[i], `${path}[${jsonOf(formWithoutIntrinsics(item))}]`, slots);
+    });
+  } else if (isPlainRecord(expected)) {
+    const live: unknown = Array.isArray(filled) ? filled[0] : filled;
+    for (const [key, value] of Object.entries(expected)) {
+      collectSlots(value, isPlainRecord(live) ? live[key] : undefined, `${path}.${key}`, slots);
+    }
+  }
+  return slots;
+}
+
+function countsOf(texts: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const text of texts) counts.set(text, (counts.get(text) ?? 0) + 1);
+  return counts;
+}
+
+/** One reference has one value, so where no value can be its own everywhere, AWS changed one. */
+function fillsAlike(expected: unknown, filled: unknown): boolean {
+  const possible = new Map<string, ReadonlySet<string>>();
+  const valuesOf = new Map<string, string>();
+  for (const { references, values } of collectSlots(expected, filled).values()) {
+    const id = jsonOf(references.sort());
+    const text = jsonOf(values.sort());
+    if ((valuesOf.get(id) ?? text) !== text) return false;
+    valuesOf.set(id, text);
+    const held = countsOf(values);
+    for (const [reference, uses] of countsOf(references)) {
+      const before = possible.get(reference);
+      const fits = [...(before ?? held.keys())].filter((value) => (held.get(value) ?? 0) >= uses);
+      if (fits.length === 0) return false;
+      possible.set(reference, new Set(fits));
+    }
+  }
+  return true;
+}
+
+/** `path` of a policy key: there a member only AWS holds is a change made outside cdkd. */
+interface PolicyPath {
+  readonly path: string;
+  readonly keys: readonly string[];
+}
+
+const isAdded = (expected: Bag, live: Bag, key: string, { path, keys }: PolicyPath): boolean =>
+  !hasOwnKey(expected, key) && !isOmittedVersionDefault(`${path}.${key}`, live[key], keys);
+
+const policyMember = (at: PolicyPath | undefined, key: string): PolicyPath | undefined =>
+  at && { ...at, path: `${at.path}.${key}` };
+
+/** The `Arn` attribute of a log group ends in a wildcard. */
+const LOG_GROUP_ARN = /^arn:[^:*?]+:logs:[^:*?]+:\d+:log-group:[^:*?]+:\*$/;
+
+const UNKNOWN_VALUE = new Set([
+  'Ref',
+  'Fn::GetAtt',
+  'Fn::ImportValue',
+  'Fn::GetStackOutput',
+  'Fn::GetAZs',
+]);
+
+/**
+ * Nothing in the intrinsic says what its value can be. One that spells values itself (`Fn::If`,
+ * `Fn::FindInMap`) stays as declared, so drift reports it.
+ */
+function isUnknownValue(value: unknown): boolean {
+  if (!isPlainRecord(value) || value['Ref'] === 'AWS::NoValue') return false;
+  const [name = '', args] = Object.entries(value)[0] ?? [];
+  if (name !== 'Fn::Select') return UNKNOWN_VALUE.has(name);
+  const source: unknown = Array.isArray(args) ? args[1] : undefined;
+  const split = isPlainRecord(source) ? source['Fn::Split'] : undefined;
+  return isUnknownValue(Array.isArray(split) ? split[1] : source);
+}
+
+/** The literal text an intrinsic spells, split where its value is unknown. */
+function textPiecesOf(value: unknown): readonly string[] | undefined {
+  if (typeof value !== 'object' || value === null) return [String(value)];
+  if (isUnknownValue(value)) return ['', ''];
+  const [name, args] = Object.entries(value)[0] ?? [];
+  if (name === 'Fn::Sub') {
+    const [text, variables] = (Array.isArray(args) ? args : [args]) as unknown[];
+    if (typeof text !== 'string') return undefined;
+    const parts = text.split(/\$\{([^!}][^}]*)\}/).map((part, i) => {
+      if (i % 2 === 0) return part.replaceAll('${!', '${');
+      const known = isPlainRecord(variables) && hasOwnKey(variables, part);
+      return known ? variables[part] : { Ref: part };
+    });
+    return joinedPieces('', parts);
+  }
+  if (name !== 'Fn::Join' || !Array.isArray(args)) return undefined;
+  const [delimiter, parts] = args as unknown[];
+  if (typeof delimiter !== 'string' || !Array.isArray(parts)) return undefined;
+  return joinedPieces(delimiter, parts);
+}
+
+function joinedPieces(delimiter: string, parts: readonly unknown[]): readonly string[] | undefined {
+  const out = [''];
+  for (const [i, part] of parts.entries()) {
+    const pieces = textPiecesOf(part);
+    if (pieces === undefined) return undefined;
+    const [first = '', ...rest] = pieces;
+    out[out.length - 1] += (i === 0 ? '' : delimiter) + first;
+    out.push(...rest);
+  }
+  return out;
+}
+
+function spells(
+  pieces: readonly string[],
+  live: string,
+  fitsUnknown: (text: string) => boolean
+): boolean {
+  const first = pieces[0]!;
+  if (pieces.length === 1) return live === first;
+  const last = pieces.at(-1)!;
+  if (live.length < first.length + last.length) return false;
+  if (!live.startsWith(first) || !live.endsWith(last)) return false;
+  let rest = live.slice(first.length, live.length - last.length);
+  for (const piece of pieces.slice(1, -1)) {
+    const at = rest.indexOf(piece);
+    if (at < 0 || !fitsUnknown(rest.slice(0, at))) return false;
+    rest = rest.slice(at + piece.length);
+  }
+  return fitsUnknown(rest);
+}
+
+/** In a policy, a wildcard the intrinsic does not spell is a widened grant, not its value. */
+const holdsNoWildcard = (text: string): boolean => !/[*?]/.test(text) || LOG_GROUP_ARN.test(text);
+
+function standsForOne(live: unknown, policy: PolicyPath | undefined, intrinsic: unknown): boolean {
+  if (Array.isArray(live) || isPlainRecord(live)) {
+    if (policy === undefined) return isUnknownValue(intrinsic) && !holdsPolicyDocument(live);
+    const members: unknown[] = Object.values(live);
+    return members.length === 1 && standsForOne(members[0], policy, intrinsic);
+  }
+  if (policy === undefined && holdsPolicyDocument(live)) return false;
+  const pieces = textPiecesOf(intrinsic);
+  if (pieces === undefined) return false;
+  return spells(pieces, String(live), policy ? holdsNoWildcard : () => true);
+}
+
+function policyFits(expected: unknown, live: unknown, { path, keys }: PolicyPath): boolean {
+  const form = (value: unknown): unknown => {
+    const folded = canonicalPolicyFoldForm(path, value, keys);
+    return folded === NOT_A_POLICY_PATH ? value : folded;
+  };
+  return foldedEqual(form(expected), form(live));
+}
+
+function foldedEqual(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && typeof b === 'string') return policyFoldLeafEqual(a, b);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, i) => foldedEqual(item, b[i]));
+  }
+  if (!isPlainRecord(a) || !isPlainRecord(b)) return isDeepStrictEqual(a, b);
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => hasOwnKey(b, key) && foldedEqual(a[key], b[key]))
+  );
+}
+
+/**
+ * AWS's value where `expected` fits it, any value fitting an intrinsic; else `UNPAIRED`. The result
+ * shares members with `live`.
+ */
+function filledFromRead(expected: unknown, live: unknown, within?: PolicyPath): unknown {
+  const policy =
+    within ??
+    (isPolicyDocument(expected) || (isPlainRecord(expected) && isPolicyDocument(live))
+      ? { path: 'Policy', keys: ['Policy'] }
+      : undefined);
+  if (live === undefined) return UNPAIRED;
+  if (expected === live) return live;
+  if (isIntrinsic(expected)) return standsForOne(live, policy, expected) ? live : UNPAIRED;
+  // The policy folds know the members of a document, not a whole one.
+  const isDocumentHolder = policy
+    ? isPlainRecord(expected) && policy.keys.includes(policy.path)
+    : typeof expected !== 'string' && holdsPolicyDocument(expected);
+  if (!holdsIntrinsic(expected) && !isDocumentHolder) {
+    const fits =
+      policy === undefined
+        ? isDeepStrictEqual(expectedOverLive(expected, live), live)
+        : policyFits(expected, live, policy);
+    return fits ? live : UNPAIRED;
+  }
+  if (Array.isArray(expected)) {
+    if (Array.isArray(live)) return filledList(expected, live as unknown[], policy);
+    // A policy service returns a one-element list as its element.
+    return policy !== undefined && expected.length === 1
+      ? filledFromRead(expected[0], live, policy)
+      : UNPAIRED;
+  }
+  if (policy && isPlainRecord(expected) && Array.isArray(live) && live.length === 1) {
+    const filled = filledFromRead(expected, live[0], policy);
+    return filled === UNPAIRED ? UNPAIRED : [filled];
+  }
+  if (!isPlainRecord(expected) || !isPlainRecord(live)) return UNPAIRED;
+  if (policy && Object.keys(live).some((key) => isAdded(expected, live, key, policy))) {
+    return UNPAIRED;
+  }
+  const out = { ...live };
+  for (const [key, value] of Object.entries(expected)) {
+    const filled = filledFromRead(
+      value,
+      hasOwnKey(live, key) ? live[key] : undefined,
+      policyMember(policy, key)
+    );
+    if (filled === UNPAIRED) return UNPAIRED;
+    setOwn(out, key, filled);
+  }
+  return out;
+}
+
+/** In declared order. A literal item AWS lacks stays as declared, so drift reports it. */
+function filledList(
+  expected: readonly unknown[],
+  live: readonly unknown[],
+  policy: PolicyPath | undefined
+): unknown {
+  const out = [...expected];
+  const rest = new Set(live.keys());
+  const partial: number[] = [];
+  expected.forEach((item, index) => {
+    if (holdsIntrinsic(item)) return void partial.push(index);
+    const open = [...rest];
+    const at =
+      open.find((i) => isDeepStrictEqual(live[i], item)) ??
+      open.find((i) => filledFromRead(item, live[i], policy) !== UNPAIRED);
+    if (at === undefined) return;
+    out[index] = live[at];
+    rest.delete(at);
+  });
+  const fills = new Map(
+    partial.map((index) => {
+      const byItem = new Map<number, unknown>();
+      for (const at of rest) {
+        const filled = filledFromRead(expected[index], live[at], policy);
+        if (filled !== UNPAIRED) byItem.set(at, filled);
+      }
+      return [index, byItem];
+    })
+  );
+  while (fills.size > 0) {
+    // As many items as AWS's they all fit: cdkd cannot tell these apart, so any order holds.
+    const groups = new Map<string, number[]>();
+    for (const [index, byItem] of fills) {
+      const id = [...byItem.keys()].join();
+      groups.set(id, [...(groups.get(id) ?? []), index]);
+    }
+    const settled = [...groups.values()].filter(
+      (indexes) => fills.get(indexes[0]!)!.size === indexes.length
+    );
+    if (settled.length === 0) return UNPAIRED;
+    for (const indexes of settled) {
+      const items = [...fills.get(indexes[0]!)!.keys()];
+      if (items.length !== indexes.length) return UNPAIRED;
+      indexes.forEach((index, i) => (out[index] = fills.get(index)!.get(items[i]!)));
+      indexes.forEach((index) => fills.delete(index));
+      for (const at of items) {
+        rest.delete(at);
+        for (const byItem of fills.values()) byItem.delete(at);
+      }
+    }
+  }
+  return out;
 }
 
 function readsKeyWhenSet(
@@ -157,7 +584,13 @@ function seedKey(
 ): 'wrote' | 'same' | 'tags-shape' {
   if (key === TAGS) {
     const held = hasOwnKey(live, TAGS) ? live[TAGS] : undefined;
-    const tags = expectedTagsOverLive(declared[TAGS], held);
+    if (isIntrinsic(declared[TAGS])) {
+      if (held !== undefined && tagMap(held) === undefined) return 'tags-shape';
+      if (isUnknownValue(declared[TAGS])) return 'same';
+      setOwn(baseline, TAGS, declared[TAGS]);
+      return 'wrote';
+    }
+    const tags = expectedTagsOverLive(knownTagsOf(declared[TAGS], tagMap(held)), held);
     if (tags === undefined) return 'tags-shape';
     if (isDeepStrictEqual(tags, held)) return 'same';
     setOwn(baseline, TAGS, tags);
@@ -218,6 +651,18 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   return typeof head === 'string' ? head : undefined;
 }
 
+/** AWS returned the object without the member, so it holds no secret there. */
+function isMemberLacking(read: unknown, leaf: unknown): boolean {
+  if (!Array.isArray(leaf) || leaf.length < 2) return false;
+  let at = read;
+  for (const [i, segment] of (leaf as unknown[]).entries()) {
+    if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
+    if (!hasOwnKey(at, segment)) return i === leaf.length - 1;
+    at = at[segment];
+  }
+  return false;
+}
+
 export function secretBearingKey(
   resource: Pick<ResourceState, 'properties' | 'noEchoLeaves' | 'maskedPropertyFingerprints'> &
     Partial<
@@ -235,7 +680,9 @@ export function secretBearingKey(
   }
   const coordinates = [
     ...(Array.isArray(resource.derivedSecretLeaves) ? resource.derivedSecretLeaves : []),
-    ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []),
+    ...(Array.isArray(resource.observedMaskedLeaves) ? resource.observedMaskedLeaves : []).filter(
+      (leaf) => !isMemberLacking(observed, leaf)
+    ),
   ];
   if (coordinates.some((c) => Array.isArray(c) && c[0] === key)) return true;
   const inputs = resource.maskedPropertyInputFingerprints;
@@ -442,6 +889,35 @@ export function tagMap(value: unknown): Map<string, unknown> | undefined {
   }
   if (typeof value === 'object') return new Map(Object.entries(value as Record<string, unknown>));
   return undefined;
+}
+
+/** Without the tags whose value only AWS knows. One AWS lacks was removed outside cdkd. */
+function knownTagsOf(declared: unknown, held: ReadonlyMap<string, unknown> | undefined): unknown {
+  const entries: [unknown, unknown][] = Array.isArray(declared)
+    ? declared.flatMap((tag): [unknown, unknown][] =>
+        isPlainRecord(tag) && !isIntrinsic(tag) ? [[tag['Key'], tag['Value']]] : []
+      )
+    : Object.entries(isPlainRecord(declared) ? declared : {});
+  const read = entries.filter(
+    (entry): entry is [string, unknown] =>
+      typeof entry[0] === 'string' &&
+      holdsIntrinsic(entry[1]) &&
+      held?.has(entry[0]) === true &&
+      standsForOne(held.get(entry[0]), undefined, entry[1])
+  );
+  const alike = fillsAlike(
+    read.map(([Key, Value]) => ({ Key, Value })),
+    read.map(([Key]) => ({ Key, Value: held?.get(Key) }))
+  );
+  const unknown = new Set(alike ? read.map(([key]) => key) : []);
+  const isKnown = (key: unknown): boolean => typeof key === 'string' && !unknown.has(key);
+  if (Array.isArray(declared)) {
+    return declared.filter((tag) =>
+      isPlainRecord(tag) && !isIntrinsic(tag) ? isKnown(tag['Key']) : !holdsIntrinsic(tag)
+    );
+  }
+  if (!isPlainRecord(declared)) return declared;
+  return Object.fromEntries(Object.entries(declared).filter(([key]) => isKnown(key)));
 }
 
 function expectedTagsOverLive(declared: unknown, live: unknown): unknown {

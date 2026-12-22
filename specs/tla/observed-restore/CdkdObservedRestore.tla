@@ -60,13 +60,13 @@
 
    CODE MAP (main):
      CREATE   Init.  The create's capture (create.ts:373) is drained on the
-              success path (deploy-flow.ts:554, observed-capture.ts:180-220),
+              success path (deploy-flow.ts:554, observed-capture.ts:181-222),
               so the record's snapshot is what AWS holds.
      Deploy   one `cdkd deploy` with template t.  The journal's previousState
               is the record at deploy start (provision-node.ts:86, :382).
        NO_CHANGE  t = rec.decl, P settled, nothing else changed: no update.
               A record with no snapshot is refreshed at deploy start
-              (deploy-flow.ts:275, observed-capture.ts:256) and drained on
+              (deploy-flow.ts:275, observed-capture.ts:260) and drained on
               success only.
        UPDATE  (update-in-place.ts:319) the provider's write of P:
           - t declared, P settled: send t unless it equals the previous side,
@@ -126,7 +126,7 @@
           unapplied, update-in-place.ts:500; no provider here routes through
           Cloud Control, so that write is modelled in late-apply/.  The
           success drain likewise marks a declared P the update changed when
-          its read still shows the previous snapshot, observed-capture.ts:234,
+          its read still shows the previous snapshot, observed-capture.ts:238,
           #8610; here every update lands (A6), so it never fires: late-apply/.)
        outcomes
           ok        success: the capture is drained into the record
