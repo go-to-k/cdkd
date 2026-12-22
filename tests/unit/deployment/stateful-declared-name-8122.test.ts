@@ -381,3 +381,46 @@ describe('the --replace-resource pre-flight (create-first too)', () => {
     expect(run({ ReplicationGroupId: 'g2' }, { ReplicationGroupId: 'g' })).not.toContain('the template declares');
   });
 });
+
+describe('a name the schema requires is never advised to be removed (#8875)', () => {
+  const advice = (resourceType: string, property: string): string =>
+    findTopLevelRequiredViolation(resourceType, {}, undefined)?.missing.includes(property)
+      ? 'change it as well'
+      : 'change or remove it as well';
+
+  it.each([
+    ['AWS::RDS::DBClusterEndpoint', 'DBClusterEndpointIdentifier', 'change it as well'],
+    ['AWS::DynamoDB::Table', 'TableName', 'change or remove it as well'],
+  ])('--replace-resource on %s', (resourceType, property, expected) => {
+    const Properties = { [property]: 'kept' };
+    expect(() =>
+      refuseStatefulReplaceResourceTargets({
+        targetIds: ['Res'],
+        state: {
+          resources: { Res: { physicalId: 'old', resourceType, properties: Properties } },
+        } as unknown as StackState,
+        template: { Resources: { Res: { Type: resourceType, Properties } } },
+        forceStatefulRecreation: false,
+        replace: false,
+      })
+    ).toThrow(`collide on: ${expected}`);
+  });
+
+  it('a protected resource', () => {
+    const seen = new Set<string>();
+    for (const resourceType of STATEFUL_TYPES) {
+      const property = declaredNamePropertyFor(resourceType);
+      if (property === undefined) continue;
+      const message = refusal({
+        resourceType,
+        desired: { [property]: 'kept-name', [IMMUTABLE]: 'b' },
+        currentProps: { DeletionProtection: true, DeletionProtectionEnabled: true },
+      });
+      if (!message?.includes('The template also declares')) continue;
+      seen.add(advice(resourceType, property));
+      expect(message, resourceType).toContain(`collide on: ${advice(resourceType, property)}`);
+    }
+    // Today no stateful type has both a protection flag and a required name.
+    expect(seen).toContain('change or remove it as well');
+  });
+});
