@@ -2,6 +2,7 @@ import { DocDBClient, type DBCluster } from '@aws-sdk/client-docdb';
 import type { KMSClient } from '@aws-sdk/client-kms';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { type DeleteProgress } from '../delete-started.js';
+import type { GlobalClusterDetachOptions } from '../recorded-identity-read.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { type DeleteContext } from '../region-check.js';
 import type {
@@ -391,7 +392,7 @@ export class DocDBProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     globalClusterId: string,
-    options: { beforeDelete: boolean; removeProtection: boolean },
+    options: GlobalClusterDetachOptions,
     progress: DeleteProgress,
     mask: (text: string) => string
   ): Promise<boolean> {

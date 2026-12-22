@@ -379,6 +379,61 @@ it.each([
   ['DBClusterResourceId', { ...RDS_CLUSTER, answer: clusters }],
   ['DbiResourceId', RDS_INSTANCE],
 ] as Array<[string, Case]>)(
+  'another one that takes the name while a protection flip waits keeps its protection (%s, $type)',
+  async (key, c) => {
+    answer(c, [c.mine, c.other]);
+    answerOthers(c, () => {
+      const kind = c === RDS_INSTANCE ? 'Instance' : 'Cluster';
+      throw Object.assign(new Error(`${kind} is not in available state`), {
+        name: `InvalidDB${kind}StateFault`,
+      });
+    });
+    const error = await run(c, { [key]: c.mine }, { removeProtection: true });
+    expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent).not.toContain(c.del);
+    expect(sent.filter((name) => name.startsWith('Modify'))).toHaveLength(1);
+  }
+);
+
+it.each([
+  ['AWS-made members, none a writer cdkd recorded', { DBClusterMembers: [] }],
+  ['the writer is gone when it is deleted', { DBClusterMembers: [{ DBInstanceIdentifier: 'c1-instance-1' }] }],
+])('an express cluster is compared again after the writer check (%s)', async (_what, extra) => {
+  const c: Case = {
+    ...RDS_CLUSTER,
+    properties: { WithExpressConfiguration: true },
+    answer: (id) => ({ DBClusters: [{ DBClusterIdentifier: 'c1', DbClusterResourceId: id, ...extra }] }),
+  };
+  answer(c, [c.mine, c.other]);
+  answerOthers(c, () => {
+    throw Object.assign(new Error('gone'), { name: 'DBInstanceNotFoundFault' });
+  });
+  expect(await run(c, { DBClusterResourceId: c.mine })).toBeInstanceOf(RecordedIdentityMismatchError);
+  expect(sent).not.toContain(c.del);
+});
+
+it('the express writer of another cluster that took the name after the flip is not deleted', async () => {
+  const c: Case = {
+    ...RDS_CLUSTER,
+    properties: { WithExpressConfiguration: true },
+    answer: (id) => ({
+      DBClusters: [
+        { DBClusterIdentifier: 'c1', DbClusterResourceId: id, DeletionProtection: true, DBClusterMembers: [{ DBInstanceIdentifier: 'c1-instance-1' }] },
+      ],
+    }),
+  };
+  answer(c, [c.mine, c.other]);
+  const error = await run(c, { DBClusterResourceId: c.mine }, { removeProtection: true });
+  expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+  expect(sent.filter((name) => name.startsWith('Delete'))).toEqual([]);
+});
+
+it.each([
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::DocDB::DBCluster')!, answer: clusters }],
+  ['ClusterResourceId', { ...CASES.find((c) => c.type === 'AWS::Neptune::DBCluster')!, answer: clusters }],
+  ['DBClusterResourceId', { ...RDS_CLUSTER, answer: clusters }],
+  ['DbiResourceId', RDS_INSTANCE],
+] as Array<[string, Case]>)(
   'another one that takes the name while a protection flip fails is not deleted (%s, $type)',
   async (key, c) => {
     answer(c, [c.mine, c.other]);
@@ -411,9 +466,18 @@ describe.each([
     expect(log.warn.mock.calls.flat().join()).not.toContain('detached');
   });
 
+  it('is not detached when another one took the name since the first read', async () => {
+    answer(c, [c.mine, c.other]);
+    answerOthers(c, () => ({
+      GlobalClusters: [{ GlobalClusterMembers: [{ DBClusterArn: arn, IsWriter: true }] }],
+    }));
+    expect(await run(c, { [key]: c.mine })).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(sent.filter((name) => /^(?:Remove|Delete)/.test(name))).toEqual([]);
+  });
+
   it('says that it was detached when the delete is refused after it', async () => {
     let member = true;
-    answer(c, [c.mine, c.mine, c.mine, c.other]);
+    answer(c, [c.mine, c.mine, c.mine, c.mine, c.other]);
     answerOthers(c, (name) => {
       if (name === 'RemoveFromGlobalClusterCommand') member = false;
       return { GlobalClusters: [{ GlobalClusterMembers: member ? [{ DBClusterArn: arn, IsWriter: true }] : [] }] };
@@ -470,6 +534,13 @@ it('joins the delete of a game server group that lost its Auto Scaling group', a
   answer({ ...c, answer: () => ({ GameServerGroup: { Status: 'DELETING' } }) }, [c.mine, c.mine, c.gone()]);
   expect(await run(c, { AutoScalingGroupArn: c.mine })).toBeUndefined();
   expect(sent).not.toContain(c.del);
+});
+
+it('sends the recorded forced delete to a group whose safe delete still waits', async () => {
+  const c = CASES.find(({ type }) => type === 'AWS::GameLift::GameServerGroup')!;
+  answer({ ...c, answer: (id) => ({ GameServerGroup: { Status: 'DELETE_SCHEDULED', AutoScalingGroupArn: id } }) }, [c.mine]);
+  expect(await run({ ...c, properties: { DeleteOption: 'FORCE_DELETE' } }, { AutoScalingGroupArn: c.mine })).toBeUndefined();
+  expect(sent).toContain(c.del);
 });
 
 describe('the compared value', () => {

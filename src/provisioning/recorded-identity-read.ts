@@ -62,3 +62,24 @@ export function keepFlippedProtectionOff(
 export function detachedBeforeRefusal(label: string, logicalId: string): string {
   return safeMsg`${label} ${logicalId}: this delete already detached it from its global cluster before cdkd refused to go on; the cluster it recorded stays a standalone cluster.`;
 }
+
+/** The wait before a re-send leaves time for another resource to take the name. */
+export function confirmBeforeResend(
+  confirm: () => Promise<unknown>,
+  send: () => Promise<unknown>
+): () => Promise<unknown> {
+  let sent = false;
+  return async () => {
+    if (sent) await confirm();
+    throwIfDeadlineExpired();
+    sent = true;
+    return send();
+  };
+}
+
+export interface GlobalClusterDetachOptions {
+  beforeDelete: boolean;
+  removeProtection: boolean;
+  /** Runs before every detach request; a throw stops it. */
+  confirm?: (() => Promise<unknown>) | undefined;
+}

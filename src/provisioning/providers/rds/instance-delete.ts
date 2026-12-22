@@ -18,6 +18,7 @@ import {
   recordedIdentityId,
   RecordedIdentityError,
 } from '../../recorded-identity.js';
+import { confirmBeforeResend } from '../../recorded-identity-read.js';
 import { deniedIdentityReadRefusal } from '../../identity-read-denied.js';
 import {
   deleteWithProtectionCompensation,
@@ -126,14 +127,15 @@ export async function deleteDBInstanceOnce(
           disable: async () => {
             waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBInstanceCommand({
                     DBInstanceIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBInstance(physicalId))?.DBInstanceStatus,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,

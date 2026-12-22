@@ -1,4 +1,8 @@
-import { confirmRecordedIdentity, keepFlippedProtectionOff } from '../../recorded-identity-read.js';
+import {
+  confirmBeforeResend,
+  confirmRecordedIdentity,
+  keepFlippedProtectionOff,
+} from '../../recorded-identity-read.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { NeptuneProvider } from '../neptune-provider.js';
 import {
@@ -120,14 +124,15 @@ export async function deleteDBClusterOnce(
           disable: async () => {
             waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBClusterCommand({
                     DBClusterIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBCluster(physicalId))?.Status,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,

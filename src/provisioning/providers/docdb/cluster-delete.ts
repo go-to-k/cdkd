@@ -1,7 +1,9 @@
 import {
+  confirmBeforeResend,
   confirmRecordedIdentity,
   detachedBeforeRefusal,
   keepFlippedProtectionOff,
+  type GlobalClusterDetachOptions,
 } from '../../recorded-identity-read.js';
 import { RecordedIdentityError } from '../../recorded-identity.js';
 import type { DocDBProvider } from '../docdb-provider.js';
@@ -154,14 +156,15 @@ export async function deleteDBClusterOnce(
           disable: async () => {
             waited = true;
             await modifyDbInstanceWhenAvailable({
-              send: () =>
+              send: confirmBeforeResend(confirmIdentity, () =>
                 this.getClient().send(
                   new ModifyDBClusterCommand({
                     DBClusterIdentifier: physicalId,
                     DeletionProtection: false,
                     ApplyImmediately: true,
                   })
-                ),
+                )
+              ),
               readStatus: async () => (await this.describeDBCluster(physicalId))?.Status,
               sleep: (ms) => this.sleep(ms),
               logger: this.logger,
@@ -196,7 +199,11 @@ export async function deleteDBClusterOnce(
         logicalId,
         physicalId,
         globalClusterId,
-        { beforeDelete: true, removeProtection: context?.removeProtection === true },
+        {
+          beforeDelete: true,
+          removeProtection: context?.removeProtection === true,
+          confirm: confirmIdentity,
+        },
         progress,
         maskerOrIdentity(context?.maskSecrets)
       ))
@@ -341,7 +348,7 @@ export async function detachFromGlobalCluster(
   logicalId: string,
   physicalId: string,
   globalClusterId: string,
-  { beforeDelete, removeProtection }: { beforeDelete: boolean; removeProtection: boolean },
+  { beforeDelete, removeProtection, confirm }: GlobalClusterDetachOptions,
   progress: DeleteProgress,
   mask: (text: string) => string
 ): Promise<boolean> {
@@ -434,6 +441,8 @@ export async function detachFromGlobalCluster(
 
   let globalBusySince: number | undefined;
   for (;;) {
+    // A detach cannot be undone, and the reads above took time.
+    await confirm?.();
     throwIfDeadlineExpired();
     try {
       await this.getClient().send(

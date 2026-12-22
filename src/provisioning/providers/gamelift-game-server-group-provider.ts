@@ -687,8 +687,14 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
       logger: this.logger,
       remove: async () => {
         const confirmed = (await confirm?.())?.GameServerGroup;
-        // Already deleting: join its wait. A second delete goes by name, and could reach a successor.
-        if (confirmed?.Status === 'DELETE_SCHEDULED' || confirmed?.Status === 'DELETING') return;
+        // Deleting and without the compared ARN: join its wait, as the name is not proven ours.
+        if (
+          confirmed !== undefined &&
+          confirmed.AutoScalingGroupArn === undefined &&
+          (confirmed.Status === 'DELETE_SCHEDULED' || confirmed.Status === 'DELETING')
+        ) {
+          return;
+        }
         try {
           await this.getClient().send(
             new DeleteGameServerGroupCommand({
