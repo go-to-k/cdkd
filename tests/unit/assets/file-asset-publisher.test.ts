@@ -183,6 +183,13 @@ describe('FileAssetPublisher', () => {
     );
     expect(createReadStream).toHaveBeenCalledWith('/tmp/cdk.out/asset.abc123/index.js');
     expect(mockS3Destroy).toHaveBeenCalled();
+    // A per-object SSE header would override the bucket's SSE-KMS default.
+    expect(Object.keys(vi.mocked(PutObjectCommand).mock.calls[0]![0]).sort()).toEqual([
+      'Body',
+      'Bucket',
+      'ContentLength',
+      'Key',
+    ]);
   });
 
   describe('multipart above MULTIPART_UPLOAD_THRESHOLD (go-to-k/cdkd#6162)', () => {

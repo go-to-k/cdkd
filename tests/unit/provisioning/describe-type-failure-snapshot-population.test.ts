@@ -135,6 +135,12 @@ const RESOLVERS: Record<string, Row> = {
       'reaches DescribeType only through schemaRemovableMembers (#8078), ' +
       'schemaNamedRemovableMembers (#8165) and schemaReplaceableKeys (#8168)',
   },
+  'provisioning/cc-read-model-refusals.ts#readModelSchema': {
+    kind: 'no-snapshot',
+    reason:
+      'the FULL schema (required members, the tag property) after a refusal; undefined corrects ' +
+      'nothing, so a failed lookup propagates the refusal (#8873)',
+  },
   'provisioning/read-only-properties.ts#getReadOnlyPropertyPaths': {
     kind: 'snapshot',
     call: async () => getReadOnlyPropertyPaths(SQS),
