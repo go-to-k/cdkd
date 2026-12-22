@@ -4449,6 +4449,7 @@
     "--execution-arn",
     "--execution-role-arn",
     "--expected-bucket-owner",
+    "--expected-revision-id",
     "--extended-s3-destination-configuration",
     "--extended-s3-destination-update",
     "--extended-statistic",

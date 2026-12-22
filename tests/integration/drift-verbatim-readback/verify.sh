@@ -570,14 +570,9 @@ ENDPOINT_ID=$(endpoint_ids "${VPC_ID}")
 aws ec2 modify-vpc-endpoint --vpc-endpoint-id "${ENDPOINT_ID}" --region "${REGION}" \
   --policy-document "$(stmt Allow "${ROOT}" s3:GetObject 'arn:aws:s3:::cdkd-dvr-none/*')" >/dev/null
 LOG_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:log-group:${LOG_GROUP}"
-LOG_DOC="$(stmt Deny "${ACCT}" logs:PutLogEvents "${LOG_ARN}:*")"
-# CloudWatch Logs can answer OperationAbortedException for a while with no other writer of ours.
-for i in $(seq 1 12); do
-  aws logs put-resource-policy --resource-arn "${LOG_ARN}" --region "${REGION}" \
-    --policy-document "${LOG_DOC}" >/dev/null && break
-  [ "${i}" -lt 12 ] || { echo "FAIL: could not put the log group policy" >&2; exit 1; }
-  sleep 10
-done
+LOG_REV=$(aws logs describe-resource-policies --resource-arn "${LOG_ARN}" --policy-scope RESOURCE --region "${REGION}" --query 'resourcePolicies[0].revisionId' --output text)
+aws logs put-resource-policy --resource-arn "${LOG_ARN}" --region "${REGION}" --expected-revision-id "${LOG_REV}" \
+  --policy-document "$(stmt Deny "${ACCT}" logs:PutLogEvents "${LOG_ARN}:*")" >/dev/null
 DEST_ARN="arn:${PARTITION}:logs:${REGION}:${ACCOUNT}:delivery-destination:${DEST}"
 aws logs put-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" \
   --delivery-destination-policy "$(stmt Deny "${ACCT}" logs:CreateDelivery "${DEST_ARN}")" >/dev/null
