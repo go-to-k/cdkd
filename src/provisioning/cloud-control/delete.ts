@@ -32,6 +32,8 @@ import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
+import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -211,6 +213,22 @@ export async function deleteInIdLogScope(
     );
     return;
   }
+
+  const handedOver = await childLeftToInlineParent(
+    {
+      resourceType,
+      logicalId,
+      physicalId,
+      clients: {
+        ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
+        sns: (use) => withSnsClientInCcRegion(this, use),
+      },
+      logger: this.logger,
+    },
+    properties,
+    context?.recreatedAs
+  );
+  if (handedOver !== undefined) return handedOver;
 
   // Must precede every mutating step below. Every later return must carry this verdict
   // (withIndeterminateGuard).

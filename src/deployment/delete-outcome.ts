@@ -26,6 +26,10 @@ export function deleteLeftInPlace(result: void | ResourceDeleteResult): string |
   return typeof left === 'string' && left.length > 0 ? left : undefined;
 }
 
+export function deleteHandedOver(result: void | ResourceDeleteResult): boolean {
+  return result?.outcome === 'deleted' && result.handedOver === true;
+}
+
 export const UNSPECIFIED_SKIP_REASON = 'no reason reported by the provider';
 
 /**
