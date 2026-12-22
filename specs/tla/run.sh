@@ -118,9 +118,9 @@ BUG_CONFIGS="$BUG_CONFIGS secret-slot/S-prefix:SlotMatchesSurvivor"
 # rule-revert/CdkdRuleRevert.tla (#8391).
 CI_CONFIGS="$CI_CONFIGS rule-revert/R rule-revert/L"
 BUG_CONFIGS="$BUG_CONFIGS rule-revert/R-prefix:NoEmptySecret rule-revert/L-prefix:NoEmptySecret"
-# orphan-reader/CdkdOrphanReader.tla (#8469, #8832).
+# orphan-reader/CdkdOrphanReader.tla (#8469, #8832, #8841).
 CI_CONFIGS="$CI_CONFIGS orphan-reader/O"
-BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy orphan-reader/O-cred-prefix:NoReaderOnDeletedKeepable"
+BUG_CONFIGS="$BUG_CONFIGS orphan-reader/O-prefix:NoReaderOnDeletedCopy orphan-reader/O-ran-prefix:NoReaderOnDeletedCopy orphan-reader/O-seg-prefix:NoReaderOnDeletedCopy orphan-reader/O-keep-prefix:NoReaderOnDeletedCopy orphan-reader/O-cred-prefix:NoReaderOnDeletedKeepable orphan-reader/O-landed-prefix:NoReaderOnDeletedKeepable"
 # run-task-creds-teardown/CdkdRunTaskCredsTeardown.tla (#8421).
 CI_CONFIGS="$CI_CONFIGS run-task-creds-teardown/R"
 BUG_CONFIGS="$BUG_CONFIGS run-task-creds-teardown/R-prefix:NoStrandedFile run-task-creds-teardown/R-await-prefix:NoStrandedFile"

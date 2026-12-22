@@ -43,12 +43,13 @@ export interface NoEchoMac {
 export function noEchoMacMessage(
   binding: string,
   parameter: string,
-  value: unknown
+  value: unknown,
+  domain: string = MAC_DOMAIN
 ): Buffer | undefined {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (typeof text !== 'string') return undefined;
   const kind = typeof value === 'string' ? 's' : 'j';
-  const message = Buffer.from(`${MAC_DOMAIN}\0${binding}\0${parameter}\0${kind}\0${text}`, 'utf8');
+  const message = Buffer.from(`${domain}\0${binding}\0${parameter}\0${kind}\0${text}`, 'utf8');
   return message.length > MAX_MESSAGE_BYTES ? undefined : message;
 }
 
@@ -312,7 +313,9 @@ export interface NoEchoValueMacsOptions {
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
-  purpose?: 'deploy' | 'diff';
+  purpose?: 'deploy' | 'diff' | 'credential';
+  /** A MAC under one domain never verifies a message of another. */
+  domain?: string;
 }
 
 export class NoEchoValueMacs {
@@ -373,7 +376,7 @@ export class NoEchoValueMacs {
     const binding = this.options.binding();
     const messages: Array<[string, Buffer]> = [];
     for (const name of names) {
-      const message = noEchoMacMessage(binding, name, values[name]);
+      const message = noEchoMacMessage(binding, name, values[name], this.options.domain);
       if (message !== undefined) messages.push([name, message]);
     }
     if (messages.length === 0) return undefined;
@@ -414,7 +417,11 @@ export class NoEchoValueMacs {
       }
     }
     const name = failure.error;
-    if (this.options.purpose === 'diff') {
+    if (this.options.purpose === 'credential') {
+      logger.debug(
+        safeMsg`Credential MAC unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region})`
+      );
+    } else if (this.options.purpose === 'diff') {
       logger.debug(
         safeMsg`cdkd diff: NoEcho value MACs unavailable (${name} from kms:GenerateMac on ${NOECHO_MAC_KEY_ALIAS} in ${region}); the preview does not compare them`
       );
@@ -470,7 +477,11 @@ export class NoEchoValueMacs {
       if (failure !== undefined) {
         const missing = `${rest.length + 1 - macs.size} of ${rest.length + 1}`;
         const name = errorNameOf(failure, abort.signal.aborted);
-        if (this.options.purpose === 'diff') {
+        if (this.options.purpose === 'credential') {
+          logger.debug(
+            safeMsg`Credential MAC: ${missing} unavailable (${name} from kms:GenerateMac)`
+          );
+        } else if (this.options.purpose === 'diff') {
           logger.debug(
             safeMsg`cdkd diff: ${missing} NoEcho value MACs unavailable (${name} from kms:GenerateMac); the preview cannot compare a property reading one`
           );

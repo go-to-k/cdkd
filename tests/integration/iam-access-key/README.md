@@ -66,6 +66,11 @@ before any AWS write; the remedy is a rotation (bump `Serial`).
    back: the deploy fails, state holds no key (nor does any S3 version of the
    rollback journal), and a retry without the queue succeeds, leaving exactly
    the keys state records on both users.
+   **2f** (`CDKD_TEST_ROTATE=4`, `CDKD_TEST_SECRET_REJECTED=true`) — the
+   secret's update is rejected (a Description over 2048 characters); the
+   rollback MACs the secret's live value against the KMS keyed MAC the journal
+   recorded for the new key, finds them unequal and reverses the rotation
+   (go-to-k/cdkd#8841).
 3. **destroy** — assert both users (with their keys), the group, the secret,
    and the state file are gone.
 

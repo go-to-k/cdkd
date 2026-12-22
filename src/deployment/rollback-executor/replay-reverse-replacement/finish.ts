@@ -1,6 +1,6 @@
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
-import { replayStackMask, withReplayDeletePrinting } from '../replay-scope.js';
+import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
@@ -487,20 +487,25 @@ export async function finishReverseReplacement(
     );
     return;
   }
-  const leftByOrphan =
-    retained || deletedNewFirst || adoptedLiveNewResource || s.orphanLogicalIds.size === 0
-      ? undefined
-      : s.readersOnNewCopy?.(true);
+  const leftInUse =
+    retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.(true);
+  const holders = [
+    ...new Set([
+      ...(leftInUse?.settledOrphaned ?? []),
+      ...(leftInUse?.settledLanded ?? []),
+      ...(leftInUse?.settledUnconfirmed ?? []),
+    ]),
+  ].sort();
   if (
-    leftByOrphan?.recordSuperseded !== undefined &&
-    (leftByOrphan.settledOrphaned?.length ?? 0) > 0 &&
+    leftInUse?.recordSuperseded !== undefined &&
+    holders.length > 0 &&
     canRecordSuperseded(current, {})
   ) {
-    if (verifiable) leftByOrphan.recordSuperseded(superseded);
+    if (verifiable) leftInUse.recordSuperseded(superseded);
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
     keep(
-      safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`
+      safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
     );
     return;
   }

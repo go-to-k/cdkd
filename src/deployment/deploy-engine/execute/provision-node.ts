@@ -52,6 +52,9 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { journaledUpdatePolicy } from '../update-policy.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import { nameTakenCreateFields } from './name-taken-create.js';
+import { createOnlyCredentialAttributesOf } from '../../../provisioning/create-only-credential-attributes.js';
+import { credentialReadsField, templateReadsCredentialOf } from '../../credential-reads.js';
+import { startRotatedCredentialMacs } from '../../rotated-credential-macs.js';
 
 export async function provisionCreateUpdateNode(
   run: DeployRun,
@@ -263,6 +266,7 @@ export async function provisionCreateUpdateNode(
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
+      ...(change.changeType === 'UPDATE' && !refused && credentialReadsField(template, logicalId)),
       ...(change.changeType === 'CREATE' &&
         nameTakenCreateFields({
           error: provisionError,
@@ -374,7 +378,7 @@ export async function provisionCreateUpdateNode(
   }
 
   noteChildProgress(stackName, 'recorded');
-  completedOperations.push({
+  const completedOp: (typeof completedOperations)[number] = {
     logicalId,
     changeType: change.changeType as 'CREATE' | 'UPDATE',
     resourceType: change.resourceType,
@@ -425,7 +429,23 @@ export async function provisionCreateUpdateNode(
       newResources[logicalId]?.nameGeneration !== undefined && {
         nameGeneration: newResources[logicalId]!.nameGeneration,
       }),
-  });
+  };
+  completedOperations.push(completedOp);
+  // Only a rotation some reader of this template reads: its rollback may need to tell whether a
+  // failed reader already holds the new credential.
+  if (
+    change.changeType === 'UPDATE' &&
+    previousState !== undefined &&
+    completedOp.physicalId !== previousState.physicalId &&
+    createOnlyCredentialAttributesOf(change.resourceType).length > 0 &&
+    templateReadsCredentialOf(template, logicalId)
+  ) {
+    startRotatedCredentialMacs(completedOp, newResources[logicalId], {
+      stackName,
+      region: engine.stackRegion,
+      logger: engine.logger,
+    });
+  }
 
   engine.deferredReadiness.record(
     logicalId,

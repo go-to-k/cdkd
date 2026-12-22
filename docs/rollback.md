@@ -150,6 +150,15 @@ things are outside its reach:
   and the resources reading it as the deploy left them. A re-run refuses the same
   way: finish the rotation with `cdkd deploy`, which then deletes the old
   copy, or leave the resource as it is with `--orphan`.
+  A reader whose own update failed may still hold the new secret: AWS can
+  apply an update and then report it failed, for example after a timeout. So
+  when the deploy creates the new copy, cdkd records a KMS keyed MAC of its
+  secret in the rollback journal, never the secret itself. The rollback reads
+  each failed reader's live value and compares its MAC. If they are equal,
+  or cdkd cannot tell (the value is read inside a longer string, cannot be
+  read, or KMS fails), it keeps the new copy. Only a proven difference lets
+  the rollback delete it. A Secrets Manager secret is read with
+  `secretsmanager:GetSecretValue`.
 
 ### Resources with a `DeletionPolicy`
 

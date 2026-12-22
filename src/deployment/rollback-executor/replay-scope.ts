@@ -54,15 +54,37 @@ export interface NewCopyReaders {
   readonly settled: readonly string[];
   readonly settledLost?: readonly string[] | undefined;
   readonly settledOrphaned?: readonly string[] | undefined;
+  /** Failed readers whose live value is the new copy's credential. */
+  readonly settledLanded?: readonly string[] | undefined;
+  /** Failed readers that may hold the new copy's credential: nothing ruled it out. */
+  readonly settledUnconfirmed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
   const lost = new Set(readers.settledLost ?? []);
   const orphaned = new Set(readers.settledOrphaned ?? []);
+  const landed = new Set(readers.settledLanded ?? []);
+  const unconfirmed = new Set(readers.settledUnconfirmed ?? []);
   const kinds = new Set(
-    readers.settled.map((id) => (orphaned.has(id) ? 'orphaned' : lost.has(id) ? 'lost' : 'later'))
+    readers.settled.map((id) =>
+      orphaned.has(id)
+        ? 'orphaned'
+        : unconfirmed.has(id)
+          ? 'unconfirmed'
+          : landed.has(id)
+            ? 'landed'
+            : lost.has(id)
+              ? 'lost'
+              : 'later'
+    )
   );
+  if (kinds.size === 1 && kinds.has('landed')) {
+    return 'whose failed update already holds its new credential in AWS';
+  }
+  if (kinds.size === 1 && kinds.has('unconfirmed')) {
+    return 'whose failed update may already hold its new credential in AWS (cdkd could not rule it out)';
+  }
   if (kinds.size === 1 && kinds.has('lost')) {
     return 'whose previous configuration names a copy lost before this deploy';
   }
@@ -71,6 +93,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
+    ...(kinds.has('landed') ? ['holding its new credential after a failed update'] : []),
+    ...(kinds.has('unconfirmed') ? ['maybe holding its new credential after a failed update'] : []),
     ...(kinds.has('later') ? ["left as a later attempt's"] : []),
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
   ].join(' or ');

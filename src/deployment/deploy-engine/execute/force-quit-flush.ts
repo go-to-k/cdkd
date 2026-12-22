@@ -12,6 +12,7 @@ import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import type { DeployRun } from './run.js';
 import { stampOwnUpdateMarks } from './own-update-marks.js';
+import { credentialReadsField } from '../../credential-reads.js';
 import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   type ReportedCreateToSettle,
@@ -21,7 +22,12 @@ import {
 export function inFlightOperationsAsFailed(
   run: Pick<
     DeployRun,
-    'engine' | 'currentState' | 'newResources' | 'completedOperations' | 'failedOperations'
+    | 'engine'
+    | 'currentState'
+    | 'newResources'
+    | 'completedOperations'
+    | 'failedOperations'
+    | 'template'
   >,
   executors: readonly (DagExecutor<ResourceChange> | undefined)[]
 ): FailedOperation[] {
@@ -57,6 +63,9 @@ export function inFlightOperationsAsFailed(
         provisionedBy: previousState?.provisionedBy,
         ...(previousState && { previousState, physicalId: previousState.physicalId }),
         ...(attemptedProperties !== undefined && { attemptedProperties }),
+        ...(change.changeType === 'UPDATE' &&
+          attemptedProperties !== undefined &&
+          credentialReadsField(run.template, logicalId)),
         ...(change.changeType === 'UPDATE' &&
           run.engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) && {
             oldDeletedBeforeCreate: true,

@@ -7,7 +7,7 @@ import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
-import { type NewCopyReaders, type ReplayDeferral } from './replay-scope.js';
+import { type NewCopyReaders, type ReplayDeferral, settledReadersWhy } from './replay-scope.js';
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
@@ -64,6 +64,7 @@ import {
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
+import { landedCredentialReaders, type LandedReaderVerdict } from './landed-credential-readers.js';
 export { replaySingle } from './replay-single.js';
 
 /**
@@ -268,6 +269,14 @@ export async function replayRollbackUnbound(
   const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
   // go-to-k/cdkd#8832: read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
+  // Read before any step deletes a rotated credential's new copy; a failed reader holding it (or
+  // not proven not to) is a settled reader that keeps the copy.
+  const landedReaders = await landedCredentialReaders(
+    operations,
+    options.failedOperations,
+    stackName,
+    ctx
+  );
   // go-to-k/cdkd#6591: logical id -> addresses of each secret whose revert
   // regenerated its value in this replay.
   const regenerated = new Map<string, Set<string>>();
@@ -327,14 +336,21 @@ export async function replayRollbackUnbound(
       (failed) => !settledSkips.has(failed) && !orphanedReaders.has(failed.logicalId)
     );
   }
-  /** The settled skips and `--orphan`ed ops that still use `target`'s new copy. */
+  /** The settled skips, `--orphan`ed ops and landed failed readers that still use `target`'s new copy. */
   function settledReadersOf(target: CompletedOperation): string[] {
     return [
       ...new Set([
         ...readersAmong(target, (failed) => settledSkips.has(failed)),
         ...orphanedReadersOf(target),
+        ...(landedReaders.get(target.logicalId)?.keys() ?? []),
       ]),
     ].sort();
+  }
+  function landedReadersOf(target: CompletedOperation, verdict: LandedReaderVerdict): string[] {
+    return [...(landedReaders.get(target.logicalId) ?? [])]
+      .filter(([, v]) => v === verdict)
+      .map(([id]) => id)
+      .sort();
   }
   /** go-to-k/cdkd#8469: the `--orphan`ed ops whose record names `target`. */
   function orphanedReadersOf(target: CompletedOperation): string[] {
@@ -353,6 +369,8 @@ export async function replayRollbackUnbound(
       settled,
       settledLost: settled.filter((id) => settledLostIds.has(id)),
       settledOrphaned: settled.filter((id) => orphaned.has(id)),
+      settledLanded: landedReadersOf(target, 'landed'),
+      settledUnconfirmed: landedReadersOf(target, 'unconfirmed'),
       recordSuperseded: options.onSuperseded,
     };
   }
@@ -773,11 +791,18 @@ export async function replayRollbackUnbound(
       const pending = pendingNewDeletes.get(op);
       pendingNewDeletes.delete(op);
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
-        const orphaned = newCopyReaders(op, true).settledOrphaned ?? [];
+        const readers = newCopyReaders(op, true);
+        const orphaned = readers.settledOrphaned ?? [];
+        const credential = [
+          ...(readers.settledLanded ?? []),
+          ...(readers.settledUnconfirmed ?? []),
+        ];
         pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
-            : 'a resource that references it did not revert'
+            : credential.length > 0 && readers.blocking.length === 0
+              ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
+              : 'a resource that references it did not revert'
         );
       } else {
         await pending?.finish();

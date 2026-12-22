@@ -21,6 +21,9 @@
      src/cli/commands/rollback/replay.ts
      src/deployment/rollback-executor/replay-single.ts
      src/deployment/rollback-executor/unrestorable-credential.ts
+     src/deployment/rollback-executor/landed-credential-readers.ts
+     src/deployment/rotated-credential-macs.ts
+     src/deployment/credential-reads.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -63,35 +66,54 @@
                  reports success (or the classifier reads `***` = `***` as done)
                  while AWS still holds the copy's value.
 
+     MacCheck    (go-to-k/cdkd#8841) a reader whose FORWARD update failed has
+                 no step in the completed replay (`fwdFailed`), yet the
+                 update may have landed (`landed`: AWS applied it, then the
+                 call failed), leaving it on the copy's minted value.  The
+                 copy's step MACs its live value against the MAC taken at the
+                 copy's create (`landedCredentialReaders`) and counts it a
+                 holder when equal, or when the read cannot tell
+                 (`unreadable`: no position, no MAC, any AWS or KMS failure).
+
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
    `O-ran-prefix` witness: the order lets the copy's step run first);
    `AllSegments = FALSE` reads only the replayed segment (the `O-seg-prefix`
    witness) and `RefuseUnkeepable = FALSE` deletes an unkeepable copy (the
    `O-keep-prefix` witness), both found in review.  `RefuseUnrestorable =
-   FALSE` is main before #8832 (the `O-cred-prefix` witness). *)
+   FALSE` is main before #8832 (the `O-cred-prefix` witness), and `MacCheck =
+   FALSE` main before #8841 (the `O-landed-prefix` witness). *)
 EXTENDS FiniteSets
 
-CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable
+CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
+          MacCheck
 
 Readers == {"R1", "R2"}
 
-VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy
+VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+          fwdFailed, landed, unreadable
 
-vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy>>
+vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
+          fwdFailed, landed, unreadable>>
 
 Init ==
-  /\ orphaned \in SUBSET Readers
-  /\ revertFails \in SUBSET Readers
+  \* Readers whose forward update failed: no completed op, so no step here.
+  /\ fwdFailed \in SUBSET Readers
+  \* Of those, the updates AWS applied before the call failed.
+  /\ landed \in SUBSET fwdFailed
+  \* Of those, the ones whose live value the MAC check cannot read.
+  /\ unreadable \in SUBSET fwdFailed
+  /\ orphaned \in SUBSET (Readers \ fwdFailed)
+  /\ revertFails \in SUBSET (Readers \ fwdFailed)
   \* Readers holding a value the copy minted, recorded only as the mask.
-  /\ credential \in SUBSET Readers
+  /\ credential \in SUBSET (Readers \ fwdFailed)
   \* Readers whose op is in a newer segment, replayed (as orphans) first.
   /\ newer \in SUBSET orphaned
   /\ keepable \in BOOLEAN
-  /\ ran = newer
+  /\ ran = newer \cup fwdFailed
   \* The reverts the replay recorded as failed.
   /\ failed = {}
-  /\ on = [r \in Readers |-> "copy"]
+  /\ on = [r \in Readers |-> IF r \in fwdFailed \ landed THEN "old" ELSE "copy"]
   /\ copy = "live"
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
@@ -106,7 +128,8 @@ Revert(r) ==
   /\ failed' = IF r \notin orphaned
                    /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
                 THEN failed \cup {r} ELSE failed
-  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy>>
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
+                 fwdFailed, landed, unreadable>>
 
 \* The readers the copy's step sees as still using it.
 \* What the replay knows: a failed revert, or an orphaned reader.
@@ -114,7 +137,8 @@ Holders ==
   {r \in Readers :
      \/ r \in failed
      \/ (on[r] = "copy" /\ OrphanHolds /\ r \in orphaned /\ (OrphanFromStart \/ r \in ran)
-         /\ (AllSegments \/ r \notin newer))}
+         /\ (AllSegments \/ r \notin newer))
+     \/ (MacCheck /\ r \in fwdFailed /\ (on[r] = "copy" \/ r \in unreadable))}
 
 Remove ==
   /\ copy = "live"
@@ -125,7 +149,8 @@ Remove ==
              \* An arm that cannot keep the copy deletes it under a failed
              \* reader: outside #8469 (the PR body's "Not changed").
              ELSE "deleted"
-  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on>>
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
+                 fwdFailed, landed, unreadable>>
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
@@ -137,6 +162,7 @@ TypeOK ==
   /\ orphaned \subseteq Readers /\ revertFails \subseteq Readers
   /\ credential \subseteq Readers /\ failed \subseteq Readers
   /\ newer \subseteq orphaned /\ ran \subseteq Readers
+  /\ landed \subseteq fwdFailed /\ unreadable \subseteq fwdFailed
   /\ on \in [Readers -> {"copy", "old"}]
   /\ copy \in {"live", "deleted", "kept", "refused"}
 
@@ -149,7 +175,9 @@ NoReaderOnDeletedKeepable ==
   (copy = "deleted" /\ keepable) => \A r \in Readers : on[r] # "copy"
 
 \* The guard never keeps a copy nothing uses (no false keep): once every
-\* reader moved off it, it is deleted.
+\* reader moved off it, it is deleted, unless a reader's value could not be
+\* read (kept fail-closed).
 NoNeedlessKeep ==
-  (copy \in {"kept", "refused"} /\ ran = Readers) => \E r \in Readers : on[r] = "copy"
+  (copy \in {"kept", "refused"} /\ ran = Readers) =>
+    \E r \in Readers : on[r] = "copy" \/ (MacCheck /\ r \in unreadable)
 =============================================================================

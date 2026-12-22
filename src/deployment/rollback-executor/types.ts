@@ -7,6 +7,7 @@ import type {
   StackOrphanRecord,
   SupersededResourceRecord,
 } from '../../types/state.js';
+import type { CredentialRead } from '../credential-reads.js';
 import type { Logger } from '../../types/config.js';
 import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
@@ -197,6 +198,12 @@ export interface CompletedOperation {
    * binary's journal) raises nothing.
    */
   nameGeneration?: number | undefined;
+  /**
+   * On a replacement of a type with a create-only credential: attribute ->
+   * KMS keyed MAC of the NEW copy's credential (`rotated-credential-macs.ts`),
+   * never the value. ADDITIVE, no `journalVersion` bump.
+   */
+  newCredentialMacs?: Record<string, string> | undefined;
 }
 
 /**
@@ -375,6 +382,12 @@ export interface FailedOperation {
    * `journalVersion` bump: an older binary ignores it and reverts as before.
    */
   updatePolicy?: Record<string, unknown> | undefined;
+  /**
+   * On an UPDATE: where its template properties read another resource's
+   * create-only credential (`credential-reads.ts`), positions only. ADDITIVE,
+   * no `journalVersion` bump: absent (an older binary's journal) is unknown.
+   */
+  credentialReads?: CredentialRead[] | undefined;
 }
 
 /** Collaborators the executor needs (no synth-side dependencies). */

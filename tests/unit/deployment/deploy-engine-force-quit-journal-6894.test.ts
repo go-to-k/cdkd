@@ -598,6 +598,7 @@ describe('inFlightOperationsAsFailed', () => {
         newResources: {},
         completedOperations: [{ logicalId: 'Done', changeType: 'UPDATE', resourceType: TYPE }],
         failedOperations: [],
+        template: { Resources: {} },
       },
       [executor, undefined]
     );
@@ -621,5 +622,37 @@ describe('inFlightOperationsAsFailed', () => {
       previousState: record('Removed'),
     });
     expect(deleted).not.toHaveProperty('attemptedProperties');
+  });
+
+  it('an in-flight UPDATE journals where it reads a create-only credential (go-to-k/cdkd#8841)', () => {
+    const executor = new DagExecutor<ResourceChange>();
+    executor.add({ id: 'Reader', dependencies: new Set(), state: 'running', data: change('Reader', 'UPDATE') });
+    executor.add({ id: 'Other', dependencies: new Set(), state: 'running', data: change('Other', 'UPDATE') });
+    const ops = inFlightOperationsAsFailed(
+      {
+        engine: {
+          attemptedResolvedProps: new Map([
+            ['Reader', { Value: '***' }],
+            ['Other', { Value: 'x' }],
+          ]),
+          replacementRun: { oldDeletedBeforeCreate: new Set() },
+        } as never,
+        currentState: { resources: { Reader: record('Reader'), Other: record('Other') } } as unknown as StackState,
+        newResources: {},
+        completedOperations: [],
+        failedOperations: [],
+        template: {
+          Resources: {
+            Key: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u' } },
+            Reader: { Type: TYPE, Properties: { Value: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] } } },
+            Other: { Type: TYPE, Properties: { Value: 'x' } },
+          },
+        } as unknown as CloudFormationTemplate,
+      },
+      [executor]
+    );
+    const byId = Object.fromEntries(ops.map((op) => [op.logicalId, op.credentialReads]));
+    expect(byId['Reader']).toEqual([{ producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'] }]);
+    expect(byId['Other']).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
+import { settleRotatedCredentialMacs } from '../../rotated-credential-macs.js';
 
 /**
  * Returns true only if THIS call appended; otherwise popping the newest segment removes an older
@@ -35,6 +36,7 @@ export async function writeRollbackJournalSegment(
     return false;
   }
   noteChildProgress(stackName, 'written');
+  await settleRotatedCredentialMacs(completedOperations);
   const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
   const redactedFailed = redactOperationsForJournal(deps, failedOperations);
   try {

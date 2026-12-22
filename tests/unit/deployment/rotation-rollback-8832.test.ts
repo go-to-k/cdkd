@@ -40,6 +40,21 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
+/** HMAC-SHA256 under a local key, standing in for kms:GenerateMac (go-to-k/cdkd#8841). */
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  const { createHmac: hmac } = await import('node:crypto');
+  class FakeKMSClient {
+    async send(command: { input: { Message: Uint8Array } }): Promise<unknown> {
+      return {
+        KeyId: 'arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555',
+        Mac: new Uint8Array(hmac('sha256', 'local-hmac-key').update(command.input.Message).digest()),
+      };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, KMSClient: FakeKMSClient };
+});
 
 const NEW = 'rotatedSecretValueEXAMPLEonlyForTests0001';
 const STACK = 'rotation-stack';
@@ -407,7 +422,8 @@ describe('rollback of a failed access key rotation (#8832)', () => {
     const state = structuredClone(saves.at(-1)!.resources);
     const ctx = replayCtx({});
     const failedResult = await replayFailedOperations(failed, state, STACK, ctx);
-    const completed = await replayRollback(ops, state, STACK, ctx);
+    // go-to-k/cdkd#8841: the reader's live value MACs unequal to the new key's.
+    const completed = await replayRollback(ops, state, STACK, ctx, { failedOperations: failed });
     expect(failedResult.failures + completed.failures).toBe(0);
     const sent = provider.update.mock.calls.at(-1)!;
     expect(sent[0]).toBe('Param');

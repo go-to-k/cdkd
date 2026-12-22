@@ -55,6 +55,12 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * plan must refuse. The CDKD_TEST_PATH_ROLLBACK queue waits for the secret, so
  * a rotation in the same deploy lands before the queue fails.
  *
+ * go-to-k/cdkd#8841: CDKD_TEST_SECRET_REJECTED=true (with a numeric
+ * CDKD_TEST_ROTATE) gives the secret a 2049-character Description, over
+ * Secrets Manager's 2048 limit, so the secret's update to the rotated key is
+ * rejected and applies nothing; the rollback reads the secret, finds the old
+ * key's value and reverses the rotation.
+ *
  * go-to-k/cdkd#7409: a credential leaving its stack through an Output stays
  * masked. A nested child holds a second key, on its own user (IAM allows two
  * keys per user, and a rotation needs room for a second key on the parent's
@@ -191,6 +197,8 @@ export class IamAccessKeyStack extends cdk.Stack {
       ...(process.env.CDKD_TEST_SECRET_DESCRIPTION === 'true' && {
         description: 'cdkd-8832 description-only update',
       }),
+      // Over Secrets Manager's 2048-character limit: UpdateSecret is rejected.
+      ...(process.env.CDKD_TEST_SECRET_REJECTED === 'true' && { description: 'x'.repeat(2049) }),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     (secret.node.defaultChild as cdk.CfnResource).overrideLogicalId('CiSecret');
