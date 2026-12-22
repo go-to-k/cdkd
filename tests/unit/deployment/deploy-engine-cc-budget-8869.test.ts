@@ -22,6 +22,8 @@ import {
 } from '../../../src/provisioning/resource-timeout-registry.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
+import { resourceDeadlineBudget } from '../../../src/deployment/deploy-engine/resource-budget.js';
+import { withOptionalResourceDeadline } from '../../../src/deployment/optional-resource-deadline.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { getLogger } from '../../../src/utils/logger.js';
@@ -78,6 +80,7 @@ const ROW = 'AWS::CloudFormation::Stack';
 const MSK = 'AWS::MSK::Cluster';
 const MWAA = 'AWS::MWAA::Environment';
 const TOPIC = 'AWS::SNS::Topic';
+const EXEMPT = 'AWS::Scheduler::Schedule';
 const MINUTES: Record<string, number> = { [MSK]: 47, [MWAA]: 38, [TOPIC]: 47 };
 
 let dir: string;
@@ -148,7 +151,8 @@ interface Flags {
 async function deploy(
   template: CloudFormationTemplate,
   flags?: Flags,
-  nestedTemplates: Record<string, string> = {}
+  nestedTemplates: Record<string, string> = {},
+  extraOptions: Record<string, unknown> = {}
 ): Promise<Error | undefined> {
   setResolvedResourceTimeouts(flags);
   const nested = new NestedStackProvider() as unknown as ResourceProvider;
@@ -157,7 +161,7 @@ async function deploy(
     getProviderFor: vi.fn((input: { resourceType: string; provisionedBy?: string }) =>
       input.resourceType === ROW
         ? { provider: nested, provisionedBy: 'sdk' }
-        : { provider: leaf, provisionedBy: input.provisionedBy ?? (input.resourceType === TOPIC ? 'sdk' : 'cc-api') }
+        : { provider: leaf, provisionedBy: input.resourceType === EXEMPT ? 'sdk' : input.provisionedBy ?? (input.resourceType === TOPIC ? 'sdk' : 'cc-api') }
     ),
     getRegisteredTypes: vi.fn().mockReturnValue([]),
     validateResourceTypes: vi.fn(),
@@ -202,6 +206,7 @@ async function deploy(
     dryRun: false,
     concurrency: 4,
     noRollback: true,
+    ...extraOptions,
     ...(flags?.globalMs !== undefined && { resourceTimeoutMs: flags.globalMs }),
     ...(flags?.perTypeMs && { resourceTimeoutByType: flags.perTypeMs }),
   };
@@ -285,6 +290,7 @@ describe('an UPDATE, whose replacement may take another route (#8869)', () => {
   it.each([
     ['an SDK record whose create would run through Cloud Control', MWAA, 'sdk', 135],
     ['a Cloud Control record', MWAA, 'cc-api', 135],
+    ['a Cloud Control record of a type now created through the SDK', TOPIC, 'cc-api', 135],
     ['an SDK record that stays on the SDK route', TOPIC, 'sdk', 30],
   ] as const)('%s', async (_what, type, provisionedBy, minutes) => {
     MINUTES[type] = 1;
@@ -315,6 +321,89 @@ describe('an UPDATE, whose replacement may take another route (#8869)', () => {
     } finally {
       Object.assign(MINUTES, { [MWAA]: 38, [TOPIC]: 47 });
     }
+  });
+});
+
+describe('what a removal or a changed type deletes (#8869)', () => {
+  const seed = (type: string, provisionedBy: 'sdk' | 'cc-api') =>
+    states.set('P', {
+      version: 7,
+      region: REGION,
+      stackName: 'P',
+      resources: {
+        R0: {
+          physicalId: 'r0',
+          resourceType: type,
+          properties: {},
+          attributes: {},
+          dependencies: [],
+          provisionedBy,
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    });
+
+  it.each([
+    ['an SDK record of a type now created through Cloud Control', MWAA, 'sdk', 30],
+    ['a Cloud Control record', MWAA, 'cc-api', 135],
+    ['a Cloud Control record whose type went back to its SDK provider', EXEMPT, 'cc-api', 30],
+  ] as const)('%s', async (_what, type, provisionedBy, minutes) => {
+    MINUTES[type] = 1;
+    try {
+      seed(type, provisionedBy);
+      expect(await deploy({ Resources: {} })).toBeUndefined();
+      expect(vi.mocked(leaf.delete)).toHaveBeenCalledTimes(1);
+      expect(left['R0']).toBe(minutes);
+    } finally {
+      MINUTES[MWAA] = 38;
+    }
+  });
+
+  it('--recreate-via-sdk-provider still deletes the Cloud Control copy', async () => {
+    MINUTES[TOPIC] = 1;
+    try {
+      seed(TOPIC, 'cc-api');
+      const recreateTargets = {
+        stackName: 'P',
+        viaCcApi: new Set<string>(),
+        viaSdkProvider: new Set(['R0']),
+      };
+      expect(await deploy(chain(TOPIC), undefined, {}, { recreateTargets })).toBeUndefined();
+      expect(vi.mocked(leaf.create)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(leaf.delete)).toHaveBeenCalledTimes(1);
+      expect(left['R0']).toBeGreaterThan(120);
+    } finally {
+      MINUTES[TOPIC] = 47;
+    }
+  });
+
+  it('a type changed under one logical id covers the old type\'s delete', () => {
+    const budget = (replaced?: string) =>
+      resourceDeadlineBudget(
+        { providerRegistry: { getProvider: () => leaf }, options: {} } as never,
+        'AWS::Cognito::UserPoolGroup',
+        'UPDATE',
+        true,
+        replaced
+      ).timeoutMs;
+    expect(budget()).toBe(30 * MIN);
+    expect(budget(MWAA)).toBe(135 * MIN);
+  });
+});
+
+describe('withOptionalResourceDeadline without a deadline (#8869)', () => {
+  it('leaves no timer and no warning behind an operation that ends early', async () => {
+    const onWarn = vi.fn();
+    const onTimeout = (): Error => new Error('unused');
+    await withOptionalResourceDeadline(async () => 'ok', {
+      warnAfterMs: 5 * MIN,
+      timeoutMs: undefined,
+      onWarn,
+      onTimeout,
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(onWarn).not.toHaveBeenCalled();
   });
 });
 

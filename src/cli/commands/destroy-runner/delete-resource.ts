@@ -29,7 +29,11 @@ import {
 } from '../../../provisioning/final-snapshot.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { keptForRetainedRecord } from '../../../deployment/retained-readoption.js';
-import { resolvedResourceTimeoutMs } from '../../../provisioning/resource-timeout-registry.js';
+import {
+  resolvedPerTypeResourceTimeoutMs,
+  resolvedResourceTimeoutMs,
+  resolvedResourceWarnAfterMs,
+} from '../../../provisioning/resource-timeout-registry.js';
 import { withOptionalResourceDeadline } from '../../../deployment/optional-resource-deadline.js';
 import { defaultOrBareDeadlineMs } from '../../../provisioning/slow-cc-operation-timeouts.js';
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
@@ -302,17 +306,19 @@ export async function deleteStackResource(
       provider.getMinResourceTimeoutMs?.() ?? 0,
       delegateMinTimeoutMs
     );
+    // A deploy that removes a nested stack passes neither limit through the context.
     const warnAfterMs =
       ctx.resourceWarnAfterByType?.[resource.resourceType] ??
       ctx.resourceWarnAfterMs ??
+      resolvedResourceWarnAfterMs(resource.resourceType) ??
       DEFAULT_RESOURCE_WARN_AFTER_MS;
     const timeoutMs =
       ctx.resourceTimeoutByType?.[resource.resourceType] ??
+      resolvedPerTypeResourceTimeoutMs(resource.resourceType) ??
       defaultOrBareDeadlineMs({
         resourceType: resource.resourceType,
         operation: 'DELETE',
         viaCloudControl: deleteRoute === 'cc-api',
-        // A deploy that removes a nested stack passes no timeout through the context.
         explicitMs: ctx.resourceTimeoutMs ?? resolvedResourceTimeoutMs(resource.resourceType),
         defaultMs: DEFAULT_RESOURCE_TIMEOUT_MS,
         providerMinMs: providerMinTimeoutMs,

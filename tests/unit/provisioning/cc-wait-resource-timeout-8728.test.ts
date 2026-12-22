@@ -99,7 +99,9 @@ describe('the Cloud Control status poll and --resource-timeout (#8728)', () => {
 
   it('stops at the 2-hour default with no explicit value (#8869)', async () => {
     wire(125 * MINUTE_MS);
-    await expect(poll('CREATE')).rejects.toBeInstanceOf(CloudControlWaitAbandonedError);
+    const error = await poll('CREATE').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CloudControlWaitAbandonedError);
+    expect((error as Error).message).toContain('after 7200s');
   });
 
   for (const op of ['CREATE', 'UPDATE', 'DELETE'] as const) {

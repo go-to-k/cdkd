@@ -145,7 +145,7 @@ These are the minimums:
 | `AWS::CloudFormation::CustomResource` | 1 hour |
 | `AWS::DynamoDB::Table`, `AWS::DynamoDB::GlobalTable` | 30 minutes; 75 minutes for an update |
 | `AWS::RDS::DBCluster` | 60 minutes; 90 minutes for an update |
-| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Cloud Control polls a create for up to 30 minutes. |
+| `AWS::EFS::FileSystem` | 45 minutes for creation and updates, since an update can create a replacement. Under a shorter `--resource-timeout`, cdkd still polls a create for up to 30 minutes. |
 | `AWS::EKS::Cluster` | 30 minutes for creation and deletion |
 | `AWS::EC2::VerifiedAccessEndpoint`, `AWS::DirectoryService::MicrosoftAD` | 60 minutes for creation |
 | Slow types such as `AWS::OpenSearchService::Domain`, Redshift, ElastiCache and MemoryDB clusters, and Image Builder images | 60 minutes |
@@ -180,7 +180,7 @@ of those types take 15 to 50 minutes when nothing is wrong. Some schemas allow
 the stack for longer than that.
 
 While a Cloud Control operation runs, cdkd logs a `Still waiting` line every 10
-minutes. It names the operation, the time so far and the limit. To stop
+minutes, after `--resource-warn-after` has passed. It names the operation, the time so far and the limit. To stop
 earlier, pass a shorter `--resource-timeout`, or press Ctrl-C twice: the first
 one lets the operation finish.
 

@@ -18,6 +18,7 @@ import {
   clearResolvedResourceTimeouts,
   setResolvedResourceTimeouts,
 } from '../../../src/provisioning/resource-timeout-registry.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import {
   UNSETTLED_DELETE_RESENDS,
   resetUnsettledDeleteBudgetsForTests,
@@ -77,6 +78,15 @@ describe('a long Cloud Control wait (#8869)', () => {
     const { lines, error } = await wait(Number.POSITIVE_INFINITY);
     expect(lines).toHaveLength(11);
     expect([...lines, error?.message].join('\n')).not.toContain('--resource-timeout');
+  });
+
+  it('names the enclosing deadline when that ends the wait first', async () => {
+    const { lines } = await withResourceDeadline(() => wait(12 * MIN), {
+      warnAfterMs: 1,
+      timeoutMs: 45 * MIN,
+      onTimeout: () => new Error('deadline'),
+    });
+    expect(lines[0]).toContain('cdkd stops waiting at 45m');
   });
 
   it('starts only after a later --resource-warn-after', async () => {

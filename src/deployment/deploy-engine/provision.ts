@@ -112,11 +112,16 @@ export async function provisionResource(
         ? 'DELETE'
         : 'UPDATE';
 
+  const recorded = stateResources[logicalId];
   const { warnAfterMs, timeoutMs } = resourceDeadlineBudget(
     engine,
     resourceType,
     operationKind,
-    mayRunThroughCloudControl(engine, change, stateResources[logicalId], labelRouting)
+    mayRunThroughCloudControl(engine, change, recorded, labelRouting),
+    // A type changed under one logical id: the replacement deletes the old type's resource.
+    recorded?.provisionedBy === 'cc-api' && recorded.resourceType !== resourceType
+      ? recorded.resourceType
+      : undefined
   );
 
   const eventOp: DeploymentResourceOperation = operationKind;
@@ -385,9 +390,22 @@ function mayRunThroughCloudControl(
   recorded: ResourceState | undefined,
   labelRouting: 'sdk' | 'cc-api' | undefined
 ): boolean {
+  if (change.changeType === 'DELETE') {
+    // Asks the registry: a type in STICKY_CC_MIGRATION_EXEMPT goes back to its SDK provider.
+    try {
+      return (
+        engine.providerRegistry.getProviderFor({
+          resourceType: change.resourceType,
+          provisionedBy: recorded?.provisionedBy,
+          quiet: true,
+        }).provisionedBy === 'cc-api'
+      );
+    } catch {
+      return false;
+    }
+  }
   if (labelRouting === 'cc-api' || recorded?.provisionedBy === 'cc-api') return true;
   if (change.changeType === 'CREATE') return false;
-  if (change.changeType === 'DELETE' && labelRouting !== undefined) return false;
   // Routed as a new resource, which is also the route of a record that names none.
   return (
     deriveLabelRouting({ ...change, changeType: 'CREATE' }, undefined, engine.providerRegistry) ===

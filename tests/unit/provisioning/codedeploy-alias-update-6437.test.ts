@@ -847,8 +847,9 @@ describe('round 1 (review) cases', () => {
   });
 
   it('settleWaitCapMs keeps the margin minus 30 seconds for the settle', () => {
-    expect(settleWaitCapMs(TYPE, 60 * 60_000)).toBe(90_000);
-    expect(settleWaitCapMs(TYPE)).toBe(28 * 60_000);
+    expect(settleWaitCapMs(TYPE, 180 * 60_000)).toBe(90_000);
+    // The row's default deadline, 135 minutes (go-to-k/cdkd#8869), less the margin.
+    expect(settleWaitCapMs(TYPE)).toBe(133 * 60_000);
   });
 });
 
@@ -942,6 +943,7 @@ describe('round 3 (parent review)', () => {
   });
 
   it('C1: refuses a configuration longer than the wait before creating the deployment', async () => {
+    setResolvedResourceTimeouts({ globalMs: 30 * 60_000 });
     script.routing = linear(10, 10); // 90 minutes
     const error = await run({ updatePolicy: POLICY }).catch((e: unknown) => e);
     expect(isRefusedBeforeApplying(error, 'Alias')).toBe(true);
@@ -953,8 +955,8 @@ describe('round 3 (parent review)', () => {
     expect(of('CreateDeployment')).toEqual([]);
   });
 
-  it('C1: deploys a configuration that fits (canary 10% / 5 min)', async () => {
-    script.routing = canary(10, 5);
+  it.each([5, 30])('C1: deploys a configuration that fits (canary 10%% / %d min)', async (minutes) => {
+    script.routing = canary(10, minutes);
     expect(await run({ updatePolicy: POLICY })).toBe('shifted');
     expect(of('CreateDeployment')).toHaveLength(1);
   });
@@ -1087,6 +1089,7 @@ describe('round 3 (parent review)', () => {
   });
 
   it('C1: the refusal names the timeout first, then the flag-free alternative', async () => {
+    setResolvedResourceTimeouts({ globalMs: 30 * 60_000 });
     script.routing = linear(10, 10);
     const error = await run({ updatePolicy: POLICY }).catch((e: unknown) => e);
     const message = String((error as Error).message);
@@ -1110,7 +1113,8 @@ describe('round 3 (parent review)', () => {
     expect(await run({ updatePolicy: POLICY })).toBe('shifted');
   });
 
-  it('C1: LINEAR_10PERCENT_EVERY_3MINUTES (27 min) no longer passes the default 28-minute wait', async () => {
+  it('C1: LINEAR_10PERCENT_EVERY_3MINUTES (27 min) does not fit an explicit 30m, whose wait is 28 minutes', async () => {
+    setResolvedResourceTimeouts({ globalMs: 30 * 60_000 });
     script.routing = linear(10, 3);
     const error = await run({ updatePolicy: POLICY }).catch((e: unknown) => e);
     expect(isRefusedBeforeApplying(error, 'Alias')).toBe(true);
@@ -1195,7 +1199,7 @@ describe('helpers', () => {
   });
 
   it('deploymentWaitCapMs keeps a margin inside the resource timeout', () => {
-    expect(deploymentWaitCapMs(TYPE)).toBe(28 * 60_000);
+    expect(deploymentWaitCapMs(TYPE)).toBe(133 * 60_000);
     setResolvedResourceTimeouts({ globalMs: 10 * 60_000 });
     expect(deploymentWaitCapMs(TYPE, 60_000)).toBe(8 * 60_000);
   });

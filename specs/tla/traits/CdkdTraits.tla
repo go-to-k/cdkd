@@ -49,7 +49,7 @@
               deleteWithRollbackRetry (replay-orphan-delete.ts:395,
               replay-retry.ts:293, budget replay-retry.ts:282)     RbDelBudget
               (3 on main; 0 = main before #7532, the `-prefix` witness)
-     destroy  delete F, C, P (delete-resource.ts:337 maxAttempts 3); a failed
+     destroy  delete F, C, P (delete-resource.ts:343 maxAttempts 3); a failed
               delete still lets its producers run (delete-dag.ts:18)
                                                                 DestroyDelBudget
      replace  a destroy-then-create replacement of P.  Every arm runs the

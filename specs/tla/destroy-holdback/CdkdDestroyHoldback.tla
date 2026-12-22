@@ -21,9 +21,9 @@
                    delete and keeps its record (delete-resource.ts:131).
      Block         blockDependenciesOf over the blocking graph's transitive
                    dependencies (under-lock.ts:314), called from the failure
-                   arms (delete-resource.ts:565, :573) and, with HoldOnRetry,
+                   arms (delete-resource.ts:571, :579) and, with HoldOnRetry,
                    from the skip arm when the outcome carries
-                   retryNeedsDependencies (delete-resource.ts:483).
+                   retryNeedsDependencies (delete-resource.ts:489).
      outcome       what the provider answers, fixed per resource: deleted;
                    failed; a skip whose retry needs the dependencies (the
                    custom-resource handler arms, delete.ts:324, :370, and

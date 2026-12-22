@@ -30,6 +30,7 @@ vi.mock('../../../src/utils/live-renderer.js', () => ({
 }));
 
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
+import { validateResourceTimeouts } from '../../../src/cli/options/resource-timeout.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
 import {
@@ -57,7 +58,8 @@ async function destroy(
   resourceType: string,
   provisionedBy: 'sdk' | 'cc-api',
   minutes: number,
-  limits: { bare?: number; perType?: number } = {}
+  limits: { bare?: number; perType?: number } = {},
+  viaContext = true
 ) {
   const provider = {
     delete: vi.fn(() => {
@@ -88,11 +90,16 @@ async function destroy(
   const globalMs = limits.bare === undefined ? undefined : limits.bare * MIN;
   const perTypeMs =
     limits.perType === undefined ? undefined : { [resourceType]: limits.perType * MIN };
-  setResolvedResourceTimeouts(
-    globalMs === undefined && perTypeMs === undefined
-      ? undefined
-      : { ...(globalMs !== undefined && { globalMs }), ...(perTypeMs && { perTypeMs }) }
-  );
+  const options: Parameters<typeof validateResourceTimeouts>[0] = {
+    ...((globalMs !== undefined || perTypeMs) && {
+      resourceTimeout: {
+        ...(globalMs !== undefined && { globalMs }),
+        perTypeMs: perTypeMs ?? {},
+      },
+    }),
+  };
+  validateResourceTimeouts(options);
+  setResolvedResourceTimeouts(options.resourceTimeout, options.resourceWarnAfter);
   let settled = false;
   const done = runDestroyForStack('S', state, {
     stateBackend: {
@@ -112,8 +119,8 @@ async function destroy(
     baseRegion: 'us-east-1',
     stateBucket: 'state-bucket',
     skipConfirmation: true,
-    ...(globalMs !== undefined && { resourceTimeoutMs: globalMs }),
-    ...(perTypeMs && { resourceTimeoutByType: perTypeMs }),
+    ...(viaContext && globalMs !== undefined && { resourceTimeoutMs: globalMs }),
+    ...(viaContext && perTypeMs && { resourceTimeoutByType: perTypeMs }),
   }).finally(() => (settled = true));
   for (let i = 0; i < 2400 && !settled; i++) {
     await vi.dynamicImportSettled();
@@ -143,14 +150,27 @@ describe('destroy deadlines (#8869)', () => {
     expect([result.deletedCount, result.errorCount]).toEqual([0, 1]);
   });
 
+  // The shape of a deploy that removes a nested stack: the context names no limit.
+  it.each([
+    ['AWS::MWAA::Environment', { bare: 3 }, 3],
+    ['AWS::MWAA::Environment', { perType: 4 }, 4],
+    ['AWS::MWAA::Environment', { bare: 20 }, 20],
+    ['AWS::OpenSearchService::Domain', { bare: 20 }, 60],
+    ['AWS::OpenSearchService::Domain', { perType: 20 }, 20],
+  ] as const)('%s under %j from the command alone gets %d min', async (type, limits, minutes) => {
+    const result = await destroy(type, 'cc-api', 1, limits, false);
+    expect(result.deletedCount).toBe(1);
+    expect(left).toBe(minutes);
+  });
+
   it('a nested stack that takes hours to delete finishes at default settings', async () => {
-    const result = await destroy('AWS::CloudFormation::Stack', 'sdk', 300);
+    const result = await destroy('AWS::CloudFormation::Stack', 'sdk', 100);
     expect(result.deletedCount).toBe(1);
     expect(left).toBe(Number.POSITIVE_INFINITY);
   });
 
   it.each([{ bare: 30 }, { perType: 45 }])('%j bounds the nested stack row', async (limits) => {
-    const result = await destroy('AWS::CloudFormation::Stack', 'sdk', 300, limits);
+    const result = await destroy('AWS::CloudFormation::Stack', 'sdk', 100, limits);
     expect(left).toBe(limits.bare ?? limits.perType);
     expect([result.deletedCount, result.errorCount]).toEqual([0, 1]);
   });

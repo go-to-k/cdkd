@@ -171,6 +171,8 @@ export function defaultOrBareDeadlineMs(input: {
   resourceType: string;
   operation: ResourceOperation;
   viaCloudControl: boolean;
+  /** The recorded type an UPDATE deletes through Cloud Control, when it is not `resourceType`. */
+  replacedCcType?: string | undefined;
   explicitMs: number | undefined;
   defaultMs: number;
   providerMinMs: number;
@@ -181,9 +183,14 @@ export function defaultOrBareDeadlineMs(input: {
     providerMinMs,
     slowCcOperationTimeoutMs(resourceType, operation, 'deadline'),
     explicitMs ?? defaultMs,
-    viaCloudControl && explicitMs === undefined
-      ? ccOperationBudget(resourceType, operation).deadlineMs
-      : 0
+    ...(viaCloudControl && explicitMs === undefined
+      ? [
+          ccOperationBudget(resourceType, operation).deadlineMs,
+          input.replacedCcType === undefined
+            ? 0
+            : ccOperationBudget(input.replacedCcType, 'DELETE').deadlineMs,
+        ]
+      : [])
   );
 }
 

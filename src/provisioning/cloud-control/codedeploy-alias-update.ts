@@ -11,6 +11,7 @@ import {
 import { markRefusedBeforeApplying } from '../../deployment/prior-attempt-scope.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
+import { ccOperationBudget } from '../slow-cc-operation-timeouts.js';
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { UpdateContext } from '../../types/resource.js';
 import type { IdLogSink } from './id-log.js';
@@ -174,7 +175,8 @@ export function settleWaitCapMs(resourceType: string, elapsedMs = 0): number {
 }
 
 function deploymentTimeouts(resourceType: string): { timeoutMs: number; marginMs: number } {
-  const timeoutMs = resolvedResourceTimeoutMs(resourceType) ?? 30 * 60 * 1000;
+  const timeoutMs =
+    resolvedResourceTimeoutMs(resourceType) ?? ccOperationBudget(resourceType, 'UPDATE').deadlineMs;
   return { timeoutMs, marginMs: Math.min(2 * 60_000, Math.floor(timeoutMs / 10)) };
 }
 

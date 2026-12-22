@@ -7,7 +7,8 @@ export function resourceDeadlineBudget(
   engine: Pick<DeployEngine, 'providerRegistry' | 'options'>,
   resourceType: string,
   operationKind: 'CREATE' | 'UPDATE' | 'DELETE',
-  viaCloudControl = false
+  viaCloudControl = false,
+  replacedCcType?: string
 ): { warnAfterMs: number; timeoutMs: number | undefined } {
   const provider = engine.providerRegistry.getProvider(resourceType);
   const providerMinTimeoutMs = provider.getMinResourceTimeoutMs?.() ?? 0;
@@ -28,6 +29,7 @@ export function resourceDeadlineBudget(
       resourceType,
       operation: operationKind,
       viaCloudControl,
+      replacedCcType,
       explicitMs,
       defaultMs: DEFAULT_RESOURCE_TIMEOUT_MS,
       providerMinMs: providerMinTimeoutMs,
