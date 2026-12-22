@@ -84,6 +84,7 @@ import { runUpdateSteps } from './update-steps.js';
 import { serviceStepOf } from './service-steps.js';
 import { explainRefusedUpdate } from './service-tag-types.js';
 import { applyOmicsWorkflowUpdate, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
+import { moveReceiptRuleToHead, removesReceiptRuleAfter } from './ses-receipt-rule-position.js';
 import { confirmNatClear } from './nat-clear.js';
 import { confirmedUpdate } from './late-apply-settle.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
@@ -144,8 +145,27 @@ export async function update(
         context,
         log: idLog,
       },
-      (previous = previousProperties, id = physicalId) =>
-        this.updateInIdLogScope(logicalId, id, resourceType, properties, previous, context, idLog)
+      async (previous = previousProperties, id = physicalId) => {
+        const result = await this.updateInIdLogScope(
+          logicalId,
+          id,
+          resourceType,
+          properties,
+          previous,
+          context,
+          idLog
+        );
+        if (!removesReceiptRuleAfter(resourceType, previous, properties, context)) return result;
+        // Outside updateInIdLogScope, which returns early when only `After` changed.
+        return moveReceiptRuleToHead({
+          logicalId,
+          physicalId: id,
+          context,
+          result,
+          region: () => this.cloudControlClient.config.region(),
+          debug: (message) => idLog.debug(message),
+        });
+      }
     )
   );
 }

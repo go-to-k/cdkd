@@ -38,6 +38,12 @@ export type CcWriteOnlyRemovalMeasurement =
       readonly evidence: string;
     }
   | {
+      /** A step after the Cloud Control send applies the removal, as CloudFormation does. */
+      readonly verdict: 'update-step-cfn-parity';
+      readonly measuredOn: string;
+      readonly evidence: string;
+    }
+  | {
       readonly verdict: 'refuse';
       readonly measuredOn: string;
       readonly evidence: string;
@@ -296,13 +302,11 @@ export const CC_WRITE_ONLY_REMOVALS: ReadonlyMap<
   [
     'AWS::SES::ReceiptRule',
     {
+      // Applied by moveReceiptRuleToHead: the head of the rule set, as CloudFormation.
       After: {
-        verdict: 'refuse',
-        measuredOn: '2026-12-11',
-        evidence: '#8040',
-        cause:
-          'CloudFormation moves the rule to the head of the rule set, while Cloud Control keeps its position',
-        nextStep: 'keep After declared with the name of the preceding rule',
+        verdict: 'update-step-cfn-parity',
+        measuredOn: '2026-12-23',
+        evidence: '#8917',
       },
     },
   ],
@@ -620,6 +624,7 @@ export function decideCcWriteOnlyRemoval(
         | 'delete-parameter'
         | 'no-op-cfn-parity'
         | 'reapply-cfn-parity'
+        | 'update-step-cfn-parity'
         | 'completes-without-sibling';
     }
   | { refused: true; measurement?: Extract<CcWriteOnlyRemovalMeasurement, { verdict: 'refuse' }> } {
@@ -642,6 +647,7 @@ export function decideCcWriteOnlyRemoval(
   ) {
     return { refused: false, why: row.verdict };
   }
+  if (row?.verdict === 'update-step-cfn-parity') return { refused: false, why: row.verdict };
   if (row?.verdict === 'refuse') {
     if (row.completesRemovedWith?.every(removedTogether) === true) {
       return { refused: false, why: 'completes-without-sibling' };
