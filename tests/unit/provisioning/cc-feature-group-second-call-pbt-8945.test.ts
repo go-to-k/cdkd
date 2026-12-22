@@ -39,7 +39,7 @@ describe('settleSecondCallRefusal (property twin of AppliedIsNotFailed, #8945)',
       fc.asyncProperty(
         side,
         side,
-        fc.integer({ min: 0, max: 60 }),
+        fc.integer({ min: 0, max: 24 }),
         fc.constantFrom(REFUSED, 'Access denied'),
         async (before, after, lag, message) => {
           const live = group(['id', ...before.added], before.ttl, before.units);
@@ -73,8 +73,8 @@ describe('settleSecondCallRefusal (property twin of AppliedIsNotFailed, #8945)',
             (event) => ({ event }),
             (error: unknown) => ({ error })
           );
-          // 36 waits of 5 s are 37 reads; an unchanged group already shows everything.
-          const inTime = lag <= 36 || !actions.some(Boolean);
+          // 12 waits of 5 s are 13 reads; an unchanged group already shows everything.
+          const inTime = lag <= 12 || !actions.some(Boolean);
           if (message === REFUSED && single && inTime) {
             made += 1;
             expect(outcome).toEqual({

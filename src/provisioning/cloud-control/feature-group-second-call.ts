@@ -15,7 +15,7 @@ type Bag = Readonly<Record<string, unknown>>;
 export const FEATURE_GROUP_TYPE = 'AWS::SageMaker::FeatureGroup';
 const REFUSAL = 'specify more than one action when you update a FeatureGroup';
 const POLL_MS = 5_000;
-export const SECOND_CALL_BOUND_MS = 180_000;
+export const SECOND_CALL_BOUND_MS = 60_000;
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -203,6 +203,17 @@ describe('a feature group update Cloud Control reports as failed after SageMaker
     expect(slept).toBeLessThan(SECOND_CALL_BOUND_MS + 10_000);
   });
 
+  it('fails, still unsettled, when AWS shows only some of the sent features', async () => {
+    start(group(['a'], 1));
+    failure = REFUSED;
+    lag = Number.POSITIVE_INFINITY;
+    const { marked, context } = marking();
+    await expect(update(group([], 1), group(['a', 'b'], 1), context)).rejects.toThrow(
+      /more than one action/
+    );
+    expect(marked).toEqual(['FeatureDefinitions']);
+  });
+
   it('fails when AWS holds the feature with another type', async () => {
     const live = group([], 1);
     (live['FeatureDefinitions'] as Bag[]).push(feature('a', 'Integral'));
