@@ -23,10 +23,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import {
-  continueAfterDeadline,
-  throwIfDeadlineExpired,
-} from '../../../deployment/resource-deadline.js';
+import { runSwap } from '../../../deployment/resource-deadline.js';
 import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../../types/resource.js';
 import { streamAttributes } from './attributes.js';
@@ -324,39 +321,46 @@ export async function update(
     const newKeyId = newIsKms ? (newEncryption!['KeyId'] as string | undefined) : undefined;
     if (oldIsKms !== newIsKms || (oldIsKms && newIsKms && oldKeyId !== newKeyId)) {
       markUnsettled('StreamEncryption');
-      // go-to-k/cdkd#8837: a key change stops the old key's encryption and
-      // starts the new one's; a stop between the two would leave the stream
-      // unencrypted, so the deadline is checked once before the stop and the
-      // start then follows past it.
-      const keySwap = oldIsKms && newIsKms;
-      if (keySwap) throwIfDeadlineExpired();
-      const apply = async (): Promise<void> => {
-        // Remove old encryption only when it WAS KMS-encrypted. A removed
-        // StreamEncryption takes this arm: CloudFormation resets it too, to
-        // NONE (measured, #7506).
-        if (oldIsKms) {
-          await this.getClient().send(
-            new StopStreamEncryptionCommand({
-              StreamName: physicalId,
-              EncryptionType: 'KMS' as EncryptionType,
-              KeyId: oldKeyId,
-            })
-          );
-          await this.waitForStreamActive(physicalId);
-        }
-        // Apply new encryption only when it IS KMS-encrypted.
-        if (newIsKms) {
-          await this.getClient().send(
-            new StartStreamEncryptionCommand({
-              StreamName: physicalId,
-              EncryptionType: 'KMS' as EncryptionType,
-              KeyId: newKeyId,
-            })
-          );
-          await this.waitForStreamActive(physicalId);
-        }
+      // Remove old encryption only when it WAS KMS-encrypted. A removed
+      // StreamEncryption takes this arm: CloudFormation resets it too, to
+      // NONE (measured, #7506).
+      const stop = (): Promise<unknown> =>
+        this.getClient().send(
+          new StopStreamEncryptionCommand({
+            StreamName: physicalId,
+            EncryptionType: 'KMS' as EncryptionType,
+            KeyId: oldKeyId,
+          })
+        );
+      // Apply new encryption only when it IS KMS-encrypted.
+      const start = async (): Promise<void> => {
+        await this.getClient().send(
+          new StartStreamEncryptionCommand({
+            StreamName: physicalId,
+            EncryptionType: 'KMS' as EncryptionType,
+            KeyId: newKeyId,
+          })
+        );
+        await this.waitForStreamActive(physicalId);
       };
-      await (keySwap ? continueAfterDeadline(apply) : apply());
+      if (oldIsKms && newIsKms) {
+        // go-to-k/cdkd#8837: a key change stops the old key's encryption and
+        // starts the new one's; the stream is unencrypted in between, so the
+        // start always follows a stop that went out.
+        await runSwap({
+          what: `Kinesis stream ${physicalId} encryption key change`,
+          first: stop,
+          second: async () => {
+            await this.waitForStreamActive(physicalId);
+            await start();
+          },
+        });
+      } else if (oldIsKms) {
+        await stop();
+        await this.waitForStreamActive(physicalId);
+      } else {
+        await start();
+      }
     }
 
     // Update MaxRecordSizeInKiB if changed. `UpdateMaxRecordSize` is one of

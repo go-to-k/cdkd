@@ -11,6 +11,7 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   enclosingDeadlineRemainingMs,
+  runSwap,
   sleepWithinDeadline,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
@@ -105,7 +106,7 @@ export async function applyKinesisStreamingDestination(
   }
 
   // Disable streaming to the previous stream when it changed or was removed.
-  if (prevArn) {
+  const disable = async (): Promise<void> => {
     await this.retryOnTransientControlPlane(
       () =>
         this.dynamoDBClient.send(
@@ -123,14 +124,10 @@ export async function applyKinesisStreamingDestination(
         `Disabled Kinesis streaming destination ${prevArn} on DynamoDB table ${tableName}`
       )
     );
-    await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
-    // go-to-k/cdkd#8837: the wait warns and returns at the deadline (its own
-    // outcome); the operation's next write is what stops there.
-    throwIfDeadlineExpired();
-  }
+  };
 
   // Enable streaming to the new stream when present.
-  if (newArn) {
+  const enable = async (): Promise<void> => {
     const s = spec as Record<string, unknown>;
     const precision = s['ApproximateCreationDateTimePrecision'] as string | undefined;
     await this.retryOnTransientControlPlane(
@@ -162,10 +159,30 @@ export async function applyKinesisStreamingDestination(
     await waitForKinesisEnableActive(
       this.dynamoDBClient,
       tableName,
-      newArn,
+      newArn as string,
       `DynamoDB table ${tableName}`,
       { maskSecrets, debug: (message) => this.logger.debug(message) }
     );
+  };
+
+  if (prevArn && newArn) {
+    // go-to-k/cdkd#8837: the table streams nowhere between the disable and
+    // the enable, so once the disable went out, its settle wait and the
+    // enable run to their end.
+    await runSwap({
+      what: `DynamoDB table ${tableName} Kinesis destination change`,
+      first: disable,
+      second: async () => {
+        await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+        await enable();
+      },
+    });
+  } else if (prevArn) {
+    await disable();
+    await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+  } else if (newArn) {
+    throwIfDeadlineExpired();
+    await enable();
   }
 }
 

@@ -9,6 +9,7 @@ import {
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  isResourceDeadlineStop,
   sleepWithinDeadline,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
@@ -170,7 +171,13 @@ export async function sendWhenAttachmentsSettle<T>(
       log.debug(
         `ECS cluster ${log.value(cluster)} refused a write with ${name} while its attachments update; waiting`
       );
-      await waitForClusterAttachments(client, logicalId, cluster, log);
+      try {
+        await waitForClusterAttachments(client, logicalId, cluster, log);
+      } catch (waitError) {
+        // A stop in the wait reports the refusal it waited out (go-to-k/cdkd#8837).
+        if (isResourceDeadlineStop(waitError)) throwIfDeadlineExpired(error);
+        throw waitError;
+      }
     }
   }
 }

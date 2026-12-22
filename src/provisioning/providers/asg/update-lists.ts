@@ -36,10 +36,7 @@ import {
   type FoldedMetrics,
   foldMetricsCollection,
 } from './shared.js';
-import {
-  continueAfterDeadline,
-  throwIfDeadlineExpired,
-} from '../../../deployment/resource-deadline.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Read every list property of both sides, refusing a malformed one before
@@ -287,22 +284,29 @@ export async function applyLoadBalancerNamesDiff(
   const prevSet = new Set(prevNames);
   const toAttach = nextNames.filter((n) => !prevSet.has(n));
   const toDetach = prevNames.filter((n) => !nextSet.has(n));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachLoadBalancersCommand({
-        AutoScalingGroupName: physicalId,
-        LoadBalancerNames: batch,
-      })
-    )
-  );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachLoadBalancersCommand({
-        AutoScalingGroupName: physicalId,
-        LoadBalancerNames: toAttach,
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: a template swapping every load balancer leaves the
+  // group behind none between the detach and the attach.
+  await runSwap({
+    what: `AutoScalingGroup ${physicalId} load balancer change`,
+    first: () =>
+      removeMembers(toDetach, (batch) =>
+        this.getClient().send(
+          new DetachLoadBalancersCommand({
+            AutoScalingGroupName: physicalId,
+            LoadBalancerNames: batch,
+          })
+        )
+      ),
+    second: async () => {
+      if (toAttach.length === 0) return;
+      await this.getClient().send(
+        new AttachLoadBalancersCommand({
+          AutoScalingGroupName: physicalId,
+          LoadBalancerNames: toAttach,
+        })
+      );
+    },
+  });
 }
 
 /**
@@ -328,22 +332,29 @@ export async function applyTargetGroupArnsDiff(
   const prevSet = new Set(prevArns);
   const toAttach = nextArns.filter((a) => !prevSet.has(a));
   const toDetach = prevArns.filter((a) => !nextSet.has(a));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachLoadBalancerTargetGroupsCommand({
-        AutoScalingGroupName: physicalId,
-        TargetGroupARNs: batch,
-      })
-    )
-  );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachLoadBalancerTargetGroupsCommand({
-        AutoScalingGroupName: physicalId,
-        TargetGroupARNs: toAttach,
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: a template swapping every target group leaves the
+  // group behind none between the detach and the attach.
+  await runSwap({
+    what: `AutoScalingGroup ${physicalId} target group change`,
+    first: () =>
+      removeMembers(toDetach, (batch) =>
+        this.getClient().send(
+          new DetachLoadBalancerTargetGroupsCommand({
+            AutoScalingGroupName: physicalId,
+            TargetGroupARNs: batch,
+          })
+        )
+      ),
+    second: async () => {
+      if (toAttach.length === 0) return;
+      await this.getClient().send(
+        new AttachLoadBalancerTargetGroupsCommand({
+          AutoScalingGroupName: physicalId,
+          TargetGroupARNs: toAttach,
+        })
+      );
+    },
+  });
   // AttachLoadBalancerTargetGroups is async — the target group starts in
   // 'Adding' state and only becomes visible in
   // DescribeAutoScalingGroups.TargetGroupARNs after AWS internal
@@ -442,13 +453,17 @@ export async function applyMetricsCollectionDiff(
     }
     return;
   }
-  throwIfDeadlineExpired();
   // go-to-k/cdkd#8837: once a Disable has gone out, every desired granularity
   // is enabled again past the --resource-timeout too, or the deadline leaves
   // metrics off that both the template and the group had on.
-  await continueAfterDeadline(async () => {
-    for (const metrics of disables) await disable(metrics);
-    for (const [granularity, metrics] of nextBy) await enable(granularity, metrics);
+  await runSwap({
+    what: `AutoScalingGroup ${physicalId} metrics collection change`,
+    first: async () => {
+      for (const metrics of disables) await disable(metrics);
+    },
+    second: async () => {
+      for (const [granularity, metrics] of nextBy) await enable(granularity, metrics);
+    },
   });
 }
 
@@ -539,28 +554,35 @@ export async function applyTrafficSourcesDiff(
   const prevIds = new Set(prevEntries.map((e) => e.Identifier).filter((i): i is string => !!i));
   const toDetach = prevEntries.filter((e) => e.Identifier && !nextIds.has(e.Identifier));
   const toAttach = nextEntries.filter((e) => e.Identifier && !prevIds.has(e.Identifier));
-  await removeMembers(toDetach, (batch) =>
-    this.getClient().send(
-      new DetachTrafficSourcesCommand({
-        AutoScalingGroupName: physicalId,
-        TrafficSources: batch.map((e) => ({
-          Identifier: e.Identifier as string,
-          ...(e.Type !== undefined && { Type: e.Type }),
-        })),
-      })
-    )
-  );
-  if (toAttach.length > 0) {
-    await this.getClient().send(
-      new AttachTrafficSourcesCommand({
-        AutoScalingGroupName: physicalId,
-        TrafficSources: toAttach.map((e) => ({
-          Identifier: e.Identifier as string,
-          ...(e.Type !== undefined && { Type: e.Type }),
-        })),
-      })
-    );
-  }
+  // go-to-k/cdkd#8837: a template swapping every traffic source leaves the
+  // group behind none between the detach and the attach.
+  await runSwap({
+    what: `AutoScalingGroup ${physicalId} traffic source change`,
+    first: () =>
+      removeMembers(toDetach, (batch) =>
+        this.getClient().send(
+          new DetachTrafficSourcesCommand({
+            AutoScalingGroupName: physicalId,
+            TrafficSources: batch.map((e) => ({
+              Identifier: e.Identifier as string,
+              ...(e.Type !== undefined && { Type: e.Type }),
+            })),
+          })
+        )
+      ),
+    second: async () => {
+      if (toAttach.length === 0) return;
+      await this.getClient().send(
+        new AttachTrafficSourcesCommand({
+          AutoScalingGroupName: physicalId,
+          TrafficSources: toAttach.map((e) => ({
+            Identifier: e.Identifier as string,
+            ...(e.Type !== undefined && { Type: e.Type }),
+          })),
+        })
+      );
+    },
+  });
 }
 
 export async function applyNotificationConfigurationsDiff(

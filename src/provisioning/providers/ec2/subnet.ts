@@ -53,7 +53,10 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /** go-to-k/cdkd#5632: reads of a pool-allocated subnet for its IPv6 association (~20 s). */
 const SUBNET_POOL_ASSOCIATION_READS = 10;
@@ -704,6 +707,7 @@ async function updateSubnetInPlace(
         ? (declaredAaaa as boolean | undefined)
         : coerceCfnBoolean(prepared[attribute]);
     const restore = new Set<SubnetDetachAttribute>();
+    let swapped = false;
     if (
       !keptIpv6 &&
       (prepared['Ipv6CidrBlock'] !== previousProperties['Ipv6CidrBlock'] ||
@@ -717,6 +721,7 @@ async function updateSubnetInPlace(
         true,
         context?.markUnsettled
       );
+      swapped = true;
       // go-to-k/cdkd#5632: the detach turned off what blocks it. With a new
       // block attached, restore each unless the template now says false (an
       // undeclared value is left as it was, as on removal); with no block
@@ -833,12 +838,24 @@ async function updateSubnetInPlace(
         );
       }
     }
-    if (wantsDns64On && !blockless) await applyDns64(true);
-    if (wantsAssignOn && !blockless) await applyAssignIpv6(true);
-    if (restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa) {
-      context?.markUnsettled?.('PrivateDnsNameOptionsOnLaunch');
-      await this.writeSubnetAttribute(physicalId, 'EnableResourceNameDnsAAAARecordOnLaunch', true);
-    }
+    const turnOn = async (): Promise<void> => {
+      if (wantsDns64On && !blockless) await applyDns64(true);
+      if (wantsAssignOn && !blockless) await applyAssignIpv6(true);
+      if (restore.has('EnableResourceNameDnsAAAARecordOnLaunch') || resendAaaa) {
+        context?.markUnsettled?.('PrivateDnsNameOptionsOnLaunch');
+        await this.writeSubnetAttribute(
+          physicalId,
+          'EnableResourceNameDnsAAAARecordOnLaunch',
+          true
+        );
+      }
+    };
+    // go-to-k/cdkd#8837: the end of the IPv6 block swap above: what it turned
+    // off goes back on once the new block is attached, every one of them past
+    // the deadline too (a stopped read-back of one must not skip the next).
+    await (restore.size > 0 ? continueAfterDeadline(turnOn) : turnOn());
+    // The swap is whole: stop here, before the unrelated writes below.
+    if (swapped) throwIfDeadlineExpired();
     await applyPrivateDns('rest', blockless);
 
     // Update tags (diff add/remove against previousProperties)

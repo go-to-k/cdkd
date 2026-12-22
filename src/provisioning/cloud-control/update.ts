@@ -80,7 +80,7 @@ import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
-import { runUpdateSteps } from './elb-classic-policy-detach.js';
+import { runUpdateSteps } from './update-steps.js';
 import { applySegmentTags, SEGMENT_TYPE } from './segment-tags.js';
 import { applyOmicsWorkflowUpdate, OMICS_WORKFLOW_FIELDS, serviceStepWholeKeys as whole } from './omics-workflow-update.js'; // prettier-ignore
 import { confirmNatClear } from './nat-clear.js';

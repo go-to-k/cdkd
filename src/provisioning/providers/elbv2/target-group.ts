@@ -57,6 +57,7 @@ import {
 } from './shared.js';
 import {
   continueAfterDeadline,
+  runSwap,
   throwIfDeadlineExpired,
 } from '../../../deployment/resource-deadline.js';
 
@@ -218,7 +219,10 @@ export async function createTargetGroup(
       if (targets.length > 0) {
         await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targets);
         await this.getClient().send(
-          new RegisterTargetsCommand({ TargetGroupArn: tgArn, Targets: targets })
+          new RegisterTargetsCommand({
+            TargetGroupArn: tgArn,
+            Targets: targets,
+          })
         );
         this.logger.debug(`Registered ${targets.length} target(s) for ${logicalId}`);
       }
@@ -505,7 +509,10 @@ export async function updateTargetGroup(
     const sendDeregister = async (targets: TargetDescription[]): Promise<void> => {
       if (targets.length === 0) return;
       await this.getClient().send(
-        new DeregisterTargetsCommand({ TargetGroupArn: physicalId, Targets: targets })
+        new DeregisterTargetsCommand({
+          TargetGroupArn: physicalId,
+          Targets: targets,
+        })
       );
       this.logger.debug(`Deregistered ${targets.length} target(s) for ${logicalId}`);
     };
@@ -514,34 +521,46 @@ export async function updateTargetGroup(
     if (targetsToRegister.length > 0) {
       await this.waitForLambdaTargetsActive(logicalId, properties['TargetType'], targetsToRegister);
     }
-    // go-to-k/cdkd#8837: checked once before the early deregister; its
-    // put-back below finishes past the deadline.
-    if (deregisterFirst.length > 0) throwIfDeadlineExpired();
-    await sendDeregister(deregisterFirst);
-    if (targetsToRegister.length > 0) {
-      try {
-        await this.getClient().send(
-          new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: targetsToRegister })
-        );
-      } catch (registerError) {
-        if (deregisterFirst.length === 0) throw registerError;
-        // The early deregister already took those targets down: put them back.
-        try {
-          await continueAfterDeadline(() =>
-            this.getClient().send(
-              new RegisterTargetsCommand({ TargetGroupArn: physicalId, Targets: deregisterFirst })
-            )
-          );
-        } catch (reRegisterError) {
-          throw new Error(
-            `${deregisterFirst.length} target(s) were deregistered to change their QuicServerId and ` +
-              `could not be registered again; register them with their previous QuicServerId`,
-            { cause: new AggregateError([registerError, reRegisterError]) }
-          );
-        }
-        throw registerError;
-      }
+    const register = async (): Promise<void> => {
+      if (targetsToRegister.length === 0) return;
+      await this.getClient().send(
+        new RegisterTargetsCommand({
+          TargetGroupArn: physicalId,
+          Targets: targetsToRegister,
+        })
+      );
       this.logger.debug(`Registered ${targetsToRegister.length} target(s) for ${logicalId}`);
+    };
+    if (deregisterFirst.length === 0) {
+      throwIfDeadlineExpired();
+      await register();
+    } else {
+      // go-to-k/cdkd#8837: the early deregister and the register that
+      // follows it run as one swap; a failed register puts the targets back.
+      await runSwap({
+        what: `TargetGroup ${logicalId} QuicServerId change`,
+        first: async (accepted) => {
+          await sendDeregister(deregisterFirst);
+          accepted();
+        },
+        second: register,
+        recover: async (registerError) => {
+          try {
+            await this.getClient().send(
+              new RegisterTargetsCommand({
+                TargetGroupArn: physicalId,
+                Targets: deregisterFirst,
+              })
+            );
+          } catch (reRegisterError) {
+            throw new Error(
+              `${deregisterFirst.length} target(s) were deregistered to change their QuicServerId and ` +
+                `could not be registered again; register them with their previous QuicServerId`,
+              { cause: new AggregateError([registerError, reRegisterError]) }
+            );
+          }
+        },
+      });
     }
     await sendDeregister(deregisterAfter);
 

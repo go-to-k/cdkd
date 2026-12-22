@@ -23,6 +23,7 @@ import {
 import {
   enclosingDeadlineRemainingMs,
   isResourceDeadlineStop,
+  runSwap,
   throwIfDeadlineExpired,
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
@@ -554,57 +555,84 @@ export async function applyBackupReplication(
   }
   const wait = process.env['CDKD_NO_WAIT'] !== 'true';
   const live = liveBackupReplicationRegions(instance);
-  for (const region of live) {
-    this.logger.debug(safeMsg`Stopping automated backup replication of ${logicalId} to ${region}`);
-    throwIfDeadlineExpired();
-    await sendReplicationCall.call(this, logicalId, physicalId, region, (client) =>
-      client.send(
-        new StopDBInstanceAutomatedBackupsReplicationCommand({ SourceDBInstanceArn: arn })
-      )
-    );
-  }
-  if (live.length > 0 && (wait || plan.start !== undefined)) {
-    await this.waitForInstanceState(
-      logicalId,
-      physicalId,
-      (current) =>
-        current.DBInstanceStatus === 'available' &&
-        liveBackupReplicationRegions(current).length === 0,
-      'automated backup replication stop'
-    );
-  }
-  const start = plan.start;
-  if (start === undefined) return;
-  this.logger.debug(
-    safeMsg`Starting automated backup replication of ${logicalId} to ${start.region}`
-  );
-  try {
-    await sendReplicationCall.call(this, logicalId, physicalId, start.region, (client) =>
-      client.send(
-        new StartDBInstanceAutomatedBackupsReplicationCommand({
-          SourceDBInstanceArn: arn,
-          ...(start.retention !== undefined && { BackupRetentionPeriod: start.retention }),
-          ...(start.kmsKeyId !== undefined && { KmsKeyId: start.kmsKeyId }),
-        })
-      )
-    );
-  } catch (error) {
-    // As CloudFormation's handler appends to this refusal.
-    if (error instanceof Error && error.message.includes(REPLICATION_KMS_KEY_ERROR)) {
-      error.message = `${error.message} Provide a valid value for the AutomaticBackupReplicationKmsKeyId property.`;
+  const stopAll = async (accepted?: () => void): Promise<void> => {
+    for (const region of live) {
+      this.logger.debug(
+        safeMsg`Stopping automated backup replication of ${logicalId} to ${region}`
+      );
+      throwIfDeadlineExpired();
+      await sendReplicationCall.call(this, logicalId, physicalId, region, (client) =>
+        client.send(
+          new StopDBInstanceAutomatedBackupsReplicationCommand({ SourceDBInstanceArn: arn })
+        )
+      );
+      accepted?.();
     }
-    throw error;
+  };
+  const settleStops = async (): Promise<void> => {
+    if (live.length > 0 && (wait || plan.start !== undefined)) {
+      await this.waitForInstanceState(
+        logicalId,
+        physicalId,
+        (current) =>
+          current.DBInstanceStatus === 'available' &&
+          liveBackupReplicationRegions(current).length === 0,
+        'automated backup replication stop'
+      );
+    }
+  };
+  const start = plan.start;
+  if (start === undefined) {
+    await stopAll();
+    return settleStops();
   }
-  if (wait) {
-    await this.waitForInstanceState(
-      logicalId,
-      physicalId,
-      (current) =>
-        current.DBInstanceStatus === 'available' &&
-        liveBackupReplicationRegions(current).includes(start.region),
-      'automated backup replication start'
+  const startReplication = async (): Promise<void> => {
+    this.logger.debug(
+      safeMsg`Starting automated backup replication of ${logicalId} to ${start.region}`
     );
+    try {
+      await sendReplicationCall.call(this, logicalId, physicalId, start.region, (client) =>
+        client.send(
+          new StartDBInstanceAutomatedBackupsReplicationCommand({
+            SourceDBInstanceArn: arn,
+            ...(start.retention !== undefined && { BackupRetentionPeriod: start.retention }),
+            ...(start.kmsKeyId !== undefined && { KmsKeyId: start.kmsKeyId }),
+          })
+        )
+      );
+    } catch (error) {
+      // As CloudFormation's handler appends to this refusal.
+      if (error instanceof Error && error.message.includes(REPLICATION_KMS_KEY_ERROR)) {
+        error.message = `${error.message} Provide a valid value for the AutomaticBackupReplicationKmsKeyId property.`;
+      }
+      throw error;
+    }
+    if (wait) {
+      await this.waitForInstanceState(
+        logicalId,
+        physicalId,
+        (current) =>
+          current.DBInstanceStatus === 'available' &&
+          liveBackupReplicationRegions(current).includes(start.region),
+        'automated backup replication start'
+      );
+    }
+  };
+  if (live.length === 0) {
+    throwIfDeadlineExpired();
+    return startReplication();
   }
+  // go-to-k/cdkd#8837: the instance replicates nowhere between the stop and
+  // the start (a region move or a same-region retention or key change), so
+  // once a stop went out, its settle wait and the start run to their end.
+  await runSwap({
+    what: `automated backup replication change of ${logicalId}`,
+    first: stopAll,
+    second: async () => {
+      await settleStops();
+      await startReplication();
+    },
+  });
 }
 
 /** The faults CloudFormation's read soft-fails (`DESCRIBE_AUTOMATED_BACKUPS_SOFTFAIL_ERROR_RULE_SET`). */

@@ -28,10 +28,12 @@
    restore) runs under `continueAfterDeadline`. SleepStops = FALSE is main
    before #8837 (the provider loop polls on behind the reported timeout);
    KeepGoing = FALSE is the stop applied to the cleanup too, which then
-   abandons a remnant. A change an operation makes for itself and undoes
-   after (a detach re-attached, a disable re-enabled) is checked once before
-   the change and restored under `continueAfterDeadline`; RestoreKeepGoing =
-   FALSE is the restore stopped at the deadline, which strands the change.
+   abandons a remnant. A two-half change whose midpoint is worse than
+   either end (a detach then an attach, a disable then an enable) runs
+   through `runSwap`: checked once before the first half, then the second
+   half (or, on a failure, the restore) runs past the deadline; the pair
+   below models both as "restored". RestoreKeepGoing = FALSE is that half
+   stopped at the deadline, which strands the change.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/retry.ts
@@ -217,8 +219,8 @@ PairChange ==
   /\ pair' = IF timedOut THEN "skipped" ELSE "changed"
   /\ UNCHANGED <<oldVars, poll, pollBudget, pollSendsAfterTimeout, cleanup, cleanupBudget>>
 
-\* The restore of a change made: under `continueAfterDeadline` (RestoreKeepGoing)
-\* it is sent whenever it comes.
+\* The second half (or restore) of a change made: under `runSwap`
+\* (RestoreKeepGoing) it is sent whenever it comes.
 PairRestore ==
   /\ pair = "changed"
   /\ pair' = IF timedOut /\ ~RestoreKeepGoing THEN "stranded" ELSE "restored"

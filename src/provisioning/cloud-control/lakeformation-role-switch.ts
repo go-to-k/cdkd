@@ -9,10 +9,7 @@ import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
-import {
-  continueAfterDeadline,
-  throwIfDeadlineExpired,
-} from '../../deployment/resource-deadline.js';
+import { runSwap } from '../../deployment/resource-deadline.js';
 import type { IdLogSink } from './id-log.js';
 import { maskCallerIdentity } from './caller-identity.js';
 
@@ -177,23 +174,34 @@ export async function switchLakeFormationOffServiceLinkedRole(
   log.info(
     `${logicalId}: the Lake Formation location moves off the service-linked role, which Lake Formation's UpdateResource refuses; deregistering and registering it with its own role, as CloudFormation does`
   );
-  // go-to-k/cdkd#8837: checked once before the deregister; its restore below
-  // finishes past the deadline.
-  throwIfDeadlineExpired();
-  await runCcOperation(provider, 'DELETE', logicalId, resourceType, () =>
-    provider.cloudControlClient.send(
-      new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
-    )
-  );
-  // No IAM propagation wait before the register: a role created moments
-  // earlier in the same deploy registers at once (measured: RegisterResource
-  // right after CreateRole, and through Cloud Control's create, 6 of 6).
-  try {
-    return await createRegistration(provider, logicalId, resourceType, properties);
-  } catch (registerError) {
+  // go-to-k/cdkd#8837: the location is unregistered between the deregister
+  // and the register; once the deregister went out, its wait, the register
+  // and, on a failure, the restore below all run to their end.
+  let event: ProgressEvent | undefined;
+  await runSwap({
+    what: `Lake Formation location ${logicalId} role switch`,
+    first: async (accepted) => {
+      await runCcOperation(
+        provider,
+        'DELETE',
+        logicalId,
+        resourceType,
+        () =>
+          provider.cloudControlClient.send(
+            new DeleteResourceCommand({ TypeName: resourceType, Identifier: physicalId })
+          ),
+        accepted
+      );
+    },
+    // No IAM propagation wait before the register: a role created moments
+    // earlier in the same deploy registers at once (measured: RegisterResource
+    // right after CreateRole, and through Cloud Control's create, 6 of 6).
+    second: async () => {
+      event = await createRegistration(provider, logicalId, resourceType, properties);
+    },
     // The location is deregistered now. Put the service-linked registration
     // back, so the record (and a rollback replay) still describes AWS.
-    await continueAfterDeadline(async () => {
+    recover: async (registerError) => {
       try {
         await createRegistration(
           provider,
@@ -217,16 +225,17 @@ export async function switchLakeFormationOffServiceLinkedRole(
             resourceType,
             logicalId,
             physicalId,
-            registerError instanceof Error ? registerError : undefined
+            // The last failure, the one that left the location as it is now.
+            restoreError instanceof Error ? restoreError : undefined
           )
         );
       }
-    });
-    log.warn(
-      `${logicalId}: registering the Lake Formation location with its own role failed; cdkd registered it back with the service-linked role`
-    );
-    throw registerError;
-  }
+      log.warn(
+        `${logicalId}: registering the Lake Formation location with its own role failed; cdkd registered it back with the service-linked role`
+      );
+    },
+  });
+  return event;
 }
 
 async function runCcOperation(
@@ -234,9 +243,11 @@ async function runCcOperation(
   operation: 'CREATE' | 'DELETE',
   logicalId: string,
   resourceType: string,
-  start: () => Promise<{ ProgressEvent?: ProgressEvent | undefined }>
+  start: () => Promise<{ ProgressEvent?: ProgressEvent | undefined }>,
+  accepted?: () => void
 ): Promise<ProgressEvent> {
   const response = await start();
+  accepted?.();
   const token = response.ProgressEvent?.RequestToken;
   if (token === undefined || token === '') {
     throw new ProvisioningError(

@@ -37,6 +37,7 @@ import {
 import { createMaskedLogSinks } from '../../masked-retry-logger.js';
 import { waitForProxyTargetsAvailable } from './settle-wait.js';
 import { connectionPoolConfigForUpdate } from './pool-config.js';
+import { runSwap } from '../../../deployment/resource-deadline.js';
 
 /**
  * In-place update support: target add/remove (DBClusterIdentifiers /
@@ -395,7 +396,8 @@ export async function update(
     prev.lists.DBInstanceIdentifiers
   );
 
-  if (clustersToRemove.length > 0 || instancesToRemove.length > 0) {
+  const deregister = async (): Promise<void> => {
+    if (clustersToRemove.length === 0 && instancesToRemove.length === 0) return;
     this.logger.debug(
       mask(
         `Deregistering targets from ${dbProxyName}/${targetGroupName}: ` +
@@ -426,9 +428,9 @@ export async function update(
         );
       }
     }
-  }
-
-  if (clustersToAdd.length > 0 || instancesToAdd.length > 0) {
+  };
+  const register = async (): Promise<void> => {
+    if (clustersToAdd.length === 0 && instancesToAdd.length === 0) return;
     this.logger.debug(
       mask(
         `Registering targets to ${dbProxyName}/${targetGroupName}: ` +
@@ -468,7 +470,14 @@ export async function update(
           mask
         )
     );
-  }
+  };
+  // go-to-k/cdkd#8837: the proxy has no target between the two calls, so
+  // once the deregister went out the register runs to its end (runSwap).
+  await runSwap({
+    what: `DBProxyTargetGroup ${logicalId} target change`,
+    first: deregister,
+    second: register,
+  });
 
   // 3. Tags diff, addressed by the physicalId (the TargetGroupArn).
   const tagsToRemove = tagPlan.remove;

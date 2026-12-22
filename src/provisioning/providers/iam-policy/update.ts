@@ -23,10 +23,7 @@ import {
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
-import {
-  continueAfterDeadline,
-  throwIfDeadlineExpired,
-} from '../../../deployment/resource-deadline.js';
+import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Update an IAM inline policy
@@ -376,49 +373,47 @@ export async function update(
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
         const respell = held.has(name.toLowerCase()) ? respelled : [];
-        // go-to-k/cdkd#8837: the deadline is checked once, before the first
-        // remove; a stop between two would leave the policy absent with no
-        // put to restore it, so the removes then run to the put.
-        if (respell.length > 0) throwIfDeadlineExpired();
-        await continueAfterDeadline(async () => {
-          for (const policyName of respell) {
-            try {
-              await remove(name, policyName);
-            } catch (error) {
-              if (!(error instanceof NoSuchEntityException)) throw error;
-            }
-            log.debug(
-              `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
-            );
-          }
-        });
-        try {
-          // go-to-k/cdkd#8837: inside the `try`, so a deadline that stops the
-          // put after a respelled copy was removed still puts that copy back.
+        if (respell.length === 0) {
           throwIfDeadlineExpired();
           await put(name, newPolicyName);
-        } catch (error) {
-          // One spelling is put back (IAM holds one policy for all of them),
-          // and only a recorded document that is what AWS held: a
-          // `{{resolve:` reference or a mask kept in state is not.
-          const restoreName = respell[0];
-          if (restoreName !== undefined) {
-            let restored = false;
-            if (previousDoc !== undefined && !holdsSecretDerivedEntry(recordedDocument)) {
-              try {
-                await continueAfterDeadline(() => put(name, restoreName, previousDoc));
-                restored = true;
-              } catch {
-                // warned below
+        } else {
+          // go-to-k/cdkd#8837: the policy is absent between the removes and
+          // the put; once a remove went out, the put follows, or the old
+          // spelling is put back.
+          await runSwap({
+            what: `IAM policy ${logicalId} respell on ${kind} ${name}`,
+            first: async (accepted) => {
+              for (const policyName of respell) {
+                try {
+                  await remove(name, policyName);
+                  accepted();
+                } catch (error) {
+                  if (!(error instanceof NoSuchEntityException)) throw error;
+                }
+                log.debug(
+                  `Deleted inline policy ${v(policyName)} from ${kind} ${v(name)} before putting it as ${v(newPolicyName)}`
+                );
               }
-            }
-            if (!restored) {
+            },
+            second: () => put(name, newPolicyName),
+            // One spelling is put back (IAM holds one policy for all of them),
+            // and only a recorded document that is what AWS held: a
+            // `{{resolve:` reference or a mask kept in state is not.
+            recover: async () => {
+              const restoreName = respell[0]!;
+              if (previousDoc !== undefined && !holdsSecretDerivedEntry(recordedDocument)) {
+                try {
+                  await put(name, restoreName, previousDoc);
+                  return;
+                } catch {
+                  // warned below
+                }
+              }
               log.warn(
-                `Could not put inline policy ${v(restoreName)} back on ${kind} ${v(name)} after its re-put as ${v(newPolicyName)} failed; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
+                `Could not put inline policy ${v(restoreName)} back on ${kind} ${v(name)} after its respelling as ${v(newPolicyName)} did not finish; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
               );
-            }
-          }
-          throw error;
+            },
+          });
         }
         log.debug(`Attached inline policy ${v(newPolicyName)} to ${kind} ${v(name)}`);
       }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vite-plus/test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative, sep } from 'node:path';
+import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 
 /**
  * go-to-k/cdkd#8837: once the per-resource deadline (`--resource-timeout`)
@@ -252,17 +253,17 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
  */
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
+  'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
   'src/provisioning/cloud-control/model-dependent-deletes.ts': { count: 1, reason: "a read (readLive), not a write" },
   'src/provisioning/providers/apigateway/method.ts': { count: 2, reason: "replaces a prior attempt's leftover, then re-sends the same put" },
   'src/provisioning/providers/apigateway/resource-deployment.ts': { count: 1, reason: "retries the same delete after a canary detach" },
-  'src/provisioning/providers/asg/delete.ts': { count: 1, reason: "scales in, then retries the refused delete" },
-  'src/provisioning/providers/asg/update-lists.ts': { count: 3, reason: "forward swap: detaches removed members, attaches added ones" },
+  'src/provisioning/providers/asg/delete.ts': { count: 2, reason: "scales in, then retries the refused delete; reEnableLaunchedInstance is the compensation's reEnable callback (run keep-going)" },
   'src/provisioning/providers/cloudtrail/tags.ts': { count: 1, reason: "forward tag diff: removes dropped keys, adds desired ones" },
   'src/provisioning/providers/cloudtrail/update.ts': { count: 1, reason: "Stop and Start are alternate branches applying the desired IsLogging" },
-  'src/provisioning/providers/dynamodb-table/kinesis.ts': { count: 1, reason: "forward swap: disables the old stream, enables the desired one" },
-  'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: "re-sends a refused detach; the swap recovery runs keep-going" },
+  'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: "re-sends a refused detach inside the swap's own wait" },
   'src/provisioning/providers/ec2/igw-eip.ts': { count: 1, reason: "retries the same release after the disassociation" },
-  'src/provisioning/providers/ec2/instance-lifecycle.ts': { count: 1, reason: "remove and associate are alternate branches applying the desired profile" },
+  'src/provisioning/providers/ec2/instance-apply.ts': { count: 2, reason: "the stop/start runs its own phase-aware recovery: the start keeps going; an instance still stopping cannot be started, and is warned" },
+  'src/provisioning/providers/ec2/instance-lifecycle.ts': { count: 2, reason: "remove and associate are alternate branches applying the desired profile; the compensation's reEnable callback (run keep-going)" },
   'src/provisioning/providers/ecs/service-update.ts': { count: 1, reason: "resends the same update with forceNewDeployment" },
   'src/provisioning/providers/efs/file-system.ts': { count: 1, reason: "retries the same delete after the replication teardown" },
   'src/provisioning/providers/elbv2/attributes.ts': { count: 1, reason: "forward tag diff" },
@@ -271,13 +272,11 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/fsx-filesystem/aliases.ts': { count: 1, reason: "forward alias delta: removes dropped, adds desired" },
   'src/provisioning/providers/glue/crawler.ts': { count: 4, reason: "stops the running crawler, then retries the same update or delete" },
   'src/provisioning/providers/iam-user-group/user-create.ts': { count: 1, reason: "sets an adopted user's login profile to the declared one" },
-  'src/provisioning/providers/kinesis/update.ts': { count: 2, reason: "the key swap runs keep-going; alone, Start applies the desired key; forward metric delta" },
+  'src/provisioning/providers/kinesis/update.ts': { count: 1, reason: "forward metric delta: disables removed metrics, enables added ones" },
   'src/provisioning/providers/lambda-event-invoke-config-provider.ts': { count: 2, reason: "fallback writes of the desired config after a refusal" },
   'src/provisioning/providers/lambda-function/update.ts': { count: 1, reason: "resends the same update once the function is Active" },
   'src/provisioning/providers/logs-loggroup/delete.ts': { count: 1, reason: "deletes again a log group late Lambda logs re-created" },
   'src/provisioning/providers/pipes/update.ts': { count: 1, reason: "resends the update without a refused restored key" },
-  'src/provisioning/providers/rds-dbproxy-targetgroup/update.ts': { count: 1, reason: "forward target delta: deregisters removed, registers added" },
-  'src/provisioning/providers/rds/calls.ts': { count: 1, reason: "the start applies the desired replication, not the pre-update one" },
   'src/provisioning/providers/route53/record-set-group.ts': { count: 2, reason: "retries the same delete (zone settle, per-record split)" },
   'src/provisioning/providers/route53/record-set.ts': { count: 2, reason: "retries the same delete (zone settle, live record values)" },
   'src/provisioning/providers/s3-bucket/apply-core.ts': { count: 1, reason: "converges an existing metadata configuration to the desired one" },
@@ -385,18 +384,33 @@ const UNSTOPPED_WITH_RETRY: Record<string, { count: number; reason: string }> = 
  * write check skips everything such a wrap covers, so a count change needs a
  * review of what the new wrap holds: a forward write inside it goes unchecked.
  */
+/**
+ * `runSwap` calls by file: a two-half change whose midpoint is worse than
+ * either end. Its halves run on past the deadline once the first is
+ * accepted, so the write check skips them: a count change needs a review of
+ * what the new swap holds.
+ */
+const SWAPS: Record<string, { count: number; reason: string }> = {
+  'src/provisioning/cloud-control/lakeformation-role-switch.ts': { count: 1, reason: 'deregisters, then registers the location off the service-linked role' },
+  'src/provisioning/cloud-control/update-steps.ts': { count: 1, reason: 'detaches the Classic ELB policies, then sends the update' },
+  'src/provisioning/providers/asg/update-lists.ts': { count: 4, reason: 'detaches, then attaches load balancers, target groups, traffic sources; disables, then enables metrics' },
+  'src/provisioning/providers/dynamodb-table/kinesis.ts': { count: 1, reason: 'disables the old stream destination, then enables the new one' },
+  'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: 'detaches the old gateway, then attaches the new one' },
+  'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, reason: 'clears the blockers and the IPv6 block, then associates the new block' },
+  'src/provisioning/providers/elbv2/target-group.ts': { count: 1, reason: 'deregisters targets changing QuicServerId, then registers them' },
+  'src/provisioning/providers/glue/trigger.ts': { count: 1, reason: 'stops the trigger, then updates and starts it' },
+  'src/provisioning/providers/iam-policy/update.ts': { count: 1, reason: 'removes the old policy spelling, then puts the new one' },
+  'src/provisioning/providers/kinesis/update.ts': { count: 1, reason: "stops the old key's encryption, then starts the new key" },
+  'src/provisioning/providers/rds-dbproxy-targetgroup/update.ts': { count: 1, reason: 'deregisters the old proxy target, then registers the new one' },
+  'src/provisioning/providers/rds/calls.ts': { count: 1, reason: 'stops the backup replication, then starts it in the desired region' },
+};
+
 const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/asg/instance-refresh.ts': { count: 1, reason: "cancels this process's own instance refresh, from every caller" },
-  'src/provisioning/providers/asg/update-lists.ts': { count: 1, reason: 'enables the desired metrics again once a Disable went out' },
   'src/provisioning/providers/ec2/instance-ssm.ts': { count: 1, reason: "a terminated instance's SSM association cleanup" },
-  'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, reason: 'puts back the subnet attributes this run cleared' },
-  'src/provisioning/cloud-control/elb-classic-policy-detach.ts': { count: 2, reason: 'finishes the detach it started; re-attaches the listener policies after the update' },
-  'src/provisioning/cloud-control/lakeformation-role-switch.ts': { count: 1, reason: 're-registers the location on the service-linked role after a failed switch' },
-  'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: "a failed gateway swap's recovery (re-attaches the old gateway)" },
+  'src/provisioning/cloud-control/elb-classic-policy-detach.ts': { count: 3, reason: 'finishes the detach it started; puts back what a failed prepare detached; re-attaches the listener policies after the update' },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 2, reason: 'starts again the instance this update stopped, on success and on failure' },
-  'src/provisioning/providers/glue/trigger.ts': { count: 1, reason: 'starts again the trigger this update stopped' },
   'src/provisioning/providers/lambda-alias-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
-  'src/provisioning/providers/kinesis/update.ts': { count: 1, reason: "a key change's start of the new key once the old key's encryption stopped" },
   'src/provisioning/providers/iam-role/update.ts': { count: 1, reason: 'the inline policy restore after a failed re-put' },
   'src/provisioning/providers/iam-user-group/user-update.ts': { count: 1, reason: 'the inline policy restore after a failed re-put' },
   'src/provisioning/cloud-control/copied-nested-tags.ts': { count: 1, reason: "a failed create's remnant delete" },
@@ -421,13 +435,13 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/ec2/igw-eip.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/ec2/instance-create.ts': { count: 3, reason: "a failed launch's terminate and its wait (a held volume), and its SSM association delete" },
   'src/provisioning/providers/ec2/security-group.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
-  'src/provisioning/providers/ec2/subnet.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
+  'src/provisioning/providers/ec2/subnet.ts': { count: 2, reason: "a failed create's cleanup (#2169); turns back on the attributes an IPv6 swap cleared" },
   'src/provisioning/providers/ec2/vpc.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/ecs/service-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/efs/file-system-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/elbv2/listener.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/elbv2/load-balancer.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
-  'src/provisioning/providers/elbv2/target-group.ts': { count: 2, reason: "a failed create's cleanup (#2169); puts back the targets a QUIC update deregistered" },
+  'src/provisioning/providers/elbv2/target-group.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/emr-cluster/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/emr-instance-group-config-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/eventbridge-archive-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
@@ -438,7 +452,6 @@ const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/iam-instance-profile-provider.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/iam-managed-policy/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/iam-policy/create.ts': { count: 1, reason: "detaches a failed create's policy from the principals it reached" },
-  'src/provisioning/providers/iam-policy/update.ts': { count: 2, reason: 'runs every respell removal once started; puts the old spelling back after its re-put failed' },
   'src/provisioning/providers/iam-role/create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
   'src/provisioning/providers/iam-user-group/group.ts': { count: 2, reason: "a failed create's cleanup (#2169); the inline policy restore after a failed re-put" },
   'src/provisioning/providers/iam-user-group/user-create.ts': { count: 1, reason: "a failed create's cleanup (#2169)" },
@@ -534,12 +547,20 @@ function loopBody(text: string, m: RegExpMatchArray & { index: number }): { open
   return { open, body: statementAt(text, open) };
 }
 
-/** `[start, end)` of every `continueAfterDeadline(...)` argument list in `body`. */
-function keepGoingRanges(body: string): Array<[number, number]> {
-  return [...body.matchAll(/\bcontinueAfterDeadline\(/g)].map((m) => {
+/** `[start, end)` of every `<name>(...)` argument list in `body`. */
+function argumentRanges(body: string, name: RegExp): Array<[number, number]> {
+  return [...body.matchAll(name)].map((m) => {
     const open = m.index + m[0].length - 1;
     return [open, open + argumentText(body, open).length];
   });
+}
+
+/** Every `runSwap(...)` argument list: a two-half change run whole. */
+const swapRanges = (body: string): Array<[number, number]> => argumentRanges(body, /\brunSwap\(/g);
+
+/** `[start, end)` of every keep-going argument list: `continueAfterDeadline(...)` and `runSwap(...)`. */
+function keepGoingRanges(body: string): Array<[number, number]> {
+  return [...argumentRanges(body, /\bcontinueAfterDeadline\(/g), ...swapRanges(body)];
 }
 
 const inRanges = (at: number, ranges: Array<[number, number]>): boolean =>
@@ -654,7 +675,7 @@ interface FileScan {
 
 /** A callback name that reads as an AWS call sending a change. */
 const WRITE_CALLBACK =
-  /^(send|resend|call|op|operation|attempt|write|put|remove|delete|create|update|modify|apply|attach|detach|redetach|enable|disable|restore|tag|untag)(?![a-z])/;
+  /^(send|resend|call|op|operation|attempt|write|put|remove|delete|create|update|modify|apply|attach|detach|redetach|enable|disable|restore|tag|untag|putBack|re(?:[Aa]ttach|[Aa]ssociate|[Ee]nable|[Rr]egister|[Ss]tart))(?![a-z])/;
 
 /**
  * Every async callback a file's types or parameters declare
@@ -791,6 +812,71 @@ function externalWriters(texts: string[]): Map<string, Set<string>> {
   return external;
 }
 
+/**
+ * Whether a function `file` defines is called from another file: a `this:`
+ * function as `this.<name>(` from a file running as the same type, an
+ * exported one as `<name>(` from a file importing it (a class method of the
+ * same name forwarding to it is no caller). Such a call runs outside this
+ * file's keep-going scopes.
+ */
+type CallIndex = { thisCalls: Map<string, string[]>; importCalls: Map<string, string[]>; types: Map<string, Set<string>> };
+
+function callIndex(texts: Map<string, string>): CallIndex {
+  const index: CallIndex = { thisCalls: new Map(), importCalls: new Map(), types: new Map() };
+  const add = (map: Map<string, string[]>, name: string, file: string): void => {
+    const files = map.get(name) ?? [];
+    if (!files.includes(file)) files.push(file);
+    map.set(name, files);
+  };
+  for (const [file, text] of texts) {
+    index.types.set(file, thisTypes(text));
+    for (const m of text.matchAll(/\bthis\.(\w+)\(/g)) add(index.thisCalls, m[1]!, file);
+    const imported = new Set<string>();
+    for (const m of text.matchAll(/\bimport\s*(?:type\s*)?\{([^}]*)\}/g))
+      for (const n of m[1]!.split(',')) {
+        const local = n.trim().split(/\s+as\s+/).pop()?.trim();
+        if (local) imported.add(local);
+      }
+    for (const name of imported) {
+      for (let at = text.indexOf(`${name}(`); at >= 0; at = text.indexOf(`${name}(`, at + 1)) {
+        if (/[\w$.]/.test(text[at - 1] ?? '')) continue;
+        // `name(args) {` / `name(args): T {` at a line start is a method definition.
+        const lineStart = text.lastIndexOf('\n', at) + 1;
+        const lineEnd = text.indexOf('\n', at);
+        if (
+          /^\s*(?:async\s+)?$/.test(text.slice(lineStart, at)) &&
+          /\)\s*(?::[^;{]*)?\{\s*$/.test(text.slice(at, lineEnd < 0 ? undefined : lineEnd))
+        )
+          continue;
+        add(index.importCalls, name, file);
+        break;
+      }
+    }
+  }
+  return index;
+}
+
+function calledElsewhereOf(file: string, index: CallIndex): (d: Def) => boolean {
+  return (d) =>
+    d.thisType !== undefined
+      ? (index.thisCalls.get(d.name) ?? []).some((f) => f !== file && index.types.get(f)!.has(d.thisType!))
+      : (index.importCalls.get(d.name) ?? []).some((f) => f !== file);
+}
+
+/** Exported functions with no `this:` that write, by name, across `texts`. */
+function exportedFreeWriters(texts: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const text of texts) {
+    if (!/\bexport\s+(?:async\s+)?function\b/.test(text)) continue;
+    const scan = scanFile(text);
+    for (const d of scan.defs) {
+      if (d.thisType !== undefined || !scan.writers.has(d.name)) continue;
+      if (/\bexport\s+(?:async\s+)?function\s*$/.test(text.slice(Math.max(0, d.nameAt - 40), d.nameAt))) out.add(d.name);
+    }
+  }
+  return out;
+}
+
 /** `body` with the bodies of the functions defined inside it blanked. */
 function ownCode(body: string, base: number, defs: Def[]): string {
   const cuts = defs
@@ -846,7 +932,22 @@ function writeIsChecked(body: string, at: number, inLoop: boolean): boolean {
   const prev = awaits.length > 0 ? awaits[awaits.length - 1].index : -1;
   if (prev < 0 && !inLoop) return true;
   if (prev >= 0 && STOPPING_AWAIT.test(prior.slice(prev))) return true;
-  return (prev < 0 ? prior : prior.slice(prev)).includes('throwIfDeadlineExpired(');
+  return withoutClosedCatches(prev < 0 ? prior : prior.slice(prev)).includes('throwIfDeadlineExpired(');
+}
+
+/**
+ * `text` with every `catch` block that closes inside it blanked: a check
+ * there runs only on that failure, never on the path that reaches the write.
+ */
+function withoutClosedCatches(text: string): string {
+  let out = text;
+  for (const c of text.matchAll(/\bcatch\s*(?:\([^)]*\))?\s*\{/g)) {
+    const open = c.index + c[0].length - 1;
+    const block = blockText(text, open);
+    if (open + block.length > text.length || !block.endsWith('}')) continue;
+    out = out.slice(0, open) + block.replace(/[^\n]/g, ' ') + out.slice(open + block.length);
+  }
+  return out;
 }
 
 /**
@@ -854,7 +955,11 @@ function writeIsChecked(body: string, at: number, inLoop: boolean): boolean {
  * plus each function every call of which such a range holds (transitively:
  * called only from such a function), which runs on past the deadline whole.
  */
-function keepGoingScopes(text: string, scan: FileScan): Array<[number, number]> {
+function keepGoingScopes(
+  text: string,
+  scan: FileScan,
+  calledElsewhere?: (d: Def) => boolean
+): Array<[number, number]> {
   const keepGoing = keepGoingRanges(text);
   const callsByName = new Map<string, number[]>();
   for (const c of text.matchAll(/(?<![\w$])(\w+)(?:\.call)?\(/g)) {
@@ -866,6 +971,11 @@ function keepGoingScopes(text: string, scan: FileScan): Array<[number, number]> 
     grew = false;
     for (const d of scan.defs) {
       if (inRanges(d.start, keepGoing)) continue;
+      // A function another file calls runs from there too, outside this file's scopes.
+      const exported = /\bexport\s+(?:default\s+)?(?:async\s+)?function\s*\*?\s*$/.test(
+        text.slice(Math.max(0, d.nameAt - 40), d.nameAt)
+      );
+      if ((exported || d.thisType !== undefined) && calledElsewhere?.(d) === true) continue;
       const calls = (callsByName.get(d.name) ?? []).filter((at) => at !== d.nameAt);
       if (calls.length > 0 && calls.every((at) => inRanges(at, keepGoing))) {
         keepGoing.push([d.start, d.start + d.body.length]);
@@ -900,15 +1010,34 @@ const UNDO_VERBS: Array<[string, string]> = [
  */
 function restoreHalves(
   text: string,
-  external?: Map<string, Set<string>>
+  external?: Map<string, Set<string>>,
+  calledElsewhere?: (d: Def) => boolean,
+  freeWriters?: Set<string>
 ): Array<{ at: number; shape: string; line: string; kept: boolean }> {
   const scan = scanFile(text, external);
-  const keepGoing = keepGoingScopes(text, scan);
+  // An exported writer another file defines, called here by its imported name.
+  const imported = (name: string): boolean =>
+    freeWriters?.has(name) === true && new RegExp(`\\bimport\\s*\\{[^}]*\\b${name}\\b`).test(text);
+  const keepGoing = keepGoingScopes(text, scan, calledElsewhere);
+  const swaps = swapScopes(text, scan);
   const out = new Map<number, { at: number; shape: string; line: string; kept: boolean }>();
   const note = (at: number, shape: string): void => {
     if (out.has(at)) return;
-    out.set(at, { at, shape, line: text.slice(at, at + 70).split('\n')[0]!.trim(), kept: inRanges(at, keepGoing) });
+    // A recognised pair (its take-off sent before it) goes through runSwap.
+    const kept = inRanges(at, shape === 'inverse' ? swaps : keepGoing);
+    out.set(at, { at, shape, line: text.slice(at, at + 70).split('\n')[0]!.trim(), kept });
   };
+  for (const d of scan.defs) {
+    // The pair's halves may sit in closures the function defines (runSwap's
+    // `first` and `second`): read its whole body.
+    const sent = [...d.body.matchAll(COMMAND)].filter((c) => scan.sdkCommands.has(c[1]) && !READ_VERB.test(c[1]));
+    for (const c of sent) {
+      const undo = UNDO_VERBS.find(([off]) => c[1].startsWith(off));
+      if (undo === undefined) continue;
+      const restore = undo[1] + c[1].slice(undo[0].length);
+      for (const r of sent) if (r.index > c.index && r[1] === restore) note(d.start + r.index, 'inverse');
+    }
+  }
   for (const d of scan.defs) {
     const body = ownCode(d.body, d.start, scan.defs);
     for (const t of body.matchAll(/\btry\s*\{/g)) {
@@ -925,20 +1054,13 @@ function restoreHalves(
         after = handler + block.length;
       }
     }
-    const sent = [...body.matchAll(COMMAND)].filter((c) => scan.sdkCommands.has(c[1]) && !READ_VERB.test(c[1]));
-    for (const c of sent) {
-      const undo = UNDO_VERBS.find(([off]) => c[1].startsWith(off));
-      if (undo === undefined) continue;
-      const restore = undo[1] + c[1].slice(undo[0].length);
-      for (const r of sent) if (r.index > c.index && r[1] === restore) note(d.start + r.index, 'inverse');
-    }
-    for (const w of body.matchAll(/(?<![\w$])(?:[\w$]+\??\.)*((?:re(?:attach|associate|enable|register|detach|start)|restore|putBack)\w*)\(/g)) {
+    for (const w of body.matchAll(RESTORE_NAME)) {
       const at = d.start + w.index;
       if (scan.defNames.has(at + w[0].length - w[1].length - 1)) continue;
       // A restore whose own body is one keep-going scope keeps going from any caller.
       const own = scan.defs.filter((c) => c.name === w[1]);
       const wholeKeepGoing = own.length > 0 && own.every((c) => /^\s*(?:\{\s*(?:return|await)\s+)?continueAfterDeadline\(/.test(c.body));
-      if (scan.writers.has(w[1]) || scan.external.has(w[1]) || scan.callbacks.has(w[1]) || wholeKeepGoing) {
+      if (scan.writers.has(w[1]) || scan.external.has(w[1]) || scan.callbacks.has(w[1]) || imported(w[1]) || wholeKeepGoing) {
         note(at, 'named');
         if (wholeKeepGoing) out.get(at)!.kept = true;
       }
@@ -947,14 +1069,43 @@ function restoreHalves(
   return [...out.values()].sort((a, b) => a.at - b.at);
 }
 
+/** A call of a function named as a restore (`reattach`, `reEnable...`, `restore...`, `putBack...`), any case. */
+const RESTORE_NAME =
+  /(?<![\w$])(?:[\w$]+\??\.)*((?:re(?:[Aa]ttach|[Aa]ssociate|[Ee]nable|[Rr]egister|[Dd]etach|[Ss]tart)|[Rr]estore|[Pp]utBack)\w*)\(/g;
+
+/**
+ * Each `runSwap(...)` argument list, plus each function the file defines that
+ * such a list names (calls, or passes as `first: stopAll`), to a fixpoint:
+ * where a pair's halves run as one swap.
+ */
+function swapScopes(text: string, scan: FileScan): Array<[number, number]> {
+  const ranges = swapRanges(text);
+  if (ranges.length === 0) return ranges;
+  const added = new Set<Def>();
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const d of scan.defs) {
+      if (added.has(d) || inRanges(d.start, ranges)) continue;
+      const refs = [...text.matchAll(new RegExp(`(?<![\\w$])${d.name}\\b`, 'g'))].filter((m) => m.index !== d.nameAt);
+      if (refs.some((m) => inRanges(m.index, ranges))) {
+        added.add(d);
+        ranges.push([d.start, d.start + d.body.length]);
+        grew = true;
+      }
+    }
+  }
+  return ranges;
+}
+
 /** Unchecked write offsets of a file (absolute), and what the scan saw. */
 function uncheckedWrites(
   text: string,
   seen?: { loops: Record<string, number>; shapes: Record<string, number> },
-  external?: Map<string, Set<string>>
+  external?: Map<string, Set<string>>,
+  calledElsewhere?: (d: Def) => boolean
 ): number[] {
   const scan = scanFile(text, external);
-  const keepGoing = keepGoingScopes(text, scan);
+  const keepGoing = keepGoingScopes(text, scan, calledElsewhere);
   const bad = new Set<number>();
 
   const loopBodies: string[] = [];
@@ -1018,7 +1169,7 @@ function uncheckedWrites(
 const asCounts = (table: Record<string, { count: number }>): Record<string, number> =>
   Object.fromEntries(Object.entries(table).map(([k, v]) => [k, v.count]));
 
-describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
+describe('loops under --resource-timeout stop at the deadline (#8837)', { timeout: CONTENDED_CASE_TIMEOUT_MS }, () => {
   it('every raw setTimeout / setInterval is listed with a reason', () => {
     const found = count(/\bset(?:Timeout|Interval)\(/g);
     expect(Object.fromEntries([...found].sort())).toEqual(
@@ -1047,8 +1198,9 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     const seen = { loops: {} as Record<string, number>, shapes: {} as Record<string, number> };
     const texts = new Map(sourceFiles().map((file) => [file, stripComments(readFileSync(file, 'utf8'))]));
     const external = externalWriters([...texts.values()]);
+    const calls = callIndex(texts);
     for (const [file, text] of texts) {
-      const bad = uncheckedWrites(text, seen, external);
+      const bad = uncheckedWrites(text, seen, external, calledElsewhereOf(file, calls));
       if (process.env['FENCE_DEBUG'])
         for (const at of bad)
           console.error('UNCHECKED', rel(file), text.slice(0, at).split('\n').length, text.slice(at, at + 60).split('\n')[0]);
@@ -1076,8 +1228,10 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     const shapes: Record<string, number> = {};
     const texts = new Map(sourceFiles().map((file) => [file, stripComments(readFileSync(file, 'utf8'))]));
     const external = externalWriters([...texts.values()]);
+    const calls = callIndex(texts);
+    const freeWriters = exportedFreeWriters([...texts.values()]);
     for (const [file, text] of texts) {
-      const open = restoreHalves(text, external).filter((h) => {
+      const open = restoreHalves(text, external, calledElsewhereOf(file, calls), freeWriters).filter((h) => {
         shapes[h.shape] = (shapes[h.shape] ?? 0) + 1;
         return !h.kept;
       });
@@ -1088,8 +1242,8 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     if (process.env['FENCE_DEBUG']) console.error('RESTORE-SHAPES', JSON.stringify(shapes));
     // The scan sees each shape, kept-going ones included (floors).
     expect(shapes['compensation'] ?? 0).toBeGreaterThanOrEqual(28);
-    expect(shapes['inverse'] ?? 0).toBeGreaterThanOrEqual(17);
-    expect(shapes['named'] ?? 0).toBeGreaterThanOrEqual(7);
+    expect(shapes['inverse'] ?? 0).toBeGreaterThanOrEqual(21);
+    expect(shapes['named'] ?? 0).toBeGreaterThanOrEqual(13);
     expect(Object.fromEntries([...found].sort())).toEqual(
       Object.fromEntries(Object.entries(asCounts(RESTORE_NOT_KEPT_GOING)).sort())
     );
@@ -1160,6 +1314,14 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     const external = externalWriters([imports + method, caller]);
     expect(uncheckedWrites(caller, undefined, external)).toHaveLength(1);
     expect(uncheckedWrites(caller.replace(/\bP\b/g, 'Q'), undefined, external)).toHaveLength(0);
+    // A check only in a catch the write's path skipped does not count.
+    expect(
+      one(loop('', '{ try { await w(); } catch (e) { throwIfDeadlineExpired(e); throw e; } await c.send(new PutXCommand(x)); }'))
+    ).toBe(1);
+    // A function every in-file call of which keeps going, but another file calls, is checked.
+    const kept = 'async function put(this: P) {\n  for (const x of xs) { await c.send(new PutXCommand(x)); }\n}\nasync function g(this: P) {\n  await continueAfterDeadline(() => this.put());\n}\n';
+    expect(one(kept)).toBe(0);
+    expect(uncheckedWrites(imports + kept, undefined, undefined, () => true)).toHaveLength(1);
   });
 
   it('the restore scan reads every shape it claims (synthetic)', () => {
@@ -1171,9 +1333,16 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     expect(open(compensation.replace('%', 'await continueAfterDeadline(() => c.send(new PutXCommand({})))'))).toBe(0);
     const inverse = 'async function f() {\n  await c.send(new DetachXCommand({}));\n  await update();\n  %;\n}';
     expect(open(inverse.replace('%', 'await c.send(new AttachXCommand({}))'))).toBe(1);
-    expect(open(inverse.replace('%', 'await continueAfterDeadline(() => c.send(new AttachXCommand({})))'))).toBe(0);
+    // A recognised pair goes through runSwap; keep-going alone is not enough.
+    expect(open(inverse.replace('%', 'await continueAfterDeadline(() => c.send(new AttachXCommand({})))'))).toBe(1);
+    const swap =
+      'async function f() {\n  const detach = () => c.send(new DetachXCommand({}));\n  const attach = async () => { await c.send(new AttachXCommand({})); };\n  await %;\n}';
+    expect(open(swap.replace('%', 'runSwap({ what: "x", first: detach, second: attach })'))).toBe(0);
+    expect(open(swap.replace('%', 'detach(); await attach()'))).toBe(1);
     const named = 'const reattach = () => c.send(new PutXCommand({}));\nasync function f() {\n  await update();\n  %;\n}';
     expect(open(named.replace('%', 'await reattach()'))).toBe(1);
+    // Any case of the restore verb (`reEnable...`).
+    expect(open(named.replace(/reattach/g, 'reEnableProtection').replace('%', 'await reEnableProtection()'))).toBe(1);
     expect(open(named.replace('%', 'await continueAfterDeadline(() => reattach())'))).toBe(0);
   });
 
@@ -1195,7 +1364,12 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
       for (const m of text.matchAll(
         /(?:import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*|\{([^}]*)\}\s*=\s*await\s+import\(\s*)['"]([^'"]+)['"]/g
       )) {
-        if (m[3]!.startsWith('@aws-sdk/')) continue;
+        if (m[3]!.startsWith('@aws-sdk/')) {
+          // An alias the scans read only when it keeps the suffix (`as DropRoleCommand`).
+          for (const n of (m[1] ?? m[2])!.matchAll(/(?<!\btype\s+)\b(\w+Command)\s*(?:\bas\s+|:\s*)(\w+)\b/g))
+            if (!n[2]!.endsWith('Command')) refused.push(`${rel(file)}: ${n[1]} as ${n[2]}`);
+          continue;
+        }
         for (const n of (m[1] ?? m[2])!.matchAll(/\b([A-Z]\w*Command)\b/g))
           if (n[1] !== 'PasteableAwsCommand') refused.push(`${rel(file)}: ${n[1]} from ${m[3]}`);
       }
@@ -1224,6 +1398,12 @@ describe('loops under --resource-timeout stop at the deadline (#8837)', () => {
     expect(Object.fromEntries([...found].sort())).toEqual(
       Object.fromEntries(Object.entries(asCounts(KEEP_GOING)).sort())
     );
+  });
+
+  it('every two-half swap is listed with a reason', () => {
+    const found = count(/\brunSwap\(/g);
+    found.delete('src/deployment/resource-deadline.ts');
+    expect(Object.fromEntries([...found].sort())).toEqual(Object.fromEntries(Object.entries(asCounts(SWAPS)).sort()));
   });
 
   it('every withRetry stops at the deadline or is listed with a reason', () => {

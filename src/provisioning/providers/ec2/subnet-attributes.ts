@@ -14,8 +14,8 @@ import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
   sleepWithinDeadline,
+  runSwap,
   throwIfDeadlineExpired,
-  continueAfterDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeIpv6Cidr } from '../../../utils/ipv6-cidr.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -45,7 +45,10 @@ export async function updateSubnetIpv6CidrBlock(
   resourceType: string,
   desired: string | undefined,
   recoverOnFailure = true,
-  markUnsettled?: UpdateContext['markUnsettled']
+  markUnsettled?: UpdateContext['markUnsettled'],
+  // A recovery's: the associations it may detach (only the one the failed
+  // attempt made); any other is not this run's to remove.
+  mayDetach?: (associationId: string) => boolean
 ): Promise<ReadonlySet<SubnetDetachAttribute>> {
   let response = await this.ec2Client.send(new DescribeSubnetsCommand({ SubnetIds: [physicalId] }));
   let subnet = response.Subnets?.[0];
@@ -87,49 +90,67 @@ export async function updateSubnetIpv6CidrBlock(
     canonicalCurrent === canonicalizeIpv6Cidr(desired)
   )
     return new Set();
+  if (current?.AssociationId && mayDetach !== undefined && !mayDetach(current.AssociationId)) {
+    throw new ProvisioningError(
+      `Subnet ${logicalId} holds an IPv6 association this update did not make; leaving it alone`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
   // go-to-k/cdkd#5632: EC2 refuses DisassociateSubnetCidrBlock while any
   // SUBNET_DETACH_BLOCKERS attribute is on (`InvalidCidrBlock.InUse`), so
   // each live-on one is turned off first; the caller decides whether to turn
   // it back on. The CloudFormation AWS::EC2::Subnet handler source is not
   // published, so this follows the measured EC2 behavior.
   const cleared = new Set<SubnetDetachAttribute>();
+  // What this call changed, recorded once AWS accepted each write: only that
+  // is put back on a failure (go-to-k/cdkd#8837).
   let detached = false;
-  try {
-    if (current) {
-      if (!current.AssociationId) {
-        throw new ProvisioningError(
-          `Subnet ${logicalId} has no IPv6 association ID; retry DescribeSubnets`,
-          resourceType,
-          logicalId,
-          physicalId
-        );
-      }
+  let attachedId: string | undefined;
+  const block = current?.Ipv6CidrBlock;
+  const liveSubnet = subnet;
+  if (current && !current.AssociationId) {
+    throw new ProvisioningError(
+      `Subnet ${logicalId} has no IPv6 association ID; retry DescribeSubnets`,
+      resourceType,
+      logicalId,
+      physicalId
+    );
+  }
+  // go-to-k/cdkd#8837: the subnet holds no IPv6 block, and the blockers are
+  // off, between the detach and the attach; once a write went out, the
+  // attach (or, on a failure, the recovery) runs to its end.
+  await runSwap({
+    what: `Subnet ${logicalId} IPv6 block change`,
+    // The caller turns the cleared attributes back on, then checks.
+    callerFinishes: true,
+    first: async (accepted) => {
+      if (!current?.AssociationId) return;
       for (const blocker of SUBNET_DETACH_BLOCKERS) {
-        if (blocker.live(subnet) !== true) continue;
+        if (blocker.live(liveSubnet) !== true) continue;
         // EC2 refuses turning auto-assign off on an IPv6-native subnet; the
         // update path refuses its block change before reaching here.
-        if (blocker.attribute === 'AssignIpv6AddressOnCreation' && subnet.Ipv6Native === true) {
+        if (blocker.attribute === 'AssignIpv6AddressOnCreation' && liveSubnet.Ipv6Native === true) {
           continue;
         }
         markUnsettled?.(blocker.unsettledKey);
-        throwIfDeadlineExpired();
         await this.ec2Client.send(
           new ModifySubnetAttributeCommand({
             SubnetId: physicalId,
             [blocker.attribute]: { Value: false },
           })
         );
-        // go-to-k/cdkd#8837: registered once AWS took the write, before its
-        // read-back, so a stop in that wait still turns it back on.
+        accepted();
         cleared.add(blocker.attribute);
         await this.waitForSubnetAttribute(physicalId, false, blocker.attribute);
       }
       markUnsettled?.('Ipv6CidrBlock');
-      throwIfDeadlineExpired();
-      detached = true;
       await this.ec2Client.send(
         new DisassociateSubnetCidrBlockCommand({ AssociationId: current.AssociationId })
       );
+      accepted();
+      detached = true;
       await this.waitForSubnetIpv6Association(
         logicalId,
         physicalId,
@@ -137,18 +158,18 @@ export async function updateSubnetIpv6CidrBlock(
         current.AssociationId,
         'disassociated'
       );
-    }
-    if (desired !== undefined) {
+    },
+    second: async () => {
+      if (desired === undefined) return;
       markUnsettled?.('Ipv6CidrBlock');
-      throwIfDeadlineExpired();
       const associated = await this.ec2Client.send(
         new AssociateSubnetCidrBlockCommand({
           SubnetId: physicalId,
           Ipv6CidrBlock: desired,
         })
       );
-      const associationId = associated.Ipv6CidrBlockAssociation?.AssociationId;
-      if (!associationId) {
+      attachedId = associated.Ipv6CidrBlockAssociation?.AssociationId;
+      if (!attachedId) {
         throw new ProvisioningError(
           `AssociateSubnetCidrBlock returned no association ID for ${logicalId}`,
           resourceType,
@@ -160,51 +181,43 @@ export async function updateSubnetIpv6CidrBlock(
         logicalId,
         physicalId,
         resourceType,
-        associationId,
+        attachedId,
         'associated'
       );
-    }
-    return cleared;
-  } catch (error) {
+    },
     // A failed attach must not silently leave the old record on a subnet
-    // with no IPv6 block. Recover only the live block this call detached,
-    // and what it turned off for the detach.
-    // go-to-k/cdkd#8837: the recovery runs on past the --resource-timeout
-    // (it puts back only what this call changed); a Ctrl-C skips it, so a
-    // change left behind is warned about too.
-    const block = current?.Ipv6CidrBlock;
-    const warnRecovery = (): void =>
-      this.logger.warn(
-        safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
-      );
-    // Nothing changed (a stop before the first write) puts nothing back: the
-    // re-read could otherwise act on an association this call never touched.
-    const changed = detached || cleared.size > 0;
-    if (changed && block !== undefined && recoverOnFailure && !isInterruptedWaitError(error)) {
+    // with no IPv6 block. Recover only the live block this call detached
+    // (re-attached only over no association, or the one this call made), and
+    // what it turned off for the detach. A Ctrl-C skips it, so a change left
+    // behind is warned about too.
+    recover: async (error) => {
+      if (!recoverOnFailure || !(detached || cleared.size > 0)) return;
+      const warnRecovery = (): void =>
+        this.logger.warn(
+          safeMsg`Subnet ${logicalId}: IPv6 association recovery failed; inspect DescribeSubnets and redeploy before using the subnet`
+        );
+      if (block === undefined || isInterruptedWaitError(error)) return warnRecovery();
       try {
-        await continueAfterDeadline(async () => {
-          if (detached) {
-            await this.updateSubnetIpv6CidrBlock(
-              logicalId,
-              physicalId,
-              resourceType,
-              block,
-              false,
-              markUnsettled
-            );
-          }
-          for (const attribute of cleared) {
-            await this.writeSubnetAttribute(physicalId, attribute, true);
-          }
-        });
+        if (detached) {
+          await this.updateSubnetIpv6CidrBlock(
+            logicalId,
+            physicalId,
+            resourceType,
+            block,
+            false,
+            markUnsettled,
+            (id) => id === attachedId
+          );
+        }
+        for (const attribute of cleared) {
+          await this.writeSubnetAttribute(physicalId, attribute, true);
+        }
       } catch {
         warnRecovery();
       }
-    } else if (recoverOnFailure && changed) {
-      warnRecovery();
-    }
-    throw error;
-  }
+    },
+  });
+  return cleared;
 }
 
 /** Association changes are asynchronous; a new block cannot overlap the old one. */

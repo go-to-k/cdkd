@@ -240,10 +240,14 @@ describe('bounded settle waits at --resource-timeout (#8837)', () => {
     expect(send).toHaveBeenCalledTimes(readsAtFire);
   });
 
-  it('a Kinesis stream swap stops after the disable wait and enables nothing', async () => {
-    const send: Send = vi.fn(async (_command: unknown) => ({
-      KinesisDataStreamDestinations: [{ StreamArn: 'old', DestinationStatus: 'DISABLING' }],
-    }));
+  // runSwap: the disable went out, so its settle wait runs on its own bound
+  // past the deadline, and the new stream is enabled after it.
+  it('a Kinesis stream swap waits out the disable on its own bound, then enables', async () => {
+    const send: Send = vi.fn(async (command: unknown) =>
+      (command as object).constructor.name === 'DescribeKinesisStreamingDestinationCommand'
+        ? { KinesisDataStreamDestinations: [{ StreamArn: 'old', DestinationStatus: 'DISABLING' }] }
+        : {}
+    );
     const { inner } = await underDeadline(
       () =>
         tableProvider(send).applyKinesisStreamingDestination(
@@ -257,8 +261,9 @@ describe('bounded settle waits at --resource-timeout (#8837)', () => {
     await expect(inner).rejects.toThrow();
     const names = send.mock.calls.map((c) => (c[0] as object).constructor.name);
     expect(names[0]).toBe('DisableKinesisStreamingDestinationCommand');
-    expect(new Set(names.slice(1))).toEqual(
-      new Set(['DescribeKinesisStreamingDestinationCommand'])
+    expect(names.filter((n) => n === 'EnableKinesisStreamingDestinationCommand')).toHaveLength(1);
+    expect(names.indexOf('EnableKinesisStreamingDestinationCommand')).toBeGreaterThan(
+      names.indexOf('DescribeKinesisStreamingDestinationCommand')
     );
   });
 });

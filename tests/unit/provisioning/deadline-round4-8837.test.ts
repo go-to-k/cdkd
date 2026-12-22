@@ -45,11 +45,11 @@ import {
 } from '@aws-sdk/client-rds';
 import {
   prepareClassicElbUpdate,
-  runUpdateSteps,
   type ClassicElbAttachments,
   type ClassicElbDetachInput,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { IAMPolicyProvider } from '../../../src/provisioning/providers/iam-policy-provider.js';
@@ -189,7 +189,8 @@ describe('Classic ELB listener policies under --resource-timeout (#8837)', () =>
       runUpdateSteps(PROVIDER as unknown as CloudControlProvider, input, send, async () => client)
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    expect(await caught(inner)).toBe('resolved');
+    // The swap re-attaches, then reports the deadline it ran past (runSwap).
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(calls.slice(-2)).toEqual(['setListener 80 [stl2]', 'setListener 443 [ssl2]']);
   });
 
@@ -212,7 +213,7 @@ describe('Classic ELB listener policies under --resource-timeout (#8837)', () =>
 });
 
 describe('IAM policy case-only rename with two recorded spellings under --resource-timeout (#8837)', () => {
-  it('removes both spellings and puts the old one back, never leaving the policy absent', async () => {
+  it('removes both spellings and puts the new one, never leaving the policy absent', async () => {
     iamSend.mockImplementation(async (cmd: unknown) =>
       cmd instanceof DeleteRolePolicyCommand && cmd.input.PolicyName === 'CasePol'
         ? later(5_000, () => ({}))
@@ -236,7 +237,7 @@ describe('IAM policy case-only rename with two recorded spellings under --resour
       'CasePol',
       'CASEPOL',
     ]);
-    expect(sent(iamSend, PutRolePolicyCommand).map((c) => c.input['PolicyName'])).toEqual(['CasePol']);
+    expect(sent(iamSend, PutRolePolicyCommand).map((c) => c.input['PolicyName'])).toEqual(['casepol']);
   });
 });
 

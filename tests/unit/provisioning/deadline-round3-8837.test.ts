@@ -150,7 +150,8 @@ describe('ASG metrics collection under --resource-timeout (#8837)', () => {
       )
     );
     await expect(outer).rejects.toThrow('deadline fired');
-    expect(await caught(inner)).toBe('resolved');
+    // The swap finishes, then reports the deadline it ran past (runSwap).
+    expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
     expect(sent(asgSend, DisableMetricsCollectionCommand)).toHaveLength(1);
     expect(sent(asgSend, EnableMetricsCollectionCommand).map((c) => c.input)).toEqual([
       { AutoScalingGroupName: 'asg', Granularity: '1Minute', Metrics: ['GroupMinSize'] },
@@ -273,22 +274,27 @@ describe('subnet IPv6 change under --resource-timeout (#8837)', () => {
       (c) => (c.input['EnableDns64'] as { Value: boolean }).Value
     );
 
-  it('turns the cleared attribute back on although the deadline stopped the update', async () => {
+  // runSwap: once the first write went out, the block change runs to its end
+  // past the deadline; the caller turns the cleared attribute back on.
+  it('finishes the block change once the attribute clear went out, past the deadline', async () => {
     arm('dns64-off');
     const { inner } = await underDeadline(1_000, change);
-    expect(await caught(inner)).toBeInstanceOf(ResourceDeadlineStoppedError);
-    expect(sent(ec2Send, DisassociateSubnetCidrBlockCommand)).toHaveLength(0);
-    expect(dns64Writes()).toEqual([false, true]);
-  });
-
-  it('re-associates the detached block past the deadline, then restores the attribute', async () => {
-    arm('disassociate');
-    const { inner } = await underDeadline(1_000, change);
-    expect(await caught(inner)).toBeInstanceOf(Error);
+    expect(await caught(inner)).toBe('resolved');
+    expect(sent(ec2Send, DisassociateSubnetCidrBlockCommand)).toHaveLength(1);
     expect(
       sent(ec2Send, AssociateSubnetCidrBlockCommand).map((c) => c.input['Ipv6CidrBlock'])
-    ).toEqual([OLD]);
-    expect(dns64Writes()).toEqual([false, true]);
+    ).toEqual([NEW]);
+    expect(dns64Writes()).toEqual([false]);
+  });
+
+  it('attaches the new block past the deadline once the detach went out', async () => {
+    arm('disassociate');
+    const { inner } = await underDeadline(1_000, change);
+    expect(await caught(inner)).toBe('resolved');
+    expect(
+      sent(ec2Send, AssociateSubnetCidrBlockCommand).map((c) => c.input['Ipv6CidrBlock'])
+    ).toEqual([NEW]);
+    expect(dns64Writes()).toEqual([false]);
   });
 
   it('warns about a change left behind when an interrupt skips the recovery', async () => {
@@ -332,7 +338,8 @@ describe('RDS-family modify retry under --resource-timeout (#8837)', () => {
 });
 
 describe('IAM policy case-only rename under --resource-timeout (#8837)', () => {
-  it('puts the old spelling back instead of the new one', async () => {
+  // runSwap: the removal went out, so the new spelling is put past the deadline.
+  it('puts the new spelling once the old one was removed, past the deadline', async () => {
     iamSend.mockImplementation(async (cmd: unknown) =>
       cmd instanceof DeleteRolePolicyCommand ? later(5_000, () => ({})) : {}
     );
@@ -354,8 +361,8 @@ describe('IAM policy case-only rename under --resource-timeout (#8837)', () => {
     expect(sent(iamSend, PutRolePolicyCommand).map((c) => c.input)).toEqual([
       {
         RoleName: 'r',
-        PolicyName: 'CasePol',
-        PolicyDocument: JSON.stringify(doc('s3:GetObject')),
+        PolicyName: 'casepol',
+        PolicyDocument: JSON.stringify(doc('s3:PutObject')),
       },
     ]);
   });

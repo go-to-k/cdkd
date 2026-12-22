@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { startInterruptWatch } from '../provisioning/interrupt-watch.js';
 import { markNotGone } from '../provisioning/not-gone.js';
 import { markNonRetryable } from './retryable-errors/marks.js';
 
@@ -312,6 +313,90 @@ const keepGoingScope = new AsyncLocalStorage<true>();
  */
 export function continueAfterDeadline<T>(fn: () => T): T {
   return keepGoingScope.run(true, fn);
+}
+
+/**
+ * A change in two halves whose midpoint is worse than either end (a detach
+ * then an attach, a stop then a start), run as {@link runSwap} runs it.
+ */
+export interface DeadlineSwap<T> {
+  /** Names the swap in the interrupt error. */
+  what: string;
+  /**
+   * The first half. It calls `accepted()` once AWS took a change that must not
+   * be left half done (returning counts as accepted); a throw before that
+   * leaves nothing to put back.
+   */
+  first: (accepted: () => void) => Promise<T>;
+  /** What makes the change whole: the settle waits, then the second half. */
+  second: (first: T) => Promise<unknown>;
+  /**
+   * Puts the first half back: after an accepted `first` failed, after `second`
+   * failed, or on Ctrl-C before `second`. It warns about what it could not
+   * restore; a throw of its own replaces the error it was given.
+   */
+  recover?: (error: unknown) => Promise<void>;
+  /**
+   * The caller still has a step of this change to make (one only it can
+   * decide): the post-swap deadline and Ctrl-C checks are then its own, run
+   * once that step is done.
+   */
+  callerFinishes?: boolean;
+}
+
+/**
+ * Run a two-half change (go-to-k/cdkd#8837) so neither the per-resource
+ * deadline nor Ctrl-C strands it at its midpoint:
+ *
+ * - the deadline is checked once, before `first`;
+ * - from `first` on, nothing is bounded by the deadline: each wait runs its
+ *   own budget ({@link outsideEnclosingDeadlines}), so an accepted first half
+ *   always reaches `second`, or `recover` once it failed;
+ * - Ctrl-C before `second` runs `recover` instead (or `second`, with no
+ *   `recover`: finishing is then the only way back), and Ctrl-C at any point
+ *   is rethrown once the swap is whole;
+ * - the first half's refusal, or the second's, is what propagates;
+ * - the deadline is checked again on return, before the caller's next step
+ *   (by the caller, once its own last step of the change is done, with
+ *   `callerFinishes`).
+ */
+export async function runSwap<T>(swap: DeadlineSwap<T>): Promise<T> {
+  throwIfDeadlineExpired();
+  const watch = startInterruptWatch(swap.what);
+  try {
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+    const recover = async (error: unknown): Promise<never> => {
+      if (swap.recover !== undefined) await swap.recover(error);
+      throw error;
+    };
+    const value = await outsideEnclosingDeadlines(async () => {
+      let accepted = false;
+      let first: T;
+      try {
+        first = await swap.first(() => {
+          accepted = true;
+        });
+      } catch (error) {
+        if (!accepted) throw error;
+        return recover(error);
+      }
+      if (watch.isInterrupted() && swap.recover !== undefined) {
+        return recover(watch.onInterrupted());
+      }
+      try {
+        await swap.second(first);
+      } catch (error) {
+        return recover(error);
+      }
+      return first;
+    });
+    if (swap.callerFinishes === true) return value;
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+    throwIfDeadlineExpired();
+    return value;
+  } finally {
+    watch.dispose();
+  }
 }
 
 /**

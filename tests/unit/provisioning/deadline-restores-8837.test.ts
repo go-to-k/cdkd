@@ -339,7 +339,7 @@ describe('QUIC target re-registration under --resource-timeout (#8837)', () => {
 });
 
 describe('Glue trigger update under --resource-timeout (#8837)', () => {
-  it('re-activates the trigger and sends no update when the deadline fires after the stop', async () => {
+  it('finishes the update and re-activates the trigger when the deadline fires after the stop', async () => {
     let stopped = false;
     const send = vi
       .spyOn(GlueClient.prototype, 'send')
@@ -367,9 +367,12 @@ describe('Glue trigger update under --resource-timeout (#8837)', () => {
       )
     );
     const error = await caught(inner);
-    // The old code sent UpdateTrigger past the deadline.
-    expect(sent(send, UpdateTriggerCommand)).toHaveLength(0);
+    // The stop went out, so the swap runs whole (runSwap): the update and the
+    // restart both go out past the deadline, the update before the restart.
+    expect(sent(send, UpdateTriggerCommand)).toHaveLength(1);
     expect(sent(send, StartTriggerCommand).map((c) => c.input)).toEqual([{ Name: 'trigger' }]);
+    const order = send.mock.calls.map(([c]) => c).filter((c) => c instanceof UpdateTriggerCommand || c instanceof StartTriggerCommand);
+    expect(order[0]).toBeInstanceOf(UpdateTriggerCommand);
     expect(isResourceDeadlineStop(error)).toBe(true);
   });
 });
