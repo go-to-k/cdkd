@@ -20,7 +20,6 @@ export const SPEC_ATTRIBUTES_OUTSIDE_SCHEMA: ReadonlySet<string> = new Set([
   'AWS::EC2::TransitGatewayMulticastGroupMember.SourceType',
   'AWS::EC2::TransitGatewayMulticastGroupSource.MemberType',
   'AWS::IoTWireless::ServiceProfile.LoRaWANResponse',
-  'AWS::LakeFormation::DataLakeSettings.Id',
   'AWS::Location::Map.DataSource',
   'AWS::Macie::FindingsFilter.FindingsFilterListItems',
   'AWS::Redshift::Cluster.Id',
