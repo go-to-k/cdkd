@@ -1,0 +1,11 @@
+- **Tag changes now deploy for five types whose every Cloud Control update is refused** (issue [#8873](https://github.com/go-to-k/cdkd/issues/8873)):
+  `AWS::CertificateManager::AcmeEndpoint`, `AWS::Assurance::Environment`, `AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation`,
+  `AWS::CredentialBroker::CredentialProvider` and `AWS::SCN::Dataset`. Cloud Control validates the model it reads back against the type's own
+  schema, and that model fails for these types with no patch that corrects it, so a tag change failed with `Model validation failed`.
+  When the tags are the only change, cdkd sends the difference through the service's own tagging API in the stack's region and reads the
+  result back; tags added outside the template stay. It re-sends no other property, so the credential provider's write-only secret is
+  neither sent nor rotated. A rollback restores the tags the same way. An update that changes another property too is still refused, before
+  any tag changes, and the error now says that tags can be changed on their own. For `AWS::SageMaker::App` the error says to remove the app
+  and add it back. Four AWS SDK clients are new dependencies, loaded only when such a tag changes.
+  Files: `src/provisioning/cloud-control/service-tags.ts` (shared with the Customer Profiles segment tags), `service-tag-types.ts`,
+  `update.ts`, `late-apply-settle.ts`. Integ: `cc-service-tags`.
