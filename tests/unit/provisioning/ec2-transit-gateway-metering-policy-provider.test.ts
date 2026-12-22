@@ -473,11 +473,41 @@ describe('update', () => {
         { markAttempted: (path, items) => attempted.push([path, items]) }
       );
     expect((await run()).attributes).toMatchObject({ State: 'available' });
-    expect(attempted).toEqual([['MiddleboxAttachmentIds', ['att-2']]]);
+    // Not proven to be this call's add, so convergence must not remove it (#5498).
+    expect(attempted).toEqual([]);
     live = { middleboxes: ['att-1'], tags: {} };
     lands = false;
     await expect(run()).rejects.toThrow(/Failed to update/);
-    expect(attempted).toHaveLength(1);
+  });
+
+  it.each([
+    ['an add', ['att-1', 'att-2'], ['att-1']],
+    ['a removal', [], ['att-1']],
+  ])('fails when %s behind a 5xx did not land', async (_name, want, had) => {
+    live = { middleboxes: had, tags: {} };
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof ModifyTransitGatewayMeteringPolicyCommand) {
+        throw Object.assign(awsError('InternalError'), { $metadata: { httpStatusCode: 500 } });
+      }
+      return fakeEc2(command);
+    });
+    await expect(
+      update({ MiddleboxAttachmentIds: want }, { MiddleboxAttachmentIds: had })
+    ).rejects.toThrow('InternalError');
+  });
+
+  it('reports the modify, not the read, when the change cannot be confirmed', async () => {
+    live = { middleboxes: ['att-1'], tags: {} };
+    let modified = false;
+    mockSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof ModifyTransitGatewayMeteringPolicyCommand) {
+        modified = true;
+        throw Object.assign(awsError('InternalError'), { $metadata: { httpStatusCode: 500 } });
+      }
+      if (modified) throw awsError('UnauthorizedOperation');
+      return fakeEc2(command);
+    });
+    await expect(update({}, { MiddleboxAttachmentIds: ['att-1'] })).rejects.toThrow('InternalError');
   });
 
   it('diffs against the list of a policy that has settled', async () => {

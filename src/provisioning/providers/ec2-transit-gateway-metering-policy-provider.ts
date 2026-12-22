@@ -27,7 +27,11 @@ import {
   wrapMaskedAwsError,
 } from '../../deployment/retryable-errors.js';
 import { rethrowIfThrottled } from '../../deployment/guard-read-retry.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import {
+  deadlineSleep,
+  isResourceDeadlineStop,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 import { getStackRecords } from '../../deployment/stack-records-scope.js';
 import { isUsableAttemptedName } from '../../state/unsettled-properties.js';
 import { definedAttributes } from '../attribute-map.js';
@@ -544,6 +548,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
       if (!isAmbiguousOutcomeError(error) && !hasReplayMayCollide(error)) throw error;
       landed = await this.waitForAvailable(physicalId, logicalId, mask).catch((e: unknown) => {
         if (isInterruptedWaitError(e)) throw e;
+        if (isResourceDeadlineStop(e)) throwIfDeadlineExpired(error);
         return undefined;
       });
       const held = landed?.MiddleboxAttachmentIds ?? [];
@@ -555,8 +560,10 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
         throw error;
       }
     }
+    // Behind a lost answer the ids may be another writer's, and a marked id can be removed.
+    if (landed !== undefined) return landed;
     if (add.length > 0) context?.markAttempted?.('MiddleboxAttachmentIds', add);
-    return landed ?? this.waitForAvailable(physicalId, logicalId, mask);
+    return this.waitForAvailable(physicalId, logicalId, mask);
   }
 
   /**
