@@ -463,6 +463,17 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(out.baseline).toEqual({ Environment: { Variables: want } });
   });
 
+  it('compares nothing beside a removed secret member whose block AWS returned elsewhere', async () => {
+    const read = { Environment: { Mode: 'dev', Other: { OLD: 'value' } } };
+    const out = await baselineHoldingExpected({
+      logicalId: ID,
+      record: record({ Environment: { Mode: 'prod' } }, { observedMaskedLeaves: [['Environment', 'Variables', 'OLD']] }),
+      read,
+      provider: provider(() => read),
+    });
+    expect(out.baseline).toEqual(read);
+  });
+
   it('pairs a long list of bare references', async () => {
     const read = { L: Array.from({ length: 400 }, (_, i) => `g${i}`) };
     const started = performance.now();

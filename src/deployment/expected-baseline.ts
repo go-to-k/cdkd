@@ -655,9 +655,9 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
 function isMemberLacking(read: unknown, leaf: unknown): boolean {
   if (!Array.isArray(leaf) || leaf.length < 2) return false;
   let at = read;
-  for (const segment of leaf as unknown[]) {
+  for (const [i, segment] of (leaf as unknown[]).entries()) {
     if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
-    if (!hasOwnKey(at, segment)) return true;
+    if (!hasOwnKey(at, segment)) return i === leaf.length - 1;
     at = at[segment];
   }
   return false;
