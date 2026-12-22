@@ -44,7 +44,7 @@ import { revertUnsettledFailedUpdates } from './unsettled-revert.js';
 import { rollbackExecutorContext } from './context.js';
 import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 
-/** scripts/gen-rollback-outcomes.ts requires a rollback-outcome line for each field. */
+/** Each field needs a RESULT_FIELDS line in scripts/rollback-outcomes.ts. */
 export interface PerformRollbackResult {
   failures: number;
   warnings: number;

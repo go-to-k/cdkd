@@ -479,8 +479,7 @@ if ! jq -e --arg id "${LEGACY_ID}" \
   echo "FAIL: Phase 9f: Legacy's capture does not list SnowflakeDestinationConfiguration as unset (go-to-k/cdkd#8458)" >&2
   exit 1
 fi
-# These blocks can't be made to appear cheaply out of band, so only the deploy's capture is
-# checked.
+# Only the deploy's capture is checked here; Phase 9g makes the Kinesis source appear.
 for KEY in ElasticsearchDestinationConfiguration AmazonopensearchserviceDestinationConfiguration \
   AmazonOpenSearchServerlessDestinationConfiguration IcebergDestinationConfiguration \
   KinesisStreamSourceConfiguration MSKSourceConfiguration; do

@@ -293,6 +293,7 @@ export async function saveState(
   options: {
     expectedEtag?: string;
     migrateLegacy?: boolean;
+    /** Await the promise before releasing the stack lock: it deletes a sibling key. */
     deferCleanup?: (cleanup: Promise<void>) => void;
   } = {}
 ): Promise<string> {

@@ -885,8 +885,7 @@ unset V_2E
 [ "${ROTATED_2E}" = "1" ] ||
   { echo "FAIL: Phase 2e premise: the secret never took a new key before the failure (the rotation did not land)" >&2; exit 1; }
 assert_state_keyless "Phase 2e (after the rollback)" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
-# Check every VERSION of the journal: a later success deletes it, but old versions stay readable
-# in the versioned bucket.
+# Check every VERSION of the journal: a plaintext key in an old version is a leak too.
 JOURNAL_KEY="${STATE_PREFIX}rollback-journal.json"
 assert_journal_keyless() { # usage: assert_journal_keyless <label> [none-ok]
   local ids id n=0 copy="${NEEDLE_DIR}/journal.json"
