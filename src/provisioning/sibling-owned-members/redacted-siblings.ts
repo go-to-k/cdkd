@@ -393,7 +393,9 @@ function matchSgRule(
     }
     if (a === null && b === null) continue;
     if (a === null || b === null) return 'no';
-    if (hidden(key)) unsure = true;
+    // EC2 keeps the id over a change of address too: the secret description is still on the rule.
+    const described = hidden('Description') && (rule['Description'] ?? '') !== '';
+    if (hidden(key) || (moved && described)) unsure = true;
     else if (
       key.startsWith('Cidr') ? sgCidrKey(a) !== sgCidrKey(b) : scalarText(a) !== scalarText(b)
     )
@@ -466,7 +468,7 @@ export function declaredMatches(
   });
 }
 
-/** AWS adds this rule to every group that declares no egress, so it is no sibling's secret. */
+/** AWS adds this rule, with no description, to every group that declares no egress. */
 export function isDefaultEgress(
   { spec, path }: Pick<ClaimedKey, 'spec' | 'path'>,
   properties: Bag | undefined,
@@ -475,6 +477,7 @@ export function isDefaultEgress(
   return (
     spec.key === 'SecurityGroupEgress' &&
     !declaresEgressRules(getAt(properties, path)) &&
+    (bag['Description'] ?? '') === '' &&
     DEFAULT_EGRESS.includes(identityOf(spec, bag))
   );
 }

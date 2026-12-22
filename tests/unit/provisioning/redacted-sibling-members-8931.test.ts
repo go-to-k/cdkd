@@ -15,6 +15,7 @@ import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-
 import { resourcesWithoutRedactedSiblingMembers } from '../../../src/deployment/sibling-redacted-baselines.js';
 import {
   REDACTED_SIBLING_SPECS,
+  stripRedactedSiblingMembers,
   withoutRedactedSiblingMembers,
 } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import {
@@ -502,6 +503,10 @@ describe('security group rules', () => {
     const egress = { IpProtocol: '-1', CidrIp: '0.0.0.0/0' };
     const child = { IpProtocol: '-1', CidrIp: '***' };
     expect(stored(child, egress, {}, 'SecurityGroupEgress')).toEqual([egress]);
+    const described = { ...child, Description: '***' };
+    const live = { ...egress, Description: 's3cret' };
+    expect(stored(described, live, {}, 'SecurityGroupEgress')).toEqual([]);
+    expect(stored(described, egress, {}, 'SecurityGroupEgress')).toEqual([egress]);
   });
 
   it('keeps the group own redacted rule and compares it by its resolved value', async () => {
@@ -678,6 +683,25 @@ describe('members a sibling may own only by part of its record', () => {
       { previous: { SecurityGroupIngress: [own] }, context }
     );
     expect(kept).toEqual({ SecurityGroupIngress: [own] });
+  });
+
+  it('leaves out a rule whose address changed under a redacted description', () => {
+    const at = (extra: Bag): Bag => ({ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, ...extra });
+    const s = scenario('AWS::EC2::SecurityGroupIngress|AWS::EC2::SecurityGroup|SecurityGroupIngress', REFERENCE);
+    const child = {
+      ...s.child,
+      properties: { GroupId: PARENT, ...at({ CidrIp: '10.1.0.0/16', Description: '***' }) },
+    };
+    const context = { ccApiRead: true, siblings: { Child: child } } as never;
+    const plain = at({ CidrIp: '10.2.0.0/16' });
+    const v6 = at({ CidrIpv6: '2001:db8::/64', Description: 'mine' });
+    const live = { SecurityGroupIngress: [plain, v6, at({ CidrIp: '10.3.0.0/16', Description: 's3cret' })] };
+    const read = { previous: undefined, context };
+    expect(
+      withoutRedactedSiblingMembers(s.parentType, s.parentId, live, {}, { Child: child }, read)
+    ).toEqual({ SecurityGroupIngress: [plain, v6] });
+    const compared = stripRedactedSiblingMembers(s.parentType, s.parentId, {}, live, {}, context);
+    expect(JSON.stringify(compared.aws)).not.toContain('s3cret');
   });
 
   it("leaves a moved rule out of the baseline a deploy's own capture installs", async () => {

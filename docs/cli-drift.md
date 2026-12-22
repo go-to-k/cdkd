@@ -486,6 +486,12 @@ region's), drift warns and names it, and `--revert` refuses each resource of
 such a type in the drifted stack (exit `2`). Any cdkd write to that stack
 migrates a legacy record.
 
+IAM and Route 53 are global, so for a stack holding one of their resources that
+another resource can write into (a role, a hosted zone), this covers the stacks
+of every region in the bucket: a policy a stack of another region attached is not
+reported, and a stack there whose state cannot be read makes `--revert` refuse the
+IAM and Route 53 resources of such a type.
+
 A member nothing in those stacks writes is still reported, and `--revert` removes
 only that member: it sends the members such a resource wrote as they are live,
 so they are neither removed nor added again. When a deploy removes such a
