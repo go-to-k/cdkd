@@ -33,7 +33,12 @@ import {
 import {
   unsettledPropertiesOf,
   unsettledItemsOf,
+  leftUnsettledItemsOf,
+  owedItemsOf,
+  owedMarks,
+  unsettledItemsTopKey,
   withLeftUnsettled,
+  withUnsettledItems,
   withUnsettledProperties,
   withoutUnsettledProperties,
 } from '../../../state/unsettled-properties.js';
@@ -94,6 +99,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
+  // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
+  const owedByFailure = owedMarks();
   try {
     const revertPrevious = await settleUnsettledPrevious({
       provider,
@@ -213,6 +220,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
           // key's region, which ambient clients may not match.
           {
             desiredFromAwsReadback: true,
+            markAttempted: owedByFailure.markAttempted,
             declaredEmptyProperties: declaredEmptyProperties(stateResource.properties),
             declaredTrueProperties: declaredTrueProperties(stateResource.properties),
             declaredSetProperties: declaredSetProperties(stateResource.properties),
@@ -286,15 +294,25 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         },
         (message) => logger.warn(maskSecretsInText(message, secrets))
       );
-      const settled = withUnappliedMarksKept(converged, keptMarks);
-      if (unsettledPropertiesOf(converged).size < unsettledNames.size) {
+      // The revert was not told these, and its read cannot show them.
+      const owed = owedItemsOf(stateResource);
+      const owedNames = [...owed.keys()].map(unsettledItemsTopKey);
+      const settled = withUnsettledItems(
+        withUnsettledProperties(withUnappliedMarksKept(converged, keptMarks), owedNames),
+        owed
+      );
+      const unproven = new Set([...unsettledPropertiesOf(converged), ...owedNames]);
+      if (unproven.size < unsettledNames.size) {
         settledByRevert.set(outcome.logicalId, settled);
       }
     }
     const left = withLeftUnsettled([], updateResult);
     if (left.length > 0) {
       const base = settledByRevert.get(outcome.logicalId) ?? stateResource;
-      settledByRevert.set(outcome.logicalId, withUnsettledProperties(base, left));
+      settledByRevert.set(
+        outcome.logicalId,
+        withUnsettledItems(withUnsettledProperties(base, left), leftUnsettledItemsOf(updateResult))
+      );
     }
     const revertPartial = updatePartialReason(updateResult);
     if (revertPartial !== undefined) {
@@ -401,6 +419,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     });
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
+    const kept = owedByFailure.keptOn(stateResource);
+    if (kept !== stateResource) settledByRevert.set(outcome.logicalId, kept);
     if (err instanceof ResourceUpdateNotSupportedError) {
       tally.totalUnsupported++;
       // Only revert-owned refusals word a revert remedy; others name deploy-only remedies

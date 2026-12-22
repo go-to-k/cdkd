@@ -6,6 +6,8 @@ import {
   withUnsettledProperties,
   withoutUnsettledProperties,
   unsettledItemsField,
+  owedItemsOf,
+  unsettledItemsTopKey,
 } from '../../../state/unsettled-properties.js';
 import {
   type NotComparedCause,
@@ -65,7 +67,8 @@ export async function settleUnsettled(
   } catch {
     kept = names;
   }
-  const keep = [...names].filter((name) => kept.has(name));
+  const owed = new Set([...owedItemsOf(record).keys()].map(unsettledItemsTopKey));
+  const keep = [...names].filter((name) => kept.has(name) || owed.has(name));
   if (keep.length === names.size) return record;
   return {
     ...withUnsettledProperties(withoutUnsettledProperties(record), keep),

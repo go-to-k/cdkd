@@ -627,14 +627,18 @@ describe('runDestroyForStack — DeletionPolicy: Snapshot (#1352)', () => {
     const state = makeState({ Db: res({ deletionPolicy: 'Delete' }) });
     await runDestroyForStack('TestStack', state, makeCtx());
     expect(deleteContextArg()['deletionPolicy']).toBe('Delete');
+    expect(deleteContextArg()).not.toHaveProperty('owedItems');
   });
 
   it("issue #4157: threads the deleted record's attributes into the DeleteContext", async () => {
     const attributes = { RepositoryId: 'id-recorded-4157' };
-    const state = makeState({ Db: res({ deletionPolicy: 'Delete', attributes, acceptedCreateOnlyDrops: ['SnapshotIdentifier'] }) });
+    const state = makeState({ Db: res({ deletionPolicy: 'Delete', attributes, acceptedCreateOnlyDrops: ['SnapshotIdentifier'], unsettledProperties: ['Replicas'], unsettledItems: { 'Replicas.ScalableTargets.eu-west-1.All': ['-'] } }) });
     await runDestroyForStack('TestStack', state, makeCtx());
     expect(deleteContextArg()['recordedAttributes']).toEqual(attributes);
     expect(deleteContextArg()['recordedCreateOnlyDrops']).toEqual(['SnapshotIdentifier']);
+    expect(deleteContextArg()['owedItems']).toEqual(
+      new Map([['Replicas.ScalableTargets.eu-west-1.All', new Set(['-'])]])
+    );
   });
 
   it("go-to-k/cdkd#4043: threads the deleted record's noEchoLeaves into the DeleteContext", async () => {
