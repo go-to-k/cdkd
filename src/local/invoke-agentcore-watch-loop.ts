@@ -1,30 +1,3 @@
-/**
- * cdkd-owned `cdkd local invoke-agentcore --watch` reload loop.
- *
- * cdk-local PR #270's `runAgentCoreWatchLoop` hard-couples to cdk-local's OWN
- * `Synthesizer` / `LocalInvokeAgentCoreOptions` types, so it cannot be shimmed.
- * Instead this module re-implements the loop on top of cdk-local's already-
- * exported watch primitives (`createFileWatcher` / `createWatchPredicates` /
- * `resolveWatchConfig` / `classifySourceChange` + the `ReloadVerdict` /
- * `ReloadAssetContext` types) — the SAME pattern `cdkd local start-api --watch`
- * uses — and drives cdkd's OWN re-synth / image-build / docker pipeline through
- * the `rebuild` / `softReload` callbacks the command supplies.
- *
- * Behavior parity with cdk-local #270:
- *   - re-synth + reload the agent container on CDK source edits (watch the
- *     source tree, honoring `cdk.json` `watch.include` / `watch.exclude`);
- *   - per-firing classifier: an interpreted-language source edit inside a
- *     CodeConfiguration source tree takes a soft-reload FAST PATH (`docker cp`
- *     + `docker restart`, no rebuild); Dockerfile / compiled-source /
- *     asset-hash-changed / ambiguous edits force a full rebuild;
- *   - reload-chain serialization (no two reloads in parallel);
- *   - for the `--ws` session path: close the active socket cleanly on each
- *     reload (via the abort signal) and reopen against the new container;
- *   - for the default one-shot `/invocations` path: re-run the single shot
- *     after each reload (cdkd-specific — cdk-local treats single-shot as a
- *     no-op WARN).
- */
-
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { attachLocalLoopbackForwarder } from './local-aws-wiring.js';
 import { basename, dirname } from 'node:path';
@@ -56,24 +29,11 @@ import type { StackInfo } from '../synthesis/assembly-reader.js';
 import { invokeAgentCoreWs } from './agentcore-ws-client.js';
 import { waitForAgentCorePing } from './agentcore-client.js';
 
-/**
- * The code `local-invoke-agentcore.ts` throws from a rebuild when the command
- * began closing (a ^C) during it: from the teardown of the old container
- * (issue #4480), or from the boot's guard around `docker run` (issue #4488).
- * The loop stops on it without an error.
- */
 export const WATCH_INTERRUPTED_CODE = 'LOCAL_INVOKE_AGENTCORE_WATCH_INTERRUPTED';
 
 const execFileAsync = promisify(execFileCb);
 
-/**
- * Per-iteration invoke result, returned by the command's `invokeOnce`
- * callback. `pendingReload` is read by the loop to decide whether to
- * re-enter (a reload fired during the invoke) or exit (a benign close /
- * a one-shot finished with no reload pending).
- */
 export interface AgentCoreWatchInvokeOutcome {
-  /** `true` when a watcher firing requested a reload during this invoke. */
   pendingReload: boolean;
 }
 
@@ -81,65 +41,25 @@ export interface RunAgentCoreWatchLoopArgs {
   containerHost: string;
   hostPort: number;
   options: { output: string };
-  /** Original CDK target string (display path / logical id) so the resolver can re-pick the stack on reload. */
   resolvedTarget: string;
   resolved: ResolvedAgentCoreRuntime;
   synthesizer: Pick<Synthesizer, 'synthesize'>;
   synthOpts: SynthesisOptions;
   stacks: StackInfo[];
-  /**
-   * Open one invocation session against `hostPort`. For the `--ws` path this
-   * opens the bidirectional WebSocket (closed cleanly via `abortSignal` on a
-   * reload); for the one-shot `/invocations` path it POSTs once. Returns the
-   * outcome so the loop knows whether a reload fired during the session.
-   *
-   * `firstIteration` lets the callback vary its log line (initial open vs.
-   * re-open against the rebuilt container).
-   */
   invokeOnce: (args: {
     hostPort: number;
     abortSignal: AbortSignal;
     firstIteration: boolean;
   }) => Promise<AgentCoreWatchInvokeOutcome>;
-  /**
-   * Rebuild the agent container from scratch: tear down the OLD container,
-   * re-resolve the image (re-running the same `cdk synth` + image-build
-   * pipeline the cold start runs), then `docker run` a fresh one. Returns the
-   * new `(containerId, hostPort, stacks)` so the loop can update its state.
-   */
   rebuild: () => Promise<{ containerId: string; hostPort: number; stacks: StackInfo[] }>;
-  /**
-   * Soft-reload the agent container in place: `docker cp` the freshly-synthed
-   * asset directory into the existing container's WORKDIR + `docker restart`.
-   * No `docker build`, no swap — the container ID + host port are preserved.
-   * Returns the freshly-synthed stacks for the next firing's asset-context
-   * lookup.
-   */
   softReload: (newAssetSourceDir: string) => Promise<{ stacks: StackInfo[] }>;
-  /** Test hook for the watcher factory. */
   __watcherFactory?: (onChange: (changedPaths: readonly string[]) => void) => FileWatcher;
-  /** Test hook for the ping wait between container boot + invoke open. */
   __waitForPing?: (host: string, port: number) => Promise<void>;
-  /**
-   * Test hook for the per-firing classifier context builder. The default runs
-   * a fresh `synthesizer.synthesize(synthOpts)` + the
-   * {@link loadAgentCoreAssetContext} + {@link deriveOldAssetHash} pipeline; the
-   * override lets a unit test drive the rebuild vs soft-reload branches
-   * directly without standing up a real AssetManifestLoader.
-   */
   __classifierContext?: (
     changedPaths: readonly string[]
   ) => Promise<ReloadAssetContext | undefined>;
 }
 
-/**
- * Run the `--watch` reload loop. Returns when the invocation closes naturally
- * with no pending reload (one-shot finished, or `--ws` agent closed), or when
- * a reload callback throws (the previous container may already be torn down,
- * so blocking on the next ping would hang). SIGINT runs the outer command's
- * cleanup + `process.exit`, so this loop is not the termination path on
- * user-initiated shutdown.
- */
 export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Promise<void> {
   const logger = getLogger();
   const waitForPing = args.__waitForPing ?? waitForAgentCorePing;
@@ -147,23 +67,11 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
   let currentHostPort = args.hostPort;
   let currentStacks = args.stacks;
 
-  // Reload queue: serialize reload events so two rapid edits don't run two
-  // rebuilds in parallel. The chain `then`s every new event onto the previous
-  // one, just like start-api + the ECS service emulator.
   let reloadChain: Promise<unknown> = Promise.resolve();
-  // Per-iteration AbortController the watcher's onChange fires to close the
-  // in-flight invocation so the reload can swap the container. Recreated each
-  // iteration so a fresh session gets a fresh signal.
   let currentAbort: AbortController | undefined;
-  // Flips to true when a reload was triggered for the CURRENT session — used
-  // to decide whether the post-invoke path enters another iteration (reload)
-  // or exits the loop.
   let pendingReload = false;
-  // Flips to true if a rebuild or soft-reload callback throws — both paths
-  // teardown the old container before bringing the replacement up, so
-  // `currentHostPort` may point at a torn-down container. The main loop checks
-  // this BEFORE the next waitForPing so we bail out instead of blocking for
-  // the ~30s ping timeout.
+  // A failed reload can leave `currentHostPort` on a torn-down container; check this before
+  // waitForPing.
   let reloadFailed = false;
 
   const watcherFactory =
@@ -186,11 +94,6 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
 
   const watcher = watcherFactory((changedPaths) => {
     const next = reloadChain.then(async () => {
-      // Classify per firing. The classifier needs the OLD + NEW asset hashes +
-      // the new asset source directory; we re-derive against the freshly-
-      // synthed stacks before deciding rebuild vs soft-reload. A classifier-
-      // context build failure (e.g. asset manifest missing) falls back to
-      // rebuild — the conservative default.
       let verdict: ReloadVerdict = { kind: 'rebuild', reason: 'classifier not consulted' };
       try {
         let assetCtx: ReloadAssetContext | undefined;
@@ -228,8 +131,7 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
           reason: 'classifier context unavailable; falling back to rebuild',
         };
       }
-      // Mark the pending reload BEFORE aborting so the invoke promise (which
-      // resolves on abort) knows to re-enter the loop instead of exiting.
+      // Set before aborting: the invoke promise resolves on abort and the loop must then re-enter.
       pendingReload = true;
       logger.warn(
         'cdkd local invoke-agentcore --watch: source change detected; closing the active ' +
@@ -252,9 +154,6 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
         }
       } catch (err) {
         if (err instanceof CdkdError && err.code === WATCH_INTERRUPTED_CODE) {
-          // A ^C landed during the rebuild (its teardown, or the boot's
-          // `docker run` guard): the command's SIGINT cleanup is already
-          // exiting, so this is not a failure to report.
           logger.debug(safeMsg`Reload stopped: ${err.message}`);
           reloadFailed = true;
           currentAbort?.abort();
@@ -290,22 +189,14 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
           firstIteration,
         });
         firstIteration = false;
-        // `invokeOnce` reports whether a reload fired during the session; the
-        // loop's own `pendingReload` flag is also flipped by the watcher's
-        // onChange before the abort, so combine both signals.
         if (outcome.pendingReload) pendingReload = true;
       } finally {
         currentAbort = undefined;
       }
       if (!pendingReload) {
-        // Closed naturally — drain the reload chain (in case a late firing
-        // landed) and exit. SIGINT remains the termination path the outer
-        // command relies on for shutdown.
         await reloadChain.catch(() => undefined);
         if (!pendingReload) break;
       }
-      // Wait for the reload to finish before re-opening. The reload updates
-      // `currentHostPort` / `currentStacks` in place.
       await reloadChain.catch(() => undefined);
     }
   } finally {
@@ -317,7 +208,6 @@ export async function runAgentCoreWatchLoop(args: RunAgentCoreWatchLoopArgs): Pr
   }
 }
 
-/** Test hook re-export so the command can default to cdk-local's WS dispatch. */
 export { invokeAgentCoreWs };
 
 /**
@@ -382,8 +272,7 @@ export async function softReloadAgentContainer(
       'LOCAL_INVOKE_AGENTCORE_WATCH_SOFT_RELOAD_RESTART_FAILED'
     );
   }
-  // The restart ended the loopback forwarder (it shares the container's pid
-  // namespace; `local-aws-wiring.ts`): start a fresh one on the same ports.
+  // `docker restart` ends the loopback forwarder (shared PID namespace), so attach a fresh one.
   await attachLocalLoopbackForwarder(containerId);
 }
 
@@ -418,20 +307,8 @@ export async function loadAgentCoreAssetContext(args: {
   const { resolvedTarget, resolved, stacks, cdkOutDir, assetLoader, oldAssetHash } = args;
   const newCandidate = pickAgentCoreCandidateStack(resolvedTarget, stacks);
   if (!newCandidate) return undefined;
-  // `pickAgentCoreCandidateStack` returns cdk-local's StackInfo, which declares
-  // neither `assetManifestPath` nor `assetOutdir`; cdkd's own record for the
-  // same stack declares both, so the lookup is what recovers them.
-  //
-  // The two are NOT the same directory, and that is the whole point
-  // (issue go-to-k/cdkd#3489): for a stack inside a `cdk.Stage` the manifest
-  // sits in `cdk.out/assembly-<Stage>/` while its assets are staged in the app
-  // root, so `source.path` is `../asset.<hash>`. READ from the manifest's own
-  // directory, CONTAIN within the app outdir.
-  //
-  // `cdkOutDir` is the caller's `--output`, which is right for a top-level
-  // stack and wrong twice over otherwise: a Stage manifest is not there at all,
-  // and `-a <pre-synthesized dir>` never reads `--output`. It stays only as the
-  // fallback for a hand-built record carrying neither field.
+  // Read assets from the manifest's directory but contain them in the app outdir: a cdk.Stage
+  // asset sits at `../asset.<hash>`.
   const cdkdRecord = stacks.find((s) => s.stackName === newCandidate.stackName);
   const manifestDir = cdkdRecord?.assetManifestPath
     ? dirname(cdkdRecord.assetManifestPath)
@@ -447,12 +324,6 @@ export async function loadAgentCoreAssetContext(args: {
     const fileAssets = assetLoader.getFileAssets(manifest, cdkdRecord?.assetManifestPath);
     const asset = fileAssets.get(resolved.codeArtifact.codeAssetHash);
     if (!asset) return undefined;
-    // Bound by the app outdir, not the manifest directory: a Stage's assets
-    // are staged one level up (issue go-to-k/cdkd#3489).
-    // The SINK is the same one the Docker arm below states explicitly: this
-    // path feeds `softReload` -> `docker cp <dir>/. <container>:<workdir>`.
-    // Taking the read-only default here restated the defect the shared sink
-    // was introduced to fix, on the other half of the same function.
     const sourceDir = assetLoader.getAssetSourcePath(manifestDir, asset, {
       assetOutdir,
       sink: "copy that directory into the running container's workspace",
@@ -461,12 +332,8 @@ export async function loadAgentCoreAssetContext(args: {
       ...(oldAssetHash !== undefined && { oldAssetHash }),
       newAssetHash: resolved.codeArtifact.codeAssetHash,
       newAssetSourceDir: sourceDir,
-      // The Dockerfile is generated inside `buildAgentCoreCodeImage`'s build
-      // tmpdir, not the source tree, so chokidar can never report an edit to
-      // it. Use a sentinel basename that can't collide with anything in the
-      // user's source tree, so the classifier's `basename === dockerFile`
-      // check is effectively dead — interpreted-language source edits route to
-      // soft-reload, every other rebuild trigger still works.
+      // Sentinel matching no source file: the real Dockerfile is generated in a build tmpdir, so
+      // its edits are never watched.
       dockerFile: '.cdkd-agentcore-generated-Dockerfile',
     };
   }
@@ -480,12 +347,6 @@ export async function loadAgentCoreAssetContext(args: {
   if (!dockerImageEntry) return undefined;
   const newDockerImage = dockerImageEntry.asset;
   if (!newDockerImage.source.directory) return undefined;
-  // Guarded like the file-asset arm above, which goes through
-  // `getAssetSourcePath`: `source.directory` is manifest-supplied and this
-  // path was the one `docker cp <dir>/.` consumer still joining it raw
-  // (go-to-k/cdkd#3489). Resolved from the manifest's own directory and bound
-  // by the stack's `assetOutdir`, so a Stage's `../asset.<hash>` is not
-  // refused.
   const newAssetSourceDir = resolveDockerContextDirectory({
     manifestDir,
     directory: newDockerImage.source.directory,
@@ -526,13 +387,6 @@ export async function deriveOldAssetHash(args: {
   if (resolved.containerUri === undefined) return undefined;
   const candidate = pickAgentCoreCandidateStack(resolvedTarget, stacks);
   if (!candidate) return undefined;
-  // Same manifest lookup as `loadAgentCoreAssetContext`, and it must take the
-  // manifest directory the SAME way: under a `cdk.Stage` the manifest is not
-  // in `--output`, so reading it from there returned `undefined`, the
-  // classifier read that as "force rebuild", and soft reload could never
-  // engage for a container-arm runtime in a Stage. Not a containment path --
-  // no path from the manifest is resolved here -- but leaving one half of the
-  // pair on the old lookup is how the twins drift apart.
   const manifestFile = stacks.find((s) => s.stackName === candidate.stackName)?.assetManifestPath;
   const manifestDir = manifestFile !== undefined ? dirname(manifestFile) : cdkOutDir;
   const manifest = await assetLoader.loadStackManifest(

@@ -32,12 +32,9 @@ import {
 } from './shared.js';
 import { AUTHORIZER_KEPT_ON_REMOVAL, withKeptRemovals, type KeepMode } from './removal-restore.js';
 
-// ─── AWS::ApiGateway::Authorizer ────────────────────────────────────
-
 /**
- * `createAuthorizer()`'s pre-flight: every check it makes on the bag before
- * any AWS call. It makes no call, so a destroy-then-create replacement runs
- * it BEFORE deleting the old authorizer (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
+ * authorizer.
  */
 export function createAuthorizerPreflight(
   logicalId: string,
@@ -60,10 +57,8 @@ export function createAuthorizerPreflight(
 }
 
 /**
- * Create an API Gateway Authorizer
- *
- * Physical ID is the authorizer ID (not composite), so that Ref resolves
- * to the authorizer ID that API Gateway Methods expect for AuthorizerId.
+ * Physical id is the bare authorizer id, not composite: `Ref` must resolve to what Method
+ * `AuthorizerId` expects.
  */
 export async function createAuthorizer(
   this: ApiGatewayProvider,
@@ -79,9 +74,6 @@ export async function createAuthorizer(
   try {
     const providerArns = properties['ProviderARNs'] as string[] | undefined;
 
-    // Issue #2080: after an earlier ambiguous attempt, name the authorizer
-    // it may have made before a second CreateAuthorizer is sent. Detection
-    // only -- see `reportPossibleOrphans`.
     const reportOrphans = async (lookupWindow: AmbiguousCreateWindow): Promise<void> => {
       const aws = pasteableAwsCommand(log.mask);
       const regionArg = await this.orphanCommandRegionArg(aws);
@@ -148,8 +140,6 @@ export async function createAuthorizer(
 
     const authorizerId = response.id!;
     authorizersCreatedByThisProcess.add(injectiveKey(restApiId, authorizerId));
-    // Issue #4687: the SDK replayed this CreateAuthorizer inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await reportOrphans(replayWindow);
@@ -179,28 +169,6 @@ export async function createAuthorizer(
   }
 }
 
-/**
- * Update an API Gateway Authorizer via `UpdateAuthorizerCommand` (RFC 6902
- * JSON Patch operations).
- *
- * Mutable fields (per AWS API Gateway PATCH operations docs):
- *   `/name`, `/type`, `/authType`, `/authorizerUri`, `/authorizerCredentials`,
- *   `/identitySource`, `/identityValidationExpression`,
- *   `/authorizerResultTtlInSeconds`, `/providerARNs`.
- *
- * Only `RestApiId` is create-only (the deploy engine replaces the
- * authorizer for that change before this method is called). A `Type`
- * change is updated in place, as CloudFormation updates it
- * (go-to-k/cdkd#5391).
- *
- * The `gate on !== undefined` pattern (NOT truthy) is load-bearing for
- * `cdkd drift --revert`: an empty placeholder coming from
- * `readCurrentStateAuthorizer` (e.g. `IdentitySource: ''` on a Cognito
- * authorizer) MUST reach AWS as `replace /<field> ''` so a console-side
- * change away from "" is actually cleared on revert. A truthy gate would
- * silently drop the empty placeholder and the next drift run would
- * re-detect the same divergence forever.
- */
 export async function updateAuthorizer(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -223,10 +191,8 @@ export async function updateAuthorizer(
     );
   }
 
-  // A JWT authorizer keeps its trusted issuers until something replaces them,
-  // and API Gateway refuses `remove /jwtConfiguration`, so a template dropping
-  // the block while staying JWT would report success over the OLD access
-  // gate. Refuse before any call.
+  // API Gateway refuses `remove /jwtConfiguration`, so a dropped block would report success while
+  // the old access gate stays.
   if (
     properties['Type'] === 'JWT' &&
     properties['JwtConfiguration'] == null &&
@@ -244,14 +210,8 @@ export async function updateAuthorizer(
     );
   }
 
-  // ProviderARNs is a list API Gateway patches only element by element:
-  // `replace /providerARNs` is refused (go-to-k/cdkd#5408). The adds go
-  // FIRST and the removes LAST because AWS applies the operations in
-  // order and refuses one that leaves a Cognito authorizer's list empty
-  // ("The list of providerARNs cannot be empty"), so swapping the only
-  // pool, and a TOKEN/REQUEST -> COGNITO_USER_POOLS switch, need the add
-  // before the `/type` replace, while a COGNITO_USER_POOLS ->
-  // TOKEN/REQUEST switch needs the remove after it.
+  // Adds must go first and removes last: AWS refuses any step that leaves a Cognito authorizer's
+  // providerARNs empty.
   const arnOps = listPatchOps(
     '/providerARNs',
     properties['ProviderARNs'] as string[] | undefined,
@@ -263,7 +223,6 @@ export async function updateAuthorizer(
     value: string;
   }> = [...arnOps.adds];
 
-  // Simple `replace` ops for primitive / single-value string fields.
   const primitiveFields: Array<{ key: string; path: string }> = [
     { key: 'Name', path: '/name' },
     { key: 'Type', path: '/type' },
@@ -275,9 +234,6 @@ export async function updateAuthorizer(
     { key: 'AuthorizerResultTtlInSeconds', path: '/authorizerResultTtlInSeconds' },
   ];
 
-  // A removed AuthType / AuthorizerCredentials / IdentitySource /
-  // IdentityValidationExpression / AuthorizerResultTtlInSeconds is kept, as
-  // CloudFormation keeps it (go-to-k/cdkd#7538; removal-restore.ts).
   const desired = withKeptRemovals(
     AUTHORIZER_KEPT_ON_REMOVAL,
     properties,
@@ -289,15 +245,10 @@ export async function updateAuthorizer(
     const newVal = desired[key];
     const prevVal = previousProperties[key];
     if (newVal !== prevVal) {
-      // A REMOVED AuthorizerUri is left on the authorizer, as
-      // CloudFormation leaves it: a CFn A/B in us-east-1 kept the URI both
-      // when the property was dropped from a TOKEN authorizer and on a
-      // TOKEN -> COGNITO_USER_POOLS switch (go-to-k/cdkd#5408), and
-      // API Gateway refuses an empty URI on a TOKEN / REQUEST authorizer
-      // ("URI is a required field in an Authorizer"). An explicit `''`
-      // (a `cdkd drift --revert` placeholder) still clears it.
+      // A removed AuthorizerUri is kept, as CloudFormation does; API Gateway refuses an empty URI
+      // on TOKEN/REQUEST.
       if (key === 'AuthorizerUri' && newVal === undefined) continue;
-      // `!== undefined` gate (not truthy) — see method docstring.
+      // Gate on `!== undefined`, not truthiness: `drift --revert` sends `''` to clear a field.
       patchOperations.push({
         op: 'replace',
         path,
@@ -306,14 +257,8 @@ export async function updateAuthorizer(
     }
   }
 
-  // JwtConfiguration is replaced whole (see jwt-configuration.ts). A REMOVED
-  // one sends nothing: API Gateway refuses `remove /jwtConfiguration`, and
-  // drops the block itself when `/type` leaves JWT, which a JWT authorizer
-  // losing it must do (refused above otherwise). A TOKEN / REQUEST -> JWT
-  // switch fails at AWS ("A JWT authorizer doesn't support this parameter",
-  // then "Invalid value specified for Authorizer TTL" once the URI is cleared):
-  // the Lambda authorizer's TTL cannot be cleared (measured us-east-1,
-  // go-to-k/cdkd#6690), so such an authorizer needs a new logical id.
+  // JwtConfiguration can only be replaced whole; a removed one sends nothing (AWS drops it when
+  // `/type` leaves JWT).
   const jwt = properties['JwtConfiguration'];
   if (jwt != null && !isDeepStrictEqual(jwt, previousProperties['JwtConfiguration'])) {
     patchOperations.push({
@@ -331,9 +276,8 @@ export async function updateAuthorizer(
   }
 
   try {
-    // Not idempotent: should the SDK retry a call AWS already applied, a
-    // repeated `add /providerARNs` appends a duplicate and a repeated
-    // `remove` fails with "doesn't contain the value".
+    // Not idempotent: a retried `add /providerARNs` duplicates the entry and a retried `remove`
+    // fails.
     await this.apiGatewayClient.send(
       new UpdateAuthorizerCommand({
         restApiId,
@@ -362,9 +306,6 @@ export async function updateAuthorizer(
   }
 }
 
-/**
- * Delete an API Gateway Authorizer
- */
 export async function deleteAuthorizer(
   this: ApiGatewayProvider,
   logicalId: string,
@@ -416,16 +357,12 @@ export async function deleteAuthorizer(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
+    // Only the typed not-found above means already deleted; a wrapped name containing `NotFound`
+    // must not read as gone.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
 
-/**
- * Get API Gateway Authorizer attribute
- */
 export function getAuthorizerAttribute(
   this: ApiGatewayProvider,
   physicalId: string,

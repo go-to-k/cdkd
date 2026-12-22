@@ -44,7 +44,6 @@ export async function loadRollbackJournal(
     return null;
   }
   const journal = parseRollbackJournal(body, stackName);
-  // go-to-k/cdkd#8848: a restored record's snapshot, as a loaded record's.
   for (const segment of journal.segments) {
     for (const op of [...segment.operations, ...(segment.failedOperations ?? [])]) {
       if (op.previousState) op.previousState = withSnapshotUnderDeclaredKeys(op.previousState);

@@ -61,11 +61,6 @@ export function getClient(this: ECSProvider): ECSClient {
   return this.ecsClient;
 }
 
-/**
- * The client `RegisterTaskDefinition` goes through: SDK retries on, except
- * a 5xx (`withoutServerErrorRetries`, issue #2080). Separate so every other
- * ECS call keeps the full SDK retry.
- */
 export function getTaskDefinitionCreateClient(this: ECSProvider): ECSClient {
   if (!this.taskDefinitionCreateClient) {
     this.taskDefinitionCreateClient = withoutServerErrorRetries(
@@ -79,20 +74,8 @@ export function getTaskDefinitionCreateClient(this: ECSProvider): ECSClient {
 }
 
 /**
- * Issue #2080: after an attempt at `RegisterTaskDefinition` ended AMBIGUOUS
- * (a 5xx: ECS may have registered the revision and lost the answer), name
- * the ACTIVE revisions of `family` registered inside the failed attempts'
- * window (`registeredAt`) that this process did not register, and warn: a
- * read command first, then a DEREGISTER command to run only after
- * confirming. Detection only: a family is per account and region and is
- * meant to be shared -- every deploy of the same family adds a revision --
- * so a revision in the window can be another deploy's.
- *
- * `ListTaskDefinitions` returns ARNs only, so each candidate's
- * `registeredAt` takes a `DescribeTaskDefinition`. Listed newest first, so
- * the walk stops at the first revision registered before the window (or
- * with no `registeredAt`, which only revisions older than the field carry):
- * revision numbers only grow, so every later one is older still.
+ * Detection only: a family is shared, so a revision in the window may be another deploy's.
+ * Newest-first listing lets the walk stop at the first older one.
  */
 export async function reportPossibleOrphanTaskDefinitions(
   this: ECSProvider,
@@ -125,8 +108,6 @@ export async function reportPossibleOrphanTaskDefinitions(
         );
         pages++;
         for (const arn of page.taskDefinitionArns ?? []) {
-          // `familyPrefix` is documented as the full family name; compare
-          // exactly anyway, so a prefix match never names another family.
           if (familyOfTaskDefinitionArn(arn) !== family) continue;
           let registeredAt: Date | undefined;
           let active = true;
@@ -135,10 +116,8 @@ export async function reportPossibleOrphanTaskDefinitions(
               new DescribeTaskDefinitionCommand({ taskDefinition: arn })
             );
             registeredAt = described.taskDefinition?.registeredAt;
-            // Deregistered since the listing: someone already let it go.
             active = (described.taskDefinition?.status ?? 'ACTIVE') === 'ACTIVE';
           } catch (error) {
-            // Deleted since the listing: not an orphan any more.
             if (isTaskDefinitionMissingError(error)) continue;
             throw error;
           }
@@ -166,26 +145,8 @@ export async function reportPossibleOrphanTaskDefinitions(
 }
 
 /**
- * The failure wrap every create / update / delete catch throws.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug` through `mask`,
- * and the wrap is stamped `markRedactedCause`, so the retry classifiers read
- * the withheld text on the `cause` chain. An "already exists" is restated
- * ({@link relayedNameCollision}). A non-`Error` throw is withheld the same
- * way, unstamped: it has no chain to read.
- *
- * A cdkd-authored or transport error keeps its text, masked RAW (issue
- * #2177: AWS text quotes a rejected request value back off the RESOLVED
- * `properties` bag, and a cdkd refusal can describe a bag value), stamped
- * exactly when the mask changed it (`wrapMaskedAwsError`, issue #4244). The
- * deletes check not-found by type before they wrap. A method, so
- * `gen-update-wrap-coverage` sees the catch that throws it as a wrap.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * AWS error text is withheld from thrown messages (persisted; may name role ARNs). `build` runs
+ * twice: keep it side-effect free, pass `error` as `cause`.
  */
 export function wrapCaughtError(
   this: ECSProvider,
@@ -200,19 +161,7 @@ export function wrapCaughtError(
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
 }
 
-// ─── Dispatch ─────────────────────────────────────────────────────
-
-/**
- * The masked sinks ONE `create()` / `update()` logs through (issue #2177,
- * `.claude/rules/provider-masking.md`): `createMaskedLogSinks` over the
- * context's masker, extended by `withDerivedNameMasks` with `pairs` — each
- * `[template value, name derived from it]`. An ECS physical id or ARN
- * embeds the cluster name, task-definition family or service name the
- * template chose, any of which can be secret-derived; the needle masks it
- * wherever it occurs (an ARN on a success line, an AWS echo, a pasteable
- * command, which it then withholds). Built per call; never cached on the
- * provider, which serves concurrent resources.
- */
+/** Build sinks per call, never cache on the provider: it serves concurrent resources. */
 export function operationSinks(
   this: ECSProvider,
   context: CreateContext | UpdateContext | undefined,
@@ -225,11 +174,6 @@ export function operationSinks(
   );
 }
 
-/**
- * `create()`'s pre-flight, per type: the same function each type's create
- * runs before its first AWS call. It makes no call, so a destroy-then-create
- * replacement runs it before deleting the old resource (go-to-k/cdkd#7627).
- */
 export function createPreflight(
   logicalId: string,
   resourceType: string,
@@ -251,15 +195,6 @@ export function createPreflight(
   }
 }
 
-/**
- * Create a resource.
- *
- * Each `create()` / `update()` builds ONE masked sink set from its own
- * context (issue #2177) and routes every log line and wrapped AWS error text
- * through it; a bag value a cdkd line interpolates is also masked RAW
- * (`log.value`), so a secret below the masker's substring floor is caught
- * too. Absent context means identity.
- */
 export async function create(
   this: ECSProvider,
   logicalId: string,
@@ -267,8 +202,6 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // `withDerivedNameMasks` drops a non-string name at runtime, so each cast
-  // below only narrows the type.
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
       return this.createCluster(
@@ -295,8 +228,6 @@ export async function create(
         properties,
         this.operationSinks(context, [
           [properties['ServiceName'], properties['ServiceName'] as string | undefined],
-          // The cluster name the long-format service ARN embeds (the value
-          // itself when it is a bare name).
           [properties['Cluster'], clusterNameOfRef(properties['Cluster'])],
         ]),
         context?.replayingState === true
@@ -310,17 +241,6 @@ export async function create(
   }
 }
 
-/**
- * Update a resource. `context` is read for its masker only (issue #2177);
- * see `create()`.
- *
- * The recorded name is what the physical id carries, and either side's
- * template value being secret-derived makes it a needle. The desired side
- * covers the threaded callers (a rotated secret resolves to a NEW plaintext
- * the masker knows, and the needle then removes the OLD one); the previous
- * side is a backstop for a name state recorded as a `{{resolve:` reference
- * or `***`. Both can only over-mask.
- */
 export async function update(
   this: ECSProvider,
   logicalId: string,
@@ -339,7 +259,6 @@ export async function update(
   );
   switch (resourceType) {
     case 'AWS::ECS::Cluster':
-      // A Cluster's physical id IS its name.
       return this.updateCluster(
         logicalId,
         physicalId,
@@ -355,9 +274,6 @@ export async function update(
         context?.desiredFromAwsReadback === true
       );
     case 'AWS::ECS::TaskDefinition':
-      // A change outside `Tags` refuses before any AWS call or log line,
-      // interpolating no bag value. The physical id is the revision ARN,
-      // which embeds the family.
       return this.updateTaskDefinition(
         logicalId,
         physicalId,
@@ -371,8 +287,6 @@ export async function update(
         context?.maskSecrets
       );
     case 'AWS::ECS::Service': {
-      // A Service's physical id is its ARN, which embeds the service name
-      // and (long format) the cluster name.
       const { service: recordedService, cluster: recordedCluster } =
         recordedServiceNames(physicalId);
       return this.updateService(
@@ -395,7 +309,6 @@ export async function update(
           removedInThisDeploy: context?.removedInThisDeploy,
           recordObservedProperties: context?.recordObservedProperties,
         },
-        // go-to-k/cdkd#8554: what the record's template declares, on a revert.
         context?.declaredSetProperties === undefined &&
           context?.declaredEmptyProperties === undefined
           ? undefined

@@ -43,10 +43,7 @@ export async function updateKey(
     previousProperties,
     context
   );
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#5299: a key's spec, usage, region scope and origin are
-  // fixed at creation, and KMS has no call that changes them.
   const immutableChanged = changedImmutableKeyProperties(properties, previousProperties);
   if (
     immutableChanged.length > 0 &&
@@ -59,21 +56,12 @@ export async function updateKey(
     );
   }
 
-  // Issue #1160, CloudFormation A/B (us-east-1, 2026-10-20), each removal
-  // alone and beside another change: a removed Description is cleared, a
-  // removed `Enabled: false` enables the key, and a removed
-  // `EnableKeyRotation: true` turns rotation off -- the comparisons below
-  // already do each. A removed RotationPeriodInDays arrives as the declared
-  // 365 (`removalDefaults`); a removed KeyPolicy is handled at its call.
-  // A string-typed boolean (a String parameter's Ref) reads as CloudFormation
-  // reads it: 'false' is false.
   const newEnabled = templateBool(properties['Enabled']);
   const oldEnabled = templateBool(previousProperties['Enabled']);
   const enabledChange =
     newEnabled === oldEnabled ? undefined : newEnabled === false ? 'disable' : 'enable';
 
   try {
-    // Update Description if changed
     const newDescription = properties['Description'] as string | undefined;
     const oldDescription = previousProperties['Description'] as string | undefined;
     if (newDescription !== oldDescription) {
@@ -86,31 +74,22 @@ export async function updateKey(
       );
     }
 
-    // CloudFormation's order (issue #1160 A/Bs, issuecomment-6286212485 and
-    // issuecomment-6287991009): EnableKey, rotation, DisableKey, then tags
-    // and the key policy. KMS refuses a rotation call on a disabled key
-    // (`DisabledException`), so the key is enabled first and disabled after
-    // it; and a policy that denies `kms:DisableKey` is put only after the
-    // disable, which CloudFormation accepts. A rotation change on a key that
-    // stays disabled fails, as it does in CloudFormation.
+    // Order matters: EnableKey, rotation, DisableKey, tags, policy. Rotation fails on a disabled
+    // key, and a policy may deny DisableKey.
     if (enabledChange === 'enable') {
       this.logger.debug(`Enabling KMS Key ${logicalId}`);
       await this.getClient().send(new EnableKeyCommand({ KeyId: physicalId }));
     }
 
-    // Update rotation if EnableKeyRotation or, with rotation on, the period
-    // changed. `EnableKeyRotation` on a key already rotating sets the new
-    // period; without the period check a changed or removed
-    // RotationPeriodInDays was never sent (issue #1160).
+    // EnableKeyRotation on an already-rotating key sets the new period.
     const newEnableKeyRotation = templateBool(properties['EnableKeyRotation']);
     const oldEnableKeyRotation = templateBool(previousProperties['EnableKeyRotation']);
     const rotationPeriodInDays = properties['RotationPeriodInDays'] as number | undefined;
     if (newEnableKeyRotation === true) {
       if (
         newEnableKeyRotation !== oldEnableKeyRotation ||
-        // An absent desired period is never a change: a removal arrives as
-        // the injected 365, and `drift --revert` (whose previous side is a
-        // readback holding the live period) has nothing to send.
+        // An absent desired period is never a change: removal arrives as 365, and drift --revert
+        // has nothing to send.
         (rotationPeriodInDays !== undefined &&
           rotationPeriodInDays !== previousProperties['RotationPeriodInDays'])
       ) {
@@ -147,10 +126,6 @@ export async function updateKey(
       await this.getClient().send(new DisableKeyCommand({ KeyId: physicalId }));
     }
 
-    // Apply tag diff. KMS's TagResource takes [{TagKey, TagValue}] (NOT
-    // the standard [{Key, Value}] shape) keyed by KeyId; UntagResource
-    // takes a TagKeys list. Use a proper diff so we don't churn unchanged
-    // tags through Untag→Tag on every update.
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -159,15 +134,8 @@ export async function updateKey(
       properties['Tags']
     );
 
-    // Update KeyPolicy if changed. Truthy gate (`&& newPolicyStr` below)
-    // is intentional: KMS rejects `PutKeyPolicy` with an empty / missing
-    // Policy ("KMS key policy must include the JSON statement..."), so
-    // empty / undefined newKeyPolicy must NOT round-trip to AWS. With
-    // `cdkd drift --revert` now flowing through this branch (KeyPolicy
-    // is no longer in `getDriftUnknownPaths`), the gate also guards
-    // against a transient `readCurrentState` permission blip producing
-    // an undefined `newKeyPolicy` on the revert side and clobbering
-    // the existing AWS-side policy.
+    // Never send an empty policy: KMS rejects it, and a failed read on drift --revert must not
+    // clobber the live one.
     const newKeyPolicy = properties['KeyPolicy'];
     const oldKeyPolicy = previousProperties['KeyPolicy'];
     const newPolicyStr = newKeyPolicy
@@ -180,12 +148,8 @@ export async function updateKey(
         ? oldKeyPolicy
         : JSON.stringify(oldKeyPolicy)
       : undefined;
-    // Issue #1160: a KeyPolicy REMOVED from the template is a reset, not an
-    // empty policy -- CloudFormation puts the KMS default key policy back
-    // (A/B, us-east-1, 2026-10-20, alone and beside another change), the
-    // same policy `CreateKey` attaches when none is given. Removal is judged
-    // template-vs-template (`removedProperties`), so `drift --revert`, whose
-    // set is empty, never reaches it and the gate above still holds there.
+    // CloudFormation restores the default policy on removal. Prefer removedProperties over
+    // comparing bags: its set is empty on drift --revert, so no reset happens.
     const policyRemoved =
       context?.removedProperties !== undefined
         ? context.removedProperties.has('KeyPolicy')
@@ -197,9 +161,6 @@ export async function updateKey(
           KeyId: physicalId,
           PolicyName: 'default',
           Policy: newPolicyStr,
-          // go-to-k/cdkd#5299: `createKey` sends the declared bypass, so
-          // the update does too; without it KMS refuses a policy the
-          // template already told it to accept.
           ...(templateBool(properties['BypassPolicyLockoutSafetyCheck']) === true && {
             BypassPolicyLockoutSafetyCheck: true,
           }),
@@ -220,8 +181,6 @@ export async function updateKey(
 
     return { physicalId, wasReplaced: false };
   } catch (error) {
-    // A cdkd-typed throw (the disabled-key refusal in `sendRotation`) is
-    // already worded for the user.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -239,14 +198,6 @@ export async function updateKey(
   }
 }
 
-/**
- * go-to-k/cdkd#5299: whether the live key already holds the desired value of
- * every property in `changed`. A cdkd before the fix recorded such a change
- * as deployed while the key kept the old value, so a template put back to
- * the live value differs from the record but not from the key: nothing to
- * send, and the update records the template. A failed read is "no", so the
- * refusal stands.
- */
 export async function liveKeyMatches(
   this: KMSProvider,
   physicalId: string,
@@ -272,15 +223,7 @@ export async function liveKeyMatches(
   return matches;
 }
 
-/**
- * A rotation call (`EnableKeyRotation` / `DisableKeyRotation`). KMS refuses
- * it on a disabled key, as CloudFormation's update does (issue #1160 A/B), so
- * that refusal is restated as what the template must change; it is final,
- * since a retry meets the same disabled key. Not when this update has just
- * enabled the key (`justEnabled`): there a DisabledException is KMS still
- * catching up with the EnableKey, so it goes to the caller's ordinary wrap
- * and the retry that heals it stays possible.
- */
+/** DisabledException right after EnableKey is KMS lag: keep it retryable. */
 export async function sendRotation(
   this: KMSProvider,
   send: () => Promise<unknown>,
@@ -305,13 +248,6 @@ export async function sendRotation(
   }
 }
 
-/**
- * The KMS default key policy for `keyId`, as `CreateKey` attaches it when no
- * policy is given and as CloudFormation puts it back when KeyPolicy is
- * removed (issue #1160 A/B): `Id: key-default-1`, one statement allowing
- * `kms:*` to the key's account root. The partition and account come from
- * the key's own ARN, so a key in another partition or account gets its own.
- */
 export async function defaultKeyPolicy(this: KMSProvider, keyId: string): Promise<string> {
   const resp = await this.getClient().send(new DescribeKeyCommand({ KeyId: keyId }));
   const match = /^arn:([^:]+):kms:[^:]*:(\d{12}):key\//.exec(resp.KeyMetadata?.Arn ?? '');
@@ -335,13 +271,6 @@ export async function defaultKeyPolicy(this: KMSProvider, keyId: string): Promis
   });
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via KMS's
- * `TagResource` / `UntagResource` APIs. KMS uses `{TagKey, TagValue}`
- * (NOT the standard `{Key, Value}` shape) keyed by `KeyId`. Both sides are
- * read through `planTagDiff` (go-to-k/cdkd#3994): an unreadable record
- * untags nothing.
- */
 export async function applyTagDiff(
   this: KMSProvider,
   keyId: string,
@@ -368,10 +297,6 @@ export async function applyTagDiff(
   }
 }
 
-/**
- * The properties KMS fixes when a key is created, each with the value an
- * absent one means. No KMS update call has a member for any of them.
- */
 function immutableKeyShape(properties: Record<string, unknown>): Record<string, unknown> {
   return {
     KeySpec: properties['KeySpec'] ?? 'SYMMETRIC_DEFAULT',
@@ -381,12 +306,6 @@ function immutableKeyShape(properties: Record<string, unknown>): Record<string, 
   };
 }
 
-/**
- * go-to-k/cdkd#5299: the names among `KeySpec`, `KeyUsage`, `MultiRegion` and
- * `Origin` whose desired value differs from the previous one. Each side is
- * compared with its default filled in, so declaring or dropping a default
- * value is no change (CFn A/B, us-east-1, 2026-10-26: both complete).
- */
 function changedImmutableKeyProperties(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -396,16 +315,7 @@ function changedImmutableKeyProperties(
   return Object.keys(desired).filter((name) => !isDeepStrictEqual(desired[name], previous[name]));
 }
 
-/**
- * go-to-k/cdkd#5299: the refusal's suggestion for a change to a property KMS
- * fixes at creation. The schema lists no createOnly property, so the diff
- * routes such a change to `update()`, which used to send nothing and report
- * success while the live key kept the old value. CloudFormation fails the update instead of
- * replacing the key, whatever `UpdateReplacePolicy` says (CFn A/B, us-east-1,
- * 2026-10-26), so cdkd refuses too; `--replace` is the opt-in replacement, and
- * `AWS::KMS::Key` being stateful, it also takes `--force-stateful-recreation`
- * unless the old key is retained. Only property names are printed.
- */
+/** Print changed property names only, never values. */
 function immutableKeySuggestion(changed: readonly string[]): string {
   const one = changed.length === 1;
   return `${changed.join(', ')} changed, and KMS fixes ${one ? 'it' : 'them'} when the key is created (CloudFormation fails this update too). To keep the key, restore the previous ${one ? 'value' : 'values'}. To replace it, re-deploy with --replace, plus --force-stateful-recreation unless the key's UpdateReplacePolicy is Retain; without Retain the old key is scheduled for deletion, and data encrypted under it cannot be decrypted once that deletion completes`;

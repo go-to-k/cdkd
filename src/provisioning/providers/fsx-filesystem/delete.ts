@@ -20,13 +20,7 @@ export async function deleteImpl(
   this.logger.debug(`Deleting FSx FileSystem ${logicalId}: ${physicalId}`);
 
   try {
-    // The final backup keeps the API defaults, as CloudFormation does
-    // (SCRATCH Lustre deployments have no final backup; PERSISTENT
-    // deployments take the API-default one): the CFn schema has no
-    // SkipFinalBackup / FinalBackupTags property. The one delete-time
-    // property it has is OpenZFSConfiguration.Options, which CFn documents
-    // as the way to delete a file system with child volumes
-    // (DELETE_CHILD_VOLUMES_AND_SNAPSHOTS; go-to-k/cdkd#5431).
+    // Keep the API-default final backup, as CloudFormation does.
     const openZfsOptions = this.toDeleteOpenZFSOptions(properties);
     await this.getClient().send(
       new DeleteFileSystemCommand({
@@ -39,8 +33,6 @@ export async function deleteImpl(
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
-        // go-to-k/cdkd#4606: a journaled orphan already gone settles with
-        // exit 0, so say so once. Masked by the caller's printing bag.
         this.logger.info(
           safeMsg`  FSx file system ${physicalId} (${logicalId}), which a failed deploy created, is already gone; nothing to delete`
         );
@@ -62,25 +54,17 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFound` in a message as "already deleted": only the typed
-    // `FileSystemNotFound` above means this file system is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` in a message as already deleted; only the typed
+    // `FileSystemNotFound` above is.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 
-  // Deletion is async — poll until the file system is GONE. A timeout is
-  // a hard error (never warn-and-continue): a half-deleted FSx file
-  // system keeps billing and the destroy must not report success.
+  // A delete timeout must stay a hard error: a lingering file system keeps billing.
   await this.waitForFileSystemDeleted(physicalId, logicalId, resourceType, context?.maskSecrets);
 
   this.logger.debug(`Successfully deleted FSx FileSystem ${logicalId}`);
 }
 
-/**
- * The recorded `OpenZFSConfiguration.Options` to send on DeleteFileSystem
- * (go-to-k/cdkd#5431), or undefined when none is declared. A record from
- * before the option existed, or a non-OpenZFS file system, sends none.
- */
 export function toDeleteOpenZFSOptions(
   this: FSxFileSystemProvider,
   properties: Record<string, unknown> | undefined

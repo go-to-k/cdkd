@@ -1,19 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isPlainRecord } from './shared.js';
 
-/**
- * go-to-k/cdkd#8845: the destination members `UpdateDestination` keeps when a
- * request omits them (it merges), and the value that clears each one. A deploy
- * omits a removed member, as CloudFormation keeps it live too (#1160); a
- * `cdkd drift --revert` has to clear a member set outside cdkd, so it sends
- * the clearing value.
- *
- * Measured in us-east-1 on 2026-12-22 on an ExtendedS3 destination, its S3
- * backup and a Splunk destination's S3 configuration: each value is accepted
- * and reads back as sent, never as absent, so the drift comparison reads both as
- * unset ({@link withUnsetSpelledAsBaseline}). An empty
- * `CustomTimeZone` is refused; `UTC` is the service default.
- */
+/** Each clearing value reads back as sent, never as absent. AWS refuses an empty `CustomTimeZone`. */
 const S3_MEMBER_CLEARS: Readonly<Record<string, string>> = {
   Prefix: '',
   ErrorOutputPrefix: '',
@@ -21,7 +9,6 @@ const S3_MEMBER_CLEARS: Readonly<Record<string, string>> = {
   CustomTimeZone: 'UTC',
 };
 
-/** The members of `CloudWatchLoggingOptions`, at the destination and inside each S3 block. */
 const LOGGING_MEMBER_CLEARS: Readonly<Record<string, string>> = {
   LogGroupName: '',
   LogStreamName: '',
@@ -30,18 +17,15 @@ const LOGGING_MEMBER_CLEARS: Readonly<Record<string, string>> = {
 const LOGGING_KEY = 'CloudWatchLoggingOptions';
 const PROCESSING_KEY = 'ProcessingConfiguration';
 
-/** The destinations whose own block has the S3 members. */
 const S3_DESTINATION_KEYS: ReadonlySet<string> = new Set([
   'ExtendedS3DestinationConfiguration',
   'S3DestinationConfiguration',
 ]);
 
-/** The S3 blocks a destination nests. */
 const NESTED_S3_KEYS = ['S3Configuration', 'S3BackupConfiguration'] as const;
 
 type Bag = Record<string, unknown>;
 
-/** A destination block of a Firehose property bag, by key. */
 function destinationEntries(properties: Bag): Array<[string, Bag]> {
   return Object.entries(properties).filter(
     (entry): entry is [string, Bag] =>
@@ -49,7 +33,6 @@ function destinationEntries(properties: Bag): Array<[string, Bag]> {
   );
 }
 
-/** `block` with each member it lacks, `live` holds and `declared` does not name cleared. */
 function withClears(
   block: Bag,
   live: Bag,
@@ -85,12 +68,8 @@ function withS3Clears(block: Bag, live: Bag, declared: unknown): Bag {
 }
 
 /**
- * A revert's desired bag with the clearing value of every member it leaves out
- * and AWS holds (`live`, the read the revert was built from). A member the
- * bag names is never touched, nor one the recorded template (`declared`)
- * names: a baseline captured before cdkd read that member lacks it although
- * the deploy set it. An absent or empty nested S3 block stays as it is: it is
- * no destination to write to. Never mutates.
+ * Never clears a member the template (`declared`) names: a baseline captured before cdkd read
+ * that member lacks it. An empty nested S3 block stays empty: it is no destination to write to.
  */
 export function withClearedMembersForRevert(desired: Bag, live: Bag, declared: Bag): Bag {
   const out = { ...desired };
@@ -98,7 +77,7 @@ export function withClearedMembersForRevert(desired: Bag, live: Bag, declared: B
     const liveDest = live[key];
     if (!isPlainRecord(liveDest)) continue;
     const isS3 = S3_DESTINATION_KEYS.has(key);
-    // AWS reads both S3 shapes back as ExtendedS3 (go-to-k/cdkd#8448).
+    // AWS reads both S3 shapes back as ExtendedS3.
     const declaredDest =
       declared[key] ??
       (isS3 ? [...S3_DESTINATION_KEYS].map((k) => declared[k]).find(isPlainRecord) : undefined);
@@ -115,7 +94,7 @@ export function withClearedMembersForRevert(desired: Bag, live: Bag, declared: B
         next[nestedKey] = withS3Clears(nested, liveNested, declaredAt(declaredDest, nestedKey));
       }
     }
-    // ExtendedS3 spells "no processing" as `{}`, handled where it is sent (#7019).
+    // ExtendedS3 spells "no processing" as `{}`, converted where it is sent.
     const liveProcessing = liveDest[PROCESSING_KEY];
     if (
       !isS3 &&
@@ -139,7 +118,6 @@ function isUnsetMember(value: unknown, cleared: string): boolean {
   return value === undefined || value === '' || value === cleared;
 }
 
-/** No logging: absent, `{}`, or not enabled and naming no group or stream. */
 function isUnsetLogging(value: unknown): boolean {
   if (value === undefined) return true;
   return (
@@ -152,25 +130,18 @@ function isUnsetLogging(value: unknown): boolean {
   );
 }
 
-/**
- * The members AWS adds to a DISABLED block once it has ever been written
- * (go-to-k/cdkd#7019, measured): `ProcessingConfiguration: { Enabled: false }`
- * reads back with `Processors: []`, and `DynamicPartitioningConfiguration`
- * gains `RetryOptions.DurationInSeconds: 300`. AWS cannot delete a block, so
- * this is what a block switched off means: the never-set one.
- */
+/** AWS adds these to a disabled block and cannot delete it, so such a block means never set. */
 const DISABLED_BLOCK_FILLS: Readonly<Record<string, Readonly<Bag>>> = {
   [PROCESSING_KEY]: { Processors: [] },
   DataFormatConversionConfiguration: {},
   DynamicPartitioningConfiguration: { RetryOptions: { DurationInSeconds: 300 } },
 };
 
-/** Equal by content: a side whose secrets were resolved is rebuilt without a prototype. */
+/** Cloned first: a side whose secrets were resolved has no prototype, which strict equality compares. */
 function sameValue(a: unknown, b: unknown): boolean {
   return isDeepStrictEqual(structuredClone(a), structuredClone(b));
 }
 
-/** Absent, `{}`, or `Enabled: false` with nothing but AWS's fills. */
 function isUnsetBlock(value: unknown, fills: Readonly<Bag>): boolean {
   if (value === undefined) return true;
   if (!isPlainRecord(value)) return false;
@@ -184,7 +155,6 @@ function isUnsetBlock(value: unknown, fills: Readonly<Bag>): boolean {
   );
 }
 
-/** Give `aws[key]` the baseline's spelling when `isUnset` holds for both sides. */
 function align(baseline: Bag, aws: Bag, key: string, isUnset: (value: unknown) => boolean): Bag {
   const recorded = baseline[key];
   if (!isUnset(recorded) || !isUnset(aws[key]) || sameValue(recorded, aws[key])) return aws;
@@ -216,12 +186,7 @@ function alignS3(baseline: Bag, aws: Bag): Bag {
 }
 
 /**
- * `aws` with every member that is unset there AND in `baseline` spelled as the
- * baseline spells it, so a cleared member compares equal to a never-set one.
- * Both sides decide: a value the baseline declares, `UTC` or `''` included,
- * stays compared, so a change to it outside cdkd is reported on a template
- * baseline too, where only the baseline's own members are walked. The baseline
- * is never rewritten. Returns `aws` by identity when nothing applies.
+ * Both sides must be unset: a declared `UTC` or `''` stays compared, so a change to it is reported.
  */
 export function withUnsetSpelledAsBaseline(baseline: Bag, aws: Bag): Bag {
   let out = aws;

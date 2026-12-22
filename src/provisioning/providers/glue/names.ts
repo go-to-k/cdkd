@@ -31,20 +31,12 @@ import {
 } from './ids-catalog.js';
 import { resolveAccountId } from './shared.js';
 
-/** Glue's `NameString` limit: a longer table name cannot exist, so is never probed. */
 const GLUE_NAME_MAX_LENGTH = 255;
 
 type TableIdentityResult =
   | { ok: true; candidates: readonly TableReading[] }
-  /**
-   * The id cannot be placed: a `|`-bearing id that the template's
-   * `DatabaseName` neither anchors nor pairs with has more than two segments,
-   * or equals the template's table name with no usable `DatabaseName`.
-   */
   | { ok: false; reason: 'pipe-in-name' }
-  /** An id was supplied but no usable `(database, table)` pair came out of it. */
   | { ok: false; reason: 'unpairable' }
-  /** Nothing identified the table: no override and no usable template names. */
   | { ok: false; reason: 'unidentified' };
 
 export function resolveTableIdentity(input: {
@@ -56,16 +48,8 @@ export function resolveTableIdentity(input: {
 
   const candidates: TableReading[] = [];
   let sawPipeInName = false;
-  // Every pair goes through here.
-  //
-  // The one condition a record needs — a `|` in EITHER name must be paired
-  // with the TEMPLATE's `DatabaseName`, the value later readers anchor on —
-  // holds by construction rather than by a check here: the only branches that
-  // can yield such a name (template, anchored, bare) all pair it with
-  // `templateDatabaseName`, and the two-segment composite yields pipe-free
-  // halves. A new branch must keep it so. (`importTable` records the probed
-  // database as an attribute too, so the `Ref` resolver can anchor even when
-  // `cdkd import` records the property unresolved.)
+  // A '|' in either name must be paired with the template's DatabaseName, which later reads anchor
+  // on; any new branch must keep this.
   const consider = (
     databaseName: string | undefined,
     tableName: string | undefined,
@@ -78,17 +62,8 @@ export function resolveTableIdentity(input: {
   if (knownPhysicalId === undefined) {
     consider(templateDatabaseName, templateTableName, 'template');
   } else if (knownPhysicalId.includes('|') && knownPhysicalId === templateTableName) {
-    // The id IS the template's own table name: CloudFormation's bare id for a
-    // table named `a|b`, which auto-mode import passes verbatim. Read it only
-    // as that name, in the template's database. Splitting it too would adopt
-    // an unrelated table `b` in a database `a` whenever one exists, and the
-    // template would then describe a table the record does not name.
-    //
-    // Without a usable template `DatabaseName` there is nothing to pair it
-    // with, and the composite `--resource '<db>|a|b'` the `unpairable` message
-    // would suggest is itself unanchored (refused below as `pipe-in-name`).
-    // So this reports `pipe-in-name`, whose message names the one remedy that
-    // works: set the template's DatabaseName.
+    // An id equal to the template's table name is CloudFormation's bare id: splitting it could
+    // adopt an unrelated table.
     if (templateDatabaseName === undefined) sawPipeInName = true;
     else consider(templateDatabaseName, knownPhysicalId, 'bare');
   } else if (knownPhysicalId.includes('|')) {
@@ -99,21 +74,11 @@ export function resolveTableIdentity(input: {
     } else if (parts.length === 2) {
       consider(parts[0] || undefined, parts[1] || undefined, 'composite');
     } else {
-      // Never destructure the first two of three segments: `mydb|a|b` read as
-      // database `mydb`, table `a` is a DIFFERENT table, adopted under an id
-      // that round-trips cleanly and therefore never looks wrong again. The
-      // anchored arm above is what reads that id.
+      // Never take the first two of three segments: `mydb|a|b` is not table `a`.
       sawPipeInName = true;
     }
-    // The bare reading, beside whichever reading the id also has: the whole id
-    // is a table name in the template's database. CloudFormation's id for a
-    // table named `mydb|a` is `mydb|a`, and with a template `DatabaseName` of
-    // `mydb` the anchored reading alone would adopt an unrelated table `a` —
-    // which `cdkd destroy` would then delete. Probing both lets `importTable`
-    // refuse when both exist. Skipped for an id with an EMPTY segment (`db|`,
-    // `|t`: the missing half of a composite, whose `unpairable` guidance a
-    // silent not-found would replace) and for one longer than Glue's name
-    // limit, which no table can be named.
+    // Also probe the bare reading: the anchored one alone can adopt an unrelated table that
+    // destroy then deletes. Skip empty segments.
     if (
       templateDatabaseName !== undefined &&
       parts.every((part) => part !== '') &&
@@ -122,18 +87,8 @@ export function resolveTableIdentity(input: {
       consider(templateDatabaseName, knownPhysicalId, 'bare');
     }
   } else {
-    // Bare CloudFormation id: the table name. The database comes from the
-    // template, where CDK renders `DatabaseName` as a `Ref` to the sibling
-    // `AWS::Glue::Database` — whose CFn physicalId IS the database name, so the
-    // overrides map resolves it to a literal before `import()` is called.
-    //
-    // The override wins over the template's `TableInput.Name`: the user named a
-    // specific resource to adopt, and probing a different one would adopt the
-    // wrong table. `importableString` rejects the empty string, so a
-    // `--resource-mapping` entry of `""` (which `parseMappingJson` accepts,
-    // unlike the `--resource` flag) still returns not-found rather than sending
-    // `GetTable({Name: ''})`, whose `InvalidInputException` is not
-    // `EntityNotFoundException` and would abort the whole import.
+    // The override wins over TableInput.Name. An empty string must not reach GetTable:
+    // InvalidInputException aborts the import.
     consider(templateDatabaseName, importableString(knownPhysicalId), 'template');
   }
 
@@ -143,15 +98,12 @@ export function resolveTableIdentity(input: {
 }
 
 /**
- * Describe an unresolved name by SHAPE only. Its leaves can be resolved
- * secrets, and the engine's masker matches a secret's full plaintext, which a
- * JSON rendering (escaping) or a cut (a fragment) would defeat.
+ * Describe by shape only: leaves can be secrets, and JSON escaping or truncation defeats the
+ * masker.
  */
 export function describeUnresolvedName(value: unknown, mask: MaskerFn = (text) => text): string {
   if (Array.isArray(value)) return 'an array';
   if (typeof value === 'object' && value !== null) {
-    // Each key RAW through the operation's masker (issue #2177): a resolved
-    // secret used as a map key would otherwise print here.
     const keys = Object.keys(value)
       .slice(0, 5)
       .map((key) => mask(key));
@@ -162,38 +114,8 @@ export function describeUnresolvedName(value: unknown, mask: MaskerFn = (text) =
 }
 
 /**
- * Refuse an UPDATE whose nested `Name` renames the recorded Glue entity
- * (issue #3724).
- *
- * CDK emits the NESTED name (`TableInput.Name`, `DatabaseInput.Name`,
- * `ConnectionInput.Name`). Since issue #3750 the diff plans a Table or
- * Connection rename as a REPLACEMENT, as CloudFormation does (a
- * `replacement-rules.ts` rule for the Table, the schema's nested createOnly
- * path for the Connection), so for those two this is a BACKSTOP for the
- * paths that still reach `update()` with a changed name: a name the diff
- * could not compare, `drift --revert`, a rollback replay. A Database rename
- * is not a replacement (CloudFormation's update FAILS on it), so for a
- * Database this is the answer, not a backstop. For a table the update would
- * be a wrong-target write: `UpdateTable` addresses the
- * table BY `TableInput.Name`, so it would rewrite whichever table holds the new
- * name — possibly one cdkd does not manage — while the state record kept the
- * old id. `UpdateDatabase` / `UpdateConnection` address the recorded name, but
- * whatever AWS does with a different name inside the definition, cdkd keeps
- * recording the old one. No arm is licensed to downgrade this on a replay: the
- * alternative is a write to a resource the record does not name.
- *
- * `ResourceUpdateNotSupportedError` is what the deploy engine's `--replace`
- * fallback reacts to, so the remedy it names is a real path. An ABSENT name
- * passes: the builders then send the recorded one. Any other non-string value
- * still reaches the wire uncoerced, so a safe integer is compared by its string
- * form (the one spelling JS and Glue cannot disagree on) and anything else is
- * refused with an untyped error, since a `--replace` CREATE would carry the
- * same value — cdkd cannot tell which entity it addresses.
- * `foldCase` is set for tables and databases, whose names Glue folds to
- * lowercase: a case-only difference addresses the same entity, and a
- * `drift --revert` bag read back from AWS carries the folded spelling. Only
- * ASCII is folded, so a guess wrong about Glue's folding over-refuses rather
- * than letting a different entity through.
+ * UpdateTable addresses by TableInput.Name, so a rename would overwrite another table. Glue
+ * lowercases table and database names.
  */
 export function refuseNestedRename(args: {
   resourceType: string;
@@ -203,14 +125,8 @@ export function refuseNestedRename(args: {
   recordedName: string;
   desiredName: unknown;
   foldCase: boolean;
-  /** Receives the desired name already masked through {@link mask}. */
   consequence: (shownDesiredName: string) => string;
   stateful: boolean;
-  /**
-   * The update's masker (issue #2177). Both names are masked RAW before they
-   * join the sentence, the only arm a secret shorter than the substring floor
-   * reaches.
-   */
   mask: MaskerFn;
 }): void {
   const { desiredName: raw, recordedName, mask } = args;
@@ -218,9 +134,8 @@ export function refuseNestedRename(args: {
   const comparable =
     typeof raw === 'string' || (typeof raw === 'number' && Number.isSafeInteger(raw));
   if (!comparable) {
-    // NOT `ResourceUpdateNotSupportedError`: `--replace` reacts to that type, and
-    // its DELETE would retire the recorded entity before a CREATE carrying the
-    // same unaddressable value.
+    // Not ResourceUpdateNotSupportedError: --replace would DELETE the recorded entity, then CREATE
+    // with the same unaddressable value.
     throw markNonRetryable(
       new ProvisioningError(
         `${args.field} is not a resolved name (${describeUnresolvedName(raw, mask)}), so cdkd ` +
@@ -253,46 +168,16 @@ export function refuseNestedRename(args: {
   );
 }
 
-/** A `[raw value, name to mask]` pair for {@link glueOperationSinks}. */
 type NamePair = readonly [unknown, string | undefined];
 
-/**
- * `[name, name]` pairs for {@link glueOperationSinks} (issue #2177): a name that
- * IS a secret of this deploy is masked as a needle, so it is hidden even inside
- * text cdkd did not write, such as an AWS error quoting it back, where the
- * masker's substring arm skips a secret shorter than `MIN_NEEDLE_LENGTH`. A
- * non-secret name is left alone.
- */
 export function secretNamePairs(values: readonly unknown[]): NamePair[] {
   return values.map((value) => [value, typeof value === 'string' ? value : undefined] as const);
 }
 
-/**
- * Shortest name {@link glueOperationSinks} makes a SUBSTRING needle. A needle is
- * replaced wherever it occurs, cdkd's own fixed wording included, so a very
- * short secret would mask letters of `Creating Glue Database` and the masked
- * positions would hint at it. It narrows that rather than closing it (a
- * 3-character one such as `lue` still can).
- *
- * Below the floor a secret name is still hidden at every site cdkd interpolates
- * it: those sites mask the value RAW, and the sinks render a secret-derived name
- * as `***` by whole-value equality -- including a ROTATED recorded name, whose
- * old plaintext is in no bag of this deploy. Only an AWS echo of a 1-2
- * character name goes unmasked; a secret that short has almost no
- * confidentiality either way.
- */
+/** A shorter needle would mask letters of cdkd's own wording and so hint at the secret. */
 const SELF_NEEDLE_MIN_LENGTH = 3;
 
-/**
- * {@link secretNamePairs} for a recorded name, plus a `[previous raw value,
- * recorded name]` pair per property the recorded name can have come from.
- *
- * A Glue physical id IS the name the template declared, so on a plain deploy
- * the masker already knows it. What it cannot know is a name recorded from a
- * PREVIOUS secret: state persists that value as its `{{resolve:` reference (or
- * as `***`), and after a rotation the old plaintext is in no bag of this
- * deploy. The recorded name is then masked too.
- */
+/** A name recorded from a since-rotated secret is in no bag of this deploy, so mask it explicitly. */
 export function previousNamePairs(
   recordedName: string | undefined,
   previousValues: readonly unknown[]
@@ -303,20 +188,7 @@ export function previousNamePairs(
   ];
 }
 
-/**
- * The masked sinks ONE Glue `create()` / `update()` logs through (issue #2177):
- * `createMaskedLogSinks` over the context's masker, extended by `pairs` (see
- * {@link secretNamePairs}, {@link previousNamePairs}). Each name whose raw value
- * is secret-derived (`isSecretDerivedValue`) is:
- *
- *  - rendered as `***` wherever a sink masks it as a WHOLE value -- every site
- *    cdkd interpolates a name through `value` / `mask`, at any length;
- *  - and, at {@link SELF_NEEDLE_MIN_LENGTH} or longer, a substring needle, so
- *    it is also masked where it OCCURS inside other text (an AWS echo).
- *
- * Built per call; never cached on the provider, which serves concurrent
- * resources.
- */
+/** Build per call, never cache on the provider: it serves concurrent resources. */
 export function glueOperationSinks(
   logger: { debug(message: string): void; warn(message: string): void },
   maskSecrets: MaskerFn | undefined,
@@ -329,10 +201,8 @@ export function glueOperationSinks(
       secretNames.add(name);
     }
   }
-  // The ORIGINAL pairs, not `[name, name]`: a ROTATED recorded name qualifies
-  // only through its PREVIOUS raw value (`{{resolve:` / `***`) -- the old
-  // plaintext itself is in no bag of this deploy, so the name alone would fail
-  // the predicate and an AWS error quoting it would print it.
+  // Pass the original pairs, not [name, name]: a rotated recorded name qualifies only through its
+  // previous raw value.
   const needled = withDerivedNameMasks(
     logger,
     base,
@@ -353,14 +223,8 @@ export function glueOperationSinks(
 }
 
 /**
- * The recorded `CatalogId` a `readCurrentState` snapshot carries back, so a
- * `drift --revert` built from that snapshot addresses the catalog the entity
- * was READ from (issue #3756). `GetDatabase` / `GetTable` / `GetConnection` do
- * not echo it, and a snapshot without it made the revert's update target this
- * account's DEFAULT catalog. Echoed only when usable: the raw value keeps drift
- * comparing like with like, and an unusable one (the account-id pseudo
- * parameter, another intrinsic) stays absent, which is what the reads
- * addressed for it.
+ * Get* calls do not echo CatalogId; without it a drift --revert update targets the default
+ * catalog.
  */
 export function withRecordedCatalogId(
   snapshot: Record<string, unknown>,
@@ -371,11 +235,8 @@ export function withRecordedCatalogId(
 }
 
 /**
- * The `CatalogId` an UPDATE sends. A finite number (a YAML-numeric account id,
- * which {@link withRecordedCatalogId} can now carry into a `drift --revert`
- * bag) is stringified the way the readers and deletes do; anything else keeps
- * the pre-existing cast, so an unresolved intrinsic still reaches AWS and is
- * rejected there rather than silently defaulting to this account's catalog.
+ * An unresolved intrinsic passes through so AWS rejects it, rather than defaulting to this
+ * account's catalog.
  */
 export function updateCatalogId(value: unknown): string | undefined {
   return typeof value === 'number' && Number.isFinite(value)
@@ -383,15 +244,8 @@ export function updateCatalogId(value: unknown): string | undefined {
     : (value as string | undefined);
 }
 
-/** Which Data Catalog a `CatalogId` value addresses, as far as cdkd can tell offline. */
 type CatalogSide = { kind: 'default' } | { kind: 'literal'; id: string } | { kind: 'unusable' };
 
-/**
- * Classify a `CatalogId`. Absent and the account-id pseudo parameter both mean
- * the caller's own catalog ({@link isAccountIdPseudoParameter}); a usable
- * literal is itself; anything else (another intrinsic, a malformed value)
- * cannot be placed.
- */
 function classifyCatalog(value: unknown): CatalogSide {
   if (value == null || isAccountIdPseudoParameter(value)) return { kind: 'default' };
   const id = catalogIdForApi(value);
@@ -399,24 +253,8 @@ function classifyCatalog(value: unknown): CatalogSide {
 }
 
 /**
- * Refuse an UPDATE whose `CatalogId` moves the entity to another Data Catalog
- * (issue #3756).
- *
- * Every Glue update sends the DESIRED `CatalogId` while the state record names
- * only the entity, so a changed catalog addresses the same-named entity in
- * ANOTHER catalog — rewriting it while the recorded one is left alone.
- * `AWS::Glue::Database` reaches this on every such edit (its registry schema
- * marks only `DatabaseName` createOnly); Table and Connection mark `CatalogId`
- * createOnly and reach it only when the createOnly lookup degrades.
- *
- * Equivalence is decided, not string-compared: absent and a literal equal to
- * the caller's own account are the SAME catalog, so the mixed case asks STS
- * (`callerAccountId`), which a CDK stack's `catalogId: Stack.of(this).account`
- * hits whenever the recorded side holds the pseudo parameter an import left.
- * An unusable DESIRED side is left to the wire as before, and an unusable
- * RECORDED side (an imported raw intrinsic) cannot be placed, so it warns and
- * proceeds: refusing would wedge every later deploy on a record the user
- * cannot edit.
+ * An unusable recorded CatalogId only warns: refusing would wedge every later deploy on a record
+ * the user cannot edit.
  */
 export async function refuseCatalogMove(args: {
   resourceType: string;
@@ -428,12 +266,7 @@ export async function refuseCatalogMove(args: {
   stateful: boolean;
   callerAccountId: () => Promise<string>;
   warn: (message: string) => void;
-  /** Where AWS's own text for a failed STS call goes (go-to-k/cdkd#2319). */
   debug: (message: string) => void;
-  /**
-   * The update's masker (issue #2177): the entity name, every literal catalog
-   * id and the STS failure text are masked RAW before they join a sentence.
-   */
   mask: MaskerFn;
 }): Promise<void> {
   const { mask } = args;
@@ -491,11 +324,6 @@ export async function refuseCatalogMove(args: {
   );
 }
 
-/**
- * A memoized "which account am I" for {@link refuseCatalogMove}'s mixed case,
- * built per provider instance so the STS call happens at most once and only
- * when a catalog comparison needs it. A failure is not cached.
- */
 export function makeCallerAccountResolver(region: string | undefined): () => Promise<string> {
   let stsClient: STSClient | undefined;
   let cached: string | undefined;
@@ -508,22 +336,8 @@ export function makeCallerAccountResolver(region: string | undefined): () => Pro
 }
 
 /**
- * A Glue provider's two clients, built in ONE synchronous step so both capture
- * the region and identity active at that call: `client` for every call, and
- * `createClient` for the provider's main create only -- SDK retries on, except
- * a 5xx (`withoutServerErrorRetries`, issue #4639).
- *
- * None of `CreateDatabase`, `CreateTable`, `CreateWorkflow`,
- * `CreateSecurityConfiguration`, `CreateJob`, `CreateCrawler`,
- * `CreateConnection` or `CreateTrigger` carries an idempotency token, and each
- * name is unique in its scope (catalog, database, account and region), so the
- * SDK's own replay of a 5xx whose request had succeeded collides with what the
- * first send made, and that `AlreadyExistsException` surfaced from the
- * engine's FIRST attempt as a name somebody else holds. Refused here, the 5xx
- * reaches the deploy engine's retry, which marks the create as possibly
- * replayed (`withRetry`, #3978). Nothing is adopted on that collision: a name
- * is not attribution (`docs/provider-rules.md`, "Adopt only on EXACT
- * attribution").
+ * createClient (main create only) does not retry 5xx: these creates have no idempotency token, so
+ * a replay fails as AlreadyExists.
  */
 export function newGlueClients(region: string | undefined): {
   client: GlueClient;
@@ -538,28 +352,8 @@ export function newGlueClients(region: string | undefined): {
 }
 
 /**
- * Wrap what a Glue operation caught into the error it throws, keeping the
- * caller's identity out of the thrown message (go-to-k/cdkd#2319; the S3
- * bucket provider's twin is go-to-k/cdkd#2302).
- *
- * A thrown message is persisted to `deployments/{runId}.jsonl`, and Glue words
- * an `AccessDeniedException` as `User:
- * arn:aws:sts::<account>:assumed-role/<role>/<session> is not authorized to
- * perform: ...`. So an AWS-authored failure (`describeAwsFailure`) reaches
- * `build` as its CLASS, and the message `build` would have made from AWS's own
- * text goes to `debug`, through the operation's masker. A cdkd-authored or
- * transport error keeps its text and the masked-quote wrap it had
- * (`wrapMaskedAwsError`). A non-`Error` throw no longer out-throws a value
- * `String()` cannot convert.
- *
- * `build` must thread `error` as the wrap's `cause`: the redaction is stamped
- * so the retry classifiers read that chain, where the withheld `not authorized
- * to perform` still is. A non-`Error` throw has no chain, so it is not stamped.
- * An "already exists" is restated ({@link relayedNameCollision}), so a
- * create-first replacement still recognises the collision. Every delete checks
- * `EntityNotFoundException` by type before it wraps, and stamps a wrap naming
- * any other `NotFound` class `markNotGone`, which the destroy loop's "already
- * deleted" match refuses.
+ * Thrown messages are persisted and AWS text names the caller's identity: throw only the class.
+ * `build` must pass `error` as cause.
  */
 export function wrapGlueError(
   mask: MaskerFn,
@@ -569,8 +363,7 @@ export function wrapGlueError(
 ): ProvisioningError {
   const failure = describeAwsFailure(error);
   if (!failure.redacted) return wrapMaskedAwsError(mask, error, build);
-  // `build` runs twice here (debug text, then the throw), so it must stay a
-  // side-effect-free constructor call.
+  // `build` runs twice here, so it must stay side-effect free.
   debug(mask(build(failure.detail).message));
   const wrapped = build(`${mask(failure.summary)}${relayedNameCollision(failure.detail)}`);
   return error instanceof Error ? markRedactedCause(wrapped) : wrapped;

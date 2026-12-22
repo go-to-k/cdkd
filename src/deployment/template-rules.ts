@@ -1,23 +1,6 @@
 /**
- * The template `Rules` section, which CloudFormation evaluates before it
- * creates or updates anything (issue
- * [#7438](https://github.com/go-to-k/cdkd/issues/7438)).
- *
- * A rule applies when its optional `RuleCondition` is true; every
- * `Assertions[].Assert` must then be true, or CloudFormation fails the
- * operation with `Parameter validation failed: assertion error:
- * <AssertDescription>` and touches no resource (measured 2026-12-01, a
- * `CfnRule` asserting `Fn::Contains [["us-west-2"], Ref AWS::Region]`
- * deployed to us-east-1). cdkd used to skip the section, so a deploy the
- * template's author forbade went through with exit 0.
- *
- * A rule is a guard, so it fails CLOSED: a function cdkd does not evaluate
- * (`Fn::ValueOf` / `Fn::ValueOfAll` / `Fn::RefAll`, which read AWS-specific
- * parameter types), a `Ref` that names neither a parameter nor a pseudo
- * parameter, or a malformed operand refuses the deploy rather than passing
- * the rule. The one rule skipped is CDK's own `CheckBootstrapVersion`, which
- * reads only the `BootstrapVersion` SSM parameter cdkd deliberately leaves
- * unresolved (issue #1002: cdkd does not need `cdk bootstrap`).
+ * Rules fail closed: anything unevaluable refuses the deploy. Only CDK's CheckBootstrapVersion is
+ * skipped.
  */
 
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
@@ -25,23 +8,17 @@ import { markNonRetryable } from './retryable-errors.js';
 import { SpellingUnknownNumber } from './parameter-constraints.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 
-/** CDK's bootstrap-version rule and the only parameter it reads. */
 const CDK_BOOTSTRAP_RULE = 'CheckBootstrapVersion';
 const CDK_BOOTSTRAP_PARAMETER = 'BootstrapVersion';
 
-/** Functions CloudFormation allows in a rule that need AWS reads cdkd does not make. */
 const UNEVALUATED_RULE_FUNCTIONS = new Set(['Fn::ValueOf', 'Fn::ValueOfAll', 'Fn::RefAll']);
 
-/** Bounds a malformed or hostile nesting; a real rule nests a handful. */
 const MAX_DEPTH = 64;
 
-/** Resolves a pseudo parameter (`AWS::Region`, `AWS::AccountId`, ...). */
 export type PseudoParameterResolver = (name: string) => Promise<unknown>;
 
-/** Why a rule could not be evaluated: the deploy refuses on it. */
 class RuleEvaluationError extends Error {}
 
-/** Every `Ref` target inside `value`. */
 function collectRefs(value: unknown, into: Set<string>, depth = 0): Set<string> {
   if (depth > MAX_DEPTH || value === null || typeof value !== 'object') return into;
   if (Array.isArray(value)) {
@@ -55,22 +32,12 @@ function collectRefs(value: unknown, into: Set<string>, depth = 0): Set<string> 
   return into;
 }
 
-/**
- * Is this CDK's `CheckBootstrapVersion` rule, reading nothing but the
- * `BootstrapVersion` parameter? Decided by content too, so a user rule that
- * merely borrows the name is still evaluated.
- */
 function isCdkBootstrapRule(name: string, rule: unknown): boolean {
   if (name !== CDK_BOOTSTRAP_RULE) return false;
   const refs = collectRefs(rule, new Set());
   return refs.size === 1 && refs.has(CDK_BOOTSTRAP_PARAMETER);
 }
 
-/**
- * The parameters the template's rules read, CDK's bootstrap rule excluded —
- * so `resolveParameters` resolves an SSM-typed one a rule alone references,
- * and still skips `BootstrapVersion` (issue #1002).
- */
 export function parametersReadByRules(template: CloudFormationTemplate): Set<string> {
   const names = new Set<string>();
   const rules = template.Rules;
@@ -87,7 +54,6 @@ interface EvaluationScope {
   resolvePseudo: PseudoParameterResolver;
 }
 
-/** A rule operand: a `Ref`, or a literal string / number / boolean / list. */
 async function evaluateValue(
   value: unknown,
   scope: EvaluationScope,
@@ -117,9 +83,8 @@ async function evaluateValue(
       return value;
     }
     if (arg.startsWith('AWS::')) {
-      // An unknown pseudo parameter answers `undefined`, `AWS::NoValue` a
-      // symbol: neither is a value a rule can compare, and `String()` of
-      // either would quietly pass a negated guard.
+      // Refuse unknown pseudo parameters and AWS::NoValue: stringifying them would quietly pass a
+      // negated guard.
       const resolved = await scope.resolvePseudo(arg);
       if (typeof resolved === 'string' || typeof resolved === 'number') return resolved;
       if (Array.isArray(resolved)) return resolved;
@@ -130,17 +95,11 @@ async function evaluateValue(
   return evaluateCondition(value, scope, depth);
 }
 
-/**
- * A list operand. Only a list is one: how CloudFormation would read a scalar
- * there (split on commas? one member?) is unmeasured, so it refuses — and the
- * message says that, since the template may be one CloudFormation accepts.
- */
 function asList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   throw new RuleEvaluationError('cdkd cannot compare a list with a single value');
 }
 
-/** A rule-function argument list of exactly `count` operands. */
 function operands(fn: string, arg: unknown, count: number): unknown[] {
   if (!Array.isArray(arg) || arg.length !== count) {
     throw new RuleEvaluationError(`${fn} takes ${count} arguments`);
@@ -148,11 +107,6 @@ function operands(fn: string, arg: unknown, count: number): unknown[] {
   return arg;
 }
 
-/**
- * Two scalars, compared as the strings CloudFormation compares — except a
- * number whose spelling the parent stack lost (`SpellingUnknownNumber`),
- * which equals any spelling of the same number.
- */
 function sameScalar(a: unknown, b: unknown): boolean {
   if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
     const [left, right] = [String(a), String(b)];
@@ -170,7 +124,6 @@ function sameValue(a: unknown, b: unknown): boolean {
   return sameScalar(a, b);
 }
 
-/** A rule condition / assertion: `true` or `false`, else it throws. */
 async function evaluateCondition(
   value: unknown,
   scope: EvaluationScope,
@@ -193,8 +146,7 @@ async function evaluateCondition(
       if (!Array.isArray(arg) || arg.length < 2 || arg.length > 10) {
         throw new RuleEvaluationError(`${fn} takes 2 to 10 conditions`);
       }
-      // Every operand is evaluated, so a malformed one refuses whatever
-      // the others answer.
+      // Evaluate every operand (no short-circuit), so a malformed one always refuses.
       const results = await Promise.all(arg.map((item) => evaluateCondition(item, scope, next)));
       return fn === 'Fn::And' ? results.every(Boolean) : results.some(Boolean);
     }
@@ -232,12 +184,7 @@ async function evaluateCondition(
   }
 }
 
-/**
- * Refuse the deploy when a template rule's assertion fails, or when a rule
- * cannot be evaluated, naming the rule and its `AssertDescription`. Call it
- * before provisioning, with the parameter values the deploy binds. Never
- * renders a parameter value.
- */
+/** Never render a parameter value. */
 export async function refuseFailedTemplateRules(
   template: CloudFormationTemplate,
   parameters: Record<string, unknown>,
@@ -279,10 +226,7 @@ export async function refuseFailedTemplateRules(
     }
   }
   if (failures.length === 0) return;
-  // Marked: the verdict is the template plus the bound parameter values,
-  // which a retry cannot change, and the text carries template-controlled
-  // rule names and descriptions a substring classifier could read as
-  // transient (the #1874 hazard).
+  // Non-retryable: template-controlled rule text could otherwise be classified as transient.
   throw markNonRetryable(
     new Error(
       `${failures.join('; ')}. CloudFormation refuses the deploy for a template rule's ` +

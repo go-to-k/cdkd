@@ -2,31 +2,18 @@ import { DescribeReplicationConfigurationsCommand } from '@aws-sdk/client-efs';
 import { pasteableAwsCommand, type PasteableAwsCommand } from '../replacement-protection-advice.js';
 
 /**
- * go-to-k/cdkd#8546: what deleting an `AWS::EFS::FileSystem` that is the
- * SOURCE of a replication leaves in AWS. Cloud Control's delete (and
- * CloudFormation's, measured on #8546) sends `DeleteReplicationConfiguration`
- * then `DeleteFileSystem`, which keeps the destination file system, in
- * another region or as a One Zone copy, billing. EFS refuses
- * `DeleteFileSystem` on the destination (`FileSystemInUse`) until its
- * replication configuration has finished deleting, which can take over ten
- * minutes after the source is gone.
- *
- * A destination the template names by `FileSystemId` is the user's own file
- * system (often a resource of the same stack, deleted on its own); only one
- * EFS created for the replication is a survivor.
+ * A destination the template names by FileSystemId is the user's own, not a survivor. EFS refuses
+ * to delete a destination until its replication config is gone.
  */
 
-/** One destination the delete leaves: what to say and the commands, in order. */
 export interface EfsReplicaSurvivor {
   what: string;
   commands: readonly PasteableAwsCommand[];
-  /** The read that shows when the destination's teardown has finished. */
   teardownCheck: PasteableAwsCommand;
 }
 
 export interface EfsReplicaFindings {
   survivors: EfsReplicaSurvivor[];
-  /** Destinations EFS has not yet assigned a file system id to. */
   unidentified: string[];
 }
 
@@ -45,13 +32,11 @@ interface ReplicationRead {
     | undefined;
 }
 
-/** What `DescribeReplicationConfigurations` answers for a file system in no replication. */
 export function isNoReplication(error: unknown): boolean {
   const name = (error as { name?: unknown } | null | undefined)?.name;
   return name === 'ReplicationNotFound' || name === 'FileSystemNotFound';
 }
 
-/** The `FileSystemId`s the record's `ReplicationConfiguration` declares (the user's own). */
 function declaredDestinationIds(properties: Record<string, unknown> | undefined): Set<string> {
   const config = properties?.['ReplicationConfiguration'] as { Destinations?: unknown } | undefined;
   const ids = new Set<string>();
@@ -63,12 +48,6 @@ function declaredDestinationIds(properties: Record<string, unknown> | undefined)
   return ids;
 }
 
-/**
- * Whether the record declares a replication whose every destination is named
- * by `FileSystemId`: the user's own file systems, so nothing is left to name
- * and the pre-delete read is skipped. EFS allows one destination per
- * replication, so a declared one is the whole answer.
- */
 export function everyDestinationDeclared(properties: Record<string, unknown> | undefined): boolean {
   const config = properties?.['ReplicationConfiguration'] as { Destinations?: unknown } | undefined;
   const destinations = config?.Destinations;
@@ -79,12 +58,6 @@ export function everyDestinationDeclared(properties: Record<string, unknown> | u
   });
 }
 
-/**
- * The destinations of the replication `fileSystemId` is the SOURCE of, from
- * a `DescribeReplicationConfigurations` answer, less the ones the template
- * declares by id. A file system that is only a destination names nothing:
- * its replication belongs to another source.
- */
 export function efsReplicaSurvivors(
   read: ReplicationRead | undefined,
   fileSystemId: string,
@@ -122,11 +95,9 @@ export function efsReplicaSurvivors(
   return findings;
 }
 
-/** What keeps costing, for the warning. */
 export const EFS_REPLICA_BILLING =
   'the destination file system keeps billing for the data it stores until it is deleted';
 
-/** The ordering the destination's delete needs, naming each destination's check. */
 export function efsReplicaOrder(survivors: readonly EfsReplicaSurvivor[]): string {
   return (
     'Each destination refuses delete-file-system (FileSystemInUse) until its replication ' +
@@ -137,7 +108,6 @@ export function efsReplicaOrder(survivors: readonly EfsReplicaSurvivor[]): strin
   );
 }
 
-/** The read, abortable, through the caller's EFS client. */
 export async function readEfsReplication(
   efs: { send(command: unknown, options?: { abortSignal?: AbortSignal }): Promise<unknown> },
   fileSystemId: string,

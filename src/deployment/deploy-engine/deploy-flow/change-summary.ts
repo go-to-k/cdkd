@@ -11,35 +11,19 @@ import {
 } from '../../../analyzer/destructive-changes.js';
 import { green, red, yellow } from '../../../utils/colors.js';
 
-/** The deploy plan's counts (moved from `deploy-flow.ts`). */
 export interface PlannedChangeCounts {
   create: number;
   update: number;
-  /** The removals the deploy deletes. */
   delete: number;
-  /** The removals the deploy keeps in AWS by their `DeletionPolicy`. */
   orphan: number;
-  /**
-   * go-to-k/cdkd#7235: the old copies an earlier deploy's replacements left
-   * in `supersededResources`, which this deploy deletes though no change
-   * counts them.
-   */
   oldCopies?: number;
-  /** go-to-k/cdkd#8666: the old copies the deploy keeps for a stack still using them. */
   oldCopiesKept?: number;
 }
 
-/**
- * Count the planned changes. go-to-k/cdkd#7005: a removal whose
- * `DeletionPolicy` keeps it (`Retain` / `RetainExceptOnCreate`) is orphaned,
- * not deleted, by the same verdict `provisionDelete` (`delete.ts`) acts on:
- * the recorded policy, else the template's.
- */
 export function plannedChangeCounts(
   changes: Iterable<ResourceChange>,
   state: Pick<StackState, 'resources'> & Partial<Pick<StackState, 'supersededResources'>>,
   template: CloudFormationTemplate | undefined,
-  /** go-to-k/cdkd#8666: `oldCopiesKeptForConsumers`; these are kept, not deleted. */
   keptForConsumers?: OldCopiesKeptForConsumers
 ): PlannedChangeCounts {
   const records = state.resources;
@@ -69,7 +53,6 @@ export function plannedChangeCounts(
   return counts;
 }
 
-/** The `Changes:` line the deploy logs before it starts. */
 export function plannedChangesLine(counts: PlannedChangeCounts): string {
   const oldCopies = counts.oldCopies ?? 0;
   return (

@@ -155,7 +155,7 @@ async function run(
   const resources: Record<string, ResourceState> = {
     Fh: { physicalId: 's', resourceType: TYPE, properties, ...extra } as ResourceState,
   };
-  renameSnapshotKeysOnLoad(resources);
+  renameSnapshotKeysOnLoad({ resources });
   mockListStacks.mockResolvedValue([{ stackName: 'TestStack', region: 'us-east-1' }]);
   mockGetState.mockResolvedValue({
     state: {
@@ -330,7 +330,7 @@ describe('a legacy S3 Firehose stream with no drift snapshot (go-to-k/cdkd#8848)
     for (const odd of [null, 'x', [], {}, record(), record({ observedProperties: null as never })]) {
       expect(withSnapshotUnderDeclaredKeys(odd)).toBe(odd);
     }
-    for (const odd of [null, undefined, 'x', { A: null }]) {
+    for (const odd of [null, undefined, 'x', { resources: { A: null }, orphans: [null, 'x'] }]) {
       expect(() => renameSnapshotKeysOnLoad(odd)).not.toThrow();
     }
   });

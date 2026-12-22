@@ -12,11 +12,6 @@ import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS }
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
-/**
- * Poll until a change AWS accepted reads back, so the observed baseline the
- * engine captures after update() does not record the old value (phantom
- * drift). The change was accepted, so the cap is a warning, not a failure.
- */
 export async function waitForApplied(
   this: NeptuneProvider,
   logicalId: string,
@@ -29,11 +24,6 @@ export async function waitForApplied(
   );
 }
 
-/**
- * Read at least once, then poll until `settled` answers true or the cap, the
- * tighter of {@link SETTLE_MAX_WAIT_MS} and what the resource deadline
- * leaves, so a cap stays a warning instead of the deadline's failure.
- */
 export async function pollUntilSettled(
   this: NeptuneProvider,
   settled: () => Promise<boolean>
@@ -67,18 +57,10 @@ export async function describeDBInstance(this: NeptuneProvider, dbInstanceIdenti
   return response.DBInstances?.[0];
 }
 
-/**
- * Issue #1160: wait out a member instance's `modifying` after its cluster's
- * security groups changed. Only that transition is waited out: a member in
- * a lasting state (maintenance, upgrading, storage-optimization, ...) or
- * deleted out of band does not hold the update, as CloudFormation reports
- * the cluster updated in those cases too.
- */
 export async function waitForMemberAfterSecurityGroupChange(
   this: NeptuneProvider,
   dbInstanceIdentifier: string,
   clusterLogicalId: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -95,26 +77,18 @@ export async function waitForMemberAfterSecurityGroupChange(
     await this.sleep(delay);
     delay = Math.min(delay * 2, 10_000);
   }
-  // The member's identifier is the physical id of ANOTHER resource, which
-  // this cluster's masking bag does not cover (it can be secret-derived), so
-  // only the cluster's logical id is named.
+  // Do not name the member instance: its id can be secret-derived and this cluster's masking bag
+  // does not cover it.
   throw new Error(
     safeMsg`Timed out waiting for a member instance of Neptune DBCluster ${clusterLogicalId} to finish applying its new VPC security groups`
   );
 }
 
-/**
- * A cluster read inside the security-group wait (issue #5419). A vanished
- * cluster or a terminal status (`isTerminalDbWaitStatus`) never reaches the
- * awaited state, so fail now rather than after the 30-minute budget.
- */
 export function requireClusterWhileWaiting(
   this: NeptuneProvider,
   cluster: DBCluster | undefined,
   logicalId: string
 ): DBCluster {
-  // A deleted cluster usually throws DBClusterNotFoundFault from the describe
-  // itself; this arm covers an empty `DBClusters` list.
   if (cluster === undefined) {
     throw new Error(
       safeMsg`DescribeDBClusters returned no cluster for Neptune DBCluster ${logicalId} while waiting for its new VPC security groups`
@@ -129,17 +103,14 @@ export function requireClusterWhileWaiting(
 }
 
 /**
- * Wait until the cluster is out of `modifying` AND reports exactly `expected` as
- * its VPC security groups, all `active` (issue #1160). Being out of
- * `modifying` alone can still read before the group swap has started; the
- * group statuses cannot.
+ * Being out of `modifying` alone can still read before the group swap starts, so also require the
+ * VPC security groups to be exactly `expected` and all active.
  */
 export async function waitForSecurityGroupsApplied(
   this: NeptuneProvider,
   dbClusterIdentifier: string,
   logicalId: string,
   expected: readonly string[],
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', 1_800_000)
 ): Promise<void> {
   const want = [...new Set(expected)].sort().join(' ');
@@ -155,8 +126,6 @@ export async function waitForSecurityGroupsApplied(
       .map((group) => group.VpcSecurityGroupId ?? '')
       .sort()
       .join(' ');
-    // `modifying` is the swap's own transition; any lasting state (backing-up,
-    // maintenance, ...) is not this change's to wait out.
     const settled =
       cluster.Status !== 'modifying' &&
       groups.every((group) => group.Status === 'active') &&
@@ -173,17 +142,11 @@ export async function waitForSecurityGroupsApplied(
   );
 }
 
-/**
- * Wait for a Neptune DBCluster to become available. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForClusterAvailable(
   this: NeptuneProvider,
   logicalId: string,
   dbClusterIdentifier: string,
   during = 'being created',
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS),
   signal?: AbortSignal
 ): Promise<void> {
@@ -198,7 +161,6 @@ export async function waitForClusterAvailable(
     this.logger.debug(`Neptune DBCluster ${dbClusterIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`Neptune DBCluster ${logicalId} entered status ${status ?? ''} while ${during}, which it does not leave on its own`
@@ -214,14 +176,10 @@ export async function waitForClusterAvailable(
   );
 }
 
-/**
- * Wait for a DBCluster to be deleted (no SDK waiter — manual poll).
- */
 export async function waitForClusterDeleted(
   this: NeptuneProvider,
   logicalId: string,
   dbClusterIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBCluster', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();
@@ -249,16 +207,10 @@ export async function waitForClusterDeleted(
   throw new Error(`Timed out waiting for Neptune DBCluster ${logicalId} to be deleted`);
 }
 
-/**
- * Wait for a Neptune DBInstance to become available. A terminal status
- * (`isTerminalDbWaitStatus`) fails at once rather than after the
- * 30-minute budget (issue #5426).
- */
 export async function waitForInstanceAvailable(
   this: NeptuneProvider,
   logicalId: string,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000),
   signal?: AbortSignal
 ): Promise<void> {
@@ -273,7 +225,6 @@ export async function waitForInstanceAvailable(
     this.logger.debug(`Neptune DBInstance ${dbInstanceIdentifier} status: ${status}`);
 
     if (status === 'available') return;
-    // Issue #5426: a terminal status never becomes 'available'.
     if (isTerminalDbWaitStatus(status)) {
       throw new Error(
         safeMsg`Neptune DBInstance ${logicalId} entered status ${status ?? ''} while being created, which it does not leave on its own`
@@ -292,7 +243,6 @@ export async function waitForInstanceAvailable(
 export async function waitForInstanceDeleted(
   this: NeptuneProvider,
   dbInstanceIdentifier: string,
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::Neptune::DBInstance', 1_800_000)
 ): Promise<void> {
   const startTime = Date.now();

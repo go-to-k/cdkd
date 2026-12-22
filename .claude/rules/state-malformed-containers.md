@@ -7,8 +7,8 @@ paths:
 
 # Malformed state containers (`src/state/malformed-resources-bag.ts`)
 
-Index of every area: [code-layout.md](code-layout.md). Each function's own JSDoc
-is the authority for WHY; what follows is what a later edit must not undo.
+Index of every area: [code-layout.md](code-layout.md). What
+follows is what a later edit must not undo.
 The code lives in `src/state/malformed-resources-bag/*.ts`; the top file only
 re-exports, so importers name it and nothing else.
 

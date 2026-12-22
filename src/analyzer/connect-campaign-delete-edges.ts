@@ -1,9 +1,8 @@
 import type { DeleteOrderingResource, ImplicitDeleteEdge } from './implicit-delete-deps.js';
 
 /**
- * Offboarding refuses while campaigns remain. Revoke integration access
- * while onboarding still exists too. Literal ConnectInstanceId values have
- * no Ref edge, so match the specific instance being deleted (#8313).
+ * Offboarding refuses while campaigns remain; a literal ConnectInstanceId has no Ref edge, so
+ * match the instance being deleted.
  */
 export function connectCampaignDeleteEdges(
   resources: Record<string, DeleteOrderingResource>,
@@ -21,9 +20,8 @@ export function connectCampaignDeleteEdges(
     )
       continue;
 
-    // ConnectInstanceId is create-only on all three. The onboarding
-    // resource's primary identifier is the Connect instance ID itself.
-    // An unresolved template token must not hide an ID read back from AWS.
+    // The onboarding resource's physical id is the instance ID; an unresolved template token must
+    // not hide an ID read back from AWS.
     const instance = [
       parent ? resource.physicalId : undefined,
       resource.observedProperties?.['ConnectInstanceId'],

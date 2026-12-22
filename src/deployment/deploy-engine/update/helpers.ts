@@ -1,8 +1,4 @@
 import { isMaskLeaf, mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
-/**
- * Leaf helpers of the `UPDATE` arm (`provisionUpdate`), split out of
- * `deploy-engine/update.ts` (go-to-k/cdkd#5835).
- */
 import { type DeployEngine } from '../../deploy-engine.js';
 import { extractAllDependencies } from '../record-shape.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -16,7 +12,6 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 
-/** A copy of `bag` with the leaf at `coordinate` set to `value` (containers copied on the path). */
 export function setAtCoordinate(
   bag: Record<string, unknown>,
   coordinate: readonly (string | number)[],
@@ -39,10 +34,7 @@ export function setAtCoordinate(
   return write(bag, 0) as Record<string, unknown>;
 }
 
-/**
- * The printed form of every string and number leaf of `value`, at any depth.
- * A boolean is left out: `true` would mask every line saying it.
- */
+/** Booleans are left out: `true` would mask every line saying it. */
 export function scalarLeavesOf(value: unknown, into: Set<string> = new Set()): Set<string> {
   if (typeof value === 'string') into.add(value);
   else if (typeof value === 'number') into.add(String(value));
@@ -53,17 +45,6 @@ export function scalarLeavesOf(value: unknown, into: Set<string> = new Set()): S
   return into;
 }
 
-/**
- * Records each scalar leaf of `stored` (a pre-v11 record's stored plaintext at
- * a `NoEcho` position its migration witness found different,
- * go-to-k/cdkd#4741) as a LOG-ONLY needle of the print-only `registry`, except
- * the mask itself and any leaf the desired side holds in the clear at the same
- * coordinate: a shape-moved list or object is compared whole, and its other
- * leaves (`EMAIL`, a threshold) are not the secret. There (`shapeMoved`) a
- * `"true"` / `"false"` string is skipped too, like a boolean: a sibling flag
- * would mask every line saying it. A whole-leaf position records it, being
- * the value itself.
- */
 export function recordPreviousNoEchoLeaves(
   registry: RecordedSecretValues,
   stored: unknown,
@@ -75,10 +56,8 @@ export function recordPreviousNoEchoLeaves(
     if (isMaskLeaf(leaf) || desiredLeaves.has(leaf)) continue;
     if (shapeMoved && (leaf === 'true' || leaf === 'false')) continue;
     recordLogOnlyValue(registry, leaf);
-    // A site masking with the resolution bag alone (a provider's capability,
-    // a delete error) runs first and can cut a secret embedded in the leaf,
-    // leaving a text the whole-leaf needle no longer matches: that spelling
-    // is recorded too.
+    // An earlier mask from the resolution bag can cut a secret embedded in the leaf, so record
+    // that spelling too.
     const partlyMasked = maskSecretsInText(leaf, resolution);
     if (partlyMasked !== leaf && !isMaskLeaf(partlyMasked)) {
       recordLogOnlyValue(registry, partlyMasked);
@@ -86,14 +65,6 @@ export function recordPreviousNoEchoLeaves(
   }
 }
 
-/**
- * Does the record hold a `{{resolve:` reference EMBEDDED in a longer string,
- * in its properties or attributes: the shape a pre-go-to-k/cdkd#4810 deploy
- * left for a reader's copy of a physical id. A whole-token leaf is a literal
- * reference, never such a copy, so it costs no lookup. Not narrowed further:
- * a copy can sit after any text (`s3://` and a short id), and the resolver
- * caches each reference's lookup.
- */
 export function recordHoldsEmbeddedReference(record: {
   properties?: unknown;
   attributes?: unknown;
@@ -108,11 +79,6 @@ export function recordHoldsEmbeddedReference(record: {
   return walk(record.properties) || walk(record.attributes);
 }
 
-/**
- * The top-level properties of `resolvedProps` in which the redaction rewrote a
- * plaintext into a reference (go-to-k/cdkd#4838). Compared after the same
- * coordinate masking the skip check applies, so a `NoEcho` mask is no rewrite.
- */
 export function redactionRewrittenPaths(
   resolvedProps: Record<string, unknown>,
   desiredForSkipCheck: Record<string, unknown>,
@@ -126,14 +92,6 @@ export function redactionRewrittenPaths(
   );
 }
 
-/**
- * Does any dependency `extractAllDependencies` reports for `logicalId` (a
- * `Ref`, `Fn::GetAtt`, `Fn::Sub` reference or `DependsOn`) name a resource
- * whose physical id this run changed from the one it loaded
- * (go-to-k/cdkd#4838)? Scoped to THIS run: a reader left stale by an earlier
- * interrupted deploy, a nested child fed by a parameter, or a cross-stack
- * consumer is not seen (go-to-k/cdkd#4852).
- */
 export function readsProducerReplacedThisRun(
   engine: DeployEngine,
   template: CloudFormationTemplate | undefined,

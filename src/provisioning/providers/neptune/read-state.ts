@@ -21,12 +21,8 @@ import { liveZonesNamed } from '../docdb/cluster-drift.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 /**
- * What no read answers for drift. `DBInstanceParameterGroupName` and
- * `AllowMajorVersionUpgrade` are write-only per-call flags. The restore keys
- * are write-only: nothing reports what a cluster was made from.
- * `AvailabilityZones` is read back and compared only where `properties`
- * declares it (go-to-k/cdkd#8510): Neptune adds a zone to a declared list and
- * fills one on every cluster, and a point-in-time restore does not apply it.
+ * Compare AvailabilityZones only where declared: Neptune adds zones to a declared list and fills
+ * one on every cluster, and a point-in-time restore ignores it.
  */
 export function getDriftUnknownPaths(
   this: NeptuneProvider,
@@ -48,7 +44,6 @@ export function getDriftUnknownPaths(
   return [];
 }
 
-/** Whether a bag declares zones a create applied (not a point-in-time restore's). */
 function zonesDeclared(properties: Record<string, unknown> | undefined): boolean {
   const zones = properties?.['AvailabilityZones'];
   if (!Array.isArray(zones) || zones.length === 0) return false;
@@ -57,27 +52,16 @@ function zonesDeclared(properties: Record<string, unknown> | undefined): boolean
       'AvailabilityZones'
     );
   } catch {
-    // A malformed restore key: no deploy recorded one.
     return true;
   }
 }
 
-/**
- * Sets to AWS, answered in its own order. Also what `unsettledAfterUpdate`
- * compares by, so a template ordering them differently still settles.
- */
 export function getDriftUnorderedPaths(this: NeptuneProvider, resourceType: string): string[] {
   return resourceType === 'AWS::Neptune::DBCluster'
     ? ['AssociatedRoles', 'EnableCloudwatchLogsExports', 'VpcSecurityGroupIds', 'AvailabilityZones']
     : [];
 }
 
-/**
- * go-to-k/cdkd#8510: the live zone list keeps the zones the baseline names
- * (`liveZonesNamed`), on the AWS side only. A baseline captured before the
- * read mapped the zones lacks the key, so it reports none until the next
- * capture records them (go-to-k/cdkd#8456).
- */
 export async function canonicalizeDriftPair(
   this: NeptuneProvider,
   resourceType: string,
@@ -91,11 +75,7 @@ export async function canonicalizeDriftPair(
     : { baseline, aws: { ...aws, AvailabilityZones: zones } };
 }
 
-/**
- * What `unorderedPaths` cannot see: AWS holds one association per role and
- * feature and no empty `FeatureName`, so a record with a repeated entry or
- * `FeatureName: ''` reads as the same list. A malformed side is left alone.
- */
+/** AWS holds one association per role and feature and no empty `FeatureName`. */
 export function canonicalizeDriftProperties(
   this: NeptuneProvider,
   resourceType: string,
@@ -113,7 +93,6 @@ export function canonicalizeDriftProperties(
   return out;
 }
 
-/** The post-update proof compares through the same normalization. */
 export function canonicalizeUnsettledProperties(
   this: NeptuneProvider,
   resourceType: string,
@@ -123,11 +102,8 @@ export function canonicalizeUnsettledProperties(
 }
 
 /**
- * go-to-k/cdkd#5487: the live values of a record's unsettled names. The two
- * diffed lists keep only the entries the record, the template or an earlier
- * attempt (#5498) names: the convergence puts this on the previous side, so
- * a role or log type an out-of-band change added would otherwise read as
- * dropped by the template, and be detached.
+ * Keep only list entries the record, template or an earlier attempt names, or convergence would
+ * detach out-of-band additions.
  */
 export async function readUnsettled(
   this: NeptuneProvider,
@@ -167,14 +143,8 @@ export async function readUnsettled(
 }
 
 /**
- * go-to-k/cdkd#5380: every name while AWS is still changing the resource: a
- * status a Modify is refused in (`upgrading`), or a pending modification (a
- * change waiting for its window, or a log export on its way). A backup moves
- * nothing, so it does not hold a deploy back. After a successful update
- * (`desiredProperties` present) nothing is reported: a convergent Modify
- * leaves the cluster `modifying`, and the caller's comparison of each value
- * with the template is the proof, so a value not there yet stays unsettled
- * and one that is does not. A failed read keeps every name.
+ * After a successful update report nothing: the caller's comparison of values with the template is
+ * the proof.
  */
 export async function unsettledInTransition(
   this: NeptuneProvider,
@@ -202,18 +172,11 @@ export async function unsettledInTransition(
     }
     return new Set();
   } catch (error) {
-    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
     rethrowIfThrottled(error);
     return names;
   }
 }
 
-/**
- * Read the AWS-current Neptune resource configuration in CFn-property
- * shape. Each branch surfaces only the keys cdkd's `create()` accepts.
- * Sensitive fields are NEVER surfaced. `Tags` are surfaced via a
- * follow-up `ListTagsForResource(ResourceName=arn)` call.
- */
 export async function readCurrentState(
   this: NeptuneProvider,
   physicalId: string,
@@ -240,8 +203,8 @@ export async function readCurrentStateDBInstance(
   try {
     inst = await this.describeDBInstance(physicalId);
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
+    // Only the fault NAME proves the resource is gone; the looser message match means "cannot
+    // tell".
     if ((err as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err, 'DBInstanceNotFoundFault')) return undefined;
@@ -273,8 +236,6 @@ export async function readCurrentStateDBInstance(
   if (inst.PubliclyAccessible !== undefined) {
     result['PubliclyAccessible'] = inst.PubliclyAccessible;
   }
-  // DBParameterGroupName: Neptune's DescribeDBInstances returns
-  // DBParameterGroups[] — surface the first entry's name when present.
   const pg = inst.DBParameterGroups?.[0]?.DBParameterGroupName;
   if (pg !== undefined) result['DBParameterGroupName'] = pg;
 
@@ -290,8 +251,6 @@ export async function readCurrentStateDBCluster(
   try {
     cluster = await this.describeDBCluster(physicalId);
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
     if ((err as { name?: unknown } | null)?.name === 'DBClusterNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err, 'DBClusterNotFoundFault')) return undefined;
@@ -304,10 +263,7 @@ export async function readCurrentStateDBCluster(
     result['DBClusterIdentifier'] = cluster.DBClusterIdentifier;
   }
   if (cluster.EngineVersion !== undefined) result['EngineVersion'] = cluster.EngineVersion;
-  // CFn schema spells the writable port field `DBPort`; `Port` is the
-  // (readOnly) output field. Emit BOTH so drift works for state files
-  // written by either the new `DBPort` (post-#613 fix) or the legacy
-  // `Port` template shape.
+  // Emit both, so drift works for state that records either `DBPort` or the legacy `Port`.
   if (cluster.Port !== undefined) {
     result['Port'] = cluster.Port;
     result['DBPort'] = cluster.Port;
@@ -349,12 +305,9 @@ export async function readCurrentStateDBCluster(
       ...(max !== undefined && { MaxCapacity: max }),
     };
   }
-  // Always a list, as VpcSecurityGroupIds: a role or log type lost out of
-  // band must read as a change against the recorded list.
+  // Always a list, so a role or log type lost out of band reads as a change.
   result['EnableCloudwatchLogsExports'] = cluster.EnabledCloudwatchLogsExports ?? [];
   result['AssociatedRoles'] = associatedRolesReadback(cluster.AssociatedRoles);
-  // go-to-k/cdkd#8510: the zones (Neptune adds a third to a declared two,
-  // measured); drift compares them only where the template declares them.
   if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
     result['AvailabilityZones'] = [...cluster.AvailabilityZones];
   }
@@ -379,8 +332,6 @@ export async function readCurrentStateDBSubnetGroup(
       new DescribeDBSubnetGroupsCommand({ DBSubnetGroupName: physicalId })
     )) as unknown as typeof resp;
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
     if ((err as { name?: unknown } | null)?.name === 'DBSubnetGroupNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (this.isNotFoundError(err, 'DBSubnetGroupNotFoundFault')) return undefined;
@@ -401,7 +352,6 @@ export async function readCurrentStateDBSubnetGroup(
   return result;
 }
 
-/** The not-found faults of the resources {@link attachTags} reads tags for. */
 const TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
   'DBInstanceNotFoundFault',
   'DBClusterNotFoundFault',
@@ -409,10 +359,8 @@ const TAGGED_RESOURCE_NOT_FOUND_FAULTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Fetch tags via `ListTagsForResource` and merge them into the result
- * under `Tags` (CFn shape). Only a resource gone between the calls (its
- * not-found fault, by NAME) omits the key; any other failure throws, so
- * `cdkd drift` reports the resource not compared (go-to-k/cdkd#6759).
+ * Only a not-found fault by NAME omits Tags; other failures throw so drift reports the resource as
+ * not compared.
  */
 export async function attachTags(
   this: NeptuneProvider,

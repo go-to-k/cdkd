@@ -150,9 +150,6 @@ export async function applyUpdate(
         context
       );
     case 'AWS::EC2::SubnetNetworkAclAssociation':
-      // Reject loudly instead of silently no-op'ing on
-      // `cdkd drift --revert`. Same rationale as
-      // SubnetRouteTableAssociation above. See PR I.
       throw new ResourceUpdateNotSupportedError(
         resourceType,
         logicalId,
@@ -168,7 +165,6 @@ export async function applyUpdate(
   }
 }
 
-/** `AWS::EC2::NatGateway` attributes, read live ({@link natGatewayAttributes}). */
 export async function getNatGatewayAttribute(
   this: EC2Provider,
   physicalId: string,
@@ -183,11 +179,8 @@ export async function getNatGatewayAttribute(
 }
 
 /**
- * The id `DescribeNatGateways` reports for `natGatewayId` while the gateway
- * is `pending` or `available`; `undefined` when EC2 reports it gone
- * (`NatGatewayNotFound`, or a `failed` / `deleting` / `deleted` gateway).
- * Any other failure, and a response naming no gateway, throws: "could not
- * read" never reads as "gone".
+ * Only `NatGatewayNotFound` or a failed / deleting / deleted gateway means gone; any other
+ * failure, or a response naming no gateway, throws.
  */
 export async function readNatGatewayIdIfLive(
   this: EC2Provider,
@@ -212,13 +205,6 @@ export async function readNatGatewayIdIfLive(
     : undefined;
 }
 
-/**
- * go-to-k/cdkd#4606: the id `DescribeInstances` reports for `instanceId`
- * while the instance is `pending`, `running`, `stopping` or `stopped`;
- * `undefined` when EC2 reports it gone (`InvalidInstanceID.NotFound`, or a
- * `shutting-down` / `terminated` instance). Any other failure, and a
- * response naming anything but exactly that one instance, throws.
- */
 export async function readInstanceIdIfLive(
   this: EC2Provider,
   instanceId: string
@@ -245,13 +231,6 @@ export async function readInstanceIdIfLive(
   throw new Error('DescribeInstances returned an instance in no known state');
 }
 
-/**
- * go-to-k/cdkd#4606: the id `DescribeVpcs` reports for `vpcId` while the
- * VPC is `pending` or `available`; `undefined` when EC2 reports it gone
- * (`InvalidVpcID.NotFound`, or a `deleting` VPC). Any other failure, a
- * response naming anything but exactly that one VPC, and an unknown state
- * throw.
- */
 export async function readVpcIdIfLive(
   this: EC2Provider,
   vpcId: string
@@ -273,14 +252,6 @@ export async function readVpcIdIfLive(
   throw new Error('DescribeVpcs returned a VPC in no known state');
 }
 
-/**
- * go-to-k/cdkd#4606: the id `DescribeSubnets` reports for `subnetId` while
- * the subnet is `pending` or `available`; `undefined` when EC2 reports it
- * gone (`InvalidSubnetID.NotFound`) or in a state no deploy leaves a record
- * in (`failed`, `failed-insufficient-capacity`, `unavailable`). Any other
- * failure, a response naming anything but exactly that one subnet, and an
- * unknown state throw.
- */
 export async function readSubnetIdIfLive(
   this: EC2Provider,
   subnetId: string
@@ -305,12 +276,6 @@ export async function readSubnetIdIfLive(
   throw new Error('DescribeSubnets returned a subnet in no known state');
 }
 
-/**
- * go-to-k/cdkd#4606: the id `DescribeSecurityGroups` reports for `groupId`,
- * or `undefined` when EC2 reports the group gone (`InvalidGroup.NotFound`).
- * A security group has no state: listed is live. Any other failure, and a
- * response naming anything but exactly that one group, throws.
- */
 export async function readSecurityGroupIdIfExists(
   this: EC2Provider,
   groupId: string
@@ -331,12 +296,6 @@ export async function readSecurityGroupIdIfExists(
   return groups[0].GroupId;
 }
 
-/**
- * The allocation id `DescribeAddresses` reports for `allocationId`, or
- * `undefined` when EC2 reports the address gone
- * (`InvalidAllocationID.NotFound`). Any other failure, and a response
- * naming no address, throws.
- */
 export async function readEipAllocationIdIfExists(
   this: EC2Provider,
   allocationId: string
@@ -357,7 +316,6 @@ export async function readEipAllocationIdIfExists(
   return addresses[0].AllocationId;
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const dispatchMethods = {
   applyUpdate,
   getNatGatewayAttribute,

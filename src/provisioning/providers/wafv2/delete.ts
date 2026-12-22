@@ -10,12 +10,6 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { parseWebACLArn } from '../wafv2-arn.js';
 
-/**
- * Delete a WAFv2 WebACL
- *
- * DeleteWebACL requires LockToken obtained from GetWebACL.
- * WAFNonexistentItemException is treated as success (idempotent delete).
- */
 export async function deleteImpl(
   this: WAFv2WebACLProvider,
   logicalId: string,
@@ -25,11 +19,6 @@ export async function deleteImpl(
   context?: DeleteContext
 ): Promise<void> {
   this.logger.debug(`Deleting WAFv2 WebACL ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#2613: the delete addresses the web ACL by the name, id and
-  // scope inside the recorded ARN, so a client in another region than the
-  // state record would send `GetWebACL` and `DeleteWebACL` there. Refuse
-  // before any call, not only on NotFound; the client's region is resolved
-  // only when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -42,7 +31,6 @@ export async function deleteImpl(
   try {
     const { id, name, scope } = parseWebACLArn(physicalId);
 
-    // Get LockToken
     const getResponse = await this.getClient().send(
       new GetWebACLCommand({
         Name: name,
@@ -87,9 +75,8 @@ export async function deleteImpl(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, and the delete classifiers
-    // read `NotFoundException` in a message as "already deleted": only the
-    // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+    // Delete classifiers read `NotFound` in a message as "already deleted"; only the typed
+    // not-found above may mean that.
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }

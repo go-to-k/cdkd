@@ -9,11 +9,6 @@ import { type StateSetup, setupStateBackend, sortRefs } from './setup.js';
 import { printStackResources } from './resources.js';
 import { printStackShow } from './show.js';
 
-/**
- * `cdkd state browse` (go-to-k/cdkd#5199): the interactive picker over the
- * views `state resources` / `state show` print. Refused without a terminal
- * BEFORE any AWS call, naming the commands that work there.
- */
 async function stateBrowseCommand(options: {
   stateBucket?: string;
   statePrefix: string;
@@ -35,11 +30,6 @@ async function stateBrowseCommand(options: {
   }
 }
 
-/**
- * What `cdkd state browse` runs against `setup`: the listing `cdkd state
- * list` sorts, and each view printed by its command's own printer. Exported
- * for its unit tests.
- */
 export function stateBrowseDeps(
   setup: StateSetup,
   options: {

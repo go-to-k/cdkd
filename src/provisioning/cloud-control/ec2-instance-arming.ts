@@ -15,46 +15,14 @@ import { withUndeclaredInstanceVolumesKept } from './ec2-instance-volumes.js';
 import { changesInstanceStopKey, withFailedStopRestarted } from './ec2-instance-restart.js';
 
 /**
- * go-to-k/cdkd#8477: the Cloud Control route's counterpart of the SDK route's
- * DeleteOnTermination identity gate (go-to-k/cdkd#8463). `true` deletes the
- * volume when the instance terminates, and the write names the device, not
- * the volume.
- *
- * MEASURED (us-east-1, 2026-12-17, a throwaway Cloud Control instance with two
- * EBS devices): an `UpdateResource` whose model changes `BlockDeviceMappings`
- * makes the handler call `ModifyInstanceAttribute` with EVERY listed device's
- * `DeleteOnTermination` as the model holds it, including devices the patch
- * did not change (a patch clearing `/dev/sdb` also set `/dev/xvda` back to
- * `true`); a listed device whose `Ebs` declares no flag gets none (the probe
- * removed it: the read held the root `true`, `add /BlockDeviceMappings` sent
- * the root without the member and `/dev/sdb` `false`, the request SUCCEEDED
- * and only `/dev/sdb` was written; the template-path removal is the separate
- * #7905 verdict, which a template change reaches and a revert never does); a patch
- * leaving the list as the handler reads it sends no flag; `GetResource` lags
- * `ModifyInstanceAttribute` by minutes, and lists each attached volume under
- * `Volumes` as `{ Device, VolumeId }`.
- *
- * And the update re-sends the list WHOLE on every non-empty patch:
- * `BlockDeviceMappings` holds write-only members (`NoDevice`, `VirtualName`),
- * so the #809 write-only replay re-adds it whether or not it changed.
- *
- * So on a `cdkd drift --revert` (`desiredFromAwsReadback`), every listed EBS
- * device the sent list sets `true` (or to a value that is neither boolean) is
- * armed, changed or not, whatever else the revert changes, and each needs the
- * identity proof the SDK route takes (`armingUnprovenBecause`: the drift
- * read's volume at the device, on the recorded image), re-checked against
- * EC2 immediately before each update attempt (`revalidateArming`). When any
- * is unproven, the list goes out with the flag left out of each armed device
- * (the handler writes none for it), so no `true` is written; the `false`
- * flags still go out, as on the SDK route, and the result reports the path
- * withheld.
+ * The handler re-sends BlockDeviceMappings whole, so a revert re-writes every listed
+ * DeleteOnTermination; unproven `true` flags must be left out.
  */
 
 type Bag = Record<string, unknown>;
 
 const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** What the update sends, and why its `BlockDeviceMappings` change was withheld. */
 interface CcArmingGate {
   properties: Bag;
   withheld?: string;
@@ -67,17 +35,14 @@ interface CcArmingSite {
   properties: Bag;
   previousProperties: Bag;
   context: UpdateContext | undefined;
-  /** The EC2 client in the Cloud Control client's region (refuses another). */
   ec2: () => Promise<EC2Client>;
   warn: (message: string) => void;
   debug: (message: string) => void;
 }
 
 /**
- * The device names a sent list arms: each EBS mapping whose flag is `true` or
- * a value that reads as neither boolean (never assumed to keep the volume). An
- * absent flag is no write (measured: the handler sent no flag for a listed
- * device whose `Ebs` declared none).
+ * An absent flag is no write; a non-boolean value counts as armed (never assume the volume is
+ * kept).
  */
 function armedDevices(list: readonly unknown[]): unknown[] {
   return list.flatMap((m) => {
@@ -87,7 +52,6 @@ function armedDevices(list: readonly unknown[]): unknown[] {
   });
 }
 
-/** go-to-k/cdkd#8477: see the module comment. */
 async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
   const { properties, previousProperties, context, physicalId } = site;
   if (site.resourceType !== 'AWS::EC2::Instance' || context?.desiredFromAwsReadback !== true) {
@@ -95,11 +59,10 @@ async function ccInstanceArmingGate(site: CcArmingSite): Promise<CcArmingGate> {
   }
   const sent = properties['BlockDeviceMappings'];
   const before = previousProperties['BlockDeviceMappings'];
-  // No equality short-circuit: the update re-sends the list whole (see above).
+  // No equality short-circuit: the update re-sends the list whole even when unchanged.
   if (!Array.isArray(sent)) return { properties };
   const devices = armedDevices(sent);
   if (devices.length === 0) return { properties };
-  // An unnamed armed device fails `armingUnprovenBecause`'s name check.
   const named = devices.filter((d): d is string => typeof d === 'string');
   const why = armingUnprovenBecause(named, sent, {
     detected: detectedVolumesFor(physicalId, before),
@@ -155,7 +118,6 @@ function withhold(site: CcArmingSite, devices: readonly string[], why: string): 
   return { properties: { ...site.properties, BlockDeviceMappings: stripped }, withheld };
 }
 
-/** The update's result with the gate's withheld path added. */
 function withArmingWithheld(
   result: ResourceUpdateResult,
   gate: CcArmingGate
@@ -167,13 +129,7 @@ function withArmingWithheld(
   };
 }
 
-/**
- * `CloudControlProvider.updateInIdLogScope`: {@link ccInstanceArmingGate} and,
- * for an instance, {@link withUndeclaredInstanceVolumesKept} (#8705), then the
- * update with the bag they return, restarting an instance a failed update
- * stopped ({@link withFailedStopRestarted}, #8707). Per attempt, so a re-run
- * update (`withRetry`, go-to-k/cdkd#8098's re-send) re-reads the instance too.
- */
+/** Gate per attempt, so a re-run update (`withRetry`) re-reads the instance. */
 export async function gatedUpdateInIdLogScope(
   this: CloudControlProvider,
   logicalId: string,
@@ -186,8 +142,7 @@ export async function gatedUpdateInIdLogScope(
 ): Promise<ResourceUpdateResult> {
   let gate: CcArmingGate;
   try {
-    // The region refusal comes before the gate's EC2 read, as before any
-    // call the update makes (it runs again inside, at no AWS cost).
+    // Check the region before the gate's EC2 read.
     if (resourceType === 'AWS::EC2::Instance' && context?.desiredFromAwsReadback === true) {
       await this.assertRecordedRegionAgainstClient(
         'pre-update',
@@ -208,7 +163,6 @@ export async function gatedUpdateInIdLogScope(
       warn: (message) => idLog.warn(message),
       debug: (message) => idLog.debug(message),
     });
-    // go-to-k/cdkd#8705: the volumes the template does not declare stay listed.
     if (resourceType === 'AWS::EC2::Instance') {
       const live = updateLiveModelOf(this, { logicalId, physicalId, resourceType }, idLog);
       gate = {
@@ -236,7 +190,6 @@ export async function gatedUpdateInIdLogScope(
       context,
       idLog
     );
-  // go-to-k/cdkd#8707: a failed update that stopped the instance starts it again.
   const result =
     resourceType === 'AWS::EC2::Instance' && changesInstanceStopKey(sent, previousProperties)
       ? await withFailedStopRestarted(

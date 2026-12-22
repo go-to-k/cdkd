@@ -16,14 +16,8 @@ import { plainOrNotShown, showRecordValue } from './render.js';
 import { captureResourcePolicyDocument, type PreDeleteJournal } from './pre-delete-restore.js';
 
 /**
- * go-to-k/cdkd#7437: the export's between-phase step for the two
- * resource-policy types CloudFormation cannot import, `AWS::SQS::QueuePolicy`
- * and `AWS::SNS::TopicPolicy`. A queue or topic holds ONE policy, and phase 2's
- * CREATE overwrites it in place (measured live, us-east-1: a CREATE over a
- * queue / topic already holding a policy succeeds and replaces it), so nothing
- * is deleted first. The step only reads and journals each policy: a failed
- * phase 2's rollback DELETEs the created policy, which leaves the queue with
- * none, and the read document is put back then (`restorePreDeletedPolicies`).
+ * Queue/topic policies are not deleted: phase 2's CREATE overwrites them, but its rollback leaves
+ * none, so journal them first.
  */
 const RESOURCE_POLICY_KINDS = {
   'AWS::SQS::QueuePolicy': { kind: 'queue', listKey: 'Queues', targetType: 'AWS::SQS::Queue' },
@@ -36,20 +30,11 @@ export function isResourcePolicyType(resourceType: string): resourceType is Reso
   return Object.hasOwn(RESOURCE_POLICY_KINDS, resourceType);
 }
 
-/** What {@link resourcePolicyTargets} returns for a record it can act on. */
 export interface ResourcePolicyTargets {
   kind: 'queue' | 'topic';
-  /** The queue URLs / topic ARNs whose policy the record wrote. */
   targets: string[];
 }
 
-/**
- * THE decision for a queue / topic policy pre-delete: which queues or topics
- * the record wrote, read as the provider's own delete reads them (a queue
- * policy's written-set attribute plus its id and listed URLs; a topic
- * policy's ARN list). Shared by the plan, which prints it, and the handler,
- * which acts on it.
- */
 export function resourcePolicyTargets(
   entry: Pick<RecreateBeforePhase2Entry, 'resourceType' | 'physicalId' | 'properties'> & {
     attributes?: Record<string, unknown>;
@@ -81,25 +66,11 @@ export function resourcePolicyTargets(
   return { kind, targets: named };
 }
 
-/** How {@link resourcePolicyTemplateCheck} says a policy may not be exported as it stands. */
 export interface ResourcePolicyBlock {
   blocked: string;
   remedy: 'deploy' | 'manual';
 }
 
-/**
- * Compare what the record wrote with what phase 2 writes: the record's
- * queues / topics against the template's `Queues` / `Topics`. A recorded one
- * the template does not name would keep a policy no stack manages, so it
- * blocks the export (an undeployed template change, which a deploy settles). A template entry is a literal, or a `Ref` to a queue /
- * topic of this template that cdkd state records (its physical id is the URL
- * / ARN); anything else cannot be compared, and a recorded target it might
- * name is returned UNCONFIRMED for the plan to mark.
- *
- * A second record of the stack writing the same queue or topic blocks too:
- * the queue holds one policy, and phase 2 would re-create both records'
- * documents on it, leaving whichever CloudFormation writes last.
- */
 export function resourcePolicyTemplateCheck(
   logicalId: string,
   resourceType: string,
@@ -185,13 +156,6 @@ export function resourcePolicyTemplateCheck(
   return { unconfirmed: unnamed };
 }
 
-/**
- * `buildImportPlan`'s checks for a queue / topic policy, BEFORE the lock: a
- * record whose targets cannot be read, a target the template does not name
- * back, or a target another record also writes blocks the export; a target
- * cdkd cannot compare is recorded on `entry` for the plan to mark. `undefined`
- * for any other type, and for a policy that may proceed.
- */
 export function resourcePolicyPlanBlock(
   entry: RecreateBeforePhase2Entry,
   templateProperties: unknown,
@@ -235,12 +199,6 @@ export function resourcePolicyPlanBlock(
   return undefined;
 }
 
-/**
- * The between-phase step of one queue / topic policy: each queue's or topic's
- * live policy is read and journaled, and nothing is cleared, since phase 2's
- * CREATE overwrites it. A read that fails refuses, as the IAM policy's does:
- * without the document a failed phase 2 would leave the queue without one.
- */
 export async function preDeleteResourcePolicy(
   entry: RecreateBeforePhase2Entry,
   journal?: PreDeleteJournal
@@ -265,10 +223,8 @@ export async function preDeleteResourcePolicy(
   }
 }
 
-/** The plan lines naming which queues' / topics' policy phase 2 re-creates. */
 export function resourcePolicyListingLines(entry: RecreateBeforePhase2Entry): string[] {
   const targets = resourcePolicyTargets(entry);
-  // UNREACHABLE from the plan: `buildImportPlan` blocks a refusing record.
   if ('refusal' in targets) return [`  the pre-delete will refuse: ${targets.refusal}`];
   const lines = [
     `  nothing is deleted: phase 2's CREATE replaces the policy of ${targets.kind} ` +

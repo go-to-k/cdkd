@@ -10,22 +10,6 @@ import { parseCfnTemplateWithFormat } from '../yaml-cfn.js';
 import { confirmOrRefuse } from './confirm-prompt.js';
 import { fsReadErrorCause } from './export.js';
 
-/**
- * `cdkd state refresh-observed <stack> --accept-refused <LogicalId> --template
- * <file>` (issue [#3466](https://github.com/go-to-k/cdkd/issues/3466)): the
- * user-asserted exit from an `observedBaselineRefused` marker that no in-place
- * deploy clears.
- *
- * The record cannot say which of its leaves a template parameter bound, so the
- * gate reads the TEMPLATE the user deployed. It fails closed: the override is
- * offered only when that template no longer makes the resource depend on any
- * declared parameter, and no leaf of the recorded `properties` still equals a
- * declared parameter's `Default`. Everything else stays the caller's: the
- * capture goes through the same position-based redaction as an ordinary
- * refresh, and the markers are cleared only after it succeeded.
- */
-
-/** Commander parser for `--accept-refused`: collects, so a second id is refused rather than silently winning. */
 export function collectAcceptRefused(value: string, previous: string[] | undefined): string[] {
   if (value === '') {
     throw new InvalidArgumentError('--accept-refused takes one logical id.');
@@ -34,8 +18,8 @@ export function collectAcceptRefused(value: string, previous: string[] | undefin
 }
 
 /**
- * Read the `--template` file. Neither failure echoes the parser's message,
- * which can quote template text, nor the fs error's, which repeats the path.
+ * Never echo the parser's message (it can quote template text) or the fs error's (it repeats the
+ * path).
  */
 export function readAcceptRefusedTemplate(path: string): Record<string, unknown> {
   const shown = displayIdent(path, { maxCodePoints: STACK_REF_MAX_CODE_POINTS });
@@ -59,14 +43,9 @@ export function readAcceptRefusedTemplate(path: string): Record<string, unknown>
   return parsed as Record<string, unknown>;
 }
 
-/** The gate's answer. `legacy` is a marker recorded without a reason this cdkd recognizes. */
 export type AcceptRefusedVerdict = { ok: true; legacy: boolean } | { ok: false; reason: string };
 
-/**
- * Whether the refusal on `record` may be accepted, judged against the template
- * the user says they deployed. Every refusal reason names the logical id
- * through `displayIdent` and echoes no template or record VALUE.
- */
+/** Refusal reasons must echo no template or record value. */
 export function judgeAcceptRefused(
   record: ResourceState | undefined,
   logicalId: string,
@@ -85,8 +64,7 @@ export function judgeAcceptRefused(
         `Run ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} without --accept-refused to refresh it.`,
     };
   }
-  // Read as unknown: the record is unvalidated input, and only the one known
-  // non-parameter value is refused here. Absent or unknown is the legacy class.
+  // The record is unvalidated: an absent or unknown reason is the legacy class.
   const reason: unknown = record.observedBaselineRefusalReason;
   if (reason === 'incomplete-resolution') {
     return {
@@ -136,12 +114,8 @@ export function judgeAcceptRefused(
         `value as a dynamic reference (or a literal), deploy it, then run this again.`,
     };
   }
-  // The template only says what the resource SHOULD hold. Accept it as the
-  // deployed shape only when the record PROVES it: every leaf of the recorded
-  // `properties` is what this template's definition yields there, evaluated
-  // against the stack's own records. Then no leaf the refusal distrusted
-  // (a parameter-bound one) survives in the record, since the definition
-  // reads no parameter. Anything the check cannot evaluate refuses.
+  // Accept only if the record proves this template is the deployed shape; anything unevaluable
+  // refuses.
   const shape = matchesDeployedShape(
     (definition as Record<string, unknown>)['Properties'] ?? {},
     record.properties,
@@ -183,34 +157,25 @@ export function judgeAcceptRefused(
   return { ok: true, legacy };
 }
 
-/** What {@link matchesDeployedShape} evaluates a template intrinsic against. */
 export interface DeployedShapeContext {
-  /** The stack's name as cdkd records it (`AWS::StackName`). */
   stackName: string;
-  /** The stack's region (`AWS::Region`, and the partition and URL suffix it implies). */
   region: string;
-  /** The stack's resource records, for `Ref` and `Fn::GetAtt`. */
   resources: Record<string, ResourceState>;
 }
 
-/** A 12-digit account id slot: `AWS::AccountId` is not in the record, and no parameter. */
+/** Stands for the 12-digit account id, which the record does not give for `AWS::AccountId`. */
 const ACCOUNT = Symbol('account');
 type Part = string | typeof ACCOUNT;
 /**
- * A `Ref` / `Fn::GetAtt` whose target record or attribute the stack does not
- * hold yet: a difference a deploy of the template may remove, unlike a
- * function this check cannot evaluate at all (`undefined`).
+ * MISSING: target not in state yet (a deploy may fix it). `undefined`: unevaluable, and wins over
+ * MISSING.
  */
 const MISSING = Symbol('missing');
 type Evaluated = Part[] | typeof MISSING | undefined;
 
 /**
- * Whether `recorded` is exactly what the template value `node` yields: equal
- * literals, equal keys and lengths, and each intrinsic evaluated (against
- * `stack`) to the recorded string. Fails closed. `'unprovable'` (an intrinsic
- * it cannot evaluate, which no deploy changes) wins over `'differs'` (a
- * difference a deploy of this template may remove), so the remedy named is
- * the one that can work. Iterative over the bag.
+ * Fails closed; `'unprovable'` wins over `'differs'`. Iterative so a deep bag cannot overflow the
+ * stack.
  */
 function matchesDeployedShape(
   node: unknown,
@@ -266,11 +231,6 @@ function partsPattern(parts: Part[]): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-/**
- * A scalar the record can hold, as parts; {@link MISSING} for a reference to a
- * record or attribute the stack lacks; `undefined` for anything not evaluable
- * here, which wins over {@link MISSING} in a composite.
- */
 function evaluate(node: unknown, stack: DeployedShapeContext): Evaluated {
   if (typeof node === 'string') return [node];
   if (typeof node === 'number' && Number.isFinite(node)) return [String(node)];
@@ -390,17 +350,8 @@ function attributeOf(target: string, attribute: string, stack: DeployedShapeCont
   return undefined;
 }
 
-/** Below this length a Default matches a whole leaf only; at or above it, any leaf containing it. */
 const DEFAULT_SUBSTRING_MIN_LENGTH = 4;
 
-/**
- * The name of a declared parameter whose non-empty `Default` some scalar leaf of
- * `properties` holds (each item too, for a list-typed parameter), or
- * `undefined`. A leaf holds a Default it equals, or, for a Default of at least
- * {@link DEFAULT_SUBSTRING_MIN_LENGTH} characters, one it contains (a Default
- * joined or substituted into a longer value). A Default that is not a string
- * or a finite number is skipped.
- */
 function parameterDefaultInProperties(
   template: Record<string, unknown>,
   properties: unknown
@@ -447,10 +398,7 @@ function parameterDefaultInProperties(
   return undefined;
 }
 
-/**
- * What the user asserts by accepting. Printed as the prompt, and at `warn`
- * under `--yes` so the run's log records it. Never echoes the recorded reason.
- */
+/** Never echo the recorded reason. */
 export function acceptRefusedAssertion(
   logicalId: string,
   resourceType: string,
@@ -473,10 +421,6 @@ export function acceptRefusedAssertion(
   );
 }
 
-/**
- * The `--accept-refused` confirmation. Reached only without `--yes`, so
- * `confirmOrRefuse`'s non-interactive refusal fires only on an unflagged run.
- */
 export async function confirmAcceptRefused(assertion: string): Promise<boolean> {
   return confirmOrRefuse(`${assertion}\nAccept it?`, {
     refusal:

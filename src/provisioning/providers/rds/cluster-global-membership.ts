@@ -4,13 +4,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { RDSProvider } from '../rds-provider.js';
 import { isRestoredRecord } from './cluster-restore.js';
 
-/**
- * go-to-k/cdkd#5639: whether the live cluster's global cluster is
- * `desiredId` (`undefined`: none). Every global cluster is listed, as a
- * cluster can be in at most one. A failed read is `unreadable`, carrying
- * the failure's class, which callers keep apart from an answer: an add keeps
- * its refusal on either.
- */
 export async function liveGlobalClusterMembership(
   this: RDSProvider,
   physicalId: string,
@@ -36,8 +29,6 @@ export async function liveGlobalClusterMembership(
       }
       marker = page.Marker;
     } while (marker);
-    // A global cluster id in any spelling AWS takes: an ARN ends in it, and
-    // case does not count.
     const idOf = (id: string | undefined): string | undefined =>
       id === undefined ? undefined : (id.split(':').pop() ?? id).toLowerCase();
     return { kind: 'answered', member: idOf(liveId) === idOf(desiredId) };
@@ -50,13 +41,6 @@ export async function liveGlobalClusterMembership(
   }
 }
 
-/**
- * Whether a detach from `globalClusterId` is to be skipped: only for a
- * restored record, and only when AWS answers that the cluster is not that
- * global cluster's member. A restored cluster a global cluster adopted later
- * (its `SourceDBClusterIdentifier`), or an unreadable membership, still
- * detaches, as before.
- */
 export async function restoredOutsideGlobalCluster(
   this: RDSProvider,
   properties: Record<string, unknown> | undefined,

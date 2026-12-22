@@ -18,14 +18,6 @@ import {
   undeclaredDocDBClusterKeys,
 } from './cluster-drift.js';
 
-/**
- * What no read answers for drift. `RotateMasterUserPassword` and
- * `CertificateRotationRestart` are per-call requests. The restore keys are
- * write-only: nothing reports what a cluster was made from
- * (go-to-k/cdkd#5628). The zones, the global cluster and the managed secret's
- * key are read back, and compared only where `properties` declares them
- * (go-to-k/cdkd#8510, `undeclaredDocDBClusterKeys`).
- */
 export function getDriftUnknownPaths(
   this: DocDBProvider,
   resourceType: string,
@@ -46,14 +38,12 @@ export function getDriftUnknownPaths(
   return [];
 }
 
-/** A set to AWS, answered in its own order; `unsettledAfterUpdate` compares by it too. */
 export function getDriftUnorderedPaths(this: DocDBProvider, resourceType: string): string[] {
   return resourceType === 'AWS::DocDB::DBCluster'
     ? ['EnableCloudwatchLogsExports', 'AvailabilityZones']
     : [];
 }
 
-/** go-to-k/cdkd#8510: see `canonicalizeDocDBClusterPair`. */
 export async function canonicalizeDriftPair(
   this: DocDBProvider,
   resourceType: string,
@@ -65,10 +55,6 @@ export async function canonicalizeDriftPair(
   return canonicalizeDocDBClusterPair.call(this, baseline, aws, properties);
 }
 
-/**
- * What the comparator cannot see: a repeated log type reads as the same list,
- * and a CFn capacity may be a numeric string. A malformed side is left alone.
- */
 export function canonicalizeDriftProperties(
   this: DocDBProvider,
   resourceType: string,
@@ -85,7 +71,6 @@ export function canonicalizeDriftProperties(
   return out;
 }
 
-/** The post-update proof compares through the same normalization. */
 export function canonicalizeUnsettledProperties(
   this: DocDBProvider,
   resourceType: string,
@@ -94,12 +79,6 @@ export function canonicalizeUnsettledProperties(
   return this.canonicalizeDriftProperties(resourceType, properties);
 }
 
-/**
- * go-to-k/cdkd#5487: the live values of a record's unsettled names. The log
- * list keeps only the types the record, the template or an earlier attempt
- * (#5498) names: the convergence puts this on the previous side, so a type an
- * out-of-band change enabled would otherwise read as dropped, and be disabled.
- */
 export async function readUnsettled(
   this: DocDBProvider,
   physicalId: string,
@@ -124,11 +103,8 @@ export async function readUnsettled(
 }
 
 /**
- * go-to-k/cdkd#5380: every name while AWS is still changing the resource. A
- * backup moves nothing, so it does not hold a deploy back. After a successful
- * update (`desiredProperties` present) nothing is reported: the caller's
- * comparison of each value with the template is the proof. A failed read
- * keeps every name.
+ * A failed read keeps every name; after a successful update (`desiredProperties` set) report
+ * nothing.
  */
 export async function unsettledInTransition(
   this: DocDBProvider,
@@ -156,24 +132,12 @@ export async function unsettledInTransition(
     }
     return new Set();
   } catch (error) {
-    // go-to-k/cdkd#7269: a throttle is thrown, for the caller to ask again.
     rethrowIfThrottled(error);
     return names;
   }
 }
 
-/**
- * Read the AWS-current DocDB resource configuration in CFn-property shape.
- *
- * Each branch surfaces only the keys cdkd's `create()` accepts. Sensitive
- * fields like `MasterUserPassword` are NEVER surfaced (DocDB does not
- * return them in the Describe responses), and of `MasterUserSecret` only
- * whether one exists and its KMS key: the secret's ARN is never surfaced. `Tags` are surfaced via a
- * follow-up `ListTagsForResource(ResourceName=arn)` call.
- *
- * Returns `RESOURCE_NOT_FOUND` when the resource is gone (`*NotFoundFault`
- * or an empty describe list), `undefined` for a type with no read path.
- */
+/** Never surface the password or the secret's ARN. */
 export async function readCurrentState(
   this: DocDBProvider,
   physicalId: string,
@@ -224,7 +188,6 @@ const DB_CLUSTER_READBACK_KEYS = [
   'VpcSecurityGroupIds',
 ] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 export function getDriftReadbackKeys(this: DocDBProvider, resourceType: string): string[] {
   if (resourceType === 'AWS::DocDB::DBInstance') return [...DB_INSTANCE_READBACK_KEYS];
   if (resourceType === 'AWS::DocDB::DBCluster') return [...DB_CLUSTER_READBACK_KEYS];
@@ -239,8 +202,6 @@ export async function readCurrentStateDBInstance(
   try {
     inst = await this.describeDBInstance(physicalId);
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
     if ((err as { name?: unknown } | null)?.name === 'DBInstanceNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (isDocDBNotFoundError(err, 'DBInstanceNotFoundFault')) return undefined;
@@ -281,8 +242,6 @@ export async function readCurrentStateDBCluster(
   try {
     cluster = await this.describeDBCluster(physicalId);
   } catch (err) {
-    // go-to-k/cdkd#4283: only the fault NAME proves the resource is gone;
-    // the looser message match keeps its old "cannot tell" answer.
     if ((err as { name?: unknown } | null)?.name === 'DBClusterNotFoundFault')
       return RESOURCE_NOT_FOUND;
     if (isDocDBNotFoundError(err, 'DBClusterNotFoundFault')) return undefined;
@@ -320,8 +279,8 @@ export async function readCurrentStateDBCluster(
   if (cluster.DeletionProtection !== undefined) {
     result['DeletionProtection'] = cluster.DeletionProtection;
   }
-  // The drift walk compares recorded keys only, so these read nothing for an
-  // older record. Absent on the wire means the default for the three below.
+  // Absent on the wire means the default for CopyTagsToSnapshot, ManageMasterUserPassword and
+  // StorageType.
   result['CopyTagsToSnapshot'] = cluster.CopyTagsToSnapshot ?? false;
   result['ManageMasterUserPassword'] = cluster.MasterUserSecret !== undefined;
   result['StorageType'] = cluster.StorageType ?? DOCDB_DEFAULT_STORAGE_TYPE;
@@ -331,18 +290,12 @@ export async function readCurrentStateDBCluster(
   if (min !== undefined && max !== undefined) {
     result['ServerlessV2ScalingConfiguration'] = { MinCapacity: min, MaxCapacity: max };
   }
-  // go-to-k/cdkd#8510: the zones (DocDB adds a third to a declared two) and
-  // the managed secret's key (a key ARN, also for a declared alias), each when
-  // DocDB reports it; drift compares each only where the template declares it
-  // (`getDriftUnknownPaths`, `canonicalizeDriftPair`).
   if (cluster.AvailabilityZones !== undefined && cluster.AvailabilityZones.length > 0) {
     result['AvailabilityZones'] = [...cluster.AvailabilityZones];
   }
   if (cluster.MasterUserSecret?.KmsKeyId !== undefined) {
     result['MasterUserSecretKmsKeyId'] = cluster.MasterUserSecret.KmsKeyId;
   }
-  // The global cluster takes a DescribeGlobalClusters listing (the SDK's
-  // DBCluster has no such member), so it is read only where drift compares it.
   if (
     cluster.DBClusterArn &&
     properties !== undefined &&

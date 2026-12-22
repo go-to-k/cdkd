@@ -30,12 +30,6 @@ import {
 } from '../region-options.js';
 import { resolveStateBucketWithDefault } from '../config-loader.js';
 
-/**
- * Force-unlock command implementation
- *
- * Removes a stale lock from a stack. Use when a previous deploy was
- * interrupted and left a lock behind.
- */
 async function forceUnlockCommand(
   stackArgs: string[],
   options: {
@@ -55,28 +49,20 @@ async function forceUnlockCommand(
     logger.setLevel('debug');
   }
 
-  // Resolve --role-arn / CDKD_ROLE_ARN before any AWS call.
-  // Issue #2065 - fold `--region` ONCE, at the boundary, so no raw spelling
-  // reaches an SDK client, an ARN segment or a state key. Rationale (and why
-  // this is per-command rather than per-consumer) in `src/cli/region-options.ts`.
   foldRegionOption(options);
   await applyRoleArnIfSet({ roleArn: options.roleArn, region: options.region });
 
-  // Resolve stack name
   const stackPatterns = stackArgs.length > 0 ? stackArgs : options.stack ? [options.stack] : [];
   if (stackPatterns.length === 0) {
     throw new Error('Stack name is required. Usage: cdkd force-unlock <stack-name>');
   }
 
-  // Initialize AWS clients
   const awsClients = new AwsClients({
     ...(options.region && { region: options.region }),
     ...(options.profile && { profile: options.profile }),
   });
   setAwsClients(awsClients);
 
-  // go-to-k/cdkd#2100: the profile's region when none is named, not a
-  // `us-east-1` literal (`resolveEffectiveRegion`).
   const effectiveRegion = await resolveEffectiveRegion(options);
   exportInferredRegionForSdk(effectiveRegion);
   const region = effectiveRegion.region;
@@ -86,11 +72,6 @@ async function forceUnlockCommand(
     legacyStateBucketFallbackRegion(effectiveRegion)
   );
 
-  // Every lock this run could not delete, so the walk can finish the remaining
-  // stacks and regions and STILL report failure. Reporting a failed unlock only
-  // on stderr while exiting 0 made `cdkd force-unlock && cdkd deploy` proceed
-  // against a stack whose lock was still there, and a CI cleanup step record an
-  // unlock that never happened (issue #2575).
   const failures: string[] = [];
 
   try {
@@ -111,11 +92,6 @@ async function forceUnlockCommand(
     });
 
     for (const stackName of stackPatterns) {
-      // Determine which region(s) to release. Order:
-      //   1. Explicit `--stack-region` flag.
-      //   2. Region(s) discovered in S3 state for this stack name (new
-      //      region-prefixed key + legacy key).
-      //   3. Fallback to the CLI region when no state record exists yet.
       let regionsToTry: (string | undefined)[];
       if (options.stackRegion) {
         regionsToTry = [options.stackRegion];
@@ -123,9 +99,8 @@ async function forceUnlockCommand(
         const refs = await stateBackend.listStacks();
         const matched = refs.filter((r) => r.stackName === stackName);
         if (matched.length === 0) {
-          // No record: a lock left by a first deploy that never saved state.
-          // An inferred region yields to a lock the old us-east-1 default
-          // wrote (go-to-k/cdkd#2100), or the unlock would miss it.
+          // An inferred region yields to a lock written under the old us-east-1 default, or the
+          // unlock misses it.
           regionsToTry = [await regionForLock(stackName)];
         } else {
           regionsToTry = matched.map((r) => r.region);
@@ -133,19 +108,13 @@ async function forceUnlockCommand(
       }
 
       for (const r of regionsToTry) {
-        // Rendered, never used: `r` is an S3 key segment `listStacks()` read,
-        // and the name is whatever was typed, so both take the identifier guard
-        // before they reach a line -- including the multi-line refusal below,
-        // whose rows a newline in either would forge (issue #3027).
         const where = r
           ? `${displayStackName(stackName)} (${displayIdent(r)})`
           : `${displayStackName(stackName)} (legacy lock key)`;
         logger.info(`Force-unlocking stack: ${where}`);
         try {
-          // go-to-k/cdkd#4705 review G-1/B1/(d): the run that held it created
-          // nothing after its lease horizon (last renewal plus the lock's
-          // renewal interval), recorded in the stack's create-token ledger
-          // BEFORE the lock goes, retried once. The delete never waits on it.
+          // Record the lease horizon in the create-token ledger BEFORE the lock goes; a failed
+          // write is retried once and never blocks the delete.
           let ledgerError: unknown;
           let recorded = false;
           await lockManager.forceReleaseLock(stackName, r, async (horizon) => {
@@ -174,9 +143,6 @@ async function forceUnlockCommand(
           if (message.includes('No lock found') || message.includes('NoSuchKey')) {
             logger.info(`No lock found for stack: ${where}`);
           } else {
-            // S3's error text echoes the lock key, which embeds the stack name,
-            // so it takes the same ASCII allowlist the lock manager's own
-            // refusals do. The RAW text is what the match above reads.
             const detail = displaySafe(message, { asciiOnly: true }) || UNRENDERABLE;
             logger.error(`Failed to unlock stack ${where}: ${detail}`);
             failures.push(`${where}: ${detail}`);
@@ -188,9 +154,6 @@ async function forceUnlockCommand(
     awsClients.destroy();
   }
 
-  // After the walk, not inside it: one unreachable stack must not stop the
-  // others being attempted, which is the whole reason the per-region catch
-  // above continues rather than rethrowing.
   if (failures.length > 0) {
     throw new CdkdError(
       `Failed to release ${failures.length} lock(s):\n` +
@@ -200,9 +163,6 @@ async function forceUnlockCommand(
   }
 }
 
-/**
- * Create force-unlock command
- */
 export function createForceUnlockCommand(): Command {
   const cmd = new Command('force-unlock')
     .description('Force-release a stale lock on a stack')

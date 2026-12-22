@@ -29,25 +29,8 @@ import { createNamespacePreflight } from './namespace.js';
 import { createTablePreflight } from './table.js';
 
 /**
- * The failure wrap every catch that throws a `ProvisioningError` builds.
- *
- * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
- * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
- * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
- * caller's assumed-role ARN. AWS's own text goes to `debug`, and the wrap is
- * stamped `markRedactedCause`, so the retry classifiers read the withheld
- * text on the `cause` chain. That debug line goes through the operation's
- * `maskSecrets` (`mask`), since AWS can echo a resolved value back. An
- * "already exists" is restated ({@link relayedNameCollision}). A cdkd-authored or
- * transport error, or a non-`Error` throw, keeps its text, as in the
- * EventBridge bus provider's wrap (go-to-k/cdkd#5053); the thrown message is
- * masked by the deploy engine. Every delete checks `NotFoundException`
- * by type before it wraps, and stamps a wrap naming another `NotFound` class
- * `markNotGone`, so no "already deleted" reading depends on AWS's
- * wording.
- *
- * `build` must thread `error` as `cause`, and runs twice, so it must stay a
- * side-effect-free constructor call.
+ * AWS error text stays out of the persisted message (it can name role ARNs). `build` runs twice:
+ * keep it side-effect free, with `error` as `cause`.
  */
 export function wrapCaughtError(
   this: S3TablesProvider,
@@ -79,27 +62,13 @@ export function getClient(this: S3TablesProvider): S3TablesClient {
 }
 
 /**
- * The client `CreateTableBucket` / `CreateNamespace` / `CreateTable` go through: SDK retries on, except a 5xx
- * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
- * keeps the full SDK retry; built in {@link getClient}'s step, so both
- * capture the region and identity active at that ONE call.
- *
- * None of `CreateTableBucket`, `CreateNamespace` or `CreateTable` carries an
- * idempotency token, and each name is unique in its scope (account and
- * region, table bucket, namespace), so the SDK's own replay of a 5xx whose request had
- * succeeded collides with what the first send made, and that "already
- * exists" surfaced from the engine's FIRST attempt as a name somebody else
- * holds. Refused here, the 5xx reaches the deploy engine's retry, which
- * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
- * adopted on that collision: a name is not attribution
- * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+ * No SDK 5xx retry: these creates have no idempotency token, so a replay collides with its own
+ * resource. getClient() builds this client too.
  */
 export function getCreateClient(this: S3TablesProvider): S3TablesClient {
   this.getClient();
   return this.createClient as S3TablesClient;
 }
-
-// ─── Dispatch ─────────────────────────────────────────────────────
 
 export async function create(
   this: S3TablesProvider,
@@ -124,7 +93,6 @@ export async function create(
   }
 }
 
-/** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
 export function refuseCreate(
   this: S3TablesProvider,
   logicalId: string,
@@ -154,15 +122,6 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#2613: a table or table bucket is addressed by an ARN read
-  // from the state record, and every call goes through the one S3 Tables
-  // client, so a client in another region than the record would send the
-  // lookup and the tag writes to a region this record was not written
-  // through. Refused for all three types, Namespace included although its
-  // update sends nothing, so a stack whose client region disagrees with its
-  // state stops at its first update rather than partway through. Outside the
-  // try: a refusal is not an AWS failure to re-label. The client's region is
-  // resolved only when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,
@@ -171,17 +130,12 @@ export async function update(
     physicalId,
     'pre-update'
   );
-  // go-to-k/cdkd#3994: a malformed desired Tags on a taggable type is
-  // refused before any call (read as empty, it would untag every recorded
-  // key). Namespaces are not taggable.
   if (resourceType === 'AWS::S3Tables::Table' || resourceType === 'AWS::S3Tables::TableBucket') {
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   }
-  // go-to-k/cdkd#2762: likewise a non-object configuration property.
   for (const key of UPDATABLE_CONFIG_KEYS[resourceType] ?? []) {
     desiredObject(properties, key, resourceType, logicalId, physicalId);
   }
-  // ...and a non-integer member of one, converted here once before any write.
   for (const [key, convert] of INTEGER_BEARING_CONFIGS[resourceType] ?? []) {
     const value = desiredObject(properties, key, resourceType, logicalId, physicalId);
     if (value !== undefined) {
@@ -195,15 +149,11 @@ export async function update(
       logicalId,
       physicalId
     );
-    // go-to-k/cdkd#6167: logging is the last write, so a malformed member is
-    // refused here, before the earlier configuration writes land.
     const logging = recordedObject(properties, 'LoggingConfiguration');
     if (logging !== undefined) {
       refuseMalformedLogging(logging, resourceType, logicalId, physicalId);
     }
   }
-  // go-to-k/cdkd#8448: a Table's storage class is create-only and no API
-  // changes it, so a revert of a drifted one would replace the table.
   if (
     resourceType === 'AWS::S3Tables::Table' &&
     isDriftRevert(context) &&
@@ -227,11 +177,6 @@ export async function update(
       (key) => context?.markUnsettled?.(key)
     );
   } catch (error) {
-    // Pass through every cdkd-typed error untouched. For THIS provider the
-    // live case is an inner ProvisioningError (the tag-diff helpers and
-    // lookupTableArn raise their own, with precise messages this outer wrap
-    // would replace); the guard is written against the CdkdError base so it
-    // also covers a control-flow error if one is ever added here.
     if (error instanceof CdkdError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapCaughtError(
@@ -249,10 +194,6 @@ export async function update(
   }
 }
 
-/**
- * Whether the desired and previous bags name different Table storage classes:
- * both must name one, as a side naming none asks for no change.
- */
 function tableStorageClassDiffers(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -275,15 +216,7 @@ export async function applyUpdate(
   recordedAttributes: Readonly<Record<string, unknown>> | undefined,
   markUnsettled: (key: string) => void
 ): Promise<ResourceUpdateResult> {
-  // There is no UpdateTable / UpdateTableBucket / UpdateNamespace API.
-  // TAGS are mutable via TagResource / UntagResource (Table #609 PR #739,
-  // TableBucket #609), a Table's `TableName` / `Namespace` via
-  // RenameTable (go-to-k/cdkd#5313), and the configuration properties by
-  // their own Put* / Delete* calls (go-to-k/cdkd#2762). The Namespace case stays a no-op:
-  // Namespaces are not taggable (ListTagsForResource only accepts
-  // table-bucket or table ARNs) and both their properties are create-only.
   if (resourceType === 'AWS::S3Tables::Table') {
-    // Planned (and refused) before any write, so a refusal changes nothing.
     const rename = await this.planTableRename(
       logicalId,
       physicalId,
@@ -291,9 +224,7 @@ export async function applyUpdate(
       properties,
       mask
     );
-    // Tags against the CURRENT identity, the rename LAST: a failure before
-    // the rename leaves the record naming the table AWS still has, and the
-    // next deploy re-sends both (each is idempotent).
+    // Rename LAST: a failure before it leaves the record naming the table AWS still has.
     await this.applyTableTagsDiff(
       logicalId,
       physicalId,
@@ -302,7 +233,6 @@ export async function applyUpdate(
       properties['Tags'],
       mask
     );
-    // Maintenance against the current identity too, before the rename.
     await this.applyTableMaintenanceUpdate(
       logicalId,
       physicalId,
@@ -325,16 +255,8 @@ export async function applyUpdate(
     this.logger.debug(
       safeMsg`Renamed S3 Tables Table ${logicalId}: ${physicalId} -> ${rename.physicalId}`
     );
-    // In place: the table ARN ends in a table id that a rename keeps, so the
-    // recorded `TableARN` attribute carries forward (measured against
-    // CloudFormation 2026-10-26: TableName and Namespace changes are both
-    // `Replacement: False`, and `Fn::GetAtt TableARN` is unchanged).
     return { physicalId: rename.physicalId, wasReplaced: false };
   } else if (resourceType === 'AWS::S3Tables::TableBucket') {
-    // TableBucket's physicalId IS the bucket ARN, so the tag-diff path
-    // can use it directly (no GetTableBucket lookup hop needed — unlike
-    // Table where the compound physicalId requires GetTable to recover
-    // the real ARN).
     await this.applyTableBucketTagsDiff(
       logicalId,
       physicalId,
@@ -365,11 +287,6 @@ export async function deleteImpl(
   _properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void> {
-  // go-to-k/cdkd#2613: a table bucket delete first EMPTIES the bucket
-  // (deleting every namespace and table in it), so a client in another
-  // region than the state record would empty and delete there. Refuse before
-  // any call, for all three types, not only on NotFound; the client's region
-  // is resolved only when there is one to compare with.
   assertRegionMatch(
     context?.expectedRegion ? await this.getClient().config.region() : undefined,
     context?.expectedRegion,

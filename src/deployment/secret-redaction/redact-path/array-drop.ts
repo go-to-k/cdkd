@@ -2,16 +2,6 @@ import { type RecordedSecretValues, resolvedPlaintextOf } from '../pairs.js';
 import { isSingleDynamicReferenceToken, isPlainObject } from '../rules.js';
 import { droppedArrayElementsOf } from '../resolver-outcomes.js';
 
-/**
- * Whether resolving a source ARRAY element can drop it from the resolved
- * array (`resolveValue` filters `AWS::NoValue`; issue
- * [#4919](https://github.com/go-to-k/cdkd/issues/4919)): `always` (a `Ref` to
- * `AWS::NoValue`; `Ref` is dispatched first), `never` (a literal, an array, any
- * other `Ref`, a single-key `Fn::Join` / `Fn::Sub` / `Fn::Select` /
- * `Fn::Split` / `Fn::GetAtt`, an `Fn::If` neither of whose branches can drop),
- * `maybe` (a single-key `Fn::If` with a branch that can), or `unknown` (any
- * other intrinsic, a malformed `Fn::If`): nothing here says it cannot.
- */
 type ArrayElementDrop = 'always' | 'never' | 'maybe' | 'unknown';
 
 const NEVER_DROPPING_INTRINSICS: ReadonlySet<string> = new Set([
@@ -41,18 +31,6 @@ function arrayElementDrop(element: unknown, depth = 0): ArrayElementDrop {
   return 'maybe';
 }
 
-/**
- * The elements of a source array that stay in a resolved bag of `bagLength`
- * elements, in order. Where the pass owning `secrets` RECORDED which elements
- * it dropped (`droppedArrayElementsOf`, issue
- * [#4954](https://github.com/go-to-k/cdkd/issues/4954)), every other element,
- * and `undefined` when that count is not `bagLength` (the bag is not that
- * resolution). With no record, where the count says which dropped (issue
- * [#4919](https://github.com/go-to-k/cdkd/issues/4919)): every `always`
- * element, and either none or all of the `maybe` ones; `undefined` for an
- * `unknown` element or any other count -- some but not all `maybe` elements,
- * which no count can tell apart.
- */
 export function sourceElementsKeptFor(
   source: readonly unknown[],
   bagLength: number,
@@ -75,11 +53,6 @@ export function sourceElementsKeptFor(
   return source.filter((_, i) => drops[i] === 'never' || (drops[i] === 'maybe' && !dropMaybe));
 }
 
-/**
- * Does every kept source element agree with the bag element it pairs with
- * (issue [#4919](https://github.com/go-to-k/cdkd/issues/4919))? See
- * {@link keptElementCorroborates}.
- */
 export function keptLiteralsCorroborate(
   kept: readonly unknown[],
   bag: readonly unknown[],
@@ -88,22 +61,12 @@ export function keptLiteralsCorroborate(
   return kept.every((element, i) => keptElementCorroborates(element, bag[i], secrets));
 }
 
-/** A single-key `Ref` / `Fn::*` object: the arm the pairing hands it to checks its value. */
 function isIntrinsicNode(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   const keys = Object.keys(value);
   return keys.length === 1 && (keys[0] === 'Ref' || keys[0]!.startsWith('Fn::'));
 }
 
-/**
- * Does a kept source element agree with its bag element, leaf by leaf? A
- * plain literal must equal it; a string holding a `{{resolve:...}}` token must
- * be ONE token this pass resolved to exactly that leaf (`resolvedPlaintextOf`);
- * an intrinsic is accepted, as the arm it reaches checks the value; a plain
- * object or array is walked, each bag key matched by a source key and a source
- * key the bag lacks one that can resolve to `AWS::NoValue`. Anything else, an
- * array of another length included, refuses the whole pairing.
- */
 function keptElementCorroborates(
   source: unknown,
   bag: unknown,
@@ -133,12 +96,6 @@ function keptElementCorroborates(
   );
 }
 
-/**
- * Can {@link keptElementCorroborates} accept this kept element whatever the
- * pass resolved, from the template alone? Not where it holds a
- * `{{resolve:...}}` string (a public reference has no pair, an embedding
- * literal is no single token) or a nested array an element can drop out of.
- */
 function corroboratesWhateverResolves(source: unknown, depth = 0): boolean {
   if (depth > 16) return false;
   if (typeof source === 'string') return !source.includes('{{resolve:');
@@ -151,11 +108,8 @@ function corroboratesWhateverResolves(source: unknown, depth = 0): boolean {
     );
   }
   if (!isPlainObject(source)) return false;
-  // A `Ref` / `Fn::*` key beside others is dispatched as that intrinsic by
-  // `resolveValue`, not walked as an object; and a property only the persist
-  // walk's drop classifier can excuse when it is missing must be one it
-  // classifies (an `Fn::FindInMap` `DefaultValue`, even under an `Fn::If`,
-  // can drop it unclassified).
+  // `resolveValue` dispatches a `Ref`/`Fn::*` key beside others as that intrinsic; an
+  // `Fn::FindInMap` `DefaultValue` can drop an element unclassified.
   if (Object.keys(source).some((key) => key === 'Ref' || key.startsWith('Fn::'))) return false;
   return Object.values(source).every(
     (value) =>
@@ -163,19 +117,6 @@ function corroboratesWhateverResolves(source: unknown, depth = 0): boolean {
   );
 }
 
-/**
- * Does the shrunken-array pairing ({@link sourceElementsKeptFor} and
- * {@link keptLiteralsCorroborate}) pair a resolved bag of this source array
- * whatever its elements resolve to? The resolver records which elements a
- * pass dropped (issue [#4954](https://github.com/go-to-k/cdkd/issues/4954)),
- * so how many can drop, and whether anything here classifies them, no longer
- * matters: every element must be one the corroboration accepts from the
- * template alone. The collision walk (`poisonRenderedSpellingsCollidingIn`)
- * runs before conditions are evaluated and reads such an array as walked by
- * position. An array holding no element that can resolve to `AWS::NoValue`
- * -- an `Fn::If`, a `Ref` to it, an `Fn::FindInMap` with a `DefaultValue`
- * (`resolveFindInMap` can return it) -- is walked by position anyway.
- */
 export function arrayPairsWhateverDrops(source: readonly unknown[]): boolean {
   const mayDrop = source.some(
     (element) =>

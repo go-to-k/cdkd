@@ -59,12 +59,6 @@ const READBACK_KEYS: readonly string[] = [
   'TreatMissingData',
 ];
 
-/**
- * The Lightsail APIs this provider calls, each with its own token bucket on
- * AWS's side, per account and region (go-to-k/cdkd#6830). Bucket size and
- * refill per second, from the Lightsail API throttling page of the Lightsail
- * user guide: `PutAlarm` 3 / 1, `DeleteAlarm` 3 / 1, `GetAlarms` 5 / 1.
- */
 export type LightsailAlarmApi = 'PutAlarm' | 'GetAlarms' | 'DeleteAlarm';
 
 const AWS_BUCKETS: Record<LightsailAlarmApi, { size: number; refillPerSecond: number }> = {
@@ -74,16 +68,8 @@ const AWS_BUCKETS: Record<LightsailAlarmApi, { size: number; refillPerSecond: nu
 };
 
 /**
- * A client-side token bucket mirroring one of Lightsail's, so a deploy sends
- * no more than AWS refills (go-to-k/cdkd#6830). A dozen alarms dispatched
- * together otherwise drain the 3-token `PutAlarm` bucket in one burst, and the
- * 1-per-second refill throttles the rest; Cloud Control's handler then also
- * fails its own clean-up `DeleteAlarm`, leaving the alarm to collide with the
- * retry.
- *
- * It starts one token short of AWS's bucket and refills a little slower, so
- * calls the account makes outside cdkd (the console, another deploy) have
- * room; a throttle that still happens is retried by the provider.
+ * Starts one token short and refills slower than AWS's bucket, leaving room for calls made outside
+ * cdkd.
  */
 export class LightsailTokenBucket {
   private tokens: number;
@@ -107,7 +93,6 @@ export class LightsailTokenBucket {
     this.last = now();
   }
 
-  /** Wait until a token is free, then take it. */
   async take(): Promise<void> {
     for (;;) {
       const now = this.now();
@@ -125,12 +110,6 @@ export class LightsailTokenBucket {
   }
 }
 
-/**
- * One bucket per region and API, process-wide: AWS counts per account and
- * region, and `deploy --all` runs several stacks in one process. The key has
- * no account: stacks of two accounts in one process share a bucket, which is
- * only slower.
- */
 const buckets = new Map<string, LightsailTokenBucket>();
 
 export function bucketFor(region: string, api: LightsailAlarmApi): LightsailTokenBucket {
@@ -144,28 +123,16 @@ export function bucketFor(region: string, api: LightsailAlarmApi): LightsailToke
   return bucket;
 }
 
-/** Drops every bucket, for tests. */
 export function resetLightsailTokenBuckets(): void {
   buckets.clear();
 }
 
-/**
- * AWS Lightsail Alarm Provider (go-to-k/cdkd#6830).
- *
- * `PutAlarm` creates or overwrites the alarm of that name, `GetAlarms` reads
- * it, `DeleteAlarm` removes it. The physical id is the alarm name, as Cloud
- * Control's. Every call takes a token of {@link LightsailTokenBucket} first.
- *
- * `PutAlarm` does not refuse a taken name, so the type is a name-adopting
- * create (`NAME_ADOPTING_SDK_CREATE_TYPES`): the deploy engine looks the name
- * up through {@link import} before the create and refuses any holder.
- */
+/** PutAlarm overwrites a taken name, so the type must stay in NAME_ADOPTING_SDK_CREATE_TYPES. */
 export class LightsailAlarmProvider implements ResourceProvider {
   private client?: LightsailClient;
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('LightsailAlarmProvider');
 
-  /** All of `PutAlarm`'s members; `AlarmArn` and `State` are read-only. */
   handledProperties = new Map<string, ReadonlySet<string>>([
     [
       'AWS::Lightsail::Alarm',
@@ -185,24 +152,19 @@ export class LightsailAlarmProvider implements ResourceProvider {
     ],
   ]);
 
-  /** The throttle backoff ceilings of {@link send}, one per retry. Tests shorten them. */
   throttleDelaysMs: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000, 20_000];
 
-  /** The jitter source for {@link throttleDelaysMs}, in `[0, 1)`; tests pin it. */
   throttleJitter: () => number = () => Math.random();
 
-  /** The one wait {@link send} makes between throttle retries; tests replace it. */
   throttleSleep: (ms: number) => Promise<void> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms));
 
-  /** The bucket a call takes a token of; tests replace it. */
   takeToken: (region: string, api: LightsailAlarmApi) => Promise<void> = (region, api) =>
     bucketFor(region, api).take();
 
   getClient(): LightsailClient {
-    // `maxAttempts: 1`: the SDK's own throttle retries would resend outside
-    // the bucket; {@link send} owns every retry, each taking a token. A 5xx
-    // reaches the engine's retry, and every call here is safe to resend.
+    // maxAttempts 1: SDK retries would resend outside the token bucket; send() owns every retry.
+    // Every call here is safe to resend.
     this.client ??= new LightsailClient({
       ...ambientClientDefaults(),
       ...(this.providerRegion ? { region: this.providerRegion } : {}),
@@ -211,13 +173,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return this.client;
   }
 
-  /**
-   * Send one call, paced by the region's bucket for its API and retried on a
-   * throttle with jittered backoff. Every call is safe to resend: `PutAlarm`
-   * overwrites the alarm of that name, `DeleteAlarm` of a gone alarm answers
-   * not-found, and `GetAlarms` only reads. Any other failure, and a throttle
-   * past the budget, is thrown unchanged.
-   */
   private async send<T>(
     api: LightsailAlarmApi,
     logicalId: string,
@@ -241,13 +196,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The failure wrap the create, update and delete catches throw: an
-   * AWS-authored failure by its CLASS, AWS's text to `debug` through the
-   * operation's masker (a thrown message is persisted, go-to-k/cdkd#2319),
-   * stamped `markRedactedCause` so the retry classifiers read the chain. As
-   * `CloudWatchAlarmProvider`'s.
-   */
   private wrapCaughtError(
     mask: MaskerFn,
     error: unknown,
@@ -260,7 +208,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -270,7 +217,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /** Every check `create()` makes on the bag before its first AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -280,7 +226,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     const alarmName =
       (properties['AlarmName'] as string | undefined) ||
       (this.generatedCreateName(resourceType, logicalId, properties) as string);
-    // Built before the `try`: its refusal is cdkd's own, not an AWS failure.
     const input = this.buildPutAlarmInput(logicalId, alarmName, properties);
     return { alarmName, input };
   }
@@ -326,9 +271,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(safeMsg`Updating Lightsail alarm ${logicalId}: ${physicalId}`);
-    // The physical id is a NAME, so a client in another region than the state
-    // record would act on a same-named alarm cdkd does not manage
-    // (go-to-k/cdkd#2613).
     assertRegionMatch(
       context?.expectedRegion ? await this.getClient().config.region() : undefined,
       context?.expectedRegion,
@@ -339,10 +281,8 @@ export class LightsailAlarmProvider implements ResourceProvider {
     );
     const mask = maskerOrIdentity(context?.maskSecrets);
 
-    // Built before the `try`: its refusal is cdkd's own, not an AWS failure.
     const input = this.buildPutAlarmInput(logicalId, physicalId, properties);
     try {
-      // `PutAlarm` replaces the whole configuration of the named alarm.
       await this.send('PutAlarm', logicalId, (client) => client.send(new PutAlarmCommand(input)));
     } catch (error) {
       const cause = error instanceof Error ? error : undefined;
@@ -359,9 +299,8 @@ export class LightsailAlarmProvider implements ResourceProvider {
           )
       );
     }
-    // An empty read (failed, or no alarm listed) is no `attributes`: the map
-    // REPLACES the record, so `{}` would erase the recorded AlarmArn / State
-    // (go-to-k/cdkd#7009).
+    // Omit `attributes` on an empty read: the map replaces the record, so `{}` erases the recorded
+    // AlarmArn and State.
     const attributes = await this.readAttributesAfterWrite(physicalId, logicalId, mask, 'update');
     return {
       physicalId,
@@ -378,8 +317,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     context?: DeleteContext
   ): Promise<void> {
     this.logger.debug(safeMsg`Deleting Lightsail alarm ${logicalId}: ${physicalId}`);
-    // The id is a NAME: a client in another region than the record would
-    // delete a same-named alarm cdkd does not manage there (go-to-k/cdkd#2613).
     assertRegionMatch(
       context?.expectedRegion ? await this.getClient().config.region() : undefined,
       context?.expectedRegion,
@@ -417,8 +354,8 @@ export class LightsailAlarmProvider implements ResourceProvider {
             cause
           )
       );
-      // Only the typed not-found above means the alarm is gone; the wrap must
-      // not read as already deleted to the delete classifiers (#2319, #5228).
+      // Only the typed not-found above means gone; the wrap must not read as already deleted to
+      // the delete classifiers.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
@@ -426,15 +363,8 @@ export class LightsailAlarmProvider implements ResourceProvider {
   }
 
   /**
-   * `AlarmArn` and `State` after a write, read with `GetAlarms`. The alarm
-   * exists by now, so a failed read does not fail the create or update: it
-   * warns and returns no attributes. After a create the record then holds
-   * none, which the `Fn::GetAtt`-miss heal reads back through {@link import}
-   * when a template asks for one. After an update `update()` returns no
-   * `attributes`, so the record keeps the last read's (go-to-k/cdkd#7009):
-   * the `AlarmArn` is the alarm's and does not move, and `State` is the
-   * snapshot that read took. Failing here would leave a live alarm with no
-   * state record.
+   * A failed read must not fail the create or update, which would leave a live alarm with no state
+   * record.
    */
   private async readAttributesAfterWrite(
     alarmName: string,
@@ -464,7 +394,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     }
   }
 
-  /** The alarm of that name, `undefined` when Lightsail has none. */
   private async getAlarm(alarmName: string, logicalId: string): Promise<Alarm | undefined> {
     try {
       const resp = await this.send('GetAlarms', logicalId, (client) =>
@@ -503,8 +432,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
       input.notificationTriggers = properties['NotificationTriggers'] as AlarmState[];
     }
     if (properties['NotificationEnabled'] != null) {
-      // An unreadable value is refused, never read as `false`: that would
-      // switch the alarm's notifications off.
       const enabled = coerceCfnBoolean(properties['NotificationEnabled']);
       if (enabled === undefined) {
         throw markNonRetryable(
@@ -520,12 +447,10 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return input;
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }
 
-  /** The alarm as CloudFormation properties, for `cdkd drift`. */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
@@ -561,7 +486,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return result;
   }
 
-  /** go-to-k/cdkd#4705: the name `create()` sends when the template names none. */
   generatedCreateName(
     _resourceType: string,
     logicalId: string,
@@ -571,11 +495,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return generatedNameFor('AWS::Lightsail::Alarm', logicalId);
   }
 
-  /**
-   * Verify an alarm by name. Lightsail alarms carry no tags, so there is no
-   * `aws:cdk:path` walk: an alarm with no `AlarmName` to go by needs an
-   * explicit `--resource` override.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const explicit = resolveExplicitPhysicalId(input, 'AlarmName');
     if (!explicit) return null;
@@ -592,10 +511,6 @@ export class LightsailAlarmProvider implements ResourceProvider {
     return err instanceof Error && err.name === 'NotFoundException';
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether no alarm has the name `physicalId`: `GetAlarms`
-   * for exactly that name answers NotFoundException or lists no alarm.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

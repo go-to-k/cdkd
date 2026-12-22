@@ -5,15 +5,6 @@ import type {
 } from '@aws-sdk/client-cloudwatch';
 import { createHash } from 'node:crypto';
 
-/**
- * Derive the deterministic physical id from the metric descriptor.
- *
- * Single-metric detectors get a readable composite
- * (`<Namespace>:<MetricName>:<Stat>[:<Name=Value,...>]`, dimensions sorted by
- * name so template ordering does not change the id); metric-math detectors
- * get a content hash of their query set (`math:<sha256-16>`). Descriptor
- * fields are all createOnly, so the id never changes across in-place updates.
- */
 export function derivePhysicalId(properties: Record<string, unknown>): string {
   const single = properties['SingleMetricAnomalyDetector'] as
     | SingleMetricAnomalyDetector
@@ -28,10 +19,8 @@ export function derivePhysicalId(properties: Record<string, unknown>): string {
       .map((d) => `${d.Name}=${d.Value}`)
       .sort()
       .join(',');
-    // AccountId (cross-account single-metric detectors) is part of the AWS
-    // identity — without it two detectors differing only in source account
-    // would collide on physical id, and an AccountId-only replacement would
-    // trip the deploy engine's same-id create-first guard.
+    // AccountId is part of the identity: without it, detectors differing only in source account
+    // collide.
     const account = single?.AccountId !== undefined ? `${single.AccountId}:` : '';
     const base = `${account}${namespace ?? ''}:${metricName ?? ''}:${stat ?? ''}`;
     return dims.length > 0 ? `${base}:${dims}` : base;
@@ -45,7 +34,6 @@ export function derivePhysicalId(properties: Record<string, unknown>): string {
   return `math:${digest}`;
 }
 
-/** A live detector's single-metric descriptor, from either of the shapes AWS reports. */
 export function liveSingle(d: AnomalyDetector): SingleMetricAnomalyDetector {
   return (
     d.SingleMetricAnomalyDetector ?? {
@@ -58,15 +46,8 @@ export function liveSingle(d: AnomalyDetector): SingleMetricAnomalyDetector {
 }
 
 /**
- * How a live detector matches a cdkd physical id (go-to-k/cdkd#8604):
- * `exact` when the id re-derived from the live descriptor is the id;
- * `own-account` when they differ only by a leading 12-digit account segment
- * one side lacks (AWS may list an own-account detector with or without
- * `AccountId`, and a record may declare its own account or not). That is the
- * record's detector only when the account is the caller's, which the caller
- * checks: a monitoring account's cross-account detector on the same metric is
- * another detector. A metric-math id (a hash of the TEMPLATE's query set,
- * which the live read does not reproduce) never matches.
+ * `own-account`: AWS may list with or without `AccountId`, so the caller must check the account.
+ * Metric-math ids never match.
  */
 export type LiveIdMatch = { kind: 'exact' } | { kind: 'own-account'; account: string };
 

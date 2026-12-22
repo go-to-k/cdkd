@@ -17,14 +17,6 @@ import { SSM_DOCUMENT_ENTRY } from './sticky-exempt-ssm-document.js';
 
 export type { StickyExemptEntry, StickyExemptMode } from './sticky-exempt-entry.js';
 
-/**
- * Batch 12 (go-to-k/cdkd#6588): types that were Cloud Control only until their
- * SDK provider shipped in 0.357.0, so every resource deployed before then is
- * recorded `cc-api`. The fixture's identity witnesses: the archive CreationTime,
- * an out-of-band tag on the source and the destination, the AWS-minted delivery
- * id. Admission also fixes the delivery's update: Cloud Control refuses every
- * update of a delivery to a log group (measured us-east-1, 2026-11-19).
- */
 const batch12 = (physicalIdForm: string): StickyExemptEntry => ({
   mode: 'sdk-coverage',
   physicalIdForm,
@@ -32,10 +24,6 @@ const batch12 = (physicalIdForm: string): StickyExemptEntry => ({
   integFixture: 'cc-to-sdk-reroute-common-types-12',
 });
 
-/**
- * Batch 2 of go-to-k/cdkd#6454: the types admitted with AWS::EC2::VPC, whose
- * entry carries the batch's rationale. Its fixture observed every flip.
- */
 const batch2 = (physicalIdForm: string): StickyExemptEntry => ({
   mode: 'sdk-coverage',
   physicalIdForm,
@@ -44,27 +32,13 @@ const batch2 = (physicalIdForm: string): StickyExemptEntry => ({
 });
 
 /**
- * Types exempt from the sticky `provisionedBy: 'cc-api'` routing rule.
- *
- * The sticky rule (rule 2 in `getProviderFor`) exists to avoid physical-ID
- * churn when an SDK provider is backfilled for a type Cloud Control was
- * already managing fine. Both exemption modes are narrow escapes from it; see
- * `StickyExemptMode` for which applies when.
- *
- * Condition 2 -- physicalId parity, or a declared `normalizeCcPhysicalId`
- * whose output the fixture observed equal to the SDK form -- is a hard
- * requirement in BOTH modes and is what makes a flip churn-free. It is also
- * why this is a curated table rather than a predicate: an automatic flip keyed
- * on "the type has coverage" would assert parity for types nobody measured.
+ * Entries need physicalId parity, or a normalizeCcPhysicalId, observed by the integ fixture on a
+ * live resource.
  */
 export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> = new Map([
   [
     'AWS::Scheduler::Schedule',
     {
-      // A schedule in a custom ScheduleGroup is unaddressable via CC (the
-      // handlers resolve the bare-Name identifier against the DEFAULT group)
-      // -- CC UPDATE fails NotFound and CC DELETE silently no-ops, orphaning a
-      // live schedule. Broken, not slow.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store the bare schedule name; the state properties carry ' +
@@ -76,14 +50,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::AppConfig::Environment',
     {
-      // CC DELETE sends only the identifier, so the write-only
-      // `DeletionProtectionCheck` (a parameter of AppConfig's DeleteEnvironment,
-      // stored nowhere) is lost and AppConfig applies the account default: a
-      // recently read environment cannot be destroyed, however the template
-      // declares BYPASS (issue #5875). Every record written before the SDK
-      // provider existed says `cc-api`, and the destroy's routing gets no
-      // properties, so nothing but this unconditional exemption moves those to
-      // the provider that forwards the value. Broken, not slow.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store <ApplicationId>|<EnvironmentId>: that is the Cloud ' +
@@ -95,10 +61,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::RDS::DBProxyTargetGroup',
     {
-      // CC READ and DELETE always fail: the handlers cannot derive DBProxyName
-      // from the TargetGroupArn identifier and send it null (issue #385;
-      // re-measured for issue #4087). A record pinned to cc-api could never be
-      // read back or destroyed.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store the TargetGroupArn: the schema primaryIdentifier is ' +
@@ -111,13 +73,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Lambda::EventInvokeConfig',
     {
-      // CC UPDATE always fails: the read handler injects empty
-      // `DestinationConfig.OnSuccess` / `OnFailure` objects the model then
-      // rejects (issue #4091, re-measured). A record pinned to cc-api could
-      // never be updated. Cloud Control CREATE works, so the mode costs the
-      // unrecognized-key route; and a schema refresh that lands an SDK-unwired property
-      // here must wire it in the provider, since the unwired property would auto-route to
-      // that broken UPDATE.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store `<FunctionName>|<Qualifier>`: the schema primaryIdentifier ' +
@@ -130,11 +85,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Pipes::Pipe',
     {
-      // CC UPDATE cannot change a mutable member of a stream / broker source's
-      // write-only `SourceParameters` (issue #4423, measured): every patch
-      // either re-adds the create-only `StartingPosition` (refused as a
-      // create-only change) or omits it (model validation fails). A record
-      // pinned to cc-api could never take such a change.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store the pipe Name: the schema primaryIdentifier is Name and ' +
@@ -146,11 +96,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::GameLift::GameServerGroup',
     {
-      // CC CREATE fails: the handler reads the group (not found) and answers
-      // `Resource Handler Internal Failure` without calling
-      // CreateGameServerGroup (CloudTrail, issue #7549), so a replacement of
-      // a record pinned to cc-api could never create the new group, and CC
-      // DELETE drops the write-only DeleteOption the SDK delete sends.
       mode: 'cc-broken' as const,
       physicalIdForm:
         'both layers store the GameServerGroupArn: the schema primaryIdentifier is ' +
@@ -163,20 +108,8 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::SNS::Topic',
     {
-      // The first 'sdk-coverage' member (issue #2719). CC manages topics
-      // correctly -- it is only slower -- so this is the mode that had no
-      // members before: the type's sdkUnwired map is empty (issue #609
-      // backfill), so a resource using it takes the SDK path on a fresh
-      // deploy, and there was no way for one already pinned to cc-api to
-      // follow it there short of a destroy + recreate.
-      //
-      // "Empty" is a MOVING premise, not a fact about the type: the daily
-      // schema refresh re-adds an unwired property whenever AWS publishes a property the
-      // provider does not write (issue #3413: `MaximumMessageSize`, 2026-09-18,
-      // made the both-bags gate below live and `cdkd diff`'s sticky annotation
-      // reachable under --allow-unsupported-properties). A refresh that lands
-      // an unwired property on an admitted type owes the wiring in the same cycle, or the
-      // admission stops meaning what docs/provider-rules.md step 1 says.
+      // A schema refresh that adds an SDK-unwired property to an admitted type must also wire it
+      // in the provider.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the topic ARN: the schema primaryIdentifier is ' +
@@ -188,10 +121,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Lambda::WebFunctionRevision',
     {
-      // Every revision created before its SDK provider (go-to-k/cdkd#4926) is
-      // pinned to cc-api, and the replacement a code change makes reads that
-      // record, so without this entry no existing stack would leave Cloud
-      // Control on the per-deploy path the provider exists for.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the revision ARN: the schema primaryIdentifier is ' +
@@ -204,7 +133,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Lambda::WebFunctionEndpoint',
     {
-      // The endpoint is UPDATED on every code change; see the revision above.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the endpoint ARN: the schema primaryIdentifier is ' +
@@ -217,8 +145,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Lambda::NetworkConnector',
     {
-      // Every connector created before its SDK provider (go-to-k/cdkd#4928) is
-      // pinned to cc-api; this lets the next deploy that changes it move it.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the connector ARN: the schema primaryIdentifier is ' +
@@ -231,15 +157,8 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ElasticLoadBalancingV2::Listener',
     {
-      // Pinned to cc-api: every listener first deployed while tagged, before
-      // the provider declared `Tags` handled. Cloud Control manages it
-      // correctly, and both routes leave a removed `ListenerAttributes` key at
-      // its live value, as CloudFormation does (issue #1160, CFn A/B
-      // 2026-10-17). It is admitted for the SDK path's speed: Cloud Control
-      // polls every operation, while the ELBv2 calls return synchronously.
-      // Not 'cc-broken': that mode would also move an unflipped record's drift
-      // read to the SDK provider against its Cloud Control baseline. This one
-      // flips on the next deploy that changes the listener.
+      // Not 'cc-broken': that would move an unflipped record's drift read to SDK against its CC
+      // baseline.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the listener ARN: the schema primaryIdentifier is ' +
@@ -251,10 +170,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::EFS::MountTarget',
     {
-      // Pinned to cc-api: every mount target first deployed while declaring a
-      // property the provider did not handle yet (go-to-k/cdkd#2762 wired
-      // IpAddress, IpAddressType and Ipv6Address). Cloud Control manages it
-      // correctly; this is admitted for the SDK path's speed.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `fsmt-...` id: the schema primaryIdentifier is Id ' +
@@ -267,10 +182,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Route53::HostedZone',
     {
-      // Pinned to cc-api: every zone first deployed while declaring a property
-      // the provider did not handle yet, DelegationSetId among them
-      // (go-to-k/cdkd#2762). Cloud Control manages it correctly; this is
-      // admitted for the SDK path's speed.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `Z...` zone id, without the `/hostedzone/` prefix ' +
@@ -284,11 +195,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ECS::Service',
     {
-      // Pinned to cc-api: every service first deployed while declaring a
-      // property the provider did not handle yet, GatewayConnectors the last
-      // (go-to-k/cdkd#5634). Cloud Control manages it correctly; this is
-      // admitted for the SDK path's speed. The first entry whose ids DIFFER,
-      // hence the normalizer.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<serviceArn>|<cluster>` (the schema primaryIdentifier is ' +
@@ -303,9 +209,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGateway::RestApi',
     {
-      // Pinned to cc-api: every REST API deployed before ApiGatewayProvider
-      // took the type (go-to-k/cdkd#6139). Cloud Control manages it correctly;
-      // this is admitted for the SDK path's speed (no polled update).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare REST API id: the schema primaryIdentifier is ' +
@@ -318,13 +221,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::EC2::SecurityGroup',
     {
-      // Admitted for the SDK path's speed with nine other types in one
-      // change (go-to-k/cdkd#6454): Cloud Control manages each correctly,
-      // and a resource auto-routed there before its provider wrote every
-      // property it declares otherwise stays there. One fixture observed
-      // all ten flips on live resources, each with an identity witness:
-      // the AWS-minted id where AWS mints one, else the RoleId, PolicyId,
-      // queue CreatedTimestamp or parameter Version.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `sg-...` group id: the schema primaryIdentifier is Id ' +
@@ -336,7 +232,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::EC2::RouteTable',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `rtb-...` id: the schema primaryIdentifier is ' +
@@ -348,7 +243,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ElasticLoadBalancingV2::TargetGroup',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the target group ARN: the schema primaryIdentifier is ' +
@@ -360,7 +254,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::KMS::Key',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare key id, not the key ARN (observed as a UUID; a ' +
@@ -373,7 +266,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::SecretsManager::Secret',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the secret ARN, random suffix included: the schema ' +
@@ -386,7 +278,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Lambda::EventSourceMapping',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the mapping UUID: the schema primaryIdentifier is Id and ' +
@@ -398,7 +289,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::IAM::Role',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare role name: the schema primaryIdentifier is RoleName ' +
@@ -410,7 +300,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::IAM::ManagedPolicy',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the policy ARN: the schema primaryIdentifier is PolicyArn and ' +
@@ -422,7 +311,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::SQS::Queue',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the queue URL: the schema primaryIdentifier is QueueUrl and ' +
@@ -434,7 +322,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::SSM::Parameter',
     {
-      // Admitted with AWS::EC2::SecurityGroup (go-to-k/cdkd#6454).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare parameter name: the schema primaryIdentifier is Name ' +
@@ -446,11 +333,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::EC2::VPC',
     {
-      // Batch 2 of go-to-k/cdkd#6454, admitted with ten other types for the
-      // SDK path's speed. Its fixture observed all eleven flips on live
-      // resources, each with an identity witness: the AWS-minted id where
-      // AWS mints one, else the UserId, GroupId, InstanceProfileId, or the
-      // state machine's, function URL's or alias's creation time.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `vpc-...` id: the schema primaryIdentifier is VpcId ' +
@@ -535,11 +417,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::CloudFront::CloudFrontOriginAccessIdentity',
     {
-      // Batch 3 of go-to-k/cdkd#6454, admitted with four other types for the
-      // SDK path's speed. Its fixture observed all five flips on live
-      // resources, each with an identity witness: the AWS-minted id where
-      // AWS mints one, else the resource's creation time (an HttpNamespace's
-      // too: Cloud Map re-mints the same `ns-...` id for a recreated name).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `E...` identity id: the schema primaryIdentifier is ' +
@@ -551,7 +428,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ServiceDiscovery::HttpNamespace',
     {
-      // Admitted with AWS::CloudFront::CloudFrontOriginAccessIdentity (go-to-k/cdkd#6454, batch 3).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `ns-...` namespace id: the schema primaryIdentifier ' +
@@ -563,7 +439,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Glue::Database',
     {
-      // Admitted with AWS::CloudFront::CloudFrontOriginAccessIdentity (go-to-k/cdkd#6454, batch 3).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare database name: the schema primaryIdentifier is ' +
@@ -575,7 +450,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Glue::Job',
     {
-      // Admitted with AWS::CloudFront::CloudFrontOriginAccessIdentity (go-to-k/cdkd#6454, batch 3).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare job name: the schema primaryIdentifier is Name ' +
@@ -587,7 +461,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ECR::Repository',
     {
-      // Admitted with AWS::CloudFront::CloudFrontOriginAccessIdentity (go-to-k/cdkd#6454, batch 3).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare repository name: the schema primaryIdentifier is ' +
@@ -599,11 +472,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Events::EventBus',
     {
-      // Batch 4 of go-to-k/cdkd#6454, admitted with four other types for the
-      // SDK path's speed once its delete stopped deleting rules from outside
-      // the stack (go-to-k/cdkd#6479). Its fixture observed all five flips on
-      // live resources, each with an identity witness: the AWS-minted ARN,
-      // or the resource's creation time (Cloud Map re-mints its ids).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare bus name, not the ARN: the schema primaryIdentifier ' +
@@ -615,7 +483,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ServiceDiscovery::PrivateDnsNamespace',
     {
-      // Admitted with AWS::Events::EventBus (go-to-k/cdkd#6454, batch 4).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `ns-...` namespace id: the schema primaryIdentifier ' +
@@ -627,7 +494,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Glue::Workflow',
     {
-      // Admitted with AWS::Events::EventBus (go-to-k/cdkd#6454, batch 4).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare workflow name: the schema primaryIdentifier is Name ' +
@@ -639,7 +505,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::Glue::Crawler',
     {
-      // Admitted with AWS::Events::EventBus (go-to-k/cdkd#6454, batch 4).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare crawler name: the schema primaryIdentifier is Name ' +
@@ -651,7 +516,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ElasticLoadBalancingV2::LoadBalancer',
     {
-      // Admitted with AWS::Events::EventBus (go-to-k/cdkd#6454, batch 4).
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the load balancer ARN: the schema primaryIdentifier is ' +
@@ -663,12 +527,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ServiceDiscovery::Service',
     {
-      // Batch 5 of go-to-k/cdkd#6454, admitted for the SDK path's speed once
-      // its update stopped failing every deploy of a service in an HTTP
-      // namespace (go-to-k/cdkd#6484). Its fixture flipped one service in a DNS
-      // namespace and one in an HTTP namespace, each witnessed by CreateDate:
-      // Cloud Map handed a namespace re-created under the same name its old
-      // `ns-...` id (measured in batch 3), so its ids are not used as witnesses.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `srv-...` service id: the schema primaryIdentifier ' +
@@ -680,11 +538,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::S3Tables::TableBucket',
     {
-      // Batch 6 of go-to-k/cdkd#6454 (the follow-up go-to-k/cdkd#6490),
-      // admitted with the two AgentCore types below for the SDK path's speed.
-      // The bucket ARN is built from its name, so a re-created bucket keeps
-      // it: the fixture witnesses the bucket by its tableBucketId and
-      // createdAt instead.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the table bucket ARN: the schema primaryIdentifier is ' +
@@ -696,9 +549,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::BedrockAgentCore::Runtime',
     {
-      // Admitted with AWS::S3Tables::TableBucket (go-to-k/cdkd#6490, batch 6).
-      // AgentCore mints the id (the name plus a random suffix), and the
-      // fixture also witnesses the runtime by its createdAt.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare agentRuntimeId, not the ARN: the schema ' +
@@ -711,9 +561,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::BedrockAgentCore::Evaluator',
     {
-      // Admitted with AWS::S3Tables::TableBucket (go-to-k/cdkd#6490, batch 6).
-      // The ARN carries the AgentCore-minted evaluatorId, and the fixture also
-      // witnesses the evaluator by its createdAt.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the evaluator ARN, not the bare id: the schema primaryIdentifier ' +
@@ -725,10 +572,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGateway::Authorizer',
     {
-      // Batch 7 (go-to-k/cdkd#6490), admitted with the Stage and Method below
-      // for the SDK path's speed. The ids differ, hence the normalizer. The
-      // authorizer id is AWS-minted, so a recreate changes it and the flip
-      // keeps it: the fixture's identity witness.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<restApiId>|<authorizerId>` (measured us-east-1, 2026-11-17; ' +
@@ -744,9 +587,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGateway::Stage',
     {
-      // Admitted with AWS::ApiGateway::Authorizer (go-to-k/cdkd#6490, batch
-      // 7). A stage keeps its name across a recreate, so the fixture
-      // witnesses it by its createdDate.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<restApiId>|<stageName>` (the schema primaryIdentifier is ' +
@@ -762,10 +602,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGateway::Method',
     {
-      // Admitted with AWS::ApiGateway::Authorizer (go-to-k/cdkd#6490, batch
-      // 7). A method has no AWS-minted id or creation time, so the fixture
-      // witnesses it by a method response it adds out of band, which a
-      // recreate deletes and an in-place update keeps.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store `<restApiId>|<resourceId>|<httpMethod>`: the Cloud Control ' +
@@ -779,10 +615,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGatewayV2::Stage',
     {
-      // Batch 8 (go-to-k/cdkd#6490), admitted with the three API Gateway v2
-      // children and the AppSync and S3 Vectors types below for the SDK path's
-      // speed. A stage keeps its name across a recreate, so the fixture
-      // witnesses it by its createdDate.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<apiId>|<stageName>` (measured us-east-1, 2026-11-17, for a ' +
@@ -797,8 +629,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGatewayV2::Integration',
     {
-      // Batch 8 (go-to-k/cdkd#6490). The integration id is AWS-minted, so a
-      // recreate changes it and the flip keeps it: the identity witness.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<apiId>|<integrationId>` (measured us-east-1, 2026-11-17) ' +
@@ -813,7 +643,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGatewayV2::Route',
     {
-      // Batch 8 (go-to-k/cdkd#6490). The route id is AWS-minted: the witness.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<apiId>|<routeId>` (measured us-east-1, 2026-11-17) while ' +
@@ -828,8 +657,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::ApiGatewayV2::Authorizer',
     {
-      // Batch 8 (go-to-k/cdkd#6490). The authorizer id is AWS-minted: the
-      // witness. Its Cloud Control id puts the API id LAST, unlike its siblings.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<authorizerId>|<apiId>` (measured us-east-1, 2026-11-17; the ' +
@@ -845,9 +672,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::AppSync::GraphQLApi',
     {
-      // Batch 8 (go-to-k/cdkd#6490). The API id is AWS-minted: the witness.
-      // `Ref` is the API ARN on both layers: the Cloud Control id itself, then
-      // the recorded `Arn` attribute the flip carries over.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores the API ARN `arn:<partition>:appsync:<region>:<account>:apis/<apiId>` ' +
@@ -862,9 +686,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::S3Vectors::VectorBucket',
     {
-      // Batch 8 (go-to-k/cdkd#6490). A vector bucket keeps its name across a
-      // recreate, so the fixture witnesses it by its creationTime. `Ref` is the
-      // bucket ARN on both layers, as for the GraphQL API above.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores the bucket ARN `arn:<partition>:s3vectors:<region>:<account>:bucket/<name>` ' +
@@ -879,11 +700,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::WAFv2::WebACL',
     {
-      // Batch 10 (go-to-k/cdkd#6490), admitted with the CodeCommit repository
-      // below for the SDK path's speed. The web ACL id is AWS-minted, so a
-      // recreate changes it and the flip keeps it: the identity witness. The
-      // SDK id is an ARN the Cloud Control id does not contain, so the
-      // normalizer builds it from the record's region, account and partition.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores `<Name>|<Id>|<Scope>` (schema primaryIdentifier Name + Id + ' +
@@ -900,9 +716,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::CodeCommit::Repository',
     {
-      // Batch 10 (go-to-k/cdkd#6490). The repository id is AWS-minted: the
-      // witness. The SDK id is the repository name, which the Cloud Control id
-      // does not contain, so the normalizer reads the record's RepositoryName.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'Cloud Control stores the RepositoryId UUID (schema primaryIdentifier RepositoryId; ' +
@@ -912,16 +725,12 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
       issue: 'https://github.com/go-to-k/cdkd/issues/6490',
       integFixture: 'cc-to-sdk-reroute-common-types-10',
       normalizeCcPhysicalId: codeCommitRepositorySdkPhysicalId,
-      // The name comes from the record, so a read checks it reaches this id.
       ccIdentityAttribute: 'RepositoryId',
     },
   ],
   [
     'AWS::CloudFront::Distribution',
     {
-      // Batch 11 (go-to-k/cdkd#6490), admitted with the two RDS proxy types
-      // below for the SDK path's speed. CloudFront mints the Id, so a recreate
-      // changes it and the flip keeps it: the identity witness.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         "both layers store the bare distribution Id: Cloud Control's Identifier is the Id " +
@@ -934,9 +743,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::RDS::DBProxy',
     {
-      // Batch 11 (go-to-k/cdkd#6490). A proxy keeps its name across a
-      // recreate, so the fixture witnesses it by the `prx-...` resource id RDS
-      // mints into its ARN.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         "both layers store the proxy name: Cloud Control's Identifier is the DBProxyName " +
@@ -949,8 +755,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::RDS::DBProxyEndpoint',
     {
-      // Batch 11 (go-to-k/cdkd#6490). Witnessed like the proxy, by the
-      // `prx-endpoint-...` resource id in its ARN.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         "both layers store the endpoint name: Cloud Control's Identifier is the " +
@@ -979,9 +783,6 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
   [
     'AWS::EC2::VPCEndpoint',
     {
-      // Cloud Control only until its SDK provider (go-to-k/cdkd#6939), so an
-      // endpoint deployed before then is recorded `cc-api`. The fixture's
-      // witness is the endpoint's AWS-minted network interface id.
       mode: 'sdk-coverage' as const,
       physicalIdForm:
         'both layers store the bare `vpce-...` id: the schema primaryIdentifier is Id and ' +
@@ -991,7 +792,7 @@ export const STICKY_CC_MIGRATION_EXEMPT: ReadonlyMap<string, StickyExemptEntry> 
     },
   ],
   [
-    'AWS::SSM::Document', // the entry is its own module (file-size cap); generators read this key as text
+    'AWS::SSM::Document', // Keep the 'AWS::SSM::Document' key as a literal in this map: generators read it as text.
     SSM_DOCUMENT_ENTRY,
   ],
 ]);

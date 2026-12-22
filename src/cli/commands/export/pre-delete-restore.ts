@@ -10,56 +10,38 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { getLogger } from '../../../utils/logger.js';
 
-/**
- * One inline policy the export's pre-delete removed from one principal, with
- * the document it held just before (go-to-k/cdkd#7435). A failure after the
- * pre-delete puts each entry back, so the principals do not stay without the
- * permissions CloudFormation was to re-create.
- */
 export interface PreDeletedInlinePolicy {
   logicalId: string;
   kind: 'role' | 'user' | 'group';
   principal: string;
   policyName: string;
-  /** The policy document as IAM accepts it on a `Put*Policy` (JSON text). */
   document: string;
 }
 
-/**
- * The one policy of a queue or topic the pre-delete of an
- * `AWS::SQS::QueuePolicy` / `AWS::SNS::TopicPolicy` cleared, with the document
- * it held just before (go-to-k/cdkd#7437).
- */
 export interface PreDeletedResourcePolicy {
   logicalId: string;
   kind: 'queue' | 'topic';
-  /** The queue URL / topic ARN. */
   target: string;
-  /** The `Policy` attribute as `SetQueueAttributes` / `SetTopicAttributes` take it. */
   document: string;
 }
 
 export type PreDeletedPolicy = PreDeletedInlinePolicy | PreDeletedResourcePolicy;
 
-/** A journaled queue / topic policy, as opposed to an inline IAM policy. */
 export function isPreDeletedResourcePolicy(
   e: PreDeleteJournalEntry
 ): e is PreDeletedResourcePolicy {
   return e.kind === 'queue' || e.kind === 'topic';
 }
 
-/** A journaled inline IAM policy. */
 export function isPreDeletedInlinePolicy(e: PreDeleteJournalEntry): e is PreDeletedInlinePolicy {
   return e.kind === 'role' || e.kind === 'user' || e.kind === 'group';
 }
 
-/** One S3 notification rule as `GetBucketNotificationConfiguration` returns it. */
 export interface BucketNotificationRule {
   Id?: string | undefined;
   [key: string]: unknown;
 }
 
-/** The three rule lists of a bucket's notification configuration. */
 export const BUCKET_NOTIFICATION_RULE_LISTS = [
   'TopicConfigurations',
   'QueueConfigurations',
@@ -68,45 +50,32 @@ export const BUCKET_NOTIFICATION_RULE_LISTS = [
 export type BucketNotificationRuleList = (typeof BUCKET_NOTIFICATION_RULE_LISTS)[number];
 
 /**
- * The notification rules an unmanaged `Custom::S3BucketNotifications` wrote
- * on an imported bucket, taken off it right before phase 2 (go-to-k/cdkd#7491):
- * phase 2 CREATEs the custom resource under the CloudFormation stack's new
- * StackId, and the CDK handler's `Create` keeps every rule already on the
- * bucket, so the old ones would duplicate the new and S3 refuses the pair.
+ * The CDK handler's Create keeps existing bucket rules, so old ones must come off before phase 2
+ * or S3 rejects the duplicates.
  */
 export interface ReleasedBucketNotificationRules {
   logicalId: string;
   kind: 'bucket-notification';
   bucket: string;
   region: string;
-  /** `<the StackId the custom resource was created with>-`: every rule it wrote starts with it. */
+  /** `<StackId the custom resource was created with>-`, the prefix of every rule it wrote. */
   idPrefix: string;
-  /** The rules taken off, per list, as the bucket held them. */
   rules: Partial<Record<BucketNotificationRuleList, BucketNotificationRule[]>>;
 }
 
 export type PreDeleteJournalEntry = PreDeletedPolicy | ReleasedBucketNotificationRules;
 
-/** A journaled bucket's notification rules, as opposed to a policy. */
 export function isReleasedBucketNotificationRules(
   e: PreDeleteJournalEntry
 ): e is ReleasedBucketNotificationRules {
   return e.kind === 'bucket-notification';
 }
 
-/** What one export run's pre-delete removed, in removal order. */
 export type PreDeleteJournal = PreDeleteJournalEntry[];
 
 /**
- * The document `kind` `principal` holds as inline policy `policyName`, read
- * live just before the pre-delete removes it: what was there is what goes
- * back. `undefined` when the principal does not hold the policy (nothing is
- * removed, so nothing is put back).
- *
- * A DENIED read (a caller allowed to delete but not to read) falls back to the document cdkd state records, which is what cdkd
- * deployed, unless the record holds cdkd's redaction mask or a dynamic
- * reference: IAM would store either verbatim. With neither, it THROWS, before
- * the delete: the export must not remove what it could not put back.
+ * Falls back to the recorded document only on a denied read; with neither, THROWS so nothing is
+ * deleted that cannot be put back.
  */
 export async function captureInlinePolicyDocument(
   client: IAMClient,
@@ -129,14 +98,11 @@ export async function captureInlinePolicyDocument(
           : await client.send(
               new iam.GetGroupPolicyCommand({ GroupName: principal, PolicyName: policyName })
             );
-    // IAM returns the document URL-encoded (RFC 3986).
     if (typeof out.PolicyDocument === 'string' && out.PolicyDocument.length > 0) {
       return decodeURIComponent(out.PolicyDocument);
     }
   } catch (err) {
     if (err instanceof iam.NoSuchEntityException) return undefined;
-    // Only a DENIED read falls back: any other failure (a throttle past the
-    // SDK's retries) may hide a live document narrower than the record.
     const denied = err instanceof Error && /AccessDenied/.test(err.name);
     const recorded = denied ? usableRecordedDocument(recordedDocument) : undefined;
     if (recorded !== undefined) return recorded;
@@ -155,19 +121,15 @@ export async function captureInlinePolicyDocument(
   );
 }
 
-/** The recorded document as `Put*Policy` text, or `undefined` when it cannot be sent as is. */
 export function usableRecordedDocument(recorded: unknown): string | undefined {
   if (recorded === undefined || recorded === null) return undefined;
   if (typeof recorded !== 'string' && (typeof recorded !== 'object' || Array.isArray(recorded))) {
     return undefined;
   }
-  // The mask anywhere (an embedded one included), or a `{{resolve:...}}`
-  // reference only CloudFormation expands: IAM would store either as written.
   if (mentionsMask(recorded) || valueMentionsDynamicReference(recorded)) return undefined;
   return typeof recorded === 'string' ? recorded : JSON.stringify(recorded);
 }
 
-/** The region a queue URL (`sqs.<region>.amazonaws.com`, `<region>.queue.amazonaws.com`) or topic ARN names. */
 export function resourcePolicyTargetRegion(
   kind: 'queue' | 'topic',
   target: string
@@ -184,16 +146,6 @@ function isGoneError(err: unknown): boolean {
   return /QueueDoesNotExist|NonExistentQueue|NotFound/.test(err.name);
 }
 
-/**
- * The `Policy` attribute `kind` `target` holds, read live before phase 2
- * overwrites it (go-to-k/cdkd#7437): what was there is what goes back after a
- * failed phase 2's rollback, which leaves the queue with no policy. `undefined`
- * when the queue or topic is gone, or a queue holds no policy.
- *
- * A DENIED read falls back to the document cdkd state records, unless it
- * holds cdkd's redaction mask or a dynamic reference; with neither it THROWS,
- * before phase 2, as {@link captureInlinePolicyDocument} does.
- */
 export async function captureResourcePolicyDocument(
   kind: 'queue' | 'topic',
   target: string,
@@ -229,7 +181,6 @@ export async function captureResourcePolicyDocument(
   return typeof live === 'string' && live.length > 0 ? live : undefined;
 }
 
-/** Write `entry.document` back as the one policy of its queue or topic. */
 async function putBackResourcePolicy(entry: PreDeletedResourcePolicy): Promise<void> {
   const region = resourcePolicyTargetRegion(entry.kind, entry.target);
   if (entry.kind === 'queue') {
@@ -254,23 +205,16 @@ async function putBackResourcePolicy(entry: PreDeletedResourcePolicy): Promise<v
   );
 }
 
-/** The outcome of {@link restorePreDeletedPolicies}. */
 export interface RestoreOutcome {
   restored: PreDeletedPolicy[];
   failed: Array<{ entry: PreDeletedPolicy; reason: string }>;
 }
 
-/**
- * Put every journaled policy back on its principal, queue or topic. Each `Put*Policy`
- * is independent: one failing does not stop the rest, and each failure is
- * returned by its error class (AWS's text can quote the caller's identity).
- */
 export async function restorePreDeletedPolicies(
   entries: readonly PreDeleteJournalEntry[],
   injectedClient?: IAMClient
 ): Promise<RestoreOutcome> {
   const outcome: RestoreOutcome = { restored: [], failed: [] };
-  // go-to-k/cdkd#7491: a bucket's notification rules go back through their own path.
   const journal = entries.filter(
     (e): e is PreDeletedPolicy => !isReleasedBucketNotificationRules(e)
   );
@@ -296,7 +240,6 @@ export async function restorePreDeletedPolicies(
       outcome.restored.push(entry);
     } catch (err) {
       const failure = describeAwsFailure(err);
-      // AWS's own text can name the caller's identity: debug only.
       if (failure.redacted)
         getLogger().debug(safeMsg`Put-back of a pre-deleted policy failed: ${failure.detail}`);
       outcome.failed.push({ entry, reason: failure.summary });
@@ -305,18 +248,12 @@ export async function restorePreDeletedPolicies(
   return outcome;
 }
 
-/** How long {@link waitForStackToSettle} waits by default: a rollback deleting a custom resource can take minutes. */
 export const STACK_SETTLE_MAX_WAIT_MS = 30 * 60 * 1000;
 const STACK_SETTLE_POLL_MS = 10 * 1000;
 
 /**
- * Wait until CloudFormation is no longer working on the stack, and return its
- * status. A failed phase-2 UPDATE returns from its waiter at `UPDATE_FAILED`
- * or mid-rollback, and the rollback DELETES the policies CloudFormation had
- * created under the very names the restore writes, so putting them back
- * before the rollback ends would be undone by it. `undefined` when the stack
- * did not settle within `maxWaitMs`, or could not be read: the caller must
- * then not restore.
+ * A failed UPDATE's rollback DELETES same-named policies, so restore only after settling;
+ * `undefined` means do not restore.
  */
 export async function waitForStackToSettle(
   cfnClient: AwsClients['cloudFormation'],
@@ -341,8 +278,7 @@ export async function waitForStackToSettle(
     } catch {
       status = undefined;
     }
-    // `UPDATE_FAILED` is where the waiter stops before CloudFormation starts
-    // the rollback, so it is not settled either.
+    // UPDATE_FAILED is not settled: CloudFormation has yet to start the rollback.
     if (status !== undefined && !status.endsWith('_IN_PROGRESS') && status !== 'UPDATE_FAILED') {
       return status;
     }

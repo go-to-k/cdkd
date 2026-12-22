@@ -11,14 +11,8 @@ import { FAILED_STATES, READY_STATES, toNumber } from './shared.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 
 /**
- * Per-dimension target capacities.
- *
- * Deliberately NOT summed into a single total: the settle check must compare
- * EACH dimension against its own provisioned counterpart. A template that
- * swaps 2 Spot units for 2 On-Demand units leaves the TOTAL unchanged, so a
- * summed comparison is satisfied by the stale pre-resize reading on the very
- * first poll and the deploy reports success while EMR is still swapping
- * instances.
+ * Never sum dimensions: swapping On-Demand and Spot at a constant total would pass on the stale
+ * pre-resize reading.
  */
 export function targetCapacities(
   this: EMRInstanceFleetConfigProvider,
@@ -34,52 +28,8 @@ export function targetCapacities(
 }
 
 /**
- * Poll until the fleet is `RUNNING` AND its provisioned capacity
- * (On-Demand + Spot) has settled at `targetCapacity`. The capacity check is
- * load-bearing on a resize: right after `ModifyInstanceFleet` the fleet is
- * still in the PRE-resize `RUNNING` state, so a State-only wait would return
- * before the resize even starts.
- *
- * Both dimensions are compared SEPARATELY against their own provisioned
- * counterpart, with their own direction derived from `previous` -> `target`:
- *  - scale-UP (`target >= previous`, and every create, whose `previous` is
- *    `{0, 0}`): ready when `provisioned >= target` (`>=`, not `==`, because a
- *    weighted-capacity allocation may overshoot).
- *  - scale-DOWN: ready when `provisioned <= target` — the stale pre-resize
- *    provisioned capacity is ABOVE the new lower target, so a `>=` check
- *    would return instantly before instances drain.
- *
- * Summing the two dimensions instead would make the check vacuous whenever a
- * template swaps capacity between them at a constant total (`{Spot: 2}` ->
- * `{OnDemand: 2}`): the summed target equals the summed previous, so the
- * direction reads as UP and the stale pre-resize sum satisfies it on the very
- * first poll, reporting success while EMR is still swapping instances. That
- * shape only became reachable once `update()` started sending both members
- * (it previously died at `ModifyInstanceFleet`), so the per-dimension
- * comparison ships with it.
- *
- * A target of 0 on the up path (never valid for a real create — at least one
- * target must be > 0) is trivially satisfied, degrading to a State-only wait.
- *
- * `toleratesStaleFailedState` MUST be true on the resize path and false on
- * create. It exists for the RECOVERY case: `SUSPENDED` (a resize that could
- * not complete) is precisely the state a user re-runs `cdkd deploy` to fix,
- * but the same pre-resize read lag documented above means the first poll
- * after `ModifyInstanceFleet` still reports `SUSPENDED`. Enforcing
- * {@link FAILED_STATES} on that stale read would abort the very resize that
- * recovers the fleet, on every attempt, making the state permanently
- * unrecoverable through cdkd.
- *
- * So on a resize the failed-state check is suppressed until the fleet is
- * observed LEAVING whatever state it started in; from then on it is enforced
- * normally (a resize that transitions RUNNING -> RESIZING -> SUSPENDED still
- * fails fast, which is the case #1092 item 2 is about). A fleet that never
- * leaves its initial state falls through to the `maxWaitMs` timeout — the
- * pre-fix behavior, and strictly better than an unrecoverable resource.
- *
- * Note the asymmetry that makes this specific to failed states: a stale
- * pre-resize `RUNNING` is harmless because the capacity check keeps the loop
- * polling. A stale `SUSPENDED` is terminal.
+ * A resize's first polls show stale RUNNING or SUSPENDED: ignore failed states until the state
+ * changes; enforce them on create.
  */
 export async function waitForFleetReady(
   this: EMRInstanceFleetConfigProvider,
@@ -100,7 +50,6 @@ export async function waitForFleetReady(
   const settled = (provisioned: number, want: number, had: number): boolean =>
     want >= had ? provisioned >= want : provisioned <= want;
 
-  // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::InstanceFleetConfig', this.maxWaitMs)) {
     const fleet = await this.findFleetForPoll(clusterId, fleetId, transientState);
     const state = fleet?.Status?.State;
@@ -160,12 +109,6 @@ export async function waitForFleetReady(
   );
 }
 
-/**
- * `ListInstanceFleets` (paginated) for the cluster, returning the single
- * fleet whose `Id` matches. Absorbs up to `maxConsecutiveTransient`
- * consecutive transient errors (throttle / 5xx / reset) so a single blip
- * during a 10-minute poll does not spuriously fail the create.
- */
 export async function findFleetForPoll(
   this: EMRInstanceFleetConfigProvider,
   clusterId: string,
@@ -193,9 +136,7 @@ export async function findFleetForPoll(
     return undefined;
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
-    // `.detail`, never `.summary`: the substring test below is what keeps this
-    // degradation alive, and it matches AWS's OWN wording. Byte-identical to
-    // the ternary it replaced, minus that ternary's throw.
+    // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
     const msg = describeAwsFailure(error).detail;
     const transient =
       name === 'ThrottlingException' ||

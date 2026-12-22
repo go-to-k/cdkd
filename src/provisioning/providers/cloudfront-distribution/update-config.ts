@@ -2,28 +2,6 @@ import type { CloudFrontDistributionProvider } from '../cloudfront-distribution-
 import { TOP_LEVEL_CFN_TO_SDK, REMOVAL_RESET_DEFAULTS } from './shared.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
-/**
- * Build the complete SDK-shape `DistributionConfig` for an update
- * (issue #1371). Per top-level member:
- *
- * - present in the new template          -> template value (authority)
- * - removed since the previous template  -> CloudFormation default
- *   ({@link REMOVAL_RESET_DEFAULTS}); a member with no known default keeps
- *   its live value with a WARN (visible, never a silent decision)
- * - never templated                      -> live value from `currentConfig`
- *   (the AWS-side default filled at create, or an out-of-band setting cdkd
- *   never managed)
- *
- * One deliberate exception to the never-templated rule: `Comment` is
- * always present in `templateSdk` ({@link convertToSdkFormat} injects
- * `''` when absent — the SDK requires a non-null string), so an
- * untemplated Comment resets to `''` rather than keeping the live value.
- * That matches its CFn registry-schema default and the pre-merge
- * behavior.
- *
- * `CallerReference` is always preserved from the current config (a
- * create-time idempotency token the template never carries).
- */
 export function mergeUpdateConfig(
   this: CloudFrontDistributionProvider,
   currentConfig: Record<string, unknown>,
@@ -41,20 +19,13 @@ export function mergeUpdateConfig(
   const liveShape = tenantOnlyLiveShape(currentConfig);
 
   for (const key of Object.keys(previousSdk)) {
-    // `Object.hasOwn`, not `in` (issue #3515), on BOTH tests and together:
-    // `in` answers true for an inherited `Object.prototype` member, so a
-    // removed key named `constructor` was skipped as still templated, and
-    // fixing only the first test would send it into `structuredClone` of the
-    // inherited `Object` function (a DataCloneError) via the second.
+    // Use `Object.hasOwn`, not `in`, in both tests: `in` matches inherited keys such as
+    // `constructor`.
     if (Object.hasOwn(templateSdk, key) || key === 'CallerReference') continue;
-    // go-to-k/cdkd#7911: a member a multi-tenant distribution does not carry
-    // has nothing to reset, and sending its default is refused.
     if (!mayFill(liveShape?.topLevel, key)) continue;
     if (Object.hasOwn(REMOVAL_RESET_DEFAULTS, key)) {
       merged[key] = structuredClone(REMOVAL_RESET_DEFAULTS[key]);
     } else {
-      // Report the key in its CFn/template spelling (the user removes
-      // `IPV6Enabled`, not the SDK's `IsIPV6Enabled`).
       const cfnKey =
         Object.entries(TOP_LEVEL_CFN_TO_SDK).find(([, sdkKey]) => sdkKey === key)?.[0] ?? key;
       this.logger.warn(
@@ -67,12 +38,6 @@ export function mergeUpdateConfig(
 
   Object.assign(merged, templateSdk);
   merged['CallerReference'] = currentConfig['CallerReference'];
-  // A rollback replay restores a template that omits OriginSSLProtocols over
-  // a failed deploy that declared it. The live value is the one that deploy
-  // applied, so the replay sends the RESTORED record's observed snapshot for
-  // the origin of the same Id (go-to-k/cdkd#6519). With no usable snapshot the
-  // live value stays and a warning says so; CloudFormation's own rollback would
-  // send its SSLv3, TLSv1 default there, so even that is no weaker.
   const restoredProtocols =
     replayingState === true ? snapshotOriginSslProtocols(restoredObserved) : () => undefined;
   fillOriginSslProtocols(merged, currentConfig, previousSdk, restoredProtocols, (originId) =>
@@ -82,9 +47,6 @@ export function mergeUpdateConfig(
         : safeMsg`CloudFront Distribution ${logicalId}: OriginSSLProtocols was removed from origin '${String(originId)}' in the template; keeping the live value rather than CloudFormation's SSLv3, TLSv1 default. Set it explicitly in the template to change it.`
     )
   );
-  // go-to-k/cdkd#7742: an omitted Lambda@Edge IncludeBody keeps its live
-  // value, as CloudFormation does; a rollback replay takes the restored
-  // record's snapshot first, as OriginSSLProtocols does above.
   fillLambdaIncludeBody(
     merged,
     currentConfig,
@@ -99,36 +61,15 @@ export function mergeUpdateConfig(
   return merged;
 }
 
-/** The member paths a live distribution config carries, per level (go-to-k/cdkd#7911). */
 interface LiveShape {
-  /** Top-level `DistributionConfig` members. */
   readonly topLevel: ReadonlySet<string>;
-  /** Dotted member paths of any live cache behavior (default or ordered). */
   readonly behavior: ReadonlySet<string>;
-  /** Dotted member paths of any live origin. */
   readonly origin: ReadonlySet<string>;
 }
 
 /**
- * The member paths a multi-tenant distribution's live config carries, per
- * level (go-to-k/cdkd#7911), or `undefined` for any other distribution.
- *
- * `UpdateDistribution` refuses every member a multi-tenant
- * (`ConnectionMode: tenant-only`) distribution does not support, even at its
- * off value ("You can't specify the TrustedSigners field for a multi-tenant
- * distribution"), and `GetDistributionConfig` of such a distribution omits
- * them. Measured us-east-1, 2026-12-09: `TrustedSigners`, `SmoothStreaming`,
- * `MinTTL`, `ForwardedValues` on a cache behavior and `PriceClass`,
- * `IsIPV6Enabled`, `Aliases`, `Staging`, `ContinuousDeploymentPolicyId` at
- * the top level are each refused and absent from the read, while the read sent
- * back unchanged is accepted. So a value cdkd
- * fills for an omitted member is sent only where the live read carries that
- * member ({@link mayFill}); what the template declares is always sent.
- *
- * A standard distribution's read returns every member, and the fills stay as
- * they are there. This decides by member, not by value: whether a multi-tenant
- * distribution accepts a carried member's CloudFormation default (e.g. the
- * `ViewerCertificate` reset's `MinimumProtocolVersion: TLSv1`) is not measured.
+ * A multi-tenant distribution refuses unsupported members even at off values, and its read omits
+ * them.
  */
 function tenantOnlyLiveShape(currentConfig: Record<string, unknown>): LiveShape | undefined {
   if (currentConfig['ConnectionMode'] !== 'tenant-only') return undefined;
@@ -143,7 +84,6 @@ function tenantOnlyLiveShape(currentConfig: Record<string, unknown>): LiveShape 
   };
 }
 
-/** Every dotted member path of each record in `records`; lists are not entered. */
 function memberPaths(records: readonly unknown[]): Set<string> {
   const paths = new Set<string>();
   const walk = (value: unknown, prefix: string): void => {
@@ -158,13 +98,7 @@ function memberPaths(records: readonly unknown[]): Set<string> {
   return paths;
 }
 
-/**
- * Whether a value cdkd fills for the omitted member `path` may be sent:
- * always without a live shape; with one, when the live read carries the
- * member, or when it carries neither the member nor its parent (no live
- * sample of that kind, e.g. the first custom origin of a distribution with
- * only S3 origins, says nothing about the member).
- */
+/** With no live sample of the parent, the read says nothing about the member, so it may be filled. */
 function mayFill(paths: ReadonlySet<string> | undefined, path: string): boolean {
   if (paths === undefined || paths.size === 0 || paths.has(path)) return true;
   const dot = path.lastIndexOf('.');
@@ -174,19 +108,11 @@ function mayFill(paths: ReadonlySet<string> | undefined, path: string): boolean 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A list member in either shape: the SDK's `{ Quantity, Items }` or CFn's bare array. */
 const listItems = (value: unknown): Record<string, unknown>[] | undefined => {
   const items = Array.isArray(value) ? value : isRecord(value) ? value['Items'] : undefined;
   return Array.isArray(items) ? items.filter(isRecord) : undefined;
 };
 
-/**
- * The Lambda@Edge association with `eventType` on the cache behavior
- * `pathPattern` (`null` = the default behavior) of `config`, in SDK or CFn
- * shape. A behavior or association that is missing or not unique answers
- * `undefined`: path patterns are unique per distribution and event types per
- * behavior, so a duplicate is not a config to trust.
- */
 function lambdaAssociationAt(
   config: unknown,
   pathPattern: string | null,
@@ -210,23 +136,8 @@ function lambdaAssociationAt(
 }
 
 /**
- * go-to-k/cdkd#7742: `UpdateDistribution` resets a Lambda@Edge association's
- * `IncludeBody` to false when the payload omits it, while CloudFormation keeps
- * the live value when a template drops it (measured us-east-1, 2026-12-05).
- * The merge sends the template's associations, so an omitted `IncludeBody`
- * takes the live one of the association with the same event type on the
- * behavior with the same path pattern. That match key is inferred, not
- * measured: CloudFormation was measured only removing `IncludeBody` from the
- * same association (same ARN, event type and behavior), so a template that
- * also changes the association's function keeps the live value too, which no
- * A/B confirms. Absent-only: a templated value always
- * wins. On a rollback replay, `restored.config` (the observed snapshot of the
- * record the replay restores, CFn shape; `restored` is undefined outside a
- * replay) answers first where the previous template declared one
- * or nothing live matches, as `fillOriginSslProtocols` does; keeping a live
- * value the failed deploy declared is announced through `onReplayKept`. With no
- * value anywhere the member stays omitted, which CloudFront reads as false,
- * CloudFormation's create default.
+ * UpdateDistribution resets an omitted Lambda@Edge IncludeBody to false; CloudFormation keeps the
+ * live value.
  */
 function fillLambdaIncludeBody(
   config: Record<string, unknown>,
@@ -273,31 +184,14 @@ function fillLambdaIncludeBody(
   }
 }
 
-/**
- * What CloudFront records for a custom origin created without
- * `OriginSslProtocols` (measured us-east-1, 2026-11-18), sent for an origin
- * new in an update because UpdateDistribution requires the member. A
- * deliberate divergence from CloudFormation's `[SSLv3, TLSv1]`, as on create
- * (go-to-k/cdkd#7741 kept it): that default caps CloudFront-to-origin TLS at
- * 1.0, so an origin that accepts only TLS 1.2 answers every request with 502.
- */
+/** Deliberately not CFn's `[SSLv3, TLSv1]` default, which breaks origins that accept only TLS 1.2. */
 const CREATE_DEFAULT_ORIGIN_SSL_PROTOCOLS = {
   Quantity: 3,
   Items: ['TLSv1', 'TLSv1.1', 'TLSv1.2'],
 } as const;
 
-/** The `SslProtocol` values CloudFront accepts for a custom origin. */
 const ORIGIN_SSL_PROTOCOLS: ReadonlySet<string> = new Set(['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2']);
 
-/**
- * go-to-k/cdkd#6519: a lookup of each origin's `OriginSSLProtocols` in the
- * observed snapshot (`readCurrentState`'s CFn shape) of the record a rollback
- * replay RESTORES, in the SDK's Quantity/Items shape. An origin answers only
- * with a non-empty, duplicate-free list of known protocol names: a redacted
- * `***` leaf, a `{{resolve:...}}` expression or any other malformed value
- * answers `undefined`, so the caller keeps the live value and warns instead of
- * sending it.
- */
 function snapshotOriginSslProtocols(
   observed: Readonly<Record<string, unknown>> | undefined
 ): (originId: unknown) => { Quantity: number; Items: string[] } | undefined {
@@ -311,7 +205,6 @@ function snapshotOriginSslProtocols(
     const matches = origins.filter(
       (o) => o && typeof o === 'object' && (o as Record<string, unknown>)['Id'] === originId
     ) as Record<string, unknown>[];
-    // Origin Ids are unique in a distribution; two matches is not a snapshot to trust.
     if (matches.length !== 1) return undefined;
     const custom = matches[0]!['CustomOriginConfig'];
     if (!custom || typeof custom !== 'object') return undefined;
@@ -329,19 +222,8 @@ function snapshotOriginSslProtocols(
 }
 
 /**
- * `UpdateDistribution` requires `CustomOriginConfig.OriginSslProtocols`
- * ("The parameter OriginSslProtocols is required", go-to-k/cdkd#6490) while a
- * template may omit it, and the merge sends the template's custom origins.
- * Absent-only: a templated value always wins. Otherwise the LIVE value of the
- * origin with the same `Id` is kept, so the update changes nothing on AWS;
- * an origin with no live custom-origin value (new in this update) takes what
- * CloudFront's create would have recorded. `restored` (a rollback replay's
- * snapshot of the record it restores) answers first where the previous
- * template declared one, or where no live CUSTOM origin has that `Id` (the
- * failed deploy removed the origin or made it an S3 one, so there is no later
- * out-of-band value to keep);
- * keeping the live value instead of a declared one is announced through
- * `onRemovedKept`, as the top-level removal with no known default is.
+ * UpdateDistribution requires OriginSslProtocols, which a template may omit; a templated value
+ * always wins.
  */
 function fillOriginSslProtocols(
   config: Record<string, unknown>,
@@ -392,37 +274,14 @@ function fillOriginSslProtocols(
 }
 
 /**
- * Fill the sub-fields `UpdateDistribution` REQUIRES but a CFn template
- * legitimately omits (issue #1371, second layer). The top-level merge
- * makes the payload complete per member, but the template-authoritative
- * `Origins` / `DefaultCacheBehavior` / `CacheBehaviors` members carry the
- * template's SPARSE sub-shapes, and the API — which accepts them sparse
- * on CREATE — rejects an update with per-field errors ("The
- * 'OriginCustomHeaders' field is missing", "OriginReadTimeout is required
- * for updates", "The parameter SmoothStreaming flag is missing", ...).
- *
- * The set below is the EMPIRICALLY REQUIRED list (probed live against
- * UpdateDistribution, 2026-08-09; `Compress` 2026-11-18, with a custom
- * origin's `OriginSslProtocols` filled by `fillOriginSslProtocols` in
- * {@link mergeUpdateConfig}, which reads the live config) plus its symmetric CFn-default
- * companions (`FunctionAssociations` / `TrustedSigners` /
- * `TrustedKeyGroups` — same association/signer family, filled with the
- * same disabled/empty CFn defaults CloudFormation submits for an
- * omitted property). Values a template DOES carry always win — every
- * fill is absent-only. Legacy `ForwardedValues`-mode TTLs and forwarded
- * values are not filled here but in `convertCacheBehavior` (convert.ts), on
- * create too, and only on a behavior without a `CachePolicyId`
- * (go-to-k/cdkd#7741). On a multi-tenant distribution, `currentConfig` (the
- * live read) limits the fills to the members it carries ({@link LiveShape},
- * go-to-k/cdkd#7911).
+ * UpdateDistribution requires sub-fields that create and CFn templates may omit. Every fill is
+ * absent-only.
  */
 export function completeRequiredUpdateFields(
   this: CloudFrontDistributionProvider,
   config: Record<string, unknown>,
   currentConfig?: Record<string, unknown>
 ): void {
-  // go-to-k/cdkd#7911: on a multi-tenant distribution a fill is sent only
-  // where the live read carries the member (`LiveShape`).
   const liveShape = currentConfig === undefined ? undefined : tenantOnlyLiveShape(currentConfig);
   const originMay = (path: string): boolean => mayFill(liveShape?.origin, path);
   const behaviorMay = (path: string): boolean => mayFill(liveShape?.behavior, path);
@@ -461,8 +320,6 @@ export function completeRequiredUpdateFields(
       if (b[key] === undefined && behaviorMay(key)) b[key] = value;
     };
     fill('SmoothStreaming', false);
-    // "The parameter Compress flag is required" (go-to-k/cdkd#6490);
-    // CloudFormation's default for an omitted Compress is false.
     fill('Compress', false);
     fill('FieldLevelEncryptionId', '');
     fill('LambdaFunctionAssociations', { Quantity: 0, Items: [] });
@@ -481,8 +338,6 @@ export function completeRequiredUpdateFields(
       (b['AllowedMethods'] as Record<string, unknown>)['CachedMethods'] === undefined &&
       behaviorMay('AllowedMethods.CachedMethods')
     ) {
-      // Template carried AllowedMethods but no CachedMethods sibling —
-      // fill the nested CFn default (GET, HEAD).
       b['AllowedMethods'] = {
         ...(b['AllowedMethods'] as Record<string, unknown>),
         CachedMethods: { Quantity: 2, Items: ['GET', 'HEAD'] },

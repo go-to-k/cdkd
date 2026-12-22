@@ -14,33 +14,8 @@ import { addRecordNames, createOpMasker } from './names.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 /**
- * go-to-k/cdkd#4408: put back each inline policy a removal of this rollback
- * took off a principal while a record still holds it there
- * ({@link RollbackInlinePolicyWriters.takeHeldRemovals}), with that record's
- * RECORDED document — what cdkd state says the principal holds, which need
- * not be what AWS held before. Run at the end of each completed-op replay over
- * the bag (`replayRollback`), when every record of the segment is the one the
- * rollback leaves. `replayFailedOperations` runs BEFORE its segment's
- * completed ops, so it calls this only when interrupted (no completed-op
- * replay follows), with `refuseAll`: the records it would read may still be
- * the failed deploy's, so it warns for each and puts nothing back.
- *
- * A holder whose own op of this rollback has not completed is not put back
- * from either (`unsettled`): its record is the failed deploy's post-op one,
- * and the rollback never writes a grant the state before that deploy lacked.
- *
- * The put is `IAMPolicyProvider.create` with a one-principal bag naming the
- * holder's name explicitly: exactly one `Put{Role,Group,User}Policy`, the same
- * serialization the role / group / user providers use for a `Policies` entry.
- *
- * A successful put is recorded as a `ROLLBACK_RESOURCE_SUCCEEDED` event on
- * the holder's logical id, so `cdkd events` shows the grant it wrote.
- *
- * It puts nothing, and warns, when the holders' documents differ, or one is
- * absent or redacted (a `{{resolve:...}}` reference or the mask, which would
- * be written literally): the principal then lacks the policy, fail-closed, as
- * before the fix. A failed put warns too. Neither fails the op that removed
- * the name, which completed; a re-run of the rollback would not repeat it.
+ * Run only after completed-op replay; before it, records may be the failed deploy's, so pass
+ * `refuseAll`. Never write an unrecorded grant.
  */
 export async function restoreHeldInlinePolicies(
   writers: RollbackInlinePolicyWriters,
@@ -64,7 +39,7 @@ async function restoreOne(
   refuseAll: boolean
 ): Promise<void> {
   const { logger } = ctx;
-  // Logical ids only: a policy or principal name can be secret-derived.
+  // Print logical ids only: a policy or principal name can be secret-derived.
   const ids = [...new Set(holders.map((h) => h.logicalId))].map((id) => safe(id)).join(', ');
   const lost =
     safeMsg`the ${kind} it is on lacks that inline policy until the resource is next updated, or ` +
@@ -108,8 +83,6 @@ async function restoreOne(
     return;
   }
   const holder = holders[0]!;
-  // The deploy's log-only needles for each holder, as `replaySingle` carries
-  // an op's (go-to-k/cdkd#1998): a NoEcho value an AWS error may quote.
   const secrets: RecordedSecretValues = new Map();
   for (const h of holders) {
     const bag = ctx.logOnlyNeedlesFor?.(h.logicalId);
@@ -159,7 +132,6 @@ async function restoreOne(
     return;
   }
   logger.info(safeMsg`  Rollback: put back the inline policy ${ids} records on its ${kind}`);
-  // Logical id and kind only, as the lines above: no name or document.
   const holderType = stateResources[holder.logicalId]?.resourceType;
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
@@ -172,10 +144,6 @@ async function restoreOne(
   });
 }
 
-/**
- * The document as a put sends it — verbatim when a string, JSON otherwise —
- * or `undefined` when it cannot be sent: absent, not a document, or redacted.
- */
 function serializedDocument(document: unknown): string | undefined {
   if (typeof document === 'string') {
     return document.length > 0 && !isRedactedRecordedValue(document) ? document : undefined;

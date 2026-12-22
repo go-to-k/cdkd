@@ -20,23 +20,15 @@ import type { CodeBuildProvider } from '../codebuild-provider.js';
 import { sourceReportsBuildStatus } from './drift.js';
 
 /**
- * Return type is DECLARED on purpose. `new CreateProjectCommand(input)` takes
- * a variable, so TypeScript's excess-property check never runs there and a
- * misspelled SDK member (`gitSubModulesConfig`) would compile, be dropped by
- * the serializer, and still pass every unit test — the tests read back the
- * same key the mapper wrote, so they are tautological on spelling. A fresh
- * object literal returned against a declared type IS excess-property checked,
- * which turns each member name into a compile-time fact (issue #1386).
+ * Keep the declared return type: its excess-property check catches misspelled SDK members that
+ * would be silently dropped.
  */
 export function mapSource(
   this: CodeBuildProvider,
   source: Record<string, unknown> | undefined,
   containerPath: string
 ): ProjectSource {
-  // `!= null` rather than a truthiness gate: `Source: ''` is exactly the
-  // malformed shape `readConfigString` exists to refuse, and a falsy gate
-  // would skip the guard and silently build a NO_SOURCE project
-  // (.claude/rules/providers.md, "cover the CREATE path").
+  // Test `== null`, not falsiness: `Source: ''` must be refused, not silently built as NO_SOURCE.
   if (source == null) {
     return { type: 'NO_SOURCE' as SourceType };
   }
@@ -47,11 +39,6 @@ export function mapSource(
     buildspec = typeof bs === 'object' ? JSON.stringify(bs) : (bs as string);
   }
 
-  // Nested sub-blocks (issue #1386). `mapSource` builds a FRESH object, so
-  // every CFn sub-key that is not named here is silently dropped by the SDK
-  // serializer. CFn spellings verified against the live registry schema
-  // (`cloudformation:DescribeType AWS::CodeBuild::Project`); SDK members
-  // verified against `@aws-sdk/client-codebuild`'s `ProjectSource`.
   const cfnAuth = source['Auth'] as Record<string, unknown> | undefined;
   const cfnGitSubmodules = source['GitSubmodulesConfig'] as Record<string, unknown> | undefined;
   const cfnBuildStatus = source['BuildStatusConfig'] as Record<string, unknown> | undefined;
@@ -62,15 +49,9 @@ export function mapSource(
     location: source['Location'] as string | undefined,
     gitCloneDepth: source['GitCloneDepth'] as number | undefined,
     insecureSsl: source['InsecureSsl'] as boolean | undefined,
-    // A string `"true"` / `"false"` goes on the wire as the boolean, the same
-    // reading `sourceReportsBuildStatus` gives it (go-to-k/cdkd#7729); any
-    // other value is passed through for AWS to refuse.
     reportBuildStatus:
       coerceCfnBoolean(source['ReportBuildStatus']) ??
       (source['ReportBuildStatus'] as boolean | undefined),
-    // SourceIdentifier is required by AWS on every SecondarySources entry
-    // (which routes through this same helper) and optional on the primary
-    // Source; omitting it made every SecondarySources template fail.
     sourceIdentifier: source['SourceIdentifier'] as string | undefined,
     auth: cfnAuth
       ? {
@@ -95,7 +76,6 @@ export function mapArtifacts(
   artifacts: Record<string, unknown> | undefined,
   containerPath: string
 ) {
-  // `!= null` for the same reason as `mapSource` above.
   if (artifacts == null) {
     return { type: 'NO_ARTIFACTS' as ArtifactsType };
   }
@@ -113,10 +93,6 @@ export function mapArtifacts(
   };
 }
 
-/**
- * Declared return type for the same excess-property reason as {@link mapSource}.
- * `undeclaredName` names a project the template does not name; called only then.
- */
 export function mapProperties(
   this: CodeBuildProvider,
   undeclaredName: () => string,
@@ -125,16 +101,7 @@ export function mapProperties(
   const name = (properties['Name'] as string | undefined) ?? undeclaredName();
   const source = properties['Source'] as Record<string, unknown> | undefined;
   const environment = properties['Environment'] as Record<string, unknown> | undefined;
-  // Class 2 sanitize (docs/provider-rules.md#readcurrentstate-for-drift-detection): readCurrentState
-  // emits `''` placeholders for ServiceRole / EncryptionKey / SourceVersion
-  // so a console-side ADD on a project deployed without those keys
-  // surfaces as drift. Shipping `''` back through CreateProject /
-  // UpdateProject is structurally invalid — `serviceRole: ''` /
-  // `encryptionKey: ''` get rejected by the AWS API. Drop empty
-  // placeholders here so the wire layer never sees them; non-empty
-  // values pass through unchanged. Symmetric with the placeholder
-  // emit on the read side, mirroring `serializeRedrivePolicy` in
-  // src/provisioning/providers/sqs-queue-provider.ts.
+  // `readCurrentState` emits `''` placeholders that the AWS API rejects; drop them before sending.
   const sanitizeOptionalString = (value: unknown): string | undefined => {
     if (typeof value !== 'string') return value as string | undefined;
     return value === '' ? undefined : value;
@@ -147,33 +114,19 @@ export function mapProperties(
     | Array<{ Name: string; Value: string; Type?: string }>
     | undefined;
 
-  // Environment nested sub-blocks (issue #1386). Same fresh-object drop
-  // hazard as `mapSource`.
-  //
-  // `Environment.HostKernel` IS mapped now. It was not, for the whole time
-  // the installed `@aws-sdk/client-codebuild` had no member to map it onto
-  // (issue #1386) — naming it then would have been a false claim of support.
-  // The SDK grew `ProjectEnvironment.hostKernel`, which the (since retired)
-  // nested-key KEY-pass allow-list entry had named as its own expiry
-  // condition, and that checker's staleness pass is what surfaced that the
-  // condition had been met.
   const cfnFleet = environment?.['Fleet'] as Record<string, unknown> | undefined;
   const cfnDockerServer = environment?.['DockerServer'] as Record<string, unknown> | undefined;
 
-  // Map Cache (CFn PascalCase -> SDK camelCase)
   const cfnCache = properties['Cache'] as Record<string, unknown> | undefined;
   const cache = cfnCache
     ? {
         type: cfnCache['Type'] as string as CacheType,
         location: cfnCache['Location'] as string | undefined,
         modes: cfnCache['Modes'] as CacheMode[] | undefined,
-        // CacheNamespace (issue #1386): scopes an S3 cache so it can be
-        // shared across projects. SDK member `cacheNamespace`.
         cacheNamespace: cfnCache['CacheNamespace'] as string | undefined,
       }
     : undefined;
 
-  // Map VpcConfig
   const cfnVpcConfig = properties['VpcConfig'] as Record<string, unknown> | undefined;
   const vpcConfig = cfnVpcConfig
     ? {
@@ -183,7 +136,6 @@ export function mapProperties(
       }
     : undefined;
 
-  // Map LogsConfig
   const cfnLogsConfig = properties['LogsConfig'] as Record<string, unknown> | undefined;
   let logsConfig: Record<string, unknown> | undefined;
   if (cfnLogsConfig) {
@@ -207,7 +159,6 @@ export function mapProperties(
     };
   }
 
-  // Map SecondarySources
   const cfnSecondarySources = properties['SecondarySources'] as
     | Array<Record<string, unknown>>
     | undefined;
@@ -218,7 +169,6 @@ export function mapProperties(
           (s) => this.mapSource(s, 'AWS::CodeBuild::Project SecondarySources[]')
         );
 
-  // Map SecondaryArtifacts
   const cfnSecondaryArtifacts = properties['SecondaryArtifacts'] as
     | Array<Record<string, unknown>>
     | undefined;
@@ -229,7 +179,6 @@ export function mapProperties(
           (a) => this.mapArtifacts(a, 'AWS::CodeBuild::Project SecondaryArtifacts[]')
         );
 
-  // Map SecondarySourceVersions
   const cfnSecondarySourceVersions = properties['SecondarySourceVersions'] as
     | Array<Record<string, unknown>>
     | undefined;
@@ -240,7 +189,6 @@ export function mapProperties(
       }))
     : undefined;
 
-  // Map FileSystemLocations
   const cfnFileSystemLocations = properties['FileSystemLocations'] as
     | Array<Record<string, unknown>>
     | undefined;
@@ -254,7 +202,6 @@ export function mapProperties(
       }))
     : undefined;
 
-  // Map BuildBatchConfig
   const cfnBuildBatchConfig = properties['BuildBatchConfig'] as Record<string, unknown> | undefined;
   let buildBatchConfig: Record<string, unknown> | undefined;
   if (cfnBuildBatchConfig) {
@@ -263,19 +210,6 @@ export function mapProperties(
       serviceRole: cfnBuildBatchConfig['ServiceRole'] as string | undefined,
       combineArtifacts: cfnBuildBatchConfig['CombineArtifacts'] as boolean | undefined,
       timeoutInMins: cfnBuildBatchConfig['TimeoutInMins'] as number | undefined,
-      // Fifth member of the CFn `ProjectBuildBatchConfig` definition. It was
-      // the one sub-key this file still dropped after the #1386 sweep, and
-      // `readCurrentState` already reads it back — so the asymmetry sat in
-      // this same file. Found by review, not by the sweep.
-      //
-      // Sent only when the primary source reports build status
-      // (go-to-k/cdkd#7729). CodeBuild refuses it otherwise ("Cannot override
-      // batch report mode when 'Report build statuses to source provider ...'
-      // is not selected"), while CloudFormation drops it: a CFn A/B
-      // (us-east-1) read `batchReportMode` back only on a GITHUB source with
-      // `ReportBuildStatus: true`, on create and update alike, and not on
-      // NO_SOURCE, CODEPIPELINE, or GITHUB with it false or absent. Turning
-      // `ReportBuildStatus` off on a later update cleared it.
       batchReportMode: sourceReportsBuildStatus(source)
         ? (cfnBuildBatchConfig['BatchReportMode'] as BatchReportModeType | undefined)
         : undefined,
@@ -318,11 +252,6 @@ export function mapProperties(
       imagePullCredentialsType: environment?.['ImagePullCredentialsType'] as
         | ImagePullCredentialsType
         | undefined,
-      // `HostKernel` was unmappable until the SDK grew the member: the CFn
-      // registry declared the key while `ProjectEnvironment` had nothing to
-      // put it on, so naming it here would have been a false claim of
-      // support. `@aws-sdk/client-codebuild` 3.1126.0 declares
-      // `ProjectEnvironment.hostKernel`.
       hostKernel: environment?.['HostKernel'] as HostKernel | undefined,
       fleet: cfnFleet ? { fleetArn: cfnFleet['FleetArn'] as string | undefined } : undefined,
       dockerServer: cfnDockerServer
@@ -353,9 +282,6 @@ export function mapProperties(
     vpcConfig,
     logsConfig,
     concurrentBuildLimit: properties['ConcurrentBuildLimit'] as number | undefined,
-    // AutoRetryLimit (#609 backfill): integer 0-10; rides CreateProject /
-    // UpdateProject directly (no separate control-plane API). Omit-when-
-    // absent so a template that does not set it sends no field to AWS.
     autoRetryLimit: properties['AutoRetryLimit'] as number | undefined,
     secondarySources,
     secondaryArtifacts,

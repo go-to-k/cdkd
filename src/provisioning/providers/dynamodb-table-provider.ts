@@ -140,9 +140,8 @@ export {
   tableNameReleaseWait,
 } from './dynamodb-table/table-helpers.js';
 
-/** go-to-k/cdkd#8234: the AWS::DynamoDB::Table keys readCurrentState reports whenever set. */
-// `PointInTimeRecoverySpecification` is left out: omitted on an unknown status,
-// then read as the disabled default (#8234).
+// `PointInTimeRecoverySpecification` is omitted: absent on an unknown status, it would read as the
+// disabled default.
 const TABLE_KEYS: readonly string[] = [
   'AttributeDefinitions',
   'BillingMode',
@@ -167,31 +166,12 @@ const TABLE_KEYS: readonly string[] = [
 export class DynamoDBTableProvider implements ResourceProvider {
   dynamoDBClient: DynamoDBClient;
   private createClient: Promise<DynamoDBClient> | undefined;
-  /** The credential half of the `AwsClients` `dynamoDBClient` came from (#4639). */
   private readonly credentialConfig: CredentialConfig;
   logger: Logger = getLogger().child('DynamoDBTableProvider');
 
   /**
-   * The failure wrap the create / update / delete catches build.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug`, masked both raw
-   * and as the finished line, since AWS can echo a resolved value back. The
-   * wrap is stamped `markRedactedCause`, so the retry classifiers read the
-   * withheld text on the `cause` chain. An "already exists" and an index-busy
-   * refusal are restated ({@link relayedNameCollision},
-   * {@link relayedIndexBusyDelete}); the "already exists" not from a
-   * post-create step's failure ({@link markAuxiliaryFailure}), where "it" would
-   * read as the table (#3826). A cdkd-authored or transport error keeps its
-   * text, masked, stamped only when the mask changed it (`wrapMaskedAwsError`,
-   * issue #4244); a non-`Error` throw is withheld like an AWS one, unstamped
-   * (it has no chain). The delete checks `ResourceNotFoundException` by type
-   * before it wraps, and marks a foreign not-found class {@link markNotGone}.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * `build` must pass `error` as `cause` and be side-effect free (it runs twice). Thrown messages
+   * are persisted, so AWS text goes only to debug, masked.
    */
   wrapCaughtError(
     mask: SecretMasker | undefined,
@@ -249,43 +229,20 @@ export class DynamoDBTableProvider implements ResourceProvider {
   ]);
 
   /**
-   * The ONE wall-clock allowance each `delete()` spends, keyed by physical id
-   * (issue #1955). Keyed rather than per-call because `destroy-runner.ts` can
-   * RE-ENTER `delete()` from the top: a THROTTLED `DeleteTable` is not retried
-   * by the index-busy loop below — that classifier is message-scoped by design
-   * — so it escapes to the outer loop, which DOES class throttles as retryable
-   * and pays the whole settle-and-retry sequence a second time inside the same
-   * per-resource deadline (2 x ~19.6 min ~= ~39 min after issue #1950 raised
-   * this type's retry budget to 14). A per-call budget would hand that second
-   * pass a fresh allowance; this one does not. Keyed rather than per-instance
-   * because a destroy level deletes its resources CONCURRENTLY through one
-   * provider instance.
+   * Keyed by physical id: a re-entered delete() must not get a fresh budget, and one instance
+   * deletes tables concurrently.
    */
   readonly deleteBudgets = new ElapsedBudgetRegistry();
 
   /**
-   * What each in-flight delete did to `DeletionProtectionEnabled` (issue
-   * #1978), keyed exactly as the allowance above and for exactly the same
-   * reason: `destroy-runner.ts` re-enters `delete()` after a retryable failure,
-   * and the second attempt's pre-flip `DescribeTable` sees the guard already
-   * off BECAUSE the first attempt turned it off. A record created per call
-   * would therefore read "nothing to undo" on precisely the retry-then-fail
-   * case the issue names. Keyed rather than a plain field for the budget's
-   * reason too — one provider instance serves a whole level's tables at once.
+   * Keyed like deleteBudgets: a re-entered delete() sees protection already off because the first
+   * attempt turned it off.
    */
   readonly protectionFlips = new ProtectionFlipRegistry();
 
-  /**
-   * `region` pins the client instead of the shared ambient one: the Cloud
-   * Control `--remove-protection` delete hand-off (go-to-k/cdkd#8549) passes
-   * its OWN client's region, the one its recorded-region pre-flight vetted.
-   * Every call this provider makes goes through `dynamoDBClient` or a client
-   * built in its region (`getCreateClient`).
-   */
+  /** Every call must use this client or getCreateClient()'s, so all of them hit the same region. */
   constructor(options?: { region?: string }) {
     const awsClients = getAwsClients();
-    // A test double may carry no `credentialConfig`: degrade to `{}`, as
-    // `ambientCredentialConfig` does.
     this.credentialConfig =
       (awsClients as { credentialConfig?: CredentialConfig }).credentialConfig ?? {};
     this.dynamoDBClient =
@@ -298,25 +255,8 @@ export class DynamoDBTableProvider implements ResourceProvider {
   }
 
   /**
-   * The client `CreateTable` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * -- and every other provider sharing `getAwsClients().dynamoDB` -- keeps
-   * the full SDK retry. Built in the shared client's REGION (read from it, as
-   * `config.region()` resolves it), so the create cannot land in another
-   * region than the calls around it, and with the credentials of the SAME
-   * `AwsClients` that client came from, read at construction, so a later
-   * `setAwsClients` switch cannot give the create another identity. The PROMISE is cached, so two creates on
-   * a cold provider build one client; a rejected region read is not cached,
-   * so the next create retries it.
-   *
-   * `CreateTable` carries no idempotency token and a table name is unique per
-   * account and region, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with the table the first send made, and that
-   * `ResourceInUseException` surfaced from the engine's FIRST attempt as a
-   * table somebody else holds. Refused here, the 5xx reaches the deploy
-   * engine's retry, which marks the create as possibly replayed (`withRetry`,
-   * #3978). The table is not adopted on that collision: a name is not
-   * attribution (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * CreateTable has no idempotency token: an SDK replay of a 5xx collides with its own table, so
+   * this client does not retry 5xx.
    */
   getCreateClient(): Promise<DynamoDBClient> {
     this.createClient ??= this.dynamoDBClient.config.region().then(
@@ -332,30 +272,14 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return this.createClient;
   }
 
-  /**
-   * Self-reported minimum per-resource deadline (issue #1955).
-   *
-   * The engine resolves the deadline as
-   * `perTypeCliOverride ?? max(getMinResourceTimeoutMs(), globalCliDefault)`,
-   * so declaring this is what turns "the shared delete budget fits inside the
-   * deadline" from an assumption about the CLI default into a guarantee. It
-   * equals today's `DEFAULT_RESOURCE_TIMEOUT_MS`, so at default settings this
-   * changes nothing.
-   *
-   * **It is TYPE-level, not operation-level**, and that is a real consequence
-   * rather than a detail: `deploy-engine.ts` and `destroy-runner.ts` both fold
-   * it in through the same `Math.max(...)`, so a user running
-   * `--resource-timeout 5m` for fail-fast CI gets 30 minutes for this type's
-   * CREATE and UPDATE too, not only for the DELETE the budget is about. The
-   * interface has no per-operation form, and the escape hatch for anyone who
-   * wants the shorter deadline back is the per-type override
-   * (`--resource-timeout AWS::DynamoDB::Table=5m`), which still wins.
-   */
   getMinResourceTimeoutMs(): number {
     return DYNAMODB_DELETE_MIN_RESOURCE_TIMEOUT_MS;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
+  /**
+   * create()'s pre-flight; must run before a destroy-then-create replacement deletes the old
+   * table.
+   */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -386,14 +310,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    // Read for two things. `maskSecrets` (issue #1932 item 3, adopted here by
-    // issue #1997): the update path carries the same RESOLVED bag as
-    // `create()`, so the masking requirement is identical on both — a masker
-    // present on one and absent from the other is not a partial fix, it is a fix
-    // with a hole in the shape of whichever path a given deploy takes. And the
-    // ORIGIN of the desired bag (`replayingState` / `desiredFromAwsReadback`),
-    // which decides whether the pre-flight refusals below refuse (a template
-    // deploy) or downgrade (a rollback revert or `cdkd drift --revert`).
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     return update.call(
@@ -458,16 +374,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return applyTimeToLive.call(this, ...args);
   }
 
-  /**
-   * Extract the resource-policy document from the CFn `ResourcePolicy`
-   * property and serialize it to the JSON string the DynamoDB APIs expect.
-   *
-   * CFn shape is `{ PolicyDocument: <JSON object | string> }`. Both
-   * `CreateTable.ResourcePolicy` and `PutResourcePolicy.Policy` take a JSON
-   * STRING, so a document already supplied as a string is passed through
-   * verbatim (CDK can emit either an object or, post-intrinsic-resolution, a
-   * string). Returns `undefined` when there is no policy document to apply.
-   */
   extractResourcePolicyDocument(spec: unknown): string | undefined {
     if (spec === undefined || spec === null) return undefined;
     const s = spec as Record<string, unknown>;
@@ -520,14 +426,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return waitForKinesisDestinationSettled.call(this, ...args);
   }
 
-  /**
-   * Extract the `StreamViewType` from a CFn `StreamSpecification` block. Returns
-   * undefined when the spec is absent (no stream) — which is how update() tells
-   * an enable / disable apart from a view-type change. CDK always emits a
-   * StreamViewType when a stream is enabled (there is no valid enabled stream
-   * without one), so a present spec implies a present view type; defensively
-   * returns undefined for a malformed spec with no StreamViewType.
-   */
   extractStreamViewType(spec: unknown): string | undefined {
     if (spec === undefined || spec === null) return undefined;
     const viewType = (spec as Record<string, unknown>)['StreamViewType'];
@@ -626,7 +524,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return warnUndeclaredLiveIndexes.call(this, ...args);
   }
 
-  /** {@link indexScopeAt}'s vector-index twin (go-to-k/cdkd#2762): the name masked on its own. */
   vectorIndexScopeAt(indexName: unknown, physicalId: string, maskSecrets: SecretMasker): string {
     const name = typeof indexName === 'string' ? maskSecrets(indexName) : '<unnamed>';
     return `vector index ${name} on DynamoDB table ${maskSecrets(physicalId)}`;
@@ -802,7 +699,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, _resourceType, properties, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return resourceType === 'AWS::DynamoDB::Table' ? TABLE_KEYS : [];
   }
@@ -810,21 +706,15 @@ export class DynamoDBTableProvider implements ResourceProvider {
   readTableTags(...args: Parameters<typeof readTableTags>): ReturnType<typeof readTableTags> {
     return readTableTags.call(this, ...args);
   }
-  /** Re-read schedule of the post-write `Tags` capture (#6609); tests zero it. */
   protected tagsBaselineRereadDelaysMs: readonly number[] = TAGS_BASELINE_REREAD_DELAYS_MS;
-  /**
-   * The post-write capture's `Tags` (go-to-k/cdkd#6609): `readTableTags`
-   * re-asked until it shows what the update's tag calls wrote, else the
-   * newest answer with that write overlaid (`settleWrittenTags`).
-   */
   readTableTagsBaseline(
     tableArn: string,
     written: TagWrite,
     logicalId: string
   ): ReturnType<typeof readTableTags> {
     const read = (): ReturnType<typeof readTableTags> => this.readTableTags(tableArn);
-    // Positional, not an options literal: `gen-nested-key-coverage` reads an
-    // object literal in a readCurrentState path as reverse-map keys.
+    // Positional, not an options literal: gen-nested-key-coverage reads object literals in
+    // readCurrentState paths as reverse-map keys.
     return settleWrittenTags(
       read,
       read,
@@ -869,11 +759,6 @@ export class DynamoDBTableProvider implements ResourceProvider {
     return readIndexContributorInsights.call(this, ...args);
   }
 
-  /**
-   * How long an eventually-consistent stream-member read that does NOT match
-   * the declaration is re-asked before it is believed: one entry per extra
-   * attempt.
-   */
   protected streamMemberRereadDelaysMs: readonly number[] = [500, 1000, 2000];
 
   reAskUntilSettled<T>(

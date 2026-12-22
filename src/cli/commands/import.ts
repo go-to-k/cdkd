@@ -39,42 +39,6 @@ export { confirmPrompt } from './import/import-one.js';
 export { captureObservedForImportedResources } from './import/observed-capture.js';
 export { indexGrandchildTemplatePaths } from './import/nested.js';
 
-/**
- * Create the `cdkd import` top-level command.
- *
- * Sits at the top level (not under `cdkd state`) because, like `deploy` /
- * `destroy` / `diff` / `synth`, it requires a CDK app to synthesize: the
- * template is read to find logical IDs, resource types, and dependencies.
- * (`cdkd state ...` subcommands are reserved for state-only operations
- * that don't need the CDK code.)
- *
- * Three usage modes:
- *
- *   1. **Auto mode** (no overrides): `cdkd import MyStack`
- *      Imports every resource in the template, resolving each physical id
- *      from the template's explicit physical-name property and then from a
- *      same-named CloudFormation stack's `DescribeStackResources` (issue
- *      #1128 / #1130). cdkd's value-add over CDK CLI — useful for adopting
- *      a whole stack that was previously deployed by `cdk deploy`. (There is
- *      deliberately no `aws:cdk:path` tag walk: AWS reserves the `aws:` tag
- *      prefix, so that tag never exists on a real resource — issue #1134
- *      removed the walk from every provider.)
- *
- *   2. **Selective mode** (CDK CLI parity, default when overrides given):
- *      `cdkd import MyStack --resource MyBucket=my-bucket-name`
- *      `cdkd import MyStack --resource-mapping mapping.json`
- *      `cdkd import MyStack --resource-mapping-inline '{"MyBucket":"my-bucket-name"}'`
- *      ONLY the listed resources are imported; the rest are skipped
- *      ("out of scope") and will be CREATEd on the next deploy. Matches
- *      `cdk import --resource-mapping` / `--resource-mapping-inline`
- *      semantics.
- *
- *   3. **Hybrid mode** (`--auto` with overrides):
- *      `cdkd import MyStack --resource MyBucket=name --auto`
- *      Listed resources use the explicit physical id; all other
- *      resources still go through auto-resolution. The pre-PR
- *      default behavior, now opt-in.
- */
 export function createImportCommand(): Command {
   const cmd = new Command('import')
     .description(
@@ -151,21 +115,14 @@ export function createImportCommand(): Command {
         '`cdk deploy`); pass an explicit value when the CFn stack name differs.'
     )
     .addOption(useCdkBootstrapAssetsOption)
-    // go-to-k/cdkd#6909: record the tags a deploy with the same flag applies.
     .addOption(stackTagsOption)
-    // go-to-k/cdkd#8468: import routes by the template as a deploy does, so the
-    // deploy's opt-out keeps the same resource on its SDK provider here.
     .addOption(preferSdkRouteOption)
     .addOption(allowUnsupportedPropertiesOption)
     .action(withErrorHandling(importCommand));
 
-  // Re-use the same option set as `deploy` / `destroy` for parity.
   [...commonOptions, ...appOptions, ...stateOptions, ...contextOptions].forEach((o) =>
     cmd.addOption(o)
   );
-  // `importCommand` has always read `options.region`; the declaration was the
-  // missing half, so `cdkd import --region <r>` was refused where
-  // `cdk import --region <r>` works (issue #6504).
   cmd.addOption(regionOption);
 
   return cmd;

@@ -1,21 +1,8 @@
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
- * go-to-k/cdkd#7506: what a rollback revert sends for an
- * `AccelerateConfiguration` the RESTORED record does not declare.
- *
- * A template that removes it sends nothing (CloudFormation keeps the live
- * status, measured), so a record without it says nothing about whether
- * acceleration was on before the failed deploy. The revert therefore reads
- * the restored record's `observedProperties`
- * (`UpdateContext.restoredObservedProperties`, what AWS held after that
- * record's deploy, where `readAccelerate` always emits the status):
- *
- * - the snapshot holds `Enabled` or `Suspended`: send it back;
- * - no snapshot, or any other value: send nothing and say so —
- *   `replayingState` alone never licenses changing the live status.
- *
- * @returns the configuration to Put, or `undefined` to send nothing.
+ * A removed AccelerateConfiguration leaves the live status, so only the restored
+ * observedProperties say what to revert to.
  */
 export function restoredAccelerateConfiguration(
   restoredObservedProperties: Readonly<Record<string, unknown>> | undefined,

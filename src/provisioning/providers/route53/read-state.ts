@@ -22,35 +22,6 @@ import {
   declaredVpcIds,
 } from './shared.js';
 
-/**
- * Read the AWS-current Route 53 resource configuration in CFn-property shape.
- *
- * Dispatch per resource type:
- *  - `HostedZone` → `GetHostedZone` (Name, HostedZoneConfig{Comment,
- *    PrivateZone}, VPCs from `VPCs[]`, HostedZoneTags via
- *    `ListTagsForResource(ResourceType=hostedzone, ResourceId=<idTail>)`
- *    with `aws:*` filtered out and the key omitted when empty).
- *    QueryLoggingConfig is surfaced via a follow-up
- *    `ListQueryLoggingConfigs(HostedZoneId)` (filter to the one
- *    config per zone — CFn enforces 0 or 1 — and reshape
- *    `CloudWatchLogsLogGroupArn` to match cdkd state).
- *  - `RecordSet` → `ListResourceRecordSets` filtered to the exact
- *    `(name, type)` pair from the composite physicalId
- *    (`{zoneId}|{name}|{type}`), or — for a state record carrying
- *    CloudFormation's scalar physicalId, written by `cdkd import`
- *    before issue #1658 — from the recorded properties, so drift is
- *    reported for those records instead of silently skipped.
- *    Surfaces TTL, ResourceRecords (with
- *    `[{Value}]` -> string[] re-shape to match cdkd state), AliasTarget,
- *    Weight, Region, Failover, MultiValueAnswer, HealthCheckId,
- *    GeoLocation, GeoProximityLocation, CidrRoutingConfig, AZAffinity,
- *    SetIdentifier.
- *
- * Returns `RESOURCE_NOT_FOUND` when the zone (or the parent zone of a
- * record) is gone (`NoSuchHostedZone`); `undefined` for another type, a
- * record whose zone cannot be resolved, or a record the bounded listing
- * window does not show (cdkd's matcher, not AWS, missed it).
- */
 export async function readCurrentState(
   this: Route53Provider,
   physicalId: string,
@@ -71,15 +42,8 @@ export async function readCurrentState(
 }
 
 /**
- * go-to-k/cdkd#5487: `readCurrentState` for the engine's convergence step,
- * with two differences. A `QueryLoggingConfig` read that finds the zone gone
- * throws, where `readCurrentState` reports no config, which would make an
- * unsettled removal skip the delete (any other failed read throws in both,
- * go-to-k/cdkd#6759). And `VPCs` keeps only what the record, the template or an
- * earlier attempt (#5498) names: the convergence puts this on the previous
- * side, so a VPC associated out of band would read as dropped by the
- * template. A desired side declaring no VPCs leaves them out, since nothing
- * applies them (see {@link VPCS_KEPT_ON_REMOVAL_NOTE}) and nothing can settle.
+ * A gone zone must throw on the QueryLoggingConfig read, or an unsettled removal skips its delete.
+ * Out-of-band VPCs are dropped, else they read as removed.
  */
 export async function readUnsettled(
   this: Route53Provider,
@@ -114,35 +78,18 @@ export async function readUnsettled(
   };
 }
 
-/** A zone's associations carry no order, in the template or in AWS's answer. */
 export function getDriftUnorderedPaths(this: Route53Provider, resourceType: string): string[] {
   return resourceType === 'AWS::Route53::HostedZone' ? ['VPCs'] : [];
 }
 
 /**
- * go-to-k/cdkd#7129: a Route 53 record's integer members as one spelling on
- * both drift sides. CDK synthesizes a record's `TTL` as a STRING (`"300"`),
- * and the create sends `Number(ttl)` (`buildResourceRecordSet`), while the
- * readback (`readRecordSet`) answers the number AWS holds. On a baseline taken
- * from the recorded `properties` (a record with no `observedProperties`: one a
- * rollback re-created before #7129, an older record, a failed capture) the two
- * read as `TTL: 300 -> 300` drift. `Weight` and `GeoProximityLocation.Bias`
- * are integers the create converts the same way, so they fold too.
- *
- * Only a string that IS a decimal integer folds, to the number the create
- * would have sent: two different values never compare equal. Anything else
- * (a mask, an intrinsic, a non-numeric string) is left as it is.
+ * CDK synthesizes TTL as a string but AWS returns a number; fold only plain decimal integers so
+ * different values never compare equal.
  */
 
 const DRIFT_RECORD_SET = 'AWS::Route53::RecordSet';
 const DRIFT_RECORD_SET_GROUP = 'AWS::Route53::RecordSetGroup';
 
-/**
- * `"300"` / `"-5"` as the number the create sends; `undefined` otherwise.
- * Only the plain digit form folds (CDK never emits `"+300"` or `" 300"`, which
- * `Number()` would also accept): a narrower fold can leave drift reported,
- * never hide one.
- */
 function integerOf(value: unknown): number | undefined {
   if (typeof value !== 'string' || !/^-?\d+$/.test(value)) return undefined;
   const parsed = Number(value);
@@ -153,7 +100,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** One record's bag with its integer members folded; the input when none applies. */
 function canonicalRecord(record: Record<string, unknown>): Record<string, unknown> {
   let out: Record<string, unknown> | undefined;
   for (const key of ['TTL', 'Weight'] as const) {
@@ -173,7 +119,6 @@ function canonicalRecord(record: Record<string, unknown>): Record<string, unknow
   return out ?? record;
 }
 
-/** `ResourceProvider.canonicalizeDriftProperties` for the record types. */
 export function canonicalizeDriftProperties(
   this: Route53Provider,
   resourceType: string,
@@ -219,13 +164,8 @@ export async function readHostedZone(
     }
     result['HostedZoneConfig'] = cfg;
   }
-  // go-to-k/cdkd#2762: `DelegationSet.Id` is present only for a zone on a
-  // reusable delegation set, and always as `/delegationset/<id>` whichever
-  // form created it (measured us-east-1, 2026-10-27). Emitted bare, as Cloud
-  // Control reports it, unless the declaration spells this same id in the
-  // prefixed form: CreateHostedZone accepts both, and a record in the other
-  // spelling would never match the readback. Immutable on create, so no
-  // placeholder.
+  // Route 53 returns `/delegationset/<id>` and accepts both forms: emit bare unless the
+  // declaration spells this id with the prefix.
   if (resp.DelegationSet?.Id !== undefined) {
     const bare = resp.DelegationSet.Id.replace(/^\/delegationset\//, '');
     result['DelegationSetId'] =
@@ -233,15 +173,8 @@ export async function readHostedZone(
         ? `/delegationset/${bare}`
         : bare;
   }
-  // `HostedZoneFeatures.EnableAcceleratedRecovery`: emit-when-present
-  // (gated on `!== undefined`, NOT a default-when-absent placeholder).
-  // GetHostedZone returns `HostedZone.Features?.AcceleratedRecoveryStatus`
-  // only when the feature was explicitly toggled (zones older than the
-  // 2025 feature launch may return undefined indefinitely); emitting a
-  // phantom `{ EnableAcceleratedRecovery: false }` placeholder would force
-  // guaranteed drift on every clean run for the typical zone that never
-  // opted in. The read-side status maps onto the template's boolean
-  // (issue #5465): an enabling transition is the declared `true`.
+  // Route 53 omits AcceleratedRecoveryStatus for never-toggled zones; a false placeholder would be
+  // permanent drift.
   const acceleratedRecoveryStatus = resp.HostedZone.Features?.AcceleratedRecoveryStatus;
   if (acceleratedRecoveryStatus !== undefined) {
     result['HostedZoneFeatures'] = {
@@ -249,11 +182,7 @@ export async function readHostedZone(
     };
   }
 
-  // Class 1: VPCs is a private-zone-only field. AWS rejects
-  // AssociateVPCWithHostedZone on public zones, and emitting an empty
-  // [] placeholder on a public zone fires false drift against state
-  // that has no VPCs key. Gate on PrivateZone === true (the
-  // discriminator) so public zones don't carry the placeholder.
+  // Private zones only: AWS rejects VPCs on public zones, and an empty [] there is false drift.
   if (resp.HostedZone.Config?.PrivateZone === true) {
     result['VPCs'] = (resp.VPCs ?? []).map((v) => {
       const out: Record<string, unknown> = {};
@@ -263,11 +192,6 @@ export async function readHostedZone(
     });
   }
 
-  // HostedZoneTags via ListTagsForResource. Route 53 ResourceId is the
-  // zone id WITHOUT the "/hostedzone/" prefix. A zone gone under the read
-  // (`NoSuchHostedZone`) omits the key; any other failure throws
-  // (go-to-k/cdkd#6759), so `cdkd drift` reports `readFailed` rather than
-  // leaving the tags uncompared.
   const idTail = physicalId.replace(/^\/hostedzone\//, '');
   try {
     const tagsResp = await this.getClient().send(
@@ -282,13 +206,8 @@ export async function readHostedZone(
     );
   }
 
-  // QueryLoggingConfig via ListQueryLoggingConfigs filtered to this
-  // zone. CFn enforces 0 or 1 config per zone. Always-emit `{}`
-  // placeholder when AWS has none — the union-walk on the v3
-  // observedProperties baseline catches a console-side ADD of a
-  // CloudWatchLogsLogGroupArn against the empty placeholder. Only a zone gone
-  // under the read (`NoSuchHostedZone`) takes the placeholder; any other
-  // failure throws (go-to-k/cdkd#6759) — a `{}` there read as "no config".
+  // The {} placeholder lets drift see a console-side add. Only NoSuchHostedZone may take it; other
+  // failures must throw, not read as "no config".
   try {
     const qlcResp = await this.getClient().send(
       new ListQueryLoggingConfigsCommand({ HostedZoneId: idTail })
@@ -324,10 +243,8 @@ export async function readRecordSet(
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const identity = await this.resolveRecordSetIdentity(physicalId, properties);
   if (!identity) return undefined;
-  // A zone the id names, or a template `HostedZoneId`, is the record's own.
-  // One resolved from `HostedZoneName` alone may be either side of a
-  // split-horizon pair (the lookup here does not refuse one), so a miss in it
-  // proves nothing about the record (go-to-k/cdkd#6660 review).
+  // A zone resolved from HostedZoneName alone may be the other split-horizon twin, so a miss in it
+  // proves nothing.
   const zoneIsCertain =
     identity.hostedZoneId === parseRecordSetCompositeId(physicalId)?.hostedZoneId ||
     (typeof properties?.['HostedZoneId'] === 'string' &&
@@ -339,26 +256,16 @@ export async function readRecordSet(
 }
 
 /**
- * The characters a Route 53 record name holds UNESCAPED, plus the two
- * `canonicalizeQueryName` encodes (`*`, `|`). Any other character is stored
- * as an octal escape the query does not reproduce, so the listing position
- * of such a name is not known and a miss proves nothing.
+ * Other characters are stored octal-escaped, which the query does not reproduce, so a miss for
+ * such a name proves nothing.
  */
 const POSITIONABLE_RECORD_NAME = /^[a-z0-9_.*|-]+$/;
 
-/** Pages {@link recordProvablyAbsent} reads before answering "cannot tell". */
 const ABSENCE_SCAN_MAX_PAGES = 10;
 
 /**
- * Whether no record of `name` + `type` (+ `setIdentifier`, absent meaning
- * the record without one) exists in the zone (go-to-k/cdkd#6660).
- *
- * AWS starts the listing AT the requested name and type, so every record of
- * that name + type is in the run that follows; the scan reads the WHOLE run
- * (no `StartRecordIdentifier`, whose ordering AWS does not document) and
- * proves absence only once it sees the run end — a later name or type, or
- * the end of the listing. A name the query cannot position, a run longer
- * than the scan cap, or a page without a continuation answers `false`.
+ * Read the whole name+type run without StartRecordIdentifier (its ordering is undocumented); only
+ * seeing the run end proves absence.
  */
 async function recordProvablyAbsent(
   this: Route53Provider,
@@ -401,18 +308,11 @@ async function recordProvablyAbsent(
   return false;
 }
 
-/** A hosted zone id as `create()` records it (`Z…`, optionally `/hostedzone/`-prefixed). */
 const HOSTED_ZONE_ID = /^(\/hostedzone\/)?Z[A-Z0-9]+$/;
 
 /**
- * go-to-k/cdkd#7977: whether Route 53 holds nothing under a record set's
- * `<zone>|<name>|<type>` id or a record set group's `<zone>|<group>` id.
- * Route 53 is global: the zone id names one zone of the account from any
- * region. A group's records are not named by its id, so only its zone's
- * `NoSuchHostedZone` reads it gone. A record set is gone when its zone is, or
- * when the listing AWS starts AT its name + type (#6660's ordering) begins
- * with another record: any record of that name + type, whatever its
- * `SetIdentifier` (which the id omits), would be listed first.
+ * The id omits SetIdentifier and names no group records: any same name+type record counts as
+ * present; a group is gone only with its zone.
  */
 export async function readRecordAbsence(
   this: Route53Provider,
@@ -455,21 +355,14 @@ export async function readRecordAbsence(
   }, isNoSuchZone);
 }
 
-/** {@link readRecordSet} for an identity already resolved. */
 export async function readRecordSetAt(
   this: Route53Provider,
   identity: { hostedZoneId: string; name: string; type: string; zoneMayBeAmbiguous?: true },
   properties?: Record<string, unknown>
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const { hostedZoneId, name, type } = identity;
-  // Weighted / latency / failover / geo records share name + type and
-  // differ only by SetIdentifier, so without it the read returns whichever
-  // sibling sorts first — and `drift --revert` then hands THAT record to
-  // `update()` as the previous side (issue #3741 review). Match the recorded
-  // SetIdentifier (absent means "the record without one") whenever the
-  // recorded bag is present and readable; with no bag (the import
-  // verification), a malformed value or a redacted `{{resolve:...}}` one
-  // (`recordIdentityChanged`'s uncomparable case), keep the name + type match.
+  // Records sharing name+type differ only by SetIdentifier, so match it when usable; else `drift
+  // --revert` can hand a sibling to update().
   const recordedSetIdentifier = properties?.['SetIdentifier'];
   const matchSetIdentifier =
     properties !== undefined &&
@@ -483,20 +376,13 @@ export async function readRecordSetAt(
     resp = await this.getClient().send(
       new ListResourceRecordSetsCommand({
         HostedZoneId: hostedZoneId,
-        // Encoded start key, for the reason `canonicalizeQueryName`
-        // records: AWS orders records on the name it STORES, so a template
-        // spelling `*.example.com` positions at `*` (0x2A) while the record
-        // sits at `\\052…` (0x5C) — every sibling whose first label starts
-        // with `-` / `+` / a digit / an upper-case letter falls between
-        // them, and a bounded page skips the record we asked for. Decoding
-        // on the COMPARE side alone cannot fix that; the query has to
-        // return the record first.
+        // Encode the start key: AWS orders on the stored (escaped) name, so a raw `*` can page
+        // past the record.
         StartRecordName: canonicalizeQueryName(name),
         StartRecordType: type as RRType,
         ...(matchSetIdentifier &&
           setIdentifier !== undefined && { StartRecordIdentifier: setIdentifier }),
-        // Still > 1 after the encoding fix: a name can also carry escapes
-        // this helper does not encode, and a few extra rows are free.
+        // More than 1 because a name can carry escapes the helper does not encode.
         MaxItems: 5,
       })
     );
@@ -505,11 +391,6 @@ export async function readRecordSetAt(
     throw err;
   }
 
-  // ListResourceRecordSets returns records in lexicographic order starting
-  // at StartRecordName/Type; the first match is exact only when both name
-  // and type match what we asked for. Compare on the fully-qualified name:
-  // AWS always reports the trailing dot, a template may declare it either
-  // way, and the composite physicalId carries whatever the template wrote.
   const wantedName = normalizeRecordName(name);
   const recordSet = resp.ResourceRecordSets?.find(
     (r) =>
@@ -518,12 +399,8 @@ export async function readRecordSetAt(
       r.Type === type &&
       (!matchSetIdentifier || r.SetIdentifier === setIdentifier)
   );
-  // A miss in this bounded window can be cdkd's matcher failing to find the
-  // record (a name escape the query does not encode, a page boundary) rather
-  // than AWS saying it is gone (go-to-k/cdkd#4283): keep "cannot tell" unless
-  // a full scan of the record's name + type run proves it absent — without
-  // that, a record deleted out of band read as `unsupported` and drift
-  // exited 0 (go-to-k/cdkd#6660).
+  // A miss in this bounded window is not proof of deletion: answer unknown unless a full scan of
+  // the name+type run proves absence.
   if (!recordSet) {
     return matchSetIdentifier &&
       identity.zoneMayBeAmbiguous !== true &&
@@ -537,17 +414,10 @@ export async function readRecordSetAt(
     Name: name,
     Type: type,
   };
-  // Class 1: TTL and ResourceRecords are mutually exclusive with
-  // AliasTarget — AWS rejects ChangeResourceRecordSets that carries
-  // both. Gate the standard-record fields on `!AliasTarget` so an
-  // alias record's observed snapshot does NOT carry placeholder
-  // `TTL` / `ResourceRecords: []` that would (a) fire false drift
-  // against state which legitimately lacks those keys and (b) round-
-  // trip into a structurally-invalid ChangeResourceRecordSets input
-  // if buildResourceRecordSet is ever changed to forward both.
+  // AWS rejects TTL/ResourceRecords beside AliasTarget, so alias records must not carry them, even
+  // empty.
   if (!recordSet.AliasTarget) {
     if (recordSet.TTL !== undefined) result['TTL'] = recordSet.TTL;
-    // CFn / cdkd state shape is string[]; SDK is [{Value}].
     result['ResourceRecords'] = (recordSet.ResourceRecords ?? [])
       .map((r) => r.Value)
       .filter((v): v is string => typeof v === 'string');

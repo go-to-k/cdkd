@@ -7,10 +7,6 @@ import {
   configStringRefusal,
 } from '../../config-shape.js';
 
-/**
- * go-to-k/cdkd#5632: each `PrivateDnsNameOptionsOnLaunch` member and the
- * `ModifySubnetAttribute` field that writes it, one attribute per call.
- */
 export const SUBNET_PRIVATE_DNS_MEMBERS = [
   { member: 'HostnameType', field: 'PrivateDnsHostnameTypeOnLaunch', kind: 'string' },
   {
@@ -27,13 +23,6 @@ export const SUBNET_PRIVATE_DNS_MEMBERS = [
 
 export const AAAA_MEMBER = SUBNET_PRIVATE_DNS_MEMBERS[2];
 
-/**
- * go-to-k/cdkd#5632: the attributes while any of which EC2 refuses
- * DisassociateSubnetCidrBlock (`InvalidCidrBlock.InUse ... because its subnet
- * has <attribute> set to true`, each measured us-east-1), in the order they
- * are turned off; each is one ModifySubnetAttribute call, the only shape EC2
- * accepts (`Only one subnet attribute can be modified at a time`).
- */
 export const SUBNET_DETACH_BLOCKERS = [
   { attribute: 'EnableDns64', unsettledKey: 'EnableDns64', live: (s: Subnet) => s.EnableDns64 },
   {
@@ -52,7 +41,6 @@ export type SubnetDetachAttribute = (typeof SUBNET_DETACH_BLOCKERS)[number]['att
 
 export type SubnetPrivateDnsField = (typeof SUBNET_PRIVATE_DNS_MEMBERS)[number]['field'];
 
-/** The refusal for a malformed `PrivateDnsNameOptionsOnLaunch`; absent is usable. */
 export function subnetPrivateDnsOptionsRefusal(block: unknown): string | undefined {
   const path = 'Subnet.PrivateDnsNameOptionsOnLaunch';
   for (const { member, kind } of SUBNET_PRIVATE_DNS_MEMBERS) {
@@ -65,7 +53,6 @@ export function subnetPrivateDnsOptionsRefusal(block: unknown): string | undefin
   return undefined;
 }
 
-/** go-to-k/cdkd#5632: the CreateSubnet placement and IPAM inputs a template declared. */
 export interface SubnetCreateInputs {
   availabilityZoneId?: string;
   ipv4PoolId?: string;
@@ -75,12 +62,8 @@ export interface SubnetCreateInputs {
 }
 
 /**
- * go-to-k/cdkd#5632: `AvailabilityZoneId` and the four IPAM inputs, all
- * create-only, read for CreateSubnet. Answers the refusal for a malformed
- * value (a non-string, a BLANK string, or a netmask that is no integer in
- * its family's range) or the inputs to send. A blank value reads as a
- * value: dropping it would place or allocate the subnet somewhere the
- * template never named.
+ * A blank value counts as a value and is refused: dropping it would place or allocate the subnet
+ * somewhere the template never named.
  */
 export function readSubnetCreateInputs(
   properties: Record<string, unknown>,
@@ -112,16 +95,11 @@ export function readSubnetCreateInputs(
   return { inputs };
 }
 
-/**
- * go-to-k/cdkd#5632: the prefix length of a CIDR, the readback of a
- * declared `Ipv4NetmaskLength` / `Ipv6NetmaskLength`.
- */
 export function cidrPrefixLength(cidr: string | undefined): number | undefined {
   const prefix = cidr === undefined ? undefined : /\/(\d+)$/.exec(cidr)?.[1];
   return prefix === undefined ? undefined : Number(prefix);
 }
 
-/** A usable member's wire value; `undefined` when the block does not declare it. */
 export function subnetPrivateDnsMemberValue(
   block: unknown,
   member: (typeof SUBNET_PRIVATE_DNS_MEMBERS)[number]

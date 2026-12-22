@@ -36,9 +36,6 @@ import { create, createPreflight } from './eventbridge-rule/create.js';
 import { update } from './eventbridge-rule/update.js';
 import { deleteImpl } from './eventbridge-rule/delete.js';
 
-/**
- * Target definition from CloudFormation AWS::Events::Rule
- */
 export interface RuleTarget {
   Id: string;
   Arn: string;
@@ -52,7 +49,6 @@ export interface RuleTarget {
   [key: string]: unknown;
 }
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const EVENTBRIDGE_RULE_READBACK_KEYS: readonly string[] = [
   'Description',
   'EventBusName',
@@ -65,15 +61,6 @@ const EVENTBRIDGE_RULE_READBACK_KEYS: readonly string[] = [
   'Targets',
 ];
 
-/**
- * AWS EventBridge Rule Provider
- *
- * Implements resource provisioning for AWS::Events::Rule using the EventBridge SDK.
- * Cloud Control manages the type correctly, a Rule with Targets included
- * (re-measured for issue #4091), so it is NOT a `'cc-broken'` sticky exemption;
- * an earlier "CC create with Targets throws NullPointerException" note no longer
- * held.
- */
 export class EventBridgeRuleProvider implements ResourceProvider {
   eventBridgeClient: EventBridgeClient;
   logger: ConsoleLogger = getLogger().child('EventBridgeRuleProvider');
@@ -100,15 +87,7 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     this.eventBridgeClient = awsClients.eventBridge;
   }
 
-  /**
-   * Convert each target's CFn-shaped `EcsParameters` to the SDK shape
-   * (issue #1381). The `AWS::Events::Rule` schema and
-   * `@aws-sdk/client-eventbridge` diverge on several ECS sub-shape
-   * spellings, and the SDK serializer silently drops unknown keys — a
-   * Fargate target's `NetworkConfiguration.AwsVpcConfiguration` never
-   * reached AWS, so PutTargets rejected with "Parameter
-   * NetworkConfiguration must be specified".
-   */
+  /** The SDK silently drops CFn-spelled EcsParameters keys, so convert them. */
   toSdkTargets(targets: RuleTarget[]): RuleTarget[] {
     return targets.map((target) => {
       const ecs = target['EcsParameters'] as Record<string, unknown> | undefined;
@@ -150,14 +129,7 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Inverse of {@link toSdkEcsParameters} for `readCurrentState`:
-   * ListTargetsByRule returns the SDK spellings, but drift compares the
-   * whole `Targets` array against state's CFn spellings — without the
-   * re-map every ECS Fargate rule target would report phantom drift on
-   * `AwsVpcConfiguration` / `TagList` / `PlacementStrategies` under the
-   * `properties`-fallback baseline.
-   */
+  /** Map SDK spellings back to CFn, or drift reports phantom changes. */
   private toCfnTargets(targets: RuleTarget[]): RuleTarget[] {
     return targets.map((target) => {
       const ecs = target['EcsParameters'] as Record<string, unknown> | undefined;
@@ -206,11 +178,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return this.renameItemKeys(item, keys, 'lower');
   }
 
-  /**
-   * Flip the first letter's case on the listed keys of one array item
-   * (`Type` <-> `type`, `CapacityProvider` <-> `capacityProvider`); keys
-   * not listed (or absent) pass through unchanged.
-   */
   private renameItemKeys(
     item: Record<string, unknown>,
     keys: string[],
@@ -230,9 +197,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Create an EventBridge rule
-   */
   create(
     logicalId: string,
     resourceType: string,
@@ -242,7 +206,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -252,9 +215,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return createPreflight.call(this, logicalId, resourceType, properties, context);
   }
 
-  /**
-   * Update an EventBridge rule
-   */
   update(
     logicalId: string,
     physicalId: string,
@@ -274,11 +234,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Delete an EventBridge rule
-   *
-   * Before deleting, removes all targets (required by EventBridge API).
-   */
   delete(
     logicalId: string,
     physicalId: string,
@@ -289,9 +244,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
   }
 
-  /**
-   * Get resource attribute (for Fn::GetAtt resolution)
-   */
   async getAttribute(
     physicalId: string,
     _resourceType: string,
@@ -312,29 +264,10 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     throw new Error(`Unsupported attribute: ${attributeName} for AWS::Events::Rule`);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return EVENTBRIDGE_RULE_READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current EventBridge rule configuration in CFn-property shape.
-   *
-   * Issues `DescribeRule` for the rule's main config, then a separate
-   * `ListTargetsByRule` for `Targets`.
-   *
-   * Surfaced keys (when present): `Name`, `Description`, `EventBusName`,
-   * `EventPattern` (parsed from JSON string back to object — cdkd state holds
-   * it as the user typed it, typically an object), `ScheduleExpression`,
-   * `State`, `RoleArn`, `Targets` (CFn shape `[{Id, Arn, ...}]`).
-   *
-   * `Tags` is surfaced via a follow-up `ListTagsForResource` call (using the
-   * rule ARN — the same `physicalId` cdkd state holds). CDK's `aws:*`
-   * auto-tags are filtered out; the result key is omitted entirely when AWS
-   * reports no user tags.
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the rule is gone (`ResourceNotFoundException`).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -383,7 +316,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     if (resp.State !== undefined) result['State'] = resp.State;
     if (resp.RoleArn !== undefined) result['RoleArn'] = resp.RoleArn;
 
-    // Targets: separate API call. "Not configured" returns an empty array.
     try {
       const targetsResp = await this.eventBridgeClient.send(
         new ListTargetsByRuleCommand({
@@ -398,8 +330,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
       }
     }
 
-    // Tags via ListTagsForResource. The rule ARN is the physicalId cdkd
-    // state holds.
     try {
       const tagsResp = await this.eventBridgeClient.send(
         new ListTagsForResourceCommand({ ResourceARN: physicalId })
@@ -415,20 +345,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Adopt an existing EventBridge rule into cdkd state.
-   *
-   * Lookup order:
-   *  1. `--resource <id>=<arnOrName>` override → verify with
-   *     `DescribeRule` (scoped to the same `EventBusName` declared in
-   *     the template, if any). The override is honored as-is so users
-   *     can pass either the ARN (cdkd's standard physicalId form for
-   *     this provider) or just the rule name.
-   *  2. If the template carries `Properties.Name` use that as the rule
-   *     name lookup, then verify with `DescribeRule` and return the
-   *     rule's ARN as physicalId.
-   */
-  /** go-to-k/cdkd#4705: the name `create()` sends when the template names none. */
   generatedCreateName(
     _resourceType: string,
     logicalId: string,
@@ -438,10 +354,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return generatedNameFor('AWS::Events::Rule', logicalId);
   }
 
-  /**
-   * go-to-k/cdkd#4705: a rule's lookup reads its own event bus, so a bus
-   * given as an intrinsic waits for the create's resolved properties.
-   */
   lookupNeedsResolvedProperties(
     _resourceType: string,
     properties: Record<string, unknown>
@@ -451,10 +363,8 @@ export class EventBridgeRuleProvider implements ResourceProvider {
   }
 
   /**
-   * go-to-k/cdkd#4705: one exact `DescribeRule` per name on its own event bus,
-   * never `ListRules` (an eventually consistent listing can omit a rule just
-   * created). Any failure but `ResourceNotFoundException` throws, which
-   * refuses the create. A rule's physical id is its ARN.
+   * Use DescribeRule, never ListRules: the listing is eventually consistent and can omit a new
+   * rule.
    */
   async lookupNames(
     _resourceType: string,
@@ -464,8 +374,7 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     const busOf = (name: string): string | undefined => {
       const bus = context.propertiesByName.get(name)?.['EventBusName'];
       if (bus === undefined || bus === null || bus === '') return undefined;
-      // Never the default bus for one not yet known: the guard defers such a
-      // lookup to the create (`lookupNeedsResolvedProperties`).
+      // Never fall back to the default bus for an unresolved one.
       if (typeof bus !== 'string') throw new Error(`EventBusName of rule ${name} is not resolved`);
       return bus;
     };
@@ -502,10 +411,8 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     if (input.knownPhysicalId) {
       try {
         const ruleName = this.extractRuleNameFromArn(input.knownPhysicalId);
-        // An ARN override already names its bus — derive it from the ARN
-        // (the template property may still be an unresolved intrinsic
-        // object at import time). Bare-name overrides fall back to the
-        // template property when it is a literal string.
+        // Take the bus from an ARN override: the template property may still be an unresolved
+        // intrinsic.
         const arnBusParam = this.busParamFromArn(input.knownPhysicalId);
         const busParam =
           'EventBusName' in arnBusParam
@@ -519,7 +426,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
             ...busParam,
           })
         );
-        // Return the ARN form as physicalId (matches `create`).
         return { physicalId: resp.Arn ?? input.knownPhysicalId, attributes: {} };
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return null;
@@ -544,32 +450,13 @@ export class EventBridgeRuleProvider implements ResourceProvider {
       }
     }
 
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so that
-    // tag never exists on a real resource and the walk could not match (issue
-    // #1134). Auto-mode import resolves ids from CloudFormation's
-    // DescribeStackResources or the template's physical-name property; a rule
-    // reaching here needs an explicit `--resource` override.
+    // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes.
     return null;
   }
 
   /**
-   * The failure wrap the create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through the operation's
-   * masker, and the wrap is stamped `markRedactedCause`, so the retry
-   * classifiers read the withheld text on the `cause` chain. An "already
-   * exists" is restated ({@link relayedNameCollision}); one from the targets
-   * step keeps its auxiliary mark on the chain, so it is still not read as the
-   * rule's own name collision. A cdkd-authored or transport error keeps its
-   * text, masked, stamped only when the mask changed it (`wrapMaskedAwsError`,
-   * issue #4244); a non-`Error` throw is withheld like an AWS one, unstamped
-   * (it has no chain). The delete catch tests not-found before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * Thrown messages are persisted: withhold AWS text. `build` runs twice and must pass `error` as
+   * `cause`.
    */
   wrapCaughtError(
     mask: MaskerFn,
@@ -583,10 +470,6 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether no rule has the ARN `physicalId`. The ARN names
-   * the rule's bus, so a custom bus's not-found counts; a bare name does not.
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -609,36 +492,15 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return readAbsenceInRegion(client, context.expectedRegion, probe, isResourceNotFound);
   }
 
-  /**
-   * Extract rule name from an ARN
-   *
-   * ARN format: arn:aws:events:region:account:rule/rule-name
-   * or: arn:aws:events:region:account:rule/bus-name/rule-name
-   */
   extractRuleNameFromArn(arn: string): string {
-    // If it's not an ARN, assume it's already a rule name
     if (!arn.startsWith('arn:')) {
       return arn;
     }
 
     const parts = arn.split('/');
-    // Last segment is always the rule name
     return parts[parts.length - 1] ?? arn;
   }
 
-  /**
-   * Extract the event bus name from a rule ARN.
-   *
-   * ARN format: `arn:aws:events:region:account:rule/rule-name` (default bus, returns 'default')
-   *          or `arn:aws:events:region:account:rule/bus-name/rule-name` (custom bus).
-   *
-   * Returns `undefined` when the input is not an ARN (we can't tell which bus).
-   */
-  /**
-   * `EventBusName` request parameter derived from a rule ARN — `{}` for
-   * default-bus rules (preserves the Name-only wire shape) and for non-ARN
-   * physical ids (bus unknowable).
-   */
   busParamFromArn(arn: string): { EventBusName?: string } {
     const eventBusName = this.extractBusNameFromArn(arn);
     return eventBusName && eventBusName !== 'default' ? { EventBusName: eventBusName } : {};
@@ -647,12 +509,8 @@ export class EventBridgeRuleProvider implements ResourceProvider {
   private extractBusNameFromArn(arn: string): string | undefined {
     if (!arn.startsWith('arn:')) return undefined;
     const parts = arn.split('/');
-    // arn:aws:events:r:a:rule/<rule>              → 2 segments (split by '/')
-    // arn:aws:events:r:a:rule/<bus>/<rule>        → 3 segments
-    // arn:aws:events:r:a:rule/aws.partner/x/y/<r> → 5 segments (partner-bus
-    //   NAMES contain slashes; rule names cannot, so the bus is everything
-    //   between the first and last segment — same last-slash rule as
-    //   cfnRefValueFromPhysicalId in the intrinsic resolver)
+    // Partner-bus names contain slashes and rule names cannot: the bus is every segment between
+    // the first and last.
     if (parts.length >= 3) return parts.slice(1, -1).join('/');
     return 'default';
   }

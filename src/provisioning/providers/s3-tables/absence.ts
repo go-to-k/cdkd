@@ -7,19 +7,10 @@ import type { S3TablesProvider } from '../s3-tables-provider.js';
 import { errorNamed, readAbsenceInRegion } from '../../resource-absence.js';
 import { arnInRegion } from '../orphan-absence-ids.js';
 
-/** A table bucket ARN `create()` records. */
 const TABLE_BUCKET_ARN =
   /^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:\d{12}:bucket\/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
-/** A namespace or table name. */
 const TABLE_ITEM_NAME = /^[a-z0-9_]{1,255}$/;
 
-/**
- * go-to-k/cdkd#7977: whether S3 Tables holds nothing under a table bucket's
- * ARN, a namespace's `<bucketARN>|<namespace>` or a table's
- * `<bucketARN>|<namespace>|<name>`: the `Get*` on exactly those keys answers
- * `NotFoundException` (for a parent, also a segment of the id) in the
- * stack's region, which the bucket ARN must name too.
- */
 export async function readS3TablesAbsence(
   this: S3TablesProvider,
   physicalId: string,

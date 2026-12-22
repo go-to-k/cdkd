@@ -25,22 +25,12 @@ import {
 
 const REPOSITORY_TYPE = 'AWS::ECR::Repository';
 
-/**
- * SDK `[{ filterType, filter }]` back to the CFn
- * `ImageTagMutabilityExclusionFilters` shape, so `cdkd drift` compares the
- * AWS-current exclusions against the template-shaped baseline instead of a
- * guaranteed false positive. `undefined` for an absent / empty list, so the
- * read omits the key (a repository with no exclusions).
- */
 function toCfnTagMutabilityExclusionFilters(
   sdk: Array<{ filterType?: string; filter?: string }> | undefined
 ): Array<Record<string, unknown>> | undefined {
   if (!sdk || sdk.length === 0) return undefined;
-  // Undefined-valued keys are omitted rather than emitted: S3 drops them when
-  // `observedProperties` is serialized, so a later drift read that DID carry
-  // them would differ by key count and report phantom drift. Both members are
-  // required in the SDK model, so this is defense against a shape AWS should
-  // never return.
+  // Omit undefined-valued keys: S3 drops them from observedProperties, so a later read would
+  // report phantom drift.
   return sdk.map((f) => ({
     ...(f.filterType !== undefined && {
       ImageTagMutabilityExclusionFilterType: f.filterType,
@@ -49,12 +39,6 @@ function toCfnTagMutabilityExclusionFilters(
   }));
 }
 
-/**
- * One `GetRepositoryPolicy`: the policy JSON-parsed when it parses (the shape
- * cdkd state records a resolved `RepositoryPolicyText` in), `'absent'` on
- * `RepositoryPolicyNotFoundException` or an empty answer. Every other error
- * throws, `RepositoryNotFoundException` included.
- */
 async function readRepositoryPolicy(
   this: ECRProvider,
   repositoryName: string
@@ -75,25 +59,7 @@ async function readRepositoryPolicy(
   }
 }
 
-/**
- * `RepositoryPolicyText` as the read records it: `undefined` for no policy,
- * else the parsed document.
- *
- * Read only when the template declares a policy, on every path (drift,
- * import, `state refresh-observed`, the post-write capture): a policy the
- * template does not declare is not compared. Lambda's `CreateFunction` can
- * write one on a repository it pulls from, and a baseline holding it would
- * report Lambda's next change as drift that `--revert` undoes. A template
- * without one makes no call, so a caller without `ecr:GetRepositoryPolicy`
- * reads such a repository as before.
- *
- * The capture right after cdkd's own write (`afterOwnWrite`,
- * go-to-k/cdkd#6609) re-reads a declared policy the read does not show yet
- * until it does ({@link settleDeclaredMember}); still none after the
- * schedule, the declared policy is recorded. Every other read believes the
- * first answer and throws what the call threw, so an unreadable policy fails
- * the read rather than reading as "no policy".
- */
+/** Read the policy only when declared: Lambda can write one itself, which `--revert` would undo. */
 async function readPolicyMember(
   this: ECRProvider,
   repositoryName: string,
@@ -124,12 +90,10 @@ async function readPolicyMember(
     this.ownWriteRereadDelaysMs,
     () => warnUnsettledMember(this.logger, logicalId, REPOSITORY_TYPE, 'RepositoryPolicyText')
   );
-  // No read answered: fail the capture as the single read did.
   if (settled === 'failed' || settled === 'refused') throw firstError;
   return typeof settled === 'object' ? settled : undefined;
 }
 
-/** A sub-read's outcome, so the concurrent reads settle before any is judged. */
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
@@ -149,37 +113,13 @@ const READBACK_KEYS = [
   'Tags',
 ] as const;
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). RepositoryPolicyText is template-gated. */
 export function getDriftReadbackKeys(): string[] {
   return [...READBACK_KEYS];
 }
 
 /**
- * Read the AWS-current ECR repository configuration in CFn-property shape.
- *
- * `DescribeRepositories(filtered=[name])` first, for the configuration and the
- * ARN; then, CONCURRENTLY (so a deploy's post-write capture waits on the
- * slowest of them, not their sum), `GetLifecyclePolicy`, `GetRepositoryPolicy`
- * and `ListTagsForResource(arn)`.
- *
- * Surfaced keys: `RepositoryName`, `ImageTagMutability`,
- * `ImageTagMutabilityExclusionFilters` (when the repository has any, mapped
- * back to the CFn member names), `ImageScanningConfiguration`,
- * `EncryptionConfiguration`, `LifecyclePolicy` (when configured —
- * `LifecyclePolicyNotFoundException` omits the key), `RepositoryPolicyText`
- * (when the template declares one and it is set —
- * `RepositoryPolicyNotFoundException` omits the key; see
- * {@link readPolicyMember} for the post-write capture), and `Tags` (CDK's
- * `aws:*` auto-tags filtered out; `[]` when AWS reports no user tags).
- *
- * `EmptyOnDelete` is never read: a delete-time intent flag with no AWS-side
- * value, declared a drift-unknown path by the provider.
- *
- * Returns `RESOURCE_NOT_FOUND` when any read answers
- * `RepositoryNotFoundException` (the repository vanished between the reads
- * too), whichever read it came from — the reads run concurrently, so a
- * not-found wins over another read's throttle or denial; any other failure
- * of the three throws, the first in the order above.
+ * Reads run concurrently: a RepositoryNotFoundException from any of them wins over another's
+ * throttle or denial.
  */
 export async function readCurrentState(
   this: ECRProvider,
@@ -222,13 +162,6 @@ export async function readCurrentState(
     ScanOnPush: r.imageScanningConfiguration?.scanOnPush ?? false,
   };
   {
-    // Class 1 guard — `KmsKey` is only valid on `EncryptionType=KMS`.
-    // AWS rejects `KmsKey` (including the empty string) on AES256
-    // repositories, and `EncryptionConfiguration` is immutable so the
-    // round-trip path doesn't actually re-submit it; even so, we don't
-    // want to leak `KmsKey: ''` into observedProperties because the
-    // drift comparator would surface a false positive against any
-    // template that omits the field.
     const encType = r.encryptionConfiguration?.encryptionType ?? 'AES256';
     const enc: Record<string, unknown> = { EncryptionType: encType };
     if (encType === 'KMS' && r.encryptionConfiguration?.kmsKey) {
@@ -243,7 +176,6 @@ export async function readCurrentState(
       return (await client.send(new GetLifecyclePolicyCommand({ repositoryName: physicalId })))
         .lifecyclePolicyText;
     } catch (err) {
-      // "Not configured" omits the key; it is not repo-gone.
       if (err instanceof LifecyclePolicyNotFoundException) return undefined;
       throw err;
     }

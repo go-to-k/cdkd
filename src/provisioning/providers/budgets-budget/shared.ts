@@ -1,26 +1,14 @@
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { parseCfnTimestamp } from '../../../utils/cfn-timestamp.js';
 
-// ─── List reads (go-to-k/cdkd#3989) ─────────────────────────────────
-//
-// `reconcileNotifications` / `reconcileResourceTags` derive their DELETES from
-// the gap between the desired and the recorded list. Reading a present-but-
-// malformed value (or dropping a malformed entry) as empty therefore deleted
-// every notification (with its subscribers) / untagged every key the other
-// side holds: on a rollback or `drift --revert`, where the desired side is a
-// recorded bag, `NotificationsWithSubscribers: {}` stripped the budget of its
-// alerts. So `undefined` / `null` is ABSENT (an empty list), and anything else
-// that is not a list of well-formed entries is MALFORMED. A malformed DESIRED
-// side is refused before any call; a malformed RECORDED side is applied
-// ADD-only (see `update`).
+// Deletes come from list diffs, so a malformed list must never read as empty: refuse it if
+// desired, apply add-only if recorded.
 
 export type BudgetListKind = 'NotificationsWithSubscribers' | 'ResourceTags';
 type BudgetListSide = 'desired' | 'recorded';
 
 type BudgetListRead =
   | { kind: 'list'; items: Record<string, unknown>[] }
-  // `onlySecret`: well-shaped, and malformed ONLY because an identity member
-  // holds a dynamic reference or its mask.
   | { kind: 'malformed'; onlySecret: boolean };
 
 export const BUDGET_LIST_WHAT: Record<BudgetListKind, string> = {
@@ -38,19 +26,11 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-/** A finite number, or a string holding one (CFn coerces scalars). */
 function isThreshold(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value);
   return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value));
 }
 
-/**
- * `side` matters for identity members only. A DESIRED notification or
- * subscriber Address (or tag Key) holding a dynamic reference or its mask names
- * nothing Budgets holds, so it is malformed. A RECORDED one is what cdkd writes
- * for a value that came from a secret (cdkd keeps the reference in state): it
- * is read, and `removableRecorded` keeps it out of the delete set.
- */
 function isWellFormedBudgetEntry(
   kind: BudgetListKind,
   entry: unknown,
@@ -61,8 +41,6 @@ function isWellFormedBudgetEntry(
   const checkSecret = side === 'desired' && !ignoreSecrets;
   if (kind === 'ResourceTags') {
     if (!isNonEmptyString(entry['Key'])) return false;
-    // A `Value` keeps its existing coercion (a non-scalar sends `''`): only the
-    // Key decides what is untagged.
     return !(checkSecret && holdsSecretDerivedEntry(entry['Key']));
   }
   const notification = entry['Notification'];
@@ -90,7 +68,6 @@ function isWellFormedBudgetEntry(
   );
 }
 
-/** Read one list property; ABSENT (`undefined` / `null`) reads as the empty list. */
 export function readBudgetList(
   kind: BudgetListKind,
   value: unknown,
@@ -107,12 +84,6 @@ export function readBudgetList(
   };
 }
 
-/**
- * A recorded list minus every secret-derived identity: a notification whose
- * block holds one, a subscriber whose Address does, a tag whose Key does. The
- * reconciler would otherwise send a delete naming a literal `{{resolve:...}}`.
- * Dropping it only misses that one removal, the safe direction.
- */
 export function removableRecorded(
   kind: BudgetListKind,
   items: Record<string, unknown>[]
@@ -132,9 +103,6 @@ export function removableRecorded(
     );
 }
 
-// ─── Drift read-back (go-to-k/cdkd#5183) ────────────────────────────
-
-/** A finite number from a number or a numeric string; anything else is `undefined`. */
 export function finiteNumber(value: unknown): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
   if (typeof value === 'string' && value.trim() !== '') {
@@ -144,11 +112,6 @@ export function finiteNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-/**
- * A CFn `TimePeriod.Start` / `.End` as an ISO string, by the rules `toSdkDate`
- * sends it with (a date string, or an epoch in seconds or milliseconds, as a
- * number or a digit string). `undefined` when it does not parse.
- */
 export function isoDate(value: unknown): string | undefined {
   let date: Date;
   if (typeof value === 'number') date = new Date(value < 1e12 ? value * 1000 : value);
@@ -161,23 +124,13 @@ export function isoDate(value: unknown): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-/** A `Spend` with its `Amount` as a number; the input itself when nothing changes. */
 function canonicalSpend(spend: unknown): unknown {
   if (!isPlainRecord(spend)) return spend;
   const amount = finiteNumber(spend['Amount']);
   return amount === undefined || amount === spend['Amount'] ? spend : { ...spend, Amount: amount };
 }
 
-/**
- * One side of a budget drift comparison in the canonical form: amounts and
- * thresholds as numbers, `TimePeriod` dates as ISO strings, and an absent
- * `ThresholdType` as Budgets' default `PERCENTAGE`. Applied to BOTH sides, so
- * a template that spelled a value one way and a readback that returns it
- * another compare equal. Returns the input by identity when nothing applies.
- *
- * `side` is a drift comparison bag (the baseline or the readback), never a
- * desired bag bound for AWS, so it is not named like one.
- */
+/** Drift comparison bags only, never a desired bag bound for AWS. */
 export function canonicalizeBudgetDriftBag(side: Record<string, unknown>): Record<string, unknown> {
   let out = side;
   const budget = side['Budget'];
@@ -191,8 +144,6 @@ export function canonicalizeBudgetDriftBag(side: Record<string, unknown>): Recor
     set('BudgetLimit', canonicalSpend(budget['BudgetLimit']));
     const planned = budget['PlannedBudgetLimits'];
     if (isPlainRecord(planned)) {
-      // The keys are period start times; `Object.fromEntries` keeps any key,
-      // `__proto__` included, an own property.
       const entries = Object.entries(planned).map(([key, spend]) => [key, canonicalSpend(spend)]);
       if (entries.some(([key, spend]) => spend !== planned[key as string])) {
         set('PlannedBudgetLimits', Object.fromEntries(entries));
@@ -237,12 +188,6 @@ export function canonicalizeBudgetDriftBag(side: Record<string, unknown>): Recor
   return out;
 }
 
-/**
- * Whether a recorded budget declares the legacy filter shape (`CostFilters` /
- * `CostTypes`) and none of the current one (`FilterExpression` / `Metrics`).
- * `DescribeBudget` returns exactly one of the two shapes, chosen by
- * `ShowFilterExpression`; absent properties read as the current shape.
- */
 export function declaresLegacyFilterShape(
   properties: Record<string, unknown> | undefined
 ): boolean {
@@ -253,11 +198,6 @@ export function declaresLegacyFilterShape(
   return legacy && !current;
 }
 
-/**
- * The baseline minus each `Budget.PlannedBudgetLimits` key that the AWS side
- * lacks and whose period start (epoch seconds) is before `nowMs`; the input by
- * identity when nothing is dropped. See `canonicalizeDriftPair`.
- */
 export function dropElapsedPlannedLimits(
   baseline: Record<string, unknown>,
   aws: Record<string, unknown>,

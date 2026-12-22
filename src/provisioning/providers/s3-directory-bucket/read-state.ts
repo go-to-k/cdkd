@@ -22,14 +22,7 @@ import {
   CONFIGURATION_READ_ACTIONS,
 } from './configurations.js';
 
-/**
- * {@link readCurrentState}'s read. Every configuration read must succeed: a
- * value left out would read as REMOVED to `cdkd drift` (a directory bucket's
- * encryption is recorded even when undeclared, SSE-S3 being its default), so
- * `--accept` would record nothing and `--revert` would put it back. A
- * missing permission is therefore an error naming the action
- * ({@link CONFIGURATION_READ_ACTIONS}), like any other failure.
- */
+/** A failed read must throw: an omitted key reads as removed to `cdkd drift`. */
 export async function readState(
   this: S3DirectoryBucketProvider,
   physicalId: string
@@ -50,23 +43,13 @@ export async function readState(
     BucketName: physicalId,
   };
 
-  // Best-effort: directory bucket names always carry `--x-s3`. HeadBucket's
-  // `BucketLocationType` tells a Local Zone bucket (`SingleLocalZone`) from
-  // an Availability Zone one (`SingleAvailabilityZone`, go-to-k/cdkd#5317),
-  // so the comparator does not flag drift when state holds the same value.
   if (physicalId.endsWith('--x-s3')) {
     result['DataRedundancy'] =
       locationType === 'LocalZone' ? 'SingleLocalZone' : 'SingleAvailabilityZone';
   }
 
-  // Tags via S3 Control ListTagsForResource (always-emit per
-  // docs/provider-rules.md#readcurrentstate-for-drift-detection; an untagged bucket returns an empty
-  // list, not an error, and the comparator's "key absent in state never
-  // drifts" rule keeps pre-Tags-support stacks quiet).
   result['Tags'] = await this.readTags(physicalId);
 
-  // go-to-k/cdkd#2762, always emitted: an unset configuration reads as its
-  // empty form (`[]` rules / items), which `update()` treats as "none".
   const reads: Array<[string, () => Promise<unknown>]> = [
     ['BucketEncryption', () => this.readEncryption(physicalId)],
     ['LifecycleConfiguration', () => this.readLifecycle(physicalId)],
@@ -78,9 +61,8 @@ export async function readState(
       read().catch((error: unknown) => {
         const name = (error as { name?: unknown } | undefined)?.name;
         if (name === 'AccessDenied' || name === 'AccessDeniedException') {
-          // A plain Error, not a ProvisioningError: the engine's unsettled
-          // convergence passes a ProvisioningError through as its own
-          // refusal, and wraps anything else with its context.
+          // Must be a plain Error: unsettled convergence passes a ProvisioningError through
+          // without adding its context.
           throw new Error(
             `Reading ${key} of an S3 Express directory bucket needs ` +
               `${CONFIGURATION_READ_ACTIONS[key]}: grant it to read the bucket back`,
@@ -174,13 +156,6 @@ export async function readTags(
   return normalizeAwsTagsToCfn(resp.Tags);
 }
 
-/**
- * Adopt an existing S3 Express Directory Bucket into cdkd state.
- *
- * Lookup order:
- *  1. `--resource <id>=<name>` override or `Properties.BucketName` →
- *     verify via `HeadBucket`.
- */
 export async function importImpl(
   this: S3DirectoryBucketProvider,
   input: ResourceImportInput
@@ -197,10 +172,7 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // DescribeStackResources or the template's physical-name property; a
-  // directory bucket reaching here needs an explicit `--resource` override.
+  // No tag walk: AWS rejects `aws:`-prefixed tag writes, so `aws:cdk:path` never exists on a
+  // resource.
   return null;
 }

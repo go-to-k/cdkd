@@ -58,19 +58,6 @@ export function parseVolume(
     return { name, kind: 'docker', dockerVolumeConfig: cfg };
   }
 
-  // Host bind mount (or anonymous when SourcePath unset).
-  // SourcePath may be a flat string OR a CFn intrinsic (`Fn::Sub` /
-  // `Fn::Join` / `Ref`) — CDK emits the intrinsic shape when the user
-  // builds the path via `cdk.Fn.sub(...)` / `cdk.Fn.join(...)` (verified
-  // via real `cdk synth` against `new ecs.Ec2TaskDefinition({ volumes:
-  // [{ name, host: { sourcePath: cdk.Fn.sub('...') } }] })`). When state
-  // + pseudo parameters are available (`--from-state` flow on
-  // `cdkd local run-task` already populates the context for env / secret
-  // / image resolution), we substitute the intrinsic in place via the
-  // same `substituteAgainstState` helper. Unresolvable intrinsics
-  // hard-error — a Host bind mount with a missing path is not safe to
-  // proxy as an anonymous volume (the container would silently see an
-  // empty mount instead of the data it expects). Closes Gap 6 of #286.
   const host = v['Host'];
   if (host && typeof host === 'object') {
     const rawSourcePath = (host as Record<string, unknown>)['SourcePath'];
@@ -83,20 +70,6 @@ export function parseVolume(
   return { name, kind: 'host' };
 }
 
-/**
- * Resolve a volume `Host.SourcePath` value to a flat host-path string.
- * Handles flat strings (pre-PR behavior) and the CFn intrinsic shapes
- * (`Fn::Sub` / `Fn::Join` / `Ref` / `Fn::GetAtt`) that CDK emits when
- * the user builds the path via `cdk.Fn.sub(...)` / `cdk.Fn.join(...)`.
- * Returns `undefined` when the field is absent or empty (anonymous
- * volume — the legacy path); throws `EcsTaskResolutionError` when the
- * intrinsic cannot be resolved against the supplied context.
- *
- * The hard-error on unresolvable intrinsics matches the upstream
- * pre-Gap-6 behavior (which silently dropped the SourcePath and produced
- * an anonymous volume) only on the failure mode — but now with a precise
- * actionable message instead of mysteriously empty mounts at runtime.
- */
 function resolveVolumeSourcePath(
   raw: unknown,
   volumeName: string,
@@ -117,11 +90,8 @@ function resolveVolumeSourcePath(
         `Pass --from-state to substitute it against the deployed state + AWS pseudo parameters.`
     );
   }
-  // The path goes on the `docker run` argv as `-v <path>:<containerPath>`,
-  // so a secret read from state is refused as an argv element is
-  // (go-to-k/cdkd#6330).
-  // cdk-local's rule too (go-to-k/cdkd#8431): a custom resource attribute or a
-  // nested stack output may be a secret, and a path is never a secret's ARN.
+  // The path goes on the `docker run` argv, so secret or possibly-secret state values must be
+  // refused.
   const secret =
     secretValueRead(raw, subContext.resources) ?? secretCapableRead(raw, subContext.resources);
   if (secret !== undefined) {
@@ -140,11 +110,6 @@ function resolveVolumeSourcePath(
   );
 }
 
-/**
- * Verify that a directory referenced by a docker-volume `Host.SourcePath`
- * actually exists. Surfaced as a warning rather than a hard error so
- * users can bind-mount future-created paths.
- */
 export function checkVolumeHostPath(hostPath: string): boolean {
   try {
     return existsSync(hostPath) && statSync(hostPath).isDirectory();

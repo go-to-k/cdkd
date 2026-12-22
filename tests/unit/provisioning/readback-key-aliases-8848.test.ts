@@ -30,6 +30,8 @@ import {
 import { revertWriteOnlyResendNames } from '../../../src/cli/commands/drift/revert-write-only.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
+import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
+import { withOffTemplateEchoesMasked } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { redactForState } from '../../../src/deployment/secret-redaction.js';
 import { updateWithConflictResend } from '../../../src/provisioning/cloud-control/update-conflict-resend.js';
 import { readCurrentState as ccRead } from '../../../src/provisioning/cloud-control/read.js';
@@ -125,6 +127,21 @@ describe('a record an older cdkd wrote', () => {
     const state = { version: STATE_SCHEMA_VERSION_CURRENT, resources: { Fh: old() } };
     const loaded = backend(state).parseStateBody(JSON.stringify(state), 'S');
     expect(loaded.resources['Fh']!.observedProperties).toEqual({ [LEGACY]: block('a/') });
+  });
+
+  it('is loaded so as an orphan and as a superseded copy too', () => {
+    const state = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      resources: {},
+      orphans: [{ logicalId: 'Fh', state: old() }],
+      supersededResources: [{ logicalId: 'Fh', state: old() }, null],
+    };
+    const loaded = backend(state).parseStateBody(JSON.stringify(state), 'S');
+    const [orphan] = loaded.orphans!;
+    const [superseded] = loaded.supersededResources!;
+    for (const entry of [orphan!, superseded!]) {
+      expect(entry.state.observedProperties).toEqual({ [LEGACY]: block('a/') });
+    }
   });
 
   it('is restored from a journal with it under the declared key', async () => {
@@ -249,6 +266,49 @@ describe('every writer of a snapshot, after the secret was rotated', () => {
   });
 });
 
+describe('a template that switches the spelling', () => {
+  const without = (key: string): Bag => {
+    const { Prefix: _removed, ...rest } = block('');
+    return { [key]: rest };
+  };
+
+  it.each([
+    [LEGACY, EXTENDED],
+    [EXTENDED, LEGACY],
+  ])('and drops a secret member AWS keeps, %s to %s', (from, to) => {
+    const observed = { [to]: block(OLD_SECRET) };
+    const out = withOffTemplateEchoesMasked(
+      record(without(to), { observedProperties: observed }),
+      { readback: observed },
+      new Set(),
+      [{ properties: { [from]: block(REFERENCE) } }]
+    );
+    expect(JSON.stringify(out)).not.toContain(OLD_SECRET);
+    expect(out.observedMaskedLeaves).toEqual([[to, 'Prefix']]);
+  });
+
+  it.each([
+    [LEGACY, EXTENDED],
+    [EXTENDED, LEGACY],
+  ])('is rolled back with the NoEcho value AWS holds, %s from %s', async (restored, current) => {
+    const baseline = record({ [restored]: block('***') }, { noEchoLeaves: [[restored, 'Prefix']] });
+    const { desired } = await substituteMarkedNoEchoLeaves({
+      desired: structuredClone(baseline.properties!),
+      baseline,
+      live: record({ [current]: block('***') }, { noEchoLeaves: [[current, 'Prefix']] }),
+      logicalId: 'Fh',
+      ctx: {
+        region: 'us-east-1',
+        providerRegistry: { getProviderFor: () => ({ provider: provider() }) },
+      } as never,
+      secrets: new Map(),
+      routedVia: ['sdk'],
+      stackName: 'S',
+    });
+    expect((desired![restored] as Bag)['Prefix']).toBe(OLD_SECRET);
+  });
+});
+
 describe('a revert sends the block as the service updates it', () => {
   const live = { [LEGACY]: { ...block('x/'), FileExtension: '.oob', S3BackupMode: 'Disabled' } };
 
@@ -297,8 +357,8 @@ describe('a revert sends the block as the service updates it', () => {
   });
 });
 
-it('an import records no rotated secret', async () => {
-  const resources = { Fh: record(template(REFERENCE)) };
+/** A plain import's capture over `resources`, of which it rebuilt `imported`. */
+async function importCapture(resources: Record<string, ResourceState>, imported: string[]) {
   await captureObservedForImportedResources(
     {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -311,9 +371,29 @@ it('an import records no rotated secret', async () => {
     { getProviderFor: () => ({ provider: provider(), provisionedBy: 'sdk' }) } as never,
     { debug: () => {}, info: () => {}, warn: () => {} } as never,
     new ObservedBaselineRefusals(new Set()),
-    new Set(['Fh']),
+    new Set(imported),
     'reconcile-with-aws'
   );
+}
+
+it('an import records no rotated secret', async () => {
+  const resources = { Fh: record(template(REFERENCE)) };
+  await importCapture(resources, ['Fh']);
   expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
   expect(prefixOf(resources.Fh.observedProperties)).toBe(REFERENCE);
+});
+
+it('an import of another resource keeps a kept value of a removed secret masked', async () => {
+  const { Prefix: _removed, ...rest } = block('');
+  const kept = record(
+    { [EXTENDED]: rest },
+    {
+      observedProperties: { [EXTENDED]: block('***') },
+      observedMaskedLeaves: [[EXTENDED, 'Prefix']],
+    }
+  );
+  const resources = { Fh: kept };
+  await importCapture(resources, []);
+  expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  expect(resources.Fh.observedMaskedLeaves).toEqual([[EXTENDED, 'Prefix']]);
 });

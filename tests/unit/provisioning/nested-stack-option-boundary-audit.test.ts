@@ -9,12 +9,9 @@
  * came to match a child resource that merely shared a logical id, skipping the
  * child's stateful guard.
  *
- * The remedy was a comment at the spread site enumerating which members name a
- * stack (or a resource in one) and why each is safe. That enumeration went
- * through three hand-written revisions in one review — "two members", then
- * four — and nothing watched it, so a FIFTH member would silently re-open the
- * question. `.claude/skills/work-issues/references/implement.md`: a list that
- * must stay in sync with the repo is a test, not a sentence.
+ * AUDITED_MEMBERS records which members name a stack (or a resource in one) and
+ * why each is safe. `.claude/skills/work-issues/references/implement.md`: a list
+ * that must stay in sync with the repo is a test, not a sentence.
  *
  * This is deliberately a MEMBERSHIP fence, not a semantic one. It cannot decide
  * whether a new option names a stack — that is the judgment the audit exists to
@@ -37,29 +34,32 @@ const NESTED_STACK_PROVIDER_PATH = join(
   REPO_ROOT,
   'src/provisioning/providers/nested-stack-provider.ts'
 );
+/** The spread that hands the parent's options bag to the child engine. */
+const BOUNDARY_SPREAD = '\n      ...(parentCtx.options ?? {}),\n';
 /**
- * The ONE file of the provider family (the provider and its companion
- * directory, go-to-k/cdkd#5835) that holds the spread site, found by its
- * marker rather than by name so a later move keeps the fence on it. Exactly
- * one: a second copy of the marker would leave which one the case reads to
- * file order.
+ * The members set after the spread, in the ONE file of the provider family (the
+ * provider and its companion directory) that holds it, found by the spread
+ * itself so a later move keeps the fence on it.
  */
-const BOUNDARY_MARKER = '// THIS SPREAD IS THE PARENT→CHILD OPTION BOUNDARY.';
-const NESTED_STACK_PROVIDER = ((): string => {
+const OVERWRITTEN_AFTER_SPREAD = ((): string[] => {
   const holders = [NESTED_STACK_PROVIDER_PATH, ...companionFiles(NESTED_STACK_PROVIDER_PATH)]
-    .map((file) => readFileSync(file, 'utf8'))
-    .filter((src) => src.includes(BOUNDARY_MARKER));
-  if (holders.length !== 1) {
+    .map((file) => readFileSync(file, 'utf8').split(BOUNDARY_SPREAD))
+    .filter((parts) => parts.length > 1);
+  if (holders.length !== 1 || holders[0]!.length !== 2) {
     throw new Error(
-      `expected exactly one nested-stack provider file holding the boundary marker, found ${holders.length}`
+      `expected exactly one parent→child options spread, found it in ${holders.length} file(s)`
     );
   }
-  return holders[0]!;
+  const rest = holders[0]![1]!;
+  const end = rest.indexOf('\n    },');
+  if (end === -1) throw new Error('the child options literal does not close after the spread');
+  return [...rest.slice(0, end).matchAll(/^ {6}(?:(\w+)[:,]|\.\.\..*&& \{ (\w+)(?:: [^{}]*)? \}\),)/gm)].map(
+    (m) => (m[1] ?? m[2])!
+  );
 })();
 
 /**
- * Every `DeployEngineOptions` member, as of the audit recorded at the spread
- * site. A member NOT in this list is unreviewed against the parent→child
+ * Every `DeployEngineOptions` member, with its audit verdict. A member NOT in this list is unreviewed against the parent→child
  * boundary — that is the whole signal.
  */
 const AUDITED_MEMBERS = [
@@ -273,7 +273,7 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
       'a new DeployEngineOptions member is not in the audit. It is spread into every ' +
         'nested child engine by NestedStackProvider.runChildDeploy, so decide whether it ' +
         'names a stack (or a resource in one) and therefore needs scoping — then add it ' +
-        'here and, if it does, to the comment at that spread site.'
+        'here with its verdict.'
     ).toEqual([]);
   });
 
@@ -284,40 +284,37 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
     const vanished = AUDITED_MEMBERS.filter((m) => !declared.includes(m));
     expect(
       vanished,
-      'the audit names DeployEngineOptions members that no longer exist — remove them here ' +
-        'and from the comment at the nested-stack spread site'
+      'the audit names DeployEngineOptions members that no longer exist — remove them here'
     ).toEqual([]);
   });
 
-  it('the spread site still names the four stack-naming members', () => {
-    // The audit's verdict lives in prose; this pins that the prose still names
-    // each member it claims to have walked, so deleting one from the comment
-    // fails rather than quietly narrowing the claim.
-    //
-    // Scoped to the COMMENT, not the file. `parentStackInfo` also appears as
-    // real code a few lines below the spread, so a whole-file `toContain` could
-    // not tell "the comment names it" from "the code mentions it" — deleting it
-    // from the comment left this case green.
-    const commentStart = NESTED_STACK_PROVIDER.indexOf(BOUNDARY_MARKER);
-    expect(commentStart, 'the parent→child boundary comment was not found').toBeGreaterThan(-1);
-    const commentEnd = NESTED_STACK_PROVIDER.indexOf(
-      '...(parentCtx.options ?? {}),',
-      commentStart
-    );
-    expect(commentEnd, 'the boundary comment no longer precedes the options spread').toBeGreaterThan(
-      commentStart
-    );
-    const comment = NESTED_STACK_PROVIDER.slice(commentStart, commentEnd);
-    for (const member of [
-      'recreateTargets',
-      'onCurrentStateLoaded',
+  it('the spread site overwrites exactly the members the audit says it does', () => {
+    // A member dropped from here is inherited from the parent; one added is no
+    // longer. Either changes a verdict in AUDITED_MEMBERS.
+    expect(OVERWRITTEN_AFTER_SPREAD).toEqual([
+      'parameters',
+      'onDestructivePlan',
+      'inheritedSecrets',
+      'inheritedPhysicalNameCopies',
+      'inheritedReferenceProvenance',
+      'passedParameterClasses',
+      'passedNoEchoParameters',
+      'inheritedProducerRegions',
+      'stackTags',
+      'onApprovalSettled',
       'parentStackInfo',
-      'eventRecorder',
-    ]) {
-      expect(
-        comment,
-        `the parent→child boundary comment no longer names \`${member}\``
-      ).toContain(member);
+    ]);
+  });
+
+  it('every inherited member the audit calls self-scoped carries the stack name to scope by', () => {
+    const body = interfaceBody();
+    for (const member of ['recreateTargets', 'pinCcApi', 'replaceResources']) {
+      const start = body.indexOf(`\n  ${member}?: {`);
+      expect(start, `${member} is no longer an object member`).toBeGreaterThan(-1);
+      expect(body.slice(start, body.indexOf('\n  };', start)), member).toMatch(/\n {4}stackName: string;/);
+    }
+    for (const member of ['onCurrentStateLoaded', 'onFirstDeployLeftNoRecord']) {
+      expect(body, member).toMatch(new RegExp(`\\n  ${member}\\?: \\(\\s*stackName: string`));
     }
   });
 });

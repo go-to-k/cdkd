@@ -50,39 +50,8 @@ import {
 } from './instance-update-guards.js';
 
 /**
- * Map the CFn `AWS::EC2::Instance.BlockDeviceMappings` list onto
- * RunInstances' `BlockDeviceMappings` input. Every member CFn's schema
- * declares is mapped (issue #5445: only DeviceName and
- * Ebs.{VolumeSize,VolumeType,DeleteOnTermination} used to reach AWS, so a
- * volume declared `Encrypted` / with a `KmsKeyId` was created unencrypted
- * unless the account default said otherwise):
- *
- * - `Ebs.{DeleteOnTermination,Encrypted,Iops,KmsKeyId,SnapshotId,
- *   Throughput,VolumeSize,VolumeType}` -- CFn's `Ebs` definition is closed
- *   (`additionalProperties: false`); `Throughput` joined it in the
- *   2026-12-05 schema refresh (go-to-k/cdkd#7766).
- * - `VirtualName` -- instance-store mappings (`ephemeralN`).
- * - `NoDevice` -- an empty object `{}` in CFn; the SDK member is a string
- *   whose presence suppresses the AMI's mapping, so any present value maps
- *   to `""`.
- *
- * Booleans and integers may arrive stringly typed from an
- * intrinsic-resolved value, so they are coerced at the wire boundary.
- * A declared `DeleteOnTermination` that reads as neither boolean is refused
- * (a warning on a state-record replay, which keeps the default;
- * go-to-k/cdkd#7905). `DeleteOnTermination` keeps its pre-#5445 default of
- * `true` when absent:
- * this builder serves the launch only. An update never sends a default for
- * the omitted member (go-to-k/cdkd#7905, `planDeleteOnTerminationFlips`).
- * An `Encrypted` that is present but reads as neither boolean (`"True"`,
- * `"1"`, a masked value) is refused rather than omitted: omitting it would
- * launch the volume under the account default, the very drop #5445 fixed.
- *
- * `Iops` is sent whatever the `VolumeType`, as CloudFormation does: a
- * CloudFormation create with `gp2` + `Iops` fails with EC2's "The parameter
- * iops is not supported for gp2 volumes" (measured for #5445), so cdkd
- * surfaces the same rejection rather than dropping the value. `Throughput`
- * is sent the same way.
+ * Launch only: `DeleteOnTermination` defaults to true here; an update must never send that
+ * default.
  */
 export function buildBlockDeviceMappings(
   this: EC2Provider,
@@ -106,9 +75,6 @@ export function buildBlockDeviceMappings(
       result.NoDevice = '';
     }
     if (ebs) {
-      // go-to-k/cdkd#7905: a declared DeleteOnTermination that reads as
-      // neither boolean ('0', 'no') is refused rather than launched as `true`.
-      // A state-record replay (`onUnreadable`) warns and keeps the default.
       const rawDot = ebs['DeleteOnTermination'];
       const dot = coerceCfnBoolean(rawDot);
       if (dot === undefined && rawDot != null) {
@@ -132,8 +98,7 @@ export function buildBlockDeviceMappings(
       const rawEncrypted = ebs['Encrypted'];
       const encrypted = coerceCfnBoolean(rawEncrypted);
       if (encrypted === undefined && rawEncrypted !== undefined && rawEncrypted !== null) {
-        // The value is not echoed: it is unreadable by construction and may
-        // be a masked or resolved value the user did not mean to print.
+        // Do not echo the value: it may be a masked or resolved secret.
         throw new ProvisioningError(
           `EC2 Instance ${logicalId}: BlockDeviceMappings[${index}].Ebs.Encrypted is a ${typeof rawEncrypted} that is neither true nor false. ` +
             `Set it to true or false (or the strings "true" / "false"); cdkd refuses to create the volume without the declared encryption setting.`,
@@ -153,29 +118,15 @@ export function buildBlockDeviceMappings(
   });
 }
 
-/**
- * Build the RunInstances `Monitoring` shape from the CFn `Monitoring`
- * boolean. AWS expects `{ Enabled: boolean }`; CFn carries a flat boolean.
- * Returns `undefined` when the prop is absent so the field is omitted.
- */
 export function buildRunInstancesMonitoring(
   this: EC2Provider,
   properties: Record<string, unknown>
 ): { Enabled: boolean } | undefined {
-  // `coerceCfnBoolean`: the reading the launch's refusal accepts (#7946).
   const enabled = coerceCfnBoolean(properties['Monitoring']);
   if (enabled === undefined) return undefined;
   return { Enabled: enabled };
 }
 
-/**
- * Build the RunInstances `MetadataOptions` shape from the CFn
- * `MetadataOptions` object. CFn and the SDK share field names
- * (HttpTokens / HttpEndpoint / HttpPutResponseHopLimit / HttpProtocolIpv6 /
- * InstanceMetadataTags). `HttpPutResponseHopLimit` is numeric — CFn may
- * carry it as a string, so coerce at the wire boundary. Only emits keys the
- * template actually set so AWS keeps its defaults for the rest.
- */
 export function buildMetadataOptions(
   this: EC2Provider,
   properties: Record<string, unknown>
@@ -200,26 +151,9 @@ export function buildMetadataOptions(
   if (hopLimit !== undefined && hopLimit !== null) {
     result.HttpPutResponseHopLimit = Number(hopLimit);
   }
-  // Omit the whole block if the template set MetadataOptions: {} with no
-  // recognized keys — there is nothing to send to AWS.
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-/**
- * Map the CFn `AWS::EC2::Instance.AvailabilityZone` property onto the
- * RunInstances `Placement.AvailabilityZone` input (issue #1276).
- *
- * Returns undefined when the property is absent so the input key is
- * omitted entirely -- an empty `Placement: {}` would be a pointless
- * shape change on every instance that does not set the property.
- *
- * go-to-k/cdkd#5630 adds the top-level CFn `Tenancy` and
- * `PlacementGroupName` (`Placement.Tenancy` / `.GroupName`); a malformed
- * one is refused by `buildLaunchOnlyInstanceOptions` before this runs.
- * The final slice adds the Dedicated Host members `Affinity`, `HostId` and
- * `HostResourceGroupArn` (`Placement.Affinity` / `.HostId` /
- * `.HostResourceGroupArn`, the same names), refused there too.
- */
 export function buildPlacement(
   this: EC2Provider,
   properties: Record<string, unknown>
@@ -227,8 +161,6 @@ export function buildPlacement(
   const out: Placement = {};
   const az = properties['AvailabilityZone'];
   if (typeof az === 'string' && az !== '') out.AvailabilityZone = az;
-  // go-to-k/cdkd#7768: the zone by its id. A malformed one, or one beside
-  // AvailabilityZone, is refused by `buildLaunchOnlyInstanceOptions`.
   const azId = properties['AvailabilityZoneId'];
   if (typeof azId === 'string' && azId !== '') out.AvailabilityZoneId = azId;
   const tenancy = properties['Tenancy'];
@@ -244,15 +176,6 @@ export function buildPlacement(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-/**
- * Map the CFn `AWS::EC2::Instance.NetworkInterfaces` list onto
- * RunInstances' `NetworkInterfaces` input (issue #1281). Every CFn
- * sub-field is mapped (dropping a sub-field silently would be the #1225
- * bug class one level down): the two casing/shape divergences are
- * `GroupSet` -> `Groups` and CFn's stringly-typed numerics
- * (`DeviceIndex`, `Ipv6AddressCount`, `SecondaryPrivateIpAddressCount`
- * arrive as strings from CDK) -> numbers.
- */
 export function buildNetworkInterfaces(
   this: EC2Provider,
   properties: Record<string, unknown>
@@ -291,14 +214,6 @@ export function buildNetworkInterfaces(
   });
 }
 
-/**
- * Map a CFn `NetworkInterfaces[].EnaSrdSpecification` (ENA Express) onto
- * the RunInstances `EnaSrdSpecificationRequest` (issue #5445: it used to be
- * dropped on create). Field names match; the booleans are coerced. Returns
- * undefined when the block is absent or sets nothing (`{}` is CloudFormation
- * parity, measured; an unreadable value is refused first,
- * `enaSrdSpecificationRefusal`).
- */
 export function buildEnaSrdSpecification(
   this: EC2Provider,
   raw: unknown
@@ -316,10 +231,6 @@ export function buildEnaSrdSpecification(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-/**
- * CFn numerics are stringly typed on the wire ("0", not 0); RunInstances
- * wants numbers. Tolerate both, return undefined for anything else.
- */
 export function coerceNumber(this: EC2Provider, value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
@@ -328,15 +239,6 @@ export function coerceNumber(this: EC2Provider, value: unknown): number | undefi
   return undefined;
 }
 
-/**
- * Build the RunInstances `CreditSpecification` shape from the CFn
- * `CreditSpecification` object. CFn uses `CPUCredits` (capital CPU, the
- * canonical CDK `CfnInstance` emission); accept the SDK-style `CpuCredits`
- * too for hand-authored templates. Returns `undefined` when absent / empty:
- * `CreditSpecification: {}` launches with the family's default credit option,
- * as under CloudFormation (go-to-k/cdkd#7946, measured; a malformed value is
- * refused first by `creditSpecificationRefusal`).
- */
 export function buildCreditSpecification(
   this: EC2Provider,
   properties: Record<string, unknown>
@@ -346,11 +248,6 @@ export function buildCreditSpecification(
   return { CpuCredits: cpuCredits };
 }
 
-/**
- * Extract the CpuCredits string from a CFn `CreditSpecification` object,
- * tolerating both the canonical `CPUCredits` key and the SDK-style
- * `CpuCredits` key. Shared by create() and update().
- */
 export function readCpuCredits(this: EC2Provider, spec: unknown): string | undefined {
   if (!spec || typeof spec !== 'object') return undefined;
   const obj = spec as Record<string, unknown>;
@@ -359,26 +256,8 @@ export function readCpuCredits(this: EC2Provider, spec: unknown): string | undef
 }
 
 /**
- * go-to-k/cdkd#5630: the launch-only RunInstances inputs. `CpuOptions` and
- * `HibernationOptions` are create-only (a change replaces the instance via
- * the schema's `createOnlyProperties`); `InstanceInitiatedShutdownBehavior`
- * also changes in place (`planInstanceMemberUpdates`); `PrivateIpAddress`
- * is create-only too. The same refusal also covers `Tenancy` /
- * `PlacementGroupName` (sent by `buildPlacement`), `SourceDestCheck` (set
- * after the launch) and `PropagateTagsToVolumeOnCreation`. `Ipv6AddressCount`
- * / `Ipv6Addresses` are create-only; `PrivateDnsNameOptions` also changes in
- * place; `AdditionalInfo` is reserved by EC2, which refuses the launch
- * (`InvalidParameterValue: Bad property set`, measured), as it fails a
- * CloudFormation stack. `LaunchTemplate` is create-only; a malformed
- * `Volumes` (attached after the launch) is refused here too. `EnclaveOptions`
- * is create-only; `KernelId` / `RamdiskId` also change in place with a stop
- * and a start (`planInstanceMemberUpdates`), as do `Affinity` / `HostId`,
- * whose malformed values (and `HostResourceGroupArn`'s) are refused here for
- * `buildPlacement`. Member names
- * match on both sides. A malformed value is refused before RunInstances, on a
- * rollback replay too: RunInstances rejects it every time, so the replay
- * could not succeed, and dropping it would launch an instance with CPU,
- * hibernation or shutdown settings the record never declared.
+ * Refuse malformed values on rollback replay too: dropping one launches an instance the record
+ * never declared.
  */
 export function buildLaunchOnlyInstanceOptions(
   this: EC2Provider,
@@ -407,52 +286,31 @@ export function buildLaunchOnlyInstanceOptions(
     configIntegerRefusal(cpu, 'ThreadsPerCore', `${resourceType} CpuOptions`, 1) ??
     configBooleanRefusal(hibernation, 'Configured', `${resourceType} HibernationOptions`) ??
     configStringRefusal(properties, 'InstanceInitiatedShutdownBehavior', '', resourceType) ??
-    // go-to-k/cdkd#5630: dropping one of these would launch an instance
-    // with a tenancy, placement group, address, source/destination check or
-    // volume tags the template never declared.
     configStringRefusal(properties, 'Tenancy', '', resourceType) ??
     configStringRefusal(properties, 'PlacementGroupName', '', resourceType) ??
     configStringRefusal(properties, 'PrivateIpAddress', '', resourceType) ??
     configBooleanRefusal(properties, 'SourceDestCheck', resourceType) ??
     configBooleanRefusal(properties, 'PropagateTagsToVolumeOnCreation', resourceType) ??
-    // go-to-k/cdkd#5630: an address count, addresses, hostname options or
-    // the reserved AdditionalInfo the launch would otherwise silently lose.
     configStringRefusal(properties, 'AdditionalInfo', '', resourceType) ??
     configIntegerRefusal(properties, 'Ipv6AddressCount', resourceType, 0) ??
     instanceIpv6AddressesRefusal(properties['Ipv6Addresses'], resourceType) ??
     privateDnsNameOptionsRefusal(properties['PrivateDnsNameOptions'], resourceType) ??
-    // go-to-k/cdkd#5630: a launch template the launch would otherwise drop,
-    // and volumes the create would otherwise not attach.
     instanceLaunchTemplateRefusal(properties['LaunchTemplate'], resourceType) ??
     instanceVolumesRefusal(properties['Volumes'], resourceType) ??
-    // go-to-k/cdkd#5630: a license configuration the launch would otherwise
-    // drop, an association the create would otherwise not make, and the two
-    // association shapes AWS refuses every time (CloudFormation fails them
-    // before RunInstances, measured).
     instanceLicenseSpecificationsRefusal(properties['LicenseSpecifications'], resourceType) ??
     instanceSsmAssociationsRefusal(properties['SsmAssociations'], resourceType) ??
     ssmAssociationsAwsRefusal(properties, resourceType) ??
-    // go-to-k/cdkd#5630: Dedicated Host placement, a PV kernel / RAM disk and
-    // Nitro Enclaves the launch would otherwise silently drop.
     instanceIdMemberRefusal(properties, 'Affinity', resourceType) ??
     instanceIdMemberRefusal(properties, 'HostId', resourceType) ??
     instanceIdMemberRefusal(properties, 'HostResourceGroupArn', resourceType) ??
     instanceIdMemberRefusal(properties, 'KernelId', resourceType) ??
     instanceIdMemberRefusal(properties, 'RamdiskId', resourceType) ??
     enclaveOptionsRefusal(properties['EnclaveOptions'], resourceType) ??
-    // go-to-k/cdkd#7768: a zone id the launch would otherwise drop, and the
-    // name + id pair AWS refuses every time.
     instanceIdMemberRefusal(properties, 'AvailabilityZoneId', resourceType) ??
     instanceZoneNameAndIdRefusal(properties, resourceType) ??
-    // go-to-k/cdkd#7946: a credit option the launch would otherwise drop
-    // (`CreditSpecification: {}` is accepted: CloudFormation parity).
     creditSpecificationRefusal(properties['CreditSpecification'], resourceType) ??
-    // go-to-k/cdkd#7946: monitoring and ENA Express values the launch would
-    // otherwise drop (CloudFormation fails both, measured).
     configBooleanRefusal(properties, 'Monitoring', resourceType) ??
     enaSrdSpecificationRefusal(properties['NetworkInterfaces'], resourceType) ??
-    // go-to-k/cdkd#8016: termination protection, EBS optimization and the
-    // network-interface flags the launch would otherwise drop.
     configBooleanRefusal(properties, 'DisableApiTermination', resourceType) ??
     configBooleanRefusal(properties, 'EbsOptimized', resourceType) ??
     networkInterfaceBooleansRefusal(properties['NetworkInterfaces'], resourceType);
@@ -512,7 +370,6 @@ export function buildLaunchOnlyInstanceOptions(
   return out;
 }
 
-/** The {@link EC2Provider} methods this module defines. */
 export const instanceBuildMethods = {
   buildBlockDeviceMappings,
   buildRunInstancesMonitoring,

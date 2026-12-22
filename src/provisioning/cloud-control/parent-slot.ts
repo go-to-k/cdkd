@@ -6,43 +6,19 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 
 /**
- * go-to-k/cdkd#8076: Cloud Control types whose AWS object is the ONE slot of a
- * parent, keyed by an identifier that also names the value in it. A
- * replacement creates the new record under a NEW identifier that overwrites
- * the same slot, so the old record's identifier names a value the slot no
- * longer holds, yet Cloud Control still answers a read of it (both types,
- * measured). So for these types the record exists only while the slot holds
- * its value:
- *
- * - the rollback's survivor probe reports an old record whose slot moved on
- *   as gone (`CloudControlProvider.parentSlotMoved`), so it is re-created,
- *   which writes its value back, instead of re-adopted with the slot left on
- *   the new value (then emptied by the new record's delete);
- * - the delete leaves a slot holding another value: the VPC DHCP
- *   association's delete puts the VPC on `default` whatever it is on
- *   (measured). The WAFv2 handler's delete was measured to check the slot
- *   itself; cdkd checks it too, so the guarantee does not rest on a handler.
- *
- * Only these types pay the extra read; every other type sends nothing more.
- * `scripts/parent-slot-classification.ts` classifies the population: every
- * `overwrites-slot` row there needs an entry here, and the reverse.
+ * One-slot-per-parent types: a replacement overwrites the slot, yet the old id still reads. Check
+ * the slot before probe or delete.
  */
 export interface ParentSlotType {
-  /** The parent, in a log line ("VPC"). */
   readonly parent: string;
-  /** What the slot holds, in a log line ("DHCP options set"). */
   readonly value: string;
-  /** The IAM action the slot read needs. */
   readonly permission: string;
-  /** The parent id and the value this record puts in the slot, from its identifier. */
   split(physicalId: string): { parent: string; value: string } | undefined;
-  /** What the parent's slot holds now (`undefined`: nothing); `PARENT_GONE` when the parent is gone. */
   read(region: string, parent: string): Promise<string | undefined | typeof PARENT_GONE>;
 }
 
 export const PARENT_GONE = Symbol('parent-gone');
 
-/** The two `|`-joined parts of an identifier, the parent being the one `isParent` picks. */
 function splitPair(
   physicalId: string,
   isParent: (part: string) => boolean
@@ -67,7 +43,6 @@ const vpcDhcpOptions: ParentSlotType = {
       const out = await ec2.send(new DescribeVpcsCommand({ VpcIds: [vpcId] }));
       const vpc = out.Vpcs?.find((v) => v.VpcId === vpcId);
       if (vpc === undefined) return PARENT_GONE;
-      // A VPC on no options set reports `default`.
       return vpc.DhcpOptionsId ?? 'default';
     } catch (error) {
       if ((error as { name?: string })?.name === 'InvalidVpcID.NotFound') return PARENT_GONE;
@@ -102,20 +77,11 @@ export const PARENT_SLOT_TYPES: Readonly<Record<string, ParentSlotType>> = {
   'AWS::WAFv2::WebACLAssociation': wafv2WebAclAssociation,
 };
 
-/** Whether the slot holds this record's value. */
 export type ParentSlotVerdict =
   | { readonly kind: 'holds' }
   | { readonly kind: 'moved'; readonly slot: ParentSlotType }
   | { readonly kind: 'parent-gone' };
 
-/**
- * Read the parent slot `physicalId` names, in the Cloud Control client's
- * region (`region`). `undefined` for a type outside {@link PARENT_SLOT_TYPES}
- * (no call is sent) and for an identifier that names no parent (the caller
- * keeps its pre-#8076 behaviour). A failed read throws, naming the type, the
- * permission and the cause (AWS's own text goes to `debug`): a slot it could
- * not read is left as it is.
- */
 export async function readParentSlot(
   resourceType: string,
   logicalId: string,
@@ -138,7 +104,6 @@ export async function readParentSlot(
     debug(
       safeMsg`${logicalId}: reading its ${slot.parent}'s ${slot.value} failed: ${failure.detail}`
     );
-    // The logical id only: the identifier is not needed to name the cause.
     throw new ProvisioningError(
       safeMsg`${logicalId} (${resourceType}): cdkd could not read which ${slot.value} its ${slot.parent} is on ` +
         `(${slot.permission}), so it was left as it is: ${failure.summary}. ` +

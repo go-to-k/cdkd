@@ -1,7 +1,3 @@
-/**
- * The template properties `update()` compares and sends through one
- * `UpdateFunctionConfiguration` call.
- */
 export const UPDATE_CONFIGURATION_FIELDS: readonly string[] = [
   'Role',
   'Handler',
@@ -27,39 +23,14 @@ export const UPDATE_CONFIGURATION_FIELDS: readonly string[] = [
 ];
 
 /**
- * Members `UpdateFunctionConfiguration` KEEPS when omitted from a struct the
- * template still declares, where CloudFormation resets them.
- *
- * Lambda MERGES some request structs into the live configuration: a member left
- * out of a sent `DurableConfig` keeps its live value, so dropping
- * `RetentionPeriodInDays: 7` from a kept block left 7 days on the function,
- * while CloudFormation leaves the 14-day default, and a dropped `KMSKeyArn`
- * stayed where CloudFormation clears it (go-to-k/cdkd#7881, measured us-west-2
- * 2026-12-08 on a CloudFormation and a cdkd stack each). Other structs are
- * REPLACED whole (`ImageConfig`, go-to-k/cdkd#1225), so their omitted members
- * already reset. Each entry here is a member of the first kind whose
- * CloudFormation end state was measured, with the value CloudFormation leaves:
- * `update()` sends it explicitly whenever the struct is sent without that
- * member. A member CloudFormation keeps too stays out (its omission already
- * matches). `lambda-function-member-resets-7881.test.ts` classifies every
- * optional member of every struct `update()` sends through
- * `UpdateFunctionConfiguration`, so a member the schema adds fails there until
- * it is measured and placed.
- *
- * Keys are struct paths under the top-level property, dot-separated.
+ * Lambda MERGES these structs, so an omitted member keeps its live value; send CloudFormation's
+ * reset value. Keys are dot-separated struct paths.
  */
 export const UPDATE_CONFIGURATION_MEMBER_RESETS: Readonly<
   Record<string, Readonly<Record<string, unknown>>>
 > = {
-  // go-to-k/cdkd#7881, both measured: CloudFormation resets a removed
-  // retention to Lambda's default 14 days, and a removed key to none (the
-  // function's durable state goes back to an AWS-owned key, read back with no
-  // `KMSKeyArn`). An empty string is the API's reset payload for the key
-  // (probed: the live member is gone afterwards).
+  // An empty string is the API's reset payload for KMSKeyArn.
   DurableConfig: { RetentionPeriodInDays: 14, KMSKeyArn: '' },
-  // CloudFormation sends the default 2 for an absent member, resetting the
-  // live value (go-to-k/cdkd#5637). An absent
-  // `PerExecutionEnvironmentMaxConcurrency` is kept by both.
   'CapacityProviderConfig.LambdaManagedInstancesCapacityProviderConfig': {
     ExecutionEnvironmentMemoryGiBPerVCpu: 2,
   },
@@ -70,23 +41,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * `value` (the desired `field`) with every omitted member listed in
- * {@link UPDATE_CONFIGURATION_MEMBER_RESETS} filled with its reset value. A
- * struct that is absent, or not an object, is returned as is: the block's own
- * removal is handled elsewhere (`removalDefaults`, or a replacement), and an
- * unresolved value is never reshaped. Never mutates `value`.
- *
- * `readbackPrevious` is set when the desired bag is built on an AWS READBACK
- * (`drift --revert`, `UpdateContext.desiredFromAwsReadback`), where the
- * previous side is that readback too. A member is then filled only where the
- * readback holds it: `readCurrentState` reads every member listed here
- * (`lambda-function-readback-parity-7885.test.ts`), so one the readback lacks
- * is not set live and its reset would change nothing, while a member it could
- * not read would be missing from BOTH sides whatever is live, and its reset
- * would strip a value the template declares (a customer `KMSKeyArn` on
- * `DurableConfig`, which the readback lacked until go-to-k/cdkd#7885). A
- * member the readback does hold and the desired side lacks is a genuine
- * removal, reset as on a deploy.
+ * On readback-based updates, fill a reset only where the readback holds the member, else a
+ * declared value could be stripped.
  */
 export function withMemberResets(
   field: string,

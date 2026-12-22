@@ -1,31 +1,6 @@
 /**
- * What an EMPTY (`{}`) `AWS::BedrockAgentCore::Runtime` nested struct means,
- * per struct (go-to-k/cdkd#7921).
- *
- * `writeSharedRuntimeMembers` leaves an empty `RequestHeaderConfiguration`,
- * `HooksConfiguration` or `LifecycleConfiguration` out of the request, and
- * `UpdateAgentRuntime` is a full replace, so omission CLEARS the live
- * setting. CloudFormation forwards `RequestHeaderConfiguration: {}` and
- * AgentCore refuses it, so the template deployed with exit 0 under cdkd and
- * cleared the runtime's request-header allowlist. Every other struct is sent
- * as declared, `{}` included, so AgentCore answers it as it answers
- * CloudFormation.
- *
- * The population is every object struct of the type's schema with no
- * `required` member; a struct with one is refused before any call by
- * `nested-required.ts` (`AWS::BedrockAgentCore::Runtime` is in
- * `CFN_ENFORCED_TYPES`; the `PrivateEndpoint` arm structs are measured
- * paths of its `CFN_ENFORCED_COMBINATOR_PATHS`, #7950, #7953).
- * `agentcore-runtime-empty-struct-verdicts-7921.test.ts` derives that
- * population from `enforcedNestedRequired()`, requires one row here for
- * each struct, and drives `{}` through `create()` and `update()` for every
- * row, so a struct the schema adds later, or a builder that starts dropping
- * one, fails it.
- *
- * The verdict kinds and the refusal are shared with the other types
- * (`../../empty-struct-refusal.ts`). An `unmeasured` evidence marks a struct
- * no CloudFormation A/B has emptied: cdkd forwards it, so the API receives
- * what CloudFormation's request carries.
+ * `UpdateAgentRuntime` is a full replace: omitting an empty struct clears the live setting. AWS
+ * refuses CloudFormation's `RequestHeaderConfiguration: {}`.
  */
 
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -36,17 +11,11 @@ import {
   refuseEmptyStruct,
 } from '../../empty-struct-refusal.js';
 
-/** The go-to-k/cdkd#7683 batch-8 CloudFormation/cdkd A/B (us-west-2, 2026-12-09). */
 const BATCH_8 = '#7683 batch 8';
 
 const UNMEASURED = 'unmeasured: forwarded as {}, as CloudFormation sends it';
 
-/**
- * Every object struct of `AWS::BedrockAgentCore::Runtime` whose schema
- * definition has no `required` member, by its schema path (`[]` marks a list
- * element). Tuples rather than an object literal, as the ECS table, so no
- * coverage generator reads them as request members.
- */
+/** Tuples, not an object literal, so coverage generators do not read these as request members. */
 const VERDICT_ROWS = [
   [
     'AgentRuntimeArtifact',
@@ -161,11 +130,9 @@ const VERDICT_ROWS = [
   ],
 ] as const satisfies ReadonlyArray<readonly [string, EmptyStructVerdict]>;
 
-/** A struct of {@link AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS}. */
 export type AgentCoreRuntimeEmptyStruct = (typeof VERDICT_ROWS)[number][0];
 
 // cfn-verdict: empty-struct-agentcore-runtime (dated in scripts/cfn-verdicts.ts, #8006)
-/** Each struct's verdict. */
 export const AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS: ReadonlyMap<
   AgentCoreRuntimeEmptyStruct,
   EmptyStructVerdict
@@ -176,7 +143,6 @@ export const AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS: ReadonlyMap<
   ])
 );
 
-/** How a runtime refusal reads: `UpdateAgentRuntime` clears what the request leaves out. */
 const RUNTIME_POLICY: EmptyStructPolicy = {
   resourceType: 'AWS::BedrockAgentCore::Runtime',
   verdicts: AGENTCORE_RUNTIME_EMPTY_STRUCT_VERDICTS,
@@ -186,24 +152,11 @@ const RUNTIME_POLICY: EmptyStructPolicy = {
 };
 
 /**
- * Where the bag came from:
- * - `template`: a template-path create or update; a refused struct throws
- *   before any AWS call.
- * - `replay`: a state record (`replayingState`); it warns and the builder
- *   sends what a pre-fix binary sent.
- * - `readback`: `drift --revert` (`desiredFromAwsReadback`). `readCurrentState`
- *   writes `{}` for an unset `RequestHeaderConfiguration`, so there `{}` means
- *   "unset": nothing is refused or warned, and the builder leaves it out.
+ * `readback` (drift --revert): `readCurrentState` writes `{}` for an unset
+ * `RequestHeaderConfiguration`, so `{}` means unset there.
  */
 export type RuntimeBagSource = 'template' | 'replay' | 'readback';
 
-/**
- * Refuse each top-level struct of a runtime bag whose verdict is `refuse`,
- * when it is declared but empty or not an object (`refuseEmptyStruct`).
- * Absent (`undefined` / `null`) is not refused: it is a removal.
- *
- * @param physicalId the runtime id on an update; `undefined` on a create.
- */
 export function refuseEmptyRuntimeStructs(
   properties: Record<string, unknown>,
   resourceType: string,
@@ -215,7 +168,6 @@ export function refuseEmptyRuntimeStructs(
   if (source === 'readback') return;
   for (const [struct, verdict] of VERDICT_ROWS) {
     if (verdict.kind !== 'refuse') continue;
-    // Top-level rows only: the verdict test fails on a nested refuse row.
     const value = properties[struct];
     if (value == null) continue;
     if (source === 'replay') {
@@ -237,7 +189,6 @@ export function refuseEmptyRuntimeStructs(
   }
 }
 
-/** An update's bag source, from its context. */
 export function runtimeBagSource(
   context: { replayingState?: boolean; desiredFromAwsReadback?: boolean } | undefined
 ): RuntimeBagSource {

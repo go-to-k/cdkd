@@ -1,21 +1,8 @@
 import { awaitDeferredResource } from './deferred-readiness.js';
 
 /**
- * go-to-k/cdkd#6940 rule 3, measured per type (go-to-k/cdkd#6962): a create
- * or update AWS REFUSES while a resource it names is still not ready. Under
- * `--no-wait` such a call first waits for that resource's skipped readiness
- * (`awaitDeferredResource`), the one wait the deploy cannot do without.
- *
- * Measured (us-east-1, 2026-11-25):
- * - `AWS::BedrockAgentCore::RuntimeEndpoint` on a `CREATING` runtime:
- *   `ConflictException: Agent version 1 must be in READY status. Current
- *   status: CREATING.` Listed.
- * - `AWS::RDS::DBProxyTargetGroup` on a `creating` DB instance or Aurora
- *   cluster: accepted (`TargetHealth` `REGISTERING`). Not listed.
- *
- * Each entry names the property holding the target's id, as the target's
- * provider reported it to `deferReadiness` (an ARN's last `/` segment is
- * tried too).
+ * List only calls AWS refuses while the target is not ready; DBProxyTargetGroup is accepted on a
+ * creating DB, so it is not listed.
  */
 const REFUSAL_EDGES: Readonly<
   Record<string, { readonly property: string; readonly what: string }>
@@ -26,11 +13,6 @@ const REFUSAL_EDGES: Readonly<
   },
 };
 
-/**
- * Wait, under `--no-wait`, for the deferred readiness of the resource
- * `resourceType`'s refusal edge names in `properties`. Nothing to do in another
- * mode, for another type, or when that resource's wait was not deferred.
- */
 export async function awaitRefusalEdgeTarget(
   logicalId: string,
   resourceType: string,

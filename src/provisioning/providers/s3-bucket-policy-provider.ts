@@ -57,15 +57,10 @@ import {
 } from '../import-helpers.js';
 import { cdkdRemedy, commandHole, proseQuoted } from '../../utils/pasteable-command.js';
 
-/**
- * How often, and how far apart, a create re-reads a bucket policy before
- * refusing it as another owner's (go-to-k/cdkd#6109): S3 may still return a
- * policy a delete removed seconds ago.
- */
+/** S3 may still return a bucket policy that a delete removed seconds ago. */
 const POLICY_RECHECKS = 3;
 const POLICY_RECHECK_DELAY_MS = 5_000;
 
-/** What a create's look at the bucket found (go-to-k/cdkd#6109). */
 type ExistingBucketPolicy =
   | { kind: 'absent' }
   | { kind: 'present'; policy: string }
@@ -84,30 +79,14 @@ import type {
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 
-/**
- * AWS S3 Bucket Policy Provider
- *
- * Implements resource provisioning for AWS::S3::BucketPolicy using the S3 SDK.
- * This is the default route. An explicit recreation can select Cloud Control.
- */
 export class S3BucketPolicyProvider implements ResourceProvider {
   private s3Client: S3Client;
   private logger = getLogger().child('S3BucketPolicyProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   protected ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
-  /**
-   * Re-read schedule of a read that is NOT right after cdkd's own write while
-   * it shows a bare unique id a template statement would claim (go-to-k/cdkd#6854):
-   * S3 showed a fresh OAI grant that way for about 6 s after `PutBucketPolicy`
-   * (measured us-east-1, 2026-11-23). Tests set it to zeros.
-   */
   protected transientUniqueIdRereadDelaysMs: readonly number[] = [2000, 3000, 4000];
-  /** The wait between policy re-reads; replaced by tests. */
   sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-  // go-to-k/cdkd#7141: PutBucketPolicy replaces the bucket's whole policy, so a
-  // replay converges; a Put that ended ambiguous notes it, so the replay's
-  // look at the bucket accepts its own policy (decideOnExistingPolicy).
+  // PutBucketPolicy replaces the whole policy, so a replay converges.
   readonly idempotentCreateTypes: ReadonlySet<string> = new Set(['AWS::S3::BucketPolicy']);
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -119,7 +98,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     this.s3Client = awsClients.s3;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -147,9 +125,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return { bucketName, policyDocument };
   }
 
-  /**
-   * Create an S3 bucket policy
-   */
   async create(
     logicalId: string,
     resourceType: string,
@@ -166,13 +141,10 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     );
 
     const mask = context?.maskSecrets ?? ((t: string) => t);
-    // Serialize policy document
     const policyDoc = serializeResourcePolicy(policyDocument, resourceType, logicalId);
 
-    // go-to-k/cdkd#6109: PutBucketPolicy REPLACES whatever policy the bucket
-    // holds, so a create without this look is an upsert that silently drops
-    // statements another owner attached (a vended-log delivery service's
-    // grant, a hand-written Deny). CloudFormation refuses the same create.
+    // PutBucketPolicy REPLACES the bucket's policy: without this look a create silently drops
+    // another owner's statements.
     let existing: ExistingBucketPolicy;
     try {
       existing = await this.probeExistingPolicy(bucketName);
@@ -186,11 +158,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
         context?.maskSecrets
       );
     }
-    // The window between this read and the Put cannot be closed: S3 has no
-    // conditional PutBucketPolicy, so a policy attached in between is still
-    // replaced.
-    // A create that puts nothing (below) still claims the policy slot, so it
-    // is refused the same; an own earlier attempt compares the templated one.
     await this.decideOnExistingPolicy(
       logicalId,
       resourceType,
@@ -202,9 +169,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       mask
     );
     if (policyDoc === undefined) {
-      // --aws-emulator with nothing left but the TLS Deny (go-to-k/cdkd#6636):
-      // the bucket keeps no policy, so one the check above let this create
-      // replace (a rollback replay, an own earlier attempt) is removed.
       if (existing.kind === 'present') {
         try {
           await this.s3Client.send(new DeleteBucketPolicyCommand({ Bucket: bucketName }));
@@ -234,15 +198,13 @@ export class S3BucketPolicyProvider implements ResourceProvider {
 
       this.logger.debug(`Successfully created S3 bucket policy ${logicalId}`);
 
-      // Physical ID is the bucket name
       return {
         physicalId: bucketName,
         attributes: {},
       };
     } catch (error) {
-      // A Put that got no definite answer may have attached this policy. An
-      // engine retry of this dispatch then finds it, and may only proceed
-      // because this dispatch recorded the doubt (decideOnExistingPolicy).
+      // An ambiguous Put may have landed: record it so an engine retry may accept the policy it
+      // finds.
       if (isAmbiguousOutcomeError(error)) getPriorAttempts(logicalId)?.notePossiblyLanded();
       throw this.wrapOperationError(
         'create',
@@ -255,9 +217,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Update an S3 bucket policy
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -267,10 +226,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating S3 bucket policy ${logicalId}: ${physicalId}`);
-    // go-to-k/cdkd#2613: the policy is put on a bucket NAME, and a client in another region
-    // than the state record is not the one this record was written through. Ahead of the
-    // required-property checks so the refusal names the region, not a symptom. Refuse before
-    // any call; the client's region is resolved only when there is one to compare with.
+    // Keep ahead of the required-property checks, so a region mismatch is reported as such, before
+    // any call.
     assertRegionMatch(
       context?.expectedRegion ? await this.s3Client.config.region() : undefined,
       context?.expectedRegion,
@@ -302,16 +259,12 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     }
 
     try {
-      // Serialize policy document
       const policyDoc = serializeResourcePolicy(policyDocument, resourceType, logicalId);
 
-      // --aws-emulator with nothing left but the TLS Deny: remove the policy
-      // the previous document put rather than put an empty one.
       if (policyDoc === undefined) {
         try {
           await this.s3Client.send(new DeleteBucketPolicyCommand({ Bucket: bucketName }));
         } catch (error) {
-          // Already none (a create that put nothing): the state asked for.
           if ((error as { name?: string }).name !== 'NoSuchBucketPolicy') throw error;
         }
       } else {
@@ -342,9 +295,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Delete an S3 bucket policy
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -375,7 +325,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
           this.logger.debug(`Bucket ${physicalId} does not exist, skipping policy deletion`);
           return;
         }
-        // If the policy doesn't exist, that's OK too
         if (
           error instanceof Error &&
           (error.name === 'NoSuchBucketPolicy' || error.message.includes('does not have'))
@@ -406,22 +355,14 @@ export class S3BucketPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * What the bucket already holds before a create (go-to-k/cdkd#6109).
-   *
-   * `NoSuchBucketPolicy` is `absent`. So is `NoSuchBucket`: the Put that
-   * follows reports it exactly as it did before this look existed. An
-   * `AccessDenied` is `unreadable`, never `absent` — a least-privilege role may
-   * hold `s3:PutBucketPolicy` without `s3:GetBucketPolicy`, and the caller
-   * decides what that means. Any other failure is thrown, so a throttle or a
-   * wrong-region redirect fails the create as the Put would have.
+   * AccessDenied is `unreadable`, never `absent`: a role may hold s3:PutBucketPolicy without
+   * s3:GetBucketPolicy.
    */
   private async probeExistingPolicy(bucketName: string): Promise<ExistingBucketPolicy> {
     try {
       const resp = await this.s3Client.send(new GetBucketPolicyCommand({ Bucket: bucketName }));
       return resp.Policy ? { kind: 'present', policy: resp.Policy } : { kind: 'absent' };
     } catch (error) {
-      // By NAME, which also covers the SDK's `NoSuchBucket` class (its
-      // instances carry that name).
       const name =
         error !== null && typeof error === 'object'
           ? (error as { name?: unknown }).name
@@ -432,33 +373,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Refuse a create onto a bucket that already holds a policy, as
-   * CloudFormation does ("The bucket policy already exists on bucket ...",
-   * go-to-k/cdkd#6109). Returns to let the Put go ahead:
-   *
-   * - no policy is attached;
-   * - the policy could not be read (`AccessDenied`): warned, and the Put goes
-   *   ahead as it always did — refusing would break every deploy by a role
-   *   without `s3:GetBucketPolicy`, with no way around it;
-   * - a rollback replay (`replayingState`) restores a policy this deploy
-   *   removed: its bag is a state record, so it is warned and put back;
-   * - the policy is this stack's own leftover, by content equal to what this
-   *   logical id sent: an earlier Put of THIS dispatch that got no definite
-   *   answer (`notePossiblyLanded`) compared with the policy being created, or
-   *   a bag the stack's rollback journal keeps for an earlier deploy's failed
-   *   or interrupted attempt ({@link getPriorAttempts}, the
-   *   `SecurityGroupIngress` rule of go-to-k/cdkd#4355). Content equality is
-   *   what makes it safe: the Put then drops no statement but this stack's.
-   *
-   * Another record of THIS stack holding the bucket's policy (a construct
-   * moved or renamed: the new logical id is created before the old one is
-   * deleted) is refused with its own advice, since deleting or importing the
-   * policy would leave the bucket with none once the old id's delete runs.
-   * Anything else is another owner's policy, and overwriting it would drop
-   * its statements. The refusals carry no AWS text (there is none), so the
-   * name-collision classifiers never read them as a collision.
-   */
   private async decideOnExistingPolicy(
     logicalId: string,
     resourceType: string,
@@ -504,8 +418,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
           bucketName
         )
       );
-      // Nothing was applied, so the journal must not keep this attempt's bag
-      // as evidence; unless an earlier Put of this dispatch may have landed.
+      // Mark refused-before-applying only if no earlier Put may have landed, else the journal
+      // loses its evidence.
       throw ownAttemptMayHaveLanded ? refusal : markRefusedBeforeApplying(refusal);
     };
 
@@ -516,7 +430,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
         `This stack's ${holder} already holds the policy on that bucket: a BucketPolicy ` +
           `construct moved or renamed gets a new logical id, which is created before the old ` +
           `one is deleted. Nothing was sent. ` +
-          // `cdkd refactor` works on a top-level stack only, like `cdkd import`.
           (getCurrentStackName()?.includes('~') === true
             ? 'Deploy'
             : `Move the record with ${proseQuoted(cdkdRemedy('cdkd refactor'))}, or deploy`) +
@@ -525,11 +438,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       );
     }
 
-    // go-to-k/cdkd#6109: S3's bucket configuration is eventually consistent,
-    // so a policy a delete just removed (a delete-then-create recreate, an
-    // operator's delete right before a re-deploy) can still be read. Look
-    // again, briefly, before calling it another owner's. A re-read that fails
-    // refuses on what the first read found.
     let livePolicy = existing.policy;
     for (let recheck = 0; ; recheck++) {
       if (
@@ -565,7 +473,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     const bucketArg =
       bucketShown === bucketName && isS3BucketName(bucketName) ? bucketName : '<bucketName>';
     const stackName = getCurrentStackName();
-    // A nested-stack child (`<parent>~<child>`) is no `cdkd import` target.
     const importArm =
       stackName !== undefined && stackName.includes('~')
         ? ''
@@ -580,13 +487,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     );
   }
 
-  /**
-   * Whether `livePolicy` is this logical id's own earlier write
-   * (go-to-k/cdkd#6109), by content: equal to the policy being created after
-   * a Put of THIS dispatch got no definite answer, or equal to a bag the
-   * stack's rollback journal keeps for an earlier failed or interrupted
-   * attempt on the same bucket. An unreadable journal is no evidence.
-   */
   private async isOwnLeftover(
     logicalId: string,
     bucketName: string,
@@ -597,13 +497,9 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     bucketShown: string,
     mask: (text: string) => string
   ): Promise<boolean> {
-    // A bare account id equals its root ARN in the bucket's partition only:
-    // S3 stores it as that ARN and refuses another partition's (go-to-k/cdkd#6854).
     const partition = await this.bucketPartition();
     if (
       ownAttemptMayHaveLanded &&
-      // Right after this create's own write attempt: the OAI's transient
-      // bare-id form is expected.
       (await this.livePolicyKey(livePolicy, policyDoc, true, partition)) ===
         policyContentKey(policyDoc, partition)
     ) {
@@ -625,8 +521,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     for (const bag of attempts) {
       const attempted = sentPolicyDocument(bag['PolicyDocument']);
       if (bag['Bucket'] !== bucketName || attempted == null) continue;
-      // An earlier deploy's attempt: its transient form is long over, so a
-      // bare id here is a deleted IAM user's and compares as is (#6854).
+      // An earlier deploy's bare id is a deleted IAM user's, not the OAI's transient form: compare
+      // as is.
       if (
         (await this.livePolicyKey(livePolicy, attempted, false, partition)) ===
         policyContentKey(attempted, partition)
@@ -640,14 +536,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return false;
   }
 
-  /**
-   * {@link policyContentKey} of the policy S3 returned, compared against
-   * `reference` (a document cdkd sent). S3 rewrites a CloudFront OAI grant's
-   * `{ CanonicalUser }` principal into the OAI's user ARN, or transiently a
-   * bare IAM unique id, so those are folded back to the `{ CanonicalUser }`
-   * form first, the way {@link readCurrentState} does, with the same-stack
-   * OAI records as siblings.
-   */
   private async livePolicyKey(
     livePolicy: string,
     reference: unknown,
@@ -675,36 +563,13 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return policyContentKey(live, partition);
   }
 
-  /**
-   * The partition of the bucket's region, which is the S3 client's: a bucket
-   * of another partition is not reachable with the same credentials.
-   */
   private async bucketPartition(): Promise<string> {
     return derivePartitionAndUrlSuffix(await this.s3Client.config.region()).partition;
   }
 
   /**
-   * Wrap what `create` / `update` / `delete` caught into the error they throw
-   * (go-to-k/cdkd#2319, the S3 bucket provider's twin from go-to-k/cdkd#2302).
-   *
-   * A thrown message is persisted to `deployments/{runId}.jsonl`, and S3 words
-   * an `AccessDenied` on `PutBucketPolicy` / `DeleteBucketPolicy` as `User:
-   * arn:aws:sts::<account>:assumed-role/<role>/<session> is not authorized
-   * ...`. So an AWS-authored failure is reduced to its class plus the
-   * `--verbose` pointer, masked (the class is AWS-authored text too), and
-   * AWS's own text goes to `logger.debug` through the operation's masker, where
-   * it still separates a missing grant from a bucket-policy `Deny`. An
-   * "already exists" is restated ({@link relayedNameCollision}). The wrap is
-   * stamped `markRedactedCause`, so the retry classifiers read the withheld
-   * text on the `cause` chain; a non-`Error` throw is withheld the same way,
-   * unstamped (it has no chain). A cdkd-authored or transport error keeps its
-   * text, masked, stamped exactly when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244). `describeAwsFailure` also cannot throw
-   * on a value `String()` cannot convert (go-to-k/cdkd#3341).
-   *
-   * The not-found arms in `delete` match by error class or name before the
-   * wrap, and a delete wrap naming any other `NotFound` class is stamped
-   * `markNotGone`, which the destroy loop's "already deleted" match refuses.
+   * AWS error text names the caller's ARN and thrown messages are persisted: throw only the class,
+   * log text to debug.
    */
   private wrapOperationError(
     operation: 'create' | 'update' | 'delete',
@@ -734,20 +599,12 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       : stamped;
   }
 
-  /** go-to-k/cdkd#7977: see `readBucketPolicyAbsence`. */
   readResourceAbsence(physicalId: string, resourceType: string): Promise<boolean | undefined> {
     return readBucketPolicyAbsence(this.s3Client, physicalId, resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys = (): readonly string[] => ['PolicyDocument'];
 
-  /**
-   * Read the AWS-current bucket policy in CFn shape: `Bucket` (the physical id)
-   * and `PolicyDocument` (`GetBucketPolicy`, JSON-parsed). `RESOURCE_NOT_FOUND`
-   * when the bucket is gone or no policy is attached; the capture right after
-   * cdkd's own write settles it (`settleBucketPolicyRead`, go-to-k/cdkd#6609).
-   */
   async readCurrentState(
     physicalId: string,
     logicalId: string,
@@ -757,7 +614,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     const read = () => this.readPolicyOnce(physicalId, properties, context);
     const delaysMs = this.ownWriteRereadDelaysMs;
-    // Only the post-write capture compares against the declared document.
     const partition = context?.afterOwnWrite === true ? await this.bucketPartition() : undefined;
     const options = { logicalId, properties, context, delaysMs, partition, logger: this.logger };
     let first = await read();
@@ -768,14 +624,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * On a read that does not follow cdkd's own write, re-read while the policy
-   * shows a bare unique id a template statement would claim: within seconds of
-   * any `PutBucketPolicy` that is the OAI's transient form, which then reads as
-   * its user ARN. An id still there after the schedule (a deleted IAM user's)
-   * is returned as read and compared. Other reads cost nothing extra. A
-   * re-read that fails or answers no policy text ends the schedule on the
-   * answer before it, the way a create's re-check does; a deleted policy or
-   * bucket is returned.
+   * Within seconds of PutBucketPolicy an OAI grant can read as a bare unique id; a deleted IAM
+   * user's id stays bare.
    */
   private async outwaitTransientUniqueId(
     first: Record<string, unknown> | ResourceNotFound | undefined,
@@ -803,7 +653,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     return answer;
   }
 
-  /** One read of {@link readCurrentState}, the answer taken as AWS gives it. */
   private async readPolicyOnce(
     physicalId: string,
     properties: Record<string, unknown> | undefined,
@@ -815,11 +664,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       policyJson = resp.Policy;
     } catch (err) {
       if (err instanceof NoSuchBucket) return RESOURCE_NOT_FOUND;
-      // S3 throws `NoSuchBucketPolicy` (a 404) when no policy is attached.
       const e = err as { name?: string };
       if (e.name === 'NoSuchBucketPolicy') {
-        // --aws-emulator set no policy (go-to-k/cdkd#6636): none is the
-        // declared state, not a deleted record.
         if (properties !== undefined && sendsNoPolicy(properties['PolicyDocument'])) {
           return { ...properties };
         }
@@ -838,10 +684,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       return result;
     }
 
-    // Issue #872: every recognizable CloudFront OAI grant principal back to the
-    // template's canonical user id form (the three unstable forms are below).
-    // A bare unique id is read as the OAI's transient form only right after
-    // cdkd's own write (go-to-k/cdkd#6854); anywhere else it is compared as is.
     await this.normalizeOaiPrincipals(
       policyDoc,
       properties,
@@ -853,29 +695,8 @@ export class S3BucketPolicyProvider implements ResourceProvider {
   }
 
   /**
-   * Normalize CloudFront OAI grant principals in a (parsed) bucket policy to
-   * the `{ CanonicalUser: <id> }` form, in place (issue #872):
-   *   - `{ AWS: <oai-user-arn> }` -> map the OAI id in the ARN to its
-   *     `S3CanonicalUserId`, preferring the sibling OAI resource's already-read
-   *     state attributes (zero AWS call — the OAI's `S3CanonicalUserId` is a
-   *     readOnly attribute cdkd already resolved at deploy time) and falling
-   *     back to `GetCloudFrontOriginAccessIdentity` for a non-sibling OAI. A
-   *     different OAI resolves to a different canonical id, so it still drifts.
-   *   - `{ AWS: <bare-IAM-unique-id> }` -> the transient post-PutBucketPolicy
-   *     rendering, which carries no recoverable link to the OAI. Canonicalize
-   *     it only by matching the corresponding template statement (same Effect /
-   *     Action / Resource) carrying a `{ CanonicalUser }` principal, and only
-   *     when `afterOwnWrite` says the read follows cdkd's own write. S3 also
-   *     renders a DELETED IAM user's grant as its bare `AIDA…` id, and keeps
-   *     it (measured us-east-1, 2026-11-23, go-to-k/cdkd#6854), so on any
-   *     other read (drift, `state refresh-observed`, import) the id is
-   *     compared as is: adopting the template form there reported a grant to
-   *     a deleted user as the template's OAI grant.
-   * Statements whose principal is not a single-string `AWS` OAI form (e.g. a
-   * wildcard, a service principal, a normal role ARN, or an `AWS` ARRAY of
-   * principals) are left untouched — skipping is safe (it can only leave a
-   * residual false positive, never hide real drift). CDK's single-OAI grant
-   * emits the single-string form.
+   * S3 renders a deleted IAM user's grant as a bare id too: map bare ids to the template OAI only
+   * after cdkd's own write.
    */
   private async normalizeOaiPrincipals(
     policyDoc: unknown,
@@ -897,8 +718,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
       const arnMatch = OAI_USER_ARN_RE.exec(awsPrincipal);
       if (arnMatch) {
         const oaiId = arnMatch[1]!;
-        // Prefer the sibling OAI's already-read state attribute; only call AWS
-        // when the OAI is not a same-stack sibling.
         const canonical =
           siblingCanonicalById.get(oaiId) ??
           (await resolveOaiCanonicalUserId(oaiId, (message) => this.logger.debug(message)));
@@ -913,77 +732,19 @@ export class S3BucketPolicyProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Adopt an existing S3 bucket policy into cdkd state.
-   *
-   * The operational identifier for an `S3::BucketPolicy` is the **bucket
-   * name** — every AWS SDK call (`PutBucketPolicy` / `GetBucketPolicy` /
-   * `DeleteBucketPolicy`) takes the bucket name via the `Bucket`
-   * parameter, and cdkd's `create()` records `properties.Bucket` as the
-   * resource's `physicalId` so subsequent `update()` / `delete()` /
-   * `readCurrentState()` calls hit the right bucket. A `BucketPolicy`
-   * has no standalone identity, no taggable ARN, and no `aws:cdk:path`
-   * lookup — only the bucket itself is taggable.
-   *
-   * Resolution order (closes [#356](https://github.com/go-to-k/cdkd/issues/356)):
-   *
-   * 1. **`knownPhysicalId` if it matches an S3 bucket name shape.**
-   *    Preserves the `cdkd import --resource <logicalId>=<bucketName>`
-   *    path that has always worked.
-   * 2. **`properties.Bucket` if it is a literal bucket name.** Closes
-   *    the `--migrate-from-cloudformation` case: AWS CloudFormation's
-   *    `DescribeStackResources` returns the CFn-generated policy NAME
-   *    for `AWS::S3::BucketPolicy` (e.g.
-   *    `MyStack-MyBucketPolicy-XXXXXXXXXX`), which is NOT a valid S3
-   *    bucket name. The first time cdkd touches the imported state with
-   *    that name, `readCurrentState` → `GetBucketPolicy` rejects it.
-   * 3. **Hard error** when neither path resolves a bucket name. This
-   *    covers (a) `--migrate-from-cloudformation` against a CFn stack
-   *    whose template carries `Bucket: {Ref: <MyBucket>}` (the typical
-   *    CDK shape) when the referenced bucket is NOT in the importable
-   *    set (or hasn't been imported yet in the current run), and (b)
-   *    explicit `--resource <logicalId>=<non-bucket-name>` typos.
-   *    Pointing the user at `--resource <logicalId>=<bucketName>` is
-   *    the recovery path that always works.
-   *
-   * Intrinsic-valued `Bucket` (e.g. `{Ref: <MyBucket>}`) falls into
-   * branch 3 here even when the referenced sibling has been imported in
-   * the same run — `import()` is called BEFORE
-   * `resolveImportedProperties` runs the synth template's Properties
-   * through the intrinsic resolver, so the raw intrinsic object is what
-   * we see. The recovery message names `--resource` as the explicit
-   * escape hatch.
-   */
   // eslint-disable-next-line @typescript-eslint/require-await -- explicit-override-only intentionally has no AWS calls
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
-    // 1. knownPhysicalId is a valid S3 bucket name — use it as-is
-    //    (existing `--resource <logicalId>=<bucketName>` path).
     if (input.knownPhysicalId && isS3BucketName(input.knownPhysicalId)) {
       return { physicalId: input.knownPhysicalId, attributes: {} };
     }
 
-    // 2. Properties.Bucket is a literal bucket name — use it
-    //    (`--migrate-from-cloudformation` happy path when the template
-    //    carries a literal Bucket entry, plus the no-knownPhysicalId
-    //    auto path when properties is the only signal).
     const bucket = input.properties['Bucket'];
     if (typeof bucket === 'string' && isS3BucketName(bucket)) {
       return { physicalId: bucket, attributes: {} };
     }
 
-    // 3. No bucket name recoverable — hard error rather than null.
-    //    Returning null would silently mark the resource as
-    //    `skipped-not-found` in the import summary and bake the unusable
-    //    CFn-generated name into cdkd state for any caller passing
-    //    `knownPhysicalId`. Naming the explicit override is the
-    //    load-bearing recovery hint.
-    //
-    //    This line carries a `--resource` remedy, so the logical id, the
-    //    supplied id and the template's Bucket value are each shown only when
-    //    plain and described otherwise, and the fragment holes a logical id
-    //    that is not plain (go-to-k/cdkd#4226): printed raw or inside cdkd's
-    //    own quotes, a `;`, `$( )` or `'` in one of them ran when the line was
-    //    pasted.
+    // Logical id and values are shown only when plain: the line carries a pasteable command (shell
+    // injection).
     const knownNote = input.knownPhysicalId
       ? ` Got knownPhysicalId=${isPlainImportValue(input.knownPhysicalId) ? `'${input.knownPhysicalId}'` : VALUE_NOT_SHOWN} (not a valid S3 bucket name; CloudFormation returns the policy resource NAME for AWS::S3::BucketPolicy, which is not the operational identifier).`
       : '';

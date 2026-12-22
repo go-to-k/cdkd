@@ -1,10 +1,3 @@
-/**
- * go-to-k/cdkd#8593 batch 2: unreviewed sibling-writer candidates (#8241)
- * outside the everyday services (parents ACMPCA to Kendra), reviewed and found not to
- * write the parent key. Each evidence names the parent read on both routes,
- * as in `pairs.ts`. A pair that writes the parent, or whose evidence is
- * uncertain, stays in `scripts/sibling-owned-unreviewed-baseline.txt`.
- */
 export const REVIEWED_NONE_PAIRS_8593_OTHER_A: readonly (readonly [
   child: string,
   parent: string,

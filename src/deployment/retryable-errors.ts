@@ -1,14 +1,6 @@
 /**
- * Transient-error classification: the message tables, the non-retryable and
- * redacted-cause marks, the transient / ambiguous-outcome classifiers, the
- * name-collision predicates and `isUpdateUnsupportedError`. The implementation
- * lives in `retryable-errors/*.ts` (issue #4452); this module re-exports exactly
- * the names it always exported, so no importer changes.
- *
- * The family is a graph LEAF. Its ONE import outside `retryable-errors/` is
- * `aws-failure-text.ts`, itself a zero-import leaf, which keeps the module
- * graph flat -- this is reached from the retry path of every command, and
- * `error-handler.ts` imports it without a cycle.
+ * Must stay a graph leaf: the only import outside `retryable-errors/` is the zero-import
+ * `aws-failure-text.ts`.
  */
 export { DEPENDENT_RELEASE_ERROR_MESSAGE_PATTERNS } from './retryable-errors/dependent-release.js';
 export {

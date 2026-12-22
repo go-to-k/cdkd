@@ -102,17 +102,12 @@ export async function updateDBCluster(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating DBCluster ${logicalId}: ${physicalId}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#5639: likewise a malformed AssociatedRoles, on every path.
   const roles = this.desiredAssociatedRoles(properties, resourceType, logicalId, physicalId, false);
-  // go-to-k/cdkd#5639: refused before any call when malformed; a removal
-  // disables what the previous template declared, as CloudFormation does.
   const logExportConfig = logExportsDelta(
     desiredLogExports(properties, resourceType, logicalId, physicalId),
     previousProperties['EnableCloudwatchLogsExports']
   );
-  // go-to-k/cdkd#5639: a malformed template flag is refused before any call.
   const httpEndpointAction = clusterHttpEndpointAction(
     properties,
     previousProperties,
@@ -131,7 +126,6 @@ export async function updateDBCluster(
       safeMsg`DBCluster ${logicalId}: drift --revert does not turn the Data API (EnableHttpEndpoint) back on, because the template does not declare EnableHttpEndpoint: true; declare it and deploy, or turn the Data API on with aws rds enable-http-endpoint`
     );
   }
-  // go-to-k/cdkd#5639: likewise a retention period that would go out as NaN.
   const skippedKeys: Array<readonly [string, (value: unknown) => boolean]> =
     httpEndpointAction === 'skip' || httpEndpointAction === 'withheld'
       ? [['EnableHttpEndpoint', usableHttpEndpoint]]
@@ -152,11 +146,6 @@ export async function updateDBCluster(
     );
     skippedKeys.push(['PerformanceInsightsRetentionPeriod', usableRetentionPeriod]);
   }
-  // go-to-k/cdkd#5639: an update sends no AvailabilityZones (ModifyDBCluster
-  // has no member; CloudFormation's update keeps the live zones), but a
-  // malformed list is refused as the create refuses it, so the record never
-  // carries one a later re-create would refuse. A state-borne one records the
-  // previous list instead.
   if (!usableAvailabilityZones(properties['AvailabilityZones'])) {
     if (context?.replayingState !== true && context?.desiredFromAwsReadback !== true) {
       throw markNonRetryable(
@@ -173,8 +162,6 @@ export async function updateDBCluster(
     );
     skippedKeys.push(['AvailabilityZones', usableAvailabilityZones]);
   }
-  // go-to-k/cdkd#5639: likewise the backtrack window and the write-forwarding
-  // flag, which would go out as NaN or read as "not true".
   for (const [malformed, key, expected, usable] of [
     [
       backtrackWindowValue(properties['BacktrackWindow']) === 'malformed',
@@ -194,8 +181,6 @@ export async function updateDBCluster(
       'true or false',
       usableGlobalWriteForwarding,
     ],
-    // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class, storage
-    // size and IOPS.
     [
       malformedInstanceClass(properties['DBClusterInstanceClass']),
       'DBClusterInstanceClass',
@@ -214,14 +199,12 @@ export async function updateDBCluster(
       'a whole number',
       usableClusterSize,
     ],
-    // go-to-k/cdkd#5639: the instance parameter group an engine upgrade applies.
     [
       malformedInstanceClass(properties['DBInstanceParameterGroupName']),
       'DBInstanceParameterGroupName',
       'a string',
       usableInstanceClass,
     ],
-    // go-to-k/cdkd#8475: the network mode flags.
     ...CLUSTER_NETWORKING_KEYS.map(
       (key) =>
         [
@@ -248,8 +231,6 @@ export async function updateDBCluster(
     );
     skippedKeys.push([key, usable]);
   }
-  // go-to-k/cdkd#8475: the network pair is never split, so a replay skipping
-  // one malformed flag keeps the other at its previous value too.
   if (clusterNetworkingMalformed(properties)) {
     for (const key of CLUSTER_NETWORKING_KEYS) {
       if (!skippedKeys.some(([skipped]) => skipped === key)) {
@@ -263,14 +244,6 @@ export async function updateDBCluster(
     );
     skippedKeys.push(['EnableLocalWriteForwarding', usableLocalWriteForwarding]);
   }
-  // go-to-k/cdkd#5639: ModifyDBCluster has no ReplicationSourceIdentifier
-  // member, and CloudFormation's update sends none (`Translator.
-  // modifyDbClusterRequest`) nor promotes the replica, so an addition, change or
-  // removal leaves the live replication as it is; the record keeps the template's
-  // value, as CloudFormation's model does.
-  // go-to-k/cdkd#8448: what `drift --revert` now reports but no call restores.
-  // go-to-k/cdkd#8475: a combination RDS refuses, before any call on a template
-  // update that would send it (a flag changed); an unchanged pair is not sent.
   const networkingRefusal =
     context?.replayingState === true || context?.desiredFromAwsReadback === true
       ? undefined
@@ -291,7 +264,6 @@ export async function updateDBCluster(
     physicalId,
     context
   );
-  // go-to-k/cdkd#8535: as for a DB instance.
   if (context?.desiredFromAwsReadback === true) {
     refuseManagedPasswordOffRevert(properties, previousProperties, {
       resourceType,
@@ -302,7 +274,6 @@ export async function updateDBCluster(
   if (
     context?.replayingState !== true &&
     context?.desiredFromAwsReadback !== true &&
-    // A non-string side is never sent either, and says nothing about a change.
     readableGlobalClusterId(properties['ReplicationSourceIdentifier']) &&
     readableGlobalClusterId(previousProperties['ReplicationSourceIdentifier']) &&
     replicationSourceOf(properties) !== replicationSourceOf(previousProperties)
@@ -312,12 +283,9 @@ export async function updateDBCluster(
     );
   }
 
-  // Set once this update detached the cluster, so a later failure says so.
   let detachedFrom: string | undefined;
   try {
     // cfn-verdict: rds-cluster-global-cluster-id-change (dated in scripts/cfn-verdicts.ts, #8006)
-    // go-to-k/cdkd#5639: an add or change CloudFormation fails is refused
-    // before any write; its ProvisioningError passes through the catch.
     const globalClusterPlan = await planGlobalClusterUpdate.call(
       this,
       physicalId,
@@ -331,11 +299,8 @@ export async function updateDBCluster(
       skippedKeys.push(['GlobalClusterIdentifier', usableGlobalClusterId]);
     }
     if (globalClusterPlan.kind === 'drop') {
-      // Never restored: the previous value names a membership AWS no longer holds.
       skippedKeys.push(['GlobalClusterIdentifier', () => false]);
     }
-    // go-to-k/cdkd#5639 / #8006: a changed EngineLifecycleSupport is sent; a
-    // removed one resets to AWS's default, warned once the call is accepted.
     const lifecycleSupport = this.engineLifecycleSupportToSend(
       'DB cluster',
       logicalId,
@@ -355,8 +320,6 @@ export async function updateDBCluster(
       previousProperties,
       authenticationType
     );
-    // A rollback replay cannot fix the record: it reverts every other member
-    // and leaves the type as it is, with a warning.
     if (passwordCompanion?.kind === 'missing' && context?.replayingState === true) {
       this.logger.warn(
         safeMsg`${logicalId}: the rollback leaves MasterUserAuthenticationType as it is, because the restored properties declare neither MasterUserPassword nor ManageMasterUserPassword: true, which RDS needs beside a switch to password`
@@ -374,7 +337,6 @@ export async function updateDBCluster(
         )
       );
     }
-    // Its own ProvisioningError names the cause; the catch passes it through.
     const vpcSgIds = await this.securityGroupsToSend(
       'DBCluster',
       logicalId,
@@ -387,71 +349,29 @@ export async function updateDBCluster(
     const serverlessV2Config = properties['ServerlessV2ScalingConfiguration'] as
       | ServerlessV2ScalingProps
       | undefined;
-    // Class 2 — defence-in-depth on top of the readCurrentState gate.
-    // `{}` (or `{ MinCapacity: undefined, MaxCapacity: undefined }`)
-    // is structurally invalid as ModifyDBCluster input on
-    // non-serverless-v2 clusters; only ship the field when at least
-    // one member is present.
+    // ModifyDBCluster rejects an empty ServerlessV2ScalingConfiguration on non-serverless-v2
+    // clusters.
     const hasServerlessV2 =
       serverlessV2Config !== undefined &&
       (serverlessV2Config.MinCapacity !== undefined ||
         serverlessV2Config.MaxCapacity !== undefined ||
         serverlessV2Config.SecondsUntilAutoPause !== undefined);
 
-    // #609 — `MasterUserSecret` `{ KmsKeyId }` maps to the scalar modify
-    // field `MasterUserSecretKmsKeyId` (same flip as create()).
     const masterUserSecret = properties['MasterUserSecret'] as { KmsKeyId?: string } | undefined;
-    // #5153: the managed-password settings ride only a credential change.
     const sendCredentialSettings = masterCredentialSettingsChanged(
       properties,
       previousProperties,
       context
     );
-    // go-to-k/cdkd#5639 / #5640: the managed-password flag also rides a changed
-    // MasterUserAuthenticationType; the KMS key does not.
     const sendManagedPasswordSetting = managedPasswordSettingRides(
       sendCredentialSettings,
       authenticationType
     );
 
-    // #1160 removal — ModifyDBCluster has merge semantics (an absent input
-    // field means "no change"), so a property REMOVED from the template is
-    // sent as its CFn reset value only where CloudFormation resets it, per
-    // real A/Bs (#5004, #1160 comment 6401151077):
-    //   * RESET: BackupRetentionPeriod (to 1), Port (to the engine default
-    //     on Aurora; on a Multi-AZ DB cluster CloudFormation sends 3306,
-    //     which RDS refuses: `CLUSTER_REMOVED_PORT`), ManageMasterUserPassword
-    //     (to false, `managedPasswordOnRemoval`), VpcSecurityGroupIds (to the
-    //     VPC's default security group, `securityGroupsToSend`).
-    //   * KEPT (omitted = unchanged): DeletionProtection,
-    //     EnableIAMDatabaseAuthentication, EngineVersion, MonitoringInterval,
-    //     MonitoringRoleArn, ServerlessV2ScalingConfiguration, the
-    //     #2762 backfill members (`clusterModifyBackfillMembers`) and the
-    //     #5639 scalars (`clusterModifyScalarMembers`) and Multi-AZ members
-    //     (`clusterModifyMultiAzMembers`).
-    //   * TURNED OFF: a removed `EnableHttpEndpoint: true` disables the Data
-    //     API, as CloudFormation's handler does (`clusterHttpEndpointAction`),
-    //     and a removed `EnableLocalWriteForwarding: true` disables write
-    //     forwarding (`localWriteForwardingToSend`).
-    // MasterUserSecret removed while the managed password stays on: the
-    // credential gate re-sends ManageMasterUserPassword=true with no key, as
-    // CloudFormation does, and the secret stays on its customer key
-    // (#1160 comment 6484915102). Unmeasured: ManageMasterUserPassword
-    // removed while MasterUserSecret { KmsKeyId } stays declared, which sends
-    // `false` plus MasterUserSecretKmsKeyId (RDS accepts a key only when
-    // enabling).
-    // A changed MasterUsername sends nothing, and ModifyDBCluster has no such
-    // member. Measured against CloudFormation (us-east-1, 2026-10-28, #5467):
-    // the stack update completes in place and the live user stays the old one.
+    // ModifyDBCluster treats an absent field as no change; reset a removed property only where
+    // CloudFormation does.
     const manageMasterUserPasswordOff = managedPasswordOnRemoval(properties, previousProperties);
     const portToSend = clusterPortToSend(properties, previousProperties);
-    // go-to-k/cdkd#2762: EngineVersion goes out only when changed, with
-    // AllowMajorVersionUpgrade, as CloudFormation's handler sends both
-    // (`Translator.modifyDbClusterRequest`: any EngineVersion change outside
-    // a rollback). Without it RDS refuses a major upgrade, such as the one
-    // CDK's L2 cluster emits with its default parameter group's family, which
-    // CloudFormation applies in place. DBCluster has no template
-    // `AllowMajorVersionUpgrade` property to read.
     const engineVersionChanged = clusterEngineVersionChanged(
       properties,
       previousProperties,
@@ -473,7 +393,6 @@ export async function updateDBCluster(
       properties,
       previousProperties,
       context,
-      // The record keeps the size AWS still holds (`effectiveProperties`).
       (desired, previous) => {
         this.logger.warn(
           safeMsg`DBCluster ${logicalId}: AllocatedStorage stays at ${String(previous)} GiB rather than going back to ${String(desired)} GiB, because RDS cannot shrink storage`
@@ -481,12 +400,8 @@ export async function updateDBCluster(
         skippedKeys.push(['AllocatedStorage', usableClusterSize]);
       }
     );
-    // go-to-k/cdkd#5639: a removed GlobalClusterIdentifier detaches the
-    // cluster in place BEFORE the ModifyDBCluster, as CloudFormation's update
-    // handler does (`removeFromGlobalCluster`): the detach leaves it
-    // `modifying` until it is out and `available` again. The wait runs under
-    // `--no-wait` too, since RDS refuses the ModifyDBCluster meanwhile.
-    // A restored cluster never joined one: nothing to detach unless AWS lists it.
+    // Detach before ModifyDBCluster and wait even under --no-wait: RDS refuses the modify until
+    // the cluster is available.
     if (
       globalClusterPlan.kind === 'detach' &&
       !(await restoredOutsideGlobalCluster.call(
@@ -507,28 +422,18 @@ export async function updateDBCluster(
       );
       if (detached) detachedFrom = globalClusterPlan.globalClusterId;
     }
-    // go-to-k/cdkd#5994: RDS refuses the modify while the cluster is busy
-    // with something that ends on its own (`backing-up` right after create,
-    // a member still taking its settings), and CloudFormation waits it out.
-    // The same input is resent only after such a refusal, so a rollback
-    // replay sends exactly what it computed; a terminal status fails at once.
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
-      // Only a changed EngineVersion, with the flag, as the handler sends
-      // it: an unchanged one re-sent after AWS auto-upgraded the minor
-      // version reads as a downgrade, and a rollback replay sends none (RDS
-      // refuses the downgrade, failing every other reverted member).
+      // Send EngineVersion only when changed: an unchanged one reads as a downgrade after an AWS
+      // minor auto-upgrade.
       ...(engineVersionChanged && {
         EngineVersion: properties['EngineVersion'] as string,
         AllowMajorVersionUpgrade: true,
       }),
-      // go-to-k/cdkd#5639: only beside that EngineVersion, when changed.
       ...(instanceParameterGroup !== undefined && {
         DBInstanceParameterGroupName: instanceParameterGroup,
       }),
-      // Removal keeps the live value, as CFn does (#5004 A/B).
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
-      // CFn resets a removed BackupRetentionPeriod to 1 (#5004 A/B).
       BackupRetentionPeriod: clearOnUpdateRemoval(
         properties['BackupRetentionPeriod'] != null
           ? Number(properties['BackupRetentionPeriod'])
@@ -539,20 +444,17 @@ export async function updateDBCluster(
         1
       ),
       ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
-      // #5153: only a changed password; any supplied one resets credentials.
-      // go-to-k/cdkd#5639: a switch to password also carries the declared one.
+      // Send only a changed password, or the declared one on a switch to password authentication:
+      // any supplied password resets credentials.
       MasterUserPassword:
         masterUserPasswordToSend(properties, previousProperties, context) ??
         (passwordCompanion?.kind === 'password' ? passwordCompanion.password : undefined),
       Port: portToSend,
-      // #609 security-cluster backfill — all mutable via ModifyDBCluster.
       ...(sendManagedPasswordSetting &&
         properties['ManageMasterUserPassword'] !== undefined && {
           ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
         }),
       ...(manageMasterUserPasswordOff && { ManageMasterUserPassword: false }),
-      // go-to-k/cdkd#5639: also when a switch to password turns the
-      // managed secret on (`passwordAuthenticationCompanion`).
       ...((sendCredentialSettings || passwordCompanion?.kind === 'managed') &&
         masterUserSecret?.KmsKeyId !== undefined && {
           MasterUserSecretKmsKeyId: masterUserSecret.KmsKeyId,
@@ -560,12 +462,9 @@ export async function updateDBCluster(
       ...(properties['MonitoringRoleArn'] !== undefined && {
         MonitoringRoleArn: properties['MonitoringRoleArn'] as string,
       }),
-      // Removal keeps the live interval, as CFn does, with or without the
-      // role removed alongside (#1160 comment 6401151077).
       ...(properties['MonitoringInterval'] != null && {
         MonitoringInterval: Number(properties['MonitoringInterval']),
       }),
-      // Removal keeps the live value, as CFn does (#5004 A/B).
       EnableIAMDatabaseAuthentication: properties['EnableIAMDatabaseAuthentication'] as
         | boolean
         | undefined,
@@ -577,18 +476,10 @@ export async function updateDBCluster(
             | undefined
         ),
       }),
-      // go-to-k/cdkd#2762: only what changed; a removal keeps the live value.
       ...clusterModifyBackfillMembers(properties, previousProperties, context),
-      // go-to-k/cdkd#5639: only what changed; a removal keeps the live value,
-      // except a removed EnableLocalWriteForwarding: true, which turns it off.
       ...scalarMembers,
-      // go-to-k/cdkd#8475: both declared flags when either changed; a removal keeps the mode.
       ...networkingMembers,
-      // go-to-k/cdkd#5639: a Multi-AZ DB cluster's instance class, and its
-      // storage size and IOPS together; a removal keeps the live value.
       ...multiAzMembers,
-      // go-to-k/cdkd#5639 / #8006: only a change sends either, the
-      // authentication type beside the credential settings.
       ...(lifecycleSupport.value !== undefined && {
         EngineLifecycleSupport: lifecycleSupport.value,
       }),
@@ -612,17 +503,11 @@ export async function updateDBCluster(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
 
-    // go-to-k/cdkd#8006: only once the call carrying the reset was accepted.
     lifecycleSupport.warn();
     this.logger.debug(`Successfully updated DBCluster ${logicalId}`);
 
-    // A changed Port (declared, or the engine default on removal) applies
-    // asynchronously: the describe below could still read the old one, and a
-    // same-deploy `Fn::GetAtt <cluster>.Endpoint.Port` would get it.
-    // CloudFormation reports the update once it has settled, so wait for the
-    // new port first, then for the member instances it moved to `modifying` /
-    // `rebooting`, whose own Modify* in the same deploy would otherwise be
-    // refused. An unchanged port adds no call; `--no-wait` skips both.
+    // Port applies asynchronously: wait for it, then for members, or GetAtt reads the old port and
+    // member modifies are refused.
     const noWait = process.env['CDKD_NO_WAIT'] === 'true';
     const portChanged =
       portToSend !== undefined && portToSend !== numberOrUndefined(previousProperties['Port']);
@@ -630,8 +515,6 @@ export async function updateDBCluster(
       await this.waitForClusterPortApplied(physicalId, logicalId, portToSend);
     }
 
-    // go-to-k/cdkd#5639: CloudFormation reports the update once no change is
-    // pending; a later read of the old list would also be a phantom drift.
     if (!noWait && logExportConfig !== undefined) {
       await this.waitForClusterState(
         logicalId,
@@ -646,9 +529,6 @@ export async function updateDBCluster(
       );
     }
 
-    // go-to-k/cdkd#5639: CloudFormation's update stabilizes only once local
-    // write forwarding is no longer `enabling` / `disabling`
-    // (`BaseHandlerStd.isLocalWriteForwardingStabilized`).
     const forwardingSent = scalarMembers.EnableLocalWriteForwarding;
     if (!noWait && forwardingSent !== undefined) {
       await this.waitForClusterState(
@@ -658,8 +538,6 @@ export async function updateDBCluster(
         'local write forwarding setting'
       );
     }
-    // go-to-k/cdkd#5639: likewise global write forwarding
-    // (`BaseHandlerStd.isGlobalWriteForwardingStabilized`).
     const globalForwardingSent = scalarMembers.EnableGlobalWriteForwarding;
     if (!noWait && globalForwardingSent !== undefined) {
       await this.waitForClusterState(
@@ -670,12 +548,8 @@ export async function updateDBCluster(
       );
     }
 
-    // go-to-k/cdkd#5639: RDS applies a changed BacktrackWindow after
-    // ModifyDBCluster returns (measured: a describe right after the call
-    // still read the old window), and it is not among the pending modified
-    // values. CloudFormation reports the update only once the cluster has
-    // stabilized (`BaseHandlerStd.isDBClusterStabilized`), so wait for the
-    // window sent; a describe that never reports one ends the wait.
+    // BacktrackWindow applies after ModifyDBCluster returns and is not listed in pending modified
+    // values.
     const backtrackSent = scalarMembers.BacktrackWindow;
     if (!noWait && backtrackSent !== undefined) {
       await this.waitForClusterState(
@@ -687,23 +561,16 @@ export async function updateDBCluster(
       );
     }
 
-    // go-to-k/cdkd#5639: a Multi-AZ DB cluster applies a new instance class or
-    // storage size after ModifyDBCluster returns, and CloudFormation reports
-    // the update only once it has (`multiAzAppliedProbe`). `--full-wait` also
-    // waits out `storage-optimization`, as CloudFormation does.
     if (!noWait && Object.keys(multiAzMembers).length > 0) {
       await this.waitForClusterState(
         logicalId,
         physicalId,
         multiAzAppliedProbe(multiAzMembers, process.env['CDKD_FULL_WAIT'] === 'true'),
         'instance class or storage change',
-        // A rollback replay has no resource deadline: give the rolling class
-        // change the same budget the deploy's update floor does.
         innerWaitCapMs('AWS::RDS::DBCluster', 'UPDATE', 0)
       );
     }
 
-    // go-to-k/cdkd#8475: a removal keeps the network mode; say so.
     const networkingRemoval = clusterNetworkingRemovalWarning(
       properties,
       previousProperties,
@@ -712,22 +579,15 @@ export async function updateDBCluster(
     );
     if (networkingRemoval !== undefined) this.logger.warn(networkingRemoval);
 
-    // go-to-k/cdkd#8475: a VPC move applies after ModifyDBCluster returns.
     if (!noWait && Object.keys(networkingMembers).length > 0) {
       const applied = clusterNetworkingApplied(networkingMembers);
       await this.waitForClusterState(logicalId, physicalId, applied, 'network mode change');
     }
 
-    // Describe to get updated attributes
     const described = await this.describeDBCluster(physicalId);
 
-    // go-to-k/cdkd#5639: the Data API is turned on or off by its own call on
-    // the cluster ARN, after the ModifyDBCluster, as CloudFormation's update
-    // handler does; it then waits for the cluster to report the new setting.
-    // The handler makes the call only once the ModifyDBCluster stabilized
-    // (`isDBClusterStabilized`: the cluster `available`), and RDS refuses it
-    // while another change is in progress, so the call waits for `available`
-    // first, under `--no-wait` too.
+    // RDS refuses the Data API call while another change is in progress, so wait for available
+    // even under --no-wait.
     if (httpEndpointAction === 'enable' || httpEndpointAction === 'disable') {
       const arn = described?.DBClusterArn;
       if (!arn) {
@@ -760,13 +620,8 @@ export async function updateDBCluster(
       }
     }
 
-    // A changed VpcSecurityGroupIds also moves every member instance to
-    // `modifying` within about a second, and a member's own Modify* in the
-    // same deploy is then refused ("Database instance is not in available
-    // state"). CloudFormation reports the update only once it has settled, so
-    // wait here, but ONLY when the sent list differs from the previous one:
-    // an unchanged list (re-sent on every update) adds no time. `--no-wait`
-    // skips it, exactly as create() skips waitForClusterAvailable.
+    // A security group change moves members to modifying, which refuses their own modifies; wait
+    // only when the list changed.
     if (!noWait && securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])) {
       await this.waitForSecurityGroupsApplied(physicalId, logicalId, vpcSgIds ?? []);
       for (const member of described?.DBClusterMembers ?? []) {
@@ -781,9 +636,6 @@ export async function updateDBCluster(
       }
     }
 
-    // go-to-k/cdkd#5639: after the ModifyDBCluster, as CloudFormation's
-    // update handler changes them. A malformed record only misses detaches:
-    // the plan reads what is live, so an attached role is not attached twice.
     await this.applyAssociatedRoles(
       'cluster',
       logicalId,
@@ -794,7 +646,6 @@ export async function updateDBCluster(
       context
     );
 
-    // Apply tag diff using the cluster ARN.
     if (described?.DBClusterArn) {
       await this.applyTagDiff(
         described.DBClusterArn,
@@ -809,16 +660,11 @@ export async function updateDBCluster(
       physicalId,
       wasReplaced: false,
       attributes: dbClusterAttributes(described, {
-        // Under `--no-wait` the describe can still read the OLD port; record
-        // the one sent, or a `Fn::GetAtt <cluster>.Endpoint.Port` consumer
-        // stays stale.
+        // Under --no-wait the describe can still read the old port, so record the sent one.
         port: noWait && portChanged ? portToSend : undefined,
-        // go-to-k/cdkd#5984: the record's express writer id, carried over
-        // (the map replaces the record's attributes).
+        // Carried over because this map replaces the record's attributes.
         expressWriterId: recordedExpressWriterId(context?.recordedAttributes),
       }),
-      // go-to-k/cdkd#5639: a skipped key keeps the previous record's value
-      // (none when it held none or an unusable one).
       ...(skippedKeys.length > 0 && {
         effectiveProperties: withPreviousValues(properties, previousProperties, skippedKeys),
       }),
@@ -826,7 +672,6 @@ export async function updateDBCluster(
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     if (error instanceof GlobalClusterDetachError) {
-      // Already masked and waited through: a retry would only repeat it.
       throw markNonRetryable(
         new ProvisioningError(
           `Failed to update DBCluster ${logicalId}: ${error.message}`,
@@ -857,47 +702,7 @@ export async function updateDBCluster(
   }
 }
 
-/**
- * go-to-k/cdkd#5639: what an update does about `GlobalClusterIdentifier`.
- * ModifyDBCluster has no member for it. CloudFormation's update handler
- * (archived `aws-cloudformation-resource-providers-rds` at
- * 5a410e843efb90076c1c4d322707bc989e5a058b, `ImmutabilityHelper.
- * isGlobalClusterMutable` and `UpdateHandler.shouldRemoveFromGlobalCluster`;
- * read from the source, not measured for RDS):
- *
- * - REMOVAL, or `""`, updates in place: RemoveFromGlobalCluster, waiting
- *   until the cluster is out and `available`. Here a template removal is
- *   `detach` (`detachFromGlobalCluster`, which does nothing once the live
- *   cluster is no longer listed).
- * - ADD or CHANGE fails `NotUpdatable` ("Resource is immutable"), which
- *   CloudFormation turns into a replacement (go-to-k/cdkd#7044). `cdkd diff`
- *   classifies it so (`replacement-rules/rds-immutability.ts`), so a template
- *   change takes the stateful replacement guard; this refusal is reached by a
- *   direct call or an unresolved value, and refuses before any write. One
- *   exception: a cluster the live global cluster
- *   already lists (a CDK `GlobalCluster` made with `SourceDBClusterIdentifier`
- *   holds it before the template names it) needs no change, so `none`.
- *
- * A STATE-BORNE bag (a rollback replay, `drift --revert`) changes no
- * membership, and its record follows what the restored bag declares only
- * where that cannot arm a later write the user never asked for:
- * - An add (a rollback of a forward removal asks to re-join) cannot be
- *   applied: it warns, and `keep` records the previous side.
- * - A removal (a rollback of a forward add, which cdkd only ever accepted for
- *   a cluster already a member) never detaches: a detach is irreversible.
- *   `none` records the restored bag, without the key, so re-deploying the
- *   restored template detaches nothing either. Recording the key instead
- *   would turn that re-deploy into a removal, and so into a detach.
- * - An unchanged one the live cluster does not show (a forward update that
- *   failed after its detach) is `drop`: the record loses the key, as the
- *   cluster did.
- * - A `drift --revert` desired bag lacks the key only where neither the
- *   baseline nor the live read holds one, so its ABSENCE there is no change:
- *   `keep`, silently. One naming a membership the live read lacks (a detach
- *   out of band, which drift reports since go-to-k/cdkd#8448) is refused like a
- *   forward add, before any write: a warning and `keep` would record the
- *   read's absence and hide the reported difference.
- */
+/** A state-borne bag never changes global membership: a detach is irreversible. */
 export async function planGlobalClusterUpdate(
   this: RDSProvider,
   physicalId: string,
@@ -920,14 +725,11 @@ export async function planGlobalClusterUpdate(
   const previousId = recordedGlobalClusterIdentifier(previousProperties);
   if (readable && desiredId === previousId) {
     if (!stateBorne || desiredId === undefined) return { kind: 'none' };
-    // go-to-k/cdkd#8448: a revert's previous side is the live read, which
-    // carries the membership: nothing to look up.
     if (context?.desiredFromAwsReadback === true) return { kind: 'none' };
     const live = await liveGlobalClusterMembership.call(this, physicalId, desiredId);
     if (live.kind !== 'answered' || live.member) return { kind: 'none' };
-    // go-to-k/cdkd#5639: a restore (point in time or snapshot) never joined it, so the key
-    // records the template, not a membership that ended: dropping it would
-    // make the next deploy of the same template an add, which is refused.
+    // A restored cluster never joined: dropping the key would make the next deploy an add, which
+    // is refused.
     if (isRestoredRecord(previousProperties, recordedCreateOnlyDropsOf(context))) {
       return { kind: 'none' };
     }
@@ -958,12 +760,6 @@ export async function planGlobalClusterUpdate(
       unreadable = ` (cdkd could not read the cluster's global cluster membership: ${live.summary})`;
     }
   }
-  // go-to-k/cdkd#8448: a revert of a membership AWS no longer holds (a detach
-  // out of band, which drift now reports) is refused before any write:
-  // keeping the previous side would record the read's absence and hide it.
-  // Its message names the revert's own remedies: the template still matches
-  // the record, so a deploy plans no change (go-to-k/cdkd#7362).
-  // A non-string one on a revert still warns and keeps, as a replay does.
   if (!stateBorne || (context?.desiredFromAwsReadback === true && readable)) {
     throw markNonRetryable(
       new ProvisioningError(

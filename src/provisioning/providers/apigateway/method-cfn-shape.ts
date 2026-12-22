@@ -1,17 +1,3 @@
-/**
- * A Method's `Integration` and `MethodResponses` in CloudFormation's shape
- * (go-to-k/cdkd#8690). `GetMethod` answers them as the SDK's camelCase
- * `methodIntegration` and a status-code-keyed `methodResponses` map; the
- * template, `updateMethod` and `cdkd drift` all speak CloudFormation's
- * PascalCase and response LISTS. `readCurrentState` emits this shape, and a
- * drift baseline an older cdkd captured in the SDK shape is converted on read
- * by the same helper, so both comparison sides always agree.
- *
- * Pure. A value already in CloudFormation's shape, or one that is neither
- * shape (a malformed record), is returned as it is.
- */
-
-/** SDK `Integration` member -> CloudFormation `Integration` member. */
 const INTEGRATION_MEMBERS: Readonly<Record<string, string>> = {
   type: 'Type',
   httpMethod: 'IntegrationHttpMethod',
@@ -32,7 +18,6 @@ const INTEGRATION_MEMBERS: Readonly<Record<string, string>> = {
   integrationTarget: 'IntegrationTarget',
 };
 
-/** SDK `IntegrationResponse` member -> CloudFormation `IntegrationResponse` member. */
 const INTEGRATION_RESPONSE_MEMBERS: Readonly<Record<string, string>> = {
   statusCode: 'StatusCode',
   selectionPattern: 'SelectionPattern',
@@ -41,7 +26,6 @@ const INTEGRATION_RESPONSE_MEMBERS: Readonly<Record<string, string>> = {
   contentHandling: 'ContentHandling',
 };
 
-/** SDK `MethodResponse` member -> CloudFormation `MethodResponse` member. */
 const METHOD_RESPONSE_MEMBERS: Readonly<Record<string, string>> = {
   statusCode: 'StatusCode',
   responseParameters: 'ResponseParameters',
@@ -58,11 +42,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * Renames an SDK-shaped object's members. A member outside `names` keeps its
- * key with the first letter upper-cased, so a member a newer SDK adds is still
- * compared rather than dropped.
- */
 function renameMembers(
   value: Record<string, unknown>,
   names: Readonly<Record<string, string>>
@@ -76,16 +55,13 @@ function renameMembers(
   return out;
 }
 
-/** Whether an object carries any member spelled the SDK way (lower-case first). */
 function hasSdkSpelledMember(value: Record<string, unknown>): boolean {
   return Object.keys(value).some((key) => /^[a-z]/.test(key));
 }
 
 /**
- * Whether `value` is an SDK response map: every key a status code, every entry
- * an object whose `statusCode`, when present, is its key. Anything else (an
- * unresolved `Fn::If` an import recorded, say) is left as it is, never read as
- * a map that would plan deleting the method's responses.
+ * A non-response map (e.g. unresolved `Fn::If`) must not be converted, or the update would plan
+ * deleting the method's responses.
  */
 function isSdkResponseMap(value: Record<string, unknown>): boolean {
   return Object.entries(value).every(
@@ -96,7 +72,6 @@ function isSdkResponseMap(value: Record<string, unknown>): boolean {
   );
 }
 
-/** A status-code-keyed SDK response map as a CloudFormation list, by status code. */
 function responseMapToList(
   value: Record<string, unknown>,
   names: Readonly<Record<string, string>>
@@ -109,7 +84,6 @@ function responseMapToList(
     });
 }
 
-/** A CloudFormation-shaped `Integration` from either shape. */
 export function cfnMethodIntegration(value: unknown): unknown {
   if (!isPlainObject(value) || !hasSdkSpelledMember(value)) return value;
   const out = renameMembers(value, INTEGRATION_MEMBERS);
@@ -122,16 +96,11 @@ export function cfnMethodIntegration(value: unknown): unknown {
   return out;
 }
 
-/** CloudFormation-shaped `MethodResponses` from either shape. */
 export function cfnMethodResponses(value: unknown): unknown {
   if (!isPlainObject(value) || !isSdkResponseMap(value)) return value;
   return responseMapToList(value, METHOD_RESPONSE_MEMBERS);
 }
 
-/**
- * `props` with `Integration` and `MethodResponses` in CloudFormation's shape.
- * Returns `props` itself when neither needed converting.
- */
 export function withCfnMethodChildShape(props: Record<string, unknown>): Record<string, unknown> {
   let out = props;
   for (const [key, convert] of [
@@ -151,12 +120,6 @@ function byStatusCode(list: unknown[]): unknown[] {
   return [...list].sort((a, b) => (code(a) < code(b) ? -1 : code(a) > code(b) ? 1 : 0));
 }
 
-/**
- * For drift: {@link withCfnMethodChildShape}, with both response lists in
- * status-code order. API Gateway keys a method's responses by status code and
- * answers them in its own order, so a template listing them in another order
- * is not drift.
- */
 export function driftCfnMethodChildShape(props: Record<string, unknown>): Record<string, unknown> {
   let out = withCfnMethodChildShape(props);
   const responses = out['MethodResponses'];
@@ -174,7 +137,6 @@ export function driftCfnMethodChildShape(props: Record<string, unknown>): Record
   return out;
 }
 
-/** Index of `code` in a status-code-keyed map read as a status-ordered list. */
 function listIndexOf(map: unknown, code: string | number | undefined): number | undefined {
   if (!isPlainObject(map) || !isSdkResponseMap(map)) return undefined;
   const index = Object.keys(map)
@@ -183,12 +145,6 @@ function listIndexOf(map: unknown, code: string | number | undefined): number | 
   return index < 0 ? undefined : index;
 }
 
-/**
- * A masked-leaf coordinate (`observedMaskedLeaves`) of an SDK-shaped baseline,
- * re-pointed at the same leaf after {@link withCfnMethodChildShape}. A
- * coordinate it cannot follow is returned as it is: it then points nowhere,
- * which the mask walk skips while the leaf itself still holds the mask.
- */
 function cfnMethodCoordinate(
   coordinate: (string | number)[],
   observed: Record<string, unknown>
@@ -209,7 +165,6 @@ function cfnMethodCoordinate(
   if (!isPlainObject(integration) || !hasSdkSpelledMember(integration)) return coordinate;
   if (second === 'integrationResponses' && coordinate.length >= 3) {
     const index = listIndexOf(integration['integrationResponses'], third);
-    // Not a response map: the conversion renamed the key and kept the value.
     if (index === undefined) return [head, 'IntegrationResponses', ...coordinate.slice(2)];
     return fourth === undefined
       ? [head, 'IntegrationResponses', index]
@@ -228,16 +183,6 @@ function cfnMethodCoordinate(
   return [head, member, ...coordinate.slice(2)];
 }
 
-/**
- * `state` with every `AWS::ApiGateway::Method` record's `observedProperties`
- * in CloudFormation's shape. A baseline an older cdkd captured holds the SDK's
- * shape; `cdkd drift` applies this on load, so `--accept` patches its CFn-named
- * change paths into a CFn-shaped bag (patching them into the SDK-shaped one
- * would leave a stale `credentials` beside them, or replace a whole
- * `requestTemplates` map with one key), and `--revert` matches its masked
- * leaves against the CFn-shaped read-back. Rename only: no value is added or
- * dropped. Identity when nothing applies.
- */
 export function withCfnShapedMethodBaselines<S extends object>(state: S): S {
   const resources = (state as Record<string, unknown>)['resources'];
   if (!isPlainObject(resources)) return state;

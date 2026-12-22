@@ -20,13 +20,6 @@ import {
 import type { AmbiguousMoveGroup, MoveOverride } from '../refactor-move.js';
 import { toLogicalIdRenames, type StackRefactorPlan } from './plan.js';
 
-/**
- * Apply a plan under the stack's lock (go-to-k/cdkd#5201). The record is
- * re-read under the lock and must carry the ETag the plan was computed from:
- * a deploy that ran in between changed what the plan describes, so the
- * apply refuses rather than renaming against a record it did not check. The
- * save is conditional on that same ETag.
- */
 export async function applyStackRefactor(input: {
   plan: StackRefactorPlan;
   stateBackend: Pick<
@@ -54,8 +47,8 @@ export async function applyStackRefactor(input: {
     refuseMalformedState(stateData.state, plan.stackName, plan.region, input.recovery);
     refuseMalformedOrphans(stateData.state, plan.stackName, plan.region, input.recovery);
     refuseMalformedOrphanRecords(stateData.state, plan.stackName, plan.region, input.recovery);
-    // Re-checked under the lock: a deploy that failed before its first state
-    // save leaves a journal without moving the ETag.
+    // Re-check under the lock: a deploy that failed before its first state save leaves a journal
+    // without moving the ETag.
     if ((await stateBackend.loadRollbackJournal(plan.stackName, plan.region)) !== null) {
       throw rollbackJournalRefusal(plan.stackName, plan.region);
     }
@@ -64,9 +57,8 @@ export async function applyStackRefactor(input: {
       toLogicalIdRenames(plan.renames),
       plan.template
     );
-    // The renamed resources still hold the create tokens their OLD logical
-    // ids sent (EFS, FSx, CloudFront OAI), so a later create of an old id must
-    // send new ones -- as `cdkd orphan` does for the ids that leave a stack.
+    // Renamed resources keep create tokens derived from their old logical ids, so a later create
+    // of an old id must send new ones.
     await stateBackend.rotateCreateTokenNonce(
       plan.stackName,
       plan.region,
@@ -85,7 +77,6 @@ export async function applyStackRefactor(input: {
   }
 }
 
-/** The refusal for a stack an earlier deploy left a rollback journal on. */
 export function rollbackJournalRefusal(stackName: string, region: string): CdkdError {
   return new CdkdError(
     safeMsg`cdkd refactor refused stack ${stackName} (${region}): an earlier deploy left a ` +
@@ -95,7 +86,6 @@ export function rollbackJournalRefusal(stackName: string, region: string): CdkdE
   );
 }
 
-/** The plan as the lines `cdkd refactor` prints. Exported for its unit tests. */
 export function renderRefactorPlan(plan: StackRefactorPlan): string[] {
   const lines: string[] = [safeMsg`Stack ${plan.stackName} (${plan.region})`];
   if (plan.renames.length === 0) lines.push('  No resource to refactor.');
@@ -135,10 +125,6 @@ export function renderRefactorPlan(plan: StackRefactorPlan): string[] {
   return lines;
 }
 
-/**
- * A sample mapping file for the ambiguous groups of `plans`, one environment
- * per stack (its own account and region). Exported for its unit tests.
- */
 export function sampleMappingFile(
   plans: ReadonlyArray<{ plan: StackRefactorPlan; account: string }>,
   moveGroups: ReadonlyArray<{ group: AmbiguousMoveGroup; account: string }> = []
@@ -175,11 +161,6 @@ export function sampleMappingFile(
   return JSON.stringify({ environments: [...stackEnvironments, ...moveEnvironments] }, null, 2);
 }
 
-/**
- * The user-named pairs WITHIN one stack: the mapping environment whose
- * account and region are the stack's. A pair between two stacks is a move,
- * collected by {@link moveOverridesOf} instead.
- */
 export function overridesForStack(
   environments: readonly MappingEnvironment[],
   stackName: string,
@@ -198,11 +179,6 @@ export function overridesForStack(
   return out;
 }
 
-/**
- * The user-named moves between two stacks, for every environment whose
- * account is one of `accounts` (go-to-k/cdkd#5202). Exported for its unit
- * tests.
- */
 export function moveOverridesOf(
   environments: readonly MappingEnvironment[],
   accounts: ReadonlySet<string>,
@@ -219,7 +195,6 @@ export function moveOverridesOf(
   return out;
 }
 
-/** One environment's key: an account and a region. */
 export function envKey(account: string | undefined, region: string): string {
   return JSON.stringify([account, region]);
 }

@@ -1,7 +1,6 @@
 import { safeMsg } from '../../../utils/display-safe.js';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
-/** A recorded security group list usable as a rollback target. */
 const isSecurityGroupList = (value: unknown): value is string[] =>
   Array.isArray(value) &&
   value.length > 0 &&
@@ -9,24 +8,8 @@ const isSecurityGroupList = (value: unknown): value is string[] =>
   !isRedactedRecordedValue(value);
 
 /**
- * go-to-k/cdkd#7506: the `VpcSecurityGroupIds` an `AWS::RDS::DBProxyEndpoint`
- * update sends to `ModifyDBProxyEndpoint`, or `undefined` to send none.
- *
- * - Declared: sent when it differs from the recorded list.
- * - REMOVED by a template (`cdkd deploy`): nothing. CloudFormation keeps the
- *   live security groups (real CloudFormation A/B, us-east-1: removing the
- *   property left the endpoint on its group in place; the VPC default group
- *   was not applied), where cdkd used to send `[]`.
- * - Absent from the record a rollback revert (`replayingState`) restores, and
- *   present on the failed deploy's: the list AWS held after the restored
- *   record's own deploy, read from its `observedProperties`
- *   (`readCurrentState` always emits the list). The record alone cannot say
- *   which groups the endpoint had before the failed deploy, since a kept
- *   removal leaves them undeclared. With no usable reading it sends nothing
- *   and warns: `replayingState` alone never licenses changing the live list.
- *
- * `cdkd drift --revert` never reaches the removal arm: its desired bag is the
- * observed baseline over the live readback, which always holds the list.
+ * A removal sends nothing (CloudFormation keeps the live groups); only a rollback replay restores
+ * them from observedProperties.
  */
 export function endpointSecurityGroupsToSend(args: {
   desired: unknown;

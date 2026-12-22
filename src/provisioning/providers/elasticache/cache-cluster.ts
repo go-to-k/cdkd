@@ -31,18 +31,12 @@ import {
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
 
-/**
- * `createCacheCluster()`'s pre-flight: every check it makes on the bag before
- * any AWS call. It makes no call, so a destroy-then-create replacement runs
- * it BEFORE deleting the old cluster (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function cacheClusterCreatePreflight(
   logicalId: string,
   resourceType: string,
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { tags: ReturnType<typeof refuseMalformedDesiredTags> } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   return { tags: refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId) };
 }
 
@@ -60,7 +54,6 @@ export async function createCacheCluster(
     (properties['ClusterName'] as string | undefined) ||
     generatedNameFor('AWS::ElastiCache::CacheCluster', logicalId);
 
-  // go-to-k/cdkd#4583: set once CreateCacheCluster returned (no self-cleanup).
   let clusterCreated = false;
   try {
     await this.getCreateClient().send(
@@ -89,9 +82,6 @@ export async function createCacheCluster(
         AutoMinorVersionUpgrade: properties['AutoMinorVersionUpgrade'] as boolean | undefined,
         NotificationTopicArn: properties['NotificationTopicArn'] as string | undefined,
         SnapshotName: properties['SnapshotName'] as string | undefined,
-        // go-to-k/cdkd#5635: create-only (a change replaces the cluster),
-        // and DescribeCacheClusters has no member for it, so it is sent
-        // here and nowhere else.
         SnapshotArns: properties['SnapshotArns'] as string[] | undefined,
         LogDeliveryConfigurations: properties['LogDeliveryConfigurations'] as
           | LogDeliveryConfigurationRequest[]
@@ -103,21 +93,18 @@ export async function createCacheCluster(
       })
     );
     clusterCreated = true;
-    reportCreatedResource(logicalId, resourceType, cacheClusterId); // go-to-k/cdkd#5511
+    reportCreatedResource(logicalId, resourceType, cacheClusterId);
 
     this.logger.debug(`Successfully created CacheCluster ${logicalId}: ${cacheClusterId}`);
 
-    // Wait for cluster to become available (skip with --no-wait)
     if (process.env['CDKD_NO_WAIT'] !== 'true') {
       await this.waitForClusterAvailable(cacheClusterId);
     } else {
-      // go-to-k/cdkd#6940: the same wait, run later if the deploy needs it.
       deferReadiness(logicalId, resourceType, cacheClusterId, (signal) =>
         this.waitForClusterAvailable(cacheClusterId, undefined, undefined, undefined, signal)
       );
     }
 
-    // Describe to get final attributes
     const described = await this.describeCacheCluster(cacheClusterId);
 
     const attributes = cacheClusterAttributes(described);
@@ -142,8 +129,6 @@ export async function createCacheCluster(
                 error instanceof Error ? error : undefined
               )
           );
-    // go-to-k/cdkd#4583: the cluster exists and no state record will hold
-    // it; never before CreateCacheCluster returned (another owner's name).
     if (clusterCreated) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, cacheClusterId);
     }
@@ -161,12 +146,8 @@ export async function deleteCacheCluster(
   this.logger.debug(`Deleting CacheCluster ${logicalId}`);
 
   try {
-    // `DeletionPolicy: Snapshot` (issue #1352): pass the atomic
-    // final-snapshot parameter when the destroy call site passed an id.
-    // ElastiCache only supports snapshots on Redis-engine clusters; a
-    // Memcached cluster under `Snapshot` gets AWS's InvalidParameter
-    // rejection surfaced as-is — matching CloudFormation's DELETE_FAILED
-    // for the same template.
+    // Memcached rejects a final snapshot; surface that error, matching CloudFormation's
+    // DELETE_FAILED.
     const finalSnapshotId = context?.finalSnapshotIdentifier;
     try {
       await this.getClient().send(
@@ -176,11 +157,8 @@ export async function deleteCacheCluster(
         })
       );
     } catch (deleteError) {
-      // A delete already under way (an earlier attempt whose wait ran out)
-      // is waited on, not failed: AWS refuses a second DeleteCacheCluster
-      // with InvalidCacheClusterState. Confirmed by the cluster's STATUS,
-      // never by the message; under a final snapshot, by the snapshot the
-      // delete in flight is taking (go-to-k/cdkd#7915, #7933).
+      // Wait on a delete already under way. Confirm it by cluster STATUS or, under a final
+      // snapshot, by the snapshot it is taking, never by the error message.
       if (
         !(await joinsInFlightDelete(
           deleteError,
@@ -192,8 +170,7 @@ export async function deleteCacheCluster(
       }
       this.logger.debug(safeMsg`CacheCluster ${logicalId} is already deleting; waiting for it`);
     }
-    // Not the identifier: it embeds the physical id, which may be secret-derived
-    // (#4111). It is `<sanitized physical id>-final-<UTC timestamp>` (docs/cli-destroy.md).
+    // Do not log the snapshot id: it embeds the physical id, which may be secret-derived.
     if (finalSnapshotId) {
       this.logger.info(
         `Deleting CacheCluster ${logicalId} with a final snapshot (DeletionPolicy: Snapshot)`
@@ -202,7 +179,6 @@ export async function deleteCacheCluster(
 
     this.logger.debug(`Successfully initiated deletion of CacheCluster ${logicalId}`);
 
-    // Wait for cluster to be fully deleted
     await this.waitForClusterDeleted(logicalId, physicalId, cacheDeleteWaitMs());
   } catch (error) {
     if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) {
@@ -227,11 +203,6 @@ export async function deleteCacheCluster(
   }
 }
 
-/**
- * go-to-k/cdkd#7933: the cache cluster's reads for `joinsInFlightDelete`.
- * Measured on #7933: a second delete is refused with
- * `InvalidCacheClusterState`, the cluster reading `deleting`.
- */
 function cacheClusterInFlightSite(
   this: ElastiCacheProvider,
   cacheClusterId: string,
@@ -287,13 +258,9 @@ export async function describeCacheCluster(this: ElastiCacheProvider, cacheClust
   return response.CacheClusters?.[0];
 }
 
-/**
- * Wait for a CacheCluster to become available
- */
 export async function waitForClusterAvailable(
   this: ElastiCacheProvider,
   cacheClusterId: string,
-  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::ElastiCache::CacheCluster', 600_000),
   expectedNodeType?: string,
   removedNodeIds: readonly string[] = [],
@@ -309,9 +276,6 @@ export async function waitForClusterAvailable(
 
     this.logger.debug(`CacheCluster ${cacheClusterId} status: ${status}`);
 
-    // go-to-k/cdkd#5635: statuses the cluster never leaves on its own (a
-    // seed RDB from SnapshotArns ElastiCache could not load leaves it
-    // `restore-failed`): fail now, not at the cap.
     if (status !== undefined && TERMINAL_CLUSTER_STATUSES.has(status)) {
       throw new Error(
         safeMsg`CacheCluster ${cacheClusterId} is ${status} and will not become available. Check the cluster's events (aws elasticache describe-events --source-type cache-cluster --source-identifier ${cacheClusterId}) for the reason.`
@@ -319,9 +283,6 @@ export async function waitForClusterAvailable(
     }
 
     const liveNodeType = cluster?.CacheNodeType;
-    // A removal is done when the describe lists none of the removed nodes
-    // (issue #5441): right after the Modify the cluster can still read
-    // `available` with every node present.
     const removalDone =
       removedNodeIds.length === 0 ||
       (cluster?.CacheNodes !== undefined &&
@@ -335,8 +296,6 @@ export async function waitForClusterAvailable(
     ) {
       return;
     }
-    // A removal AWS accepted and then dropped leaves the nodes listed on an
-    // `available` cluster with no removal pending: fail now, not at the cap.
     if (
       !removalDone &&
       status === 'available' &&
@@ -347,8 +306,6 @@ export async function waitForClusterAvailable(
         safeMsg`CacheCluster ${cacheClusterId} is available and still lists cache nodes ${removedNodeIds.join(', ')} with no removal pending; the removal was not applied. Check the cluster's events (aws elasticache describe-events) for the reason, then deploy again.`
       );
     }
-    // A scale AWS accepted and then dropped leaves the cluster `available`
-    // on its old type with nothing pending: fail now, not at the cap.
     if (
       expectedNodeType !== undefined &&
       liveNodeType !== expectedNodeType &&
@@ -376,14 +333,10 @@ export async function waitForClusterAvailable(
   );
 }
 
-/**
- * Wait for a CacheCluster to be deleted
- */
 export async function waitForClusterDeleted(
   this: ElastiCacheProvider,
   logicalId: string,
   cacheClusterId: string,
-  // go-to-k/cdkd#8742: an explicit larger --resource-timeout raises it.
   maxWaitMs = sdkWaitCapMs('AWS::ElastiCache::CacheCluster', 600_000)
 ): Promise<void> {
   const startTime = Date.now();

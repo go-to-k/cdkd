@@ -12,31 +12,15 @@ import { readContainerState, type ContainerState } from './ecs-task-runner/conta
 
 const execFileAsync = promisify(execFile);
 
-/**
- * `cdkd local run-task --detach` waits until the task is healthy before it
- * exits (go-to-k/cdkd#8403). The health source is each essential container's
- * own `HealthCheck`, polled as a `HEALTHY` dependency is
- * (`readContainerState`); with none, the health check of the ALB / NLB target
- * group the same-template `AWS::ECS::Service` registers the task in, probed on
- * the host-published port. A container `HealthCheck` wins.
- */
-
-/** Default for `--wait-timeout`, the cap a `HEALTHY` dependency waits. */
 export const DEFAULT_WAIT_TIMEOUT_SECONDS = 300;
 
 export interface TargetGroupProbe {
-  /** The container the target group sends traffic to. */
   containerName: string;
-  /** The target group's logical ID, for messages. */
   targetGroup: string;
   protocol: 'HTTP' | 'HTTPS' | 'TCP';
-  /** The container port the health check reaches. */
   containerPort: number;
-  /** HTTP(S) only. */
   path: string;
-  /** HTTP(S) only: the `Matcher.HttpCode` ranges. */
   codes: [number, number][];
-  /** The literal `Matcher.HttpCode`, for messages. */
   matcher: string;
 }
 
@@ -76,10 +60,6 @@ function literalPort(value: unknown): number | undefined {
   return Number.isInteger(n) && n > 0 && n < 65536 ? n : undefined;
 }
 
-/**
- * `Matcher.HttpCode` as ranges: `200`, `200,202`, `200-299`. Undefined when
- * it is not a literal in that form.
- */
 export function parseHttpCodes(value: string): [number, number][] | undefined {
   const ranges: [number, number][] = [];
   for (const part of value.split(',')) {
@@ -93,7 +73,6 @@ export function parseHttpCodes(value: string): [number, number][] | undefined {
   return ranges.length ? ranges : undefined;
 }
 
-/** One candidate: a service's `LoadBalancers` entry and its target group. */
 interface Candidate {
   service: string;
   containerName: string;
@@ -101,17 +80,9 @@ interface Candidate {
   targetGroup: string;
 }
 
-/** Target group protocols of a Network Load Balancer, whose health check defaults differ. */
 const NLB_PROTOCOLS = new Set(['TCP', 'TLS', 'UDP', 'TCP_UDP', 'QUIC', 'TCP_QUIC']);
 
-/**
- * One candidate's health check, with the ELB defaults for what the template
- * leaves out: an ALB target group (`HTTP` / `HTTPS`) checks `HTTP` on `/`
- * for `200`; an NLB one (`TCP` / `TLS` / `UDP` / `TCP_UDP` / `QUIC` /
- * `TCP_QUIC`) checks
- * `TCP`, and `200-399` when it is set to HTTP(S). `traffic-port` is the
- * service's `ContainerPort`.
- */
+/** ELB defaults: ALB checks HTTP `/` for 200; NLB checks TCP, or 200-399 when set to HTTP(S). */
 function probeFor(
   resources: Resources,
   c: Candidate,
@@ -119,7 +90,6 @@ function probeFor(
 ): { probe: TargetGroupProbe } | { reason: string } {
   const tg = c.targetGroup;
   const props = resources[tg]!.Properties ?? {};
-  // CloudFormation reads a boolean string in any case (go-to-k/cdkd#8038).
   if (coerceCfnBoolean(props['HealthCheckEnabled']) === false) {
     return { reason: `target group ${tg} has its health check disabled` };
   }
@@ -131,7 +101,6 @@ function probeFor(
     return { reason: `target group ${tg}'s Protocol is not a literal value` };
   }
   const nlb = NLB_PROTOCOLS.has(tgProtocol);
-  // An ALB target group checks HTTP whatever its own protocol; an NLB one, TCP.
   const protocol = props['HealthCheckProtocol'] ?? (nlb ? 'TCP' : 'HTTP');
   if (protocol !== 'HTTP' && protocol !== 'HTTPS' && protocol !== 'TCP') {
     return {
@@ -150,7 +119,6 @@ function probeFor(
     return { reason: `target group ${tg}'s HealthCheckPath or Matcher is not a literal value` };
   }
   const path = pathValue.startsWith('/') ? pathValue : `/${pathValue}`;
-  // Node refuses a request path with a space or a non-ASCII character.
   if (!/^[\x21-\x7e]*$/.test(path)) {
     return { reason: `target group ${tg}'s HealthCheckPath is not a plain URL path` };
   }
@@ -175,12 +143,6 @@ function probeFor(
   };
 }
 
-/**
- * Read the target group health check of the `AWS::ECS::Service` that runs
- * `taskDefinitionLogicalId` in the same template. Never guesses silently:
- * when more than one registration could be waited on, or some cannot, a
- * warning names the one taken; with no usable one, the reason comes back.
- */
 export function targetGroupProbe(
   resources: Resources,
   taskDefinitionLogicalId: string,
@@ -217,7 +179,6 @@ export function targetGroupProbe(
         : 'no ECS service in this template registers the task definition with a load balancer target group',
     };
   }
-  // Essential containers first, then template order.
   const ordered = [
     ...candidates.filter((c) => essential.has(c.containerName)),
     ...candidates.filter((c) => !essential.has(c.containerName)),
@@ -236,11 +197,6 @@ export function targetGroupProbe(
   return usable.found as { probe: TargetGroupProbe };
 }
 
-/**
- * Decide what the wait watches: a container `HealthCheck` wins. The target
- * group is probed from this machine, so a remote Docker engine
- * (`DOCKER_HOST` over TCP or SSH) has nothing it can wait on that way.
- */
 export function planHealthWait(task: ResolvedEcsTask): HealthPlan {
   const checked = task.containers.filter((c) => c.essential && c.healthCheck).map((c) => c.name);
   if (checked.length) return { kind: 'container', containers: checked };
@@ -262,14 +218,12 @@ export function planHealthWait(task: ResolvedEcsTask): HealthPlan {
   return { kind: 'target-group', probe: found.probe };
 }
 
-/** The host address a container port published on `--container-host` answers at. */
 export function probeHost(containerHost: string): string {
   if (containerHost === '0.0.0.0' || containerHost === '') return '127.0.0.1';
   if (containerHost === '::') return '::1';
   return containerHost;
 }
 
-/** The host port Docker published for `containerPort`, as `docker-run-args.ts` maps it. */
 export function publishedPort(
   container: ResolvedEcsContainer,
   containerPort: number
@@ -281,14 +235,11 @@ export function publishedPort(
 }
 
 /**
- * How long a TCP connection must stay open to count. Docker's port publisher
- * (docker-proxy, Docker Desktop's forwarder) accepts on the host port and then
- * closes when nothing listens in the container, so a bare connect proves
+ * Docker's port publisher accepts then closes when nothing listens, so a bare connect proves
  * nothing.
  */
 const TCP_HOLD_MS = 300;
 
-/** One probe attempt: the status code, `0` for a TCP connection, undefined on failure. */
 export async function probeOnce(
   protocol: TargetGroupProbe['protocol'],
   host: string,
@@ -306,14 +257,13 @@ export async function probeOnce(
       cancel();
       resolve(value);
     };
-    // An absolute cap: a socket's own timeout measures inactivity only, and a
-    // trickling response would outlive the wait's deadline.
+    // Absolute cap: a socket timeout only measures inactivity.
     const hard = setTimeout(() => settle(undefined), timeoutMs);
     if (protocol === 'TCP') {
       const socket = connect({ host, port });
       cancel = () => socket.destroy();
       let hold: NodeJS.Timeout | undefined;
-      // Read and drop any banner, so a peer's close surfaces as `end`.
+      // Drain any banner, so a peer's close surfaces as `end`.
       socket.resume();
       socket.once('connect', () => {
         hold = setTimeout(() => settle(0), Math.min(TCP_HOLD_MS, timeoutMs));
@@ -347,11 +297,6 @@ function bracketHost(host: string): string {
   return host.includes(':') ? `[${host}]` : host;
 }
 
-/**
- * The container that owns `containerId`'s published ports: itself, or the
- * loopback forwarder whose network namespace it joined
- * (`--network container:<id>`, go-to-k/cdkd#6142), which Docker publishes on.
- */
 async function portOwner(containerId: string, timeoutMs: number): Promise<string> {
   const args = ['inspect', '--format', '{{.HostConfig.NetworkMode}}', containerId];
   try {
@@ -364,11 +309,9 @@ async function portOwner(containerId: string, timeoutMs: number): Promise<string
   }
 }
 
-/** The host port Docker assigned to a container port published as host port 0. */
 async function assignedPort(
   containerId: string,
   containerPort: number,
-  /** The time left for the next call, recomputed before each. */
   budget: () => number
 ): Promise<number | undefined> {
   const owner = await portOwner(containerId, budget());
@@ -386,21 +329,11 @@ async function assignedPort(
 export interface WaitOptions {
   timeoutMs: number;
   containerHost: string;
-  /** Poll interval; the `HEALTHY` dependency wait's one second by default. */
   intervalMs?: number;
 }
 
-/** Cap on one docker call or probe, so the wait ends near its deadline. */
 const STEP_MS = 5000;
 
-/**
- * Wait for the plan: every watched container `HealthCheck` reports `healthy`
- * in the same poll, or the target group probe answers a matching code, while
- * every essential container's state was read and is running. Fails at once
- * when a watched container reports `unhealthy` or an essential container
- * exits; at the deadline, names what was still not healthy. Every docker call
- * and probe is bounded by the time left.
- */
 export async function waitForTaskHealth(
   task: ResolvedEcsTask,
   started: readonly { name: string; id: string }[],
@@ -440,7 +373,6 @@ export async function waitForTaskHealth(
       try {
         states.set(c.name, await readContainerState(idOf.get(c.name)!, left(STEP_MS)));
       } catch (err) {
-        // Transient right after start, as for a `HEALTHY` dependency.
         logger.debug(safeMsg`docker inspect on ${c.name} failed: ${(err as Error).message}`);
       }
     }
@@ -455,15 +387,10 @@ export async function waitForTaskHealth(
         };
       }
     }
-    // Healthy only on a poll that read every essential container as running
-    // (not paused or restarting).
     const notRunning = essentials.find(
       (c) => states.has(c.name) && states.get(c.name)!.status !== 'running'
     );
     const allRead = states.size === essentials.length && !notRunning;
-    // What a timeout names, from what this poll could read (a failed read
-    // keeps the last one): an essential container not running, else the first
-    // watched one not yet healthy.
     if (notRunning) blocker = notRunning.name;
     let healthy = false;
     if (plan.kind === 'container') {
@@ -491,23 +418,19 @@ export async function waitForTaskHealth(
           (plan.probe.protocol === 'TCP' ||
             plan.probe.codes.some(([lo, hi]) => code >= lo && code <= hi));
       }
-      // Every essential container runs: the probe's container is what waits.
       if (allRead) blocker = plan.probe.containerName;
     }
-    // Past the deadline nothing counts, not even a success that just landed.
     if (Date.now() > deadline) {
       return { status: 'timeout', source, container: blocker, ...(url && { url }) };
     }
     if (healthy) return { status: 'healthy', source, containers: watched, ...(url && { url }) };
     await new Promise((r) => setTimeout(r, Math.min(interval, Math.max(0, deadline - Date.now()))));
-    // No poll starts at the deadline: it would only have a millisecond.
     if (Date.now() >= deadline) {
       return { status: 'timeout', source, container: blocker, ...(url && { url }) };
     }
   }
 }
 
-/** The container's last log lines, for a failed wait. Never throws. */
 export async function lastLogLines(containerId: string, lines = 20): Promise<string> {
   const args = ['logs', '--tail', String(lines), containerId];
   try {
@@ -521,7 +444,6 @@ export async function lastLogLines(containerId: string, lines = 20): Promise<str
   }
 }
 
-/** The one-line reason a failed wait prints, naming the container. */
 export function describeFailure(
   result: Exclude<HealthResult, { status: 'none' | 'healthy' }>,
   timeoutSeconds: number
@@ -539,19 +461,11 @@ export function describeFailure(
 }
 
 export interface DetachedWaitOptions {
-  /** `--wait-timeout`, in seconds. */
   timeoutSeconds: number;
   containerHost: string;
-  /** The `stop-task` command for the retained task; absent when untracked. */
   stopCommand?: string;
 }
 
-/**
- * The `--detach` wait end to end: plan, wait, and on a failure print the
- * cause, the container's last log lines, and that the task is kept with the
- * command that removes it, setting exit code 1. With no health source, one
- * info line says there was nothing to wait on.
- */
 export async function waitForDetachedTask(
   task: ResolvedEcsTask,
   started: readonly { name: string; id: string }[],

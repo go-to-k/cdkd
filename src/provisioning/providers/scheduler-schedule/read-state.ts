@@ -10,13 +10,6 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { RECORDED_CREATION_DATE_KEY } from './shared.js';
 
-/**
- * Attribute fallback. `Arn` is cached in state at create/update time, so
- * this only fires for imported/degraded records. A bare schedule name
- * cannot be resolved to its group here (no properties in this signature),
- * so the lookup tries the default group and fails with an actionable
- * message for custom-group schedules.
- */
 export async function getAttribute(
   this: SchedulerScheduleProvider,
   physicalId: string,
@@ -56,10 +49,6 @@ export async function getAttribute(
   }
 }
 
-/**
- * Drift read-back. `properties` carries the state-recorded GroupName, so
- * custom-group schedules are addressable here (unlike getAttribute).
- */
 export async function readCurrentState(
   this: SchedulerScheduleProvider,
   physicalId: string,
@@ -75,11 +64,6 @@ export async function readCurrentState(
         ...(groupName && { GroupName: groupName }),
       })
     );
-    // GroupName normalization: AWS reports 'default' for schedules in the
-    // default group, but a template that OMITS GroupName must not drift
-    // against it. When the state properties explicitly carry GroupName
-    // (even 'default'), keep the read-back value so an explicit template
-    // value keeps comparing.
     const stateHasGroupName = properties?.['GroupName'] !== undefined;
     return {
       Name: response.Name,
@@ -113,14 +97,6 @@ export async function readCurrentState(
   }
 }
 
-/**
- * Import by explicit physical id (`--resource <logicalId>=<name>` or the
- * template's `Name` property). The schedule's group is read from the
- * template properties, so custom-group schedules import correctly.
- *
- * No tag-based auto-lookup: EventBridge Scheduler schedules do not
- * support resource tags, so there is no `aws:cdk:path` to match.
- */
 export async function importImpl(
   this: SchedulerScheduleProvider,
   input: ResourceImportInput
@@ -138,12 +114,8 @@ export async function importImpl(
     );
     return {
       physicalId: explicit,
-      // Omit Arn rather than persisting `''` when the read-back lacks it:
-      // the intrinsic resolver treats any non-undefined flat attribute as
-      // a hit, so an empty string would beat constructAttribute's fallback
-      // and Fn::GetAtt would resolve to ''.
-      // The creation date too, as create() records it (go-to-k/cdkd#4275): a
-      // re-import replaces the recorded attributes.
+      // Omit Arn rather than store ''; keep CreationDate too, since a re-import replaces the
+      // recorded attributes.
       attributes: {
         ...(response.Arn && { Arn: response.Arn }),
         ...(response.CreationDate instanceof Date &&

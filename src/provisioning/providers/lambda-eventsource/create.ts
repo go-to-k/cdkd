@@ -34,10 +34,8 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { MAPPING_STALE_READ_GRACE_POLLS, waitForMappingSettled } from './settle-wait.js';
 
 /**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old mapping
- * (`refuseCreate`, go-to-k/cdkd#7627).
+ * Must make no AWS call: a destroy-then-create replacement runs this BEFORE deleting the old
+ * mapping.
  */
 export function createPreflight(
   this: LambdaEventSourceMappingProvider,
@@ -46,12 +44,6 @@ export function createPreflight(
   properties: Record<string, unknown>,
   _context?: CreateContext
 ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; functionName: string } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call. The CFn
-  // schema makes a tag's Value optional (nestedRequired.Tags is ["Key"]);
-  // an omitted Value is sent as '' like the RDS DBProxy and Lambda
-  // NetworkConnector providers (issue #5356). CloudFormation accepts the
-  // entry too, but was measured leaving it off the CreateEventSourceMapping
-  // request; cdkd applies the declared key instead of dropping it.
   const desiredTags = refuseMalformedDesiredTags(
     properties['Tags'],
     resourceType,
@@ -73,9 +65,6 @@ export function createPreflight(
   return { desiredTags, functionName };
 }
 
-/**
- * Create a Lambda Event Source Mapping
- */
 export async function create(
   this: LambdaEventSourceMappingProvider,
   logicalId: string,
@@ -83,8 +72,6 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: every create() line and failure goes through this one sink
-  // set.
   const log = this.operationSinks(context?.maskSecrets, properties);
   log.debug(`Creating event source mapping ${logicalId}`);
   const { desiredTags, functionName } = createPreflight.call(
@@ -95,8 +82,6 @@ export async function create(
     context
   );
 
-  // The mapping's UUID once CreateEventSourceMapping returned it: a failure
-  // after that (the settle wait) leaves a mapping no state record holds.
   let createdUuid: string | undefined;
   try {
     const params: import('@aws-sdk/client-lambda').CreateEventSourceMappingCommandInput = {
@@ -108,9 +93,8 @@ export async function create(
     if (properties['StartingPosition'])
       params.StartingPosition = properties['StartingPosition'] as EventSourcePosition;
     if (properties['Enabled'] !== undefined) params.Enabled = properties['Enabled'] as boolean;
-    // `!== undefined`: a declared `0` is sent, as CloudFormation sends it
-    // (issue #5356); omitting it leaves a Kafka / MQ / DocumentDB mapping on
-    // AWS's 500 ms default.
+    // A declared `0` must be sent: omitting it leaves a Kafka / MQ / DocumentDB mapping on AWS's
+    // 500 ms default.
     if (properties['MaximumBatchingWindowInSeconds'] !== undefined)
       params.MaximumBatchingWindowInSeconds = properties[
         'MaximumBatchingWindowInSeconds'
@@ -172,16 +156,6 @@ export async function create(
     if (properties['Tags']) {
       params.Tags = Object.fromEntries(desiredTags.map((t) => [t.Key, t.Value]));
     }
-    // #609 backfill — 7 props closed in one slice. The CFn field name
-    // is `KmsKeyArn` (lower-case `ms`); the SDK field is `KMSKeyArn`
-    // (upper-case `MS`) — wire-format casing flip happens here.
-    // Use `!== undefined` for the 4 mutable props to mirror update()'s
-    // gating, so an explicit `''` (the AWS-documented `KMSKeyArn`
-    // clear-back-to-AWS-owned-key sentinel) and explicit empty objects
-    // / arrays all reach AWS. Queues / Topics use truthy: the Update API
-    // does not take them (update() refuses a change, issue #5356), and
-    // the schema requires at least one item, so there is no clear
-    // sentinel to mirror.
     if (properties['KmsKeyArn'] !== undefined) params.KMSKeyArn = properties['KmsKeyArn'] as string;
     if (properties['LoggingConfig'] !== undefined)
       params.LoggingConfig = properties[
@@ -195,17 +169,8 @@ export async function create(
       params.ProvisionedPollerConfig = properties[
         'ProvisionedPollerConfig'
       ] as import('@aws-sdk/client-lambda').ProvisionedPollerConfig;
-    // Queues / Topics: the MQ queue / Kafka topic to consume. Absent from
-    // UpdateEventSourceMappingRequest, so update() refuses a change.
     if (properties['Queues']) params.Queues = properties['Queues'] as string[];
     if (properties['Topics']) params.Topics = properties['Topics'] as string[];
-    // StartingPositionTimestamp: SDK expects `Date`; CFn template
-    // supplies a number (epoch seconds, per the AWS::Lambda::EventSourceMapping
-    // schema) or — defensively — an ISO-8601 string (offset-less read as
-    // UTC, issue #5311). Coerce both.
-    // Create-only in the CFn schema (and absent from
-    // UpdateEventSourceMappingRequest), so cdkd's diff layer replaces the
-    // mapping on a change before update() is reached.
     if (properties['StartingPositionTimestamp'] !== undefined) {
       const raw = properties['StartingPositionTimestamp'];
       params.StartingPositionTimestamp =
@@ -216,9 +181,6 @@ export async function create(
             : parseCfnTimestamp(raw as string);
     }
 
-    // Issue #2080: after an earlier ambiguous attempt, name the mapping it
-    // may have created before a second CreateEventSourceMapping is sent.
-    // Detection only -- see `orphan-report.ts`.
     const orphanWindow = createEventSourceMappingLatch.take(logicalId);
     if (orphanWindow !== undefined) {
       await this.reportPossibleMappingOrphans(
@@ -244,8 +206,6 @@ export async function create(
       throw new Error('CreateEventSourceMapping did not return UUID');
     }
     mappingsCreatedByThisProcess.add(uuid);
-    // Issue #4687: the SDK replayed this CreateEventSourceMapping inside its `send`, so
-    // an earlier attempt may have made one too. Detection only.
     const replayWindow = replayedSendWindow(response, attemptStartMs);
     if (replayWindow !== undefined) {
       await this.reportPossibleMappingOrphans(
@@ -257,19 +217,16 @@ export async function create(
       );
     }
 
-    // go-to-k/cdkd#5511: reported before the wait, so a deadline that drops
-    // the wait's error still journals the mapping for --revert-failed.
+    // Report before the wait, so a deadline that drops the wait's error still journals the
+    // mapping.
     createdUuid = uuid;
     reportCreatedResource(logicalId, resourceType, uuid);
-    // go-to-k/cdkd#7132: the mapping is `Creating`; CloudFormation completes
-    // only once it reads `Enabled` (or `Disabled` for `Enabled: false`).
     await waitForMappingSettled(
       this.lambdaClient,
       logicalId,
       uuid,
       coerceCfnBoolean(properties['Enabled']) ?? true,
       log,
-      // No earlier state to read back; a mapping not yet visible is read again.
       { staleReadGracePolls: 0, notFoundGracePolls: MAPPING_STALE_READ_GRACE_POLLS }
     );
 
@@ -279,14 +236,10 @@ export async function create(
       physicalId: uuid,
       attributes: {
         Id: uuid,
-        // Cache the ARN under its CFn read-only name so
-        // `Fn::GetAtt [Esm, EventSourceMappingArn]` resolves from state
-        // (issue #1190). The physical id is the ESM UUID (not ARN-shaped) and
-        // the resolver's `constructAttribute` has no ESM branch, so without
-        // this the resolver's shape guard hard-fails the deploy.
+        // `Fn::GetAtt EventSourceMappingArn` resolves only from this: the ARN cannot be built from
+        // the UUID physical id.
         EventSourceMappingArn: response.EventSourceMappingArn,
       },
-      // The record keeps what was sent: Lambda holds no mode for this mapping.
       ...(replayableKafka !== undefined && {
         effectiveProperties: {
           ...properties,
@@ -308,27 +261,14 @@ export async function create(
           cause
         )
     );
-    // The mapping exists: name it for the failed-CREATE journal, and never
-    // let a retry create a second one beside it.
     if (createdUuid === undefined) throw thrown;
     throw markNonRetryable(markCreatedBeforeFailure(thrown, logicalId, resourceType, createdUuid));
   }
 }
 
 /**
- * Issue #2080: list the mappings an earlier ambiguous
- * `CreateEventSourceMapping` attempt may have created, and warn. Detection
- * only, and undated: Lambda reports when a mapping was last MODIFIED, not
- * when it was created, and a fresh mapping's state change (`Creating` to
- * `Enabled`) moves that time past the attempt -- so it bounds a candidate
- * from below only (a mapping untouched since before the attempt is not its
- * orphan), the report prints no delete command, and nothing is adopted: a
- * mapping between the same function and source can be another deploy's.
- *
- * Where Lambda refuses a second mapping between the same function and
- * source (it does for an SQS queue: `ResourceConflictException`), the
- * create that follows this report fails on the orphan instead of
- * duplicating it; the report names the UUID that create collides with.
+ * Detection only: LastModified is not creation time and a match can be another deploy's mapping,
+ * so never adopt or delete one.
  */
 export async function reportPossibleMappingOrphans(
   this: LambdaEventSourceMappingProvider,
@@ -361,8 +301,6 @@ export async function reportPossibleMappingOrphans(
         (item) =>
           item.UUID &&
           !mappingsCreatedByThisProcess.has(item.UUID) &&
-          // A mapping with no `LastModified` is left out, like an undated
-          // layer version: missed, never wrongly reported.
           item.LastModified !== undefined &&
           item.LastModified.getTime() >= window.floorMs
             ? item.UUID

@@ -37,19 +37,12 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 
 const TYPE = 'AWS::ElasticLoadBalancingV2::ListenerCertificate';
 
-/** The SDK's name for ELBv2's `ListenerNotFound` answer. */
 const LISTENER_NOT_FOUND = 'ListenerNotFoundException';
 
-/** One certificate on one listener. */
 function certificateKey(listenerArn: string, certificateArn: string): string {
   return JSON.stringify([listenerArn, certificateArn]);
 }
 
-/**
- * The `CertificateArn`s of a `Certificates` list, in order and de-duplicated,
- * or `undefined` when the value is not a list of `{ CertificateArn: string }`
- * (a non-empty string each). `undefined` / `null` read as the empty list.
- */
 export function readCertificateArns(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return undefined;
@@ -64,28 +57,8 @@ export function readCertificateArns(value: unknown): string[] | undefined {
 }
 
 /**
- * `AWS::ElasticLoadBalancingV2::ListenerCertificate` — the extra (non-default)
- * certificates of an HTTPS / TLS listener, synthesized by
- * `listener.addCertificates(...)` and by a listener given more than one
- * certificate. Cloud Control reports the type `NON_PROVISIONABLE`
- * (go-to-k/cdkd#7236), so this provider is its only route.
- *
- * CloudFormation's semantics, which this follows:
- *
- * - `ListenerArn` is create-only: a change replaces the resource (a create on
- *   the new listener, then a delete from the old one).
- * - `Certificates` is mutable: an update adds the certificates the template
- *   now names and removes the ones it no longer names, nothing else.
- * - The physical id is an opaque per-resource id (CloudFormation's `Ref` is
- *   `<stack>-<logicalId>-<suffix>`). Nothing reads it back: every call is
- *   addressed by the recorded `ListenerArn` and `Certificates`.
- *
- * `AddListenerCertificates` takes ONE certificate per call (measured: "Up to
- * '1' certificate ARNs can be specified"), and re-adding a present one
- * succeeds. `RemoveListenerCertificates` never removes the listener's DEFAULT
- * certificate (that is the Listener's own `Certificates`), even when the same
- * ARN was also added here: it removes only the non-default entry (measured),
- * so a delete cannot strip the listener's default certificate.
+ * AddListenerCertificates takes one certificate per call and may be repeated; Remove never strips
+ * the listener's default certificate.
  */
 export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   private elbv2Client?: ElasticLoadBalancingV2Client;
@@ -96,11 +69,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     ['AWS::ElasticLoadBalancingV2::ListenerCertificate', new Set(['ListenerArn', 'Certificates'])],
   ]);
 
-  /**
-   * Every removable property's removal is handled by `update()`: `Certificates`
-   * removed reads as the empty list and removes every recorded certificate,
-   * and `ListenerArn` is required and create-only.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     ['AWS::ElasticLoadBalancingV2::ListenerCertificate', new Set(['ListenerArn', 'Certificates'])],
   ]);
@@ -126,7 +94,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     }
   }
 
-  /** An AWS-authored failure is named by its class; its text goes to debug. */
   private wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -140,7 +107,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  /** The desired `Certificates`, refused before any call when malformed. */
   private desiredArns(
     properties: Record<string, unknown>,
     logicalId: string,
@@ -194,7 +160,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     );
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -204,12 +169,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call, and the reads the create then uses. It makes no call, so a
-   * destroy-then-create replacement runs it before deleting the old
-   * certificates (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
@@ -266,8 +225,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
             cause
           )
       );
-      // A certificate already added stays on the listener: the record must
-      // exist for the rollback or a later destroy to remove it.
       if (added) markCreatedBeforeFailure(thrown, logicalId, resourceType, physicalId);
       throw thrown;
     }
@@ -291,13 +248,10 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       'pre-update'
     );
     const listenerArn = this.requireListenerArn(properties, logicalId, physicalId);
-    // A malformed desired list would remove every recorded certificate:
-    // refused on every path, before any call.
+    // A malformed desired list would remove every recorded certificate: refuse it on every path.
     const desired = this.desiredArns(properties, logicalId, physicalId);
     const recorded = readCertificateArns(previousProperties['Certificates']);
     const previousListener = previousProperties['ListenerArn'];
-    // ListenerArn is create-only, so the diff replaces on a change; a record
-    // naming another listener (or none) is met with adds alone.
     const sameListener = previousListener === listenerArn;
     if (recorded === undefined || !sameListener) {
       this.logger.warn(
@@ -315,7 +269,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     );
 
     try {
-      // Adds first, so no certificate the template keeps is ever missing.
+      // Adds go first, so no certificate the template keeps is ever missing.
       for (const certificateArn of additions) {
         await this.addCertificate(listenerArn, certificateArn);
       }
@@ -351,17 +305,14 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     const listenerArn = properties?.['ListenerArn'];
     const certificates = readCertificateArns(properties?.['Certificates']);
     if (typeof listenerArn !== 'string' || listenerArn === '' || certificates === undefined) {
-      // No call can be addressed: the record is kept, never read as deleted.
       this.logger.warn(
         safeMsg`The state record for ListenerCertificate ${logicalId} holds no usable ListenerArn / Certificates, so no certificate was removed from the listener; the record is kept. Remove the certificates by hand (aws elbv2 remove-listener-certificates), then drop the record with ${stateOrphanRecordRemedy(context, logicalId)}.`
       );
       return { outcome: 'skipped', reason: LISTENER_CERTIFICATE_UNADDRESSABLE_SKIP_REASON };
     }
     this.logger.debug(safeMsg`Deleting ListenerCertificate ${logicalId}`);
-    // go-to-k/cdkd#7372: `AddListenerCertificates` succeeds on a certificate
-    // the listener already holds, so a construct renamed (its new logical id
-    // created before this one is deleted) leaves two records of one
-    // certificate. A certificate a surviving record names stays.
+    // Add succeeds on a certificate already held, so two records can share one: keep any
+    // certificate a surviving record names.
     const held = membersHeldBySurvivors(resourceType, logicalId, (record) => {
       const listener = record.properties?.['ListenerArn'];
       if (typeof listener !== 'string') return [];
@@ -386,7 +337,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
       }
     } catch (error) {
       if ((error as { name?: unknown } | null)?.name === LISTENER_NOT_FOUND) {
-        // The listener is gone, and its certificate list with it.
         assertRegionMatch(
           await this.getClient().config.region(),
           context?.expectedRegion,
@@ -413,10 +363,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * The listener's non-default certificates, paginated, or `undefined` when
-   * the listener does not exist.
-   */
   private async readListenerCertificates(listenerArn: string): Promise<Set<string> | undefined> {
     const arns = new Set<string>();
     let marker: string | undefined;
@@ -443,12 +389,6 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     return arns;
   }
 
-  /**
-   * Adopt an existing ListenerCertificate: only with an explicit physical id
-   * (CloudFormation's opaque id, or `--resource`), verified by the template's
-   * listener holding every certificate the template names. The resource has
-   * no AWS-side id or tags to look it up by.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
     const listenerArn = input.properties['ListenerArn'];
@@ -459,18 +399,10 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     return { physicalId: input.knownPhysicalId, attributes: {} };
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
-    // None: the read echoes ListenerArn and filters the template's own Certificates, so nothing is AWS-sourced.
     return [];
   }
 
-  /**
-   * The recorded certificates the listener still holds as non-default
-   * certificates, in the recorded order. A certificate the listener holds that
-   * the record does not name is another owner's (a sibling ListenerCertificate
-   * or the console), so it is not reported.
-   */
   async readCurrentState(
     _physicalId: string,
     _logicalId: string,
@@ -492,6 +424,5 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
   }
 }
 
-/** The fixed skip reason of a delete whose record addresses no certificate. */
 export const LISTENER_CERTIFICATE_UNADDRESSABLE_SKIP_REASON =
   'the state record holds no usable ListenerArn / Certificates';

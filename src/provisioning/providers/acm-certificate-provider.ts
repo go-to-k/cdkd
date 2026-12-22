@@ -32,7 +32,6 @@ import {
   renderValidationOptions,
 } from './acm-certificate/wait.js';
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const ACM_READBACK_KEYS: readonly string[] = [
   'CertificateAuthorityArn',
   'CertificateExport',
@@ -46,75 +45,19 @@ const ACM_READBACK_KEYS: readonly string[] = [
 ];
 
 /**
- * AWS ACM Certificate Provider
- *
- * Implements `AWS::CertificateManager::Certificate` using the ACM SDK.
- *
- * **DNS / EMAIL validation is asynchronous.** `RequestCertificate` returns
- * immediately with status `PENDING_VALIDATION`; the certificate only reaches
- * `ISSUED` once AWS has confirmed the DNS records (or the email click).
- *
- * `create()` polls `DescribeCertificate` until status flips to `ISSUED`. On
- * the first poll that returns PENDING_VALIDATION, the provider logs the
- * `DomainValidationOptions` AWS posted so the user knows which CNAME records
- * to add to their DNS zone. `CDKD_NO_WAIT=true` (or `cdkd deploy --no-wait`)
- * short-circuits the loop and returns immediately with the ARN — downstream
- * consumers (CloudFront, ALB) will fail to start if they reach the cert
- * before it issues, but that's the documented trade-off.
- *
- * **A create that fails after requesting DELETES its certificate** (issue
- * [#2169](https://github.com/go-to-k/cdkd/issues/2169)). `RequestCertificate`
- * materializes the certificate immediately and everything after it can fail —
- * most commonly the ISSUED wait, which a DNS-validated certificate whose
- * validation records are not live yet exhausts by construction. Before this,
- * the ARN was thrown away with the error: the certificate existed in AWS with
- * nothing naming it (absent from state, so invisible to `cdkd state show` and
- * unreachable by `cdkd destroy`), and the next `cdkd deploy` requested another
- * one — an orphan per attempt. `create()` now retires the certificate it just
- * requested before re-throwing, so a failed deploy leaves nothing behind and a
- * retry starts clean. See {@link ACMCertificateProvider.cleanupRequestedCertificate}
- * for why deleting is safe and why it is preferred over recording the remnant.
- *
- * **CloudFront cross-region note**: ACM certificates referenced by a
- * CloudFront Distribution MUST live in `us-east-1`. cdkd does not enforce
- * this — it's the developer's responsibility to deploy the certificate
- * stack to `us-east-1`. The provider uses the single ACMClient configured
- * in `aws-clients.ts` (region = stack's region) and does NOT override.
- *
- * Physical id is the certificate ARN. CFn exposes only `Ref` (returns the
- * ARN); `getAttribute('Arn')` / `getAttribute('CertificateArn')` also
- * return the ARN for any defensive call site.
+ * Cross-region: CloudFront requires its certificate in us-east-1; this provider uses the stack's
+ * region.
  */
 export class ACMCertificateProvider implements ResourceProvider {
   acmClient: ACMClient;
   logger: ConsoleLogger = getLogger().child('ACMCertificateProvider');
 
-  // Configurable via env for test runs; default = 10 min (60 polls × 10s)
-  // matching the handover's recommendation. Internal cap only; the deploy
-  // engine's per-resource timeout (default 30m) still wraps the whole loop,
-  // so a `--resource-timeout AWS::CertificateManager::Certificate=5m`
-  // override caps us at 5m via Promise.race.
   readonly maxPollAttempts = Number(process.env['CDKD_ACM_POLL_ATTEMPTS'] ?? 60);
   readonly pollIntervalMs = Number(process.env['CDKD_ACM_POLL_INTERVAL_MS'] ?? 10000);
 
   /**
-   * The failure wrap the create / update / delete catches build.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated ({@link relayedNameCollision}).
-   * A cdkd-authored or transport error, or a non-`Error` throw, keeps its text;
-   * the deploy engine masks a thrown message. The delete checks
-   * `ResourceNotFoundException` by type before it wraps, and the in-use check
-   * ({@link isCertificateInUseError}) reads the error class, which the summary
-   * keeps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * Thrown messages are persisted, so AWS text goes only to debug, masked; `build` runs twice and
+   * must be side-effect free and pass `cause`.
    */
   wrapCaughtError(
     mask: ((text: string) => string) | undefined,
@@ -152,10 +95,8 @@ export class ACMCertificateProvider implements ResourceProvider {
   ]);
 
   /**
-   * Issue #1160: CloudFormation documents removing
-   * `CertificateTransparencyLoggingPreference` as the same as declaring
-   * `ENABLED`, applied through `UpdateCertificateOptions`, while that call
-   * keeps an absent option's live value.
+   * CloudFormation treats removing CertificateTransparencyLoggingPreference as ENABLED; the ACM
+   * update call keeps an absent option.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
@@ -164,11 +105,6 @@ export class ACMCertificateProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160: every other property, each removal handled — the immutable
-   * ones replace the certificate in `update()` (`CertificateExport` cannot be
-   * updated after creation), and Tags are diffed.
-   */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::CertificateManager::Certificate',
@@ -187,7 +123,6 @@ export class ACMCertificateProvider implements ResourceProvider {
     ],
   ]);
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -206,18 +141,10 @@ export class ACMCertificateProvider implements ResourceProvider {
     return create.call(this, logicalId, resourceType, properties, context);
   }
 
-  /**
-   * The region an ACM ARN names, for the manual retire command. Taken from the
-   * ARN rather than from the client so the command a user pastes matches the
-   * certificate it names even when their shell default differs. Falls back to
-   * the literal placeholder for a shape this cannot parse -- a wrong region
-   * would make the command silently address a different account/region.
-   */
   regionOfArn(arn: string): string {
     return arn.split(':')[3] || '<region>';
   }
 
-  /** See {@link cleanupRequestedCertificate} in `acm-certificate/create.ts`. */
   cleanupRequestedCertificate(
     certificateArn: string,
     logicalId: string,
@@ -267,13 +194,10 @@ export class ACMCertificateProvider implements ResourceProvider {
     _resourceType: string,
     attributeName: string
   ): Promise<unknown> {
-    // CFn exposes `Ref` = ARN (handled by physicalId). Defensive aliases
-    // `Arn` / `CertificateArn` return the same.
     if (attributeName === 'Arn' || attributeName === 'CertificateArn') return physicalId;
     return undefined;
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return ACM_READBACK_KEYS;
   }
@@ -287,26 +211,10 @@ export class ACMCertificateProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
   }
 
-  /**
-   * Paths `cdkd drift` cannot compare: `ValidationMethod` /
-   * `DomainValidationOptions` whose declared value carries a dynamic reference
-   * (state records the reference, a deploy's capture reads it resolved, so the
-   * two reads would differ; {@link referencedValidationKeys}). Otherwise both
-   * are read back where declared (go-to-k/cdkd#8510); an entry's
-   * `HostedZoneId`, which `DescribeCertificate` never returns, is stripped by
-   * {@link canonicalizeDriftPair} instead.
-   */
   getDriftUnknownPaths(_resourceType: string, properties?: Record<string, unknown>): string[] {
     return referencedValidationKeys(properties);
   }
 
-  /**
-   * go-to-k/cdkd#8510: a baseline captured before the read returned
-   * `ValidationMethod` / `DomainValidationOptions` lacks them, and drift
-   * compares no top-level key the baseline lacks. Where the template declares
-   * one, the baseline is completed with it, so a certificate holding another
-   * value is still reported. The readback is never touched.
-   */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -319,8 +227,6 @@ export class ACMCertificateProvider implements ResourceProvider {
   import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     return importImpl.call(this, input);
   }
-
-  // ── helpers ───────────────────────────────────────────────────────
 
   waitForCertificateIssued(
     certificateArn: string,

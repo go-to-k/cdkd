@@ -11,32 +11,13 @@ import * as path from 'node:path';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 
-/** Empty template used to diff a removed nested child's state → all DELETE. */
 export const EMPTY_TEMPLATE: CloudFormationTemplate = { Resources: {} };
 
-/**
- * True when an absolute path is given. CDK emits relative asset paths for
- * nested templates (siblings of the parent template in `cdk.out`); an
- * absolute path means the synth output was hand-modified or produced by a
- * non-CDK toolchain. Kept local so the CLI layer does not import from the
- * provisioning layer.
- *
- * A hardened variant of the guard in
- * `src/provisioning/providers/nested-stack/template.ts` — in addition to
- * `path.isAbsolute`, it also rejects Windows drive-letter (`C:\` / `C:/`)
- * and UNC (`\\server`) paths that `path.isAbsolute` misses when running on
- * a POSIX host. A future refactor could unify the two on this stricter form.
- */
+/** `path.isAbsolute` misses Windows drive-letter and UNC paths on POSIX. */
 function isAbsoluteCrossPlatform(p: string): boolean {
   return path.isAbsolute(p) || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\');
 }
 
-/**
- * Read + parse a nested child's synthesized CloudFormation template from
- * disk (the path comes from the parent row's `Metadata['aws:asset:path']`,
- * indexed at synth time into `StackInfo.nestedTemplates` for the top level
- * and via {@link indexNestedChildTemplates} for deeper levels).
- */
 export function readNestedTemplate(templatePath: string): CloudFormationTemplate {
   let raw: string;
   try {
@@ -55,24 +36,12 @@ export function readNestedTemplate(templatePath: string): CloudFormationTemplate
   }
 }
 
-/**
- * Index the direct `AWS::CloudFormation::Stack` children of `template`,
- * returning `childLogicalId → absolute template path`. The child templates
- * are siblings of `templatePath` in the same `cdk.out` directory, so each
- * row's `Metadata['aws:asset:path']` resolves against `dirname(templatePath)`.
- *
- * Mirrors `NestedStackProvider.indexGrandchildTemplates` — kept here so the
- * recursive diff walker has no dependency on the provisioning layer.
- */
 export function indexNestedChildTemplates(
   template: CloudFormationTemplate,
   templatePath: string
 ): Record<string, string> {
   const dir = path.dirname(templatePath);
-  // Null-prototype, like every other nested-template index (issue
-  // go-to-k/cdkd#3480): a logical id is a template key, so a `{}` literal drops
-  // a row named `__proto__` through the inherited setter and answers a
-  // never-indexed `toString` / `valueOf` with a prototype member.
+  // Null prototype: a logical id may be `__proto__` or `toString`.
   const result = nullPrototypeRecord<string>();
   for (const [logicalId, resource] of Object.entries(template.Resources ?? {})) {
     if (resource?.Type !== NESTED_STACK_RESOURCE_TYPE) continue;
@@ -80,12 +49,6 @@ export function indexNestedChildTemplates(
     const assetPath = meta?.['aws:asset:path'];
     if (typeof assetPath !== 'string' || assetPath.length === 0) continue;
     if (isAbsoluteCrossPlatform(assetPath)) {
-      // Sanitized for the reason this message itself gives: it fires only on a
-      // hand-modified or non-CDK-generated assembly, so `logicalId` (a template
-      // key) and `assetPath` (raw `Metadata`) are exactly the values an
-      // attacker controls. The cycle refusal below cites this same threat model
-      // as its reason to sanitize, so leaving its twin in the same walk raw
-      // would be the inconsistency, not the fix.
       throw new Error(
         `Nested stack ${displayIdent(logicalId)} has ` +
           `Metadata['aws:asset:path']=${displayAssemblyPath(assetPath)} which is absolute. ` +
@@ -94,11 +57,6 @@ export function indexNestedChildTemplates(
           `Refusing to load.`
       );
     }
-    // The containment check `isAbsoluteCrossPlatform` is NOT (issue
-    // go-to-k/cdkd#3489): `path.join` folds `..`, so an asset path of
-    // `../../etc/passwd` resolved out of `dir` and was read and diffed as a
-    // nested template. Both refusals stay and are worded apart, since the
-    // absolute one still detects a non-CDK assembly on its own.
     const resolved = resolveAssemblyPath(dir, assetPath);
     if (!resolved.contained) {
       throw new Error(

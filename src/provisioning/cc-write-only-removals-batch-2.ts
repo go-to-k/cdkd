@@ -1,9 +1,4 @@
-/**
- * Further Cloud Control omission measurements for #8310, merged into
- * CC_WRITE_ONLY_REMOVALS in cc-write-only-removals.ts.
- *
- * cfn-verdict: cc-write-only-removal-rows-2 (#8310)
- */
+/** cfn-verdict: cc-write-only-removal-rows-2 (#8310) */
 import type { CcWriteOnlyRemovalMeasurement } from './cc-write-only-removals.js';
 
 const measurement = { measuredOn: '2026-12-15', evidence: '#8310' } as const;
@@ -13,8 +8,7 @@ function refuse(cause: string, nextStep: string): CcWriteOnlyRemovalMeasurement 
   return { ...measurement, verdict: 'refuse', cause, nextStep };
 }
 
-// A point-in-time restore uses a source and a time. Only allow dropping
-// the entire selection, never a partial edit of the restore request.
+// Only allow dropping the entire restore selection, never a partial edit of the restore request.
 const DROP_RESTORE = {
   ...NO_OP,
   onlyWhileUndeclared: [
@@ -25,7 +19,7 @@ const DROP_RESTORE = {
     'RestoreTime',
   ],
 };
-// RDS asked for a password on both routes when the explicit auth mode remained.
+// RDS asks for a password while the explicit auth mode remains declared.
 const WITHOUT_AUTH_MODE = { ...NO_OP, onlyWhileUndeclared: ['MasterUserAuthenticationType'] };
 
 export const RDS_INSTANCE_OMISSIONS = {
@@ -48,9 +42,6 @@ export const RDS_INSTANCE_OMISSIONS = {
   ),
 } satisfies Record<string, CcWriteOnlyRemovalMeasurement>;
 
-// go-to-k/cdkd#8543: one DocumentDB cluster per side, each removal beside a
-// tag change. The restore keys were removed from clusters restored from a
-// source cluster; both sides kept the same cluster.
 const DOCDB_8543 = { measuredOn: '2026-12-17', evidence: '#8543' } as const;
 const DOCDB_NO_OP = { ...DOCDB_8543, verdict: 'no-op-cfn-parity' } as const;
 
@@ -58,9 +49,7 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
   [
     'AWS::DocDB::DBCluster',
     {
-      // Both arms end with a managed master user secret.
       MasterUserPassword: { ...DOCDB_NO_OP, onlyWhileDeclared: ['ManageMasterUserPassword'] },
-      // CloudFormation does not rotate again when the request flag goes away.
       RotateMasterUserPassword: DOCDB_NO_OP,
       RestoreToTime: DOCDB_NO_OP,
       RestoreType: DOCDB_NO_OP,
@@ -149,8 +138,6 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
         'removing ServiceConnectConfiguration alone disables Service Connect in CloudFormation, while Cloud Control can leave it enabled',
         'set ServiceConnectConfiguration.Enabled to false to disable it'
       ),
-      // Removal kept the primary deployment. A later failure rolled the
-      // service again when rollback restored the enabled trigger on both paths.
       ForceNewDeployment: NO_OP,
       GatewayConnectors: NO_OP,
       VolumeConfigurations: refuse(
@@ -275,8 +262,6 @@ export const BATCH_2: [string, Readonly<Record<string, CcWriteOnlyRemovalMeasure
     'AWS::ElasticLoadBalancingV2::TrustStore',
     {
       CaCertificatesBundleS3ObjectVersion: {
-        // Both paths loaded the latest version (two CAs instead of one).
-        // cdkd resends the unchanged bucket and key as write-only inputs.
         ...measurement,
         verdict: 'reapply-cfn-parity',
         reapplyWith: ['CaCertificatesBundleS3Bucket', 'CaCertificatesBundleS3Key'],

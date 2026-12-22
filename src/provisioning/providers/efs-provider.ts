@@ -78,7 +78,6 @@ import {
   importAccessPoint,
 } from './efs/read-state.js';
 
-/** go-to-k/cdkd#8234: per type, the keys readCurrentState reports whenever set. */
 const EFS_READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::EFS::AccessPoint': ['AccessPointTags', 'FileSystemId', 'PosixUser', 'RootDirectory'],
   'AWS::EFS::FileSystem': [
@@ -103,43 +102,19 @@ const EFS_READBACK_KEYS: Record<string, readonly string[]> = {
   ],
 };
 
-/**
- * SDK Provider for AWS EFS resources
- *
- * Supports:
- * - AWS::EFS::FileSystem
- * - AWS::EFS::MountTarget
- * - AWS::EFS::AccessPoint
- *
- * EFS CreateFileSystem/CreateAccessPoint are synchronous.
- * MountTarget requires polling until state becomes "available".
- */
 export class EFSProvider implements ResourceProvider {
   client: EFSClient | undefined;
   mountTargetCreateClient: EFSClient | undefined;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('EFSProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
   /**
-   * File-system creation tokens under which THIS process may hold a file
-   * system that no `createFileSystem` call has yet returned or deleted: the
-   * create was answered and a later step failed, or the create ended
-   * AMBIGUOUS (a 5xx, a timeout, a reset) with no response read. Each maps to
-   * the time of the FIRST such send. Only such a token's
-   * `FileSystemAlreadyExists` can be a replay of this process's own create —
-   * see `sendCreateFileSystem`. The token is stack- and region-scoped, so one
-   * entry never speaks for another stack.
+   * Creation tokens whose file system this process may hold but has not returned or deleted,
+   * mapped to the first send time (ms).
    */
   readonly unconfirmedCreationTokens = new Map<string, number>();
 
-  /**
-   * Issue #1160: what CloudFormation resets a REMOVED `BackupPolicy` /
-   * `FileSystemProtection` to (live CFn A/B: its update sent `PutBackupPolicy
-   * {Status: DISABLED}` and `UpdateFileSystemProtection
-   * {ReplicationOverwriteProtection: ENABLED}`). A removed `FileSystemPolicy`
-   * is a `DeleteFileSystemPolicy`, not a value, so it stays in `updateFileSystem`.
-   */
+  /** What CloudFormation resets a removed BackupPolicy / FileSystemProtection to. */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
       'AWS::EFS::FileSystem',
@@ -230,7 +205,6 @@ export class EFSProvider implements ResourceProvider {
     return wrapDeleteError.call(this, log, error, build);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -339,7 +313,6 @@ export class EFSProvider implements ResourceProvider {
     return deleteImpl.call(this, logicalId, physicalId, resourceType, _properties, context);
   }
 
-  /** go-to-k/cdkd#7710: the file systems holding a ledger's create token. */
   findByCreateToken(resourceType: string, token: string): Promise<string[]> {
     return fileSystemsByCreationToken.call(this, resourceType, token);
   }
@@ -508,7 +481,6 @@ export class EFSProvider implements ResourceProvider {
     return deleteAccessPoint.call(this, logicalId, physicalId, resourceType, context);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return EFS_READBACK_KEYS[resourceType] ?? [];
   }
@@ -520,7 +492,6 @@ export class EFSProvider implements ResourceProvider {
     properties?: Record<string, unknown>,
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    // The FileSystem read alone takes the context (go-to-k/cdkd#6609).
     if (resourceType === 'AWS::EFS::FileSystem') {
       return this.readFileSystem(physicalId, properties, context, _logicalId);
     }
@@ -542,10 +513,6 @@ export class EFSProvider implements ResourceProvider {
     return readAccessPoint.call(this, physicalId);
   }
 
-  /**
-   * go-to-k/cdkd#7977: whether EFS holds no access point under `physicalId`
-   * (`AccessPointNotFound`; `deleted` is terminal, `deleting` still exists).
-   */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

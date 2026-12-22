@@ -11,30 +11,16 @@ import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { getLogger } from '../utils/logger.js';
 
-/**
- * Activate `--aws-emulator` for a NON-local command (go-to-k/cdkd#6138): the
- * same discovery as `cdkd local` (#6132) — the `/__admin/health` probe, the
- * run's keys (or the auth-off placeholders) and CA under
- * `~/.aws/emulator/<port>/` — installed as cdk-local's endpoint override,
- * which every cdkd client follows through `awsClientDefaults`.
- *
- * Not `activateLocalAwsWiring`: that one speaks for `cdkd local` (its error
- * code, and cdk-local's "...and every workload container" line). Here only
- * local custom-resource handlers need containers.
- */
 export async function activateAwsEmulatorForCommand(
   flag: string | boolean | undefined
 ): Promise<void> {
   try {
-    // Leave image preparation to runDetached. It checks the cache and
-    // pulls only when a handler needs the loopback forwarder (#8292).
+    // Leave image preparation to runDetached, which pulls only when a handler needs the forwarder.
     const wiring = await resolveWorkloadAwsWiring({ awsEmulator: resolveAwsEmulatorOption(flag) });
     // Held so its exit hook disposes the CA / trust-store temp copies.
     setActiveWorkloadAwsWiring(wiring);
     const endpoint = wiring.emulatorEndpoint;
     if (wiring.mode !== 'emulator' || endpoint === undefined) {
-      // Only reachable if the flag and cdk-local's resolver disagree: refuse
-      // rather than run on with no override.
       throw new Error('--aws-emulator: the AWS Emulator wiring did not resolve to an endpoint.');
     }
     setAwsEndpointOverride({
@@ -54,13 +40,7 @@ export async function activateAwsEmulatorForCommand(
   }
 }
 
-/**
- * go-to-k/cdkd#6250: an `http://` URL whose port answered, but not in HTTP —
- * Node's HTTP parser fails with an `HPE_*` code, which is what a TLS listener
- * produces. AWS Emulator serves HTTPS, so cdk-local's port advice (the port
- * is right) misleads; name the `https://` URL instead. Keyed on cdk-local's
- * health-check sentence, so any other failure gets nothing.
- */
+/** Keyed on cdk-local's health-check message; keep in sync. */
 export function plainHttpHint(message: string): string {
   const m =
     /^--aws-emulator http:\/\/(\S+?): no AWS Emulator answers its health check at \S+ \((HPE_[A-Z_]+)\)/.exec(
@@ -68,6 +48,5 @@ export function plainHttpHint(message: string): string {
     );
   if (m === null) return '';
   const httpsUrl = `https://${m[1]!}`;
-  // "If": any non-HTTP service on the port (TLS or not) fails the same way.
   return safeMsg` The port answered, but not in plain HTTP (${m[2]!}): if this port is AWS Emulator, it serves HTTPS, so use --aws-emulator ${httpsUrl}.`;
 }

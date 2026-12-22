@@ -1,15 +1,6 @@
 /**
- * A top-level key AWS reads back under ANOTHER name than the record declares
- * (go-to-k/cdkd#8848). AWS describes every Firehose S3 destination as the
- * extended shape, so for a record declaring the legacy
- * `S3DestinationConfiguration` every pass that pairs the read with the
- * record's `properties` by path (masking a rotated secret before it reaches
- * state, the comparison, a baseline capture, an import) found nothing there.
- *
- * So a provider's `readCurrentState` names the key as the record declares it,
- * and a snapshot an older cdkd wrote is renamed where it is loaded: every
- * consumer sees one spelling. Only an update that sends the read back
- * (`cdkd drift --revert`) spells it the service's way again. LEAF.
+ * Masking, comparison and capture pair a read with the record's `properties` by path, so a read and
+ * a stored snapshot must spell each key as the record declares it. Must stay a LEAF.
  */
 
 type Bag = Record<string, unknown>;
@@ -25,7 +16,7 @@ function isBag(value: unknown): value is Bag {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** [name to use, other name] for each aliased key `properties` declares by one name only. */
+/** `[name to use, other name]` pairs. */
 function spellingsDeclared(resourceType: unknown, properties: unknown): [string, string][] {
   if (typeof resourceType !== 'string' || !Object.hasOwn(READBACK_KEY_ALIASES, resourceType)) {
     return [];
@@ -38,7 +29,6 @@ function spellingsDeclared(resourceType: unknown, properties: unknown): [string,
   });
 }
 
-/** [declared, reported] pairs of `resourceType` that `properties` declares by the first name only. */
 function aliasesDeclared(resourceType: unknown, properties: unknown): [string, string][] {
   if (typeof resourceType !== 'string' || !Object.hasOwn(READBACK_KEY_ALIASES, resourceType)) {
     return [];
@@ -56,11 +46,6 @@ function renamed(bag: Bag, from: string, to: string): Bag {
   return { ...rest, [to]: value };
 }
 
-/**
- * `read` with each aliased key as `properties` declares it, whichever name it
- * came under (a read made for a record of the other spelling, before a
- * template switched it); by identity when none applies.
- */
 export function underDeclaredKeys(
   resourceType: string,
   properties: Bag | undefined,
@@ -73,7 +58,6 @@ export function underDeclaredKeys(
   return out;
 }
 
-/** Whether a read reports `declared`, a write-only key to the schema, through its alias. */
 export function readsThroughAlias(resourceType: string, declared: string): boolean {
   return (
     Object.hasOwn(READBACK_KEY_ALIASES, resourceType) &&
@@ -81,7 +65,7 @@ export function readsThroughAlias(resourceType: string, declared: string): boole
   );
 }
 
-/** The reverse, for a request built from a read: each key as the service reports and updates it. */
+/** For a request built from a read: the service updates a key under the name it reports. */
 export function underReportedKeys(resourceType: string, bag: Bag): Bag {
   let out = bag;
   for (const [declared, reported] of aliasesDeclared(resourceType, bag)) {
@@ -90,7 +74,6 @@ export function underReportedKeys(resourceType: string, bag: Bag): Bag {
   return out;
 }
 
-/** `coordinates` pointing under `to` where they pointed under `from`. */
 function repointed(coordinates: unknown, from: string, to: string): unknown {
   if (!Array.isArray(coordinates)) return coordinates;
   return coordinates.map((leaf: unknown) =>
@@ -98,11 +81,7 @@ function repointed(coordinates: unknown, from: string, to: string): unknown {
   );
 }
 
-/**
- * A loaded record with its drift snapshot, and the coordinates that point into
- * it, under the declared keys. Any shape a state body can hold is tolerated;
- * by identity when nothing applies.
- */
+/** Tolerates any shape a stored record can hold. */
 export function withSnapshotUnderDeclaredKeys<T>(record: T): T {
   if (!isBag(record)) return record;
   let next: Bag = record;
@@ -119,11 +98,7 @@ export function withSnapshotUnderDeclaredKeys<T>(record: T): T {
   return next as T;
 }
 
-/**
- * An earlier generation of a record as its successor's `properties` spell the
- * aliased keys, with every coordinate it names: a template that switched the
- * spelling did not remove the block, only what the block no longer holds.
- */
+/** A template that switched a key's spelling removed no block, so a removed secret is sought under the new name. */
 export function priorUnderKeysOf<T extends object>(
   resourceType: unknown,
   properties: unknown,
@@ -143,11 +118,7 @@ export function priorUnderKeysOf<T extends object>(
   return next as T;
 }
 
-/**
- * {@link withSnapshotUnderDeclaredKeys} over every record of a freshly parsed
- * state body (`resources`, and the `state` of each orphan and superseded
- * entry), in place.
- */
+/** In place. */
 export function renameSnapshotKeysOnLoad(state: unknown): void {
   if (!isBag(state)) return;
   const rename = (holder: unknown, key: string): void => {

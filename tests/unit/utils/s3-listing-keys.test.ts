@@ -233,9 +233,18 @@ describe('every listing site asks for encoding AND decodes (go-to-k/cdkd#3313)',
       expect(src, 'this site reads no KEY, so encoding would be inert').not.toContain(
         'EncodingType: LISTING_ENCODING_TYPE'
       );
-      // And the exemption is only sound while that stays true.
-      expect(src, 'the reason recorded at the site must still be there').toContain(
-        'go-to-k/cdkd#3313'
+      // And the exemption is only sound while that stays true: one entry is
+      // asked for, and neither a key nor a key marker is read, except whether
+      // a marker is present at all.
+      const code = src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+        .replace(/!!\w+\.NextKeyMarker\b/g, '');
+      const listings = [...code.matchAll(/new List(?:ObjectsV2|ObjectVersions)Command\(/g)].length;
+      expect(listings).toBeGreaterThan(0);
+      expect([...code.matchAll(/\bMaxKeys: 1,/g)].length).toBe(listings);
+      expect(code, 'a listing key is read here, so it must be encoded and decoded').not.toMatch(
+        /\b(?:Key|NextKeyMarker)\b/
       );
     });
   }

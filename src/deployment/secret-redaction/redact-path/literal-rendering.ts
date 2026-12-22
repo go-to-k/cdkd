@@ -5,56 +5,10 @@ import { secretRerenderPairs } from './template-literal.js';
 import { takenIfBranchOf } from '../resolver-outcomes.js';
 import { physicalNameCopiesOf } from '../physical-name-copies.js';
 
-/**
- * One piece of a rendered source: template text, a whole reference token, or
- * a GAP, a part whose value the template does not spell (a `Ref`, a pseudo
- * parameter, `Fn::GetAtt`, `Fn::ImportValue`, an `Fn::If` inside a join...).
- */
 export type Segment = { text: string } | { token: string } | { gap: true };
 
-/** The value scan of one string, as the caller's walk would persist it. */
 export type ValueScan = (text: string) => unknown;
 
-/**
- * The persisted spelling of an intrinsic leaf whose TEMPLATE TEXT is kept as
- * written (go-to-k/cdkd#7037), or `undefined` whenever that cannot be proven.
- *
- * The value scan rewrote every occurrence of a recorded plaintext in such a
- * leaf, the template's own text included: `Fn::Join ['', ['postgresql://',
- * {Fn::GetAtt: [Db, Endpoint.Address]}, '/postgres']]` with the username
- * `postgres` was persisted as `{{username}}ql://<host>/{{username}}`, which
- * every next diff read as a change (a create-only one as a replacement).
- *
- * The source is read as a sequence of segments: TEXT the template spells
- * (strings, numbers, an `Fn::Select` / `Fn::Split` over literals, an
- * `Fn::Sub` escape), whole `{{resolve:...}}` TOKENS, and GAPS. Text and tokens
- * are ANCHORS: each token rendered as the one plaintext this pass recorded for
- * it. The anchors must sit in `bag` at exactly ONE set of positions, in order,
- * with the gaps between them; the persisted leaf is each anchor as the
- * template spells it (text as text, token as token) and each gap as the bag
- * holds it.
- *
- * What makes it safe to persist:
- *
- * - Every anchor byte is template text or a token the template spells there.
- * - A gap is kept only when the caller's value scan leaves it unchanged, so a
- *   gap holding any recorded secret refuses the arm, and the specialized arms
- *   (parameter placeholders, cross-stack reads, the skeleton and frame arms)
- *   and the scan decide the leaf as before, a pseudo parameter's gap too (the
- *   walk cannot prove which bag bytes a gap resolved to). A `NoEcho` parameter's gap is
- *   masked afterwards by the positional `NoEcho` arm, whatever this returns.
- * - Ambiguous anchors (more than one placement), a leaf with no non-empty
- *   anchor, a token with no single recorded plaintext, text holding a PARTIAL
- *   `{{resolve:` (a token assembled from parts), and a STATE source refuse.
- * - An `Fn::If` at the leaf is spelled as the branch the resolver recorded
- *   this pass taking (`resolver-outcomes.ts`). With no record, it takes the
- *   one branch spelling that renders to `bag`, only when no branch holds a
- *   gap and no two spellings render to it:
- *   a value-bearing branch that resolved to the other branch's text would be
- *   persisted as that text, confirming the value (go-to-k/cdkd#4954's shape).
- *
- * A refusal leaves the leaf to the positional arms and the value scan.
- */
 export function positionByLiteralRendering(
   bag: unknown,
   source: unknown,
@@ -70,7 +24,6 @@ export function positionByLiteralRendering(
   try {
     return renderLeaf(bag, source, secrets, scan);
   } finally {
-    // No pass map outlives its rendering.
     walking = undefined;
   }
 }
@@ -87,9 +40,6 @@ function renderLeaf(
   const ifArgs = source['Fn::If'];
   if (Object.keys(source).length === 1 && Array.isArray(ifArgs)) {
     if (ifArgs.length !== 3) return undefined;
-    // The branch this pass took, where the resolver recorded it: spelled as
-    // that branch, which is what the diff side selects from the same
-    // conditions, so no other branch's text is ever persisted for it.
     const taken = takenIfBranchOf(secrets, source);
     if (taken !== undefined) {
       const branch = taken ? ifArgs[1] : ifArgs[2];
@@ -114,14 +64,7 @@ function renderLeaf(
   return placeAnchors(segments, plaintextOf, bag, scan, recorded, copies);
 }
 
-/**
- * The text a template node spells when it is ALL template text (a string with
- * no token, an `Fn::Join` / `Fn::Sub` / `Fn::Select` / `Fn::Split` of
- * literals, numbers), else `undefined`: the value every walk keeps as written.
- */
 export function staticTemplateText(node: unknown): string | undefined {
-  // No pass map: an `Fn::If` is a gap here. Saved and restored, so a call from
-  // inside a rendering in progress leaves that rendering's map in place.
   const outer = walking;
   const outerVisits = visits;
   walking = undefined;
@@ -141,28 +84,15 @@ export function staticTemplateText(node: unknown): string | undefined {
   return text;
 }
 
-/**
- * The pass map of the rendering in progress, for an `Fn::If` INSIDE an
- * intrinsic (its taken branch is recorded per map). Set at each top-level
- * call; the walk is synchronous.
- */
+/** Module state; safe only because the walk is synchronous. */
 let walking: RecordedSecretValues | undefined;
 
-/** Nesting depth of {@link withoutLiteralRendering} scopes. */
 let suspended = 0;
 
-/** Is a {@link withoutLiteralRendering} scope open? */
 export function literalRenderingSuspended(): boolean {
   return suspended > 0;
 }
 
-/**
- * `run` with this arm switched off, for a caller that DERIVES needles from the
- * walk's answer rather than persisting it: the nested-stack parameter recorder
- * (`record-parameter-expressions.ts`) certifies a child's spelling only from
- * the arms it was written against, so its tables keep their answers. The walk
- * is synchronous; the flag is restored on a throw.
- */
 export function withoutLiteralRendering<T>(run: () => T): T {
   suspended++;
   try {
@@ -172,13 +102,6 @@ export function withoutLiteralRendering<T>(run: () => T): T {
   }
 }
 
-/**
- * The segments the template node `source` spells, for a reader positioning
- * its tokens by other evidence (`substitution-spans.ts`, go-to-k/cdkd#7050):
- * an inner `Fn::If` reads `secrets`' taken branch. `undefined` while the arm
- * is switched off ({@link withoutLiteralRendering}) or where the node cannot
- * be read. Saves and restores the rendering state, so it nests.
- */
 export function templateSegmentsOf(
   source: unknown,
   secrets: RecordedSecretValues
@@ -195,13 +118,6 @@ export function templateSegmentsOf(
   }
 }
 
-/**
- * `region` split into the pieces `segments` spell, in order, when their
- * anchors sit at exactly one set of positions; `undefined` when they do not
- * (ambiguous, or absent). A piece is a GAP (bytes as the region holds them)
- * or an anchor as PERSISTED: template text as written, and a token
- * `plaintextOf` names, placed by that plaintext and spelled as the token.
- */
 export function placeTextPieces(
   segments: readonly Segment[],
   region: string,
@@ -258,16 +174,11 @@ export function placeTextPieces(
   return out;
 }
 
-/** An anchor's two spellings: as rendered (tokens as plaintext) and as persisted. */
 interface Anchor {
   rendered: string;
   persisted: string;
 }
 
-/**
- * The persisted spelling of `segments` against `bag`: anchors at their one
- * placement, gaps as the bag holds them (each left unchanged by `scan`).
- */
 function placeAnchors(
   segments: readonly Segment[],
   plaintextOf: ReadonlyMap<string, string>,
@@ -276,8 +187,6 @@ function placeAnchors(
   plaintexts: readonly string[],
   physicalNameCopies: readonly string[]
 ): string | undefined {
-  // [anchor, gap, anchor, ...]: consecutive known parts merged, consecutive
-  // gaps merged, and a leading or trailing gap recorded as a flag.
   const anchors: Anchor[] = [];
   let leadingGap = false;
   let trailingGap = false;
@@ -307,7 +216,6 @@ function placeAnchors(
   }
   if (current !== undefined) anchors.push(current);
   if (!leadingGap && !trailingGap && anchors.length <= 1) {
-    // No gap at all: the rendering must be the bag.
     const only = anchors[0] ?? { rendered: '', persisted: '' };
     return only.rendered === bag ? only.persisted : undefined;
   }
@@ -316,8 +224,6 @@ function placeAnchors(
   const rightmost = placements(anchors, bag, leadingGap, trailingGap, 'right');
   if (leftmost === undefined || rightmost === undefined) return undefined;
   if (leftmost.some((at, i) => at !== rightmost[i])) return undefined;
-  // Anchors are separated by exactly one (merged) gap, so the leaf reads
-  // [gap] A0 gap A1 ... An [gap].
   const gaps: string[] = [];
   const gapRanges: Array<readonly [number, number]> = [];
   let persisted = '';
@@ -343,16 +249,9 @@ function placeAnchors(
   } else if (cursor !== bag.length) {
     return undefined;
   }
-  // A gap holding a recorded secret is not this arm's to answer, whatever it
-  // names: the walk cannot prove the bag's bytes there are what the gap
-  // resolved to (a pseudo parameter included), so a secret in them is the
-  // scan's.
   if (gaps.some((gap) => scan(gap) !== gap)) return undefined;
-  // ...nor one that the scan cannot see: a recorded plaintext of ANY length
-  // touching a gap, inside it (a 1-3 character secret under the scan's floor,
-  // #5056 / #5063) or STRADDLING its edge into an anchor (#4986). The one
-  // occurrence a gap may keep is inside a reader's copy of a secret-named
-  // physical id, which the walk keeps in plaintext by design (#4810).
+  // Catches what the scan cannot: short or edge-straddling plaintexts touching a gap.
+  // Physical-name copies stay plaintext by design.
   const copyRanges: Array<readonly [number, number]> = [];
   for (const copy of physicalNameCopies) {
     if (copy === '') continue;
@@ -376,12 +275,6 @@ function placeAnchors(
   return persisted;
 }
 
-/**
- * Where each anchor starts in `bag`, placed leftmost (or rightmost) first;
- * `undefined` where they cannot all be placed. An anchor with no gap before it
- * starts where the previous one ended (the first: at 0); the last, with no
- * trailing gap, ends at the bag's end.
- */
 function placements(
   anchors: readonly Anchor[],
   bag: string,
@@ -430,15 +323,12 @@ function isNoValue(node: unknown): boolean {
   return isPlainObject(node) && Object.keys(node).length === 1 && node['Ref'] === 'AWS::NoValue';
 }
 
-/** Nesting beyond this is refused, never walked. */
 const MAX_DEPTH = 16;
 
 const GAP: Segment[] = [{ gap: true }];
 
-/** The most segments one leaf may expand to; beyond it the leaf is refused, never walked. */
 const MAX_SEGMENTS = 512;
 
-/** Nodes one top-level rendering may visit (a `k^d` variable bomb is refused, never walked). */
 const MAX_VISITS = 4096;
 let visits = 0;
 
@@ -458,8 +348,6 @@ function renderSegments(node: unknown, depth: number): Segment[] | undefined {
     const glue = stringSegments(delimiter);
     if (glue === undefined) return undefined;
     const out: Segment[] = [];
-    // Every element, an `AWS::NoValue` one too: it is a gap (whatever the
-    // resolver renders for it), never text.
     const parts = list;
     for (let i = 0; i < parts.length; i++) {
       if (i > 0) out.push(...glue);
@@ -480,7 +368,6 @@ function renderSegments(node: unknown, depth: number): Segment[] | undefined {
     return GAP;
   }
   if (key === 'Fn::If') {
-    // The branch this pass took, where the resolver recorded it; else a gap.
     const taken = walking === undefined ? undefined : takenIfBranchOf(walking, node);
     if (taken === undefined || !Array.isArray(args) || args.length !== 3) return GAP;
     const branch = taken ? args[1] : args[2];
@@ -501,7 +388,6 @@ function renderSegments(node: unknown, depth: number): Segment[] | undefined {
   return GAP;
 }
 
-/** A list the template spells: an array, or an `Fn::Split` of a literal. */
 function staticList(node: unknown): unknown[] | undefined {
   if (Array.isArray(node)) return node;
   if (!isPlainObject(node) || Object.keys(node).length !== 1) return undefined;
@@ -514,7 +400,6 @@ function staticList(node: unknown): unknown[] | undefined {
   return text.split(delimiter);
 }
 
-/** `Fn::Sub` text: `${!x}` is the text `${x}`, `${name}` a variable or a gap. */
 function subSegments(
   text: string,
   variables: Record<string, unknown>,
@@ -546,10 +431,6 @@ function subSegments(
   return out;
 }
 
-/**
- * Text and whole tokens; `undefined` for text holding a PARTIAL `{{resolve:`
- * (a token the template assembles from parts, which the skeleton arms answer).
- */
 function stringSegments(value: string): Segment[] | undefined {
   const out: Segment[] = [];
   let at = 0;
@@ -566,7 +447,6 @@ function stringSegments(value: string): Segment[] | undefined {
   return out;
 }
 
-/** Each whole token's ONE recorded plaintext; a token recorded with two is left out. */
 function tokenPlaintexts(secrets: RecordedSecretValues): Map<string, string> {
   const out = new Map<string, string>();
   const ambiguous = new Set<string>();

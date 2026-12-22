@@ -8,14 +8,11 @@ import {
   type DeleteBlockerRow,
 } from './delete-blocker-inventory-shape.js';
 
-/** The inventory's IAM, secrets and data-store rows. */
-
 const IAM_STARTED = `${T}iam-delete-started-4946.test.ts`;
 const USER_STRIP = '%s, then DeleteUser refused: unconfirmed';
 const GROUP_STRIP = '%s, then DeleteGroup refused: unconfirmed';
 
 export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
-  // --- IAM ---
   {
     type: 'AWS::IAM::Role',
     source: perms(
@@ -36,11 +33,7 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}iam-role-provider.test.ts`,
         'should delete inline policies before deleting role'
       ),
-      // The handler cannot remove it either: CloudFormation fails with DeleteConflict.
       refused(
-        // go-to-k/cdkd#6770 / #6808: on every delete, a same-name
-        // re-create's delete-first and a rollback's included; the wording
-        // names the run.
         'an instance profile outside the stack still holding the role (destroy, removal, replacement, re-create)',
         `${P}iam-role/delete.ts`,
         'did not delete (a profile created outside the stack, or'
@@ -162,9 +155,7 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         GROUP_STRIP,
         'an inline policy deleted'
       ),
-      // The handler cannot remove it either: CloudFormation fails with DeleteConflict.
       refused(
-        // go-to-k/cdkd#6770 / #6808: as the role's.
         'a user outside the stack still in the group (destroy, removal, replacement, re-create)',
         `${P}iam-user-group/group.ts`,
         'did not remove (a user added outside the stack, one '
@@ -190,7 +181,6 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
     'https://docs.aws.amazon.com/IAM/latest/APIReference/API_RemoveUserFromGroup.html (no registry delete handler; the delete is RemoveUserFromGroup)'
   ),
 
-  // --- Secrets, data stores ---
   none(
     'AWS::SecretsManager::ResourcePolicy',
     'DeleteResourcePolicyCommand',
@@ -232,8 +222,6 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
         `${T}dynamodb-globaltable-provider-roundtrip.test.ts`,
         'drops non-local replicas via UpdateTable Delete before DeleteTable'
       ),
-      // go-to-k/cdkd#8541: CloudTrail showed the stack delete's ONE call; the
-      // Cloud Control route hands such a table to this provider.
       handled(
         'every replica and witness of a MultiRegionConsistency STRONG table, in one UpdateTable',
         `${P}dynamodb-globaltable/delete-replicas.ts`,
@@ -369,7 +357,6 @@ export const STORAGE_ROWS: readonly DeleteBlockerRow[] = [
       'elasticfilesystem:DeleteReplicationConfiguration, elasticfilesystem:DescribeReplicationConfigurations (#6751 probe, with the replication configuration added out of band, since a declared ReplicationConfiguration routes the type to Cloud Control: DeleteFileSystem refuses a replication source with FileSystemInUse; the handler deleted the configuration, polled until ReplicationNotFound, then deleted the file system, leaving the destination standing. A destination-only file system was not probed)'
     ),
     blockers: [
-      // Only the configuration it is the SOURCE of; a destination's refusal stands.
       handled(
         'the replication configuration it is the source of',
         `${P}efs/file-system.ts`,

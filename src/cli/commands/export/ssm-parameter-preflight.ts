@@ -8,33 +8,14 @@ import {
   recordValueOrNotShown,
 } from './render.js';
 
-/**
- * An SSM-typed root template Parameter whose SSM parameter does not exist
- * (go-to-k/cdkd#6410).
- */
 export interface MissingSsmParameter {
   parameterKey: string;
   ssmName: string;
 }
 
-/** The SSM path CDK's default synthesizer gives `BootstrapVersion`; group 1 is the qualifier. */
 const CDK_BOOTSTRAP_VERSION_PATH = /^\/cdk-bootstrap\/([A-Za-z0-9_-]+)\/version$/;
 const DEFAULT_CDK_QUALIFIER = 'hnb659fds';
 
-/**
- * The root template's SSM-typed Parameters (`AWS::SSM::Parameter::Value<...>`)
- * whose SSM parameter does not exist (go-to-k/cdkd#6410). CloudFormation
- * resolves each one when it CREATES the IMPORT changeset, so a missing one
- * fails the export after the plan printed clean; `cdkd deploy` never resolves
- * `BootstrapVersion`, so a stack deployed without `cdk bootstrap` gets that
- * far. Each Parameter is checked at the name the changeset submits:
- * `--parameter` first, then the `Default`.
- *
- * Only `ParameterNotFound` counts as missing. Any other failure (a denied
- * read, throttling) is logged at debug and left to CloudFormation, which
- * reads the parameter with the same credentials: the check never refuses an
- * export it cannot prove would fail.
- */
 export async function findMissingSsmParameters(
   template: Record<string, unknown>,
   parameterFlags: string[] | undefined,
@@ -60,7 +41,7 @@ export async function findMissingSsmParameters(
       } catch (err) {
         const errName = err instanceof Error ? err.name : undefined;
         if (errName === 'ParameterNotFound') return candidate;
-        // The error's NAME only: its message can quote the parameter name back.
+        // Log only the error name: its message can quote the parameter name back.
         const key = quotedOrNotShown(candidate.parameterKey);
         const reason = errName === undefined ? 'an unknown error' : displayIdent(errName);
         logger.debug(
@@ -73,7 +54,6 @@ export async function findMissingSsmParameters(
   return missing.filter((m): m is MissingSsmParameter => m !== undefined);
 }
 
-/** The refusal for {@link findMissingSsmParameters}' result; nothing has been changed yet. */
 export function missingSsmParametersMessage(
   missing: readonly MissingSsmParameter[],
   region: string
@@ -91,7 +71,6 @@ export function missingSsmParametersMessage(
         `'cdk deploy' needs too. Run it${withQualifier} for this account and region.`
       );
     }
-    // The key goes into a flag only when it is a plain identifier.
     const key = plainOrNotShown(parameterKey) === parameterKey ? parameterKey : '<Key>';
     return `${head}: create it, or pass --parameter ${key}=<an existing SSM parameter name>.`;
   });

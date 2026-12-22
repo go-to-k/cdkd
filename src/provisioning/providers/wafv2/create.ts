@@ -30,12 +30,7 @@ import {
   webAclAttributes,
 } from './shared.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the values the create then sends. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old WebACL
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: a replacement runs it before deleting the old WebACL. */
 export function createPreflight(
   this: WAFv2WebACLProvider,
   logicalId: string,
@@ -43,15 +38,12 @@ export function createPreflight(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): { desiredTags: CfnTagEntry[]; name: string; scope: Scope } {
-  // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
   const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
   const name =
     (properties['Name'] as string | undefined) || generatedNameFor('AWS::WAFv2::WebACL', logicalId);
-  // `replayWarn`: the rollback executor's reverse-replacement arm revives
-  // the OLD resource from `previousState.properties`, which the user cannot
-  // edit from the template — a hard refusal there would leave the resource
-  // unrestorable (issue #1544). Template-path creates keep the refusal.
+  // `replayWarn`: rollback revives from recorded properties the user cannot edit, so a hard
+  // refusal would strand the resource.
   const scope = requireConfigString(
     properties['Scope'],
     'REGIONAL',
@@ -61,9 +53,6 @@ export function createPreflight(
   return { desiredTags, name, scope };
 }
 
-/**
- * Create a WAFv2 WebACL
- */
 export async function create(
   this: WAFv2WebACLProvider,
   logicalId: string,
@@ -81,7 +70,6 @@ export async function create(
   );
 
   try {
-    // Build tags
     const tags: Tag[] = desiredTags.map((tag) => ({ Key: tag.Key, Value: tag.Value }));
 
     const response = await this.getCreateClient().send(
@@ -117,11 +105,8 @@ export async function create(
 
     this.logger.debug(`Successfully created WAFv2 WebACL ${logicalId}: ${summary.ARN}`);
 
-    // `LabelNamespace` is not a `WebACLSummary` member, so the value read
-    // off the summary here before was always absent (issue #3627): read it
-    // from `GetWebACL`. The web ACL exists by now, so a failed read omits
-    // the attribute rather than failing the create; the #1852 heal fills it.
-    // go-to-k/cdkd#6242: the same read supplies `Capacity`.
+    // WebACLSummary has no `LabelNamespace`; read it via GetWebACL, and do not fail the create if
+    // that read fails.
     let webAcl: WebACL | undefined;
     try {
       webAcl = (

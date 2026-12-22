@@ -23,32 +23,8 @@ import {
 const OUTPUT_PREFIX = 'Outputs.';
 
 /**
- * go-to-k/cdkd#7097: a nested-stack row record written before cdkd masked a
- * secret-derived child output holds that output's PLAINTEXT in
- * `attributes['Outputs.<K>']`, where a current record holds `***`. Served as
- * it is, a root output reading it (and its export) persisted the plaintext,
- * and every importing stack's deploy plan printed it.
- *
- * This makes such a record behave exactly as a current one, before anything
- * reads it: each `Outputs.<K>` the CHILD template's output `K` derives from a
- * parameter the row passes MIXED with a dynamic reference (#7068's shape), or
- * from a secret reference a row of the child (at any depth) composes with
- * other text, is read as `***`. From there the existing semantics apply
- * unchanged: a root output and its export persist `***`, and a property
- * reading it is refused.
- *
- * Precise by construction: an output of the same row that reads no such
- * source keeps its value (masking the whole row would change what consumers
- * import), and so does an id (`Ref`, `Arn`) of a resource that merely reads
- * one ({@link derivedOutputsOf}). When the child template cannot be read
- * while the record says the row is a secret's, the deploy is REFUSED rather
- * than guessed either way.
- *
- * Assumes the CURRENT child template is the one the legacy deploy ran:
- * record-vs-template drift (a condition literal or `Default` edited since)
- * can make an `Fn::If` select another branch than the recorded value took.
- *
- * Returns the reads it rewrote, for the export guard.
+ * Older records hold secret-derived child outputs in plaintext in `attributes['Outputs.<K>']`;
+ * read those as `***`, before anything else reads them.
  */
 export function maskLegacyTaintedRowOutputs(
   state: StackState,
@@ -78,9 +54,6 @@ export function maskLegacyTaintedRowOutputs(
     const mixedKeys = recordedSecretKeys(record?.properties);
     const child = childTemplate?.(logicalId);
     if (child === undefined) {
-      // Nothing recorded says the row is a secret's: no evidence to refuse on.
-      // A secret composed one level down is decided from the child template,
-      // which a deployable tree always has (review: the depth-3 shape).
       if (mixedKeys.size === 0) continue;
       throw refusal(
         stackName,
@@ -107,44 +80,17 @@ export function maskLegacyTaintedRowOutputs(
   return masked;
 }
 
-/**
- * The `Fn::GetAtt` reads (row logical id -> `Outputs.<K>` attribute name ->
- * the legacy plaintext it held) {@link maskLegacyTaintedRowOutputs} rewrote
- * to the mask. In memory only, for the export guard's exact compare: it is
- * never logged, persisted or printed.
- */
+/** Holds legacy PLAINTEXT: in memory only, never log, persist or print it. */
 export type LegacyMaskedReads = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
-/** Stands for every output of a stack whose template cannot be read. */
 const ALL_OUTPUTS = Symbol('all-outputs');
 type DerivedOutputs = ReadonlySet<string> | typeof ALL_OUTPUTS;
 
-/** Deeper than any tree CDK synthesizes; a cyclic tree stops here, masking (never leaking). */
 const MAX_DEPTH = 32;
 
 /**
- * The outputs of the nested stack `entry` whose value derives from one of
- * `tainted` (its parameters the parent passes secret-derived), or from a
- * secret reference one of ITS rows composes with other text, at any depth.
- *
- * What counts as reading a tainted source, as a current record's value scan
- * would see it:
- *
- * - a `Ref` / `Fn::Sub` of a tainted parameter;
- * - an `Fn::GetAtt` of a nested row's `Outputs.<J>` that is derived in turn
- *   (that row's template decides; one that cannot be read counts whole);
- * - an `Fn::GetAtt` of a resource attribute NAMED after a property reading a
- *   tainted source (an attribute echoing its property, `Value` of an SSM
- *   parameter).
- *
- * Not: a resource's `Ref` or an id attribute (`Arn`) of a resource that merely
- * reads one. A current record keeps such an id copy as written
- * (go-to-k/cdkd#4849), and masking it would refuse a parent reading it.
- *
- * A row's parameter is tainted when it reads one of these, or when its
- * template value composes a `ssm-secure` / `secretsmanager` reference with
- * other text. A PUBLIC `ssm` reference is resolved into the record as its
- * value, as one level up, so it taints nothing.
+ * A resource's `Ref` or `Arn` is deliberately not derived: current records keep it, and masking it
+ * would refuse a parent reading it.
  */
 function derivedOutputsOf(
   entry: NestedTemplate,
@@ -156,19 +102,16 @@ function derivedOutputsOf(
   const template = entry.template;
   const resources = recordOf(template.Resources);
   const rowMemo = new Map<string, DerivedOutputs>();
-  // Resource id -> property name -> whether it reads a tainted source.
   const attributeMemo = new Map<string, Map<string, boolean>>();
   const sources: NoEchoPositionSources = {
     parameters: tainted,
     attributeIsNoEcho: (id, attribute) => attributeIsDerived(id, attribute),
-    // Review: an `Fn::If` whose condition the passed values decide reads only
-    // the branch it selects, as the value a current record holds does.
     conditions: knownConditions(template, passedValues),
   };
   const rowDerived = (id: string): DerivedOutputs => {
     const known = rowMemo.get(id);
     if (known !== undefined) return known;
-    rowMemo.set(id, new Set()); // a cycle between rows reads nothing more
+    rowMemo.set(id, new Set());
     const parameters = recordOf(recordOf(recordOf(resources[id])['Properties'])['Parameters']);
     const passed = new Set<string>();
     for (const [key, value] of Object.entries(parameters)) {
@@ -194,8 +137,8 @@ function derivedOutputsOf(
       return derived === ALL_OUTPUTS || derived.has(attribute.slice(OUTPUT_PREFIX.length));
     }
     const properties = recordOf(resource['Properties']);
-    // A custom resource's handler may echo any input under any attribute
-    // name: the whole bag decides, as for a `NoEcho` custom resource (review).
+    // A custom resource may echo any input under any attribute name, so its whole property bag
+    // decides.
     const type = resource['Type'];
     if (typeof type === 'string' && isCustomResourceType(type)) {
       return Object.keys(properties).some((property) =>
@@ -215,7 +158,7 @@ function derivedOutputsOf(
     if (memo === undefined) attributeMemo.set(id, (memo = new Map()));
     const known = memo.get(property);
     if (known !== undefined) return known;
-    memo.set(property, false); // a cycle reads nothing more
+    memo.set(property, false);
     const reads =
       composesSecretReference(properties[property]) ||
       readsNoEchoSource(properties[property], sources);
@@ -230,12 +173,8 @@ function derivedOutputsOf(
 }
 
 /**
- * Every parameter a row passes, with its value where that is plain text (a
- * recorded value, or a template literal, holding no dynamic reference and no
- * mask) and `undefined` otherwise. Only a plain value decides a condition; a
- * key passed with any other value is undecided, never its template `Default`
- * (review: a secret passed over a `Default` must not pick the `Default`'s
- * branch).
+ * A passed non-plain value stays `undefined`, never the template `Default`: a secret must not pick
+ * the `Default`'s branch.
  */
 function plainParameterValues(parameters: unknown): Record<string, string | undefined> {
   const values = Object.create(null) as Record<string, string | undefined>;
@@ -247,18 +186,6 @@ function plainParameterValues(parameters: unknown): Record<string, string | unde
   return values;
 }
 
-/**
- * The verdicts of the template's conditions that plain values decide:
- * `Fn::Equals` / `Fn::And` / `Fn::Or` / `Fn::Not` / `Condition` over literals
- * and `Ref`s of parameters passed plain (or left at a string `Default`). A
- * condition reading anything else is left out, so its `Fn::If` reads both
- * branches (masking, never leaking).
- *
- * Assumes the CURRENT child template's conditions are the ones the legacy
- * deploy evaluated, as the whole mask does: a condition literal or `Default`
- * edited since that deploy may select another branch than the record's
- * value came from.
- */
 function knownConditions(
   template: CloudFormationTemplate,
   passedValues: Readonly<Record<string, string | undefined>>
@@ -267,8 +194,6 @@ function knownConditions(
   const parameters = recordOf(template.Parameters);
   const verdicts = Object.create(null) as Record<string, boolean>;
   const visiting = new Set<string>();
-  // A string holding a dynamic reference is resolved by the engine before the
-  // compare, so its written text decides nothing (review).
   const asWritten = (value: unknown): string | undefined =>
     typeof value === 'string' && !mentionsDynamicReference(value) ? value : undefined;
   const valueOf = (node: unknown): string | undefined => {
@@ -276,9 +201,6 @@ function knownConditions(
     const ref = recordOf(node)['Ref'];
     if (typeof ref !== 'string' || Object.keys(recordOf(node)).length !== 1) return undefined;
     if (!Object.hasOwn(parameters, ref)) return undefined;
-    // Review: the engine compares the COERCED value (a `Number`, a list) or the
-    // value an SSM-typed parameter RESOLVES to, never the raw string. Only a
-    // type whose value is that string decides here.
     if (!comparesAsWritten(recordOf(parameters[ref])['Type'])) return undefined;
     if (Object.hasOwn(passedValues, ref)) return passedValues[ref];
     const fallback = recordOf(parameters[ref])['Default'];
@@ -319,20 +241,12 @@ function knownConditions(
   return verdicts;
 }
 
-/**
- * Is a parameter of this `Type` compared as its written string? An absent
- * type, `String`, and a scalar AWS-specific id type (`AWS::EC2::VPC::Id`).
- * Not `Number`, `CommaDelimitedList`, `List<...>`, or the
- * `AWS::SSM::Parameter::Value<...>` family, whose value the engine coerces or
- * resolves first.
- */
 function comparesAsWritten(type: unknown): boolean {
   if (type === undefined || type === 'String') return true;
   if (typeof type !== 'string' || !type.startsWith('AWS::')) return false;
   return !type.startsWith('AWS::SSM::Parameter::') && !type.includes('List<');
 }
 
-/** Does a template value compose a SECRET-spelled dynamic reference with other text? */
 function composesSecretReference(value: unknown): boolean {
   if (!templateMixesDynamicReference(value)) return false;
   const text = JSON.stringify(value) ?? '';
@@ -346,14 +260,8 @@ function recordOf(value: unknown): Record<string, unknown> {
 }
 
 /**
- * The row's RECORDED `Parameters` keys the deploy that wrote the record
- * treated as secret: a value it persisted as a `{{resolve:...}}` expression
- * beside other text (a secret reference it kept rather than resolved), or as
- * the mask. Decided from the record, never from the template: a PUBLIC
- * `{{resolve:ssm:...}}` reference is resolved and persisted as its value,
- * so its row is no secret's and keeps every output (review: masking it would
- * change what consumers import). A grandchild row reading an inherited mixed
- * parameter is recorded the same way, so a child deploy decides it too.
+ * Decide from the record, not the template: a public `ssm` reference is persisted resolved, so its
+ * row is not secret.
  */
 function recordedSecretKeys(properties: Record<string, unknown> | undefined): Set<string> {
   const keys = new Set<string>();
@@ -368,7 +276,6 @@ function recordedSecretKeys(properties: Record<string, unknown> | undefined): Se
   return keys;
 }
 
-/** The fallback: the record predates the redaction and nothing can tell which outputs it covers. */
 function refusal(stackName: string, rowId: string, outputs: readonly string[]): Error {
   return markNonRetryable(
     new Error(

@@ -11,63 +11,23 @@ import {
 import { pendingReferenceSides } from './security-diff-pending-refs.js';
 import { shortConstructPath } from './destructive-changes.js';
 
-/**
- * The security half of `--fail-on=broadening` / `--require-approval=broadening`
- * (go-to-k/cdkd#4601): does a stack's change broaden IAM permissions or
- * security-group rules?
- *
- * The verdict follows the AWS CDK CLI's rule for `permissionsBroadened`, the
- * value `cdk diff --fail-on` and `cdk deploy --require-approval` read (IAM
- * statements of policies, roles and resource policies,
- * `AWS::Lambda::Permission`, managed-policy attachments, and security-group
- * ingress / egress, standalone rules included), as cdkd's own classifier in
- * `security-changes.ts`.
- *
- * What differs is the input. The CDK CLI diffs the template CloudFormation
- * holds against the synthesized one. cdkd keeps no deployed template; its
- * state holds each resource's RESOLVED properties. So both sides are built
- * from the change list this diff or deploy computed (see
- * {@link securityDiffTemplates}), at one resolution level per property.
- */
-
-/** The verdict for one stack, and the CDK CLI's security table for it. */
 export interface SecurityDiff {
-  /** The change adds a permission or a security-group rule (`permissionsBroadened`). */
   broadening: boolean;
-  /**
-   * `formatSecurityChanges`' table, made terminal-safe. Empty when no IAM or
-   * security-group change was found.
-   */
   rendered: string;
 }
 
-/**
- * A property recorded masked (`***`) whose template expression, or an input it
- * reads, changed (`maskedExpressionChanged`, go-to-k/cdkd#4543): both sides are
- * `***`, so what it changed to cannot be compared.
- */
 export interface MaskedChange {
   logicalId: string;
   resourceType: string;
   path: string;
 }
 
-/** The two templates the security diff compares. Exported for tests. */
 export interface SecurityDiffTemplates {
   oldTemplate: { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };
   newTemplate: { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };
-  /** Left out of both templates; judged by {@link diffSecurity} on their own. */
   maskedChanges: MaskedChange[];
 }
 
-/**
- * A synthetic property change the diff added for a value that did not change
- * in the template: a reference to a replaced or updated resource, or a `NoEcho`
- * parameter that may have moved, or a property a failed update left unsettled
- * (go-to-k/cdkd#5380). The CDK CLI's template diff does not see these (its
- * replacement propagation runs after the IAM changes are taken), so they are
- * left out here too.
- */
 function isSyntheticChange(pc: PropertyChange): boolean {
   return (
     pc.replacementPropagated === true ||
@@ -98,34 +58,8 @@ function withChanges(
 }
 
 /**
- * Build the old and new templates from a stack's changes, resource by resource:
- *
- * - `CREATE`: only on the new side, as the template declares it (unresolved, as
- *   the CDK CLI sees a new resource).
- * - `DELETE`: only on the old side, with its recorded properties.
- * - `UPDATE` of the type: the recorded type and properties on the old side, the
- *   template's on the new.
- * - other `UPDATE`: the recorded properties on both sides, each changed
- *   property set to the diff's old value on one and its new value on the
- *   other. Those are the values the diff compared: the recorded one and the
- *   template's resolved as far as the diff could. So a policy whose `Resource`
- *   reads `Fn::GetAtt` of an unchanged resource compares as equal ARNs, not as
- *   an ARN against an intrinsic. Synthetic changes ({@link isSyntheticChange})
- *   are skipped, and a masked change goes to `maskedChanges` instead; an update
- *   with nothing else is left out.
- *
- * Passing the full `displayPlan` builds the copies the TABLE is rendered from: a property
- * resolved against a resource this deploy replaces or updates
- * (`newValueKnownAfterDeploy`) shows each reference to it as the template's
- * intrinsic ({@link pendingReferenceSides}, go-to-k/cdkd#7804), not that
- * resource's current id. The verdict and the secret check never read those
- * copies: an intrinsic can stand where a statement list was resolved, and hides
- * a secret its resolved value held.
- * - `NO_CHANGE`: left out; it is equal on both sides.
- *
- * One consequence, on the safe side: a property that reads a parameter or
- * another stack's output differs here when the resolved value moved, which a
- * template diff cannot see.
+ * Display copies (from the full plan) must never feed the verdict or secret check: an intrinsic
+ * can hide a secret or a statement list.
  */
 export function securityDiffTemplates(
   changes: Iterable<ResourceChange>,
@@ -135,7 +69,6 @@ export function securityDiffTemplates(
   const oldResources: SecurityDiffTemplates['oldTemplate']['Resources'] = {};
   const newResources: SecurityDiffTemplates['newTemplate']['Resources'] = {};
   const maskedChanges: MaskedChange[] = [];
-  // The resources whose ids or attributes this deploy may move.
   const changing = displayPlan
     ? new Set(
         displayPlan
@@ -209,14 +142,12 @@ export const PERMISSIONS_NO_LONGER_CANCEL =
   'After applying --allow-change, the remaining permission changes no longer cancel out.';
 
 function classify({ oldTemplate, newTemplate, maskedChanges }: SecurityDiffTemplates) {
-  // A masked security property that changed cannot be judged, so it counts
-  // as broadening. The classifier normalizes both templates in place.
   const unjudged = maskedChanges.filter((c) => isScrutinizedProperty(c.resourceType, c.path));
   const diff = new SecurityChanges(structuredClone(oldTemplate), structuredClone(newTemplate));
   return { diff, unjudged, broadening: diff.permissionsBroadened || unjudged.length > 0 };
 }
 
-/** Compare the original verdict without ever rendering pre-approved values. */
+/** Never render pre-approved values here. */
 export function permissionsCancelInPlan(
   planned: readonly ResourceChange[],
   records: Readonly<Record<string, ResourceState>>
@@ -224,30 +155,17 @@ export function permissionsCancelInPlan(
   try {
     return !classify(securityDiffTemplates(planned, records)).broadening;
   } catch {
-    // Unknown context cannot explain a prompt. The remaining changes still require approval.
     return false;
   }
 }
 
 /**
- * The security diff of one stack's changes. `template` (the new template) only
- * names resources by their `aws:cdk:path` in the table; records do for a
- * resource the template no longer declares.
- *
- * `secretMask` is for changes that may hold secret plaintext (a deploy's
- * resolved values): the verdict reads every value, but the TABLE is rendered
- * from copies in which each key and leaf holding text the mask would hide reads
- * `***` (`withholdSecrets`); a mask that cannot be built or throws hides the
- * whole table. Masking the values before rendering, rather than the printed
- * table, is what keeps a secret the table wraps across two lines from slipping
- * past. `cdkd diff` passes the node's printing mask.
- *
- * A failure to compute it throws: a gate that cannot decide must not pass.
+ * Mask secrets in values before rendering: a wrapped table can split a secret past a text mask.
+ * Failure to compute throws.
  */
 export async function diffSecurity(args: {
   stackName: string;
   changes: Iterable<ResourceChange>;
-  /** Approved resources still move references in the remaining rows. */
   fullPlan?: readonly ResourceChange[];
   records: Readonly<Record<string, ResourceState>>;
   template?: CloudFormationTemplate | undefined;
@@ -273,9 +191,8 @@ export async function diffSecurity(args: {
     if (!diff.permissionsBroadened && !diff.permissionsAnyChanges) {
       return { broadening, rendered: terminalSafe(unjudgedNote) };
     }
-    // The table is display only: once the verdict stands, a table that cannot
-    // be built or checked for secrets is left out rather than failing the gate
-    // or printing unchecked values.
+    // The table is display only: if it cannot be built or secret-checked, omit it; do not fail the
+    // gate or print unchecked values.
     let table: string;
     try {
       const display = securityDiffTemplates(changes, args.records, args.fullPlan ?? changes);
@@ -307,10 +224,8 @@ export async function diffSecurity(args: {
   }
 }
 
-/** Does any key or string leaf of `value` hold text `mask` would hide? */
 function holdsSecret(value: unknown, mask: (text: string) => string): boolean {
   if (typeof value === 'string') return mask(value) !== value;
-  // A `Number` NoEcho parameter (a port) is a needle in its text form.
   if (typeof value === 'number' || typeof value === 'boolean') {
     return mask(String(value)) !== String(value);
   }
@@ -321,7 +236,6 @@ function holdsSecret(value: unknown, mask: (text: string) => string): boolean {
   return false;
 }
 
-/** `value` with every leaf (and key) that holds a secret replaced by `***`. */
 function maskLeaves(value: unknown, mask: (text: string) => string, keys = true): unknown {
   if (Array.isArray(value)) return value.map((v) => maskLeaves(v, mask, keys));
   if (value !== null && typeof value === 'object') {
@@ -329,7 +243,7 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
       keys && mask(k) !== k ? '***' : k,
       maskLeaves(v, mask, keys),
     ]);
-    // Two keys masked to one would silently drop an entry: mask it whole.
+    // Two keys masked to one would silently drop an entry, so mask the whole object.
     if (new Set(entries.map(([k]) => k)).size < entries.length) return '***';
     return Object.fromEntries(entries);
   }
@@ -337,12 +251,8 @@ function maskLeaves(value: unknown, mask: (text: string) => string, keys = true)
 }
 
 /**
- * Copies of the templates in which every key and leaf that holds a secret
- * reads `***`, so the table still shows the change around it (a policy's
- * statements beside a secret-derived role name). A property whose NEW side
- * holds one and that changed has EVERY leaf of its old side masked: the old
- * value may be an earlier secret the mask no longer knows. `masked` counts the properties
- * touched (any one means the masked copies are what is rendered).
+ * If a changed property's new side holds a secret, mask all of its old side: it may hold an
+ * earlier secret the mask no longer knows.
  */
 function withholdSecrets(
   templates: SecurityDiffTemplates,
@@ -358,8 +268,8 @@ function withholdSecrets(
   for (const id of ids) {
     const oldProps = copy.oldTemplate.Resources[id]?.Properties;
     const newProps = copy.newTemplate.Resources[id]?.Properties;
-    // Judged on the RESOLVED values: a display copy may show an intrinsic
-    // where the resolved value held a secret (go-to-k/cdkd#7804).
+    // Judge on resolved values: a display copy may show an intrinsic where the resolved value held
+    // a secret.
     const oldResolved = resolved.oldTemplate.Resources[id]?.Properties;
     const newResolved = resolved.newTemplate.Resources[id]?.Properties;
     const keys = new Set([...Object.keys(oldProps ?? {}), ...Object.keys(newProps ?? {})]);

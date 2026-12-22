@@ -41,48 +41,8 @@ import { glueDatabaseTableReadbackKeys } from './readback-keys.js';
 import { canonicalizeViewDefinitionForDrift, viewDefinitionAsCfn } from './view-definition.js';
 
 /**
- * The live table state the two merges need: its current `Parameters` (for
- * {@link preserveAwsManagedParameters}), its `StorageDescriptor` (for
- * {@link preserveAwsManagedStorageDescriptor}, issue #1479), plus the
- * `VersionId` that pins both.
- *
- * A missing table returns empty rather than throwing: `UpdateTable` is about
- * to surface the real, more actionable error. Any OTHER failure is fatal by
- * design — degrading to "skip the merge" would silently reinstate the very
- * wipe this read exists to prevent, and the wrapped cause keeps a transient
- * throttle retryable by the deploy engine's outer `withRetry` (every
- * `provider.update()` call site wraps it, including both rollback arms since
- * this issue).
- *
- * **Why `VersionId` matters and why it is SCOPED.** Reading `Parameters`
- * here and writing them back in the next call opens a TOCTOU window: an
- * Apache Iceberg commit from Spark / Athena / EMR landing in between would
- * be undone by writing back the `metadata_location` we read, pinning the
- * table to an older snapshot — silent data-visibility loss, strictly worse
- * than the bug this read fixes. `UpdateTableRequest.VersionId` is AWS's
- * optimistic-concurrency token for exactly this
- * (`ConcurrentModificationException` is a documented `UpdateTable` error),
- * so the caller sends the version it read and a concurrent commit makes the
- * update fail loudly instead of silently rolling back.
- *
- * It is sent UNCONDITIONALLY whenever this read returned a version, and the
- * earlier attempt to scope it to "only when the merge wrote back live
- * values" was wrong on both counts. Wrong on SAFETY: the merge also reports
- * nothing-written-back when the live read came back EMPTY, and that update
- * still ships a wholesale `TableInput` replace — so a commit landing in the
- * window would have been wiped with no guard at all, i.e. #1461 surviving
- * its own fix. Wrong on its PREMISE: this read runs milliseconds before the
- * send on every update, so a pure template push (`cdkd drift --revert`, the
- * case the scoping was meant to protect) carries a FRESH version too. An
- * unconditional guard therefore cannot fire spuriously — it fires only when
- * somebody else genuinely wrote in between, which is exactly when a revert
- * should stop and be re-run against current values rather than clobber a
- * change it never saw.
- *
- * The precondition's real-AWS semantics are pinned by the `data-analytics`
- * integ, which advances a table's version out of band and asserts cdkd's
- * update is REFUSED — without that, "AWS silently ignores a stale VersionId"
- * would make this guard a placebo.
+ * UpdateTable replaces TableInput: read errors other than not-found are fatal, and VersionId is
+ * always sent so a concurrent commit fails.
  */
 export async function readLiveTableState(
   this: GlueProvider,
@@ -130,9 +90,6 @@ export async function readLiveTableState(
   }
 }
 
-/**
- * Build TableInput for Glue API from CFn template properties
- */
 export function buildTableInput(
   this: GlueProvider,
   tableInput: Record<string, unknown>,
@@ -151,7 +108,6 @@ export function buildTableInput(
   }
 
   if (tableInput['Parameters'] !== undefined) {
-    // Convert all values to strings (CDK may pass booleans/numbers)
     result.Parameters = stringifyParameterValues(tableInput['Parameters']);
   }
 
@@ -171,33 +127,15 @@ export function buildTableInput(
     result.ViewExpandedText = tableInput['ViewExpandedText'] as string;
   }
 
-  // StorageDescriptor
   if (tableInput['StorageDescriptor'] !== undefined) {
     const sd = tableInput['StorageDescriptor'] as Record<string, unknown>;
     result.StorageDescriptor = this.buildStorageDescriptor(sd);
   }
 
-  // PartitionKeys
   if (tableInput['PartitionKeys'] !== undefined) {
     result.PartitionKeys = tableInput['PartitionKeys'] as Column[];
   }
 
-  // `TargetTable` (resource-link tables) and `ViewDefinition` complete the CFn
-  // `TableInput` member set. Found by diffing the WHOLE blob against the live
-  // registry schema while fixing the StorageDescriptor allow-list (issue
-  // #1505) — the same silent-drop class one level up, and WORSE there: the
-  // #1479 read-merge-write only covers the `StorageDescriptor` subtree and
-  // `Parameters`, so nothing carries these forward and `UpdateTable`'s full
-  // replace erased a live value unconditionally. `readCurrentState` already
-  // reads `TargetTable` back, so drift surfaced a member deploy could never
-  // send.
-  //
-  // Both forward verbatim: all 12 CFn `TableInput` members were compared
-  // against `@aws-sdk/client-glue`, and `TableIdentifier`
-  // ({CatalogId, DatabaseName, Name, Region}) plus `ViewDefinition`
-  // ({Definer, SubObjects, Representations, IsProtected}, whose
-  // `ViewRepresentation` is {Dialect, DialectVersion, ValidationConnection,
-  // ViewExpandedText, ViewOriginalText}) are same-spelled and same-shaped.
   if (tableInput['TargetTable'] !== undefined) {
     result.TargetTable = tableInput['TargetTable'] as TableIdentifier;
   }
@@ -209,9 +147,6 @@ export function buildTableInput(
   return result;
 }
 
-/**
- * Build StorageDescriptor for Glue API
- */
 export function buildStorageDescriptor(
   this: GlueProvider,
   sd: Record<string, unknown>
@@ -245,8 +180,7 @@ export function buildStorageDescriptor(
   if (sd['SerdeInfo'] !== undefined) {
     const serde = sd['SerdeInfo'] as Record<string, unknown>;
     if (serde['Parameters']) {
-      // Copy rather than mutate: `sd` is the caller's template object, and
-      // the same block is re-read by the #1479 merge's key-set walk.
+      // Copy, never mutate: the caller's template object is re-read by the merge's key-set walk.
       result.SerdeInfo = {
         ...serde,
         Parameters: stringifyParameterValues(serde['Parameters']),
@@ -272,28 +206,10 @@ export function buildStorageDescriptor(
     result.StoredAsSubDirectories = sd['StoredAsSubDirectories'] as boolean;
   }
 
-  // `SkewedInfo` / `SchemaReference` complete the CFn `StorageDescriptor`
-  // member set (issue #1505). Before this they were dropped by the
-  // allow-list, and the #1479 merge made that WORSE than a plain drop: its
-  // key sets come from the RAW template, so DECLARING one suppressed the
-  // live carry-forward (the member counts as user-authored) while the
-  // builder never sent a value — erasing the live value with nothing
-  // replacing it. An UNDECLARED member was, and still is, preserved by the
-  // carry-forward.
-  //
-  // The issue also named `AdditionalLocations`, but the live CFn registry
-  // schema declares exactly the 13 members handled here with
-  // `additionalProperties: false` — that one exists only in the SDK model,
-  // so no template can reach it and forwarding it would be dead code.
+  // A declared member suppresses the live carry-forward, so every CFn StorageDescriptor member
+  // must be sent here or it is erased.
   if (sd['SkewedInfo'] !== undefined) {
-    // `asRecord` rather than a cast: a malformed / null block would otherwise
-    // throw a raw TypeError from the member read below, surfacing as
-    // "Cannot read properties of null" instead of AWS's real validation
-    // error. Same convention as `parameterKeySet` / the #1471 shape guards.
     const skewed = asRecord(sd['SkewedInfo']) ?? {};
-    // CFn types `SkewedColumnValueLocationMaps` as a free-form object while
-    // the SDK member is `Record<string, string>` — the same CFn-delivers-
-    // non-strings case `Parameters` handles.
     result.SkewedInfo =
       skewed['SkewedColumnValueLocationMaps'] !== undefined
         ? ({
@@ -306,14 +222,6 @@ export function buildStorageDescriptor(
   }
 
   if (sd['SchemaReference'] !== undefined) {
-    // Every member (`SchemaId.{RegistryName,SchemaName,SchemaArn}`,
-    // `SchemaVersionId`, `SchemaVersionNumber`) is same-spelled and
-    // same-shaped between the CFn schema and `@aws-sdk/client-glue`, so the
-    // block forwards verbatim.
-    // `SchemaVersionNumber` is the one member needing coercion: CFn types it
-    // as an integer, but a hand-authored template (or a `Ref` to a Number
-    // parameter) can deliver "2", which the SDK's number field rejects with a
-    // SerializationException. Same treatment the Job numerics get.
     const schemaRef = asRecord(sd['SchemaReference']) ?? {};
     result.SchemaReference = (
       schemaRef['SchemaVersionNumber'] !== undefined
@@ -373,13 +281,9 @@ export async function readTable(
   if (table.TargetTable) {
     tableInput['TargetTable'] = table.TargetTable as unknown as Record<string, unknown>;
   }
-  // go-to-k/cdkd#8457: a multi-dialect view's definition, per dialect.
   const view = viewDefinitionAsCfn(table.ViewDefinition);
   if (view !== undefined) tableInput['ViewDefinition'] = view;
 
-  // CFn schema accepts BOTH nested `TableInput.Name` AND top-level
-  // `Name` (see #613 B-bucket fix in createTable). Surface both so
-  // drift comparison works for either template shape.
   const result: Record<string, unknown> = {
     DatabaseName: databaseName,
     TableInput: tableInput,
@@ -403,23 +307,8 @@ export async function importTable(
     templateTableName,
   });
   if (!identity.ok) {
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-    // that tag never exists on a real resource and the walk could not match
-    // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-    // `DescribeStackResources` or the template's physical-name property; a
-    // table reaching here needs an explicit `--resource` override.
-    //
-    // Each cause gets its own message. A single text would be FALSE for two
-    // of the three, and the caller-side hint (`pass --resource
-    // <LogicalId>=<physicalId>`) is actionable for only one of them — the
-    // original #1651 bug WAS a dead end where the suggested remedy was the
-    // thing being rejected, so being vague here would reproduce it.
     switch (identity.reason) {
       case 'pipe-in-name':
-        // Says what to change rather than suggesting another id: the only ids
-        // that would work are the ones this message names. `|` is cdkd's own
-        // separator (see `createTable`); AWS accepts it in a Glue name even
-        // though the Athena convention does not.
         this.logger.warn(
           `AWS::Glue::Table ${input.logicalId}: cannot be imported because the '|' in a name ` +
             `cannot be placed. cdkd records this type's physical id as ` +
@@ -430,11 +319,8 @@ export async function importTable(
         );
         break;
       case 'unpairable': {
-        // Ends in a `--resource` remedy, so the logical id and the supplied
-        // id are shown only when plain (a `|` is literal inside cdkd's
-        // `'...'`), and the fragment names the logical id only when plain
-        // (go-to-k/cdkd#4273): inside cdkd's own quotes, a `'` in either
-        // closed them and the rest of a pasted line ran.
+        // A `--resource` remedy gets pasted: show ids only when plain, since a `'` can break out
+        // of the quoting.
         const supplied = input.knownPhysicalId ?? '';
         this.logger.warn(
           `AWS::Glue::Table ${logicalIdShown(input.logicalId)}: cannot resolve a database for physical id ` +
@@ -450,19 +336,13 @@ export async function importTable(
         break;
       }
       case 'unidentified':
-        // Nothing named the table at all. The caller already prints the
-        // `--resource` hint for this case, so a second message would be noise.
         break;
     }
     return null;
   }
 
-  // Probe EVERY reading, then adopt only an unambiguous one. Adopting the
-  // first that exists would take the two-segment composite `(a, b)` for
-  // CloudFormation's bare `a|b` whenever an unrelated table `b` happens to
-  // exist in a database `a`, and the recorded `a|b` would then round-trip to
-  // that other table — which `cdkd destroy` deletes. A non-not-found error is
-  // an unknown answer, never "absent", so it stops the walk.
+  // Adopt only an unambiguous reading, or destroy may delete the wrong table. A non-not-found
+  // error is unknown, not absent.
   const found: TableReading[] = [];
   for (const candidate of identity.candidates) {
     try {
@@ -476,13 +356,8 @@ export async function importTable(
       found.push(candidate);
     } catch (err) {
       if (err instanceof EntityNotFoundException) continue;
-      // A lone reading keeps the AWS error as it was. With several, say WHICH
-      // reading could not be answered — a bare-name probe the user never asked
-      // for can hit a Lake Formation denial the reading they meant would not —
-      // and still FAIL CLOSED: adopting another reading while this one is
-      // unknown could take the wrong table. Named by error CLASS, not AWS's
-      // message, which can quote the account and role; the original rides as
-      // `cause`.
+      // Fail closed when any reading is unknown. Name the error by class: AWS text can quote the
+      // account and role.
       if (identity.candidates.length === 1 || !(err instanceof Error)) throw err;
       throw new ProvisioningError(
         safeMsg`AWS::Glue::Table ${input.logicalId}: could not check whether table ${candidate.tableName} exists in database ${candidate.databaseName} (the ${candidate.reading} reading of physical id ${input.knownPhysicalId ?? ''}): ${err.name}. cdkd does not adopt a table while another reading of the id is unanswered. Grant glue:GetTable on that table and database, then re-run.`,
@@ -493,29 +368,13 @@ export async function importTable(
       );
     }
   }
-  // More than one reading exists: the template's own `TableInput.Name`
-  // settles it when exactly one of them carries it. (With a single reading
-  // the id wins over the template name, as an explicit override always has.)
   const chosen =
     found.length > 1 && templateTableName !== undefined
       ? found.filter((pair) => pair.tableName === templateTableName)
       : found;
   if (chosen.length > 1 || (found.length > 1 && chosen.length === 0)) {
-    // The remedies are the two inputs that settle it, NOT a re-spelled id:
-    // any id with a `|` is read the same several ways again (the #1651 shape,
-    // where the suggested remedy is the thing being refused).
-    //
-    // Ends in a `--resource` remedy, so every value on the line is shown
-    // only when inert and described otherwise (go-to-k/cdkd#4273). The
-    // table name is the supplied id or one of its segments, which in auto
-    // mode is CloudFormation's physical id and so the template's
-    // `TableInput.Name`; the database name is the template's `DatabaseName`.
-    // GetTable only confirmed a table of that spelling exists, and Glue
-    // accepts `'`, `;` and `$(` in a name. Inside cdkd's `'...'` a `|` is
-    // literal, so a genuine separator-bearing table name is still shown; the
-    // database name prints bare and must be plain, and also free of `,`
-    // (`displayIdent`'s `listMember` rule), since this list is
-    // `, `-joined and `a,b` would read as two entries.
+    // Show values only when inert: Glue names accept ' ; $( and the user may paste the
+    // `--resource` remedy.
     const existing = found
       .map(
         (pair) =>
@@ -532,24 +391,9 @@ export async function importTable(
   }
   const adopted = chosen[0];
   if (adopted === undefined) return null;
-  // Always normalize to cdkd's composite form: `updateTable` /
-  // `deleteTable` / `readTable` all decode the stored physicalId as
-  // `<db>|<table>` ({@link decodeTableId}), so recording CloudFormation's
-  // bare table name would adopt the resource into a state record the rest of
-  // the provider cannot use — trading a visible not-found for a silent one.
-  // That is the #1658 failure mode (`AWS::Route53::RecordSet` accepted CFn's
-  // id verbatim and the stack became undestroyable). The composite is built
-  // from the pair actually PROBED. A `|` in either name is only ever paired
-  // with the template's `DatabaseName`, which later readers anchor on — provided
-  // the recorded bag carries it resolved; when `cdkd import` cannot resolve
-  // it, a three-segment record has no anchor and destroy SKIPS it (loudly,
-  // keeping the record) rather than guessing.
   const physicalId = `${adopted.databaseName}|${adopted.tableName}`;
-  // An id with more than one `|` is read only by anchoring on `DatabaseName`.
-  // `cdkd import` records the TEMPLATE's bag, where that property can stay an
-  // unresolved intrinsic, so the probed database also rides as an attribute:
-  // the `Ref` resolver reads `properties` then `attributes`. (The decode sites
-  // read only `properties`; without it they skip such a record loudly.)
+  // cdkd import can record DatabaseName unresolved; this attribute lets the Ref resolver anchor a
+  // multi-'|' id.
   const needsAnchor = physicalId.indexOf('|') !== physicalId.lastIndexOf('|');
   return {
     physicalId,
@@ -557,18 +401,14 @@ export async function importTable(
   };
 }
 
-/** go-to-k/cdkd#8456: what the Table read returns since a later release than its first. */
 const TABLE_LATE_READ_PATHS: readonly string[] = ['TableInput.ViewDefinition'];
 
 export const tableReadMethods = {
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys: glueDatabaseTableReadbackKeys,
-  /** go-to-k/cdkd#8457: a view's representations compared per dialect, in dialect order. */
   canonicalizeDriftProperties: (resourceType: string, properties: Record<string, unknown>) =>
     resourceType === 'AWS::Glue::Table'
       ? canonicalizeViewDefinitionForDrift(properties)
       : properties,
-  /** go-to-k/cdkd#8456: the view definition, read since #8457. */
   getDriftLateReadPaths: (resourceType: string): readonly string[] =>
     resourceType === 'AWS::Glue::Table' ? TABLE_LATE_READ_PATHS : [],
   readLiveTableState,

@@ -48,12 +48,8 @@ export interface TaskEngine {
   restore: () => void;
 }
 
-/** Pin Docker's mutable default for the lifetime of this CLI command.
- * Explicit connections, including a remote DOCKER_HOST, already take
- * precedence over the config file and must not be overridden. */
 export async function dockerEngine(): Promise<TaskEngine | undefined> {
-  // These clients support run-task but lack Docker's engine identity and
-  // inspect contract. Preserve their manual cleanup workflow.
+  // These clients lack Docker's engine identity and inspect contract.
   if (/^(?:podman|nerdctl|finch)(?:\.exe)?$/i.test(basename(getDockerCmd()))) return undefined;
   const previous = process.env['DOCKER_CONTEXT'];
   const pin = !previous && !process.env['DOCKER_HOST'];
@@ -63,8 +59,7 @@ export async function dockerEngine(): Promise<TaskEngine | undefined> {
     else process.env['DOCKER_CONTEXT'] = previous;
   };
   if (pin) {
-    // No argument selects the active context, including on Docker 20.10
-    // where the newer "context show" subcommand is unavailable.
+    // `context inspect` without a name, since Docker 20.10 may lack `context show`.
     const context = await docker(['context', 'inspect', '--format', '{{.Name}}']);
     if (!context) return undefined;
     process.env['DOCKER_CONTEXT'] = context;
@@ -80,7 +75,7 @@ export async function dockerEngine(): Promise<TaskEngine | undefined> {
   return undefined;
 }
 
-/** Project only ownership and status, never the container environment. */
+/** Never project the container environment. */
 export async function inspect(
   kind: Kind,
   id: string,
@@ -130,7 +125,7 @@ async function listRecordedTasks(ids: string[], engine: string | undefined) {
         const states = await Promise.all(r.containers.map((c) => inspect('container', c, taskId)));
         status = states.includes('running') ? 'RUNNING' : 'STOPPED';
       } catch {
-        // Keep the ID discoverable even if the daemon has become unavailable.
+        // Keep the ID listed even if the daemon is unavailable.
       }
     }
     rows.push({ taskId, target, mode, createdAt, status });
@@ -148,8 +143,6 @@ async function remove(kind: Kind, id: string, record: TaskRecord, graceful = fal
       getLogger().debug('Docker stop failed. Retrying with forced container removal.');
     }
   }
-  // -v removes the anonymous volumes with their container. Named volumes
-  // are checked separately, even if a previous stop already removed the app.
   await docker([kind, 'rm', ...(kind === 'container' ? ['-f', '-v'] : []), id], kind);
 }
 
@@ -181,13 +174,13 @@ export async function removeTaskResources(record: TaskRecord): Promise<void> {
     }
   };
   for (const c of record.containers) await attempt(() => remove('container', c, record, true));
-  // Leave the mounts and network intact if an app could still be using them.
+  // Keep mounts and network while an app could still be using them.
   if (!failures.length) {
     await attempt(() => removeProfile(record));
     for (const f of record.forwarders) await attempt(() => remove('container', f, record));
     await attempt(() => remove('container', record.sidecar, record));
-    // The forwarders mount the wiring files too (CA bundle, sidecar config):
-    // they go only once every container that mounts them is gone (#8401).
+    // Forwarders mount the wiring files too: remove those dirs only after every mounting container
+    // is gone.
     if (!failures.length) await attempt(() => removeWiringDirs(record));
     await attempt(() => remove('network', record.network, record));
     for (const v of record.volumes) await attempt(() => remove('volume', v, record));

@@ -186,12 +186,6 @@ export {
 } from './ecs/shared.js';
 export type { RequestedRollout } from './ecs/shared.js';
 
-/**
- * go-to-k/cdkd#8234: the AWS::ECS::Cluster keys readCurrentState reports
- * whenever set. `ServiceConnectDefaults` is schema write-only, but
- * `DescribeClusters` returns it exactly while a default namespace is set
- * (go-to-k/cdkd#8448, measured).
- */
 const CLUSTER_KEYS: readonly string[] = [
   'CapacityProviders',
   'ClusterName',
@@ -202,7 +196,6 @@ const CLUSTER_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/** go-to-k/cdkd#8234: AWS::ECS::Service read-back keys; `serviceReadbackKeys` adds #8545's. */
 const SERVICE_KEYS: readonly string[] = [
   'AvailabilityZoneRebalancing',
   'CapacityProviderStrategy',
@@ -227,7 +220,6 @@ const SERVICE_KEYS: readonly string[] = [
   'TaskDefinition',
 ];
 
-/** go-to-k/cdkd#8234: the AWS::ECS::TaskDefinition keys readCurrentState reports whenever set. */
 const TASK_DEFINITION_KEYS: readonly string[] = [
   'ContainerDefinitions',
   'Cpu',
@@ -255,18 +247,8 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
   logger: ConsoleLogger = getLogger().child('ECSProvider');
 
   /**
-   * `removalDefaults` is deliberately EMPTY for `AWS::ECS::Service`. A real
-   * CloudFormation A/B (#5004) showed CloudFormation KEEPS the live value when
-   * these are removed from the template: CapacityProviderStrategy,
-   * PlacementConstraints, PlacementStrategies, PlatformVersion,
-   * HealthCheckGracePeriodSeconds, EnableECSManagedTags, PropagateTags,
-   * EnableExecuteCommand, (#1160) AvailabilityZoneRebalancing, and (#5634)
-   * GatewayConnectors. `UpdateService` keeps an absent member, so sending
-   * nothing is parity.
-   * ServiceConnectConfiguration, VolumeConfigurations,
-   * VpcLatticeConfigurations and Monitoring ARE reset by CloudFormation (see
-   * `updateService`). The earlier #1160 resets for the keep list were
-   * parity bugs and are removed.
+   * CloudFormation keeps the live value when most Service properties are removed, so send nothing;
+   * do not add removal defaults for them.
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>();
 
@@ -303,7 +285,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
         'EphemeralStorage',
         'EnableFaultInjection',
         'Tags',
-        // go-to-k/cdkd#6301 backfill.
         'TrustedExecutionConfiguration',
       ]),
     ],
@@ -329,7 +310,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
         'EnableExecuteCommand',
         'ServiceRegistries',
         'Tags',
-        // issue #609 backfill — the previously SDK-unwired Service members.
         'AvailabilityZoneRebalancing',
         'DeploymentController',
         'ForceNewDeployment',
@@ -338,7 +318,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
         'ServiceConnectConfiguration',
         'VolumeConfigurations',
         'VpcLatticeConfigurations',
-        // go-to-k/cdkd#5634 — added by AWS in the 2026-10-20 schema refresh.
         'GatewayConnectors',
       ]),
     ],
@@ -360,7 +339,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return getClient.call(this);
   }
 
-  /** go-to-k/cdkd#7977: whether ECS holds nothing under a journaled orphan's id (`ecs/orphan-absence.ts`). */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,
@@ -402,7 +380,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return operationSinks.call(this, context, pairs);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -549,7 +526,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     resourceType: string,
     properties: Record<string, unknown>,
     log: MaskedLogSinks,
-    /** `CreateContext.replayingState`: a rollback's reverse-replacement re-create. */
     replayingState: boolean
   ): Promise<ResourceCreateResult> {
     return createService.call(this, logicalId, resourceType, properties, log, replayingState);
@@ -568,7 +544,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     waitError: unknown,
     cluster: unknown,
     log: MaskedLogSinks,
-    /** `false` where the failure is only warned about (a state-borne replay). */
     offerNoWait = true
   ): Error {
     return wrapSteadyStateError.call(this, logicalId, waitError, cluster, log, offerNoWait);
@@ -580,11 +555,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     cluster: string | undefined,
     log: MaskedLogSinks,
     requested: RequestedRollout | undefined,
-    /**
-     * Why this service is not waited for whatever the mode (an ECS-unsettled
-     * `DeploymentController`, a `drift --revert`), or `undefined` to follow
-     * the run's wait mode.
-     */
     skipReason: string | undefined
   ): Promise<void> {
     return settleService.call(this, logicalId, serviceRef, cluster, log, requested, skipReason);
@@ -886,7 +856,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return getDriftUnknownPaths.call(this, resourceType, properties);
   }
 
-  /** go-to-k/cdkd#8510: Service members compared on the template's declaration. */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -902,7 +871,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
     return readCurrentState.call(this, ...args);
   }
 
-  /** go-to-k/cdkd#8554: a Service's undeclared Monitoring / GatewayConnectors. */
   getDriftAbsentMeansDefaultKeys(...args: Parameters<typeof getDriftAbsentMeansDefaultKeys>) {
     return getDriftAbsentMeansDefaultKeys(...args);
   }
@@ -913,7 +881,6 @@ export class ECSProvider implements ResourceProvider, DriftOnlyReadKeysSource {
 
   readonly getDriftOnlyKeptOnRemovalKeys = getDriftOnlyKeptOnRemovalKeys;
 
-  /** go-to-k/cdkd#8234 / #8545: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(
     resourceType: string,
     observed?: Record<string, unknown>

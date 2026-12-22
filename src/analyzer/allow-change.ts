@@ -33,7 +33,7 @@ interface Rule {
   property?: Matcher;
 }
 
-/** The receipt carries identifiers only. Never retain the compared property values here. */
+/** Identifiers only: never retain the compared property values here. */
 export interface AllowedChange {
   stackName: string;
   logicalId: string;
@@ -51,8 +51,8 @@ function parseRule(text: string): Rule {
     );
   }
   if (!text || text.trim() !== text) invalid('empty value or surrounding whitespace');
-  // An equals sign inside a construct path is literal. A lowercase check
-  // prefix, including a typo, is reserved by aws/aws-cdk-cli#2217.
+  // An "=" inside a construct path is literal; a lowercase check prefix, typos included, is
+  // reserved.
   const prefix = /^([a-z-]+(?:\s*,\s*[a-z-]+)*)\s*=\s*/.exec(text);
   if (prefix && /\s/.test(prefix[0])) invalid('remove whitespace around checks and "="');
   const selected = prefix ? prefix[1]!.split(',') : checks;
@@ -95,16 +95,10 @@ function plain(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && hasPlainPrototype(value);
 }
 
-/**
- * A rule for a parent covers all descendants. A more specific rule can
- * remove a top-level change only if every differing leaf is accounted for.
- * Array insertions and deletions cannot be attributed to a stable index.
- */
 function allowedProperty(pc: PropertyChange, rules: Rule[]): Rule | undefined {
   let first: Rule | undefined;
   function covered(path: string, before: unknown, after: unknown): boolean {
-    // A visible edit can share a property with a rotation whose leaves
-    // both read as ***. Require coverage of those leaves too.
+    // Equal values can hide a rotation (both read ***), so masked leaves need rule coverage too.
     if (isDeepStrictEqual(before, after) && !mentionsMask(before)) return true;
     const rule = rules.find((r) => r.property?.(path));
     if (rule) {
@@ -131,7 +125,7 @@ function allowedProperty(pc: PropertyChange, rules: Rule[]): Rule | undefined {
       before.every((item, i) => covered(`${path}/${i}`, item, after[i]))
     );
   }
-  // Synthetic and unresolved rows may represent more than the visible leaves.
+  // Synthetic and unresolved rows may stand for more than their visible leaves.
   if (pc.path.includes('/')) return undefined;
   const whole = rules.find((r) => r.property?.(pc.path));
   if (
@@ -155,7 +149,6 @@ interface Plan {
   recreateTargets?: ReadonlySet<string> | undefined;
 }
 
-/** Only a copy for the check. The engine still executes the entire plan. */
 function withoutProperties(
   change: ResourceChange,
   remaining: PropertyChange[],
@@ -163,10 +156,8 @@ function withoutProperties(
 ): ResourceChange | undefined {
   if (!remaining.length && !change.attributeChanges?.length) return undefined;
   const copy = { ...change, propertyChanges: remaining };
-  // Some SDK update handlers replace internally. Re-run their planner on
-  // the remaining properties in case the allowed property caused it.
-  // A certain replacement in the original plan may have superseded the
-  // provider's marker. It can become relevant again after filtering.
+  // Some SDK update handlers replace internally, and a certain replacement may have superseded
+  // that marker: re-plan on the remaining properties.
   if (
     record &&
     PROVIDER_REPLACEMENT_PLANNERS.has(change.resourceType) &&
@@ -192,9 +183,6 @@ function relevant(plan: Plan, original: ResourceChange, filtered?: ResourceChang
         .length > 0;
     return destructive(original) && (!filtered || !destructive(filtered));
   }
-  // An IAM role's Description, for example, has no place in a list of
-  // allowed permission changes. Compare the original plan with the one
-  // lacking the allowed properties, using the classifier's own templates.
   const before = securityDiffTemplates([original], plan.records);
   const after = filtered && securityDiffTemplates([filtered], plan.records);
   if (
@@ -213,7 +201,6 @@ function relevant(plan: Plan, original: ResourceChange, filtered?: ResourceChang
     .permissionsAnyChanges;
 }
 
-/** One instance per invocation. Only the diff command collects unmatched rules. */
 export class ChangeAllowance {
   private readonly rules: Rule[];
   private readonly unmatched: Set<Rule>;
@@ -261,8 +248,8 @@ export class ChangeAllowance {
       const nested = [resourceType, oldType].some(
         (t) => t === 'AWS::CloudFormation::Stack' || t === 'AWS::Serverless::Application'
       );
-      // A deleted or replaced child has no engine to ask about its contents.
-      // Its parent row must therefore survive destructive checks as well.
+      // A deleted or replaced nested child has no engine to check its contents, so its parent row
+      // must survive destructive checks.
       const matching =
         nested && (plan.check === 'any-change' || plan.check === 'destructive')
           ? []

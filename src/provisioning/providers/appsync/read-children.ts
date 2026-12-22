@@ -36,22 +36,11 @@ export async function readDataSource(
   const result: Record<string, unknown> = { ApiId: apiId };
   if (ds.name !== undefined) result['Name'] = ds.name;
   if (ds.type !== undefined) result['Type'] = ds.type;
-  // Description is optional; emit '' as placeholder so a console-side
-  // Description add surfaces as drift on the v2-fallback path. Empty
-  // string is a valid AWS input for Description.
   result['Description'] = ds.description ?? '';
-  // ServiceRoleArn must be a valid IAM ARN when present. Don't emit a
-  // '' placeholder — the round-trip would try to push an empty string
-  // back to AWS, which fails ARN format validation. Class 2: only
-  // emit when AWS reports a real value.
+  // No '' placeholder: `drift --revert` would send it back and fail ARN validation.
   if (ds.serviceRoleArn !== undefined && ds.serviceRoleArn !== '') {
     result['ServiceRoleArn'] = ds.serviceRoleArn;
   }
-  // DataSource has type-tagged sub-configs (DynamoDBConfig / LambdaConfig /
-  // HttpConfig / etc.) that are mutually exclusive based on `Type`. Only
-  // emit the matching shape when its discriminator is non-empty so the
-  // comparator doesn't surface an empty placeholder for a config that
-  // doesn't apply to this data source's type.
   if (ds.dynamodbConfig) {
     const dynamo: Record<string, unknown> = {};
     if (ds.dynamodbConfig.tableName !== undefined)
@@ -67,20 +56,7 @@ export async function readDataSource(
     const delta = ds.dynamodbConfig.deltaSyncConfig;
     if (delta) {
       const deltaOut: Record<string, unknown> = {};
-      // Back to STRINGS — the CFn declared type, and therefore the shape the
-      // template baseline carries. Emitting the SDK's number would show up
-      // as permanent phantom drift (`"3600"` vs `3600` under the
-      // stringify-based comparator) on every run.
-      //
-      // Known bound: the write side ALSO accepts a numeric TTL (a template
-      // that already used a number), so on the `properties`-fallback drift
-      // baseline — a resource with no `observedProperties`, e.g. one
-      // deployed before observed-capture or whose capture failed — a
-      // numeric template value compares against this string and reports
-      // drift `--revert` cannot clear. Narrow (the observed baseline is
-      // symmetric) and NOT fixable by matching the input's type here: the
-      // read side has no access to the template value, and emitting the
-      // number would break the far more common CFn-typed string case.
+      // CFn types the TTLs as strings; emitting the SDK's numbers causes permanent phantom drift.
       if (delta.baseTableTTL !== undefined) deltaOut['BaseTableTTL'] = String(delta.baseTableTTL);
       if (delta.deltaSyncTableName !== undefined) {
         deltaOut['DeltaSyncTableName'] = delta.deltaSyncTableName;
@@ -117,10 +93,6 @@ export async function readDataSource(
     }
     if (Object.keys(httpOut).length > 0) result['HttpConfig'] = httpOut;
   }
-  // Reverse maps for the configs wired in issue #609. Each block is
-  // emitted ONLY when AWS returned it, which is the response-side form of
-  // the Type discriminator gating (Class 1) — AWS returns exactly the
-  // config matching the data source's `type`.
   if (ds.elasticsearchConfig) {
     const es: Record<string, unknown> = {};
     if (ds.elasticsearchConfig.endpoint !== undefined) {
@@ -198,32 +170,18 @@ export async function readResolver(
   if (resolver.fieldName !== undefined) result['FieldName'] = resolver.fieldName;
   if (resolver.kind !== undefined) result['Kind'] = resolver.kind;
 
-  // Resolver shape is type-discriminator-tagged on `Kind`:
-  //   - Kind=UNIT     → DataSourceName is required, PipelineConfig is N/A
-  //   - Kind=PIPELINE → PipelineConfig.Functions is required, DataSourceName is N/A
-  // AWS rejects `CreateResolver` / `UpdateResolver` when these are
-  // crossed (e.g. PipelineConfig on a UNIT resolver, DataSourceName on
-  // a PIPELINE resolver). Class 1: gate on the discriminator.
   const kind = resolver.kind ?? 'UNIT';
   if (kind === 'PIPELINE') {
     result['PipelineConfig'] = {
       Functions: resolver.pipelineConfig?.functions ? [...resolver.pipelineConfig.functions] : [],
     };
   } else {
-    // UNIT (or unspecified — AWS defaults to UNIT)
     if (resolver.dataSourceName !== undefined && resolver.dataSourceName !== '') {
       result['DataSourceName'] = resolver.dataSourceName;
     }
   }
 
-  // VTL vs JS resolver shape is discriminated by the presence of `runtime`
-  // on the AWS response:
-  //   - VTL → RequestMappingTemplate / ResponseMappingTemplate (strings)
-  //   - JS  → Code (string) + Runtime ({ Name, RuntimeVersion })
-  // AWS rejects mixing the two. Class 1: gate on whether `runtime` is
-  // returned by AWS.
   if (resolver.runtime?.name) {
-    // JS resolver — emit Code + Runtime; do NOT emit VTL templates.
     result['Code'] = resolver.code ?? '';
     const runtime: Record<string, unknown> = { Name: resolver.runtime.name };
     if (resolver.runtime.runtimeVersion !== undefined) {
@@ -231,17 +189,10 @@ export async function readResolver(
     }
     result['Runtime'] = runtime;
   } else {
-    // VTL resolver — emit Request/ResponseMappingTemplate placeholders so
-    // a console-side template change surfaces as drift; do NOT emit Code
-    // / Runtime (they'd be rejected as invalid for a VTL resolver).
     result['RequestMappingTemplate'] = resolver.requestMappingTemplate ?? '';
     result['ResponseMappingTemplate'] = resolver.responseMappingTemplate ?? '';
   }
 
-  // Reverse maps for the properties wired in issue #609. Each is emitted
-  // ONLY when AWS returned it, so a property the template never set stays
-  // absent from both sides of the drift comparison. The three *S3Location
-  // properties have no readable AWS form (getDriftUnknownPaths).
   if (resolver.cachingConfig) {
     const caching: Record<string, unknown> = {};
     if (resolver.cachingConfig.ttl !== undefined) caching['Ttl'] = resolver.cachingConfig.ttl;
@@ -282,8 +233,6 @@ export async function readApiKey(
   const [apiId, apiKeyId] = physicalId.split('|');
   if (!apiId || !apiKeyId) return undefined;
 
-  // AppSync has no `GetApiKey` SDK command; paginate `ListApiKeys` to find
-  // the matching id.
   let nextToken: string | undefined;
   do {
     let resp;
@@ -305,30 +254,13 @@ export async function readApiKey(
     }
     nextToken = resp.nextToken;
   } while (nextToken);
-  // Every page listed and the key is not among them: it was deleted.
   return RESOURCE_NOT_FOUND;
 }
 
-/**
- * Adopt an existing AppSync resource into cdkd state.
- *
- * `AWS::AppSync::GraphQLApi` resolves an explicit `--resource` override
- * (verified via `GetGraphqlApi`). There is no `aws:cdk:path` tag walk —
- * AWS rejects `aws:`-prefixed tag writes, so that tag never exists on a
- * real resource (issue #1134); auto-mode import resolves ids from
- * CloudFormation's `DescribeStackResources` instead. AppSync sub-resources
- * (`GraphQLSchema`, `DataSource`, `Resolver`, `ApiKey`) are scoped under a
- * parent `apiId` — explicit-override only. The three ARN-`Ref` children
- * additionally record the same attribute set `create()` does, so an adopted
- * child's `Ref` / `Fn::GetAtt` resolve immediately rather than only after its
- * first update (issue #1728) — see {@link childImportAttributes}.
- */
 export async function importImpl(
   this: AppSyncProvider,
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
-  // A CloudFormation-shaped id (a migration's `DescribeStackResources`, or
-  // one pasted into `--resource`) is recorded in cdkd's shape (#5364).
   const known =
     input.knownPhysicalId &&
     appSyncPhysicalIdFromCfn(
@@ -354,13 +286,6 @@ export async function importImpl(
   if (explicit) {
     try {
       const response = await this.getClient().send(new GetGraphqlApiCommand({ apiId: explicit }));
-      // The same attribute set `createGraphQLApi` records (issue #1728's
-      // rule for the children, applied to the parent by issue #3414): an
-      // adopted API's `Arn` is what `cdkd export` sends CloudFormation as
-      // the type's identifier now that AWS declares it by ARN, and a record
-      // written with `attributes: {}` blocked that export until the API's
-      // next update happened to heal it. `definedAttributes` drops any
-      // member the read did not report rather than recording `''`.
       return {
         physicalId: explicit,
         attributes: definedAttributes({
@@ -378,10 +303,6 @@ export async function importImpl(
     }
   }
 
-  // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so
-  // that tag never exists on a real resource and the walk could not match
-  // (issue #1134). Auto-mode import resolves ids from CloudFormation's
-  // `DescribeStackResources` or the template's physical-name property; a
-  // GraphQL API reaching here needs an explicit `--resource` override.
+  // AWS rejects `aws:`-prefixed tag writes, so an `aws:cdk:path` tag walk can never match.
   return null;
 }

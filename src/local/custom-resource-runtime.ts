@@ -1,36 +1,3 @@
-/**
- * Under `--aws-emulator`, run the function a custom resource's `ServiceToken`
- * points at in the official AWS Lambda runtime image on this machine, instead
- * of `lambda:Invoke` on the emulator (go-to-k/cdkd#6206).
- *
- * The emulator's embedded runtimes miss parts of the standard library
- * (`https` on Node.js, `_signal` on Python), so the provider functions behind
- * `autoDeleteObjects: true` and `s3deploy.BucketDeployment` fail and the
- * deploy rolls back. The function still exists in the emulator; only the
- * execution of the custom-resource event moves, through the machinery
- * `cdkd local invoke` uses (`resolveZipImagePlan`, `runDetached`, the RIE).
- *
- * - Scope: the `ServiceToken` function, and (go-to-k/cdkd#6213) what a
- *   `cr.Provider` framework function calls from there: every container gets
- *   the local endpoint of `custom-resource-second-hop.ts` as its Lambda /
- *   Step Functions endpoint, which runs the user's handlers and the waiter
- *   state machine locally too and forwards every other call to the emulator.
- * - Code: the function's code from the local cloud assembly
- *   ({@link synthesizedStacks}, and the nested templates below them,
- *   go-to-k/cdkd#6261). Handler, runtime, layers come from the
- *   template; the environment, timeout and memory from the deployed function
- *   (`GetFunctionConfiguration` on the emulator), i.e. the resolved values.
- * - Container: `runDetached` applies the active `--aws-emulator` wiring — the
- *   emulator's keys only, its endpoint (a loopback URL served through the
- *   forwarder in the container's namespace, so the pre-signed `ResponseURL`
- *   keeps its host) and its CA with every runtime's trust variable.
- * - Off when `--aws-emulator` is not active: a real AWS deploy never reaches
- *   anything below {@link localCustomResourceRuntimeActive}. Off with
- *   `--no-local-custom-resources`. Without Docker, or when the function is
- *   not found in the assembly, the event goes to the emulator as before, with
- *   one warning.
- */
-
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 
@@ -90,27 +57,20 @@ import {
   type SecondHopEndpoint,
 } from './custom-resource-second-hop.js';
 
-/** `CloudWatch`'s `LogType: 'Tail'` cap, which the emulator path's `LogResult` carries. */
 const LOG_TAIL_MAX_BYTES = 4096;
 
-/** The lifetime cdkd gives every `ResponseURL` (`generateResponseURL`). */
 const RESPONSE_URL_EXPIRES_IN_SECONDS = 7200;
 
-/** Where the container's RIE listens on this machine. */
 const CONTAINER_HOST = '127.0.0.1';
 
 let dockerAvailable: Promise<boolean> | undefined;
 const runtimeImages = new Map<string, Promise<boolean>>();
 const warnedOnce = new Set<string>();
-/** The in-flight events' synchronous teardowns, run by ONE `exit` listener. */
 const exitCleanups = new Set<() => void>();
 let exitHookInstalled = false;
-/** The `cr.Provider` second-hop endpoint (#6213), started with the first local event. */
 let secondHop: Promise<SecondHopEndpoint | undefined> | undefined;
-/** Set when a container could not reach the endpoint: later events skip it. */
 let secondHopDisabled = false;
 
-/** Test seam: forget the cached Docker probe, the image checks and the once-only warnings. */
 export function resetLocalCustomResourceRuntimeForTest(): void {
   setLocalCustomResourceRuntimeEnabled(true);
   resetCustomResourceFailuresForTest();
@@ -129,17 +89,12 @@ function warnOnce(key: string, message: string): void {
   getLogger().warn(message);
 }
 
-/** A `ServiceToken` target found in the assembly. */
 export interface ServiceTokenFunction {
   stack: StackInfo;
   logicalId: string;
   resource: TemplateResource;
 }
 
-/**
- * The logical id a `ServiceToken` value points at when it is the ARN of a
- * function in the same template: `Fn::GetAtt: [Fn, Arn]` or `'Fn.Arn'`.
- */
 function serviceTokenTargetLogicalId(serviceToken: unknown): string | undefined {
   if (serviceToken === null || typeof serviceToken !== 'object') return undefined;
   const getAtt = (serviceToken as Record<string, unknown>)['Fn::GetAtt'];
@@ -152,10 +107,6 @@ function serviceTokenTargetLogicalId(serviceToken: unknown): string | undefined 
   return undefined;
 }
 
-/**
- * Every function in `stacks` that a custom resource named
- * `customResourceLogicalId` points its `ServiceToken` at.
- */
 export function findServiceTokenFunctions(
   stacks: readonly StackInfo[],
   customResourceLogicalId: string
@@ -182,7 +133,6 @@ export function findServiceTokenFunctions(
   return found;
 }
 
-/** What makes two candidates run the same code: code, handler, runtime, layers. */
 function codeIdentity(lambda: ResolvedZipLambda): string {
   return JSON.stringify([
     lambda.codePath,
@@ -194,12 +144,6 @@ function codeIdentity(lambda: ResolvedZipLambda): string {
   ]);
 }
 
-/**
- * The template function to run for one custom resource event, or a reason it
- * cannot be chosen. A candidate must agree with the deployed function on
- * handler and runtime; candidates left in several stacks are narrowed to the
- * stack being deployed (its name scope), and must then run the same code.
- */
 export function chooseServiceTokenFunction(
   candidates: readonly ServiceTokenFunction[],
   deployed: { Handler?: string | undefined; Runtime?: string | undefined },
@@ -233,7 +177,6 @@ export function chooseServiceTokenFunction(
   if (resolved.length === 0) {
     return { reason: 'its function was not found in the local cloud assembly' };
   }
-  // A known stack never borrows another stack's function of the same logical id.
   const pool =
     currentStackName === undefined
       ? resolved
@@ -248,12 +191,6 @@ export function chooseServiceTokenFunction(
   return { lambda: pool[0]! };
 }
 
-/**
- * Whether the runtime image is usable: in the local cache, else pulled ONCE
- * per image per process (every custom resource event would otherwise pay a
- * registry round trip). A failed pull is remembered too, so the fallback
- * warning is printed once.
- */
 function runtimeImageAvailable(image: string): Promise<boolean> {
   let ready = runtimeImages.get(image);
   if (ready === undefined) {
@@ -284,21 +221,13 @@ async function dockerIsAvailable(): Promise<boolean> {
 }
 
 /**
- * The warning for a command that read no cloud assembly. Only a DESTROY gets
- * "run `cdkd destroy` from the app": for `cdkd rollback` (or anything else)
- * that remedy would delete the stack the user meant to keep. A destroy whose
- * record holds custom resources is refused before it deletes anything
- * (`destroy-runner/emulator-custom-resources.ts`, go-to-k/cdkd#6246), so the
- * destroy wording is left for an entry the refusal does not read (a journaled
- * orphan). `cdkd rollback` never reads the app,
- * so its remedy is a deploy forward (go-to-k/cdkd#6247).
+ * Only a destroy may advise `cdkd destroy`: after a rollback it would delete a stack the user
+ * keeps.
  */
 export function noAssemblyWarning(command: string | undefined, stackName?: string): string {
   const head =
     `This command did not synthesize the CDK app, so custom resource functions run in AWS ` +
     `Emulator's own Lambda runtime, which can fail.`;
-  // The top-level stack: a nested child's record is `<parent>~<logicalId>`,
-  // and only the parent is a stack of the app.
   const topLevel = stackName?.split('~')[0];
   const remedy = (verb: string): { clause: string; command: string } => {
     const built = pasteableCommand(verb, [
@@ -330,23 +259,12 @@ export function noAssemblyWarning(command: string | undefined, stackName?: strin
   return `${head} Pass ${NO_LOCAL_CUSTOM_RESOURCES_FLAG} to silence this.`;
 }
 
-/** The function's region, from its ARN (`arn:<partition>:lambda:<region>:...`). */
 function regionOfFunctionArn(arn: string): string | undefined {
   const parts = arn.split(':');
   return parts.length >= 7 && parts[2] === 'lambda' && parts[3] ? parts[3] : undefined;
 }
 
-/**
- * Run one custom resource event in the official Lambda runtime image, or
- * return `undefined` to send it to the emulator as before: the runtime is not
- * active, Docker is unavailable, or the function cannot be resolved from the
- * assembly. Nothing has been delivered when it returns `undefined`.
- *
- * The result is shaped as the emulator's `Invoke` answer would be, so the
- * response handling downstream is unchanged: `Payload` is the handler's
- * return value, `FunctionError` is set when the runtime reported an error,
- * and `LogResult` is the base64 tail of the container's log.
- */
+/** Returns `undefined` only before anything is delivered, so the caller can still use the emulator. */
 export async function invokeCustomResourceFunctionLocally(
   clients: { lambda: LambdaClient; s3: S3Client },
   serviceToken: string,
@@ -373,13 +291,11 @@ export async function invokeCustomResourceFunctionLocally(
       new GetFunctionConfigurationCommand({ FunctionName: serviceToken })
     );
   } catch (err) {
-    // The emulator's own invoke reports a missing function the usual way.
     logger.debug(safeMsg`GetFunctionConfiguration failed: ${describeAwsFailure(err).detail}`);
     return undefined;
   }
   const stacks = synthesizedStacks();
   if (stacks.length === 0) {
-    // `cdkd state destroy`, `cdkd rollback`, or a destroy run without the app.
     warnOnce(
       'no-assembly',
       noAssemblyWarning(
@@ -390,8 +306,6 @@ export async function invokeCustomResourceFunctionLocally(
     return undefined;
   }
   const choice = chooseServiceTokenFunction(
-    // Nested stacks too (go-to-k/cdkd#6261): a child deploys and destroys as
-    // `<parent>~<logicalId>`, which is the name the scope below carries.
     findServiceTokenFunctions(withNestedStacks(stacks), customResourceLogicalId),
     deployed,
     getCurrentStackName() ?? customResourceStackName()
@@ -426,9 +340,8 @@ export async function invokeCustomResourceFunctionLocally(
 }
 
 /**
- * A Lambda client in the region of a function ARN: the endpoint outlives the
- * event that started it, whose client is bound to that event's region. A
- * name or an ARN in that same region uses the event's client.
+ * The endpoint outlives the event that started it, so pick the client by the function ARN's
+ * region.
  */
 export function lambdaClientForRegion(
   base: LambdaClient
@@ -449,12 +362,6 @@ export function lambdaClientForRegion(
   };
 }
 
-/**
- * The function a `cr.Provider` framework container calls (#6213), resolved in
- * the caller's OWN stack: its template entry is the one the first hop chose,
- * so for a framework inside a nested stack this is the nested template, named
- * `<parent>~<logicalId>` (go-to-k/cdkd#6261).
- */
 export function chooseCallerStackFunction(
   caller: LocalFunction,
   logicalId: string,
@@ -472,26 +379,15 @@ export function chooseCallerStackFunction(
   );
 }
 
-/**
- * The `cr.Provider` second-hop endpoint (#6213), started once per process
- * with the first local event; `undefined` (calls go to the emulator as
- * before) unless the wiring is full emulator mode with its own keys, which a
- * forwarded call is signed with.
- */
 function secondHopEndpoint(lambdaClient: LambdaClient): Promise<SecondHopEndpoint | undefined> {
   if (secondHopDisabled) return Promise.resolve(undefined);
   secondHop ??= (async (): Promise<SecondHopEndpoint | undefined> => {
     const wiring = getActiveWorkloadAwsWiring();
-    // Full emulator mode is the gate's own condition (the only caller is past
-    // it); `forwardToEmulator` re-checks it on every forwarded call.
     if (
       wiring === undefined ||
       wiring.emulatorEndpoint === undefined ||
       wiring.emulatorCredentials === undefined ||
-      // Loopback only, as the ResponseURL re-sign: the container reaches the
-      // endpoint through its loopback forwarder, which a remote emulator's
-      // wiring does not start (and whose health probe would then hit this
-      // plaintext endpoint).
+      // Loopback only: a remote emulator starts no loopback forwarder for the container.
       !wiring.emulatorEndpoint.loopback
     ) {
       return undefined;
@@ -526,8 +422,6 @@ function secondHopEndpoint(lambdaClient: LambdaClient): Promise<SecondHopEndpoin
           ),
         forward: forwardToEmulator,
         emulatorCredentials: wiring.emulatorCredentials,
-        // Docker Desktop's `host.docker.internal` is the host's loopback; on
-        // Linux it is the bridge gateway.
         ...(process.platform === 'linux' && {
           containerGateway: dockerBridgeGateway,
         }),
@@ -547,28 +441,14 @@ function secondHopEndpoint(lambdaClient: LambdaClient): Promise<SecondHopEndpoin
 }
 
 /**
- * The `ResponseURL` the container gets, and the emulator port its default
- * HTTPS port must reach.
- *
- * CDK's Node.js handlers PUT the response with `https.request({ hostname,
- * path })`, which drops the URL's port and connects to 443. The URL cdkd
- * signed is on the emulator's port (`https://127.0.0.1:9297/...`), so for a
- * URL on the emulator's origin the same object is signed again for the
- * default port (`https://127.0.0.1/...`; the host is part of the signature),
- * and the container's `127.0.0.1:443` is forwarded to the emulator port
- * (`startNamespacePortForwarder`). Python's `cfnresponse` PUTs the full
- * URL, which reaches the same place. Any other URL (`CDKD_CR_S3_ENDPOINT_URL`)
- * is left as it is.
+ * CDK's Node.js handlers drop the URL port and use 443, so re-sign for the default port (host is
+ * signed).
  */
 export async function responseUrlForContainer(
   s3Client: S3Client,
   responseUrl: unknown
 ): Promise<{ url?: string; forwardPort?: number }> {
   const endpoint = getActiveWorkloadAwsWiring()?.emulatorEndpoint;
-  // Loopback only: the container reaches a loopback emulator through the
-  // forwarder in its own namespace, which is what makes its `127.0.0.1:443`
-  // forwardable. A remote emulator (`https://emu.lan:9297`) keeps the URL as
-  // signed: Python's `cfnresponse` PUTs it as it is.
   if (typeof responseUrl !== 'string' || endpoint === undefined || !endpoint.loopback) return {};
   const emulatorUrl = endpoint.url;
   let url: URL;
@@ -580,7 +460,6 @@ export async function responseUrlForContainer(
     return {};
   }
   if (url.origin !== emulator.origin || url.protocol !== 'https:' || url.port === '') return {};
-  // Path-style, as every S3 call to the emulator: `/<bucket>/<key>`.
   const [, bucket, ...keyParts] = url.pathname.split('/');
   if (!bucket || keyParts.length === 0) return {};
   const origin = `https://${url.hostname}`;
@@ -600,7 +479,6 @@ export async function responseUrlForContainer(
   return { url: signed, forwardPort: Number(url.port) };
 }
 
-/** The variables a container's Lambda / Step Functions clients follow to the second-hop endpoint. */
 export const SECOND_HOP_ENDPOINT_ENV_KEYS = [
   'AWS_ENDPOINT_URL_LAMBDA',
   'AWS_ENDPOINT_URL_SFN',
@@ -614,7 +492,6 @@ async function runInContainer(
 ): Promise<InvocationResponse> {
   const { lambda, deployed, forwardPort } = fn;
   const logger = getLogger();
-  // This container's own token: its calls resolve against ITS template entry.
   const hop = endpoint?.register(fn);
   let imagePlan: ImagePlan | undefined;
   let containerId: string | undefined;
@@ -627,11 +504,8 @@ async function runInContainer(
       imagePlan?.layersTmpDir,
       ...(imagePlan?.layerArnTmpDirs ?? []),
     ].filter((d): d is string => d !== undefined);
-  // A deploy interrupted for good (a second ^C) leaves through
-  // `process.exit`, which skips the `finally` below: remove what this event
-  // started on the way out.
-  // Named up front and recorded BEFORE each `docker run`, so an exit while it
-  // is still starting (before its id is known) removes it too.
+  // A second ^C calls `process.exit`, skipping `finally`: record each container name before
+  // `docker run`.
   const containerName = `cdkd-cr-${randomBytes(6).toString('hex')}`;
   const forwarderName = `${containerName}-443`;
   const starting: string[] = [];
@@ -647,7 +521,6 @@ async function runInContainer(
     });
   }
   try {
-    // The image was checked (or pulled once) by `runtimeImageAvailable`.
     imagePlan = await resolveZipImagePlan(lambda, { pull: false });
 
     const functionEnv = deployed.Environment?.Variables ?? {};
@@ -677,13 +550,10 @@ async function runInContainer(
       mounts: plan.mounts,
       ...(plan.extraMounts !== undefined && { extraMounts: plan.extraMounts }),
       env,
-      // The function's own variables may hold resolved secrets: keep their
-      // values off the `docker run` argv.
+      // Function env may hold resolved secrets: keep the values off the `docker run` argv.
       sensitiveEnvKeys: new Set(Object.keys(functionEnv)),
-      // On the argv: the docker client reads `AWS_ENDPOINT_URL_*` itself, so
-      // they cannot travel in its environment. The URL's token only names the
-      // caller; the endpoint accepts a request only when it is signed with the
-      // emulator's secret key, which stays off the argv.
+      // The docker client reads `AWS_ENDPOINT_URL_*` itself, so these go on argv; the secret key
+      // must not.
       ...(withHop &&
         hop !== undefined && {
           envAfterWiring: hopEnv,
@@ -699,16 +569,12 @@ async function runInContainer(
     try {
       containerId = await runDetached(runOptions(containerName, true));
     } catch (err) {
-      // Only a forwarder failure: anything else fails the same way without it.
       if (
         hop === undefined ||
         (err as { code?: unknown } | null)?.code !== 'LOCAL_AWS_EMULATOR_FORWARDER_FAILED'
       ) {
         throw err;
       }
-      // The forwarder could not reach the endpoint (a host firewall in front
-      // of the Docker bridge, say). The first hop still works without it:
-      // run this container without the endpoint, and stop offering it.
       const retryName = `${containerName}-nohop`;
       starting.push(retryName);
       containerId = await runDetached(runOptions(retryName, false));
@@ -718,15 +584,12 @@ async function runInContainer(
         safeMsg`The cr.Provider endpoint is not reachable from containers (${err instanceof Error ? err.message : String(err)}), so a cr.Provider's handlers run in AWS Emulator's own Lambda runtime.`
       );
     }
-    // Captured, not relayed: the handler may print the event, which carries
-    // the resource's properties. The tail travels as `LogResult` like the
-    // emulator's, which the response handling prints only on a failure.
+    // Capture, don't relay: the handler may print the event, which carries resource properties.
     logStream = followContainerLogs(containerId, {
       stdout: (chunk) => logChunks.push(chunk),
       stderr: (chunk) => logChunks.push(chunk),
     });
     if (forwardPort !== undefined) {
-      // CDK's Node.js handlers connect to 443 whatever the URL's port.
       starting.push(forwarderName);
       forwarderId = await startNamespacePortForwarder(
         containerId,
@@ -745,7 +608,6 @@ async function runInContainer(
     return {
       StatusCode: 200,
       ExecutedVersion: '$LATEST',
-      // Only ever read through `Buffer.from(...)` downstream.
       Payload: Buffer.from(result.raw) as unknown as InvocationResponse['Payload'],
       ...(isRuntimeError(result.payload) && { FunctionError: 'Unhandled' }),
       ...(logTail.length > 0 && { LogResult: logTail.toString('base64') }),
@@ -753,9 +615,7 @@ async function runInContainer(
   } finally {
     await killAndDrainContainerLogs(containerId, logStream).catch(() => undefined);
     if (forwarderId !== undefined) await removeContainer(forwarderId).catch(() => undefined);
-    // By id once known; else by the pre-assigned name, which a `docker run`
-    // that CREATED the container and then failed to start it leaves behind
-    // (`removeContainer` swallows a not-found).
+    // Fall back to the name: `docker run` can create a container and then fail to start it.
     const toRemove = containerId ?? (starting.includes(containerName) ? containerName : undefined);
     if (toRemove !== undefined) {
       await removeContainer(toRemove).catch((err: unknown) => {
@@ -768,10 +628,6 @@ async function runInContainer(
   }
 }
 
-/**
- * The runtime's error answer (`{"errorType": ..., "errorMessage": ...}`),
- * which Lambda reports with `FunctionError` and the RIE as a plain body.
- */
 export function isRuntimeError(payload: unknown): boolean {
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return false;
   const p = payload as Record<string, unknown>;

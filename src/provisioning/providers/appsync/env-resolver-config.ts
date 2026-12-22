@@ -18,14 +18,8 @@ import type { EnvironmentVariablesRecord } from './shared.js';
 import type { AppSyncProvider } from '../appsync-provider.js';
 
 /**
- * `EnvironmentVariables` lives on its OWN API pair
- * (`PutGraphqlApiEnvironmentVariables` / `Get...`), not on
- * Create/UpdateGraphqlApi. The PUT is whole-map replace, so a removed
- * key is cleared by re-putting the remaining map (and `{}` clears all).
- *
- * Returns what STATE must record for `EnvironmentVariables` when this arm
- * sent something other than the desired map (`value: undefined` = drop the
- * key), or `undefined` to record the desired map as-is.
+ * Whole-map PUT. Returns the state record override (`value: undefined` drops the key), or
+ * undefined to keep desired.
  */
 export async function applyEnvironmentVariables(
   this: AppSyncProvider,
@@ -38,17 +32,8 @@ export async function applyEnvironmentVariables(
   mask: MaskerFn = maskerOrIdentity(undefined)
 ): Promise<EnvironmentVariablesRecord | undefined> {
   const isUpdate = previousProperties !== undefined;
-  // An UPDATE that sends nothing leaves the live map as it was, so state
-  // records THAT map. Only a skip of a PENDING change narrows anything: an
-  // unchanged malformed map (a template-path update reaches the container
-  // warning only that way) is already what the record says.
-  //
-  // The previous side is not always what AWS holds: `rollback --revert-failed`
-  // passes the FAILED update's attempted bag, whose PUT may never have run.
-  // So the live map is read, keeping the previous side's DECLARED value for
-  // each key whose live string it produces (an unquoted `RETRIES: 3` stays a
-  // number, and the next diff stays quiet). An unreadable live map falls back
-  // to the previous map, dropped when that is unusable too.
+  // The previous bag may never have reached AWS (`rollback --revert-failed`), so read the live
+  // map.
   const retainPrevious = async (): Promise<EnvironmentVariablesRecord | undefined> => {
     const raw = previousProperties?.['EnvironmentVariables'];
     if (this.deepEqual(properties['EnvironmentVariables'], raw)) return undefined;
@@ -57,8 +42,7 @@ export async function applyEnvironmentVariables(
       typeof raw === 'object' &&
       !Array.isArray(raw) &&
       Object.entries(raw).every(([k, v]) => this.environmentVariableRefusal(k, v) === undefined)
-        ? // Every value passed the per-key predicate above.
-          (raw as Record<string, string | number | boolean>)
+        ? (raw as Record<string, string | number | boolean>)
         : undefined;
     let live: Record<string, string> | undefined;
     try {
@@ -73,13 +57,10 @@ export async function applyEnvironmentVariables(
       );
       return { value: previousMap ? { ...previousMap } : undefined };
     }
-    // AWS renders a cleared map as an absent member.
     if (Object.keys(live).length === 0) return { value: undefined };
-    // The previous side's key order first, then keys only AWS holds: the
-    // comparator is `JSON.stringify`, so AWS's order would read as a change.
+    // Keep the previous key order: the comparator is JSON.stringify.
     const recorded: Record<string, unknown> = {};
-    // OWN keys only: `in` also answers for `constructor` / `toString`, which
-    // are legal AppSync variable names.
+    // Own keys only: `constructor` and `toString` are legal AppSync variable names.
     const previousOwn = previousMap ?? {};
     const keys = [
       ...Object.keys(previousOwn).filter((key) => Object.hasOwn(live, key)),
@@ -98,14 +79,8 @@ export async function applyEnvironmentVariables(
       logicalId,
     });
   } catch (error) {
-    // The PUT is a WHOLE-MAP replace, so treating a malformed desired value
-    // as "absent" would clear every live variable. On a template-path CREATE
-    // refusing is right; on UPDATE — or on a create that REPLAYS a cdkd state
-    // record — warn and leave AWS untouched. A template-path UPDATE reaches
-    // this warning only with an UNCHANGED malformed value: a changed one is
-    // refused before any call (issue #3740,
-    // `refuseChangedMalformedGraphQLApiBlocks`), since this arm runs after
-    // `UpdateGraphqlApi` has landed.
+    // The PUT replaces the whole map, so treating a malformed value as absent would clear every
+    // variable.
     if (!isUpdate && !replayingState) throw error;
     this.logger.warn(
       mask(
@@ -114,12 +89,8 @@ export async function applyEnvironmentVariables(
         } — leaving the live environment variables untouched`
       )
     );
-    // Replay-CREATE: nothing was put, so the new API holds no variables.
     return isUpdate ? await retainPrevious() : { value: undefined };
   }
-  // The PREVIOUS side comes from cdkd state, never from the user's template:
-  // a malformed value recorded there must not make the stack undeployable,
-  // so it reads as absent rather than refusing.
   let previous: Record<string, unknown> | undefined;
   if (previousProperties) {
     const raw = previousProperties['EnvironmentVariables'];
@@ -132,7 +103,6 @@ export async function applyEnvironmentVariables(
   if (isUpdate && this.deepEqual(desired, previous)) return;
 
   const environmentVariables: Record<string, string> = {};
-  // The DECLARED values of the keys that go out, for a replay-create record.
   const sentDeclared: Record<string, unknown> = {};
   const refusals: string[] = [];
   for (const [key, value] of Object.entries(desired ?? {})) {
@@ -146,18 +116,12 @@ export async function applyEnvironmentVariables(
   }
   let narrowed: EnvironmentVariablesRecord | undefined;
   if (refusals.length > 0) {
-    // A template-path CREATE refuses (and the caller rolls the API back). A
-    // template-path UPDATE never gets here with an unusable value: a changed
-    // map is refused before any call (`refuseChangedMalformedGraphQLApiBlocks`,
-    // issue #3781) and an unchanged one returned above.
     if (!isUpdate && !replayingState) {
       throw new ProvisioningError(refusals[0]!, resourceType, logicalId, apiId);
     }
     if (isUpdate) {
-      // A state-borne UPDATE (rollback revert, `drift --revert`): the PUT
-      // REPLACES the whole map, so sending the usable keys alone would
-      // delete the skipped one from AWS. Send nothing; AppSync keeps the
-      // live map.
+      // The PUT replaces the whole map, so sending only the usable keys would delete the skipped
+      // ones.
       this.logger.warn(
         mask(
           `AppSync GraphqlApi ${logicalId}: ${refusals.join('; ')} — ` +
@@ -166,8 +130,6 @@ export async function applyEnvironmentVariables(
       );
       return await retainPrevious();
     }
-    // A replay-CREATE has no live map to protect, so the skip unit is the
-    // KEY: the restored API gets every variable that can be sent.
     for (const refusal of refusals) {
       this.logger.warn(
         mask(`AppSync GraphqlApi ${logicalId}: ${refusal} (state replay — proceeding without it)`)
@@ -188,8 +150,6 @@ export async function applyEnvironmentVariables(
       apiId,
       isUpdate ? 'GraphqlApi (env vars)' : 'GraphqlApi (env vars, post-create)',
       mask,
-      // The API itself was just created: an "already exists" from this call
-      // is not its name collision (#3826), so it is not restated.
       !isUpdate
     );
   }
@@ -197,14 +157,8 @@ export async function applyEnvironmentVariables(
 }
 
 /**
- * The per-key read of `EnvironmentVariables`: the refusal sentence for a
- * value `PutGraphqlApiEnvironmentVariables` cannot carry, or `undefined`.
- * CloudFormation coerces scalars into its Map<String,String>, so an unquoted
- * YAML `RETRIES: 3` deploys under CFn and must keep working here (same
- * rationale as `coerceNumber` in config-shape.ts). An OBJECT or array is a
- * template bug — `String({})` would send the literal "[object Object]" to
- * AWS. The sentence names the value's TYPE, never the value (a variable can
- * hold a secret).
+ * CloudFormation coerces scalars to strings. Never put the value in the refusal: it can be a
+ * secret.
  */
 export function environmentVariableRefusal(
   this: AppSyncProvider,
@@ -223,7 +177,6 @@ export function environmentVariableRefusal(
   }`;
 }
 
-/** The complete `effectiveProperties` bag for an env-var narrowing. */
 export function withEnvironmentVariablesRecord(
   this: AppSyncProvider,
   properties: Record<string, unknown>,
@@ -233,21 +186,11 @@ export function withEnvironmentVariablesRecord(
     ...properties,
     EnvironmentVariables: record.value,
   };
-  // REMOVE rather than leave `undefined`, which survives `structuredClone`.
+  // Delete the key: an `undefined` value survives structuredClone.
   if (record.value === undefined) delete effective['EnvironmentVariables'];
   return effective;
 }
 
-// ─── AWS::AppSync::Resolver / DataSource config converters (#609) ──
-//
-// Same doctrine as the GraphQLApi block above: every member is
-// hand-mapped, never mechanically case-flipped, because the AWS SDK v3
-// serializer silently DROPS unknown members. The casing traps this batch
-// pins: `openSearchServiceConfig` (capital S twice), `dbClusterIdentifier`
-// (CFn spells it `DbClusterIdentifier`), `awsSecretStoreArn`, and
-// `lambdaConflictHandlerConfig.lambdaConflictHandlerArn`.
-
-/** CFn `CachingConfig` (`Ttl` / `CachingKeys`) -> SDK `cachingConfig`. */
 export function toSdkCachingConfig(
   this: AppSyncProvider,
   value: unknown,
@@ -256,14 +199,9 @@ export function toSdkCachingConfig(
   const cfn = this.asObject(value, 'CachingConfig', { logicalId }, 'AWS::AppSync::Resolver');
   if (!cfn) return undefined;
   const out: CachingConfig = {
-    // `Ttl` is REQUIRED by both CFn and the SDK; forwarded verbatim so an
-    // omission reaches AWS as a loud validation error naming the field.
     ttl: cfn['Ttl'] as number,
   };
   if (cfn['CachingKeys'] !== undefined) {
-    // `requireConfigArray` validates the CONTAINER (an unresolved intrinsic
-    // or a string where the template meant a list must not silently become
-    // "no caching keys"); the elements are plain strings forwarded as-is.
     out.cachingKeys = requireConfigArray(
       cfn['CachingKeys'],
       'AWS::AppSync::Resolver CachingConfig.CachingKeys'
@@ -272,11 +210,6 @@ export function toSdkCachingConfig(
   return out;
 }
 
-/**
- * CFn `SyncConfig` (`ConflictDetection` / `ConflictHandler` /
- * `LambdaConflictHandlerConfig.LambdaConflictHandlerArn`) -> SDK
- * `syncConfig`.
- */
 export function toSdkSyncConfig(
   this: AppSyncProvider,
   value: unknown,
@@ -305,16 +238,6 @@ export function toSdkSyncConfig(
   return out;
 }
 
-/**
- * Parse the `s3://bucket/key` URL the AppSync `*S3Location` string
- * properties carry.
- *
- * CDK's asset bindings (`appsync.Code.fromAsset`, `aws-s3-assets` Asset
- * `s3ObjectUrl`) emit exactly this form, and the CloudFormation examples
- * for these properties use it too. Anything else (an `https://` object
- * URL, a bare bucket, a non-string) is refused with a clear error naming
- * the property — never silently dropped.
- */
 export function parseS3LocationUrl(
   this: AppSyncProvider,
   location: unknown,
@@ -341,24 +264,12 @@ export function parseS3LocationUrl(
   return { bucket: match[1], key: match[2] };
 }
 
-/**
- * Fetch an `*S3Location` object body as a UTF-8 string.
- *
- * CloudFormation's behavior for these properties is to download the S3
- * object and pass its CONTENT as the corresponding inline member
- * (`code` / `requestMappingTemplate` / `responseMappingTemplate` /
- * `definition`); the URL itself never reaches AppSync. Mirrors
- * `StepFunctionsProvider.fetchDefinitionFromS3`, including the
- * empty-body refusal (AWS would reject '' with a generic validation
- * error naming nothing).
- */
 export async function fetchS3LocationBody(
   this: AppSyncProvider,
   location: unknown,
   resourceType: string,
   logicalId: string,
   propertyPath: string,
-  // AWS can echo a template value back; absent means unmasked.
   mask: MaskerFn = maskerOrIdentity(undefined)
 ): Promise<string> {
   const { bucket, key } = this.parseS3LocationUrl(location, resourceType, logicalId, propertyPath);
@@ -396,13 +307,6 @@ export async function fetchS3LocationBody(
   return body;
 }
 
-/**
- * The Resolver's three inline-or-S3 pairs, in the order they are mapped.
- * CFn's behavior for the *S3Location variants is to fetch the S3 object and
- * pass its BODY as the inline member — there is no SDK member for the URL
- * itself. The bag reads stay DIRECT here so each `properties['X']` read
- * stays visible (and greppable).
- */
 function resolverTemplatePairs(properties: Record<string, unknown>): ReadonlyArray<{
   inline: unknown;
   s3Location: unknown;
@@ -435,24 +339,7 @@ function resolverTemplatePairs(properties: Record<string, unknown>): ReadonlyArr
   ];
 }
 
-/**
- * The synchronous part of `applyResolverConfig`, from template pair `from`
- * on: maps every member up to the next pair whose `*S3Location` is fetched,
- * checks that pair's URL and returns its index, or returns -1 once the whole
- * bag is mapped. `applyResolverConfig` fetches at each returned index and
- * resumes after it; the Resolver create pre-flight calls it once on a
- * scratch input, so every check `create()` makes before its first AWS call
- * is this one function, never a copy (go-to-k/cdkd#7627).
- *
- * Pair precedence: the INLINE property wins when both are present, matching
- * the repo's established S3Location precedent (StepFunctions
- * `DefinitionString` over `DefinitionS3Location`, AppSync GraphQLSchema
- * `Definition` over `DefinitionS3Location`) — CFn treats the pair as
- * alternatives and CDK's bindings only ever emit one, so both-present is a
- * hand-authored template; it is honored inline-first with a loud warning
- * (through `warn`, which the pre-flight silences so `create()` warns once)
- * rather than refused.
- */
+/** The create pre-flight calls this, so every check made before the first AWS call belongs here. */
 export function mapResolverConfigUntilFetch(
   this: AppSyncProvider,
   input: CreateResolverCommandInput | UpdateResolverCommandInput,
@@ -518,42 +405,14 @@ export function mapResolverConfigUntilFetch(
     input.maxBatchSize = properties['MaxBatchSize'] as number;
   }
   if (properties['MetricsConfig'] !== undefined) {
-    // Scalar enum (ENABLED / DISABLED), not a block.
     input.metricsConfig = properties['MetricsConfig'] as ResolverLevelMetricsConfig;
   }
   return -1;
 }
 
 /**
- * Fill the mutable members shared by `CreateResolver` and `UpdateResolver`
- * from the CFn property bag — the single mapper both paths use so they
- * cannot diverge (the `applyGraphQLApiConfig` pattern).
- *
- * REMOVAL semantics: unlike `UpdateGraphqlApi` (where an omitted member is
- * "no change" and removal needs reset sentinels), `UpdateResolver` is a
- * FULL-REPLACE write — the desired bag is mapped in its entirety and an
- * omitted member is cleared server-side, so "absent in template => omitted
- * from the update input => cleared by AppSync" and no sentinel is needed.
- * That semantic is pinned live by the integ fixture's REMOVAL phase
- * (tests/integration/appsync/verify.sh drops the resolver's MetricsConfig
- * and asserts AWS reset it while a sibling DataSource keeps its own).
- * MetricsConfig is the one member A/B'd against real AWS; the other
- * members rest on the same UpdateResolver full-replace API contract, not
- * on a per-member live probe (the #1160 doctrine's per-member A/B was
- * deliberately not paid here — recorded in the PR body).
- *
- * Resolver shape is `Kind`-discriminated:
- *   - Kind=UNIT     -> DataSourceName applies, PipelineConfig is N/A.
- *   - Kind=PIPELINE -> PipelineConfig applies, DataSourceName is N/A
- *                      (AWS rejects the call if it's set).
- * The gate applies ONLY on update (`forUpdate`), where the effective Kind
- * falls back to the state-recorded previous value and finally AWS's
- * default 'UNIT' — an update must not re-send the other kind's member on a
- * live resolver. On CREATE both members forward UNCONDITIONALLY when
- * present: gating there would silently drop a crossed shape (the very
- * silent-drop class this batch closes) where CFn parity is AWS's own loud
- * rejection — the same forward-don't-gate doctrine as
- * `applyDataSourceConfig`'s per-type sub-configs.
+ * UpdateResolver replaces in full. Gate on Kind only for update; on create, let AWS reject a
+ * crossed shape.
  */
 export async function applyResolverConfig(
   this: AppSyncProvider,

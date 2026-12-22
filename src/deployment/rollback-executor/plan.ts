@@ -48,12 +48,6 @@ export {
   deleteFirstBlocker,
 } from './plan/delete-first.js';
 
-/**
- * Build the full ordered plan for a list of ops (one segment), in the order
- * the replay runs them ({@link replaySteps}, go-to-k/cdkd#7556). A reversal
- * the replay splits into a re-create and a later delete of its new copy is
- * listed once, at its re-create.
- */
 export function planRollback(
   operations: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -76,11 +70,6 @@ export function planRollback(
         stateResources[op.logicalId],
         op.provisionedBy
       ),
-      // Scoped to the two arms that would otherwise DELETE the new copy
-      // (issue #2598) — the same record carries `updateReplacePolicy` for
-      // ops this question does not apply to, and an unscoped read would
-      // annotate a `revert` or a `skip-*` row with a retention that decides
-      // nothing there.
       retainsNewResource:
         (action === 'reverse-replacement' || action === 'reverse-replacement-readopt') &&
         rollbackRetainsNewResource(stateResources[op.logicalId]),
@@ -88,13 +77,6 @@ export function planRollback(
   });
 }
 
-/**
- * go-to-k/cdkd#7556: the steps the completed-op replay runs, in order
- * ({@link orderReplaySteps}). The base order they keep wherever no
- * dependency moves them: UPDATE / DELETE ops in reverse completion order
- * with a standalone inline policy reversed after an IAM writer sharing its
- * name (#4821), then the CREATE deletes dependents-first.
- */
 export function replaySteps(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -106,8 +88,6 @@ export function replaySteps(
     ...orderInlinePolicyReversals([...otherOps].reverse(), stateResources),
     ...sortRollbackCreates(createOps, stateResources),
   ];
-  // The reversals that delete the copy their record holds (a chain of renames
-  // hands a name down: the next one re-creates it once that delete ran).
   const releasing = new Set<string>();
   for (const op of otherOps) {
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
@@ -132,29 +112,11 @@ export function replaySteps(
   );
 }
 
-/**
- * go-to-k/cdkd#5064: a reverse-replacement whose old resource comes back under
- * a DIFFERENT physical id than the new one holds (a generated name at the next
- * generation, or any other renamed replacement), re-created first and its new
- * copy deleted afterwards. The replay may run the two apart
- * ({@link orderReplaySteps}): the re-create ahead of the ops that revert to the
- * old id, the delete after the ops naming the new copy have moved off it. A
- * same-id re-create (go-to-k/cdkd#5096) and a delete-first reversal run as one
- * step. One whose old resource may survive (go-to-k/cdkd#8632) is split too:
- * its first step re-creates the old copy only when AWS reports it gone, and
- * otherwise leaves the whole reversal, a re-adopt, to its delete step.
- */
 export function renamedReverseReplacement(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
-  /** The new copies of reversals run ahead whose deferred delete is pending: holders too. */
   pendingNewIds: ReadonlySet<string> = new Set(),
-  /**
-   * go-to-k/cdkd#7556: records whose reversal deletes the copy they hold: no
-   * holder for the plan, which deletes that copy before this re-create
-   * (`orderReplaySteps`); the replay re-asks without them before running it.
-   */
   releasing: ReadonlySet<string> = new Set()
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
@@ -164,21 +126,12 @@ export function renamedReverseReplacement(
     : undefined;
   const oldId = op.previousState?.physicalId;
   if (typeof oldId !== 'string' || typeof current?.physicalId !== 'string') return false;
-  // go-to-k/cdkd#8674: an equal id under another type, or naming another
-  // resource (#3892), returns the old resource as another one, as a rename does.
   if (recordNamesOldCopy(op, current)) return false;
   if (pendingNewIds.has(oldId)) return false;
-  // Another record holds the old id (a name handed down a chain of renames,
-  // whose holder reverts later): re-created early, it would collide with, or
-  // a name-idempotent create would return, that live resource.
   const oldType = op.previousState?.resourceType ?? op.resourceType;
   for (const [logicalId, other] of Object.entries(stateResources)) {
     if (logicalId === op.logicalId || typeof other?.physicalId !== 'string') continue;
     if (releasing.has(logicalId)) continue;
-    // go-to-k/cdkd#8632: an old copy that may survive held its id until after
-    // the deploy, so only a record of its own type can name that resource; a
-    // same-named resource of another type (an instance profile named after its
-    // role) holds nothing it collides with.
     if (op.oldResourceMaySurvive !== undefined && other.resourceType !== oldType) continue;
     if (
       other.physicalId === oldId ||
@@ -190,12 +143,6 @@ export function renamedReverseReplacement(
   return classifyRollbackOp(op, stateResources, orphanLogicalIds) === 'reverse-replacement';
 }
 
-/**
- * go-to-k/cdkd#5064: the logical ids a step-1 op's revert may name: what its
- * old record and its current one list as dependencies. A record listing none
- * names none: the op keeps its slot, as before, rather than pull every
- * renamed reversal ahead of an order another rule chose (#4821).
- */
 export function revertReferences(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>
@@ -224,11 +171,6 @@ export function partitionOps(operations: CompletedOperation[]): {
   return { createOps, otherOps };
 }
 
-/**
- * Sort CREATE rollback operations so that resources depending on others are
- * deleted first (reverse dependency order), using state dependencies and the
- * per-resource implicit delete edges (go-to-k/cdkd#8608).
- */
 export function sortRollbackCreates(
   createOps: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -246,8 +188,6 @@ export function sortRollbackCreates(
     if (!dependedBy.has(id)) dependedBy.set(id, new Set());
   }
 
-  // id depends on dep → dep must be deleted AFTER id. A record that is not
-  // being deleted is walked through to the created ones behind it (#6244).
   const nearest = nearestMemberDependencies(deleteIds, recordedDependencies(stateResources), (d) =>
     deleteIds.has(d)
   );
@@ -258,16 +198,11 @@ export function sortRollbackCreates(
     }
   }
 
-  // The per-resource delete edges every other delete graph reads (a composite
-  // alarm before the alarms its rule names, a band alarm before its anomaly
-  // detector, #8608, ...): AWS's constraints hold for a rollback's deletes
-  // too. Cycle-safe against the recorded dependencies.
   const scoped: Record<string, ResourceState> = {};
   for (const id of deleteIds) {
     if (Object.hasOwn(stateResources, id)) scoped[id] = stateResources[id]!;
   }
   for (const { before, after } of computeImplicitDeleteEdges(scoped, stateResources)) {
-    // `before` is deleted first: it is one of `after`'s dependents.
     dependedBy.get(after)?.add(before);
   }
 
@@ -306,12 +241,6 @@ export function sortRollbackCreates(
   return sorted;
 }
 
-/**
- * go-to-k/cdkd#8469: each op `--orphan` leaves in place (`classifyRollbackOp`
- * answers `orphan-flag` for every op its set names), with the logical ids its
- * CURRENT record lists as dependencies: what the resource left in AWS uses.
- * Its old record is not read: the orphan never writes it back.
- */
 export function orphanedReaderRefs(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -329,7 +258,6 @@ export function orphanedReaderRefs(
   return out;
 }
 
-/** {@link orphanedReaderRefs} over every segment's completed ops (go-to-k/cdkd#8469). */
 export function orphanReaders(
   segments: ReadonlyArray<{ readonly operations: readonly CompletedOperation[] }>,
   stateResources: Record<string, ResourceState>,

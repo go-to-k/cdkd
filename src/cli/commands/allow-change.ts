@@ -12,7 +12,6 @@ export function allowChangeOption(): Option {
 
 export function resolveAllowChange(cli: string[] | undefined): ChangeAllowance | undefined {
   const raw = cli ?? loadCdkJson()?.allowChange;
-  // Like the CDK CLI, accept a numeric selector as its string spelling.
   const values = Array.isArray(raw)
     ? raw.map((value: unknown) => (typeof value === 'number' ? String(value) : value))
     : raw;

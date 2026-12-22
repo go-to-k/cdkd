@@ -93,7 +93,6 @@ export {
   recordIdentityChanged,
 } from './route53/shared.js';
 
-/** go-to-k/cdkd#8234: per type, the keys readCurrentState reports whenever set. */
 const ROUTE53_READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::Route53::HostedZone': [
     'DelegationSetId',
@@ -122,18 +121,6 @@ const ROUTE53_READBACK_KEYS: Record<string, readonly string[]> = {
   'AWS::Route53::RecordSetGroup': [],
 };
 
-/**
- * AWS Route 53 Provider
- *
- * Implements resource provisioning for Route 53 resources:
- * - AWS::Route53::HostedZone
- * - AWS::Route53::RecordSet
- * - AWS::Route53::RecordSetGroup
- *
- * WHY: Route 53 operations are synchronous - the CC API adds unnecessary polling
- * overhead for operations that complete immediately. This SDK provider eliminates
- * that polling and returns instantly.
- */
 export class Route53Provider implements ResourceProvider {
   route53Client?: Route53Client;
   readonly providerRegion = ambientRegion();
@@ -209,7 +196,6 @@ export class Route53Provider implements ResourceProvider {
     return getClient.call(this);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -565,7 +551,6 @@ export class Route53Provider implements ResourceProvider {
     return resolveRecordSetIdentity.call(this, physicalId, properties, options);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     return ROUTE53_READBACK_KEYS[resourceType] ?? [];
   }
@@ -604,7 +589,6 @@ export class Route53Provider implements ResourceProvider {
     return getDriftUnorderedPaths.call(this, resourceType);
   }
 
-  /** go-to-k/cdkd#7129: a record's integer members (`TTL: "300"`) as numbers. */
   canonicalizeDriftProperties(
     resourceType: string,
     properties: Record<string, unknown>
@@ -634,7 +618,6 @@ export class Route53Provider implements ResourceProvider {
     return readRecordSetAt.call(this, identity, properties);
   }
 
-  /** go-to-k/cdkd#7977: see `readRecordAbsence` (Route 53 record sets and groups). */
   readResourceAbsence(physicalId: string, resourceType: string): Promise<boolean | undefined> {
     return readRecordAbsence.call(this, physicalId, resourceType);
   }

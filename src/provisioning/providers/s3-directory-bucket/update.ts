@@ -8,20 +8,6 @@ import type { ResourceUpdateResult, UpdateContext } from '../../../types/resourc
 import type { S3DirectoryBucketProvider } from '../s3-directory-bucket-provider.js';
 import { desiredConfigurations, configurationRefuser } from './configurations.js';
 
-/**
- * Update an S3 Express Directory Bucket
- *
- * `BucketName` / `DataRedundancy` / `LocationName` are create-only (the
- * registry-schema fallback classifies changes to them as replacement). The
- * four bucket configurations converge through {@link applyConfigurations}
- * (go-to-k/cdkd#2762). `Tags` are applied via S3 Control's
- * `TagResource` / `UntagResource` (the directory-bucket tag CRUD; the
- * bucket-level `PutBucketTagging` is not supported for directory buckets).
- * `TagResource` is additive-only, so a tag dropped from the template
- * (partial removal) — or the entire `Tags` property removed (full removal,
- * `newTags === undefined`) — would survive on AWS unless the removed keys
- * are explicitly `UntagResource`d.
- */
 export async function update(
   this: S3DirectoryBucketProvider,
   logicalId: string,
@@ -31,13 +17,7 @@ export async function update(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // go-to-k/cdkd#2613: the tag writes name the bucket by an ARN whose region
-  // is the shared S3 client's and go out through the S3 Control client, so
-  // both are compared with the recorded region: either one in another region
-  // than the state record would aim the writes at a region this record was
-  // not written through. Ahead of the STS lookup and every write, outside the
-  // try so a refusal is not re-labelled as an AWS failure. The clients'
-  // regions are resolved only when there is one to compare with.
+  // The tag ARN takes the S3 client's region but is sent through S3 Control, so check both.
   if (context?.expectedRegion) {
     for (const clientRegion of [
       await this.s3Client.config.region(),
@@ -53,11 +33,7 @@ export async function update(
       );
     }
   }
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call
-  // (read as empty, it would untag every recorded key).
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-  // go-to-k/cdkd#2762: a malformed desired configuration is refused before
-  // any call too.
   const configs = desiredConfigurations(
     properties,
     configurationRefuser(resourceType, logicalId, physicalId)
@@ -84,8 +60,6 @@ export async function update(
           })
         );
       }
-      // Apply added / changed tags. Skip the call when there are none
-      // (a pure removal has nothing left to add).
       if (tagsToApply.length > 0) {
         context?.markUnsettled?.('Tags');
         await this.getS3ControlClient().send(

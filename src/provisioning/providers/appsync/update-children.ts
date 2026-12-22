@@ -35,13 +35,8 @@ export async function updateGraphQLSchema(
   previousProperties: Record<string, unknown>,
   mask: MaskerFn = maskerOrIdentity(undefined)
 ): Promise<ResourceUpdateResult> {
-  // An `ApiId` change is refused BEFORE the definition comparison: the
-  // schema would otherwise be left on the old API whenever the SDL is
-  // unchanged, a silent success (go-to-k/cdkd#5359). CloudFormation fails
-  // this update too (measured: the change set says no replacement, and the
-  // update ends `Internal Failure` and rolls back, with or without a
-  // definition change), so cdkd does not move it in place. The physical id
-  // names the API id, so it decides a secret-derived `ApiId` (go-to-k/cdkd#4275).
+  // An ApiId change must be refused before comparing definitions, or unchanged SDL silently leaves
+  // the schema on the old API.
   const recordedApiId = graphQLSchemaApiId(physicalId);
   if (
     properties['ApiId'] !== undefined &&
@@ -65,16 +60,8 @@ export async function updateGraphQLSchema(
     );
   }
 
-  // ApiId is immutable identity — physicalId tracks it. The mutable
-  // surface is `Definition` (the SDL body) or its S3-sourced sibling
-  // `DefinitionS3Location`. `StartSchemaCreation` re-uploads the SDL;
-  // AWS rebuilds the schema asynchronously. `DefinitionS3Location` is
-  // write-only (see getDriftUnknownPaths) and not round-trippable, so its
-  // diff is on the URL: a changed URL re-fetches and re-uploads, an
-  // unchanged URL is a no-op even if the S3 object content changed (CFn
-  // parity — the template did not change, and CDK assets bake the content
-  // hash into the key anyway). Inline `Definition` wins when both are set,
-  // matching the create path.
+  // An unchanged DefinitionS3Location URL is a no-op even if the S3 object changed (CloudFormation
+  // parity).
   const newDef = properties['Definition'] as string | undefined;
   const oldDef = previousProperties['Definition'] as string | undefined;
   const newLoc = properties['DefinitionS3Location'];
@@ -83,7 +70,6 @@ export async function updateGraphQLSchema(
   let definition: string | undefined;
   if (newDef !== undefined) {
     if (newLoc !== undefined) {
-      // Same both-set warning the create path emits — inline wins.
       this.logger.warn(
         `${resourceType} ${logicalId}: both Definition and DefinitionS3Location are set — ` +
           'using the inline Definition and ignoring DefinitionS3Location (CFn treats them as alternatives)'
@@ -120,8 +106,6 @@ export async function updateGraphQLSchema(
   } catch (error) {
     throw this.wrapUpdateError(error, resourceType, logicalId, physicalId, 'GraphqlSchema', mask);
   }
-  // go-to-k/cdkd#7127: the rollback replay and `cdkd drift --revert` reach
-  // here too, so each waits for its own schema to be applied (or refused).
   await this.waitForSchemaCreation(apiId, logicalId, resourceType, 'update', mask, started?.status);
   return { physicalId, wasReplaced: false };
 }
@@ -135,11 +119,6 @@ export async function updateDataSource(
   previousProperties: Record<string, unknown>,
   mask: MaskerFn
 ): Promise<ResourceUpdateResult> {
-  // Identity fields are immutable: ApiId / Name. Reject diffs in
-  // defense-in-depth against a missing replacement-rule entry. A
-  // secret-derived value is recorded as its `{{resolve:...}}` reference and
-  // handed here resolved, which is no change: the `<apiId>|<name>` physical
-  // id decides ApiId and Name instead (go-to-k/cdkd#4275).
   const [idApiId, idName] = physicalId.split('|');
   for (const field of ['ApiId', 'Name'] as const) {
     const next = properties[field];
@@ -175,18 +154,10 @@ export async function updateDataSource(
     );
   }
 
-  // `UpdateDataSource` REQUIRES `apiId`, `name`, and `type` on every call.
-  // `Type` is mutable in place: CloudFormation changes it with
-  // `UpdateDataSource` and keeps the data source (go-to-k/cdkd#5359,
-  // measured: NONE to HTTP, same ARN). The recorded value fills a desired
-  // bag that carries none.
   const type = (properties['Type'] ?? previousProperties['Type']) as DataSourceType;
 
-  // Present-on-either-side AND differs, so a REMOVAL (defined -> undefined)
-  // still fires the call. `UpdateDataSource` is a FULL-REPLACE write: the
-  // input below carries the whole desired config, and a member the
-  // template dropped is simply omitted — AppSync clears it server-side, so
-  // no reset sentinel is needed (see `applyDataSourceConfig`).
+  // UpdateDataSource replaces the whole config: omitted members are cleared, so removals need no
+  // reset sentinel.
   const mutableKeys = [
     'Type',
     'Description',
@@ -216,7 +187,6 @@ export async function updateDataSource(
     name,
     type,
   };
-  // Shared with createDataSource so create and update cannot diverge.
   this.applyDataSourceConfig(input, resourceType, logicalId, properties, mask);
 
   try {
@@ -237,11 +207,6 @@ export async function updateResolver(
   previousProperties: Record<string, unknown>,
   mask: MaskerFn
 ): Promise<ResourceUpdateResult> {
-  // Identity fields are immutable: ApiId / TypeName / FieldName. A
-  // secret-derived value is recorded as its `{{resolve:...}}` reference and
-  // handed here resolved, which is no change: the
-  // `<apiId>|<typeName>|<fieldName>` physical id decides instead
-  // (go-to-k/cdkd#4275).
   const identity = physicalId.split('|');
   for (const [index, field] of (['ApiId', 'TypeName', 'FieldName'] as const).entries()) {
     const next = properties[field];
@@ -277,13 +242,8 @@ export async function updateResolver(
   }
   const [apiId, typeName, fieldName] = parts;
 
-  // Present-on-either-side AND differs, so a REMOVAL (defined -> undefined)
-  // still fires the call. `UpdateResolver` is a FULL-REPLACE write — an
-  // omitted member is cleared server-side — so no reset sentinels are
-  // needed (see `applyResolverConfig`). An `*S3Location` URL change fires
-  // an update too; an unchanged URL whose S3 OBJECT content changed is not
-  // detected (CFn parity: the template did not change, and CDK assets bake
-  // the content hash into the key anyway).
+  // UpdateResolver replaces the whole config: omitted members are cleared, so removals need no
+  // reset sentinel.
   const mutableKeys = [
     'DataSourceName',
     'RequestMappingTemplate',
@@ -317,12 +277,6 @@ export async function updateResolver(
     fieldName: fieldName as string,
   };
 
-  // Shared with createResolver so create and update cannot diverge; the
-  // `Kind` discriminator gating (never forward `dataSourceName` on a
-  // PIPELINE resolver) lives inside the mapper, with the state-recorded
-  // previous `Kind` as the fallback. Same shape as readCurrentState's
-  // discriminator handling per memory rule
-  // feedback_always_emit_check_type_discriminator.
   await this.applyResolverConfig(
     input,
     resourceType,
@@ -351,9 +305,6 @@ export async function updateApiKey(
   previousProperties: Record<string, unknown>,
   mask: MaskerFn
 ): Promise<ResourceUpdateResult> {
-  // ApiId is immutable identity. A secret-derived one is recorded as its
-  // `{{resolve:...}}` reference and handed here resolved, which is no
-  // change: the `<apiId>|<keyId>` physical id decides (go-to-k/cdkd#4275).
   if (
     properties['ApiId'] !== undefined &&
     previousProperties['ApiId'] !== undefined &&
@@ -379,7 +330,6 @@ export async function updateApiKey(
       compositeIdFormatMessage(
         APPSYNC_APIKEY_ID_FORMAT,
         logicalId,
-        // The key segment is the credential (go-to-k/cdkd#5860).
         displayApiKeyPhysicalId(physicalId)
       ),
       resourceType,
@@ -407,7 +357,6 @@ export async function updateApiKey(
   try {
     await this.getClient().send(new UpdateApiKeyCommand(input));
   } catch (error) {
-    // AWS's text may quote the key back (go-to-k/cdkd#5860).
     throw this.wrapUpdateError(
       error,
       resourceType,

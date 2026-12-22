@@ -70,21 +70,11 @@ import {
   warnUnsettledMember,
 } from '../settle-after-own-write.js';
 
-/**
- * The `PutPermission` `Policy` document for a declared EventBus `Policy`
- * (issue #5044). The template may carry the document as an object or as a JSON
- * string; the API takes a string. `undefined` when no document is declared.
- */
 function policyDocument(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-/**
- * A comparison key for a `Policy` value, so the same document spelled once as
- * an object and once as a JSON string, or with its keys in another order,
- * compares equal. Array order is kept: statement order is the template's.
- */
 function policyKey(value: unknown): string | undefined {
   const doc = policyDocument(value);
   if (doc === undefined) return undefined;
@@ -107,17 +97,12 @@ function sortKeys(value: unknown): unknown {
 }
 
 /**
- * SDK Provider for AWS::Events::EventBus
- *
- * Uses direct SDK calls instead of Cloud Control API because:
- * - CC API deletes EventBus in parallel with Rules on the same bus
- * - EventBridge rejects EventBus deletion while Rules still exist
- * - SDK Provider ensures all Rules+Targets are cleaned up before bus deletion
+ * SDK rather than Cloud Control: CC deletes a bus in parallel with its rules, which EventBridge
+ * rejects.
  */
 export class EventBridgeBusProvider implements ResourceProvider {
   private eventBridgeClient: EventBridgeClient;
   private logger = getLogger().child('EventBridgeBusProvider');
-  /** Re-read schedule of the post-write baseline capture; tests set it to zeros. */
   protected ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
 
   handledProperties = new Map<string, ReadonlySet<string>>([
@@ -137,13 +122,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
   ]);
 
   /**
-   * Issue #1160: `UpdateEventBus` keeps any field it is not given, while a
-   * CloudFormation update that removes one of these clears it (real A/B,
-   * us-east-1: the readback afterwards has no Description, the AWS owned key,
-   * and LogConfig `OFF` / `NONE`). Each value is what clears it on the API.
-   * A removed `DeadLetterConfig` is cleared in {@link applyUpdate}, since its
-   * clear value is one the sanitiser otherwise drops. `Policy` has no entry:
-   * CloudFormation leaves the live policy in place when it is removed (#5044).
+   * UpdateEventBus keeps omitted fields, unlike CloudFormation removal; `Policy` is deliberately
+   * absent (CFn leaves it live).
    */
   removalDefaults = new Map<string, ReadonlyMap<string, unknown>>([
     [
@@ -163,24 +143,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
   private createClient: Promise<EventBridgeClient> | undefined;
 
   /**
-   * The client `CreateEventBus` goes through (issue #4639): SDK retries on,
-   * except a 5xx (`withoutServerErrorRetries`). Separate so every other call
-   * keeps the full SDK retry.
-   *
-   * `CreateEventBus` carries no idempotency token, and a bus name is unique
-   * per account and region, so the SDK's own replay of a 5xx whose request
-   * EventBridge completed fails `ResourceAlreadyExistsException` against the
-   * bus the first request made -- inside one `send`, where the deploy engine
-   * cannot see it, so it credits the collision to another holder. Refused
-   * here, the 5xx reaches the engine's retry, which marks a later collision as
-   * possibly this create's own (`withRetry`, #3978).
-   *
-   * Built in the shared client's REGION (read from it, as `config.region()`
-   * resolves it). The PROMISE is cached, so two creates on a cold provider
-   * build one client; a rejected region read is not cached, so the next
-   * create retries it. A shared client that is not an `EventBridgeClient` --
-   * a unit-test double -- is used as is: `AwsClients` always supplies a real
-   * one.
+   * No SDK retry on 5xx: CreateEventBus has no token, so a replay fails as already-exists against
+   * its own bus.
    */
   private getCreateClient(): Promise<EventBridgeClient> {
     const shared = this.eventBridgeClient;
@@ -197,21 +161,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
   }
 
   /**
-   * Wrap what create / update / delete caught into the error it throws, keeping the
-   * caller's identity out of the thrown message (go-to-k/cdkd#2319, the Glue
-   * provider's `wrapGlueError` shape). A thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` from
-   * `PutPermission` or `UpdateEventBus` names the assumed-role ARN. So an
-   * AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer, and AWS's own text goes to `debug` through the masker. A
-   * cdkd-authored or transport error keeps its text (`wrapMaskedAwsError`), and
-   * so does a non-`Error` throw, which AWS did not author: its text is the
-   * conversion `describeAwsFailure` makes, which never throws. `build` must
-   * thread `error` as `cause`, so the retry classifiers still read the withheld
-   * text through the redacted-cause stamp; it runs twice, so it must stay a
-   * side-effect-free constructor call. An "already exists" (a taken bus name)
-   * is restated ({@link relayedNameCollision}), except from a post-create step
-   * (`markAuxiliaryFailure`), where "it" would read as the bus just created.
+   * Thrown messages are persisted: withhold AWS text. `build` runs twice and must pass `error` as
+   * `cause`.
    */
   private wrapMaskedError(
     mask: MaskerFn,
@@ -226,7 +177,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
     return markRedactedCause(build(`${mask(failure.summary)}${relay}`));
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -236,14 +186,12 @@ export class EventBridgeBusProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /** Every check `create()` makes on the bag before any AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     _context?: CreateContext
   ): { tags: ReturnType<typeof refuseMalformedDesiredTags>; name: string } {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
     const name = properties['Name'] as string;
     if (!name) {
@@ -296,16 +244,12 @@ export class EventBridgeBusProvider implements ResourceProvider {
       const createClient = await this.getCreateClient();
       const response = await createClient.send(new CreateEventBusCommand(createParams));
       busCreated = true;
-      reportCreatedResource(logicalId, resourceType, name); // go-to-k/cdkd#5511
+      reportCreatedResource(logicalId, resourceType, name);
 
-      // Issue #5044: the bus resource policy is a separate call, as
-      // CloudFormation makes it (`PutPermission` with the whole document).
       const policy = policyDocument(properties['Policy']);
       if (policy !== undefined) {
-        // go-to-k/cdkd#7428: EventBridge refuses a principal IAM has not
-        // propagated yet ("Policy contains an invalid principal", about 9 s
-        // for a role this deploy just created). Retried HERE: replaying the
-        // whole create() would collide with the bus this attempt made.
+        // New IAM principals propagate late; retry here, since replaying create() would collide
+        // with the bus just made.
         const watch = startInterruptWatch(`EventBus ${logicalId} policy`);
         try {
           await withResourcePolicyPrincipalRetry(
@@ -347,26 +291,11 @@ export class EventBridgeBusProvider implements ResourceProvider {
             cause
           )
       );
-      // go-to-k/cdkd#4583: the bus exists with no state record once
-      // CreateEventBus has returned; name it for the failed-CREATE journal.
       if (busCreated) markCreatedBeforeFailure(thrown, logicalId, resourceType, name);
       throw thrown;
     }
   }
 
-  /**
-   * Update an EventBus.
-   *
-   * Thin wrapper that maps any AWS SDK failure onto {@link ProvisioningError}
-   * the same way {@link create} and {@link delete} do, so an update failure
-   * carries cdkd's typed error formatting and exit-code handling instead of
-   * surfacing raw (issue #1267). The body lives in {@link applyUpdate} so the
-   * wrap is a boundary concern rather than a 70-line indentation change.
-   *
-   * A typed control-flow error is re-thrown untouched: the deploy engine
-   * matches those by class to decide its fallback, so swallowing one into a
-   * ProvisioningError would silently disable that path.
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -375,10 +304,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#2613: the physical id is the bus NAME, so a client in another region than
-    // the state record would update and retag a same-named bus cdkd does not manage. Outside
-    // the try: a refusal is not an AWS failure to re-label. Refuse before any call; the
-    // client's region is resolved only when there is one to compare with.
+    // The physical id is a name: check region before any call; keep outside the try so the refusal
+    // is not re-wrapped.
     assertRegionMatch(
       context?.expectedRegion ? await this.eventBridgeClient.config.region() : undefined,
       context?.expectedRegion,
@@ -387,7 +314,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
       physicalId,
       'pre-update'
     );
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
     properties = withRemovalDefaults(
       this.removalDefaults,
@@ -406,9 +332,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
         context
       );
     } catch (error) {
-      // Pass through every cdkd-typed error untouched: ResourceUpdateNotSupportedError
-      // is control flow the deploy engine matches BY CLASS, and a ProvisioningError
-      // raised deeper in the body already carries better context than a re-wrap.
       if (error instanceof CdkdError) throw error;
       const cause = error instanceof Error ? error : undefined;
       throw this.wrapMaskedError(
@@ -436,9 +359,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating EventBus ${logicalId}: ${physicalId}`);
 
-    // Update mutable properties (Description, KmsKeyIdentifier, DeadLetterConfig, LogConfig).
-    // A REMOVED Description / KmsKeyIdentifier / LogConfig arrives as its
-    // `removalDefaults` clear value.
     const descChanged = properties['Description'] !== previousProperties['Description'];
     const kmsChanged = properties['KmsKeyIdentifier'] !== previousProperties['KmsKeyIdentifier'];
     const dlcChanged =
@@ -462,22 +382,12 @@ export class EventBridgeBusProvider implements ResourceProvider {
         if (dlcUpdate) {
           updateParams.DeadLetterConfig = dlcUpdate;
         } else if (
-          // Issue #7773: a DeadLetterConfig DECLARED with no usable Arn (`{}`)
-          // after a real ARN clears the DLQ, as CloudFormation does. Issue
-          // #7779: so does `drift --revert`, whose desired bag is the recorded
-          // readback (`{ Arn: '' }` is written only by a SUCCESSFUL describe of
-          // a bus with no DLQ, and the capture after cdkd's own write settles a
-          // DECLARED DLQ before recording one, in `readCurrentState`) and whose
-          // previous bag is the live readback: a DLQ attached out of band is
-          // removed. Either way the clear goes out only when the previous side
-          // holds a real ARN, so a bus with no DLQ is never sent one.
+          // Clear the DLQ only when the previous side has a real ARN.
           declaresNoDeadLetterQueue(properties['DeadLetterConfig']) &&
           sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
         ) {
           if (context?.declaredSetProperties?.has('DeadLetterConfig') === true) {
-            // A baseline captured before that settle can record no DLQ while
-            // the template declares one: never clear it (the revert's re-read
-            // then reports the path as not applied).
+            // The baseline may have missed a declared DLQ, so never clear it then.
             this.logger.warn(
               safeMsg`${logicalId} (${resourceType}): the drift baseline records no DeadLetterConfig while the template declares one, so the revert leaves the live dead-letter queue in place; run ${proseQuoted(cdkdRemedy('cdkd state refresh-observed'))} on the stack to re-capture the baseline.`
             );
@@ -486,12 +396,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
           }
         }
       } else if (
-        // Issue #1160: a DeadLetterConfig the previous template declared and
-        // this one omits is cleared, as CloudFormation does; `{ Arn: '' }` is
-        // the API's "remove the DLQ". The caller's `removedProperties` decides
-        // (EMPTY on `drift --revert`, whose baseline is a readback); a direct
-        // call reads the previous bag. A previous value with no real ARN set
-        // no DLQ, so there is nothing to clear.
+        // Use `removedProperties` when given: it is empty on `drift --revert`.
         (context?.removedProperties?.has('DeadLetterConfig') ??
           previousProperties['DeadLetterConfig'] !== undefined) &&
         sanitizeDeadLetterConfig(previousProperties['DeadLetterConfig']) !== undefined
@@ -506,18 +411,8 @@ export class EventBridgeBusProvider implements ResourceProvider {
       await this.eventBridgeClient.send(new UpdateEventBusCommand(updateParams));
     }
 
-    // Issue #5044: a CHANGED Policy replaces the bus's whole resource policy,
-    // as CloudFormation does (real A/B: statements a separate
-    // AWS::Events::EventBusPolicy added are wiped too; CFn does not merge). An
-    // UNCHANGED Policy sends nothing, so those statements survive an update
-    // made for another property. The previous side is the RECORDED template,
-    // which keeps a secret-derived leaf as its `{{resolve:...}}` reference
-    // while the desired side is resolved, so such a Policy always reads as
-    // changed and is re-put: the declared document is applied rather than a
-    // re-pointed reference being skipped (`onlySecretReferencesDiffer` cannot
-    // tell the two apart on its own). A Policy REMOVED from the template is
-    // left live, as CloudFormation leaves it, which is why `removalDefaults`
-    // has no entry for it.
+    // A changed Policy replaces the whole document; an unchanged one is not re-sent, so
+    // EventBusPolicy statements survive.
     const policy = policyDocument(properties['Policy']);
     if (policy !== undefined && policyKey(policy) !== policyKey(previousProperties['Policy'])) {
       await this.eventBridgeClient.send(
@@ -533,23 +428,17 @@ export class EventBridgeBusProvider implements ResourceProvider {
       );
     }
 
-    // Update Tags if changed. Both sides are read through `planTagDiff`
-    // (go-to-k/cdkd#3994): an unreadable record untags nothing.
     const plan = planTagDiff(previousProperties['Tags'], properties['Tags']);
-    // Warn before the write gate: an unreadable or secret-derived record can
-    // leave nothing to set or remove, and the ARN lookup below is only for writes.
     const tagWarning = tagPlanWarning(plan, resourceType, logicalId);
     if (tagWarning !== undefined) {
       this.logger.warn(tagWarning);
     }
     if (plan.set.size > 0 || plan.remove.length > 0) {
-      // Get ARN for tagging
       const describeResponse = await this.eventBridgeClient.send(
         new DescribeEventBusCommand({ Name: physicalId })
       );
       const busArn = describeResponse.Arn;
       if (busArn) {
-        // Remove tags the desired side no longer names
         if (plan.remove.length > 0) {
           await this.eventBridgeClient.send(
             new UntagResourceCommand({
@@ -558,7 +447,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
             })
           );
         }
-        // Apply new or changed tags
         if (plan.set.size > 0) {
           const newTags: Tag[] = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
           await this.eventBridgeClient.send(
@@ -572,9 +460,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
       }
     }
 
-    // No `attributes`: `Name` is create-only and the `Arn` follows it, so the
-    // recorded set still holds, and a returned `{}` would REPLACE it
-    // (go-to-k/cdkd#7009).
+    // Return no `attributes`: `{}` would replace the recorded set.
     return { physicalId, wasReplaced: false };
   }
 
@@ -599,8 +485,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
       });
       this.logger.debug(`Successfully deleted EventBus ${logicalId}`);
     } catch (error) {
-      // The rule refusal and an interrupted wait are already in their final
-      // shape: wrapping either would hide what it says (go-to-k/cdkd#6479).
       if (error instanceof ProvisioningError || isInterruptedWaitError(error)) throw error;
       if (error instanceof ResourceNotFoundException) {
         const clientRegion = await this.eventBridgeClient.config.region();
@@ -614,10 +498,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
         this.logger.debug(`EventBus ${physicalId} does not exist, skipping`);
         return;
       }
-      // `.detail`, never `.summary`: the substring test below is what keeps this
-      // degradation alive, and it matches AWS's OWN wording. The thrown wrap
-      // further down names an AWS failure by its class instead
-      // (go-to-k/cdkd#2319).
       const msg = describeAwsFailure(error).detail;
       if (msg.includes('does not exist')) {
         const clientRegion = await this.eventBridgeClient.config.region();
@@ -644,33 +524,25 @@ export class EventBridgeBusProvider implements ResourceProvider {
             cause
           )
       );
-      // The wrap names an AWS failure by its CLASS, which the delete classifiers
-      // read as "already deleted" on a `NotFound` needle: only the typed
-      // not-found above means this bus is gone (go-to-k/cdkd#2319).
+      // Only the typed not-found means gone; other wrapped errors named `NotFound` must not read
+      // as deleted.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(failure)
         : failure;
     }
   }
 
-  /**
-   * How long `deleteBusOnceManagedRulesClear` (`eventbridge-bus-delete.ts`)
-   * waits out rules an AWS service manages. A field rather than constants so
-   * a suite can shorten it.
-   */
   managedRuleWait: ManagedRuleWait = {
     ...MANAGED_RULE_WAIT,
     sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 
-  /** go-to-k/cdkd#7977: whether no bus is named `physicalId`. */
   readResourceAbsence(id: string, type: string, ctx: { expectedRegion: string }) {
     return readEventBusAbsence(this.eventBridgeClient, id, type, ctx.expectedRegion);
   }
 
   getAttribute(physicalId: string, _resourceType: string, attributeName: string): Promise<unknown> {
     if (attributeName === 'Arn') {
-      // Can't construct ARN without region/account, return physicalId
       return Promise.resolve(undefined);
     }
     if (attributeName === 'Name') {
@@ -679,37 +551,11 @@ export class EventBridgeBusProvider implements ResourceProvider {
     return Promise.resolve(undefined);
   }
 
-  readonly getDriftReadbackKeys = busReadbackKeys; // go-to-k/cdkd#8234
+  readonly getDriftReadbackKeys = busReadbackKeys;
 
   /**
-   * Read the AWS-current EventBus configuration in CFn-property shape.
-   *
-   * Issues `DescribeEventBus` and surfaces `Name`, `Description`,
-   * `KmsKeyIdentifier`, `DeadLetterConfig`, and `Policy` (the latter is a
-   * JSON string in `DescribeEventBus.Policy`; cdkd state holds it the way
-   * the user typed it, which may be either an object or a string — the
-   * comparator handles either side).
-   *
-   * `Tags` is surfaced via a follow-up `ListTagsForResource` call (using the
-   * bus ARN from the same `DescribeEventBus` response). CDK's `aws:*`
-   * auto-tags are filtered out; the result key is omitted when AWS reports
-   * no user tags.
-   *
-   * `EventSourceName` is intentionally omitted: it is set at create time
-   * only and not surfaced by `DescribeEventBus`.
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the bus is gone (`ResourceNotFoundException`).
-   *
-   * On the capture right after cdkd's own write (`context.afterOwnWrite`,
-   * go-to-k/cdkd#6609) a declared `Policy` the read does not show yet
-   * (`PutPermission` is a separate call) is re-read alone until it does
-   * ({@link settleDeclaredMember}); still none after the schedule, the
-   * declared policy is recorded. Settled means every declared statement reads
-   * back: a sibling `AWS::Events::EventBusPolicy` adds its own statements to
-   * the same document, and those never hold the capture. A declared
-   * `DeadLetterConfig` ARN is settled the same way (issue #7779): a baseline
-   * recording no DLQ would let `drift --revert` clear the declared one. Every
-   * other read takes the first answer.
+   * A sibling EventBusPolicy adds statements to the same document, so settling checks only the
+   * declared ones.
    */
   async readCurrentState(
     physicalId: string,
@@ -720,9 +566,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     const result = await this.readBus(physicalId);
     if (context?.afterOwnWrite !== true || typeof result !== 'object') return result;
-    // Issue #7779: `drift --revert` clears a live DLQ the baseline records as
-    // `{ Arn: '' }`, so a capture that has not caught up with a DECLARED DLQ
-    // must not record "none": settle it like `Policy`.
     const declaredDlq = sanitizeDeadLetterConfig(properties?.['DeadLetterConfig'])?.Arn;
     if (declaredDlq !== undefined) {
       const readArn = (result['DeadLetterConfig'] as { Arn: string }).Arn;
@@ -761,7 +604,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
     return result;
   }
 
-  /** One read of {@link readCurrentState}, the answer taken as AWS gives it. */
   private async readBus(
     physicalId: string
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
@@ -774,10 +616,7 @@ export class EventBridgeBusProvider implements ResourceProvider {
       result['Description'] = resp.Description ?? '';
       result['KmsKeyIdentifier'] = resp.KmsKeyIdentifier ?? '';
       result['DeadLetterConfig'] = { Arn: resp.DeadLetterConfig?.Arn ?? '' };
-      // LogConfig: emit-when-present (NOT the always-emit-placeholder
-      // pattern). AWS returns LogConfig only when set; a never-configured
-      // bus does not get a phantom `{ Level: 'OFF', IncludeDetail: 'NONE' }`
-      // placeholder that would round-trip into spurious drift.
+      // LogConfig is emit-when-present: a placeholder would cause spurious drift.
       if (resp.LogConfig !== undefined) {
         const lc: Record<string, unknown> = {};
         if (resp.LogConfig.IncludeDetail !== undefined)
@@ -786,8 +625,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
         if (Object.keys(lc).length > 0) result['LogConfig'] = lc;
       }
       if (resp.Policy) result['Policy'] = parseBusPolicy(resp.Policy);
-      // Tags via ListTagsForResource (needs the bus ARN that DescribeEventBus
-      // just returned).
       if (resp.Arn) {
         try {
           const tagsResp = await this.eventBridgeClient.send(
@@ -807,12 +644,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Adopt an existing EventBridge event bus into cdkd state.
-   *
-   * Lookup order:
-   *  1. `--resource` override or `Properties.Name` → verify via `DescribeEventBus`.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     const explicit = resolveExplicitPhysicalId(input, 'Name');
     if (explicit) {
@@ -820,8 +651,6 @@ export class EventBridgeBusProvider implements ResourceProvider {
         const bus = await this.eventBridgeClient.send(
           new DescribeEventBusCommand({ Name: explicit })
         );
-        // The set create records, so the stale-attribute heal (which reads
-        // through here) restores it (go-to-k/cdkd#7009).
         return {
           physicalId: explicit,
           attributes: definedAttributes({ Arn: bus.Arn, Name: bus.Name ?? explicit }),
@@ -832,16 +661,11 @@ export class EventBridgeBusProvider implements ResourceProvider {
       }
     }
 
-    // No `aws:cdk:path` tag walk: AWS rejects `aws:`-prefixed tag writes, so that
-    // tag never exists on a real resource and the walk could not match (issue
-    // #1134). Auto-mode import resolves ids from CloudFormation's
-    // DescribeStackResources or the template's physical-name property; an event
-    // bus reaching here needs an explicit `--resource` override.
+    // No `aws:cdk:path` tag walk: AWS rejects `aws:` tag writes.
     return null;
   }
 }
 
-/** A `DescribeEventBus` `Policy`, JSON-parsed when it parses. */
 function parseBusPolicy(policy: string): unknown {
   try {
     return JSON.parse(policy) as unknown;
@@ -850,11 +674,6 @@ function parseBusPolicy(policy: string): unknown {
   }
 }
 
-/**
- * Whether every statement of the declared bus policy is in the read one (IAM
- * spellings folded, statement by statement). A statement the template does
- * not declare, such as a sibling `AWS::Events::EventBusPolicy`'s, is ignored.
- */
 function declaredStatementsRead(value: unknown, declared: unknown): boolean {
   const statements = (doc: unknown): unknown[] | undefined => {
     if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) return undefined;

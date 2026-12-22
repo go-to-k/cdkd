@@ -41,11 +41,6 @@ import {
   type InlinePolicyPrincipal,
 } from './existing-holder.js';
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call. It makes no call, so a destroy-then-create replacement runs it before
- * deleting the old policy (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function createPreflight(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -62,7 +57,6 @@ export function createPreflight(
   const targets = readPolicyTargetLists(properties);
   if ('malformed' in targets) {
     // cfn-verdict: iam-policy-targets-not-list (dated in scripts/cfn-verdicts.ts, #8006)
-    // CloudFormation rejects a non-list here too; refused before any call.
     throw new ProvisioningError(
       `${targets.malformed.join(' / ')} of IAM policy ${logicalId} is not a list of IAM ` +
         `names — no inline policy was attached`,
@@ -80,7 +74,6 @@ export function createPreflight(
     );
   }
 
-  // At least one of Roles, Groups, or Users must be specified
   const hasTargets =
     (roles && roles.length > 0) || (groups && groups.length > 0) || (users && users.length > 0);
   if (!hasTargets) {
@@ -94,9 +87,6 @@ export function createPreflight(
   return { policyDocument, roles, groups, users };
 }
 
-/**
- * Create an IAM inline policy
- */
 export async function create(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -104,9 +94,6 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Issue #2177: ONE masked sink per operation (the `ssm-parameter-provider.ts`
-  // shape), and every bag-derived value masked RAW as well. Absent context
-  // means identity.
   const log = createMaskedLogSinks(this.logger, context?.maskSecrets);
   const { value: v } = log;
   log.debug(`Creating IAM policy ${logicalId}`);
@@ -119,8 +106,6 @@ export async function create(
     context
   );
 
-  // go-to-k/cdkd#4583: the principals whose Put*Policy RETURNED, the only
-  // ones a failed create may detach the policy from again.
   const attached: AttachedPrincipals = { roles: [], groups: [], users: [] };
   try {
     await createReadChecks.call(this, logicalId, resourceType, policyName, policyDoc, principals, {
@@ -128,8 +113,6 @@ export async function create(
       log,
     });
 
-    // Attach policy to all roles
-    // Note: AWS::IAM::Policy in CloudFormation is actually an inline policy
     if (roles) {
       for (const roleName of roles) {
         await this.iamClient.send(
@@ -144,7 +127,6 @@ export async function create(
       }
     }
 
-    // Attach policy to all groups
     if (groups) {
       for (const groupName of groups) {
         await this.iamClient.send(
@@ -159,7 +141,6 @@ export async function create(
       }
     }
 
-    // Attach policy to all users
     if (users) {
       for (const userName of users) {
         await this.iamClient.send(
@@ -176,10 +157,8 @@ export async function create(
 
     log.debug(`Successfully created IAM policy ${logicalId}: ${v(policyName)}`);
 
-    // For inline policies, physical ID is the policy name
     const physicalId = policyName;
 
-    // A custom resource downstream waits for IAM to propagate this write.
     deferIamPropagationSettle(logicalId, resourceType, physicalId);
     return {
       physicalId,
@@ -188,26 +167,19 @@ export async function create(
       },
     };
   } catch (error) {
-    // go-to-k/cdkd#6722: a principal compare refused before any put (nothing
-    // attached), worded by cdkd with logical ids only, and marked.
     if (error instanceof RecordedIdentityError) throw error;
-    // go-to-k/cdkd#7432: the held-name refusal, worded by cdkd and marked.
     if (error instanceof ForeignInlinePolicyError) throw error;
-    // A put with no definite answer may have landed; an engine retry of this
-    // dispatch then meets its own policy. A failed held-name read sent none.
+    // A put with no definite answer may have landed; note it so a retry recognizes its own policy.
     if (!isHolderReadFailure(error) && isAmbiguousOutcomeError(error)) {
       getPriorAttempts(logicalId)?.notePossiblyLanded();
     }
-    // go-to-k/cdkd#4583: detach the policy from exactly the principals this
-    // create attached it to. It is NOT marked for --revert-failed: delete()
-    // walks every recorded principal, including one this create never
-    // reached that may hold a same-named inline policy from elsewhere.
+    // Not marked for --revert-failed: delete() walks every recorded principal, including ones
+    // holding a same-named foreign policy.
     await this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets);
     throw wrapPolicyCreateError(this, logicalId, resourceType, policyName, principals, log, error);
   }
 }
 
-/** What `create()` derives from the bag before any AWS call, its pre-flight included. */
 function createRequest(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -226,7 +198,6 @@ function createRequest(
     context
   );
 
-  // Serialize policy document
   const policyDoc =
     typeof policyDocument === 'string' ? policyDocument : JSON.stringify(policyDocument);
 
@@ -238,12 +209,6 @@ function createRequest(
   return { policyName, policyDoc, roles, groups, users, principals };
 }
 
-/**
- * `create()`'s refusals made after an AWS read and before any put; never a
- * write. A destroy-then-create replacement awaits them before its delete too
- * (`refuseCreateAfterReads`, go-to-k/cdkd#7632), with `replaced` the copy it
- * deletes next.
- */
 async function createReadChecks(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -253,10 +218,6 @@ async function createReadChecks(
   principals: readonly InlinePolicyPrincipal[],
   options: { replayingState: boolean; log: MaskedLogSinks; replaced?: JournaledWrite }
 ): Promise<void> {
-  // go-to-k/cdkd#6722: every in-stack principal with a recorded identity id
-  // that this deploy did not itself create or replace is read and compared
-  // BEFORE any put; another holder of the name refuses the create with
-  // nothing sent (a put to it would grant cdkd's policy to a stranger).
   await assertInlinePolicyAttachTargets({
     client: this.iamClient,
     principals,
@@ -264,8 +225,6 @@ async function createReadChecks(
     physicalId: policyName,
   });
 
-  // go-to-k/cdkd#7432: a principal already holding this name from another
-  // owner refuses the create before any put, as CloudFormation does.
   await assertNoForeignInlinePolicy({
     client: this.iamClient,
     logicalId,
@@ -279,7 +238,6 @@ async function createReadChecks(
   });
 }
 
-/** The error `create()` throws for `error`, masked: a cdkd-worded refusal as is. */
 function wrapPolicyCreateError(
   provider: IAMPolicyProvider,
   logicalId: string,
@@ -289,14 +247,10 @@ function wrapPolicyCreateError(
   log: MaskedLogSinks,
   error: unknown
 ): Error {
-  // go-to-k/cdkd#6722 / #7432: the principal compare and held-name refusals
-  // are worded by cdkd and marked, so they are thrown as they are.
   if (error instanceof RecordedIdentityError || error instanceof ForeignInlinePolicyError) {
     return error;
   }
   const cause = error instanceof Error ? error : undefined;
-  // AWS's own error text quotes the principal it refused, so every listed
-  // principal name is a needle for the thrown message as well.
   const errorSinks = withDerivedNameMasks(
     provider.logger,
     log,
@@ -316,16 +270,6 @@ function wrapPolicyCreateError(
   );
 }
 
-/**
- * go-to-k/cdkd#7632: `create()`'s read-then-refuse checks, awaited by a
- * destroy-then-create replacement before it deletes the old policy. Reads
- * only; the old copy (`context.replacedPhysicalId` / `replacedResourceType` /
- * `replacedProperties`) holding the name on a principal is this stack's own,
- * across a Type change from an inline policy kind too. A principal name the
- * state recorded redacted matches nothing, so that copy reads as foreign and
- * the replacement is refused before the delete (the old copy kept): the safe
- * side.
- */
 export async function refuseCreateAfterReads(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -345,9 +289,6 @@ export async function refuseCreateAfterReads(
     context?.replacedPhysicalId === undefined
       ? undefined
       : {
-          // The old copy's own type: across a Type change from an
-          // AWS::IAM::RolePolicy / UserPolicy / GroupPolicy (or a principal's
-          // `Policies`), its properties are that type's.
           resourceType: context.replacedResourceType ?? resourceType,
           physicalId: context.replacedPhysicalId,
           properties: context.replacedProperties,
@@ -363,13 +304,6 @@ export async function refuseCreateAfterReads(
   }
 }
 
-/**
- * Remove the inline policy a failed `create()` attached, from the principals
- * whose put returned and no other (go-to-k/cdkd#4583). A principal that no
- * longer has it (NoSuchEntity) is clean. One the delete fails on is named in
- * a warning with its pasteable command; nothing is thrown, so the create's
- * own failure stays the error.
- */
 export async function detachPartialPolicy(
   this: IAMPolicyProvider,
   logicalId: string,
@@ -379,10 +313,6 @@ export async function detachPartialPolicy(
   maskSecrets: MaskerFn | undefined
 ): Promise<void> {
   const aws = pasteableAwsCommand(maskSecrets);
-  // Each value masked RAW before interpolation: a short secret-derived name
-  // falls below the whole-line masker's substring floor. The principal names
-  // are needles too, since AWS's own error text quotes them
-  // ("... on resource: role <name>").
   const log = withDerivedNameMasks(
     this.logger,
     sinks,
@@ -428,19 +358,13 @@ export async function detachPartialPolicy(
       );
     } catch (error) {
       if (error instanceof NoSuchEntityException) continue;
-      // An AWS-authored failure is named by its class at warn, and AWS's
-      // text (a denied detach names the caller) goes to `debug`
-      // (go-to-k/cdkd#2319).
       const failure = describeAwsFailure(error);
       if (failure.redacted) {
         log.debug(
           `Failed to detach the partially-created IAM policy ${logicalId} (${v(policyName)}) from ${step.what}: ${failure.detail}`
         );
       }
-      // The class alone per step; the --verbose pointer once, after the list.
       withheld ||= failure.redacted;
-      // The summary ends `<Class>.` plus the pointer, or bare `<Class>.` on a
-      // `--verbose` run (go-to-k/cdkd#6162): drop both.
       const tail = ` ${VERBOSE_POINTER}`;
       const reason = !failure.redacted
         ? failure.detail
@@ -455,8 +379,8 @@ export async function detachPartialPolicy(
     log.warn(
       `Failed to detach the partially-created IAM policy ${logicalId} (${v(policyName)}) after ` +
         `its create failed; cdkd has no record of it, so it stays attached and granting until ` +
-        // The pointer comes before the list: after it, a period would join
-        // the last pasteable command.
+        // The pointer goes before the list: a period after the list would join the last pasteable
+        // command.
         `it is removed by hand${withheld && verbosePointerSentence() ? ` (${VERBOSE_POINTER.replace(/\.$/, '')})` : ''}: ${failed.join('; ')}`
     );
   }

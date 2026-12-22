@@ -14,51 +14,23 @@ import { containsMacro } from './macro-detector.js';
 import type { StackInfo } from './assembly-reader.js';
 
 /**
- * Macro expansion for NESTED templates (go-to-k/cdkd#6395).
- *
- * `expandMacrosForStacks` expands a stack's own template in memory, but a
- * `cdk.NestedStack` child is read from its FILE (`StackInfo.nestedTemplates`
- * at the top level, `Metadata['aws:asset:path']` below it) by every consumer:
- * the deploy's `NestedStackProvider`, `cdkd diff`'s tree walk, the pre-flight
- * walks. A child carrying a `Transform` (CDK's `HostedRotation.*` adds
- * `AWS::SecretsManager-2024-09-16`) was therefore deployed raw, while
- * CloudFormation expands a nested template's transforms when it creates the
- * child stack.
- *
- * The expanded child is written NEXT TO its original, as
- * `<name>.cdkd-expanded.json`, and the reference to it is re-pointed: the
- * stack's `nestedTemplates` entry for a top-level row, the parent template's
- * `aws:asset:path` (in the parent's own expanded copy) for a deeper one. The
- * same directory keeps every relative `aws:asset:path` below it resolving and
- * keeps the file inside the assembly directory `resolveAssemblyPath` checks,
- * so no consumer changes. The original file is never modified.
+ * Expanded copies sit beside the original so relative asset paths resolve inside the assembly; the
+ * original is never modified.
  */
 
-/** Suffix of an expanded nested template, beside the file it replaces. */
 export const EXPANDED_TEMPLATE_SUFFIX = '.cdkd-expanded.json';
 
 function readTemplate(templatePath: string): CloudFormationTemplate | undefined {
   try {
     return JSON.parse(fs.readFileSync(templatePath, 'utf-8')) as CloudFormationTemplate;
   } catch {
-    // Reporting an unreadable template is the job of the site that loads it.
     return undefined;
   }
 }
 
 /**
- * Write `template` as the expanded copy of `templatePath`, beside it, and
- * return the copy's path.
- *
- * The directory is the assembly's, which cdkd did not create (`-a <dir>` may
- * be anyone's), so this is the third write site `assembly-path.ts` describes:
- * the leaf may already be a symbolic link planted to point outside the
- * assembly. The name is containment-checked, a link at the leaf is refused
- * whatever it points at (`lstat`), and the bytes go to a fresh `wx` file in
- * the same directory that is then RENAMED over the leaf: `rename` replaces a
- * link that appears in between rather than following it, and a concurrent
- * reader of the leaf (a `diff` and a `deploy` over one assembly) sees the old
- * file or the new one, never a half-written one.
+ * The assembly dir is untrusted: refuse a symlink leaf, write a fresh `wx` file and rename it over
+ * (atomic, never follows a link).
  */
 function writeExpandedTemplate(templatePath: string, template: CloudFormationTemplate): string {
   const dir = path.dirname(templatePath);
@@ -107,13 +79,11 @@ function writeExpandedTemplate(templatePath: string, template: CloudFormationTem
   return expandedPath;
 }
 
-/** A nested template file's serialized size, as the expander would send it; 0 when unreadable. */
 export function nestedTemplateBytes(templatePath: string): number {
   const template = readTemplate(templatePath);
   return template === undefined ? 0 : JSON.stringify(template).length;
 }
 
-/** The child template files a template's nested-stack rows name, contained ones only. */
 function childPaths(
   template: unknown,
   templatePath: string
@@ -121,19 +91,12 @@ function childPaths(
   const dir = path.dirname(templatePath);
   const out: Array<{ logicalId: string; childPath: string }> = [];
   for (const row of listNestedTemplateRows(template)) {
-    // An escaping path is refused by the tree pre-flight / the provider; it
-    // is not followed here.
     const resolved = resolveAssemblyPath(dir, row.assetPath);
     if (resolved.contained) out.push({ logicalId: row.logicalId, childPath: resolved.path });
   }
   return out;
 }
 
-/**
- * The nested template files under `stack` that carry a macro, at any depth,
- * in the ORIGINAL tree. Read-only; an unreadable file and anything below it
- * are skipped.
- */
 export function macroCarryingNestedTemplates(stack: Pick<StackInfo, 'nestedTemplates'>): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
@@ -150,10 +113,8 @@ export function macroCarryingNestedTemplates(stack: Pick<StackInfo, 'nestedTempl
 }
 
 /**
- * Expand every macro-carrying nested template under `stack` with `expand`
- * and re-point the references to the expanded copies. Bottom-up AFTER the
- * template's own expansion, so the rows a transform adds or keeps are the
- * ones followed. Returns how many templates were expanded.
+ * Walk children only after the parent template's own expansion, since a transform can add or keep
+ * nested-stack rows.
  */
 export async function expandNestedTemplateMacros(
   stack: Pick<StackInfo, 'nestedTemplates'>,
@@ -163,20 +124,13 @@ export async function expandNestedTemplateMacros(
   ) => Promise<CloudFormationTemplate>
 ): Promise<number> {
   let expandedCount = 0;
-  // A path reached twice (two rows naming one file) is processed once.
   const done = new Map<string, string>();
 
   const processFile = async (templatePath: string, depth: number): Promise<string> => {
     const memo = done.get(templatePath);
     if (memo !== undefined) return memo;
-    // A cycle or an over-deep chain is the tree pre-flight's refusal.
     done.set(templatePath, templatePath);
     if (depth > MAX_NESTING_DEPTH) return templatePath;
-    // The suffix is cdkd's own: a row of this tree naming such a file could
-    // be overwritten by another template's expanded copy, so expanding this
-    // stack's tree is refused. Only the trees being expanded are checked (a
-    // stack with no macro-carrying nested template writes nothing), and our
-    // own re-pointed copies are never walked (each is returned unprocessed).
     if (templatePath.toLowerCase().endsWith(EXPANDED_TEMPLATE_SUFFIX)) {
       throw new SynthesisError(
         `Nested template ${displayAssemblyPath(templatePath)} ends in ${EXPANDED_TEMPLATE_SUFFIX}, ` +

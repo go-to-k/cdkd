@@ -4,29 +4,17 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 
-/**
- * An absent `Architectures` means the Lambda default, so an explicit `x86_64`
- * and an absent one are the same value on both comparison sides.
- */
 export function normalizeArchitectures(value: unknown): Architecture[] {
   return Array.isArray(value) && value.length > 0
     ? (value as Architecture[])
     : (['x86_64'] as Architecture[]);
 }
 
-/** What `update()` sends through `UpdateFunctionCode`, if anything. */
 export interface CodeUpdatePlan {
-  /** The desired `Code` changed, or the architecture did (it rides on the same call). */
   needed: boolean;
   architecturesChanged: boolean;
 }
 
-/**
- * Whether `update()` sends `UpdateFunctionCode`: the desired `Code` differs
- * from the previous one, or `Architectures` changed (the Lambda API ties the
- * instruction set to a code deployment). The one decision both the pre-write
- * check ({@link refuseCodeUpdateWithoutSource}) and the call site read.
- */
 export function planCodeUpdate(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>
@@ -42,10 +30,6 @@ export function planCodeUpdate(
   return { needed: codeChanged || architecturesChanged, architecturesChanged };
 }
 
-/**
- * Whether `code` names the code itself, as `buildCode` forwards it: an S3
- * object (`S3Bucket` and `S3Key`), an inline `ZipFile`, or an `ImageUri`.
- */
 export function hasCodeSource(code: unknown): boolean {
   if (code === null || typeof code !== 'object' || Array.isArray(code)) return false;
   const c = code as Record<string, unknown>;
@@ -53,24 +37,8 @@ export function hasCodeSource(code: unknown): boolean {
 }
 
 /**
- * go-to-k/cdkd#8454: `UpdateFunctionCode` without the code itself is refused
- * ("Please provide a source for function code", measured us-east-1), and so is
- * the update after any change it made before that call. A complete template
- * `Code` names its source. `drift --revert` builds its update from the
- * function's read, which returns no ZIP source: a revert of
- * `Code.SourceKMSKeyArn` (the key changes only with a code upload) or of
- * `Architectures` sends the template's S3 object or inline code where the
- * write-only fill can use it (`write-only-gaps.ts`: the read's `Code` matches
- * the template's, or a template baseline restores `Code` whole), and otherwise
- * has none to send: on an observed baseline, the live function holds no key,
- * or `--accept` recorded another one than the template declares.
- *
- * Refused here, before any write, naming the cause and the next step. A state
- * replay (`replayingState`) restores a record it cannot edit (an imported
- * record holds the read's `Code`, the key without a source): it warns, naming
- * what stays unrestored and how to restore it, and returns `false`, so the
- * caller sends the rest of the update (the configuration) without the code
- * upload. Returns whether the code update may be sent.
+ * UpdateFunctionCode without a code source is refused, so check before any write; a state replay
+ * only warns and skips the code upload.
  */
 export function refuseCodeUpdateWithoutSource(
   logicalId: string,

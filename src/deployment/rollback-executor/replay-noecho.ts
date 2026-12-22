@@ -279,7 +279,6 @@ async function readLive(
     if (result === undefined || result === null || typeof result !== 'object') {
       return { failure: 'not-readable' };
     }
-    // go-to-k/cdkd#8848: read by the coordinates of the record restored to.
     return { live: underDeclaredKeys(live.resourceType, baseline.properties, result) };
   } catch (error) {
     // The error is dropped, never printed: its message could echo the value.

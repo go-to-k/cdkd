@@ -1,20 +1,3 @@
-/**
- * Whether a value cdkd's `--from-state` cross-stack resolver returned holds a
- * PRODUCER stack's secret (go-to-k/cdkd#6337).
- *
- * `cdkd local run-task` keeps a same-stack secret off the `docker run` argv
- * (go-to-k/cdkd#6330) by reading the consumer's own state, which says nothing
- * about a value read through `Fn::ImportValue` / `Fn::GetStackOutput`: an
- * `AWS::AppSync::ApiKey` exported by another stack reached the argv as
- * plaintext. cdk-local's `CrossStackResolver` contract returns the value only,
- * so the resolver `buildCrossStackResolver` builds also carries JUDGED variants
- * of its two methods BESIDE that contract, each returning the value with the
- * verdict of the producer it was read from, and cdkd's own post-pass
- * (`applyCrossStackResolverToTask`) calls them through
- * {@link producerSecretCheckOf}. The verdict belongs to that one call: an
- * equal value another producer exports is judged by that producer's records. A resolver without it (the
- * `--from-cfn-stack` one cdk-local builds) is not judged here.
- */
 import { SECRET_MASK } from '../deployment/secret-redaction.js';
 import { secretSegmentsOfState } from '../provisioning/secret-physical-id.js';
 import { producerRecordKey } from '../state/record-keys.js';
@@ -25,61 +8,36 @@ import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { isSecretValuedLeaf, isSensitiveAttributeName } from '../utils/stringify.js';
 import type { CrossStackResolver } from './state-resolver.js';
 
-/**
- * What a cdkd-built resolver knows of a value one call returned: `secret` when
- * it holds a secret its producer's state records; `unreadable` when the state
- * that could tell (the producer's record, a nested child's, a stack it
- * re-exports from) could not be read; `stale` when the exports index served a
- * value the producer record no longer exports. Each but `secret` fails closed.
- */
+/** `unreadable` and `stale` mean secrecy could not be established; both must fail closed. */
 export type ProducerSecretVerdict = 'secret' | 'unreadable' | 'stale';
 
-/**
- * Why a re-export source left its producer's tree unjudged: it could not be
- * read, its stack name is recorded masked, or it lies past the re-export
- * depth bound. `shown` is the stack and region rendered for display (record
- * identifiers only, never a value).
- */
+/** `shown` holds record identifiers only, never a secret value. */
 export type OpaqueSource =
   | { reason: 'unreadable'; shown: string }
   | { reason: 'redacted' }
   | { reason: 'too-deep'; shown: string };
 
-/** A verdict, with the re-export source that blocked the check, if one did. */
 export interface Judgement {
   verdict: ProducerSecretVerdict;
   source?: OpaqueSource | undefined;
-  /**
-   * Why a resolver cdkd did not build (cdk-local's `--from-cfn-stack` one)
-   * could not check the value: a stack-and-call text, never a value
-   * (go-to-k/cdkd#6339). Rendered only when there is no {@link source}.
-   */
+  /** Never holds a value. Rendered only when there is no `source`. */
   detail?: string | undefined;
 }
 
-/** A value one resolver call returned, with its producer's verdict. */
 export interface JudgedValue {
   value: string | undefined;
   verdict?: ProducerSecretVerdict | undefined;
   source?: OpaqueSource | undefined;
-  /**
-   * {@link source} as text, for cdk-local's own post-pass (`start-service` /
-   * `start-alb`), which reads `detail` and never `source` (go-to-k/cdkd#6339).
-   */
   detail?: string | undefined;
 }
 
-/**
- * `judged` with its re-export source also carried as cdk-local's `detail`,
- * worded without parentheses: cdk-local renders it inside a pair of its own.
- */
+/** No parentheses in `detail`: cdk-local renders it inside a pair of its own. */
 export function withSourceDetail(judged: JudgedValue): JudgedValue {
   return judged.source === undefined
     ? judged
     : { ...judged, detail: sourceRemedy(judged.source, true) };
 }
 
-/** The judged variants a cdkd-built resolver carries beside cdk-local's contract. */
 export interface ProducerSecretCheck {
   resolveImportJudged(exportName: string): Promise<JudgedValue>;
   resolveGetStackOutputJudged(
@@ -89,7 +47,6 @@ export interface ProducerSecretCheck {
   ): Promise<JudgedValue>;
 }
 
-/** The {@link ProducerSecretCheck} a resolver carries, if it carries one. */
 export function producerSecretCheckOf(
   resolver: CrossStackResolver | undefined
 ): ProducerSecretCheck | undefined {
@@ -104,7 +61,6 @@ export function producerSecretCheckOf(
   };
 }
 
-/** `a` or `b`, whichever weighs more, keeping the winner's blocking source. */
 export function strongerJudgement(
   a: Judgement | undefined,
   b: Judgement | undefined
@@ -114,7 +70,6 @@ export function strongerJudgement(
   return strongerVerdict(a.verdict, b.verdict) === a.verdict ? a : b;
 }
 
-/** `a` or `b`, whichever weighs more: `secret` over the fail-closed verdicts. */
 export function strongerVerdict(
   a: ProducerSecretVerdict | undefined,
   b: ProducerSecretVerdict | undefined
@@ -123,25 +78,16 @@ export function strongerVerdict(
   return a ?? b;
 }
 
-/**
- * Shortest id segment or TYPED secret (`isSecretValuedLeaf`) matched
- * inside a longer value (`secret-physical-id.ts`'s masking floor); a shorter
- * one only whole.
- */
 const SEGMENT_SUBSTRING_FLOOR = 4;
 
 /**
- * Shortest leaf a NAME heuristic (`isSensitiveAttributeName`) counts as a
- * secret, matched as the WHOLE served value. Such a name can hold a short
- * ordinary value (`Outputs.PasswordPolicy` of `strict`, a `*SecretEnabled` of
- * `true`), which the producer's own equal export must not be refused for.
+ * Shortest name-judged leaf counted as a secret, matched only as the whole value: shorter ones can
+ * be ordinary (`strict`, `true`).
  */
 const NAMED_LEAF_EXACT_FLOOR = 8;
 
-/** Shortest name-judged leaf matched INSIDE a longer served value. */
 const NAMED_LEAF_FLOOR = 16;
 
-/** Every string leaf of `value` with its dotted path under `name`. */
 function namedLeaves(
   name: string,
   value: unknown,
@@ -155,35 +101,21 @@ function namedLeaves(
   return out;
 }
 
-/** `a.0.b` -> `a.b`: the table's paths name no array index. */
 const withoutIndices = (path: string): string =>
   path
     .split('.')
     .filter((segment) => !/^\d+$/.test(segment))
     .join('.');
 
-/** A value that is plaintext, not the mask or a reference the post-pass handles. */
 const isPlaintext = (n: string): boolean =>
   n !== '' && n !== SECRET_MASK && !n.includes('{{resolve:');
 
-/** The needles of one producer state, by how each is matched. */
 export interface ProducerSecretNeedles {
-  /** Bearer-credential id segments ({@link secretSegmentsOfState}). */
   segments: string[];
-  /** Leaves their TYPE says are secrets (`isSecretValuedLeaf`). */
   typed: string[];
-  /** Leaves of attributes their dotted NAME says are secrets, from 8 characters. */
   named: string[];
 }
 
-/**
- * The secrets a producer state records in plaintext: the bearer-credential
- * segments of its physical ids and secret-named nested-stack outputs
- * ({@link secretSegmentsOfState}), and the leaves of every attribute whose type
- * (an ApiKey's `ApiKey`) or dotted name (`AWS::IAM::AccessKey`'s
- * `SecretAccessKey`; `MasterUserSecret.SecretArn` is an ARN) says it is a
- * secret -- the attributes the same-stack check refuses (`secretAttributeRead`).
- */
 export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
   const segments = secretSegmentsOfState(state).filter(isPlaintext);
   const typed: string[] = [];
@@ -204,13 +136,10 @@ export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
       for (const [name, stored] of Object.entries(attributes)) {
         for (const { path, leaf } of namedLeaves(name, stored)) {
           if (!isPlaintext(leaf)) continue;
-          // Typed PER LEAF, on the path without the array indices `namedLeaves`
-          // spells: a credential struct's siblings are not secrets (#7391).
           const verdict = isSecretValuedLeaf(type, withoutIndices(path));
           if (verdict === 'exact') typed.push(leaf);
-          // A member UNDER a credential map / container can be any value (a
-          // Region, `true`): it is a needle only from the name-judged floor,
-          // and the name rule still applies to it on its own.
+          // A member under a credential container can be any value (a Region, `true`), hence the
+          // higher floor.
           else if (
             (verdict === 'under' && leaf.length >= NAMED_LEAF_FLOOR) ||
             (isSensitiveAttributeName(path) && leaf.length >= NAMED_LEAF_EXACT_FLOOR)
@@ -224,22 +153,15 @@ export function producerSecretNeedles(state: unknown): ProducerSecretNeedles {
   return { segments, typed, named };
 }
 
-/** Whether `value` is `needle`, or holds it and the needle reaches `floor`. */
 function holds(value: string, needle: string, floor: number): boolean {
   return value === needle || (needle.length >= floor && value.includes(needle));
 }
 
-/** What a producer's tree says about the values it serves. */
 interface TreeSummary {
   segments: Set<string>;
   typed: Set<string>;
   named: Set<string>;
-  /** Output leaves of nested rows whose child record could not be read. */
   unverified: Set<string>;
-  /**
-   * The first stack the tree re-exports from that could not be read (for
-   * display): nothing the tree serves is judged then.
-   */
   opaqueSource: OpaqueSource | undefined;
 }
 
@@ -251,7 +173,6 @@ const emptySummary = (): TreeSummary => ({
   opaqueSource: undefined,
 });
 
-/** The verdict `summary` gives `served`. */
 function verdictOf(summary: TreeSummary, served: string): Judgement | undefined {
   const secret: Judgement = { verdict: 'secret' };
   for (const s of summary.segments) if (holds(served, s, SEGMENT_SUBSTRING_FLOOR)) return secret;
@@ -260,37 +181,22 @@ function verdictOf(summary: TreeSummary, served: string): Judgement | undefined 
   if (summary.opaqueSource !== undefined) {
     return { verdict: 'unreadable', source: summary.opaqueSource };
   }
-  // A parent output can embed the child's in a longer one (`Fn::Join`).
   for (const u of summary.unverified) {
     if (holds(served, u, NAMED_LEAF_FLOOR)) return { verdict: 'unreadable' };
   }
   return undefined;
 }
 
-/**
- * An Output value as the resolver serves it: a scalar as its string, anything
- * else as JSON.
- */
 export function servedOutputValue(value: unknown): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return JSON.stringify(value);
 }
 
-/** The nested-stack row type whose child record holds the row's outputs. */
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
-/** A backstop on the nested and re-export walks, far past any real tree. */
 const MAX_NESTED_DEPTH = 32;
 
-/**
- * The stacks a record read across stacks (`imports` / `outputReads`): an
- * output can re-export another stack's value, secret included, which only
- * that stack's record names. A malformed entry is skipped; one whose stack
- * name is redacted (`outputReads[].sourceStack` persists as the mask or a
- * `{{resolve:` reference when secret-derived) is `redacted`, since the record
- * it names cannot be found.
- */
 function sourcesOf(state: unknown): ({ stackName: string; region: string } | 'redacted')[] {
   if (state === null || typeof state !== 'object') return [];
   const out: ({ stackName: string; region: string } | 'redacted')[] = [];
@@ -313,10 +219,8 @@ function sourcesOf(state: unknown): ({ stackName: string; region: string } | 're
   return out;
 }
 
-/** A record read: its state, no record at that key, or a read that failed. */
 type RecordRead = { state: unknown } | 'absent' | 'error';
 
-/** One record of a producer's tree, with how far from the producer it is. */
 interface TreeNode {
   stackName: string;
   region: string;
@@ -324,17 +228,6 @@ interface TreeNode {
   depth: number;
 }
 
-/**
- * Judges a value served from cdkd state, for the resolver
- * `buildCrossStackResolver` builds, against the PRODUCER it was read from:
- * that record, its nested-stack children (`<parent>~<id>`, the union a nested
- * tree's masking takes in `cdkd state show`), and the stacks it reads across
- * (`imports` / `outputReads`), transitively. Record READS are memoized, once
- * per resolver; each judgement walks the tree afresh from its producer with
- * one visited set, so a cycle (`outputReads` can cross-read) neither waits
- * on itself nor leaves a cut summary behind. One GET per child or source
- * record per run, whichever output was served, which a local command can pay.
- */
 export class ProducerSecretReader {
   private readonly reads = new Map<string, Promise<RecordRead>>();
   private readonly getState: (
@@ -352,7 +245,6 @@ export class ProducerSecretReader {
   public constructor(
     getState: (stackName: string, region: string) => Promise<{ state: unknown } | null | undefined>,
     debug: (message: string) => void,
-    /** The state records, for a re-export source's region case recovery. */
     listStacks?: () => Promise<readonly { stackName: string; region?: string | undefined }[]>
   ) {
     this.getState = getState;
@@ -361,12 +253,8 @@ export class ProducerSecretReader {
   }
 
   /**
-   * A re-export source's record. `outputReads[].sourceRegion` is persisted
-   * FOLDED when the template names a Region, while the record key keeps the
-   * deploy's spelling (`--region US-EAST-1`), so a miss at the exact key is
-   * retried at a case-variant record, both sides folded, as the loader's
-   * `Fn::GetStackOutput` and index-miss scan do. A case-variant record that
-   * still cannot be read, or a listing that fails, is `error` (fail closed).
+   * `outputReads[].sourceRegion` is persisted case-folded, but the record key keeps the deploy's
+   * spelling.
    */
   private async readSource(
     stackName: string,
@@ -397,15 +285,12 @@ export class ProducerSecretReader {
     let failed = false;
     for (const ref of variants) {
       const got = await this.read(stackName, ref.region!);
-      // The variant's own spelling: its nested children live under it.
       if (typeof got === 'object') return { state: got.state, region: ref.region! };
       if (got === 'error') failed = true;
     }
-    // Every variant gone since the listing: no record, as for no variant.
     return failed ? 'error' : 'absent';
   }
 
-  /** A record, read once per resolver. */
   private read(stackName: string, region: string): Promise<RecordRead> {
     const key = producerRecordKey(stackName, region);
     let read = this.reads.get(key);
@@ -430,13 +315,8 @@ export class ProducerSecretReader {
   }
 
   /**
-   * The summary of producer `stackName`'s tree, breadth first:
-   * - a nested child that is missing or unreadable leaves its row's recorded
-   *   outputs unverified;
-   * - a re-export source that is unreadable, redacted or past the depth bound
-   *   makes the tree `opaque` (fail closed); one with NO record is outside
-   *   cdkd (moved to CloudFormation by `cdkd export`, say) and is skipped, as
-   *   `--from-cfn-stack` values are.
+   * A source with no record is outside cdkd (e.g. after `cdkd export`): skip it. An unreadable one
+   * fails closed.
    */
   private async summarize(stackName: string, region: string, state: unknown): Promise<TreeSummary> {
     const summary = emptySummary();
@@ -444,8 +324,8 @@ export class ProducerSecretReader {
     let frontier: TreeNode[] = [{ stackName, region, state, depth: 0 }];
     while (frontier.length > 0) {
       const next: TreeNode[] = [];
-      // `visited` is tested and set before each await, so no record is
-      // walked twice and no walk waits on another.
+      // Test and set `visited` before each await, so cyclic reads never walk twice or wait on each
+      // other.
       const claim = (name: string, at: string): boolean => {
         const key = producerRecordKey(name, at);
         if (visited.has(key)) return false;
@@ -518,7 +398,6 @@ export class ProducerSecretReader {
     return summary;
   }
 
-  /** The verdict on `served`, read from producer `stackName`'s record `state`. */
   public async judge(
     stackName: string,
     region: string,
@@ -528,12 +407,6 @@ export class ProducerSecretReader {
     return verdictOf(await this.summarize(stackName, region, state), served);
   }
 
-  /**
-   * The verdict on `served`, an exports-index value for `exportName` published
-   * by `producerStack`: that record is read (the entry carries the value
-   * alone). An unreadable record is `unreadable`; a missing one, or one no
-   * longer exporting `served`, is `stale`.
-   */
   public async judgeIndexed(
     producerStack: string,
     producerRegion: string,
@@ -541,7 +414,6 @@ export class ProducerSecretReader {
     served: string
   ): Promise<Judgement | undefined> {
     const got = await this.read(producerStack, producerRegion);
-    // No record left at the key the index names: the entry outlived it.
     if (got === 'absent') return { verdict: 'stale' };
     if (got === 'error') return { verdict: 'unreadable' };
     const state = got.state;
@@ -558,7 +430,6 @@ export class ProducerSecretReader {
   }
 }
 
-/** Why the re-export source blocked the check, and what the operator can do. */
 function sourceRemedy(source: OpaqueSource, bare = false): string {
   if (source.reason === 'redacted') {
     return 'the producer re-exports from a stack whose name is recorded masked, so cdkd cannot find its state';
@@ -572,7 +443,6 @@ function sourceRemedy(source: OpaqueSource, bare = false): string {
   return `the producer re-exports from ${source.shown}, whose state cdkd could not read${remedy}`;
 }
 
-/** The argv refusal for a value with `judgement`. */
 export function producerSecretArgvReason(judgement: Judgement): string {
   const tail =
     'which cdkd will not put on the docker run command line; pass the value through Environment or Secrets instead';
@@ -592,7 +462,6 @@ export function producerSecretArgvReason(judgement: Judgement): string {
   return `resolved a cross-stack value whose producer stack's state cdkd could not read to check it for secrets, ${tail}`;
 }
 
-/** Why a `Secrets` `ValueFrom` resolving to a value with `judgement` is dropped. */
 export function producerSecretValueFromReason(judgement: Judgement): string {
   if (judgement.verdict === 'secret') {
     return 'ValueFrom resolved a cross-stack value holding a secret of the producer stack, rather than naming a Secrets Manager secret or an SSM parameter';

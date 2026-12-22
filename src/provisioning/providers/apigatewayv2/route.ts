@@ -25,12 +25,6 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import type { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 
-// ─── AWS::ApiGatewayV2::Route ─────────────────────────────────────
-/**
- * `createRoute()`'s pre-flight: every check it makes on the bag before any AWS
- * call. It makes no call, so a destroy-then-create replacement runs it BEFORE
- * deleting the old route (`refuseCreate`, go-to-k/cdkd#7627).
- */
 export function routeCreatePreflight(
   logicalId: string,
   resourceType: string,
@@ -153,9 +147,6 @@ export async function deleteRoute(
           cause
         )
     );
-    // The wrap names an AWS failure by its CLASS, which the delete classifiers
-    // read as "already deleted" on a `NotFound` needle: only the typed
-    // not-found above means this one is gone (go-to-k/cdkd#2319).
     throw error instanceof Error && error.name.includes('NotFound') ? markNotGone(thrown) : thrown;
   }
 }
@@ -185,30 +176,16 @@ export async function readRoute(
     if (resp.RouteKey !== undefined) result['RouteKey'] = resp.RouteKey;
     result['Target'] = resp.Target ?? '';
 
-    // Class 2 — AuthorizationType empty placeholder. AWS uses `'NONE'`
-    // (not `''`) as the no-auth sentinel; emitting `''` would have
-    // `cdkd drift --revert` push an AWS-rejected value back. Map the
-    // missing case to `'NONE'`, matching the AWS-documented default.
+    // AWS's no-auth value is `'NONE'`, not `''`.
     result['AuthorizationType'] = resp.AuthorizationType ?? 'NONE';
 
-    // Class 1 — AuthorizerId and AuthorizationScopes are meaningful
-    // only when AuthorizationType is not NONE. Emitting empty
-    // placeholders on a no-auth route would push AWS-rejected values
-    // back through `--revert`.
+    // Only when auth is on: empty placeholders on a no-auth route are rejected on `--revert`.
     if (resp.AuthorizationType && resp.AuthorizationType !== 'NONE') {
       result['AuthorizerId'] = resp.AuthorizerId ?? '';
       result['AuthorizationScopes'] = resp.AuthorizationScopes ? [...resp.AuthorizationScopes] : [];
     }
 
-    // OperationName is a free-form label valid on any route regardless
-    // of AuthorizationType. Emit-when-present so a route that never set
-    // it does not grow a phantom-drift key.
     if (resp.OperationName !== undefined) result['OperationName'] = resp.OperationName;
-    // Issue #609 backfill, same emit-when-present convention as above.
-    // `ApiKeyRequired` gets its AWS default (false) rather than being
-    // omitted: it is a boolean whose absence AWS reads as false, so the
-    // observed baseline always records it and `cdkd drift --revert` can
-    // restore it either way.
     result['ApiKeyRequired'] = resp.ApiKeyRequired ?? false;
     if (resp.ModelSelectionExpression !== undefined) {
       result['ModelSelectionExpression'] = resp.ModelSelectionExpression;
@@ -227,13 +204,6 @@ export async function readRoute(
   }
 }
 
-/**
- * `UpdateRoute` keys on `(ApiId, RouteId)`. Mutable fields cdkd
- * manages: `RouteKey` / `Target` / `AuthorizationType` /
- * `AuthorizerId` / `AuthorizationScopes` / `OperationName` /
- * `ApiKeyRequired` / `RequestModels` / `RequestParameters` /
- * `ModelSelectionExpression` / `RouteResponseSelectionExpression`.
- */
 export async function updateRoute(
   this: ApiGatewayV2Provider,
   logicalId: string,
@@ -269,10 +239,8 @@ export async function updateRoute(
   const input: UpdateRouteCommandInput = { ApiId: apiId, RouteId: physicalId };
   let changed = false;
 
-  // RouteKey is required (a route cannot exist without a key), so it is never
-  // removed. Target: CloudFormation KEEPS the live target when it is removed,
-  // alone or beside another change (real CloudFormation A/B, #1160), so
-  // removal sends nothing. Both pass through on change only.
+  // CloudFormation keeps the live `Target` when it is removed, so removal sends nothing.
+  // `RouteKey` is required and never removed.
   if (
     properties['RouteKey'] !== undefined &&
     properties['RouteKey'] !== previousProperties['RouteKey']
@@ -284,9 +252,6 @@ export async function updateRoute(
     input.Target = properties['Target'] as string;
     changed = true;
   }
-  // AuthorizationType: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['AuthorizationType'] !== undefined &&
     properties['AuthorizationType'] !== previousProperties['AuthorizationType']
@@ -294,9 +259,6 @@ export async function updateRoute(
     input.AuthorizationType = properties['AuthorizationType'] as AuthorizationType;
     changed = true;
   }
-  // AuthorizerId: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['AuthorizerId'] !== undefined &&
     properties['AuthorizerId'] !== previousProperties['AuthorizerId']
@@ -304,8 +266,7 @@ export async function updateRoute(
     input.AuthorizerId = properties['AuthorizerId'] as string;
     changed = true;
   }
-  // AuthorizationScopes: CloudFormation RESETS it on removal (real CloudFormation
-  // A/B, #5004), so cdkd keeps the reset: clears on [] when removed.
+  // CloudFormation resets removed `AuthorizationScopes`.
   {
     const r = this.clearableUpdate(
       properties['AuthorizationScopes'] as string[] | undefined,
@@ -317,9 +278,6 @@ export async function updateRoute(
       changed = true;
     }
   }
-  // OperationName: CloudFormation KEEPS the live value when it is removed (real
-  // CloudFormation A/B, #5004), so removal sends nothing — an omitted member
-  // means "unchanged" in this API. Pass through on change only.
   if (
     properties['OperationName'] !== undefined &&
     properties['OperationName'] !== previousProperties['OperationName']
@@ -327,12 +285,8 @@ export async function updateRoute(
     input.OperationName = properties['OperationName'] as string;
     changed = true;
   }
-  // ApiKeyRequired: CloudFormation KEEPS the live value when it is removed,
-  // alone or beside another change, and reads stay `true` for minutes (real
-  // CloudFormation A/B on a WebSocket route, #5548), so removal sends nothing
-  // and key enforcement stays on. `cdkd drift --revert` (`restoreFromAws`)
-  // reverts to its baseline instead, resetting to false when that baseline
-  // lacks the key.
+  // CloudFormation keeps a removed `ApiKeyRequired`, so key enforcement stays on; only a revert
+  // resets it.
   if (restoreFromAws) {
     const r = this.clearableUpdate(
       properties['ApiKeyRequired'] as boolean | undefined,
@@ -350,10 +304,7 @@ export async function updateRoute(
     input.ApiKeyRequired = properties['ApiKeyRequired'] as boolean;
     changed = true;
   }
-  // RequestModels merges on the AWS side. On a deploy CloudFormation KEEPS a key
-  // dropped from the template (real CloudFormation A/B, #5004), so a removed key
-  // (or the whole block) sends nothing and stays live. `cdkd drift --revert`
-  // (`restoreFromAws`) clears a dropped key with an empty-string value.
+  // CFn keeps dropped `RequestModels` keys; only a revert clears them, with an empty string.
   if (restoreFromAws) {
     const merged = this.mapWithRemovals(
       properties['RequestModels'],
@@ -369,11 +320,8 @@ export async function updateRoute(
     input.RequestModels = properties['RequestModels'] as Record<string, string>;
     changed = true;
   }
-  // RequestParameters here is Record<string, ParameterConstraints>, merged by
-  // UpdateRoute. On a deploy CloudFormation KEEPS a parameter dropped from the
-  // template (real CloudFormation A/B, #5004), so a dropped key stays live.
-  // `cdkd drift --revert` (`restoreFromAws`) removes it with the per-key
-  // DeleteRouteRequestParameter, applied after the update below.
+  // CFn keeps dropped parameters; only a revert deletes them, one DeleteRouteRequestParameter per
+  // key.
   if (
     restoreFromAws
       ? properties['RequestParameters'] !== undefined &&
@@ -391,10 +339,6 @@ export async function updateRoute(
   const droppedRequestParameterKeys = restoreFromAws
     ? this.droppedKeys(properties['RequestParameters'], previousProperties['RequestParameters'])
     : [];
-  // ModelSelectionExpression / RouteResponseSelectionExpression: CloudFormation
-  // KEEPS the live value when they are removed, alone or beside another change
-  // (real CloudFormation A/B on a WebSocket route, #1160), so removal sends
-  // nothing. Pass through on change only.
   if (
     properties['ModelSelectionExpression'] !== undefined &&
     properties['ModelSelectionExpression'] !== previousProperties['ModelSelectionExpression']
@@ -414,8 +358,6 @@ export async function updateRoute(
   }
 
   if (!changed) {
-    // The per-key parameter deletes are their own API calls, so a revert whose
-    // ONLY change is dropping one still has work to do here.
     if (droppedRequestParameterKeys.length > 0) {
       try {
         await this.deleteRouteRequestParameters(apiId, physicalId, droppedRequestParameterKeys);

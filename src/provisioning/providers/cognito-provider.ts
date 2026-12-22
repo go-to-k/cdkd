@@ -95,8 +95,8 @@ export {
   createTimeOnlyChanges,
 } from './cognito/shared.js';
 
-// The GetUserPoolMfaConfig keys (EnabledMfas, Email*/WebAuthn*) are left out: that
-// sub-read's not-found is swallowed, so the keys can silently drop.
+// GetUserPoolMfaConfig keys are left out: that sub-read swallows not-found, so they can silently
+// drop.
 const READBACK_KEYS: readonly string[] = [
   'AccountRecoverySetting',
   'AcrConfiguration',
@@ -128,42 +128,19 @@ const READBACK_KEYS: readonly string[] = [
   'VerificationMessageTemplate',
 ];
 
-/**
- * AWS Cognito User Pool Provider
- *
- * Implements resource provisioning for AWS::Cognito::UserPool using the Cognito SDK.
- * WHY: CreateUserPool is synchronous - the CC API adds unnecessary polling overhead
- * (1s->2s->4s->8s) for an operation that completes immediately.
- * This SDK provider eliminates that polling and returns instantly.
- */
 export class CognitoUserPoolProvider implements ResourceProvider {
   private cognitoClient?: CognitoIdentityProviderClient;
   private cognitoCreateClient?: CognitoIdentityProviderClient;
   private readonly providerRegion: string | undefined;
   logger: ConsoleLogger = getLogger().child('CognitoUserPoolProvider');
-  /**
-   * `region` pins the client instead of the ambient region: the Cloud Control
-   * `--remove-protection` delete hand-off (go-to-k/cdkd#8543) passes its OWN
-   * client's region, the one its recorded-region pre-flight vetted.
-   */
   constructor(options?: { region?: string }) {
     this.providerRegion = options?.region ?? ambientRegion();
   }
 
-  /** `--remove-protection` flips, keyed so a re-entered delete keeps them (#2204). */
   readonly protectionFlips = new ProtectionFlipRegistry();
   /**
-   * The pre-flip read of a pool whose flip went out as the settings-resetting
-   * bare write (#4066), keyed by the flip record so a re-entered attempt --
-   * which reads the already-reset pool -- cannot overwrite it. The
-   * compensation reads it to tell the user what the pool held.
-   *
-   * It is also the ONLY carrier of "the flip went out bare": `ambiguous: false`
-   * means the bare write landed (the settings WERE reset, so a bare re-enable
-   * loses nothing more); `ambiguous: true` means it got no clear answer.
-   * `echoedSince` marks a definite record after which an ECHO flip landed: the
-   * reset still happened and is still reported, but the pool may since hold
-   * settings again, so it no longer licenses a bare re-enable.
+   * ambiguous=false: the bare write landed and reset settings; true: no clear answer. echoedSince:
+   * an echo flip landed later, so no bare re-enable.
    */
   readonly preFlipPools = new WeakMap<
     ProtectionFlipRecord,
@@ -171,40 +148,12 @@ export class CognitoUserPoolProvider implements ResourceProvider {
   >();
 
   /**
-   * Flips whose flip-off went out WITHOUT the pool's `DEVELOPER` (SES)
-   * `EmailConfiguration` and landed or may have landed, resetting it to
-   * `COGNITO_DEFAULT` (#4149). If the delete then fails, the re-enable's
-   * fresh read settles it and a pool left LIVE without its SES sender is
-   * reported at ERROR, like a bare flip's reset. `definite`: the write
-   * landed, so the sender is reset already and a re-enable re-sent without it
-   * loses nothing more; `ambiguous`: it got no clear answer. A definite
-   * record is never downgraded, and a later flip-off that lands WITH the SES
-   * sender drops the record.
+   * SES sender reset by a flip-off: 'definite' landed, 'ambiguous' unknown. Never downgrade
+   * 'definite'.
    */
   readonly emailOmittedFlips = new WeakMap<ProtectionFlipRecord, 'definite' | 'ambiguous'>();
 
-  /**
-   * The failure wrap the create / update / delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDeniedException` names the
-   * caller's assumed-role ARN. AWS's own text goes to `debug` through the
-   * operation's `maskSecrets` (`mask`), and the wrap is stamped
-   * `markRedactedCause`, so the retry classifiers read the withheld text on the
-   * `cause` chain. An "already exists" is restated
-   * ({@link relayedNameCollision}), except from an auxiliary call's failure
-   * ({@link markAuxiliaryFailure}), where "it" would read as the pool. A
-   * non-`Error` throw is withheld the same way, unstamped: it has no chain to
-   * read. A cdkd-authored or transport error
-   * keeps its text, masked and stamped when the mask changed it
-   * (`wrapMaskedAwsError`), as the ASG wrap does. The delete checks
-   * `ResourceNotFoundException` by type before it wraps, so no "already gone"
-   * reading depends on AWS's wording.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
-   */
+  /** build must pass error as cause and be side-effect free: it runs twice. */
   wrapCaughtError(
     mask: MaskerFn | undefined,
     error: unknown,
@@ -251,15 +200,11 @@ export class CognitoUserPoolProvider implements ResourceProvider {
         'IssuerConfiguration',
         'DcrConfiguration',
         'AcrConfiguration',
-        // Routed through the SetUserPoolMfaConfig control-plane API
-        // (NOT CreateUserPool/UpdateUserPool) — see buildMfaConfigRequest.
         'EnabledMfas',
         'EmailAuthenticationMessage',
         'EmailAuthenticationSubject',
         'WebAuthnRelyingPartyID',
         'WebAuthnUserVerification',
-        // Issue #2064: reachable since `WebAuthnConfigurationType` gained
-        // `FactorConfiguration` (the SDK floor in package.json carries it).
         'WebAuthnFactorConfiguration',
       ]),
     ],
@@ -316,11 +261,6 @@ export class CognitoUserPoolProvider implements ResourceProvider {
     return this.cognitoClient;
   }
 
-  /**
-   * The client `CreateUserPool` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #2080). Separate so every other call
-   * keeps the full SDK retry.
-   */
   getCreateClient(): CognitoIdentityProviderClient {
     if (!this.cognitoCreateClient) {
       this.cognitoCreateClient = withoutServerErrorRetries(
@@ -337,7 +277,6 @@ export class CognitoUserPoolProvider implements ResourceProvider {
     return toSdkUserPoolPolicies.call(this, policies);
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -602,7 +541,6 @@ export class CognitoUserPoolProvider implements ResourceProvider {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return READBACK_KEYS;
   }

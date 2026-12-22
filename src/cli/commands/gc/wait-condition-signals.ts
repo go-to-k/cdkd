@@ -1,56 +1,6 @@
 /**
- * `cdkd gc`'s arm for orphaned wait condition signal objects
- * (go-to-k/cdkd#6699).
- *
- * An `AWS::CloudFormation::WaitConditionHandle` is a pre-signed PUT URL for one
- * key under `wait-condition-signals/` in the STATE bucket
- * (`src/provisioning/wait-condition-signal-store.ts`). Only the handle's own
- * `delete()` removes that key, so it is left behind for good when the handle's
- * record goes away without that delete: a deploy interrupted between the
- * handle's create and its state write, `cdkd state orphan` / `cdkd orphan` /
- * a rollback `--orphan` arm, or a failed best-effort delete. The prefix has no
- * lifecycle rule (the URL must stay writable while the handle exists).
- *
- * ## What is collected
- *
- * A key is a candidate only when ALL of these hold:
- *
- *  1. it is EXACTLY a minted signal key (`isSignalKey`: the prefix, an
- *     alphanumeric logical id, a UUID, `.json`). The prefix is shared with
- *     nothing cdkd writes today, but `--state-prefix` is free-form, so a stack
- *     deployed with `--state-prefix wait-condition-signals` would put its
- *     `state.json` here; the shape filter keeps that out of reach, exactly as
- *     the response-placeholder sweep's does;
- *  2. its `LastModified` is strictly older than the `--older-than` cutoff;
- *  3. NO handle in ANY state record references it ({@link collectSignalReferences}).
- *
- * ## Why the cutoff plus the lock guard is sufficient against a concurrent deploy
- *
- * The same two guards as the placeholder sweep, closing different windows:
- * gc refuses outright while any stack holds a lock, and every deploy that can
- * create a handle holds one for its whole duration. For a deploy that STARTS
- * after the lock scan, the cutoff covers it: a handle's create only SIGNS a URL
- * for a fresh `<logicalId>-<uuid>` key (it writes no object), so a key exists
- * only once someone PUTs a signal to that URL, and the URL lives at most 12
- * hours (`SIGNAL_URL_EXPIRES_IN_SECONDS`). A key whose current version is older
- * than the cutoff (default 30d) therefore belongs to a handle created more than
- * the cutoff ago, whose record any in-flight deploy wrote long before this run,
- * and a new handle can never mint an existing key. The objects are listed
- * BEFORE the state files are read, so a record written during the read is a
- * record of a key too young to be listed.
- *
- * The one move the cutoff does not cover is a record that leaves one state
- * file for another while the scan reads them. Every such move holds a lock, so
- * the locks are listed again after the scan, and gc refuses if any appeared.
- *
- * ## Rollback journals and retained records
- *
- * Rollback journals are not read, and gc reads them nowhere else: a journal's
- * records are of resources that are in state, in `orphans`, or already deleted
- * (whose key the handle's delete removed). A journal replay that re-creates a
- * handle signs a NEW key rather than reusing one. `retained.json` (a destroy's
- * kept resources, which outlive their record by design) IS read: a handle
- * kept with `DeletionPolicy: Retain` is the user's to delete, not gc's.
+ * List signal objects before reading state, and re-list locks after the scan: records can move
+ * between state files mid-read.
  */
 
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -66,23 +16,15 @@ import { STATE_KEY_MAX_CODE_POINTS } from '../state-file-keys.js';
 
 export const WAIT_CONDITION_HANDLE_TYPE = 'AWS::CloudFormation::WaitConditionHandle';
 
-/** How many keys are removed at once; each removal is several S3 calls. */
 export const SIGNAL_DELETE_CONCURRENCY = 8;
 
-/** One orphaned signal object in the STATE bucket. */
 export interface WaitConditionSignalCandidate {
   key: string;
   size: number;
   lastModified: Date;
 }
 
-/**
- * The listing prefix, refused unless it is one plain segment plus `/`. An
- * empty or `/`-only value would list the whole bucket, and a multi-segment one
- * is not the producer's layout. The shape filter would still keep state files
- * out, but a guard that only holds because a second guard does is one edit
- * from a whole-bucket delete.
- */
+/** An empty or `/`-only prefix would list the whole bucket. */
 export function signalSweepPrefix(prefix: string = WAIT_CONDITION_SIGNAL_PREFIX): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(prefix)) {
     throw new CdkdError(
@@ -94,11 +36,6 @@ export function signalSweepPrefix(prefix: string = WAIT_CONDITION_SIGNAL_PREFIX)
   return `${prefix}/`;
 }
 
-/**
- * Keys under the prefix that are minted-shaped and older than the cutoff:
- * steps 1 and 2 of the module rule. Step 3 needs the state scan, which the
- * caller runs only when this returns something or the asset arm needs it.
- */
 export async function listAgedSignalObjects(
   stateBackend: Pick<S3StateBackend, 'listRawObjects'>,
   cutoffMs: number,
@@ -122,7 +59,6 @@ export async function listAgedSignalObjects(
   return aged;
 }
 
-/** Any minted signal key appearing anywhere in a string, decoded or not. */
 const EMBEDDED_SIGNAL_KEY = new RegExp(
   `${WAIT_CONDITION_SIGNAL_PREFIX}/[A-Za-z0-9]{1,255}-` +
     `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json`,
@@ -130,12 +66,8 @@ const EMBEDDED_SIGNAL_KEY = new RegExp(
 );
 
 /**
- * Add every key a handle's `physicalId` references. `classifyHandleUrl` against
- * the state bucket is the primary reading (what the handle's own delete uses).
- * Any minted-shaped key appearing ANYWHERE in the id is added as well: a URL
- * spelled in a form the classifier does not recognise (another endpoint shape)
- * still keeps its key. That can only over-keep, since a UUID-bearing key a
- * handle names is never another handle's.
+ * Also keep any key embedded anywhere in the id: a URL form the classifier misses must still
+ * protect its key.
  */
 function addHandleReferences(physicalId: string, bucket: string, refs: Set<string>): void {
   const verdict = classifyHandleUrl(physicalId, bucket);
@@ -155,10 +87,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/**
- * Visit one resource record. A record that is not an object, or a handle whose
- * `physicalId` is not a string, cannot be read for its key: that is malformed.
- */
 function visitResource(
   record: unknown,
   where: string,
@@ -166,8 +94,7 @@ function visitResource(
   refs: Set<string>
 ): string | undefined {
   if (!isRecord(record)) return `${where} is not an object`;
-  // A wait condition still in state whose handle record was orphaned keeps
-  // its signals: its `Handle` (the URL) is a reference too. Keep-only.
+  // A WaitCondition's Handle counts too: the handle's own record may have been orphaned.
   if (record['resourceType'] === 'AWS::CloudFormation::WaitCondition') {
     const props = record['properties'];
     const handle = isRecord(props) ? props['Handle'] : undefined;
@@ -181,13 +108,6 @@ function visitResource(
   return undefined;
 }
 
-/**
- * Collect the signal keys one parsed `state.json` references, from `resources`,
- * `orphans[].state` and `supersededResources[].state` (a nested child's record
- * is a `state.json` of its own, listed like any other). Returns why the
- * document is malformed, or `undefined`: a container that cannot be walked may
- * hide a handle, so the caller aborts rather than guessing.
- */
 export function collectSignalReferences(
   parsed: unknown,
   bucket: string,
@@ -215,7 +135,6 @@ export function collectSignalReferences(
   return undefined;
 }
 
-/** The same, for a `retained.json` body's `resources` list. */
 export function collectRetainedSignalReferences(
   parsed: unknown,
   bucket: string,
@@ -231,12 +150,6 @@ export function collectRetainedSignalReferences(
   return undefined;
 }
 
-/**
- * Remove each candidate with all its versions and delete markers, at most
- * {@link SIGNAL_DELETE_CONCURRENCY} at a time. Every candidate is attempted;
- * the failures are then reported together as `GC_DELETE_FAILED`, with the
- * FAILURE count (not the attempted one), as the other arms do.
- */
 export async function deleteWaitConditionSignalCandidates(
   candidates: readonly WaitConditionSignalCandidate[],
   remove: (key: string) => Promise<void>,

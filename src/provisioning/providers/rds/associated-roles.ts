@@ -25,16 +25,7 @@ import {
 } from '../db-associated-roles.js';
 import type { RDSProvider } from '../rds-provider.js';
 
-/**
- * go-to-k/cdkd#5639 / #5640: the template's `AssociatedRoles`, refused
- * before any call when malformed. Its gap to the record is what gets
- * DETACHED, so a malformed list never reads as empty, on an update replayed
- * from state too (`.claude/rules/provider-aws-response-reads.md`, the list
- * rule). A DB instance's entry needs a `FeatureName`: its schema requires
- * one, and AddRoleToDBInstance cannot be sent without it. Only a rollback's
- * re-create, which detaches nothing, warns and attaches none instead
- * (`'skipped'`).
- */
+/** A malformed list must never read as empty: whatever it lacks against the record gets detached. */
 export function desiredAssociatedRoles(
   this: RDSProvider,
   properties: Record<string, unknown>,
@@ -67,26 +58,6 @@ export function desiredAssociatedRoles(
   return 'skipped';
 }
 
-/**
- * go-to-k/cdkd#5639 / #5640: attach the `desired` roles `previous` lacks and
- * detach the `previous` ones `desired` dropped, removals first, as
- * CloudFormation's handlers do (`updateAssociatedRoles`). RDS takes neither
- * call while the cluster or instance is busy, so they wait for `available`
- * first, under `--no-wait` too, and a call refused as busy waits it out and
- * is resent (#5194's rule). The live list is read once `available`, and the
- * plan drops what AWS already holds or no longer holds
- * (`planAssociatedRoleChanges`); a Describe answering no resource changes
- * nothing. CloudFormation's handlers stabilize each call once the Describe
- * lists the attached association, whatever its `Status` (`PENDING`
- * included: `isAssociatedRoleAttached` /
- * `isDBInstanceRoleAdditionStabilized` match the role and feature only), or
- * no longer lists the detached one; so does the wait here, which
- * `--no-wait` skips. CloudFormation's instance removal predicate
- * (`isDBInstanceRoleRemovalStabilized`) matches the RoleArn alone; cdkd
- * matches the role and the feature, so the same role kept for another
- * feature does not hold the wait open. A detach is marked attempted too, for
- * `associatedRolesNamed`.
- */
 export async function applyAssociatedRoles(
   this: RDSProvider,
   target: 'cluster' | 'instance',
@@ -100,8 +71,8 @@ export async function applyAssociatedRoles(
   const candidates = planAssociatedRoleChanges(desired, previous);
   if (candidates.toAdd.length === 0 && candidates.toRemove.length === 0) return;
   const label = target === 'cluster' ? 'RDS DBCluster' : 'RDS DBInstance';
-  // Bounded by the resource deadline, which does not cancel this operation:
-  // a wait that outlives it would attach after the engine gave up.
+  // The resource deadline does not cancel this operation; an unbounded wait would attach after the
+  // engine gave up.
   const waitBudgetMs = Math.min(1_800_000, enclosingDeadlineRemainingMs() - 30_000);
   if (waitBudgetMs <= 0) {
     throw new Error(
@@ -147,11 +118,7 @@ export async function applyAssociatedRoles(
       remainingMs: enclosingDeadlineRemainingMs(),
     });
   for (const role of toRemove) {
-    // A detach is an attempt too, so `associatedRolesNamed` never reads a
-    // role this run detached as detached outside cdkd. Marked BEFORE the
-    // call, unlike an attach (#5498): a detach AWS applied can still throw
-    // (a lost response, a replay's not-found), and the mark only matters
-    // for a role AWS no longer lists, so a detach that did nothing is inert.
+    // Mark before the call, unlike an attach: an applied detach can still throw.
     marks?.markAttempted?.('AssociatedRoles', [associatedRoleKey(role)]);
     await whenAvailable(() =>
       target === 'cluster'

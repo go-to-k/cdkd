@@ -35,7 +35,7 @@ export function freshObservedCapture(this: DeployEngine): ObservedCapture {
     resolver: this.resolver,
     providerRegistry: this.providerRegistry,
     printingSecretsFor: (logicalId) => printingSecretsFor(this.secretsRun, logicalId),
-    // Live: replaced mid-run by the schema-upgrade backfill (deploy-flow.ts).
+    // Getter: replaced mid-run by the schema-upgrade backfill.
     fingerprintNoEchoValues: () => this.secretsRun.fingerprintNoEchoValues,
     provenanceCapture: () => this.provenanceCapture,
   });
@@ -54,20 +54,19 @@ export function rebaseline(
     stackRegion: this.stackRegion,
     logger: this.logger,
     baseline: resources,
-    // Read at merge time: `secretsRun` is replaced per deploy.
+    // Read lazily: secretsRun is replaced per deploy.
     resolvedSecretsOf: (logicalId) => this.secretsRun.perResourceSecrets.get(logicalId),
-    // Read at heal time: bound and captured after this rebaseline.
+    // Read lazily: bound and captured after this rebaseline.
     namingSecrets: () => stateNamingSecrets(this.secretsRun),
     pinnedToCcApi: (stackName, logicalId) => isPinnedToCcApi(this.options, stackName, logicalId),
   });
-  // go-to-k/cdkd#6940: per deploy, beside the healer that reads after it.
   this.deferredReadiness = new DeferredReadinessRun({
     logger: this.logger,
     region: this.stackRegion,
     budget: (resourceType, operation) => resourceDeadlineBudget(this, resourceType, operation),
     interrupted: () => this.interrupted,
     interruptCause: () => this.interruptCause,
-    // Read at wait time: `secretsRun` is replaced per deploy.
+    // Read lazily: secretsRun is replaced per deploy.
     mask: (logicalId, text) => maskForResource(this.secretsRun, logicalId, text),
   });
   return this.attributeHealer;

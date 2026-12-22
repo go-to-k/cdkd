@@ -13,99 +13,51 @@ import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { halfTimeoutWaitCapMs } from './resource-timeout-registry.js';
 
 /**
- * go-to-k/cdkd#7936: an IAM role's delete waits until Lambda has removed the
- * network interfaces of the event source mappings this process deleted under
- * that role.
- *
- * Lambda creates a VPC mapping's interface under the function's execution
- * role (`RequesterId` `<role id>:eni-provisioning-session`) and removes it
- * after the mapping is deleted, but only while that role still exists. For a
- * self-managed Kafka mapping the interface goes with the mapping, which the
- * mapping's delete already waits for (#7934). For MSK it is released minutes
- * LATER (measured us-west-2: the mapping gone at +25 s, the interface `in-use`
- * until ~+3.5 min): a role deleted in between strands the interface
- * `available` for good, in whatever security group it sits, a cluster's
- * outside the stack included, where nothing of the stack's ever cleans it.
- * CloudFormation's delete of the same template leaves nothing.
- *
- * The wait lives in the ROLE's delete, the one step that strands the
- * interface: a mapping removed while its role stays (a template update, a
- * role outside the stack) costs nothing, and the interfaces are judged by
- * the role id step 0 of the role's delete already read. The IAM role
- * provider serves every stack, so the wait is gated on this registry: a role
- * no deleted mapping named makes no extra call. Registered only for the kinds
- * that can place interfaces in a VPC ({@link KIND_HAS_VPC_INTERFACES}).
+ * An MSK mapping's ENI is released minutes after the mapping is gone; deleting the role first
+ * strands it forever, so the role delete waits.
  */
 
-/**
- * Whether a mapping of the kind can own interfaces Lambda creates in a VPC.
- * A `Record` over every kind: a kind added to the classifier fails the build
- * until it is decided here. `unknown` registers: an unread kind waits, as
- * CloudFormation's slower delete effectively does.
- */
 export const KIND_HAS_VPC_INTERFACES: Readonly<Record<EventSourceKind, boolean>> = {
-  // Lambda polls these from its own fleet; no interface in the user's VPC.
   sqs: false,
   kinesis: false,
   dynamodb: false,
-  // MSK (the cluster's subnets / groups) and self-managed Kafka
-  // (`VPC_SUBNET` / `VPC_SECURITY_GROUP`).
   kafka: true,
-  // Amazon MQ: the broker's VPC (unmeasured: `CreateBroker` refuses this
-  // account's credentials; registered because it CAN have interfaces).
   mq: true,
-  // DocumentDB: the cluster's VPC.
   documentdb: true,
   unknown: true,
 };
 
 /**
- * Region -> logical ids of the mappings this process deleted there. Keyed by
- * REGION, not by the function's role: an interface carries the role id that
- * was current when Lambda created it, so a deploy that replaces the role and
- * removes the mapping leaves the interfaces under the OLD role, which a key
- * read from the function at the mapping's delete would miss. Every role
- * deleted afterwards in the region checks the interfaces under its own role
- * id instead: one listing, and a wait only when one is there.
+ * Keyed by region, not role: an ENI carries the role id current at its creation, which a replaced
+ * role no longer matches.
  */
 const pending = new Map<string, Set<string>>();
 
-/** Record that `mapping` (a logical id, for the messages) is being deleted in `region`. */
 export function noteMappingDelete(region: string, mapping: string): void {
   const set = pending.get(region) ?? new Set<string>();
   set.add(mapping);
   pending.set(region, set);
 }
 
-/** Whether any mapping delete was recorded (no client touched otherwise). */
 export function hasPendingMappings(): boolean {
   return pending.size > 0;
 }
 
-/** The mappings deleted in `region`. No API call: the common role delete stops here. */
 export function pendingMappingsInRegion(region: string): string[] {
   return [...(pending.get(region) ?? [])];
 }
 
-/** Tests only. */
 export function resetPendingMappings(): void {
   pending.clear();
   regionalClients.clear();
 }
 
-/** The regions a mapping delete was recorded in. */
 export function pendingMappingRegions(): string[] {
   return [...pending.keys()];
 }
 
-/** EC2 clients for regions other than the run's own, one per region. */
 const regionalClients = new Map<string, EC2Client>();
 
-/**
- * An EC2 client for `region`: the run's own client when it is in that
- * region, else one built for it (an IAM role is global; a mapping using it
- * can sit in any region).
- */
 async function ec2ClientFor(region: string): Promise<EC2Client> {
   const own = getAwsClients().ec2;
   const ownRegion = await own.config.region().catch(() => undefined);
@@ -118,17 +70,13 @@ async function ec2ClientFor(region: string): Promise<EC2Client> {
   return client;
 }
 
-/** How often, and how long, the role's delete waits for the interfaces. */
 export const ROLE_ENI_POLL_INTERVAL_MS = 10_000;
 /**
- * Measured release after the mapping is gone: ~3.5 min (MSK Serverless,
- * us-west-2, 2026-12-09). The cap leaves room above it and stays under the
- * default 30-minute resource deadline; an explicit `--resource-timeout` lowers
- * it to half (waitForGoneAfterDelete).
+ * MSK releases ENIs ~3.5 min after the mapping is gone; keep the cap above that and under the
+ * 30-minute resource deadline.
  */
 export const ROLE_ENI_MAX_WAIT_MS = 10 * 60_000;
 
-/** The `RequesterId` Lambda's provisioning session gives a mapping's interface under `roleId`. */
 export function mappingEniRequesterId(roleId: string): string {
   return `${roleId}:eni-provisioning-session`;
 }
@@ -140,11 +88,6 @@ function isAuthorizationError(error: unknown): boolean {
   );
 }
 
-/**
- * The role's mapping interfaces still present: `undefined` when none, else a
- * short listing (`eni-... in-use in sg-...`) the wait logs and, at its cap,
- * warns with. The requester is re-checked on each listed interface.
- */
 async function describeRoleMappingEnis(
   ec2: EC2Client,
   roleId: string,
@@ -164,9 +107,6 @@ async function describeRoleMappingEnis(
         })
       );
     } catch (error) {
-      // A caller without ec2:DescribeNetworkInterfaces: every role deleted in
-      // such a run would otherwise warn, though none may have an interface.
-      // Debug, and the role's delete goes on as before #7936.
       if (isAuthorizationError(error)) {
         logger.debug(
           safeMsg`DescribeNetworkInterfaces refused (${describeAwsFailure(error).summary}); not waiting for event source mapping interfaces`
@@ -190,20 +130,8 @@ async function describeRoleMappingEnis(
 }
 
 /**
- * Before a role is stripped and deleted: when this process deleted an event
- * source mapping in the region, wait (bounded) until Lambda has removed every
- * interface its provisioning session made under the role.
- *
- * Every interface under the role is waited for, not only the deleted
- * mapping's: the role's delete strands whichever is left, and the requester
- * names the role, not the mapping. A mapping of the same role this run does
- * NOT delete keeps its interfaces `in-use`; the wait then stops at its cap and
- * warns naming each interface, and the role is deleted as CloudFormation
- * deletes it. The cap and an unreadable listing warn and return: the role's
- * delete is never failed by them. An interrupt (Ctrl-C) throws instead: the
- * role stays, with its record, so Lambda can still remove the interfaces and
- * a re-run deletes it; going on would strand them right after the user
- * stopped the run.
+ * An interrupt must throw, keeping the role so Lambda can still remove the ENIs; the cap or an
+ * unreadable listing only warns.
  */
 async function waitInRegion(opts: {
   ec2: EC2Client;
@@ -220,8 +148,6 @@ async function waitInRegion(opts: {
   const mappings = pendingMappingsInRegion(opts.region);
   if (mappings.length === 0) return;
   const what = `Network interfaces of event source mapping(s) ${mappings.join(', ')} under IAM role ${opts.logicalId}`;
-  // Per wait (providers serve concurrent resources): seen by the helper's own
-  // watch too, which warns and returns; this one turns that into a throw.
   const watch = startInterruptWatch(`${what} wait`);
   try {
     await waitForGoneAfterDelete({
@@ -250,13 +176,6 @@ async function waitInRegion(opts: {
   }
 }
 
-/**
- * {@link waitInRegion} for every region a mapping delete was recorded in,
- * each with that region's EC2 client: an IAM role is global, so a role this
- * stack deletes can be the execution role of a mapping another region's
- * stack deleted in the same run. The regions share one budget (the cap, or
- * half of an explicit `--resource-timeout`). Nothing recorded: no call.
- */
 export async function waitForRoleMappingEnis(opts: {
   roleId: string;
   logicalId: string;

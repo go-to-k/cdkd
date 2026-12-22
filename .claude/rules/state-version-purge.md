@@ -15,7 +15,7 @@ it; every other delete keeps it.
 
 **S3 never replicates a delete naming a `VersionId`**: with CRR or SRR the
 purge is SOURCE-ONLY, which `s3-replication-purge-gap.ts` reports
-([#2447](https://github.com/go-to-k/cdkd/issues/2447)); its JSDoc argues each:
+([#2447](https://github.com/go-to-k/cdkd/issues/2447)):
 
 1. **Scoped to keys a BODY was really removed for, or could not be settled.**
    Only `resp.Versions` entries count — a noncurrent DELETE MARKER never does,

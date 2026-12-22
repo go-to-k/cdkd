@@ -3,17 +3,8 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { UpdateContext } from '../../../types/resource.js';
 
 /**
- * go-to-k/cdkd#7538: removing `Runtime` from a function whose `Code` is an
- * inline `ZipFile` fails on CloudFormation before any change ("Using the
- * ZipFile attribute requires a runtime to be specified", real CloudFormation
- * A/B, us-east-1, 2026-12-03; the function kept its runtime). `UpdateFunctionConfiguration`
- * treats the omitted member as "no change", so cdkd would keep the live
- * runtime and report success. The template path refuses it before any call.
- *
- * With S3 code CloudFormation keeps the runtime (same A/B: `UPDATE_COMPLETE`,
- * runtime unchanged), as the omitted member does here, so that shape passes.
- * A state replay (`replayingState`) or `drift --revert`
- * (`desiredFromAwsReadback`) cannot edit its bag and keeps the live runtime.
+ * CloudFormation refuses removing Runtime with inline ZipFile code but keeps it with S3 code;
+ * replays and drift revert cannot edit the bag.
  */
 export function refuseInlineCodeRuntimeRemoval(
   logicalId: string,

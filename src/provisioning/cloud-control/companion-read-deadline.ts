@@ -1,9 +1,4 @@
-/**
- * go-to-k/cdkd#8557: runs a delete-companion read under a deadline, aborting
- * its pending calls when the deadline passes or the read ends. A read made
- * after the delete (a cross-region listing) must not hang the destroy: the
- * SDK clients set no socket timeout of their own.
- */
+/** SDK clients set no socket timeout, so post-delete reads need a deadline or destroy can hang. */
 export async function withReadDeadline<T>(
   read: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number

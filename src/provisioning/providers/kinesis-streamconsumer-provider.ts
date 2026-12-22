@@ -54,20 +54,10 @@ import {
 import { markCreatedBeforeFailure } from '../auxiliary-failure.js';
 import { reportCreatedResource } from '../created-resource-sink.js';
 
-/**
- * Poll cadence and cap for the post-delete gone-wait (issue #7420). The
- * DELETING window measured 3-4 s (us-east-1), so the cap is headroom, well
- * under the 30-min per-resource deadline.
- */
 const CONSUMER_DELETE_POLL_INTERVAL_MS = 1_000;
 const CONSUMER_DELETE_MAX_WAIT_MS = 5 * 60 * 1000;
 
-/**
- * The stream ARN and consumer name a consumer ARN carries
- * (`<stream ARN>/consumer/<ConsumerName>:<creation timestamp>`), or
- * `undefined` for any other shape. The LAST marker: a consumer name cannot
- * hold a `/`, while a stream may itself be named `consumer`.
- */
+/** Split at the LAST `/consumer/` marker: a stream may itself be named `consumer`. */
 function consumerArnParts(
   consumerArn: string
 ): { streamArn: string; consumerName: string } | undefined {
@@ -80,33 +70,6 @@ function consumerArnParts(
   return { streamArn: consumerArn.slice(0, at), consumerName: rest.slice(0, colon) };
 }
 
-/**
- * SDK Provider for AWS::Kinesis::StreamConsumer.
- *
- * The CC API fallback covered basic CRUD for this type, but per
- * `feedback_dedicated_provider_over_special_case.md` consistent
- * coverage is achieved via dedicated SDK providers — not CC-API
- * special-cases.
- *
- * StreamConsumer is **immutable**: both `ConsumerName` and `StreamARN`
- * lock at registration. Any property change triggers replacement; the
- * provider's `update()` therefore throws `ResourceUpdateNotSupportedError`
- * (the deploy engine's replacement-detection layer handles real changes
- * by issuing DELETE + CREATE).
- *
- * Tags are mutable via the generic `TagResource` / `UntagResource` /
- * `ListTagsForResource` APIs (which accept any Kinesis resource ARN
- * including a consumer ARN). They are surfaced in `readCurrentState`
- * with the always-emit `[]` placeholder pattern (PR #145) so the v3
- * `observedProperties` baseline catches console-side tag additions on a
- * previously-untagged consumer. The CFn schema for
- * `AWS::Kinesis::StreamConsumer` does not currently model `Tags` as a
- * top-level property, but cdkd surfaces it defensively in case future
- * CFn schema revisions add it.
- *
- * physicalId for this provider is the consumer's `ConsumerARN`
- * (stable, AWS-assigned, returned by `RegisterStreamConsumer`).
- */
 export class KinesisStreamConsumerProvider implements ResourceProvider {
   private client: KinesisClient | undefined;
   private createClient: KinesisClient | undefined;
@@ -114,23 +77,8 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
   private logger = getLogger().child('KinesisStreamConsumerProvider');
 
   /**
-   * The failure wrap this provider's create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through the operation's
-   * masker, and the wrap is stamped `markRedactedCause`, so the retry
-   * classifiers read the withheld text on the `cause` chain. An "already
-   * exists" is restated ({@link relayedNameCollision}), so a create-first
-   * replacement still recognises the collision. A cdkd-authored or transport
-   * error keeps its text, masked, stamped only when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
-   * an AWS one, unstamped (it has no chain). A delete catch tests not-found
-   * before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * `build` runs twice, so it must be a side-effect-free constructor call, with `error` as
+   * `cause`.
    */
   private wrapCaughtError(
     mask: MaskerFn,
@@ -165,33 +113,14 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
   }
 
   /**
-   * The client `RegisterStreamConsumer` goes through: SDK retries on, except a 5xx
-   * (`withoutServerErrorRetries`, issue #4639). Separate so every other call
-   * keeps the full SDK retry; built in {@link getClient}'s step, so both
-   * capture the region and identity active at that ONE call.
-   *
-   * `RegisterStreamConsumer` carries no idempotency token, and a consumer name
-   * is unique per stream, so the SDK's own replay of a 5xx whose request had
-   * succeeded collides with what the first send made, and that "already
-   * exists" surfaced from the engine's FIRST attempt as a name somebody else
-   * holds. Refused here, the 5xx reaches the deploy engine's retry, which
-   * marks the create as possibly replayed (`withRetry`, #3978). Nothing is
-   * adopted on that collision: a name is not attribution
-   * (`docs/provider-rules.md`, "Adopt only on EXACT attribution").
+   * No 5xx SDK retry: `RegisterStreamConsumer` has no idempotency token, so a replay collides with
+   * its own successful send.
    */
   private getCreateClient(): KinesisClient {
     this.getClient();
     return this.createClient as KinesisClient;
   }
 
-  /**
-   * Register a Kinesis stream consumer.
-   *
-   * Polls `DescribeStreamConsumer` until ConsumerStatus flips from
-   * `CREATING` to `ACTIVE` (matches CFn behavior). 1s polling interval
-   * is faster than the CC API exponential backoff used to be.
-   */
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -201,18 +130,12 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /**
-   * `create()`'s pre-flight: every check it makes on the bag before any AWS
-   * call. It makes no call, so a destroy-then-create replacement runs it
-   * before deregistering the old consumer (`refuseCreate`, go-to-k/cdkd#7627).
-   */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     _context?: CreateContext
   ): { tagList: CfnTagEntry[]; consumerName: string; streamArn: string } {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const tagList = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
     const consumerName = properties['ConsumerName'] as string | undefined;
     const streamArn = properties['StreamARN'] as string | undefined;
@@ -270,7 +193,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
         );
       }
 
-      // Poll until ACTIVE.
       const consumerArn = consumer.ConsumerARN;
       createdArn = consumerArn;
       reportCreatedResource(logicalId, resourceType, consumerArn);
@@ -285,8 +207,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
           ConsumerName: consumer.ConsumerName,
           ConsumerStatus: consumer.ConsumerStatus,
           ConsumerCreationTimestamp: consumer.ConsumerCreationTimestamp?.toISOString() ?? undefined,
-          // CFn `Id` for StreamConsumer is the ConsumerARN (matches the
-          // CFn return-values doc).
           Id: consumerArn,
           StreamARN: streamArn,
         },
@@ -307,23 +227,11 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
                   error instanceof Error ? error : undefined
                 )
             );
-      // go-to-k/cdkd#4583: the consumer exists once RegisterStreamConsumer
-      // returned its ARN (the id delete() takes); name it for --revert-failed.
       if (createdArn) markCreatedBeforeFailure(thrown, logicalId, resourceType, createdArn);
       throw thrown;
     }
   }
 
-  /**
-   * Update is a no-op for the immutable `ConsumerName` / `StreamARN`
-   * fields (the deploy engine's replacement-detection layer triggers
-   * DELETE + CREATE for those changes). Tags ARE mutable via
-   * `TagResource` / `UntagResource` so the diff is applied here.
-   *
-   * If a non-Tags property changes, throw `ResourceUpdateNotSupportedError`
-   * — `cdkd drift --revert` will surface that to the user with the
-   * "use cdkd deploy --replace" suggestion.
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -332,13 +240,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
-    // The consumer ARN carries the consumer name and the stream ARN, either of
-    // which can be secret-derived. Paired with the RECORDED values
-    // (go-to-k/cdkd#4339): after a secret rotation the ARN names the
-    // PRE-rotation value, which this deploy's masker never resolved, and a
-    // previous side still spelling `{{resolve:` makes it a needle.
     const fromArn = consumerArnParts(physicalId);
     const { mask } = withDerivedNameMasks(
       this.logger,
@@ -358,12 +260,8 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
         mask
       );
     } catch (error) {
-      // Pass through every cdkd-typed error untouched: ResourceUpdateNotSupportedError
-      // is control flow the deploy engine matches BY CLASS, and an inner
-      // ProvisioningError already carries better context than a re-wrap.
       if (error instanceof CdkdError) throw error;
       const cause = error instanceof Error ? error : undefined;
-      // AWS echoes the consumer ARN.
       throw this.wrapCaughtError(
         mask,
         error,
@@ -387,17 +285,13 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     previousProperties: Record<string, unknown>,
     maskSecrets: MaskerFn | undefined
   ): Promise<ResourceUpdateResult> {
-    // Only Tags are mutable. Reject any non-Tags diff with
-    // ResourceUpdateNotSupportedError so the user gets a clear hint.
     const newConsumerName = properties['ConsumerName'];
     const oldConsumerName = previousProperties['ConsumerName'];
     const newStreamArn = properties['StreamARN'];
     const oldStreamArn = previousProperties['StreamARN'];
 
-    // A secret-derived value is recorded as its `{{resolve:...}}` reference
-    // and handed here resolved, which is no change: the consumer ARN carries
-    // both the stream ARN and the consumer name, and decides instead
-    // (go-to-k/cdkd#4275).
+    // Secret values are recorded as references but arrive resolved; the consumer ARN decides
+    // whether they changed.
     const fromArn = consumerArnParts(physicalId);
     const unchanged = async (
       key: string,
@@ -424,7 +318,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       );
     }
 
-    // Apply Tags diff via TagResource / UntagResource.
     await this.applyTagDiff(
       physicalId,
       resourceType,
@@ -434,9 +327,8 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       maskSecrets
     );
 
-    // Re-fetch attributes for the result. Left undefined when the read fails:
-    // a returned map REPLACES the record, so `{}` would erase every attribute
-    // create recorded (go-to-k/cdkd#7009).
+    // Leave undefined on a failed read: a returned map replaces the record, so `{}` erases
+    // create's attributes.
     let attrs: Record<string, unknown> | undefined;
     try {
       const resp = await this.getClient().send(
@@ -454,9 +346,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
         };
       }
     } catch (err) {
-      // Best-effort attribute refresh — do not fail the update path on
-      // a transient read error. Masked: the consumer ARN carries the consumer
-      // name, which can be secret-derived.
       this.logger.debug(
         maskerOrIdentity(maskSecrets)(
           `DescribeStreamConsumer(${physicalId}) failed: ${describeAwsFailure(err).detail}`
@@ -471,17 +360,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     };
   }
 
-  /**
-   * Deregister a Kinesis stream consumer.
-   *
-   * The consumer stays `DELETING` for 3-4 s after `DeregisterStreamConsumer`
-   * returns and keeps its NAME on the stream meanwhile: a register of that
-   * name is refused with the `already exists` text a live consumer gets.
-   * CloudFormation reports the delete complete only once it is gone, so
-   * cdkd waits too (issue #7420). `ResourceNotFoundException` is treated as
-   * idempotent success (subject to the standard region verification for
-   * delete idempotency).
-   */
+  /** A DELETING consumer still holds its name, so delete must wait until it is gone. */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -518,15 +397,13 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
             cause
           )
       );
-      // The wrap names an AWS failure by its CLASS, and the delete classifiers
-      // read `NotFoundException` in a message as "already deleted": only the
-      // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+      // Delete classifiers read `NotFoundException` in a message as already deleted; only the
+      // typed not-found means gone.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
     }
 
-    // Outside the try: with no `failedStatus` passed, the wait never throws.
     await waitForGoneAfterDelete({
       what: `Kinesis stream consumer ${physicalId}`,
       resourceType,
@@ -538,7 +415,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     this.logger.debug(`Successfully deregistered Kinesis stream consumer ${logicalId}`);
   }
 
-  /** The consumer's status for the gone-wait, or `undefined` once it is gone. */
   private async readConsumerStatusForDelete(consumerArn: string): Promise<string | undefined> {
     try {
       const response = await this.getClient().send(
@@ -557,7 +433,6 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     attributeName: string
   ): Promise<unknown> {
     if (attributeName === 'ConsumerARN' || attributeName === 'Id') {
-      // physicalId IS the ConsumerARN.
       return physicalId;
     }
     const resp = await this.getClient().send(
@@ -579,30 +454,10 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     }
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return STREAM_CONSUMER_READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current StreamConsumer configuration in CFn-property shape.
-   *
-   * Surfaces `ConsumerName` + `StreamARN` (the only user-controllable
-   * top-level CFn properties). AWS-managed read-only fields
-   * (`ConsumerARN`, `ConsumerCreationTimestamp`, `ConsumerStatus`) are
-   * omitted — they are not in `handledProperties` and surface only as
-   * `getAttribute` results.
-   *
-   * `Tags` are surfaced via `ListTagsForResource(ResourceARN=ConsumerARN)`
-   * with `aws:*` filtered out and the always-emit `[]` placeholder
-   * pattern (PR #145). The CFn schema for `AWS::Kinesis::StreamConsumer`
-   * does not currently model Tags as a top-level property, but cdkd
-   * surfaces it defensively so future schema revisions or custom
-   * property overrides can round-trip cleanly.
-   *
-   * Returns `RESOURCE_NOT_FOUND` when the consumer is gone
-   * (`ResourceNotFoundException`).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -626,11 +481,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     if (desc.ConsumerName !== undefined) result['ConsumerName'] = desc.ConsumerName;
     if (desc.StreamARN !== undefined) result['StreamARN'] = desc.StreamARN;
 
-    // Tags via ListTagsForResource(ResourceARN=consumerArn). Always-emit
-    // `[]` placeholder so a console-side tag add fires drift on the v3
-    // observed-properties baseline. A failed read throws rather than emitting
-    // that `[]` (go-to-k/cdkd#6759): "could not read" must not read as "has
-    // no tags", so the run reports the consumer not compared.
+    // A failed tag read must throw, not report `[]`.
     try {
       const tagsResp = await this.getClient().send(
         new ListTagsForResourceCommand({ ResourceARN: physicalId })
@@ -644,22 +495,12 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Apply a diff between old and new CFn-shape Tags arrays via Kinesis's
-   * generic `TagResource` (TagMap shape) / `UntagResource` (TagKeys list)
-   * APIs. Mirrors `KinesisStreamProvider.applyTagDiff`, except the
-   * Kinesis service splits the per-resource-type tag APIs vs the generic
-   * tag APIs — StreamConsumer uses the generic ones (which accept any
-   * Kinesis resource ARN). Both sides are read through `planTagDiff`
-   * (go-to-k/cdkd#3994): an unreadable record untags nothing.
-   */
   private async applyTagDiff(
     consumerArn: string,
     resourceType: string,
     logicalId: string,
     oldTagsRaw: unknown,
     newTagsRaw: unknown,
-    // The consumer ARN carries the consumer name, which can be secret-derived.
     maskSecrets?: MaskerFn
   ): Promise<void> {
     const mask = maskerOrIdentity(maskSecrets);
@@ -691,16 +532,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Poll DescribeStreamConsumer until the consumer reaches `ACTIVE`.
-   *
-   * Uses 1s polling intervals — consumer registration is typically
-   * sub-second, but AWS can take up to ~30s under load. Caps at 60
-   * attempts (1 minute total) which is bounded above by the per-resource
-   * `--resource-timeout` deadline.
-   */
   private async waitForConsumerActive(consumerArn: string, ownMaxAttempts = 60): Promise<void> {
-    // go-to-k/cdkd#8731: an explicit larger --resource-timeout raises it.
     const maxAttempts = sdkWaitPolls('AWS::Kinesis::StreamConsumer', ownMaxAttempts, 1000);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const resp = await this.getClient().send(
@@ -722,17 +554,9 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
   }
 }
 
-/**
- * Convert a CFn-shape Tags array to the Kinesis SDK TagMap shape
- * (`{ "<key>": "<value>" }`). Returns `undefined` when the input is
- * empty / missing so callers can skip the SDK Tags field entirely
- * (rather than passing an empty map that some AWS APIs treat as
- * "remove all").
- */
 function tagListToMap(tags: CfnTagEntry[]): Record<string, string> | undefined {
   if (tags.length === 0) return undefined;
   return Object.fromEntries(tags.map((t) => [t.Key, t.Value]));
 }
 
-/** go-to-k/cdkd#8234: top-level keys readCurrentState reports whenever set. */
 const STREAM_CONSUMER_READBACK_KEYS = ['ConsumerName', 'StreamARN', 'Tags'] as const;

@@ -1,23 +1,6 @@
 /**
- * go-to-k/cdkd#6705: the persistent CloudFormation "signal receiver" that lets
- * a cdkd stack honor `CreationPolicy` signals and serve `cfn-init` metadata.
- * Design and measurements: docs/design/6705-cloudformation-signal-receiver.md.
- *
- * `cfn-signal --resource` and `cfn-init` call CloudFormation's
- * `SignalResource` / `DescribeStackResource`, which only a CloudFormation stack
- * answers, and CDK grants the instance role those calls on `AWS::StackId`
- * alone. So a stack declaring such a resource keeps ONE receiver stack, named
- * exactly as the cdkd stack, for its whole lifetime, and cdkd resolves
- * `AWS::StackId` to the receiver's real ARN: CDK's grant then names it.
- *
- * Each deploy arms the resources it creates (or replaces) with a fresh
- * `WaitCondition` under the same logical id, in ONE `UpdateStack` before the
- * DAG runs (the stack stays `UPDATE_IN_PROGRESS` until they complete, so no
- * later update is possible mid-deploy), and keeps every other `cfn-init`
- * resource's metadata on a `WaitConditionHandle`.
- *
- * A stack holding the name that lacks the receiver tag AND description is
- * never touched; every refusal falls back to creating without waiting.
+ * The receiver stack is named exactly as the cdkd stack; never touch a same-named stack lacking
+ * both the receiver tag and description.
  */
 
 import {
@@ -43,32 +26,21 @@ export {
   type BootstrapCalls,
 } from './signal-receiver/bootstrap-calls.js';
 
-/** The tag that marks a stack as a cdkd signal receiver. */
 export const RECEIVER_TAG_KEY = 'cdkd:signal-receiver';
-/** The receiver's fixed description, checked together with the tag. */
 export const RECEIVER_DESCRIPTION =
   'cdkd signal receiver: answers cfn-signal / cfn-init for the cdkd stack of the same name (do not edit)';
 const ANCHOR_ID = 'CdkdSignalReceiverAnchor';
 
-/** CloudFormation's ceiling for a `ResourceSignal.Timeout`. */
 const MAX_SIGNAL_TIMEOUT_MS = 12 * 60 * 60 * 1000;
-/** CloudFormation's default `ResourceSignal.Timeout`. */
 const DEFAULT_SIGNAL_TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_INTERVAL_MS = 5000;
-/** CloudFormation's limit for an inline `TemplateBody`. */
 const MAX_TEMPLATE_BODY_BYTES = 51_200;
-/** How long a deploy waits for the receiver to settle or become ready. */
 const SETTLE_WAIT_MS = 10 * 60 * 1000;
 
 export interface SignalCandidate {
   count: number;
   timeoutMs: number;
   hasInitMetadata: boolean;
-  /**
-   * go-to-k/cdkd#6706: an `AutoScalingRollingUpdate` declaring
-   * `WaitOnResourceSignals`: its `PauseTime` (CloudFormation's default 5
-   * minutes when absent), the wait for the replaced instances' signals.
-   */
   rollingPauseMs?: number;
 }
 
@@ -78,7 +50,6 @@ export interface ReceiverLogger {
   debug(message: string): void;
 }
 
-/** An ISO 8601 duration as CloudFormation spells it (`PT15M`), in ms. */
 export function isoDurationMs(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value.trim());
@@ -86,11 +57,6 @@ export function isoDurationMs(value: unknown): number | undefined {
   return (Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0)) * 1000;
 }
 
-/**
- * What a template resource asks the receiver for: a `CreationPolicy`
- * `ResourceSignal` (count + timeout, `count: 0` when it declares none) and/or
- * `AWS::CloudFormation::Init` metadata. `undefined` when neither.
- */
 export function signalCandidateOf(resource: unknown): SignalCandidate | undefined {
   if (resource === null || typeof resource !== 'object') return undefined;
   const r = resource as { CreationPolicy?: unknown; Metadata?: unknown };
@@ -124,7 +90,6 @@ export function signalCandidateOf(resource: unknown): SignalCandidate | undefine
   return { count, timeoutMs, hasInitMetadata, ...rolling };
 }
 
-/** An `AutoScalingRollingUpdate` with `WaitOnResourceSignals`: its `PauseTime` in ms. */
 function rollingSignalPauseMs(resource: object): number | undefined {
   const policy = (resource as { UpdatePolicy?: unknown }).UpdatePolicy;
   if (policy === null || typeof policy !== 'object') return undefined;
@@ -133,7 +98,7 @@ function rollingSignalPauseMs(resource: object): number | undefined {
     replacing !== null && typeof replacing === 'object'
       ? (replacing as Record<string, unknown>)['WillReplace']
       : undefined;
-  // A replacing update takes precedence: the new group's CreationPolicy waits.
+  // A replacing update takes precedence: the new group's CreationPolicy does the waiting.
   if (willReplace === true || willReplace === 'true') return undefined;
   const rolling = (policy as Record<string, unknown>)['AutoScalingRollingUpdate'];
   if (rolling === null || typeof rolling !== 'object') return undefined;
@@ -143,25 +108,13 @@ function rollingSignalPauseMs(resource: object): number | undefined {
   return Math.min(pause ?? DEFAULT_SIGNAL_TIMEOUT_MS, MAX_SIGNAL_TIMEOUT_MS);
 }
 
-/** Every template resource asking the receiver for something. */
 export function signalCandidatesOf(template: CloudFormationTemplate): Map<string, SignalCandidate> {
   return signalPlanOf(template).candidates;
 }
 
 /**
- * The receiver's candidates, and the resources it cannot serve because a
- * `cfn-init` / `cfn-signal` naming them runs WITHOUT credentials (the AWS
- * CDK default, `initOptions.includeRole: false`): CloudFormation answers an
- * unsigned call only from an instance that is a resource of its own stack,
- * which no cdkd-made instance is (measured).
- *
- * FAIL SAFE: a wrongly armed resource waits until its `Timeout` and fails the
- * deploy, a wrongly unarmed one only keeps the warn-and-proceed behavior. So
- * a `ResourceSignal` resource is armed only when the template's user data
- * holds a SIGNED `cfn-signal --resource <it>` (or `aws cloudformation
- * signal-resource --logical-resource-id <it>`) and no unsigned call naming
- * it; a metadata-only resource only when a signed `cfn-init --resource <it>`
- * reads it.
+ * Fail safe: arm only for signed cfn-signal/cfn-init calls; unsigned ones are refused by
+ * CloudFormation and an armed waiter would time out.
  */
 export function signalPlanOf(template: CloudFormationTemplate): {
   candidates: Map<string, SignalCandidate>;
@@ -187,7 +140,6 @@ export function signalPlanOf(template: CloudFormationTemplate): {
   return { candidates, unsigned };
 }
 
-/** Whether a CloudFormation stack can carry this name (a nested child's cannot). */
 export function canReceiveFor(stackName: string): boolean {
   return /^[A-Za-z][A-Za-z0-9-]{0,127}$/.test(stackName);
 }
@@ -199,7 +151,6 @@ interface LiveStack {
   Tags?: { Key?: string | undefined; Value?: string | undefined }[] | undefined;
 }
 
-/** A cdkd receiver: its tag AND its description, never one alone. */
 export function isReceiver(stack: LiveStack): boolean {
   return (
     stack.Tags?.some((t) => t.Key === RECEIVER_TAG_KEY && t.Value === 'true') === true &&
@@ -209,12 +160,10 @@ export function isReceiver(stack: LiveStack): boolean {
 
 type TemplateResources = Record<string, Record<string, unknown>>;
 
-/** The receiver's template from its resources. */
 export function receiverTemplateBody(resources: TemplateResources): string {
   return JSON.stringify({ Description: RECEIVER_DESCRIPTION, Resources: resources });
 }
 
-/** A waiter: a fresh WaitCondition taking `count` signals, with metadata. */
 export function waiterResource(count: number, metadata: unknown): Record<string, unknown> {
   return {
     Type: 'AWS::CloudFormation::WaitCondition',
@@ -223,7 +172,6 @@ export function waiterResource(count: number, metadata: unknown): Record<string,
   };
 }
 
-/** A metadata holder: completes at once, serves `cfn-init`. */
 export function holderResource(metadata: unknown): Record<string, unknown> {
   return {
     Type: 'AWS::CloudFormation::WaitConditionHandle',
@@ -245,30 +193,14 @@ function noUpdates(error: unknown): boolean {
 
 const SETTLED = /(_COMPLETE|_FAILED)$/;
 
-/**
- * One deploy's view of the stack's receiver. `ensure()` finds, adopts or
- * creates it (before the diff, so `AWS::StackId` resolves to it); `arm()` sets
- * this deploy's waiters; `awaitSignals()` waits for one; `settle()` cancels a
- * leftover update at the deploy's end.
- */
 export class SignalReceiver {
   private stackId: string | undefined;
   private armed = new Set<string>();
-  /**
-   * The receiver's resources before this deploy changed them: what a
-   * failure restores (CloudFormation rolls a served resource's metadata back
-   * with the deploy, and so does cdkd's rollback).
-   */
   private prior: TemplateResources | undefined;
-  /** The resolved metadata each served resource was last sent with (to restore it). */
   private metadataById = new Map<string, unknown>();
-  /** Serializes the receiver updates this deploy's rolling updates make. */
   private rollingChain: Promise<unknown> = Promise.resolve();
-  /** go-to-k/cdkd#6706: the count each rolling-update waiter was armed with. */
   private armedCounts = new Map<string, number>();
-  /** Armed waiters whose signals arrived. */
   private finished = new Set<string>();
-  /** Every waiter `arm()` added, disarmed ones included. */
   private armedIds: string[] = [];
   private armedUpdate = false;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -293,7 +225,6 @@ export class SignalReceiver {
     this.now = clock.now ?? Date.now;
   }
 
-  /** The receiver's StackId once `ensure()` found or made it. */
   get receiverStackId(): string | undefined {
     return this.stackId;
   }
@@ -302,17 +233,13 @@ export class SignalReceiver {
     return this.candidates.get(logicalId);
   }
 
-  /** Whether this deploy armed a waiter for `logicalId`. */
   isArmed(logicalId: string): boolean {
     return this.armed.has(logicalId);
   }
 
   /**
-   * go-to-k/cdkd#6706: arm a rolling update's waiter for `count` signals,
-   * right before its Instance Refresh starts (never for an update that runs
-   * none). Only while the receiver is idle: one waiter of this deploy still
-   * pending holds it `UPDATE_IN_PROGRESS`, and that refresh then waits for no
-   * signal (warned). Never throws.
+   * Arm only while the receiver is idle (else it is UPDATE_IN_PROGRESS), right before the Instance
+   * Refresh. Never throws.
    */
   armRolling(logicalId: string, count: number): Promise<boolean> {
     const run = async (): Promise<boolean> => {
@@ -320,8 +247,6 @@ export class SignalReceiver {
       try {
         const client = this.client();
         let status = (await this.describe(client, this.stackId))?.StackStatus;
-        // This deploy's own metadata update (no waiter pending) settles in
-        // seconds: wait for it rather than refusing.
         if (
           status?.endsWith('_IN_PROGRESS') === true &&
           this.armedIds.every((id) => this.finished.has(id))
@@ -338,8 +263,8 @@ export class SignalReceiver {
         this.prior ??= current;
         const metadata = current[logicalId]?.['Metadata'] ?? this.metadataById.get(logicalId);
         if (current[logicalId] !== undefined) {
-          // A waiter or holder of the same logical id cannot become a fresh
-          // waiter in place: remove it first, in its own update.
+          // A waiter or metadata holder with the same logical id cannot become a fresh waiter in
+          // place: remove it in its own update first.
           const without = { ...current };
           delete without[logicalId];
           await this.update(client, { [ANCHOR_ID]: anchorResource(), ...without });
@@ -372,11 +297,6 @@ export class SignalReceiver {
     return next;
   }
 
-  /**
-   * go-to-k/cdkd#6706: a rolling update's FAILURE so far: the waiter failed
-   * (or the receiver's rollback removed it), with the signal's reason from the
-   * events since `since`. `undefined` while it still waits or completed.
-   */
   async failureOf(logicalId: string, since: number): Promise<string | undefined> {
     if (!this.armed.has(logicalId) || this.stackId === undefined) return undefined;
     const client = this.client();
@@ -399,13 +319,7 @@ export class SignalReceiver {
     return reason;
   }
 
-  /**
-   * go-to-k/cdkd#6706: a rolling update's wait failed. Before the provider
-   * fails the update (and cdkd's rollback launches instances on the restored
-   * configuration), put the group's pre-deploy metadata back on a holder:
-   * CloudFormation's rollback of the receiver left a template without it.
-   * An unfinished wait is cancelled first. Never throws.
-   */
+  /** Restore metadata BEFORE the update fails: cdkd's rollback launches instances that need it. */
   async restoreAfterFailure(logicalId: string): Promise<void> {
     if (this.stackId === undefined) return;
     try {
@@ -421,17 +335,10 @@ export class SignalReceiver {
     }
   }
 
-  /** An armed resource that was not created after all: no wait, cancelled at `settle()`. */
   disarm(logicalId: string): void {
     this.armed.delete(logicalId);
   }
 
-  /**
-   * Find the stack's receiver (by its recorded id, else by name), adopt one an
-   * earlier failed deploy made, or create it. Returns its StackId, or
-   * `undefined` when there is none to use (a foreign stack holds the name, or
-   * a CloudFormation call was refused). Never throws.
-   */
   async ensure(recordedStackId: string | undefined): Promise<string | undefined> {
     try {
       const client = this.client();
@@ -477,17 +384,9 @@ export class SignalReceiver {
     }
   }
 
-  /**
-   * Arm this deploy's waiters: `armIds` (the rows creating or replacing a
-   * resource with a `ResourceSignal`) get a fresh waiter, every other
-   * candidate keeps its metadata on a holder. `resolveMetadata` throws for a
-   * resource whose metadata cannot be sent; such an armed resource is not
-   * covered. Never throws; returns the ids armed.
-   */
   async arm(
     armIds: ReadonlySet<string>,
     resolveMetadata: (logicalId: string) => Promise<unknown>,
-    /** go-to-k/cdkd#6706: a rolling update's signal count (the instances it replaces). */
     counts: ReadonlyMap<string, number> = new Map()
   ): Promise<ReadonlySet<string>> {
     if (this.stackId === undefined) return new Set();
@@ -521,8 +420,7 @@ export class SignalReceiver {
               : holderResource(metadata);
         }
       }
-      // A waiter from an earlier deploy cannot take signals again: remove it
-      // first, in its own update.
+      // A used waiter cannot take signals again: remove it in its own update first.
       const rearm = [...toArm].filter((id) => current[id] !== undefined);
       if (rearm.length > 0) {
         const without = Object.fromEntries(
@@ -552,17 +450,10 @@ export class SignalReceiver {
     }
   }
 
-  /**
-   * Wait for `logicalId`'s signals: its waiter `CREATE_COMPLETE`. Throws on a
-   * FAILURE signal, on the policy's `Timeout` counted from `startedAt`, when
-   * the receiver rolls the waiter back, and when `stop()` says the deploy is
-   * stopping (a sibling failed, or Ctrl-C).
-   */
   async awaitSignals(
     logicalId: string,
     startedAt: number,
     stop: () => boolean,
-    /** go-to-k/cdkd#6706: a rolling update's own deadline, in place of the policy's `Timeout`. */
     deadlineOverride?: number
   ): Promise<void> {
     const candidate = this.candidates.get(logicalId);
@@ -604,9 +495,8 @@ export class SignalReceiver {
         status === 'GONE' ||
         status?.startsWith('DELETE') === true
       ) {
-        // A FAILURE signal fails the waiter and CloudFormation rolls the
-        // receiver's update back, which removes it: between two polls only
-        // its events still say why.
+        // A FAILURE signal rolls the waiter away, so between polls only the stack events still say
+        // why.
         reason ??= await this.failureReasonOf(client, logicalId, startedAt);
         throw new Error(
           reason !== undefined && /FAILURE signal/i.test(reason)
@@ -623,15 +513,10 @@ export class SignalReceiver {
     }
   }
 
-  /**
-   * The deploy's end: an update this deploy left in progress (a waiter never
-   * signalled) is cancelled, which takes this deploy's waiters back out.
-   * Never throws.
-   */
   async settle(): Promise<void> {
     if (!this.armedUpdate || this.stackId === undefined) return;
-    // Every waiter this deploy armed received its signals: CloudFormation
-    // completes the update itself; a cancel now would roll it back.
+    // Do not cancel once all signals arrived: CloudFormation completes the update itself and a
+    // cancel would roll it back.
     if (this.armedIds.every((id) => this.finished.has(id))) return;
     try {
       const client = this.client();
@@ -648,11 +533,6 @@ export class SignalReceiver {
     }
   }
 
-  /**
-   * After a cancel or a FAILURE signal rolled the receiver back to a template
-   * an earlier re-arm stripped, put each served resource's metadata back on a
-   * holder, so cfn-init on an instance launched later still finds it.
-   */
   private async restoreServed(client: CloudFormationClient): Promise<void> {
     if ((await this.awaitSettled(client)) === undefined) return;
     const current = await this.currentResources(client);
@@ -667,13 +547,7 @@ export class SignalReceiver {
     await this.awaitSettled(client);
   }
 
-  /**
-   * A receiver a killed deploy left waiting (`UPDATE_IN_PROGRESS`; its
-   * waiters time out only after 12 hours) is cancelled: this deploy holds the
-   * stack's lock, so no other deploy is using it. One stuck in
-   * `UPDATE_ROLLBACK_FAILED` continues its rollback. One whose creation failed
-   * (`ROLLBACK_COMPLETE`, unusable) is deleted and made again.
-   */
+  /** Cancelling a stale UPDATE_IN_PROGRESS is safe only because this deploy holds the stack lock. */
   private async recover(client: CloudFormationClient, status: string | undefined): Promise<void> {
     if (status === 'UPDATE_IN_PROGRESS') {
       this.logger.info(
@@ -723,7 +597,6 @@ export class SignalReceiver {
     }
   }
 
-  /** Wait until no operation runs on the receiver; its final status, or `undefined`. */
   private async awaitSettled(client: CloudFormationClient): Promise<string | undefined> {
     const deadline = this.now() + SETTLE_WAIT_MS;
     while (this.now() < deadline) {
@@ -750,7 +623,6 @@ export class SignalReceiver {
     return resources;
   }
 
-  /** `true` when CloudFormation took the update; `false` for "no updates". */
   private async update(
     client: CloudFormationClient,
     resources: TemplateResources
@@ -776,7 +648,6 @@ export class SignalReceiver {
     }
   }
 
-  /** The latest `CREATE_FAILED` reason the receiver's events give for `logicalId`. */
   private async failureReasonOf(
     client: CloudFormationClient,
     logicalId: string,
@@ -788,7 +659,6 @@ export class SignalReceiver {
         (e) =>
           e.LogicalResourceId === logicalId &&
           e.ResourceStatus === 'CREATE_FAILED' &&
-          // Not an earlier deploy's waiter under the same logical id.
           (e.Timestamp?.getTime() ?? 0) >= since
       )?.ResourceStatusReason;
     } catch {
@@ -796,7 +666,6 @@ export class SignalReceiver {
     }
   }
 
-  /** Wait until every armed waiter is `CREATE_IN_PROGRESS` (an instance's first call finds it). */
   private async awaitWaiting(
     client: CloudFormationClient,
     ids: ReadonlySet<string>
@@ -821,11 +690,6 @@ export class SignalReceiver {
   }
 }
 
-/**
- * Delete the receiver recorded for a stack being destroyed, orphaned or
- * exported. Only a stack carrying the receiver tag AND description, addressed
- * by its recorded id. Never throws; warns with the remedy.
- */
 export async function deleteSignalReceiver(
   client: CloudFormationClient,
   stackId: string,
@@ -836,8 +700,7 @@ export async function deleteSignalReceiver(
     const stack = out.Stacks?.[0];
     if (stack === undefined || stack.StackStatus === 'DELETE_COMPLETE') return;
     if (!isReceiver(stack)) return;
-    // A receiver a killed deploy left waiting refuses DeleteStack until its
-    // update is cancelled (its waiters time out only after 12 hours).
+    // DeleteStack is refused while UPDATE_IN_PROGRESS: cancel the update first.
     if (stack.StackStatus === 'UPDATE_IN_PROGRESS') {
       await client.send(new CancelUpdateStackCommand({ StackName: stackId }));
       const deadline = Date.now() + SETTLE_WAIT_MS;
@@ -861,12 +724,6 @@ export async function deleteSignalReceiver(
   }
 }
 
-/**
- * `cdkd export`, right before its IMPORT changeset takes the stack's name:
- * delete the stack's signal receiver holding it and wait until it is gone.
- * A no-op when the name is free or held by anything else (the export's own
- * pre-flight refused that). Throws when the delete does not finish.
- */
 export async function removeSignalReceiverNamed(
   client: CloudFormationClient,
   stackName: string,

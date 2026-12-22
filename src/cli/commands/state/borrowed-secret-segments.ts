@@ -9,7 +9,6 @@ import {
 import { displayStackName } from '../../../utils/display-safe.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction.js';
 
-/** The record reader `cdkd state` holds: a read-only `getState`. */
 export interface BorrowedSegmentsReader {
   getState(
     stackName: string,
@@ -18,14 +17,12 @@ export interface BorrowedSegmentsReader {
   ): Promise<{ state: StackState } | null>;
 }
 
-/** One record `cdkd state` prints. */
 export interface PrintedRecord {
   stackName: string;
   region: string;
   state: StackState;
 }
 
-/** Every string leaf of a record, walked with an explicit stack. */
 function stringLeavesOf(value: unknown): string[] {
   const out: string[] = [];
   const pending: unknown[] = [value];
@@ -38,7 +35,6 @@ function stringLeavesOf(value: unknown): string[] {
   return out;
 }
 
-/** The producers a record read across stacks (`imports` / `outputReads`). */
 function producersOf(state: unknown): { stackName: string; region: string }[] {
   if (state === null || typeof state !== 'object') return [];
   const out: { stackName: string; region: string }[] = [];
@@ -55,10 +51,8 @@ function producersOf(state: unknown): { stackName: string; region: string }[] {
         sourceAccountId?: unknown;
       };
       if (typeof sourceStack !== 'string' || typeof sourceRegion !== 'string') continue;
-      // Another account's record is not in this bucket: no read, no warning.
-      // (Cross-account reads are not recorded today; a future entry names it.)
+      // Another account's record is not in this bucket.
       if (sourceAccountId !== undefined) continue;
-      // A redacted producer name names no record to read.
       if (sourceStack === '' || sourceStack === SECRET_MASK || sourceStack.includes('{{resolve:')) {
         continue;
       }
@@ -68,26 +62,6 @@ function producersOf(state: unknown): { stackName: string; region: string }[] {
   return out;
 }
 
-/**
- * The secrets a printed record holds that only ANOTHER record names
- * (go-to-k/cdkd#7409), as display segments for `cdkd state show` /
- * `state resources`:
- *
- *  - a value read from a PRODUCER (`Fn::ImportValue` / `Fn::GetStackOutput`,
- *    listed in the record's `imports` / `outputReads`): the producer's
- *    {@link displaySecretSegmentsOfState}, its credential attributes included;
- *  - with `nestedRows`, an `Outputs.<Key>` of a nested row no deploy since
- *    #7409 judged, carrying one of the child's credentials, judged from the
- *    child's state (`--show-nested` prints the child, whose own segments cover
- *    it, so the tree passes `false`).
- *
- * Only a producer segment some string of the printed record holds is added,
- * as the diff side records only what a served value holds. Each record is
- * read once, read-only; a record names a bounded set of producers and rows. A
- * record that is absent (a destroyed producer, a child with no state) adds
- * nothing; a read that FAILS is warned about once, naming the stack, and the
- * values it would have masked print as recorded.
- */
 export async function borrowedSecretSegments(
   records: readonly PrintedRecord[],
   reader: BorrowedSegmentsReader,

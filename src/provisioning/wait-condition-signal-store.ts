@@ -1,19 +1,6 @@
 /**
- * The S3 side of `AWS::CloudFormation::WaitConditionHandle` /
- * `AWS::CloudFormation::WaitCondition` (go-to-k/cdkd#6694).
- *
- * Under CloudFormation a handle's physical id (its `Ref`) is a pre-signed S3
- * URL that `cfn-signal` / `curl -X PUT` posts a signal document to, and the
- * wait condition blocks until `Count` signals arrive. cdkd reproduces that with
- * its own state bucket: a handle is a pre-signed PUT URL for ONE key under
- * {@link WAIT_CONDITION_SIGNAL_PREFIX}, and the wait condition polls that key.
- * The state bucket is versioned, so every PUT is its own object VERSION and a
- * `Count > 1` wait reads each signal rather than only the last writer's.
- *
- * The URL is a bearer credential for PUTs to that one key: it is never logged
- * (`secret-physical-id.ts` masks it wherever the physical id is displayed). It
- * carries no `ExpectedBucketOwner` and no `Content-Type` in its signature, so
- * any HTTP client can PUT to it as it would to CloudFormation's URL.
+ * The handle URL is a bearer credential: never log it. The versioned bucket keeps every signal PUT
+ * as its own version.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -35,13 +22,11 @@ import { listSignalVersions } from './wait-condition-signal-versions.js';
 import { WAIT_CONDITION_SIGNAL_PREFIX } from '../state/state-prefix.js';
 
 /**
- * 12 hours: what CloudFormation signs its own handle URL for (measured,
- * `X-Amz-Expires=43199`), and the longest `Timeout` a wait condition takes.
- * Longer would only widen the window the bearer URL is usable (#6704).
+ * 12 hours matches CloudFormation; longer only widens the window in which the bearer URL is
+ * usable.
  */
 export const SIGNAL_URL_EXPIRES_IN_SECONDS = 12 * 60 * 60;
 
-/** A signal body larger than this is ignored: CloudFormation's own cap is far smaller. */
 export const MAX_SIGNAL_BYTES = 64 * 1024;
 
 export { LEGACY_HANDLE_ID_PREFIX } from './wait-condition-handle-id.js';
@@ -52,27 +37,15 @@ const SIGNAL_KEY = new RegExp(
   `^${WAIT_CONDITION_SIGNAL_PREFIX}/[A-Za-z0-9]{1,255}-${UUID}\\.json$`
 );
 
-/**
- * Whether `key` is EXACTLY a key {@link signalKeyFor} mints: under
- * {@link WAIT_CONDITION_SIGNAL_PREFIX}, an alphanumeric logical id, a UUID.
- * `cdkd gc`'s sweep (go-to-k/cdkd#6699) deletes only keys this accepts.
- */
+/** Deletion guard for `cdkd gc`: accept only keys `signalKeyFor` mints. */
 export function isSignalKey(key: string): boolean {
   return SIGNAL_KEY.test(key);
 }
 
-/** The one key a handle's URL writes to. Logical ids are alphanumeric. */
 export function signalKeyFor(logicalId: string): string {
   return `${WAIT_CONDITION_SIGNAL_PREFIX}/${logicalId}-${randomUUID()}.json`;
 }
 
-/**
- * What a handle URL addresses, as seen from the configured state bucket:
- * `ours` (a key this store minted in THIS bucket), `legacy` (a pre-#6694
- * placeholder id), or `foreign` (anything else — CloudFormation's own URL after
- * a `--migrate-from-cloudformation` import, another bucket, a hand-written
- * value). Only `ours` can be waited on.
- */
 export type HandleUrlVerdict =
   | { kind: 'ours'; key: string }
   | { kind: 'legacy' }
@@ -96,14 +69,12 @@ export function classifyHandleUrl(handle: string, bucket: string): HandleUrlVerd
     return { kind: 'foreign' };
   }
   if (!SIGNAL_KEY.test(key)) return { kind: 'foreign' };
-  // Path-style (`/<bucket>/<key>`) or virtual-hosted (`<bucket>.s3...`).
   const before = parsed.pathname.slice(0, at);
   const sameBucket =
     before === `/${bucket}` || (before === '' && parsed.hostname.startsWith(`${bucket}.`));
   return sameBucket ? { kind: 'ours', key } : { kind: 'foreign' };
 }
 
-/** One parsed signal document. */
 export interface WaitConditionSignal {
   status: 'SUCCESS' | 'FAILURE';
   uniqueId: string;
@@ -111,11 +82,7 @@ export interface WaitConditionSignal {
   reason: string;
 }
 
-/**
- * Parse a signal body, `undefined` when it is not one. The body is written by
- * whoever holds the URL, so it is untrusted: only the four documented fields
- * are read, each coerced to a string.
- */
+/** The body is untrusted (any URL holder writes it): read only the documented fields. */
 export function parseSignalBody(body: string): WaitConditionSignal | undefined {
   let doc: unknown;
   try {
@@ -137,17 +104,11 @@ export function parseSignalBody(body: string): WaitConditionSignal | undefined {
   };
 }
 
-/** Where a wait stands after reading every signal received so far. */
 export type SignalVerdict =
   | { state: 'pending'; successes: number }
   | { state: 'failed'; signal: WaitConditionSignal }
   | { state: 'succeeded'; data: Record<string, string> };
 
-/**
- * Fold signals, in ARRIVAL order, into a verdict. As CloudFormation does, the
- * wait ends at whichever comes first: a `FAILURE`, or the `Count`-th distinct
- * `UniqueId` signalling `SUCCESS` (a repeat of one id replaces its `Data`).
- */
 export function evaluateSignals(
   signals: readonly WaitConditionSignal[],
   count: number
@@ -162,14 +123,8 @@ export function evaluateSignals(
   return { state: 'pending', successes: data.size };
 }
 
-/**
- * The state bucket and a region-corrected client for it. One per
- * `ProviderRegistry`, configured by `setCustomResourceResponseBucket`, shared by
- * the handle and wait-condition providers.
- */
 export class WaitConditionSignalStore {
   private bucket: string | undefined;
-  /** Per base client: the clients are per stack scope (`getAwsClients()`). */
   private readonly clients = new WeakMap<S3Client, Promise<S3Client>>();
   private readonly logger = getLogger().child('WaitConditionSignalStore');
 
@@ -177,7 +132,6 @@ export class WaitConditionSignalStore {
     this.bucket = bucket;
   }
 
-  /** The configured bucket, or a throw naming why a handle cannot exist without one. */
   requireBucket(): string {
     if (this.bucket === undefined || this.bucket === '') {
       throw new Error(
@@ -204,12 +158,7 @@ export class WaitConditionSignalStore {
     return resolved;
   }
 
-  /**
-   * Issue a handle URL for a new key. `expiresAt` is when the URL stops
-   * working: 12 hours, or sooner when the signing credentials are temporary
-   * and expire first (SigV4 cannot outlive its session) — then
-   * `limitedByCredentials` is set.
-   */
+  /** A SigV4 URL cannot outlive temporary signing credentials. */
   async issueSignalUrl(
     logicalId: string
   ): Promise<{ url: string; key: string; expiresAt: Date; limitedByCredentials: boolean }> {
@@ -237,13 +186,6 @@ export class WaitConditionSignalStore {
     return { url, key, expiresAt, limitedByCredentials };
   }
 
-  /**
-   * Every signal received at `key` so far, in arrival order. `seen` caches
-   * each version's parse across polls (keyed by version id), so a poll GETs
-   * only what is new. More than `maxVersions` versions is a flood, not a set
-   * of signals: it throws a `WaitConditionSignalFlood` error rather than
-   * reading them all.
-   */
   async readSignals(
     key: string,
     seen: Map<string, WaitConditionSignal | null>,
@@ -291,7 +233,7 @@ export class WaitConditionSignalStore {
     const body = (await response.Body?.transformToString()) ?? '';
     const signal = parseSignalBody(body);
     if (signal === undefined) {
-      // The body's length only: it is whatever the URL holder sent.
+      // Log only the body's length: the content is whatever the URL holder sent.
       this.logger.warn(
         safeMsg`Ignoring a wait condition signal that is not a {"Status": "SUCCESS" | "FAILURE", ...} document (${body.length} bytes).`
       );
@@ -300,11 +242,6 @@ export class WaitConditionSignalStore {
     return signal;
   }
 
-  /**
-   * Remove the key and its signal versions. Best-effort: the objects hold
-   * only signal documents, and a failure leaves them for a later sweep rather
-   * than failing the handle's delete.
-   */
   async deleteSignals(key: string): Promise<void> {
     try {
       await this.removeSignalObjects(key);
@@ -317,13 +254,6 @@ export class WaitConditionSignalStore {
     }
   }
 
-  /**
-   * As {@link deleteSignals}, but a failure THROWS: `cdkd gc` (go-to-k/cdkd#6699)
-   * must report a key it could not remove rather than print success. A key
-   * that is not exactly a minted signal key is refused before any call, so no
-   * caller can point this at anything else in the state bucket. The
-   * noncurrent-version purge warns rather than throwing, as on every caller.
-   */
   async removeSignalObjects(key: string): Promise<void> {
     if (!isSignalKey(key)) {
       throw new Error('Refusing to delete a key that is not a wait condition signal key.');
@@ -335,8 +265,8 @@ export class WaitConditionSignalStore {
       new DeleteObjectCommand({ Bucket: bucket, Key: key, ...owner })
     );
     await purgeNoncurrentKeyVersions(client, bucket, [key], { requestFields: owner });
-    // On the versioned state bucket the delete left a marker; the prefix has
-    // no lifecycle rule, so remove it by its own version id too.
+    // The delete leaves a marker on the versioned bucket and no lifecycle rule covers it: delete
+    // it by version id.
     if (deleted.DeleteMarker === true && typeof deleted.VersionId === 'string') {
       await client.send(
         new DeleteObjectCommand({

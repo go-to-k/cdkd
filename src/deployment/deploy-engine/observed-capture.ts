@@ -1,12 +1,12 @@
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys } from './removal-shown-keys.js';
-import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js'; // #8554
-import { settleOwnWriteRead, type OwnWriteRead } from '../observed-capture-missed.js'; // #8569
+import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
+import { settleOwnWriteRead, type OwnWriteRead } from '../observed-capture-missed.js';
 import type { BuildResolverContextFn } from './resolver-context.js';
 import type { ProvenanceCapture } from './provenance-capture.js';
 import { readModelOmittedKeys, type OwnWriteSent } from './own-write-omissions.js';
 import { markUnappliedSentKeys } from './observed-capture-unapplied.js';
-import { installExpectedBaseline } from './observed-capture-expected.js'; // #8661
+import { installExpectedBaseline } from './observed-capture-expected.js';
 import {
   stampCcUnsetKeysAtCapture,
   stampProviderOf,
@@ -71,41 +71,19 @@ import {
 } from '../secret-redaction.js';
 
 /**
- * What an {@link ObservedCapture} reads from the deploy it serves.
- *
- * `fingerprintNoEchoValues` is a GETTER rather than a value: the
- * schema-upgrade backfill in `deploy-flow.ts` replaces it MID-run, after this
- * deploy's capture was built, and a captured `undefined` would leave a NoEcho
- * value unmasked in a capture-failure line. `provenanceCapture` is a getter
- * too, so the pair never depends on the order `deploy()` rebuilds them in.
- * Every other member here is set once in the constructor and never reassigned.
+ * `fingerprintNoEchoValues` and `provenanceCapture` are getters because deploy() reassigns both
+ * values mid-run; call them at use, never capture the result.
  */
 export interface ObservedCaptureDeps {
   logger: Pick<Logger, 'debug' | 'warn'>;
   options: Pick<DeployEngineOptions, 'captureObservedState' | 'dryRun'>;
   resolver: IntrinsicFunctionResolver;
   providerRegistry: ProviderRegistry;
-  /** `masking.ts`'s `printingSecretsFor` with the engine's live `secretsRun` bound. */
   printingSecretsFor: (logicalId: string) => RecordedSecretValues | undefined;
-  /** Live read of `SecretsRunState.fingerprintNoEchoValues` — reassigned per deploy. */
   fingerprintNoEchoValues: () => RecordedSecretValues | undefined;
-  /** Live read of `DeployEngine.provenanceCapture` — reassigned per deploy. */
   provenanceCapture: () => ProvenanceCapture;
 }
 
-/**
- * One engine's deploy-time `observedProperties` capture pipeline: the
- * fire-and-forget `provider.readCurrentState` calls kicked off after a
- * successful CREATE / UPDATE (or, once, by the schema-upgrade auto-refresh
- * and the masked-baseline re-capture) and their drain before the final
- * state save.
- *
- * Per-deploy state, rebuilt in `deploy()`'s per-run reset like
- * `AttributeHealer` / `ProvenanceCapture`: the task map is drained or cleared
- * by the end of every deploy, and a `recapturedBaselines` key is a result
- * object only that deploy's tasks create. ENGINE-instance state, never
- * module-global: one engine deploys one stack.
- */
 export class ObservedCapture {
   /**
    * In-flight `provider.readCurrentState` promises, drained at the end of
@@ -115,18 +93,10 @@ export class ObservedCapture {
    */
   readonly observedCaptureTasks: Map<string, Promise<Record<string, unknown> | undefined>> =
     new Map();
-  /** go-to-k/cdkd#8661: the deploy-start refresh's task per id with no baseline. */
   readonly refreshTasks = new Map<string, Promise<unknown>>();
 
-  /**
-   * go-to-k/cdkd#8171: per logical id whose pending capture is the read right
-   * after cdkd's own create / update, the top-level keys that write SENT and
-   * the record's earlier omissions. Only such a capture writes
-   * `ResourceState.ccReadModelOmittedKeys`.
-   */
   readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
 
-  /** go-to-k/cdkd#8569: each read right after an own write, and whether it missed. */
   readonly ownWriteReads = new Map<string, OwnWriteRead>();
 
   /**
@@ -149,20 +119,6 @@ export class ObservedCapture {
     this.deps = deps;
   }
 
-  /**
-   * Kick off `provider.readCurrentState` for a freshly-created/updated
-   * resource without blocking the deploy critical path. The promise
-   * lands in `observedCaptureTasks` keyed by `logicalId`; the deploy's
-   * success-path drain (`drainObservedCaptures`) awaits the full set
-   * and merges the resolved values into `ResourceState.observedProperties`
-   * before the final state save.
-   *
-   * Errors are swallowed at the Promise level — readCurrentState
-   * failing must not fail the deploy. The map entry resolves to
-   * `undefined` for failures and for providers without
-   * `readCurrentState`: "no observedProperties" at the merge step
-   * (drift falls back to comparing against `properties`).
-   */
   kickOffObservedCapture(
     provider: ResourceProvider,
     logicalId: string,
@@ -171,31 +127,21 @@ export class ObservedCapture {
     resolvedProps: Record<string, unknown>,
     context?: import('../../types/resource.js').ReadCurrentStateContext,
     secrets?: RecordedSecretValues,
-    /**
-     * go-to-k/cdkd#4043 / #2449: coordinates whose readback value is masked
-     * before it is installed, paired through `properties` (the deploy-start
-     * refresh of a record that holds `***` there and has no needle bag).
-     */
     maskAt?: { properties: Record<string, unknown>; coordinates: readonly NoEchoCoordinate[] },
-    /** go-to-k/cdkd#8171: what an own write sent; see {@link OwnWriteSent}. */
     ownWrite?: OwnWriteSent
   ): void {
     if (this.deps.options.captureObservedState !== true) return;
-    // A capture that cannot run still SUPERSEDES the deploy-start refresh task
-    // for this id (issue #3595 review): the record was just rebuilt, and a
-    // readback of what it replaced must not be installed over it.
+    // Delete before the `readCurrentState` check: a capture that cannot run still supersedes the
+    // deploy-start refresh task for this id.
     this.observedCaptureTasks.delete(logicalId);
     this.ownWriteCaptures.delete(logicalId);
     this.ownWriteReads.delete(logicalId);
     if (!provider.readCurrentState) return;
 
     const readCurrentState = provider.readCurrentState.bind(provider);
-    const missed = { value: false }; // #8569: found missing, or threw
+    const missed = { value: false };
     const read = (): Promise<Record<string, unknown> | undefined> =>
       readCurrentState(physicalId, logicalId, resourceType, resolvedProps, context).then(
-        // A resource AWS reports gone has no baseline to capture
-        // (go-to-k/cdkd#4283): the same "no observedProperties" a failed read
-        // leaves, never the sentinel installed as a property bag.
         (observed) =>
           observed === RESOURCE_NOT_FOUND
             ? ((missed.value = true), undefined)
@@ -209,26 +155,19 @@ export class ObservedCapture {
                 ),
         (err: unknown) => {
           missed.value = true;
-          // go-to-k/cdkd#4043 (review M6): masked with the resource's bag, its
-          // derived-name needles and the stack's `NoEcho` values, since the
-          // deploy-start refresh runs with NO bag and AWS may echo a value.
           const mask = createUnionSecretMasker([
             secrets,
             this.deps.printingSecretsFor(logicalId),
             this.deps.fingerprintNoEchoValues(),
           ]);
           this.deps.logger.debug(
-            // Each value masked BEFORE `safeMsg` flattens it (go-to-k/cdkd#2676).
             safeMsg`observedProperties capture for ${mask(logicalId)} (${mask(resourceType)}) failed: ${asIsMessage(mask(describeAwsFailure(err).detail))} — drift will fall back to template properties for this resource until the next successful deploy.`
           );
           return undefined;
         }
       );
-    // go-to-k/cdkd#4362: the readback runs AFTER the create / update call
-    // returned, so outside the scope that call bound. Bind the SAME bag again,
-    // around the whole chain: a promise reaction runs in the scope it was
-    // registered in, so the `catch` line above (AWS may echo a submitted,
-    // secret-derived name) is sink-masked too, not only the provider's own lines.
+    // The readback runs outside the create/update secret scope, so rebind it around the whole
+    // chain, `catch` included.
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
@@ -238,28 +177,10 @@ export class ObservedCapture {
       this.ownWriteReads.set(logicalId, { task: promise, missed });
   }
 
-  /**
-   * Wait for every in-flight `readCurrentState` promise from the
-   * deploy's success path, then merge each resolved snapshot into the
-   * matching `ResourceState.observedProperties`. After this runs the
-   * map is drained so a subsequent deploy starts fresh.
-   *
-   * Called from `doDeploy` right before the final `saveState`, never on the
-   * rollback / failure paths (partial state; the reads would slow the rollback).
-   * `previous` (the loaded records) names the undeclared keys another writer set
-   * since an in-place update's earlier capture (`undeclaredWrittenKeysOf`, #8255).
-   *
-   * Returns how many baselines it installed, so the no-change path saves only
-   * when one landed: a masked-baseline re-capture (issue #3595) that refuses
-   * resolves to `undefined` on every deploy for a position that stays
-   * uncertifiable, and must not rewrite an unchanged `state.json` each time.
-   */
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>
   ): Promise<number> {
-    // State schema v12: the one-time provenance capture lands in the same save,
-    // and counts toward it, so a no-change deploy persists what it captured.
     const captured = await this.deps.provenanceCapture().drainProvenanceCaptures(stateResources);
     if (this.observedCaptureTasks.size === 0) return captured;
     const entries = Array.from(this.observedCaptureTasks.entries());
@@ -285,37 +206,11 @@ export class ObservedCapture {
       if (recapturedFrom !== undefined && target?.observedProperties !== recapturedFrom) continue;
       if (target && observed !== undefined) {
         installed++;
-        // Issue #2516: the readback is THIS pass's own, taken from the
-        // resource it just wrote, so the object is marked same-generation
-        // before it is installed — the persist choke point walks this bag
-        // separately from `properties`, against today's template, and a mark
-        // on `properties` alone would leave the readback of an embedded 1-3
-        // character secret in plaintext. The mark is one half of the
-        // evidence: the arm also needs a resolved pair for the source token
-        // AND the readback's middle to EQUAL what that pair recorded. An
-        // UNCHANGED resource's auto-refresh has an empty map and no pair. A
-        // resource the diff called UPDATE and the re-check then skipped is
-        // refreshed with today's pair in its map — and there the re-check has
-        // just proven the stored record already holds the token at that leaf,
-        // so a readback carrying today's plaintext converges on the same
-        // answer rather than fabricating one.
-        // A COPY (PR 2753 review): the schema-upgrade auto-refresh hands
-        // `readCurrentState` the PREVIOUS generation's `properties`, which a
-        // provider returning it by identity would mark same-generation.
-        // Pinned from outside: `scrubResourceRecord` states the mark as the
-        // walk's same-generation claim (go-to-k/cdkd#5047).
-        // A masked-baseline re-capture (issue #3595) is installed UNMARKED: it
-        // is the previous baseline with some masks replaced by the record's own
-        // expressions, not a readback this pass took, so it must not claim the
-        // generation. The persist choke point then re-scrubs it with the
-        // readback rules, which add no mask to a bag holding no plaintext.
-        // NO TEST FENCES THIS: marked, it would take the fail-closed rules,
-        // which mask only an unpairable string that is neither a reference nor
-        // a recorded literal, and the re-capture's precondition refused those.
-        // Only the very task the own write queued: any later capture supersedes it.
+        // Mark a copy same-generation (a provider may return `properties` itself); never mark a
+        // masked re-capture.
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
-        const prior = sent?.inPlace === true ? previous[logicalId] : undefined; // #8255
+        const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
         const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
@@ -324,66 +219,30 @@ export class ObservedCapture {
           target.observedProperties =
             recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         }
-        // go-to-k/cdkd#8171: the keys cdkd sent that Cloud Control's model,
-        // read right after, lacked: the proof a read model omits a key; no
-        // other capture writes it (see `ResourceState.ccReadModelOmittedKeys`).
         if (
           sent !== undefined &&
           recapturedFrom === undefined &&
           target.provisionedBy === 'cc-api'
         ) {
           target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
-          stampRemovalShownKeys(target, prior, observed); // #8509: a removal the read still showed
+          stampRemovalShownKeys(target, prior, observed);
         }
-        // #8224 / #8234: the keys a fresh read lacked; a masked re-capture keeps its.
         if (recapturedFrom === undefined) {
           const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(target, undeclaredWrittenKeysOf(read, target, prior));
-          // #8610: a key the update sent that this read shows AWS never took.
           await markUnappliedSentKeys(this.deps.logger, route, logicalId, target, prior, observed);
         }
-        // NOTHING CLEARS `observedBaselineRefused` HERE (issue #2944): no marked
-        // record reaches this loop (the auto-refresh skips them; a post-write
-        // capture's record was REBUILT from the template, dropping the field):
-        // "a real CREATE / UPDATE clears the refusal". Two arms keep a record
-        // marked: an unverifiable-parameter refusal survives an IN-PLACE update,
-        // which takes no capture (#3462, `observedBaselineRefusalReason`), and
-        // the metadata-only update issues no provider call, so no baseline.
       }
     }
     return installed + captured;
   }
 
-  /**
-   * Kick off `provider.readCurrentState` for every resource in the
-   * loaded state that lacks `observedProperties` (e.g. state written
-   * by a pre-v3 binary, or a v3 record where a NO_CHANGE-skipped
-   * resource's baseline never landed). Calls go through
-   * `kickOffObservedCapture`, so they share the same fire-and-forget
-   * pipeline, error swallowing, and final-drain wiring that the
-   * post-CREATE / post-UPDATE captures use.
-   *
-   * The deploy critical path does NOT wait on these; the cost is
-   * bounded by `max(per-resource readCurrentState latency)` (typically
-   * ~200-300ms in practice) once at the end-of-deploy drain. Any
-   * resource that subsequently goes through CREATE / UPDATE in the
-   * same deploy will overwrite this entry via the `Map.set` keyed by
-   * `logicalId` (latest-wins) — so there's no double-write to state,
-   * just a wasted SDK call for the (rare) UPDATE / DELETE intersection.
-   *
-   * Resources whose provider lookup throws (e.g. unsupported type) or
-   * lacks `readCurrentState` are silently skipped — same policy as the
-   * manual `cdkd state refresh-observed` command.
-   */
   kickOffAutoRefreshObservedProperties(
     stateResources: Record<string, ResourceState>,
     crossStackReads: Pick<StackState, 'imports' | 'outputReads'>
   ): void {
     if (this.deps.options.captureObservedState !== true) return;
-    // Dry run does not fire this observed-state read (no AWS side-effect runs
-    // under it). The #1852 attribute heal is the one read a dry run CAN issue:
-    // it is read-only, fires only on a `Fn::GetAtt` miss, and persists nothing.
     if (this.deps.options.dryRun === true) return;
     let toRefresh = 0;
     let refused = 0;
@@ -391,41 +250,15 @@ export class ObservedCapture {
       logicalId: string;
       resource: ResourceState;
     }> = [];
-    // Issue #3595: records whose baseline holds a #2852 fail-closed mask. See
-    // `masked-baseline-recapture.ts` for what may change and what may not.
     const masked: Array<{ logicalId: string; resource: ResourceState }> = [];
     for (const [logicalId, resource] of Object.entries(stateResources)) {
-      // go-to-k/cdkd#3211: both reads below address AWS by the record's
-      // `physicalId`, so a record with none usable is not read at all: the
-      // value names no resource, and whatever a provider answered for it would
-      // become the record's drift baseline.
       if (!hasAddressablePhysicalId(resource)) continue;
       if (resource.observedProperties !== undefined) {
         if (isMaskedBaselineRecaptureCandidate(resource)) masked.push({ logicalId, resource });
         continue;
       }
-      // Schema v10+ (issue #2944). `observedProperties === undefined` is
-      // OVERLOADED: it means "never captured" for a pre-v3 record or a provider
-      // with no `readCurrentState` — where refilling is exactly this method's
-      // job — and it ALSO means "a `cdkd import` run REFUSED to capture one",
-      // where refilling is the leak. The two are indistinguishable from the
-      // field alone, which is why the refusal is recorded on the record; see
-      // `ResourceState.observedBaselineRefused`'s doc for why nothing else can
-      // carry it here.
-      //
-      // What makes the refill a leak rather than a wasted call: this site
-      // positions the readback against `resource.properties` (the 5th argument
-      // below), and after a refusal those can hold the WRONG-BRANCH LITERAL the
-      // import distrusted. A literal source leaf against a string readback
-      // PAIRS as an ordinary drifted literal, so `redactSecretsForState` has
-      // nothing to refuse on and the decrypted value is persisted.
-      //
-      // NOT cleared here. The clearing writer is a real CREATE / UPDATE, which
-      // resolved the resource from the template and whose own
-      // `kickOffObservedCapture` overwrites the baseline anyway (latest-wins on
-      // the `observedCaptureTasks` key) — so a deploy that actually changes the
-      // resource heals it, while a deploy that leaves it NO_CHANGE holds no
-      // more evidence than this site does.
+      // Never refill a refused baseline: `properties` may hold a distrusted literal, which would
+      // persist the decrypted secret.
       if (resource.observedBaselineRefused === true) {
         refused++;
         continue;
@@ -439,15 +272,6 @@ export class ObservedCapture {
     }
     if (candidates.length === 0 && masked.length === 0) return;
 
-    // Issue #323: at the v2→v3 schema-upgrade refresh path, state is
-    // fully loaded from the previous deploy — sibling AWS::IAM::Policy
-    // resources are all present. Pass a cross-resource context so IAM
-    // providers can filter inline policies managed via sibling
-    // resources, otherwise observed.Policies would record the
-    // sibling-managed entries and the next `cdkd drift` would fire
-    // false drift (filtered AWS-current = []) until `cdkd drift
-    // --accept` runs. Build the siblings map once and clone-minus-self
-    // per resource to avoid an O(N²) walk.
     const allSiblings: Record<
       string,
       { resourceType: string; properties: Record<string, unknown> }
@@ -460,33 +284,6 @@ export class ObservedCapture {
     }
 
     for (const { logicalId, resource } of candidates) {
-      // Skip-list / unsupported types: the routing lookup throws — silently
-      // skip (mirrors `cdkd state refresh-observed`'s policy: best-effort,
-      // no failure on a state record we cannot resolve).
-      //
-      // Routed on the RECORD's `provisionedBy`, not by type alone (issue
-      // #2608's sibling site, found by that fix's sweep). Unlike the UPDATE
-      // capture, this site has no routing DECISION to bind to — the record is
-      // all there is — so it re-derives, and that is not an identity for a
-      // `STICKY_CC_MIGRATION_EXEMPT` type: one stamped `cc-api` can
-      // deliberately land on its SDK provider. Accepted here rather than
-      // papered over, and the reason is now per MODE (issue #2719):
-      //   - `'cc-broken'` (`AWS::Scheduler::Schedule`): the SDK provider IS the
-      //     correct reader — the exemption exists because CC cannot address the
-      //     resource — and both layers store the same physicalId.
-      //   - `'sdk-coverage'` (`AWS::SNS::Topic`): this site passes NO property
-      //     bags, so the flip predicate's no-properties gate refuses, and the
-      //     re-derivation stays on Cloud Control. That is load-bearing rather
-      //     than incidental: the capture must read through the layer that
-      //     WROTE the resource, and this deploy has not flipped it yet.
-      // Either way the re-derivation lands on the right provider.
-      //
-      // Audited: the sticky arm returns BEFORE `isSupportedResourceType`, so a
-      // `cc-api` record of a type CC no longer supports reads through CC and
-      // fails, swallowed (no baseline either way). The legacy `getProvider`
-      // passes no recorded layer, so an auto-routed `cc-api` record (#614) was
-      // read through the SDK provider: a layer state does not name, phantom
-      // drift (#1591). A pre-v7 record (no layer) takes the type-only route.
       let provider: ResourceProvider;
       try {
         provider = this.deps.providerRegistry.getProviderFor({
@@ -499,13 +296,8 @@ export class ObservedCapture {
       if (!provider.readCurrentState) continue;
       const siblings = { ...allSiblings };
       delete siblings[logicalId];
-      // go-to-k/cdkd#4043 / #2449 (review SECURITY 4): this read has NO needle
-      // bag, and a `***` source leaf positions nothing in the persist walk, so a
-      // value the record holds only as the mask (a reader of a custom
-      // resource's `NoEcho` attribute, whose producer did not run; a pre-v11
-      // record names no coordinate) would be installed in the clear. Every
-      // whole-`***` leaf of `properties`, and every coordinate the record marks,
-      // is masked in the readback before it is installed.
+      // This read has no needle bag: mask every `***` and recorded NoEcho coordinate, or plaintext
+      // gets persisted.
       const recordProperties = resource.properties ?? {};
       const maskCoordinates = [
         ...maskedLeafCoordinatesOf(recordProperties),
@@ -534,11 +326,6 @@ export class ObservedCapture {
       );
     }
 
-    // The CONSUMER's cross-region evidence for the re-capture's resolution. Read
-    // only when a masked record needs it, and a record list that cannot be read
-    // (a hand-edited `imports` element) skips the re-capture rather than
-    // resolving without the evidence: an absent list would verdict every
-    // region-less reference `local`.
     let producerRegions: readonly string[] = [];
     if (masked.length > 0) {
       try {
@@ -553,7 +340,6 @@ export class ObservedCapture {
     for (const { logicalId, resource } of masked) {
       let provider: ResourceProvider;
       try {
-        // Routed on the record's `provisionedBy`, as the loop above is.
         provider = this.deps.providerRegistry.getProviderFor({
           resourceType: resource.resourceType,
           provisionedBy: resource.provisionedBy,
@@ -571,19 +357,8 @@ export class ObservedCapture {
   }
 
   /**
-   * Re-capture ONE record's fail-closed-masked baseline (issue #3595).
-   *
-   * Resolves the record's own `properties` references into a map of its own —
-   * never into `perResourceSecrets`: a populated entry there would move the
-   * persist choke point's observed walk off the fail-closed rules for this
-   * record. Then reads the resource back and hands both to
-   * `recaptureMaskedBaseline`, which changes masked positions only. Every
-   * refusal (a reference that does not resolve, a readback that fails, a
-   * baseline the fresh readback does not reproduce) resolves the task to
-   * `undefined`, which leaves the old baseline in place.
-   *
-   * Fire-and-forget like every other capture: drained before the final save,
-   * latest-wins against a later CREATE / UPDATE capture of the same id.
+   * Resolve into a private map, never `perResourceSecrets`: that would take the persist walk off
+   * its fail-closed rules.
    */
   kickOffMaskedBaselineRecapture(
     provider: ResourceProvider,
@@ -601,25 +376,18 @@ export class ObservedCapture {
         resolveDynamicReferences(
           this.deps.resolver,
           token,
-          // The CONSUMER's cross-region evidence rides it, so a region-less
-          // reference this stack may have read from another region refuses
-          // (`ambiguous`) instead of resolving against a same-named secret here.
           persistedTokenResolverContext(own, producerRegions)
         )
       );
       if (secrets === undefined || secrets.size === 0) {
-        // The CLASS only: never a reference, a value or an error's text.
         this.deps.logger.debug(
           safeMsg`Masked observed baseline of ${logicalId} kept: its recorded references did not all resolve to distinct values.`
         );
         return undefined;
       }
-      // The readback can carry the plaintext just resolved, so it runs inside
-      // that bag's sink scope, like the post-write capture (#4362).
       const readback = await withCurrentResourceSecrets(secrets, () =>
         readCurrentState(resource.physicalId, logicalId, resource.resourceType, properties, context)
       );
-      // A resource AWS reports gone keeps its masked baseline (go-to-k/cdkd#4283).
       if (readback === undefined || readback === RESOURCE_NOT_FOUND) return undefined;
       const recaptured = recaptureMaskedBaseline({ previous, readback, properties, secrets });
       if (recaptured === undefined) {
@@ -642,25 +410,7 @@ export class ObservedCapture {
   }
 }
 
-/**
- * go-to-k/cdkd#6343: after a successful deploy's drain, drop from each
- * resource's `observedProperties` the IAM list members a sibling wrote onto it
- * before the deploy and stopped writing in it (`membersSiblingsStoppedWriting`
- * says which, and why the sibling's RECORDED write is the evidence). Runs after
- * the drain so a baseline captured THIS deploy is covered too: a principal's
- * CREATE capture races its sibling's attach, and the sibling may drop it in a
- * later deploy that leaves the principal NO_CHANGE.
- *
- * In memory, over the two record maps, with no AWS call. Each changed record
- * is REPLACED in `next` (never mutated: an unchanged record is shared with the
- * loaded state). The new bag carries the redaction marks of the one it
- * replaces (`carryRedactionMarks`): it holds a subset of that bag's leaves,
- * unchanged (the drain marks every readback it installs). `replacementRun`
- * names the replacements whose old resource may survive (kept, deferred,
- * skipped, unconfirmed), and `template` supplies the `DeletionPolicy` /
- * `UpdateReplacePolicy` a record lacks: those stopped writing nothing.
- * Returns how many records changed.
- */
+/** Replace changed records, never mutate them: unchanged ones are shared with the loaded state. */
 export function pruneMembersSiblingsStoppedWriting(
   previous: Readonly<Record<string, ResourceState>>,
   next: Record<string, ResourceState>,
@@ -700,8 +450,6 @@ export function pruneMembersSiblingsStoppedWriting(
     };
     changed++;
   }
-  // go-to-k/cdkd#6420: the same for a security group's inline rules a removed
-  // or replaced standalone `SecurityGroupIngress` / `SecurityGroupEgress` wrote.
   for (const [logicalId, stopped] of sgRulesSiblingsStoppedWriting(
     previous,
     next,
@@ -719,9 +467,6 @@ export function pruneMembersSiblingsStoppedWriting(
     };
     changed++;
   }
-  // go-to-k/cdkd#6610: and every `sibling-owned-members.ts` row (a topic's
-  // standalone subscription, a cluster's capacity provider association, a
-  // principal's standalone inline policy).
   for (const [logicalId, stopped] of tableMembersSiblingsStoppedWriting(
     previous,
     next,
@@ -742,11 +487,6 @@ export function pruneMembersSiblingsStoppedWriting(
   return changed;
 }
 
-/**
- * {@link pruneMembersSiblingsStoppedWriting} at a state save: best-effort, so a
- * failure leaves the baselines as they were and never stands in the way of the
- * save it precedes. The debug line names the cause CLASS only.
- */
 export function pruneStoppedSiblingMembersBestEffort(
   logger: Pick<Logger, 'debug'>,
   ...args: Parameters<typeof pruneMembersSiblingsStoppedWriting>
@@ -761,60 +501,18 @@ export function pruneStoppedSiblingMembersBestEffort(
   }
 }
 
-/** The standalone inline policy type naming a principal of each kind, and its field. */
 const STANDALONE_SIBLING: Record<'Roles' | 'Users' | 'Groups', { type: string; field: string }> = {
   Roles: { type: 'AWS::IAM::RolePolicy', field: 'RoleName' },
   Users: { type: 'AWS::IAM::UserPolicy', field: 'UserName' },
   Groups: { type: 'AWS::IAM::GroupPolicy', field: 'GroupName' },
 };
 
-/** What {@link buildObservedCaptureSiblings} reads from the deploy it serves. */
 export interface ObservedCaptureSiblingsDeps {
   options: Pick<DeployEngineOptions, 'captureObservedState'>;
   buildResolverContext: BuildResolverContextFn;
   resolver: Pick<IntrinsicFunctionResolver, 'resolve'>;
 }
 
-/**
- * Build a sibling context for the deploy-time `observedProperties`
- * capture of an IAM principal (`AWS::IAM::Role` / `::User` / `::Group`)
- * so that inline policies managed by a SEPARATE `AWS::IAM::Policy`
- * resource (or a standalone `AWS::IAM::RolePolicy` / `UserPolicy` /
- * `GroupPolicy`, go-to-k/cdkd#4821) are filtered OUT of the captured
- * `Policies` baseline —
- * exactly as the `cdkd drift` read path already does via
- * `buildReadCurrentStateContext`.
- *
- * Without this, the post-CREATE / post-UPDATE capture passes no
- * context, so `collectInlinePolicyNamesManagedBySiblings` no-ops. The
- * capture's `ListRolePolicies` then RACES the sibling
- * `AWS::IAM::Policy`'s `PutRolePolicy`: when the read lands after the
- * write, the sibling-managed `DefaultPolicy*` leaks into
- * `observedProperties.Policies`. A later `cdkd drift` (whose AWS-current
- * side filters it correctly) then reports phantom drift
- * `- Policies:[DefaultPolicy] / + Policies:[]` — a systemic false
- * positive that fires for essentially every Lambda / L2 construct whose
- * grant emits a `Default Policy`.
- *
- * The sibling relationship is fully determined by the TEMPLATE (which
- * `AWS::IAM::Policy` lists this principal in its `Roles`/`Users`/
- * `Groups`), so this is built from the template — deploy-order-
- * independent, immune to the race. Each matched sibling is synthesized
- * into the resolved-property shape
- * `collectInlinePolicyNamesManagedBySiblings` expects
- * (`{ [attachmentField]: [thisPrincipalPhysicalId], PolicyName }`).
- *
- * A sibling `AWS::IAM::ManagedPolicy` attaching via the same list is added
- * too, keyed by its recorded ARN, so its attachment stays out of the
- * captured `ManagedPolicyArns` (go-to-k/cdkd#6324).
- *
- * An `AWS::EC2::SecurityGroup` gets its standalone rule siblings instead
- * (`buildSgRuleCaptureSiblings`, go-to-k/cdkd#6418).
- *
- * Returns `undefined` (no context) for other types and when
- * no sibling policy attaches to the captured principal — both leave the
- * capture behaving exactly as before.
- */
 export async function buildObservedCaptureSiblings(
   deps: ObservedCaptureSiblingsDeps,
   resourceType: string,
@@ -826,8 +524,6 @@ export async function buildObservedCaptureSiblings(
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>
 ): Promise<import('../../types/resource.js').ReadCurrentStateContext | undefined> {
-  // Capture disabled (kickOffObservedCapture would ignore the context) —
-  // skip the template walk / resolver work entirely.
   if (deps.options.captureObservedState !== true) return undefined;
   if (resourceType === 'AWS::EC2::SecurityGroup') {
     return buildSgRuleCaptureSiblings(
@@ -846,9 +542,6 @@ export async function buildObservedCaptureSiblings(
   const resources = template?.Resources;
   if (!resources) return undefined;
 
-  // Built lazily — only a non-literal `PolicyName` (rare; e.g. an
-  // Fn::Sub) needs the resolver, and the overwhelmingly common case
-  // (a literal Default-Policy name) never touches it.
   let resolverContext: import('../intrinsic-function-resolver.js').ResolverContext | undefined;
 
   const isRefTo = (value: unknown, logicalId: string): boolean =>
@@ -860,16 +553,10 @@ export async function buildObservedCaptureSiblings(
   const siblings: NonNullable<
     import('../../types/resource.js').ReadCurrentStateContext['siblings']
   > = {};
-  // go-to-k/cdkd#4821: a standalone `AWS::IAM::RolePolicy` / `UserPolicy` /
-  // `GroupPolicy` names its ONE principal in a scalar field instead.
   const standaloneType = STANDALONE_SIBLING[attachmentField];
   for (const [lid, res] of Object.entries(resources)) {
     if (lid === capturedLogicalId) continue;
     const props = (res.Properties ?? {}) as Record<string, unknown>;
-    // go-to-k/cdkd#6324: an `AWS::IAM::ManagedPolicy` attaching itself via
-    // the same list. Its ARN is its state physicalId, recorded only once it
-    // exists (an UPDATE capture); before that it has attached nothing cdkd
-    // can name, and `cdkd drift` strips it from the baseline instead.
     if (res.Type === 'AWS::IAM::ManagedPolicy') {
       const attachments = props[attachmentField];
       const arn = stateResources[lid]?.physicalId;
@@ -891,16 +578,10 @@ export async function buildObservedCaptureSiblings(
     const attachments =
       res.Type === 'AWS::IAM::Policy' ? props[attachmentField] : [props[standaloneType.field]];
     if (!Array.isArray(attachments)) continue;
-    // CDK emits `Roles: [{Ref: <principalLogicalId>}]`; hand-written
-    // templates may use the literal physical name. Match either.
     const attachesToCaptured = attachments.some(
       (a) => isRefTo(a, capturedLogicalId) || a === capturedPhysicalId
     );
     if (!attachesToCaptured) continue;
-    // PolicyName is almost always a literal string; resolve only when
-    // it carries an intrinsic (e.g. Fn::Sub with a pseudo-parameter).
-    // Best-effort: an unresolvable name just won't be added to the
-    // exclude set (no worse than the pre-fix behavior).
     let policyName: unknown = props['PolicyName'];
     if (policyName !== undefined && typeof policyName !== 'string') {
       resolverContext ??= deps.buildResolverContext(
@@ -924,10 +605,6 @@ export async function buildObservedCaptureSiblings(
       properties: { [attachmentField]: [capturedPhysicalId], PolicyName: policyName },
     };
   }
-  // go-to-k/cdkd#6324: a RECORDED `AWS::IAM::ManagedPolicy` still attached to
-  // this principal although the template no longer lists it there (the policy
-  // is being removed, or drops the principal, in this deploy). Its detach runs
-  // after this capture, so its ARN is not the principal's either.
   for (const [lid, rec] of Object.entries(stateResources)) {
     if (lid === capturedLogicalId || siblings[lid] !== undefined) continue;
     if (rec?.resourceType !== 'AWS::IAM::ManagedPolicy') continue;
@@ -944,31 +621,6 @@ export async function buildObservedCaptureSiblings(
   return Object.keys(siblings).length > 0 ? { siblings } : undefined;
 }
 
-/**
- * Issue [#3468](https://github.com/go-to-k/cdkd/issues/3468) — the
- * fail-closed reading of a REASON-LESS `observedBaselineRefused` marker.
- *
- * cdkd 0.290.35 wrote unverifiable-parameter refusals with no reason, so an
- * absent reason cannot be read as "an UPDATE may clear it". A reason-less
- * marker on a resource whose TEMPLATE definition names a declared parameter
- * is stamped `'unverifiable-parameter'` here, IN MEMORY, once, before the
- * diff: every later arm (the in-place rebuild, the metadata-only spread, the
- * NO_CHANGE carry, the auto-refresh) then sees the explicit form and needs
- * no rule of its own, and whatever this deploy saves holds it — the record
- * heals into the form later binaries read directly. A no-change deploy saves
- * it too, as it saves any rewrite of the loaded record (go-to-k/cdkd#7687);
- * `--dry-run` writes nothing and re-derives it next time.
- *
- * The template is the RAW one `deploy()` was handed (a nested child engine
- * gets its own), which is what the dependence walk needs. A template that
- * cannot be read, or a walk that throws, stamps every reason-less marker
- * (`resourcesNamingDeclaredParameter` fails closed). A record whose logical
- * id the template no longer defines is being DELETED and is left alone.
- *
- * The RECORD object is replaced, not mutated (a per-record alias taken
- * before this line keeps what was loaded); the container is updated in
- * place, which is what lets every later reader of it see the stamp.
- */
 export function stampReasonlessParameterRefusals(
   logger: Pick<Logger, 'debug'>,
   stateResources: Record<string, ResourceState>,
@@ -987,7 +639,6 @@ export function stampReasonlessParameterRefusals(
     stamped++;
   }
   if (namesParameter?.failedClosed !== undefined) {
-    // The cause CLASS only: never a template value or an error's text.
     logger.debug(
       safeMsg`The template's parameter dependence could not be judged (${namesParameter.failedClosed}): every observed-baseline refusal recorded without a reason is treated as an unverifiable-parameter refusal (${stamped} stamped).`
     );

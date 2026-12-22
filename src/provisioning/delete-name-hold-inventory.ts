@@ -1,37 +1,8 @@
-/**
- * For each SDK-provider type: does its delete leave the resource holding its
- * NAME after the delete call returns, and if so, where `delete()` waits
- * (go-to-k/cdkd#7424).
- *
- * Some services accept a delete and keep the resource, and its name, in a
- * `DELETING` / `DRAINING` state for a while. A same-name create in that window
- * (a redeploy right after `cdkd destroy`, a removal and re-add, a delete-first
- * replacement) is refused with the text a LIVE resource gets, so no retry
- * classifier can tell the two apart. CloudFormation's handlers wait until the
- * resource is gone (#2116, #3872, #7420).
- *
- * Every type in `DELETE_BLOCKER_INVENTORY` (which is bound to the registered
- * SDK providers) has an entry here or is on {@link UNAUDITED_NAME_HOLD_TYPES};
- * `tests/unit/provisioning/delete-name-hold-inventory-7424.test.ts` enforces
- * it, and checks each `held` entry's wait site and unit test exist. Adding a
- * provider means answering for its type.
- *
- * Evidence: an https URL (the API reference or handler source, then detail),
- * or a live measurement saying what was measured. A wait limited to the case
- * that holds the name (a Step Functions state machine with a running
- * execution) is still `held`: the test names that case.
- *
- * Data only; nothing on the deploy or destroy path imports it.
- */
-
 export type NameHoldEntry =
   | {
-      /** The delete returns while the name is held; `delete()` waits it out. */
       readonly kind: 'held';
       readonly wait: {
-        /** The repo-relative file whose delete path calls the wait. */
         readonly site: string;
-        /** An identifier `site` calls outside comments and imports. */
         readonly call: string;
         readonly test: {
           readonly file: string;
@@ -42,21 +13,15 @@ export type NameHoldEntry =
       readonly evidence: string;
     }
   | {
-      /** The name is free when the delete returns. */
       readonly kind: 'released';
       readonly evidence: string;
     }
   | {
-      /**
-       * The delete leaves the name held briefly, but no reachable path
-       * collides with it: `by` names the mechanism that absorbs the window.
-       */
       readonly kind: 'covered';
       readonly by: string;
       readonly evidence: string;
     }
   | {
-      /** No user-chosen unique name a create could collide on. */
       readonly kind: 'unnamed';
       readonly evidence: string;
     };
@@ -89,7 +54,6 @@ const covered = (by: string, evidence: string): NameHoldEntry => ({
 const COOLDOWN_RETRY =
   'NAME_COOLDOWN_ERROR_MESSAGE_PATTERNS (src/deployment/retryable-errors/patterns.ts), retried on an ordinary create and at the delete-then-re-create sites (#2116)';
 
-/** IAM deletes are synchronous; the name is free on return. */
 const IAM = released(
   `${API}IAM/latest/APIReference/API_Operations.html (Delete* calls are synchronous)`
 );
@@ -106,7 +70,6 @@ const CLOUD_MAP = held(
 );
 
 export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
-  // --- held: delete() waits until gone ---
   'AWS::Lambda::EventSourceMapping': held(
     'measured, us-east-1 (#7424): after DeleteEventSourceMapping returned (state Deleting), the same function and SQS queue were refused ResourceConflictException "already exists" for 7 s and 10 s; the delete waits until GetEventSourceMapping answers not-found, as CloudFormation does, since a mapping in a VPC keeps its network interfaces until then (#7934)',
     `${P}lambda-eventsource/delete.ts`,
@@ -327,7 +290,6 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     'should delete mount target and wait for deletion'
   ),
 
-  // --- released: the name is free when the delete returns ---
   'AWS::IAM::Role': IAM,
   'AWS::IAM::User': IAM,
   'AWS::IAM::Group': IAM,
@@ -527,7 +489,6 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     `${API}AWSCloudFormation/latest/UserGuide/aws-resource-cloudformation-stack.html (cdkd creates no CloudFormation stack; its delete destroys the child resources, each answering for itself here)`
   ),
 
-  // --- unnamed: nothing a create could collide on ---
   'AWS::SecretsManager::ResourcePolicy': unnamed(
     `${API}secretsmanager/latest/apireference/API_PutResourcePolicy.html (one policy on the secret; SDK provider is emulator-only)`
   ),
@@ -677,15 +638,10 @@ export const DELETE_NAME_HOLD: Readonly<Record<string, NameHoldEntry>> = {
     `${API}AWSCloudFormation/latest/UserGuide/aws-resource-cloudformation-waitconditionhandle.html (a presigned URL cdkd issues)`
   ),
 
-  // --- covered: a brief hold no reachable path collides with ---
   'AWS::SecretsManager::Secret': covered(
     "the ordinary-create retry on 'scheduled for deletion' (the generic table in src/deployment/retryable-errors/patterns.ts). Name is the only create-only property, so no update replaces it under the same name; the delete-then-re-create paths (--recreate-via-cc-api / --recreate-via-sdk-provider, the --replace delete-first fallback) leave that text out of their retry on purpose (the exclusions in the same file), yet both recreate flags on a named secret, deleted then re-created under the same name, succeeded (--recreate-via-cc-api 18.6 s, --recreate-via-sdk-provider 12.4 s, us-east-1, measured for #7424: the provider's create runs past the window); --replace is not reachable, as no in-place update of a secret is refused",
     'measured, us-east-1 (#7424): after DeleteSecret with ForceDeleteWithoutRecovery, a same-name CreateSecret was refused "already scheduled for deletion" for about 1-3 s, until DescribeSecret read not-found'
   ),
 };
 
-/**
- * Types not yet settled. SHRINK-ONLY: the test pins its length. Never move
- * one to `released` without evidence.
- */
 export const UNAUDITED_NAME_HOLD_TYPES: readonly string[] = [];

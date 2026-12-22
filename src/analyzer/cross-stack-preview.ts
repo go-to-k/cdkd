@@ -1,15 +1,4 @@
-/**
- * What a `cdkd diff` run previews for a producer stack's exports and outputs,
- * so a consumer diffed later in the SAME run resolves its `Fn::ImportValue` /
- * same-account `Fn::GetStackOutput` against the value the producer's deploy
- * will publish rather than the one in state (go-to-k/cdkd#6796).
- *
- * `cdkd deploy` reaches the consumer only after its producer saved its new
- * outputs, so the consumer's diff there sees them; CloudFormation never does
- * (it refuses to change an export another stack imports), which is why this
- * has no AWS CDK CLI counterpart. Display only: nothing here is persisted or
- * sent, and a diff that does not select the producer records nothing.
- */
+/** Display only: nothing here may be persisted or sent. */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
@@ -21,39 +10,23 @@ import { readsInPlaceMovedValue } from './diff-calculator/in-place-promotion.js'
 import { siblingMovedValueReader } from './diff-calculator/sibling-moved-attrs.js';
 import { referencedLogicalIds } from './refactor-pairing.js';
 
-/** A previewed value: known, or decided only by the producer's deploy. */
 export type PreviewedValue =
   | { kind: 'known'; value: string | number | boolean; producerStack: string }
   | { kind: 'unknown'; producerStack: string };
 
-/** One run's previewed producer values, filled stack by stack in dependency order. */
 export class CrossStackPreview {
   private readonly exports = new Map<string, PreviewedValue>();
   private readonly outputs = new Map<string, PreviewedValue>();
   /**
-   * go-to-k/cdkd#7090: PROVENANCE, beside the values and never in them. The
-   * exports and outputs whose template reads a secret-fed name
-   * (`passed-secret-display.ts`), changed or not, so a consumer MASKS what it
-   * prints from them while comparing on the real value (a masked comparison
-   * value plans phantom changes, go-to-k/cdkd#7060). Kept for EVERY region:
-   * a cross-region read is masked too (the safe side).
+   * Secret provenance is kept beside the values, not in them: comparing masked values plans
+   * phantom changes.
    */
   private readonly taintedExports = new Set<string>();
   private readonly taintedOutputs = new Set<string>();
   private readonly taintedTexts = new Set<string>();
-  /** A tainted output exports under a name that did not resolve: every export is. */
   private everyExportTainted = false;
-  /**
-   * A nested child's output is tainted, and its stack name is the deploy's:
-   * every output of a stack outside these (the app's top-level names) is.
-   */
   private nestedOutputsTaintedOutside: ReadonlySet<string> | undefined;
 
-  /**
-   * Did this run preview any export or output as unknown? A read whose name
-   * is not a literal cannot be matched to one, so it is unknown whenever any
-   * is (go-to-k/cdkd#8789).
-   */
   holdsAnyUnknown(): boolean {
     for (const map of [this.exports, this.outputs]) {
       for (const value of map.values()) if (value.kind === 'unknown') return true;
@@ -61,12 +34,10 @@ export class CrossStackPreview {
     return false;
   }
 
-  /** Is export `name` derived from a secret, by provenance (in any region)? */
   exportTainted(_region: string, name: string): boolean {
     return this.everyExportTainted || this.taintedExports.has(name);
   }
 
-  /** Is `stackName`'s output `outputName` derived from a secret (in any region)? */
   stackOutputTainted(_region: string, stackName: string, outputName: string): boolean {
     return (
       this.taintedOutputs.has(JSON.stringify([stackName, outputName])) ||
@@ -76,45 +47,26 @@ export class CrossStackPreview {
   }
 
   /**
-   * A nested child's output is tainted: taint every output of any stack not
-   * named in `topLevelStackNames`, since a child's generated stack name is not
-   * known before its deploy (fail closed).
+   * A child's stack name is unknown before deploy, so taint every non-top-level stack's outputs
+   * (fail closed).
    */
   markNestedOutputsTainted(topLevelStackNames: ReadonlySet<string>): void {
     this.nestedOutputsTaintedOutside = topLevelStackNames;
   }
 
-  /**
-   * Does any read of this run's exports or outputs taint? `anyTainted` plus an
-   * export tainted by NAME alone, which the resolver's display scope must
-   * also see (go-to-k/cdkd#7077).
-   */
   holdsAnyTaint(): boolean {
     return this.anyTainted() || this.taintedExports.size > 0;
   }
 
-  /** Does this run hold any tainted export or output? */
   anyTainted(): boolean {
     return this.everyExportTainted || this.taintedOutputs.size > 0;
   }
 
-  /**
-   * The string values (desired and stored) of every tainted export and
-   * output: mask-only print needles for a consumer's diff, whose lines can
-   * embed an imported value outside any template leaf.
-   */
   taintedValues(): ReadonlySet<string> {
     return this.taintedTexts;
   }
 
-  /**
-   * Mark `stackName`'s output `outputName` (and its export) tainted; `values`
-   * become needles. `exportName` is `null` for an export whose name did not
-   * resolve, which taints every export (fail closed). Made by a diff of the
-   * stack, and before any diff from the app's templates alone
-   * (`markAppProducerTaint`), so a consumer whose producer this run does not
-   * diff still masks it. True when the output was not marked before.
-   */
+  /** A null `exportName` (unresolved) taints every export (fail closed). */
   markTainted(
     stackName: string,
     outputName: string,
@@ -134,17 +86,14 @@ export class CrossStackPreview {
     return added;
   }
 
-  /** The previewed value of export `name` in `region`, if a producer in this run changes it. */
   exportValue(region: string, name: string): PreviewedValue | undefined {
     return this.exports.get(key(region, name));
   }
 
-  /** The previewed value of `stackName`'s output `outputName` in `region`. */
   stackOutput(region: string, stackName: string, outputName: string): PreviewedValue | undefined {
     return this.outputs.get(key(region, stackName, outputName));
   }
 
-  /** Record one producer's {@link previewProducerValues} result. */
   record(region: string, stackName: string, values: ProducerPreview): void {
     for (const [name, value] of values.exports) this.exports.set(key(region, name), value);
     for (const [name, value] of values.outputs) {
@@ -157,43 +106,25 @@ function key(region: string, ...parts: string[]): string {
   return JSON.stringify([canonicalizeRegion(region), ...parts]);
 }
 
-/** A producer's changed exports (by `Export.Name`) and outputs (by output name). */
 export interface ProducerPreview {
   exports: Map<string, PreviewedValue>;
   outputs: Map<string, PreviewedValue>;
 }
 
-/** What {@link previewProducerValues} reads from one stack's diff. */
 export interface ProducerPreviewInput {
   stackName: string;
-  /** The condition-pruned template the diff ran on. */
   template: CloudFormationTemplate;
-  /** The resource diff. */
   changes: ReadonlyMap<string, ResourceChange>;
-  /** The desired outputs bag (`resolveTemplateOutputs`), output names and export aliases. */
   desiredOutputs: Readonly<Record<string, unknown>>;
-  /** The stored outputs bag. */
   storedOutputs: Readonly<Record<string, unknown>> | undefined;
-  /** Each output's resolved `Export.Name`, by output name. */
   exportNameOf: ReadonlyMap<string, string>;
-  /** Evaluated conditions; an output whose condition is false is skipped. */
   conditions?: Readonly<Record<string, boolean>>;
   /**
-   * True when `text` holds a value this diff must not print (a `NoEcho`
-   * value, a resolved secret). Such a value is previewed as unknown, never
-   * handed to another stack's diff, whose masking does not know it.
+   * A secret or `NoEcho` value is previewed as unknown: the consumer diff's masking does not know
+   * it.
    */
   holdsSecret: (text: string) => boolean;
-  /**
-   * True when `value` reads an export or output this run's preview answers
-   * unknown. An output that failed to resolve is unknown only then; any other
-   * failure leaves it out, as before.
-   */
   readsUnknownPreview?: (value: unknown) => boolean;
-  /**
-   * The recorded state the diff ran on: its attributes feed the in-place move
-   * tests, and its records the sibling-mover rule (go-to-k/cdkd#8789).
-   */
   state?: StackState;
 }
 
@@ -203,25 +134,6 @@ function isScalar(value: unknown): value is Scalar {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 
-/**
- * The exports and outputs of one producer whose value the deploy changes.
- *
- * - An output referencing a resource the deploy creates or replaces, or a
- *   nested stack it updates (`Outputs.*`), is UNKNOWN: its `Ref` /
- *   `Fn::GetAtt` resolved here against the old record. So is one reading an
- *   attribute or physical id an in-place update may move, by the rule that
- *   promotes a same-stack reader (`readsInPlaceMovedValue`, go-to-k/cdkd#8789),
- *   or one a sibling resource's change moves (`readsSiblingMovedValue`: an
- *   Elastic IP association moving an instance's `PublicIp`).
- * - So is one that failed to resolve because it reads another stack's output:
- *   that stack, diffed earlier in this run, previews it as unknown.
- * - Otherwise an output whose desired value differs from the stored one is
- *   KNOWN when it is a plain scalar holding no secret, mask or dynamic
- *   reference, and UNKNOWN when it is not. An `Export.Name` the stored bag
- *   lacks (a renamed export) is previewed the same way, as an export only.
- * - An unchanged output, or one that did not resolve for another reason, is
- *   left out, so its consumers read state as before.
- */
 export function previewProducerValues(input: ProducerPreviewInput): ProducerPreview {
   const exports = new Map<string, PreviewedValue>();
   const outputs = new Map<string, PreviewedValue>();
@@ -260,8 +172,6 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       'output'
     );
     let previewed: PreviewedValue | undefined;
-    // go-to-k/cdkd#8789: an attribute or physical id an in-place update may
-    // move counts as a renewed one, by the rule a same-stack reader follows.
     if (
       [...refs].some((id) => renewed.has(id)) ||
       readsInPlaceMovedValue(value, input.changes, input.conditions, (id) =>
@@ -274,8 +184,6 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
       previewed = { kind: 'unknown', producerStack };
     } else if (Object.hasOwn(input.desiredOutputs, outputName)) {
       const desired = input.desiredOutputs[outputName];
-      // A `NoEcho`-served output is stored as the mask, so the producer's own
-      // diff cannot tell it changed either (go-to-k/cdkd#4043); neither can this.
       if (isMaskLeaf(stored[outputName]) || desired === undefined) continue;
       if (JSON.stringify(desired) !== JSON.stringify(stored[outputName])) {
         previewed = verdict(desired);
@@ -293,10 +201,6 @@ export function previewProducerValues(input: ProducerPreviewInput): ProducerPrev
   return { exports, outputs };
 }
 
-/**
- * Each output's resolved `Export.Name`, by output name. A name that does not
- * resolve to a string is left out: its consumers read state.
- */
 export async function resolvedExportNames(
   template: CloudFormationTemplate,
   resolve: (value: unknown) => Promise<unknown>
@@ -315,25 +219,17 @@ export async function resolvedExportNames(
   return names;
 }
 
-/** What {@link markProducerTaint} reads from one stack's diff. */
 export interface ProducerTaintInput {
   stackName: string;
   template: CloudFormationTemplate;
   desiredOutputs: Readonly<Record<string, unknown>>;
   storedOutputs: Readonly<Record<string, unknown>> | undefined;
-  /**
-   * go-to-k/cdkd#7090: does this template value read a secret-fed name of the
-   * stack (by provenance)? Each output whose `Value` or `Export` does, and its
-   * export, is marked tainted whether or not the deploy changes it: a
-   * consumer reads an unchanged one from state, holding the same value.
-   */
   readsSecretFedName?: (value: unknown) => boolean;
 }
 
 /**
- * Mark the outputs and exports of one stack that derive from a secret, by
- * provenance, with their desired and stored values as needles. Any stack of
- * the run, a nested child included: provenance changes no previewed value.
+ * Mark by provenance, for every stack of the run including nested children: this changes no
+ * previewed value.
  */
 export async function markProducerTaint(
   preview: CrossStackPreview,
@@ -349,7 +245,6 @@ export async function markProducerTaint(
     const output = definition as { Value?: unknown; Export?: unknown } | undefined;
     const secretName = reads(output?.Export);
     if (!reads(output?.Value) && !secretName) continue;
-    // An export whose name did not resolve taints every export (fail closed).
     const exportName =
       exportNameOf.get(outputName) ?? (output?.Export === undefined ? undefined : null);
     preview.markTainted(input.stackName, outputName, exportName, [
@@ -360,13 +255,11 @@ export async function markProducerTaint(
       ...(typeof exportName === 'string'
         ? [Object.hasOwn(stored, exportName) ? stored[exportName] : undefined]
         : []),
-      // An export name built from the secret is itself one.
       ...(secretName && typeof exportName === 'string' ? [exportName] : []),
     ]);
   }
 }
 
-/** Record a producer's {@link previewProducerValues} into `preview`, resolving its export names. */
 export async function recordProducerPreview(
   preview: CrossStackPreview,
   region: string,
@@ -384,10 +277,6 @@ export async function recordProducerPreview(
   );
 }
 
-/**
- * Does `value` read an export or stack output this run's preview answers
- * unknown? A read by a non-literal name counts whenever any is unknown.
- */
 export function readsUnknownPreviewValue(
   preview: CrossStackPreview,
   region: string,
@@ -409,11 +298,6 @@ type CrossStackRead =
   | { kind: 'export'; name: string }
   | { kind: 'output'; stackName: string; outputName: string; region?: string };
 
-/**
- * Does `value` read an export or stack output by a name that is not a literal
- * (an `Fn::ImportValue` of an `Fn::Sub`, an `Fn::GetStackOutput` whose stack
- * name, output name or region is an intrinsic)?
- */
 function readsNonLiteralCrossStackName(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(readsNonLiteralCrossStackName);
   if (value === null || typeof value !== 'object') return false;
@@ -421,7 +305,6 @@ function readsNonLiteralCrossStackName(value: unknown): boolean {
     if (key === 'Fn::ImportValue' && typeof arg !== 'string') return true;
     if (key === 'Fn::GetStackOutput' && arg !== null && typeof arg === 'object') {
       const { StackName, OutputName, Region, RoleArn } = arg as Record<string, unknown>;
-      // A cross-account read never consults the preview.
       if (
         RoleArn === undefined &&
         (typeof StackName !== 'string' ||
@@ -436,7 +319,6 @@ function readsNonLiteralCrossStackName(value: unknown): boolean {
   return false;
 }
 
-/** The literal `Fn::ImportValue` / same-account `Fn::GetStackOutput` reads inside `value`. */
 export function crossStackReads(value: unknown): CrossStackRead[] {
   const reads: CrossStackRead[] = [];
   const walk = (node: unknown): void => {
@@ -470,10 +352,6 @@ export function crossStackReads(value: unknown): CrossStackRead[] {
   return reads;
 }
 
-/**
- * `stacks` reordered so each comes after the stacks it depends on, otherwise
- * keeping their order (a dependency cycle keeps the rest as given).
- */
 export function orderProducersFirst<T>(
   stacks: readonly T[],
   dependenciesOf: (stack: T) => Iterable<T>

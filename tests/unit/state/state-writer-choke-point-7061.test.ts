@@ -144,7 +144,7 @@ const SITES: Record<string, Site> = {
     via: [{ at: `${ENGINE}/rollback/adopt-orphans.ts#redactOperationsForJournal`, calls: 'scrubResourceRecord' }],
     count: 1,
   },
-  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:3435be4db7>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
+  [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:41526ccfc9>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:c9c6248da5>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
   // go-to-k/cdkd#8662: copies an op already journaled (and redacted) with one boolean flag set or cleared.
   [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:876f6cdfb3>`]: {

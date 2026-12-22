@@ -1,13 +1,12 @@
 import { isIPv6 } from 'node:net';
 
-/** Comparison-only IPv6 network spelling; never substitute it into an AWS request. */
+/** Comparison only; never substitute the result into an AWS request. */
 export function canonicalizeIpv6Cidr(value: string): string | undefined {
   const match = /^([0-9a-fA-F:.]{2,45})\/(\d{1,3})$/.exec(value);
   if (!match || !isIPv6(match[1]!)) return undefined;
   const prefix = Number(match[2]!);
   if (prefix > 128) return undefined;
   try {
-    // WHATWG URL parsing handles compression, case and embedded IPv4 notation.
     const address = new URL(`http://[${match[1]!}]/`).hostname.slice(1, -1);
     const [left, right] = address.split('::');
     const before = left ? left.split(':') : [];

@@ -466,7 +466,6 @@ export async function readCurrentState(
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
-    // go-to-k/cdkd#8848: a key AWS reports under another name than declared.
     return underDeclaredKeys(resourceType, properties, parsed as Record<string, unknown>);
   } catch (error) {
     const err = error as { name?: string };

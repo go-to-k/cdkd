@@ -1,10 +1,6 @@
 /**
- * go-to-k/cdkd#8234: the top-level keys `readCurrentState` reports whenever
- * the bucket has them set (see ResourceProvider.getDriftReadbackKeys).
- *
- * Left out: `AbacStatus`, `DefaultStorageClass` and `MetadataConfiguration`
- * (reported only while away from their default or declared; an empty
- * read-back of each reports drift once declared, so stamping it would phantom-report).
+ * `AbacStatus`, `DefaultStorageClass` and `MetadataConfiguration` stay out: stamping them would
+ * report phantom drift.
  */
 export const S3_BUCKET_READBACK_KEYS = [
   'AccelerateConfiguration',

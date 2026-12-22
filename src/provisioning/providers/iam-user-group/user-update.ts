@@ -41,11 +41,6 @@ import { planInlinePolicyNames, sameInlinePolicyName } from '../iam-role/update.
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 
-/**
- * go-to-k/cdkd#6609: each removal below is noted once its call succeeds (a
- * tolerated "not found" included), so the capture right after waits for it
- * (`own-write-removals.ts`).
- */
 const USER_TYPE = 'AWS::IAM::User';
 
 export async function updateUser(
@@ -63,7 +58,6 @@ export async function updateUser(
 ): Promise<ResourceUpdateResult> {
   const { value: v } = log;
   log.debug(`Updating IAM user ${logicalId}: ${v(physicalId)}`);
-  // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
   refuseLoginProfileWithoutPassword(
     properties,
@@ -72,10 +66,7 @@ export async function updateUser(
     logicalId,
     physicalId
   );
-  // go-to-k/cdkd#6609: a note an earlier update that threw left behind.
   clearOwnWriteRemovals(USER_TYPE, physicalId);
-  // `Groups` on BOTH sides before any call (go-to-k/cdkd#3888): a string was
-  // walked by character, removing the user from one-letter groups.
   const groups = await readPrincipalSides({
     desired: { Groups: properties['Groups'] },
     recorded: { Groups: previousProperties['Groups'] },
@@ -83,7 +74,6 @@ export async function updateUser(
     nothingDone: 'no group membership, tag, policy or login profile was changed',
     names: 'group names',
     secretDerivedRepair: SECRET_DERIVED_READ_LIVE,
-    // `deleteUser` reads the same list (`removeUserFromAllGroups`).
     readLive: async () => {
       try {
         return { Groups: await this.readLiveGroups(physicalId) };
@@ -111,9 +101,6 @@ export async function updateUser(
   }
 
   try {
-    // go-to-k/cdkd#6722: every write below is by name, so a recorded UserId
-    // is compared first, on the read this update makes for its attributes
-    // (moved before the writes).
     const ownRead = await verifyOwnIdentityBeforeUpdate({
       label: 'IAM user',
       resourceType,
@@ -124,11 +111,6 @@ export async function updateUser(
       read: () => this.iamClient.send(new GetUserCommand({ UserName: physicalId })),
       idOf: (response) => response.User?.UserId,
     });
-    // go-to-k/cdkd#6722: each in-stack group the user joins or leaves is
-    // compared before any write. A group it leaves held by another id is
-    // warned about and sent no removal; one it joins refuses the update.
-    // go-to-k/cdkd#6774: a group respelled only in case is neither joined nor
-    // left, here and in `updateUserGroups`.
     const groupDiff = diffPrincipalNames(groups.next.Groups, groups.prev.Groups);
     const skipRemoval = await compareMembershipWrites({
       client: this.iamClient,
@@ -141,9 +123,6 @@ export async function updateUser(
       warn: (message) => log.warn(message),
     });
 
-    // `Path` is mutable in place, as CloudFormation applies it (#3723). A
-    // removed Path sends nothing: CloudFormation keeps the live path (#7538,
-    // `path-restore.ts`), and only a rollback revert puts back the observed one.
     const newPath = pathToSend(
       properties,
       previousProperties,
@@ -157,7 +136,6 @@ export async function updateUser(
       log.debug(`Moved user ${v(physicalId)} to path ${v(newPath)}`);
     }
 
-    // Apply tag diff. IAM User uses TagUser/UntagUser keyed by UserName.
     await this.applyUserTagDiff(
       physicalId,
       resourceType,
@@ -167,7 +145,6 @@ export async function updateUser(
       log
     );
 
-    // Update permissions boundary
     const newPermBoundary = properties['PermissionsBoundary'] as string | undefined;
     const oldPermBoundary = previousProperties['PermissionsBoundary'] as string | undefined;
     if (newPermBoundary !== oldPermBoundary) {
@@ -188,12 +165,8 @@ export async function updateUser(
       }
     }
 
-    // Update login profile
     const newLoginProfile = properties['LoginProfile'] as LoginProfileBag | undefined;
     const oldLoginProfile = previousProperties['LoginProfile'] as LoginProfileBag | undefined;
-    // go-to-k/cdkd#7898: a removed PasswordResetRequired sends nothing, as
-    // CloudFormation keeps the live flag (`login-profile-restore.ts`); only a
-    // rollback revert puts back the observed one.
     const resetFlag =
       newLoginProfile &&
       passwordResetRequiredToSend(
@@ -205,7 +178,6 @@ export async function updateUser(
       );
     const duration =
       newLoginProfile && maxSigninSessionDurationToSend(newLoginProfile, oldLoginProfile);
-    // `null` is a drift readback's "no profile", as absent.
     const passwordChanged =
       newLoginProfile != null &&
       oldLoginProfile != null &&
@@ -226,15 +198,8 @@ export async function updateUser(
       oldLoginProfile &&
       resetFlag &&
       duration &&
-      // Only on a CHANGE, as CloudFormation does (go-to-k/cdkd#4461): an
-      // update reached for another reason -- a tag, or re-adding the user to
-      // a group the deploy re-created -- must not reset the password and
-      // re-force a reset at the next sign-in.
       (passwordChanged || resetFlag.changed || duration.changed)
     ) {
-      // go-to-k/cdkd#6755: a side without a password is a drift readback,
-      // which never holds one (write-only). The live password is unknown
-      // there, so the update sends none and leaves it as it is.
       await this.iamClient.send(
         new UpdateLoginProfileCommand({
           UserName: physicalId,
@@ -254,12 +219,9 @@ export async function updateUser(
           throw error;
         }
       }
-      // go-to-k/cdkd#6755: the capture right after records no profile rather
-      // than a read that still shows this one.
       recordOwnWriteRemoval(USER_TYPE, physicalId, 'LoginProfile', 'LoginProfile');
     }
 
-    // Update managed policies
     await this.updateUserManagedPolicies(
       physicalId,
       properties['ManagedPolicyArns'] as string[] | undefined,
@@ -267,20 +229,16 @@ export async function updateUser(
       log
     );
 
-    // Update groups
     const skippedGroups = new Set(
       groupDiff.removed.filter((g) => skipRemoval([['group', g]])).map((g) => g.toLowerCase())
     );
     await this.updateUserGroups(
       physicalId,
       groups.next.Groups,
-      // A skipped removal drops every spelling of that name, so the diff
-      // `updateUserGroups` takes again cannot pick another (go-to-k/cdkd#6774).
       groups.prev.Groups?.filter((g) => !skippedGroups.has(g.toLowerCase())),
       log
     );
 
-    // Update inline policies
     await this.updateUserInlinePolicies(
       physicalId,
       properties['Policies'] as Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
@@ -291,7 +249,6 @@ export async function updateUser(
       claimed
     );
 
-    // Get updated user info: a moved Path changes the Arn, so it is read again.
     const getUserResponse =
       (pathMoved ? undefined : ownRead) ??
       (await this.iamClient.send(new GetUserCommand({ UserName: physicalId })));
@@ -299,15 +256,12 @@ export async function updateUser(
     return {
       physicalId,
       wasReplaced: false,
-      // go-to-k/cdkd#6655: the UserId too, which a record without one
-      // acquires (a recorded one is kept by the engine).
       attributes: {
         Arn: getUserResponse.User?.Arn,
         ...definedAttributes({ UserId: userOrGroupIdentityToken(getUserResponse.User?.UserId) }),
       },
     };
   } catch (error) {
-    // The identity refusals: already worded (no AWS text) and marked.
     if (error instanceof RecordedIdentityError) throw error;
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapMaskedError(
@@ -325,11 +279,6 @@ export async function updateUser(
   }
 }
 
-/**
- * Apply a diff between old and new CFn-shape Tags arrays via IAM's
- * `TagUser` / `UntagUser` APIs. Both sides are read through `planTagDiff`
- * (go-to-k/cdkd#3994): an unreadable record untags nothing.
- */
 export async function applyUserTagDiff(
   this: IAMUserGroupProvider,
   userName: string,
@@ -350,8 +299,6 @@ export async function applyUserTagDiff(
 
   if (tagsToRemove.length > 0) {
     await this.iamClient.send(new UntagUserCommand({ UserName: userName, TagKeys: tagsToRemove }));
-    // go-to-k/cdkd#8283: the capture leaves these out of the baseline even
-    // when a lagging read still shows them (`own-write-tags.ts`).
     for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);
     log.debug(`Removed ${tagsToRemove.length} tag(s) from IAM user ${v(userName)}`);
   }
@@ -372,7 +319,6 @@ export async function updateUserManagedPolicies(
   const newSet = new Set(newPolicies || []);
   const oldSet = new Set(oldPolicies || []);
 
-  // Attach new policies
   for (const policyArn of newSet) {
     if (!oldSet.has(policyArn)) {
       await this.iamClient.send(
@@ -385,7 +331,6 @@ export async function updateUserManagedPolicies(
     }
   }
 
-  // Detach removed policies
   for (const policyArn of oldSet) {
     if (!newSet.has(policyArn)) {
       try {
@@ -414,11 +359,8 @@ export async function updateUserGroups(
   log: MaskedLogSinks
 ): Promise<void> {
   const { value: v } = log;
-  // go-to-k/cdkd#6774: IAM group names ignore case, so a group respelled only
-  // in case is the one the user is in: neither joined nor left.
   const { added, removed } = diffPrincipalNames(newGroups, oldGroups);
 
-  // Add to new groups
   for (const groupName of added) {
     await this.iamClient.send(
       new AddUserToGroupCommand({
@@ -429,7 +371,6 @@ export async function updateUserGroups(
     log.debug(`Added user ${v(userName)} to group ${v(groupName)}`);
   }
 
-  // Remove from old groups
   for (const groupName of removed) {
     try {
       await this.iamClient.send(
@@ -461,12 +402,6 @@ export async function updateUserInlinePolicies(
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // Add or update policies. go-to-k/cdkd#6874: a name respelled only in
-  // case is the same policy, so its old spelling is deleted right before the
-  // put of the new one, as CloudFormation does, and the new spelling is
-  // listed. A put that then fails puts the old spelling back with its
-  // recorded document (best effort) before the error propagates, so the
-  // principal is not left without the policy.
   for (const [policyName, policyDoc] of newMap) {
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
     const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
@@ -489,9 +424,8 @@ export async function updateUserInlinePolicies(
         })
       );
     } catch (error) {
-      // One spelling is put back (IAM holds one policy for all of them), and
-      // only a recorded document that is what AWS held: a `{{resolve:`
-      // reference or a mask kept in state is not.
+      // Restore only a document AWS actually held, never a recorded `{{resolve:` reference or
+      // mask.
       const restoreName = respelled[0];
       if (restoreName !== undefined) {
         const oldDoc = oldMap.get(restoreName);
@@ -521,11 +455,6 @@ export async function updateUserInlinePolicies(
     log.debug(`Updated inline policy ${v(policyName)} on user ${v(userName)}`);
   }
 
-  // Delete removed policies
-  // go-to-k/cdkd#4225: a name another resource has ALREADY written onto
-  // this user in the same run is not removed. Set by a rollback revert,
-  // where the policy that took this name over may have been put back
-  // before this principal's own revert drops it.
   for (const policyName of plan.removed) {
     if (claimed?.('user', userName, policyName) === true) {
       log.debug(
@@ -557,20 +486,8 @@ type LoginProfileBag = {
 };
 
 /**
- * Whether the login profile's password changed: only when BOTH sides hold one
- * (go-to-k/cdkd#6755). A drift readback never holds the write-only password,
- * so a side without one says nothing about it.
- *
- * go-to-k/cdkd#8111: on a deploy's update, also only when `LoginProfile`
- * changed as WRITTEN (`UpdateContext.changedProperties`). The record keeps a
- * secret-derived password as its `{{resolve:...}}` reference while the
- * desired side holds the value, so the two never compare equal, and every
- * update of the user (a tag, a group) re-set the password and, with a declared
- * `PasswordResetRequired: true`, forced a reset again. CloudFormation compares
- * the templates and sends nothing there. A secret rotated under the same
- * reference is not a change either, as in CloudFormation: only a changed
- * reference, a `NoEcho` value, or a read-derived token at a newer version puts
- * `LoginProfile` in the set.
+ * A secret password is recorded as its reference and never equals the desired value, so also
+ * require a `changedProperties` entry.
  */
 function loginPasswordChanged(
   next: LoginProfileBag,
@@ -585,13 +502,6 @@ function loginPasswordChanged(
   );
 }
 
-/**
- * Refuse, before any call, a login profile to CREATE with no password
- * (go-to-k/cdkd#6755). A template always declares one; a `drift --revert` of
- * a profile deleted out of band does not, since the readback never holds the
- * write-only password, and IAM refuses `CreateLoginProfile` without it after
- * the update's other writes had landed.
- */
 function refuseLoginProfileWithoutPassword(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,

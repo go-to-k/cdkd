@@ -12,8 +12,6 @@ export async function create(
   properties: Record<string, unknown>,
   context?: CreateContext
 ): Promise<ResourceCreateResult> {
-  // Schedule names: <= 64 chars, ^[0-9a-zA-Z-_.]+$ — generateResourceName's
-  // stack-prefixed output satisfies both.
   const name =
     (properties['Name'] as string | undefined) ??
     generatedNameFor('AWS::Scheduler::Schedule', logicalId);
@@ -35,10 +33,7 @@ export async function create(
     const creationDate = await this.creationDateBestEffort(logicalId, name, groupName);
     return {
       physicalId: name,
-      // CFn's only GetAtt for the type. CreateSchedule always returns it in
-      // practice; if it ever does not, omit the key rather than storing ''
-      // (an empty string would satisfy the resolver's flat-attribute lookup
-      // and shadow constructAttribute's fallback).
+      // Omit Arn when absent: an empty string would shadow the constructAttribute fallback.
       attributes: {
         ...(response.ScheduleArn && { Arn: response.ScheduleArn }),
         ...(creationDate !== undefined && { [RECORDED_CREATION_DATE_KEY]: creationDate }),

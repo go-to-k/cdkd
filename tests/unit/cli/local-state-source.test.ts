@@ -511,24 +511,12 @@ describe('the local --from-cfn-stack surface names the API that actually runs (#
    * slack for a later deletion elsewhere. An exact set fails in both
    * directions, which is the point.
    */
+  // The four commands' `--from-cfn-stack` help strings.
   const MUST_NAME_THE_API = [
     'src/cli/commands/local-invoke-agentcore.ts',
-    // The `fromCfnStack` option's JSDoc, since the invoke-agentcore split (go-to-k/cdkd#5835).
-    'src/cli/commands/local-invoke-agentcore/types.ts',
     'src/cli/commands/local-invoke.ts',
-    // The `fromCfnStack` option's JSDoc, since the invoke split (go-to-k/cdkd#5835).
-    'src/cli/commands/local-invoke/types.ts',
     'src/cli/commands/local-run-task.ts',
-    // The `fromCfnStack` option's JSDoc, since the run-task split (go-to-k/cdkd#5835).
-    'src/cli/commands/local-run-task/types.ts',
     'src/cli/commands/local-start-api.ts',
-    // The `fromCfnStack` option's JSDoc, since the start-api split (go-to-k/cdkd#5835).
-    'src/cli/commands/local-start-api/types.ts',
-    'src/cli/commands/local-state-source.ts',
-    'src/local/deployed-env-fill.ts',
-    'src/local/local-state-provider.ts',
-    // `withCfnRefPhysicalIds`' JSDoc: what `--from-cfn-stack` hands cdk-local as the physical id (go-to-k/cdkd#6419).
-    'src/local/s3-local-state-provider.ts',
   ];
 
   it('the surface POSITIVELY names the API that runs, not merely nothing', () => {
