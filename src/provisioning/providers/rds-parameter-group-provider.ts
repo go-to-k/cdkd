@@ -198,7 +198,6 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
       if (created) {
         markAuxiliaryFailure(error, logicalId);
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           const createdNow = created;
           await continueAfterDeadline(async () => {
             await this.delete(logicalId, createdNow, type, p, context);
@@ -278,14 +277,12 @@ export class EmulatorRDSParameterGroupProvider implements ResourceProvider {
         }));
         if (type === CLUSTER) {
           const input = { DBClusterParameterGroupName: name, Parameters };
-          // go-to-k/cdkd#8837: no further batch once the deadline fired.
           throwIfDeadlineExpired();
           await (reset
             ? client.send(new ResetDBClusterParameterGroupCommand(input))
             : client.send(new ModifyDBClusterParameterGroupCommand(input)));
         } else {
           const input = { DBParameterGroupName: name, Parameters };
-          // go-to-k/cdkd#8837: no further batch once the deadline fired.
           throwIfDeadlineExpired();
           await (reset
             ? client.send(new ResetDBParameterGroupCommand(input))

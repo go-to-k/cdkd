@@ -112,8 +112,6 @@ export async function create(
     this.logger.debug(`Created EventBridge rule: ${ruleName} (${ruleArn})`);
     if (heldBefore === 'free') reportCreatedResource(logicalId, resourceType, ruleArn);
 
-    // PutRule has committed: if PutTargets fails, clean up a rule this create made, or it is
-    // orphaned with no state record.
     const eventBusName = properties['EventBusName'] as string | undefined;
     try {
       if (targets && targets.length > 0) {
@@ -129,8 +127,7 @@ export async function create(
     } catch (innerError) {
       const aws = pasteableAwsCommand(mask);
       const busArg = eventBusName ? aws` --event-bus-name ${eventBusName}` : aws``;
-      // Pass ids as one JSON-list word: an id starting with `-` given bare is parsed as a CLI
-      // option.
+      // Pass ids as one JSON-list word: a bare id starting with `-` is parsed as a CLI option.
       const command = aws`aws events remove-targets --rule ${ruleName}${busArg} --ids "$(aws events list-targets-by-rule --rule ${ruleName}${busArg} --query 'Targets[].Id' --output json)"; aws events delete-rule --name ${ruleName}${busArg}`;
       if (heldBefore !== 'free') {
         this.logger.warn(
@@ -144,9 +141,9 @@ export async function create(
         );
       } else {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
-            // AWS rejects DeleteRule while targets exist, and PutTargets may have partly succeeded.
+            // AWS rejects DeleteRule while targets exist, and PutTargets may have partly
+            // succeeded.
             const targetsResponse = await this.eventBridgeClient.send(
               new ListTargetsByRuleCommand({ Rule: ruleName, EventBusName: eventBusName })
             );

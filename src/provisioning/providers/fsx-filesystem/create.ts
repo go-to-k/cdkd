@@ -85,8 +85,8 @@ export async function create(
 
   this.logger.debug(`Creating FSx FileSystem ${logicalId}`);
 
-  // Token must be stable across retries, stack-scoped, and hash only createOnly inputs so a
-  // replacement gets a new one.
+  // Token must be retry-stable, stack-scoped and hash only createOnly inputs, so a replacement
+  // gets a new one.
   const reservation = await reserveStackCreateToken({
     logicalId,
     immutableInputs: [
@@ -206,7 +206,6 @@ export async function create(
     let survivorId: string | undefined;
     if (fileSystemId !== undefined) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         const fileSystemIdNow = fileSystemId;
         await continueAfterDeadline(async () => {
           await this.getClient().send(

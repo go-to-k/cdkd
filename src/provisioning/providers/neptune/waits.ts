@@ -106,7 +106,7 @@ export function requireClusterWhileWaiting(
 }
 
 /**
- * Being out of `modifying` alone can still read before the group swap starts, so also require the
+ * A status other than `modifying` can be read before the group swap starts, so also require the
  * VPC security groups to be exactly `expected` and all active.
  */
 export async function waitForSecurityGroupsApplied(

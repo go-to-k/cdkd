@@ -185,41 +185,13 @@ export {
   appSyncPhysicalIdFromCfn,
 } from './appsync/shared.js';
 
-/**
- * SDK Provider for AWS AppSync resources
- *
- * A direct AppSync SDK provider. Cloud Control manages AWS::AppSync::GraphQLApi
- * correctly (create, update and delete re-measured for issue #4091), so it is
- * NOT a `'cc-broken'` sticky exemption.
- *
- * Supported resource types:
- * - AWS::AppSync::GraphQLApi
- * - AWS::AppSync::GraphQLSchema
- * - AWS::AppSync::DataSource
- * - AWS::AppSync::Resolver
- * - AWS::AppSync::ApiKey
- */
 export class AppSyncProvider implements ResourceProvider {
   client: AppSyncClient | undefined;
   createClient: AppSyncClient | undefined;
   s3Client: S3Client | undefined;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('AppSyncProvider');
-  /**
-   * Cache of `apiId -> GraphqlApi ARN` for the lifetime of this provider
-   * instance. Populated lazily by `applyTagDiff` and reused on subsequent
-   * tag-diff updates against the same API so we don't pay an extra
-   * `GetGraphqlApi` round-trip per call. Mirrors the existing
-   * `attributeCache` pattern used elsewhere in this provider family.
-   *
-   * Invalidation: the ARN of a GraphqlApi is stable for the life of the
-   * API (it embeds the apiId), so the cache never needs to be invalidated
-   * within a process — the only way the ARN changes is if the API itself
-   * is replaced, in which case a new `physicalId` flows through `update()`
-   * and the old entry simply becomes unreachable.
-   */
   arnCache = new Map<string, string>();
-  /** The schema-status wait's clock and pause (go-to-k/cdkd#7127); tests replace them. */
   sleep = (ms: number): Promise<void> => deadlineSleep(ms);
   now = (): number => Date.now();
 
@@ -259,11 +231,6 @@ export class AppSyncProvider implements ResourceProvider {
         'DynamoDBConfig',
         'LambdaConfig',
         'HttpConfig',
-        // Issue #609 backfill: the 5 remaining DataSource SDK-unwired
-        // properties. `ElasticsearchConfig` is the legacy alias for the
-        // AMAZON_ELASTICSEARCH data-source type — deprecated by AWS in favor
-        // of OpenSearch, but still a live SDK member templates can carry, so
-        // it is wired rather than declared unhandledByDesign.
         'ElasticsearchConfig',
         'EventBridgeConfig',
         'MetricsConfig',
@@ -284,11 +251,8 @@ export class AppSyncProvider implements ResourceProvider {
         'PipelineConfig',
         'Runtime',
         'Code',
-        // Issue #609 backfill: the 7 remaining Resolver SDK-unwired
-        // properties. The three *S3Location members have NO SDK member —
-        // cdkd fetches the S3 object body and inlines it, mirroring
-        // CloudFormation (see mapResolverConfigUntilFetch).
         'CachingConfig',
+        // The *S3Location members have no SDK field: the S3 object body is fetched and inlined.
         'CodeS3Location',
         'MaxBatchSize',
         'MetricsConfig',
@@ -332,8 +296,6 @@ export class AppSyncProvider implements ResourceProvider {
   childUpdateResult(
     resourceType: string,
     physicalId: string,
-    // The composite physical id can carry a secret-derived name
-    // (go-to-k/cdkd#4275); absent means unmasked.
     mask: MaskerFn = maskerOrIdentity(undefined)
   ): Promise<ResourceUpdateResult> {
     return childUpdateResult.call(this, resourceType, physicalId, mask);
@@ -356,7 +318,6 @@ export class AppSyncProvider implements ResourceProvider {
   ): Promise<ResourceCreateResult> {
     return create.call(this, logicalId, resourceType, properties, context);
   }
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -365,7 +326,6 @@ export class AppSyncProvider implements ResourceProvider {
   ): void {
     return refuseCreate.call(this, logicalId, resourceType, properties, context);
   }
-  /** `create()`'s refusals after a read, before a replacement's delete (go-to-k/cdkd#7632). */
   async refuseCreateAfterReads(
     logicalId: string,
     resourceType: string,
@@ -436,10 +396,6 @@ export class AppSyncProvider implements ResourceProvider {
     resourceType: string,
     properties: Record<string, unknown>,
     previousProperties: Record<string, unknown>,
-    // Read for the ORIGIN of the desired bag only (`replayingState` /
-    // `desiredFromAwsReadback`): it decides whether a malformed nested block
-    // refuses (a template-path update) or warns (a rollback revert or
-    // `cdkd drift --revert`) — issue #3740.
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     return updateGraphQLApi.call(
@@ -540,11 +496,7 @@ export class AppSyncProvider implements ResourceProvider {
     logicalId: string,
     physicalId: string,
     subType: string,
-    // AWS can quote a child's secret-derived name back (go-to-k/cdkd#4275);
-    // absent means unmasked.
     mask: MaskerFn = maskerOrIdentity(undefined),
-    // A post-create step's failure (go-to-k/cdkd#2319): no "already exists"
-    // restatement, which would read as this resource's collision.
     auxiliary = false
   ): ProvisioningError {
     return wrapUpdateError.call(
@@ -590,11 +542,8 @@ export class AppSyncProvider implements ResourceProvider {
     return getDriftUnknownPaths.call(this, resourceType);
   }
   /**
-   * go-to-k/cdkd#7027: a GraphQL API whose logging was switched off reads back
-   * `FieldLogLevel: NONE` beside the role it kept, which is no logging, as the
-   * never-set `LogConfig: {}` is: AWS cannot drop the block, so without this a
-   * revert to "no logging" drifts forever. Both comparison sides; any other
-   * member (another level, `ExcludeVerboseContent: true`) keeps the block.
+   * FieldLogLevel NONE beside a kept role means no logging (AWS cannot drop the block), same as
+   * LogConfig {}; compare both sides so.
    */
   canonicalizeDriftProperties(
     resourceType: string,
@@ -730,7 +679,6 @@ export class AppSyncProvider implements ResourceProvider {
     resourceType: string,
     logicalId: string,
     propertyPath: string,
-    // AWS can echo a template value back; absent means unmasked.
     mask: MaskerFn = maskerOrIdentity(undefined)
   ): Promise<string> {
     return fetchS3LocationBody.call(this, location, resourceType, logicalId, propertyPath, mask);
@@ -869,7 +817,6 @@ export class AppSyncProvider implements ResourceProvider {
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, _logicalId, resourceType, properties);
   }
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(resourceType: string): readonly string[] {
     switch (resourceType) {
       case 'AWS::AppSync::GraphQLApi':
@@ -889,7 +836,6 @@ export class AppSyncProvider implements ResourceProvider {
   canonicalizeSdl(sdl: string, source: 'state' | 'aws'): Promise<string> {
     return canonicalizeSdl.call(this, sdl, source);
   }
-  /** go-to-k/cdkd#7139: a pre-#7127 `DefinitionS3Location` schema baseline (see the helper). */
   canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -949,7 +895,6 @@ export class AppSyncProvider implements ResourceProvider {
   readApiKey(physicalId: string): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readApiKey.call(this, physicalId);
   }
-  /** go-to-k/cdkd#7977: whether AWS holds nothing under a schema / data source / resolver / API key id. */
   readResourceAbsence(
     physicalId: string,
     resourceType: string,

@@ -214,12 +214,12 @@ export class LambdaFunctionProvider implements ResourceProvider {
   readonly latestPublishedPollMs: number = 3000;
   readonly latestPublishedDeadlineMarginMs: number = 15_000;
 
-  // DescribeNetworkInterfaces can return empty right after detach although ENIs exist, and ENI
-  // release can take 5-30 minutes.
+  // DescribeNetworkInterfaces can return empty right after detach although ENIs exist; ENI release
+  // can take 5-30 minutes.
   readonly eniInitialSleepMs: number = 10_000;
   readonly eniDeleteRetryBudgetMs: number = 30 * 60 * 1000;
   readonly eniDeleteRetryIntervalMs: number = 15_000;
-  // The ENI budget equals the default resource deadline, so end it this much earlier to reach the
+  // The ENI budget equals the default resource deadline, so end this much earlier to reach the
   // give-up instead of failing.
   readonly eniDeadlineMarginMs: number = 2 * 60 * 1000;
 

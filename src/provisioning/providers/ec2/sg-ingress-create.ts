@@ -40,7 +40,7 @@ import {
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 
-/** Must make no AWS call: a destroy-then-create replacement runs this before deleting the old rule. */
+/** Must make no AWS call: replacement runs it before deleting the old rule. */
 export function createSecurityGroupIngressPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -64,15 +64,13 @@ export function createSecurityGroupIngressPreflight(
   }
   refuseIngressWithoutProtocol(properties, logicalId, resourceType);
 
-  // Guard here, not in `buildIpPermission`: state-borne delete and revoke paths share it and must
+  // Guard here, not in buildIpPermission: state-borne delete and revoke paths share it and must
   // not refuse.
   const { ipProtocol, narrowed } = narrowIngressIpProtocol(properties, onUnusableProtocol);
   const effectiveProperties = narrowed === properties ? undefined : narrowed;
   const fromPort = properties['FromPort'] as number | undefined;
   const toPort = properties['ToPort'] as number | undefined;
 
-  // Refuse `|` before Authorize; the update path has already revoked the rule, so its callback
-  // warns instead.
   const physicalId = packCompositeId(
     resourceType,
     logicalId,
@@ -118,22 +116,21 @@ export async function createSecurityGroupIngress(
       },
       {
         GroupId: groupId,
-        // `buildIpPermission` re-reads the raw bag, so override with the guarded protocol (YAML
-        // can give a number).
+        // buildIpPermission re-reads the raw bag, so override with the guarded protocol (YAML can
+        // give a number).
         IpPermissions: [{ ...this.buildIpPermission(properties), IpProtocol: ipProtocol }],
       }
     );
 
-    // Read the rule id from this response; an await before return that throws would orphan the
-    // live rule with no journaled physicalId.
+    // No throwing await between Authorize and return, or the live rule is orphaned with no
+    // journaled physicalId.
     const ruleId = singleSecurityGroupRuleId(response.SecurityGroupRules);
 
     this.logger.debug(`Successfully created SecurityGroupIngress ${logicalId}: ${physicalId}`);
 
     return {
       physicalId,
-      // `Id` is the CFn primaryIdentifier and only GetAtt attribute; the physicalId is not, so
-      // `cdkd export` needs this.
+      // `Id` is the CFn primaryIdentifier (not the physicalId); `cdkd export` needs it.
       attributes: ruleId ? { Id: ruleId } : {},
       ...(effectiveProperties && { effectiveProperties }),
     };
@@ -173,8 +170,8 @@ export async function createSecurityGroupIngress(
           cause
         )
     );
-    // Journal a provably unapplied Authorize without its bag, so a rule added by hand is not
-    // adopted on re-run.
+    // Journal a provably unapplied Authorize without its bag, so a hand-added rule is not adopted
+    // on re-run.
     const lookup = getPriorAttempts(logicalId);
     if (
       authorizeDefinitelyNotApplied(error) &&
@@ -190,8 +187,8 @@ export async function createSecurityGroupIngress(
 }
 
 /**
- * `ec2SingleSend` disables SDK retries and the engine skips socket errors, so re-send here; each
- * failed send may have landed.
+ * SDK retries are off and the engine skips socket errors, so re-send here; each failed send may
+ * have landed.
  */
 export async function sendAuthorizeIngress(
   this: EC2Provider,
@@ -226,8 +223,8 @@ export async function sendAuthorizeIngress(
 }
 
 /**
- * Adopt a duplicate rule only on this stack's own record evidence; else `cdkd destroy` could
- * revoke another owner's rule.
+ * Adopt a duplicate rule only on this stack's own record evidence, else destroy could revoke
+ * another owner's rule.
  */
 export async function resolveDuplicateIngress(
   this: EC2Provider,

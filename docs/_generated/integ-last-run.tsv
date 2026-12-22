@@ -229,7 +229,7 @@ dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
 dynamodb-globaltable	2026-12-22T12:05:54Z	PASS	2234	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 dynamodb-globaltable-implied-stream	2026-12-15T17:51:29Z	PASS	381	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
-dynamodb-globaltable-replica-settings	2026-12-22T10:20:39Z	FAIL	4431	verify.sh	us-east-1 + us-west-2, PR #8839 f194a14bb; Phase 6e drift exit 1 (WarmThroughput 13000 unsettled, AWS 14000); orph clean
+dynamodb-globaltable-replica-settings	2026-12-22T14:12:07Z	PASS	4394	verify.sh	rc ok, orph clean
 dynamodb-globaltable-unsettled-index-insights	2026-12-15T17:46:18Z	PASS	100	verify.sh	us-east-1; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T17:54:44Z	PASS	582	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-gsi-update	2026-12-20T19:46:18Z	PASS	5596	verify.sh	rc ok, orph clean (PR #8767)
@@ -383,7 +383,7 @@ kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orp
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-22T13:37:43Z	PASS	121	verify.sh	sha 0606e1969; rc ok, orph clean
+lambda	2026-12-22T14:29:10Z	PASS	135	verify.sh	rc ok, orph clean
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep

@@ -57,8 +57,7 @@ export async function modifyDbInstanceWhenAvailable(
   let lastStatus: string | undefined;
   let lastRefusal: unknown;
   for (;;) {
-    // go-to-k/cdkd#8837: no resend once the deadline fired during the status
-    // read; the refusal being waited out is what the loop reports.
+    // No resend once the deadline fired during the status read.
     throwIfDeadlineExpired(lastRefusal);
     try {
       await opts.send();

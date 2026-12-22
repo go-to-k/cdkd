@@ -39,19 +39,8 @@ import {
 import { runSwap, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
- * Read every list property of both sides, refusing a malformed one before
- * any call (go-to-k/cdkd#3948). ABSENT reads as the empty list.
- *
- * One exception keeps a deploy moving: a malformed RECORDED
- * `LoadBalancerNames` / `TargetGroupARNs` is read from the live group
- * instead, once every desired list and every other recorded list is
- * well-formed. That covers a dynamic reference or its mask (cdkd keeps
- * `{{resolve:...}}` in state by design) and a record `cdkd import` left with
- * an unresolved intrinsic (`[{ Ref: 'MyTG' }]`), which used to self-heal on
- * the next deploy. Only the live entries the desired side also names are
- * taken, so the read is ADD-only: nothing is detached on the strength of a
- * record cdkd could not read, and a live entry the desired side omits stays
- * attached, with a warning.
+ * A malformed recorded LB/target group list is read from the live group, ADD-only: never detach
+ * based on an unreadable record.
  */
 export async function readUpdateLists(
   this: ASGProvider,
@@ -63,7 +52,6 @@ export async function readUpdateLists(
 ): Promise<{
   next: Record<ListKind, unknown[]>;
   prev: Record<ListKind, unknown[]>;
-  /** Live entries an unreadable record hid, left attached on purpose. */
   retained: Record<AttachmentKind, string[]>;
 }> {
   const nextRead = readLists(desired, 'desired');
@@ -85,8 +73,7 @@ export async function readUpdateLists(
     try {
       group = await this.describeGroup(physicalId);
     } catch (error) {
-      // Not marked non-retryable: a throttled read is worth the retry, which
-      // classifies through `cause`.
+      // Not marked non-retryable: a throttled read is worth retrying, classified through cause.
       throw new ProvisioningError(
         `the recorded ${kinds} of AutoScalingGroup ${logicalId} is not a list cdkd can read, ` +
           `and the live group could not be read from Auto Scaling instead — nothing was ` +
@@ -137,12 +124,8 @@ export async function readUpdateLists(
 }
 
 /**
- * The repair sentence for malformed RECORDED lists, echoing no record
- * content. An attachment list needs no repair: it is read from the live group
- * once the desired side is well-formed. A secret-derived entry list must never
- * be answered with "write the value into state.json"; setting it to `[]` is
- * always safe, since an empty recorded list removes nothing and re-applies
- * what the desired side names.
+ * Never tell the user to write a secret-derived value into state.json; setting the recorded list
+ * to [] is always safe.
  */
 export function recordedListRepair(
   this: ASGProvider,
@@ -179,29 +162,6 @@ export function recordedListRepair(
   return parts.join('; ');
 }
 
-// ─── Sub-shape diff helpers ───────────────────────────────────────
-// Each helper is a no-op when before/after JSON is identical (the cheap
-// structural-equality check happens first; we only build SDK calls for
-// genuine diffs). Identity is positional within the array per CFn shape:
-// `MetricsCollection` keyed on `Granularity`, `LifecycleHookSpecification
-// List` on `LifecycleHookName`, `TrafficSources` on `Identifier`,
-// `NotificationConfigurations` on `TopicARN`.
-
-/**
- * Diff and apply changes to the ASG's `Tags` property via the
- * `CreateOrUpdateTags` / `DeleteTags` AWS APIs (#475). CFn Tags shape is
- * `[{Key, Value, PropagateAtLaunch}]`; AWS Tag input adds `ResourceId`
- * (= the ASG name) and `ResourceType: 'auto-scaling-group'`.
- *
- * Diff semantics:
- *   - Removed keys → `DeleteTags`.
- *   - Added keys → `CreateOrUpdateTags`.
- *   - Modified value or `PropagateAtLaunch` flag → `CreateOrUpdateTags`
- *     (the AWS API upserts by `(ResourceId, ResourceType, Key)` tuple, so
- *     a single upsert call replaces the old value).
- *
- * No-op when before/after JSON is identical.
- */
 export async function applyTagsDiff(
   this: ASGProvider,
   physicalId: string,
@@ -220,7 +180,6 @@ export async function applyTagsDiff(
   for (const t of prevEntries) {
     if (t.Key) prevByKey.set(t.Key, t);
   }
-  // Delete keys removed from `next`.
   const toDelete: CfnTag[] = [];
   for (const [key, tag] of prevByKey) {
     if (!nextByKey.has(key)) toDelete.push(tag);
@@ -228,12 +187,8 @@ export async function applyTagsDiff(
   if (toDelete.length > 0) {
     await this.getClient().send(
       new DeleteTagsCommand({
-        // DeleteTags is keyed only by (ResourceId, ResourceType, Key).
-        // Intentionally omit `Value` / `PropagateAtLaunch`: AWS treats
-        // those as additional match constraints, so passing the
-        // cdkd-recorded values would silently no-op when a console-side
-        // edit drifted them between deploys. cdkd owns the tag, so
-        // delete-by-key matches the "we own the resource" intent.
+        // Omit Value and PropagateAtLaunch: AWS treats them as match filters, so a drifted tag
+        // would silently survive.
         Tags: toDelete.map((t) => ({
           ResourceId: physicalId,
           ResourceType: 'auto-scaling-group',
@@ -242,7 +197,6 @@ export async function applyTagsDiff(
       })
     );
   }
-  // Upsert keys whose value / propagate-flag differs.
   const toUpsert: CfnTag[] = [];
   for (const [key, tag] of nextByKey) {
     const before = prevByKey.get(key);
@@ -266,10 +220,6 @@ export async function applyTagsDiff(
   }
 }
 
-/**
- * One attachment list's delta (go-to-k/cdkd#8837): the members to take off and
- * put on, and the calls that do each.
- */
 interface ListSwap<T> {
   toDetach: T[];
   toAttach: T[];
@@ -278,25 +228,13 @@ interface ListSwap<T> {
 }
 
 /**
- * One list's delta as a swap (go-to-k/cdkd#8837): a template swapping every
- * member leaves the group behind none between the detach and the attach. The
- * detaches go first, each batch AWS took recorded; a later refusal (another
- * batch, or the attach) or Ctrl-C puts those back, so the group never ends up
- * behind neither side's members. A list with nothing to detach stays
- * deadline-bound: its attach is ordinary forward work.
- *
- * A member the template moves from this list to `TrafficSources` is attached
- * there in this swap's second half, right after its detach, rather than at the
- * later `TrafficSources` step: a stop between the two steps would otherwise
- * leave it attached to neither. The reverse move needs nothing: the other list
- * attaches it before `TrafficSources` detaches it.
+ * Detach first and restore on failure; members moving to TrafficSources attach in the same swap so
+ * a stop cannot strand them.
  */
 async function runListSwap<T>(
   provider: ASGProvider,
   what: string,
   swap: ListSwap<T> | undefined,
-  // Members this list hands to `TrafficSources`, attached there in the same
-  // swap (go-to-k/cdkd#8837).
   attachMovedIn?: () => Promise<unknown>,
   maskSecrets: SecretMasker = (text) => text
 ): Promise<void> {
@@ -310,8 +248,6 @@ async function runListSwap<T>(
         taken.push(...batch);
         accepted();
       }),
-    // Each forward write checks the deadline first; once a detach was
-    // accepted the check reads not expired (the swap runs on).
     second: async () => {
       if (swap.toAttach.length > 0) {
         throwIfDeadlineExpired();
@@ -407,10 +343,6 @@ function trafficSourceIdentifiers(entries: TrafficSourceEntry[]) {
   }));
 }
 
-/**
- * The `TrafficSources` entries of `next` that move in from another list: their
- * identifier left that list (`movedFrom`) and was not a traffic source before.
- */
 export function trafficSourcesMovedIn(
   movedFrom: readonly string[],
   next: unknown[],
@@ -469,19 +401,11 @@ function trafficSourcesSwap(
   };
 }
 
-/**
- * Diff `LoadBalancerNames` (Classic Load Balancers) and issue
- * `AttachLoadBalancers` / `DetachLoadBalancers` for the delta (#476).
- * Names are opaque strings; AWS allows N attached LBs per ASG so this
- * helper batches every add into one Attach call and every remove into
- * one Detach call. No-op when before/after JSON is identical.
- */
 export async function applyLoadBalancerNamesDiff(
   this: ASGProvider,
   physicalId: string,
   nextNames: string[],
   prevNames: string[],
-  // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
   movedIn: TrafficSourceEntry[] = [],
   maskSecrets?: SecretMasker
 ): Promise<void> {
@@ -494,27 +418,14 @@ export async function applyLoadBalancerNamesDiff(
   );
 }
 
-/**
- * Diff `TargetGroupARNs` (ALB / NLB target groups) and issue
- * `AttachLoadBalancerTargetGroups` /
- * `DetachLoadBalancerTargetGroups` for the delta (#476). Target-group
- * ARNs are opaque strings; same per-call batching pattern as
- * `applyLoadBalancerNamesDiff`. No-op when before/after JSON is
- * identical.
- */
 export async function applyTargetGroupArnsDiff(
   this: ASGProvider,
   physicalId: string,
   nextArns: string[],
   prevArns: string[],
   maskSecrets?: SecretMasker,
-  // Live target groups a secret-derived record hid, which this update leaves
-  // attached: the convergence poll must expect them too (go-to-k/cdkd#3948).
   retainedArns: string[] = [],
-  // `TrafficSources` entries moving in from this list (trafficSourcesMovedIn).
   movedIn: TrafficSourceEntry[] = [],
-  // Target groups the TrafficSources step attaches or detaches after this
-  // poll: listed or not, both converge (a retry after a partial update).
   eitherArns: string[] = []
 ): Promise<void> {
   const swap = targetGroupArnsSwap.call(this, physicalId, nextArns, prevArns);
@@ -525,19 +436,9 @@ export async function applyTargetGroupArnsDiff(
     attachMovedIn.call(this, physicalId, movedIn),
     maskSecrets
   );
-  // AttachLoadBalancerTargetGroups is async — the target group starts in
-  // 'Adding' state and only becomes visible in
-  // DescribeAutoScalingGroups.TargetGroupARNs after AWS internal
-  // propagation. A subsequent `cdkd drift` read right after the call
-  // returns can otherwise see a stale snapshot and report drift
-  // against the AWS-side empty list (surfaced by tests/integration/
-  // drift-revert-vpc's step-6 "drift again" check). Bounded poll to
-  // confirm the post-state matches the intent before returning so the
-  // caller's next read is consistent. It confirms the swap's last write,
-  // so it runs after the swap, under the deadline and Ctrl-C.
+  // Target group attach is async: poll until Describe lists it, or a following drift read sees
+  // stale state.
   if (swap !== undefined) {
-    // A target group moved to `TrafficSources` is attached again in this
-    // swap, and AWS lists it under `TargetGroupARNs` too.
     const movedTargetGroups = elbv2TrafficSourceIds(movedIn);
     await this.waitForTargetGroupArnsConvergence(
       physicalId,
@@ -549,19 +450,8 @@ export async function applyTargetGroupArnsDiff(
 }
 
 /**
- * Diff `MetricsCollection` as AWS holds it (go-to-k/cdkd#4013): a SET of
- * enabled metrics per granularity, where CDK renders one entry per
- * `GroupMetrics`, all at `1Minute`. Both sides are folded with
- * {@link foldMetricsCollection} first; keying the raw entries by granularity
- * kept only the LAST entry on each side, so several `GroupMetrics` enabled
- * only one group's metrics on update and never disabled the others' removals.
- *
- * Per granularity: dropped entirely -> Disable its metrics (all of them when
- * it was ALL); now ALL -> one Enable without `Metrics`; now a set -> Disable
- * what left the set (every metric first, when it was ALL) and Enable the
- * whole set (Enable is additive and idempotent, so re-sending the kept
- * members also re-applies anything changed out of band). No-op when the
- * folded sides are equal.
+ * MetricsCollection is a set per granularity with several entries each: fold before diffing, or
+ * only the last entry counts.
  */
 export async function applyMetricsCollectionDiff(
   this: ASGProvider,
@@ -585,8 +475,7 @@ export async function applyMetricsCollectionDiff(
     );
   };
   const enable = async (granularity: string, metrics: string[] | undefined): Promise<void> => {
-    // Never as ALL once this call has sent a Disable: ALL would re-enable what
-    // that Disable just removed (a metric beyond the known list included).
+    // Never enable as ALL after a Disable went out: ALL would re-enable what it just removed.
     const asAll = metrics === undefined || (disables.length === 0 && holdsAllKnownMetrics(metrics));
     await this.getClient().send(
       new EnableMetricsCollectionCommand({
@@ -596,10 +485,8 @@ export async function applyMetricsCollectionDiff(
       })
     );
   };
-  // DisableMetricsCollection takes no Granularity, so a Disable for one
-  // granularity also turns a metric off at another. Every Disable therefore
-  // goes out FIRST, and once any has, every desired granularity is enabled
-  // again (Enable is additive and idempotent); otherwise only the changed ones.
+  // DisableMetricsCollection takes no Granularity: send all Disables first and, if any was sent,
+  // re-enable every desired granularity, not only the changed ones.
   const disables: Array<string[] | undefined> = [];
   const changed = new Set<string>();
   for (const [granularity, metrics] of prevBy) {
@@ -611,8 +498,6 @@ export async function applyMetricsCollectionDiff(
     if (had && JSON.stringify(before ?? null) === JSON.stringify(metrics ?? null)) continue;
     changed.add(granularity);
     if (metrics !== undefined && had) {
-      // ALL -> a subset: clear everything, then enable the subset. A subset
-      // that shrank: disable only what left it.
       if (before === undefined) {
         disables.push(undefined);
       } else {
@@ -628,9 +513,6 @@ export async function applyMetricsCollectionDiff(
     }
     return;
   }
-  // go-to-k/cdkd#8837: once a Disable has gone out, every desired granularity
-  // is enabled again past the --resource-timeout too, or the deadline leaves
-  // metrics off that both the template and the group had on.
   await runSwap({
     what: `AutoScalingGroup ${physicalId} metrics collection change`,
     first: async (accepted) => {
@@ -667,7 +549,6 @@ export async function applyLifecycleHooksDiff(
   const nextNames = new Set(
     nextEntries.map((e) => e.LifecycleHookName).filter((n): n is string => !!n)
   );
-  // Delete hooks no longer in `next`.
   for (const e of prevEntries) {
     if (e.LifecycleHookName && !nextNames.has(e.LifecycleHookName)) {
       throwIfDeadlineExpired();
@@ -681,8 +562,6 @@ export async function applyLifecycleHooksDiff(
       );
     }
   }
-  // PutLifecycleHook is upsert — issue for every hook in `next` whose
-  // shape differs from the matching `prev` entry.
   const prevByName = new Map<string, unknown>();
   for (const e of prevEntries) {
     if (e.LifecycleHookName) prevByName.set(e.LifecycleHookName, e);
@@ -729,10 +608,7 @@ export async function applyTrafficSourcesDiff(
   );
 }
 
-/**
- * The ELBv2 target groups among `TrafficSources` entries: AWS lists them under
- * `TargetGroupARNs` too, so the target group convergence poll expects them.
- */
+/** AWS also lists ELBv2 traffic sources under TargetGroupARNs. */
 export function elbv2TrafficSourceIds(entries: readonly unknown[]): string[] {
   return (entries as TrafficSourceEntry[])
     .filter(
@@ -750,12 +626,6 @@ export async function applyNotificationConfigurationsDiff(
   prev: unknown[]
 ): Promise<void> {
   if (JSON.stringify(next) === JSON.stringify(prev)) return;
-  // CFn `NotificationConfigurations` is an array of `{TopicARN,
-  // NotificationTypes[]}`; AWS `PutNotificationConfiguration` is keyed
-  // by TopicARN — one call per topic. AWS reports each notification
-  // type as a separate response entry (one row per `(asgName, topicArn,
-  // notificationType)` triple), but cdkd state stores the CFn shape, so
-  // both sides of the diff share the per-topic key.
   const nextEntries = next as Array<{
     TopicARN?: string;
     NotificationTypes?: string[];

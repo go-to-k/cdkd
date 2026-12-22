@@ -182,7 +182,6 @@ export async function create(
     }
     // Not marked for --revert-failed: delete() walks every recorded principal, including ones
     // holding a same-named foreign policy.
-    // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
     await continueAfterDeadline(() =>
       this.detachPartialPolicy(logicalId, policyName, attached, log, context?.maskSecrets)
     );

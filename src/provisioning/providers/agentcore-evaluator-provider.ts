@@ -1,32 +1,6 @@
 /**
- * SDK Provider for AWS::BedrockAgentCore::Evaluator
- *
- * Provisions custom evaluators (LLM-as-a-Judge or code-based Lambda
- * configs) for AgentCore quality evaluations via the
- * `bedrock-agentcore-control` control plane (issue #1058).
- *
- * Uses direct SDK calls (`CreateEvaluator` / `UpdateEvaluator` /
- * `DeleteEvaluator` / `GetEvaluator`) instead of Cloud Control for the same
- * reasons as the sibling `agentcore-runtime-provider.ts`: synchronous
- * responses, immediate error surfaces, and no CC-API polling overhead.
- *
- * CFn <-> SDK mapping notes (verified against the registry schema and
- * `@aws-sdk/client-bedrock-agentcore-control` typings):
- * - The physical id is the Evaluator ARN (the type's primaryIdentifier, so
- *   `Ref` matches CloudFormation); the SDK ops take the evaluator ID, which
- *   is the ARN's final `evaluator/<id>` path segment.
- * - `EvaluatorConfig` is a union (`LlmAsAJudge` | `CodeBased`) whose member
- *   and field names map 1:1 to the SDK's camelCase shapes — EXCEPT the
- *   free-form `AdditionalModelRequestFields` document, whose inner keys are
- *   model-specific request fields (e.g. `top_k`) and must be passed
- *   verbatim (see `agentcore-case-convert.ts`).
- * - CFn `Tags` is a `[{Key, Value}]` list; the SDK's create/tag ops take a
- *   `Record<string, string>` map. `UpdateEvaluator` does not accept tags,
- *   so tag changes go through `TagResource` / `UntagResource`.
- * - `EvaluatorName` is the type's only createOnly property; a name change
- *   is classified as replacement by the deploy engine's registry-schema
- *   createOnly fallback (`create-only-properties.ts`) — no per-provider
- *   replacement logic needed.
+ * The physical id is the Evaluator ARN, so `Ref` matches CloudFormation; SDK ops take the id after
+ * `evaluator/`.
  */
 import {
   BedrockAgentCoreControlClient,
@@ -76,18 +50,10 @@ import type {
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 
-/**
- * The `EvaluatorConfig` subtree keys whose values are free-form JSON
- * documents (user/model-defined keys) that must NOT be case-converted.
- */
+/** Free-form documents with model-defined keys: never case-convert them. */
 const CFN_PRESERVE_KEYS: ReadonlySet<string> = new Set(['AdditionalModelRequestFields']);
 const SDK_PRESERVE_KEYS: ReadonlySet<string> = new Set(['additionalModelRequestFields']);
 
-/**
- * Extract the evaluator ID from an evaluator ARN
- * (`arn:...:evaluator/<id>` → `<id>`). Falls back to the input verbatim
- * when it does not look like an ARN (already an ID).
- */
 export function evaluatorIdFromArn(arnOrId: string): string {
   const marker = ':evaluator/';
   const idx = arnOrId.indexOf(marker);
@@ -95,13 +61,8 @@ export function evaluatorIdFromArn(arnOrId: string): string {
 }
 
 /**
- * go-to-k/cdkd#6242: the attribute map every path records, built from ONE
- * evaluator read-back. `EvaluatorType` / `Provider` come only from
- * `GetEvaluator` (`CreateEvaluator` / `UpdateEvaluator` answer neither), so
- * create and update read the evaluator back once; a member AWS did not return
- * stays ABSENT. Measured on real CloudFormation (us-east-1, 2026-11-14): a
- * code-based evaluator answers `EvaluatorType: "CustomCode"`,
- * `Provider: "Custom"`, AWS's own strings, served verbatim.
+ * Only `GetEvaluator` returns `EvaluatorType` / `Provider`; a member AWS did not return stays
+ * absent.
  */
 export function evaluatorAttributes(
   evaluatorArn: string,
@@ -128,7 +89,6 @@ export function evaluatorAttributes(
 const nonEmptyString = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
 
-/** A recorded `CreatedAt` back as a `Date`, or `undefined` for anything else (a mask, a non-string). */
 function recordedDate(value: unknown): Date | undefined {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value)) return undefined;
   const date = new Date(value);
@@ -136,18 +96,8 @@ function recordedDate(value: unknown): Date | undefined {
 }
 
 /**
- * go-to-k/cdkd#7653: `DeleteEvaluator` refuses a delete that lands while
- * ANOTHER evaluator's delete in the same account is in flight, with
- * `ConflictException: Concurrent Modification of Evaluator, please wait and
- * try again`; the refused evaluator is left ACTIVE. Measured (us-east-1,
- * 2026-12-03) to 30-way: 4 to 10 parallel deletes refused 8 to 30% of calls,
- * every one accepted on a re-send within 2.7 s; at 30-way 3 to 4 evaluators per
- * round were refused, each once, and accepted within 13.4 s, a window
- * stretched by AWS throttling the same burst. Parallel creates and updates
- * were never refused. CloudFormation deletes the same stack (8 evaluators) by retrying
- * the refused deletes. An evaluator a live online evaluation configuration
- * still uses is refused with `ValidationException` ("Cannot delete a locked
- * evaluator"), never this, so retrying this one class masks no reference.
+ * AWS refuses concurrent evaluator deletes in an account with ConflictException; a re-send
+ * succeeds. An in-use evaluator gets ValidationException.
  */
 export function isConcurrentEvaluatorDelete(error: unknown): boolean {
   return (
@@ -157,22 +107,16 @@ export function isConcurrentEvaluatorDelete(error: unknown): boolean {
   );
 }
 
-/**
- * The re-send schedule after a concurrent-modification refusal (#7653): 1, 2,
- * 4, then 5 s waits, 32 s in all, above the measured 13.4 s at 30-way.
- */
 export const CONCURRENT_DELETE_RETRY = {
   initialDelayMs: 1_000,
   maxDelayMs: 5_000,
   maxRetries: 8,
 } as const;
 
-/** SDK `Record<string, string>` tag map → CFn `[{Key, Value}]` list. */
 function tagMapToCfnList(tags: Record<string, string>): Array<{ Key: string; Value: string }> {
   return Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
 }
 
-/** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
 const AGENTCORE_EVALUATOR_READBACK_KEYS: readonly string[] = [
   'Description',
   'EvaluatorConfig',
@@ -182,31 +126,13 @@ const AGENTCORE_EVALUATOR_READBACK_KEYS: readonly string[] = [
   'Tags',
 ];
 
-/**
- * AWS BedrockAgentCore Evaluator Provider
- */
 export class AgentCoreEvaluatorProvider implements ResourceProvider {
   private client: BedrockAgentCoreControlClient;
   private logger = getLogger().child('AgentCoreEvaluatorProvider');
 
   /**
-   * The failure wrap this provider's create, update and delete catches throw.
-   *
-   * An AWS-authored failure reaches `build` as its CLASS plus the `--verbose`
-   * pointer (go-to-k/cdkd#2319): a thrown message is persisted to
-   * `deployments/{runId}.jsonl`, and an `AccessDenied` names the caller's
-   * assumed-role ARN. AWS's own text goes to `debug` through the operation's
-   * masker, and the wrap is stamped `markRedactedCause`, so the retry
-   * classifiers read the withheld text on the `cause` chain. An "already
-   * exists" is restated ({@link relayedNameCollision}), so a create-first
-   * replacement still recognises the collision. A cdkd-authored or transport
-   * error keeps its text, masked, stamped only when the mask changed it
-   * (`wrapMaskedAwsError`, issue #4244); a non-`Error` throw is withheld like
-   * an AWS one, unstamped (it has no chain). A delete catch tests not-found
-   * before it wraps.
-   *
-   * `build` must thread `error` as `cause`, and runs twice, so it must stay a
-   * side-effect-free constructor call.
+   * Thrown messages are persisted: keep AWS text to `cause` and masked debug. `build` runs twice
+   * (no side effects) and must pass `error` as `cause`.
    */
   private wrapCaughtError(
     mask: MaskerFn,
@@ -234,29 +160,16 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     ],
   ]);
 
-  /**
-   * Issue #1160 (`ResourceProvider.removalHandledInUpdate`): every handled
-   * property, each removal handled by `update()`, so the shared caller warns
-   * about none. `UpdateEvaluator` keeps an omitted field (merge semantics),
-   * and a CloudFormation A/B (us-east-1) showed CloudFormation KEEPS a removed
-   * Description and KmsKeyArn too (same evaluator, `UPDATE_COMPLETE`, both
-   * values still set), so omitting them matches CloudFormation and no
-   * `removalDefaults` apply.
-   */
+  /** CloudFormation also keeps a removed Description / KmsKeyArn, so no `removalDefaults` apply. */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     [
       'AWS::BedrockAgentCore::Evaluator',
       new Set<string>([
-        // Create-only: a removal replaces.
         'EvaluatorName',
-        // Required by the schema: a valid template cannot remove them.
         'EvaluatorConfig',
         'Level',
-        // Omitted from the merge-semantics UpdateEvaluator, which keeps them,
-        // as CloudFormation does.
         'Description',
         'KmsKeyArn',
-        // Diffed by TagResource / UntagResource, removal included.
         'Tags',
       ]),
     ],
@@ -267,7 +180,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     this.client = awsClients.bedrockAgentCoreControl;
   }
 
-  /** `create()`'s pre-flight, run before a destroy-then-create replacement's delete (go-to-k/cdkd#7627). */
   refuseCreate(
     logicalId: string,
     resourceType: string,
@@ -277,14 +189,12 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     this.createPreflight(logicalId, resourceType, properties, context);
   }
 
-  /** Every check `create()` makes on the bag before its first AWS call. */
   private createPreflight(
     logicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
     _context?: CreateContext
   ): { desiredTags: ReturnType<typeof refuseMalformedDesiredTags>; evaluatorName: string } {
-    // go-to-k/cdkd#3994: a malformed Tags is refused before any call.
     const desiredTags = refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId);
 
     const evaluatorName = properties['EvaluatorName'] as string;
@@ -308,9 +218,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     return { desiredTags, evaluatorName };
   }
 
-  /**
-   * Create a BedrockAgentCore Evaluator
-   */
   async create(
     logicalId: string,
     resourceType: string,
@@ -350,8 +257,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
 
       this.logger.debug(`Created BedrockAgentCore Evaluator: ${evaluatorId} (${evaluatorArn})`);
 
-      // go-to-k/cdkd#6242: one read-back for the members the create
-      // response lacks; the create's own answer when that read fails.
       const read =
         (await this.readBackEvaluator(evaluatorId, maskerOrIdentity(context?.maskSecrets))) ??
         response;
@@ -376,14 +281,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Update a BedrockAgentCore Evaluator.
-   *
-   * `UpdateEvaluator` covers Description / EvaluatorConfig / Level /
-   * KmsKeyArn; tag changes are applied via TagResource / UntagResource
-   * (the update op does not accept tags). `EvaluatorName` is createOnly —
-   * the deploy engine replaces the resource instead of calling this.
-   */
   async update(
     logicalId: string,
     physicalId: string,
@@ -393,11 +290,8 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating BedrockAgentCore Evaluator ${logicalId}: ${physicalId}`);
-    // go-to-k/cdkd#2613: the update addresses the evaluator by the id inside the recorded ARN, so a
-    // client in another region than the state record would send it, and the tag sync after it, to
-    // a region this record was not written through. Outside the try: a refusal is not an AWS
-    // failure to re-label. Refuse before any call; the client's region is resolved only when there
-    // is one to compare with.
+    // Region check stays before any AWS call and outside the try, so a refusal is not re-labelled
+    // as an AWS failure.
     assertRegionMatch(
       context?.expectedRegion ? await this.client.config.region() : undefined,
       context?.expectedRegion,
@@ -406,7 +300,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
       physicalId,
       'pre-update'
     );
-    // go-to-k/cdkd#3994: a malformed desired Tags is refused before any call.
     refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
 
     try {
@@ -414,10 +307,8 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
       const input: Record<string, any> = {
         evaluatorId: evaluatorIdFromArn(physicalId),
       };
-      // An absent field is KEPT by UpdateEvaluator, and CloudFormation keeps a
-      // removed Description / KmsKeyArn too (issue #1160 A/B): no clear here.
-      // go-to-k/cdkd#7051: so a revert's read-back `''` (no description) has
-      // nothing to send, and `description` has a minimum length of 1.
+      // UpdateEvaluator keeps omitted fields, as CloudFormation does; `description` has min length
+      // 1, so a readback `''` is not sent.
       const revertNoDescription =
         context?.desiredFromAwsReadback === true && properties['Description'] === '';
       if (properties['Description'] !== undefined && !revertNoDescription) {
@@ -451,12 +342,7 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
 
       this.logger.debug(`Successfully updated BedrockAgentCore Evaluator ${logicalId}`);
 
-      // go-to-k/cdkd#6242: `attributes` REPLACES the record, so it carries the
-      // full set. The update answers `Status` / `UpdatedAt`; `CreatedAt` never
-      // changes and `EvaluatorType` / `Provider` follow the `EvaluatorConfig`,
-      // so the record's are carried, and the evaluator is read back once only
-      // when the config changed or the record lacks one (written before they
-      // were recorded — a record updated before this also lost `CreatedAt`).
+      // `attributes` REPLACES the recorded map, so it must carry the full set.
       const recorded = context?.recordedAttributes;
       const carried = {
         ...response,
@@ -467,16 +353,13 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
       const configChanged =
         JSON.stringify(properties['EvaluatorConfig']) !==
         JSON.stringify(previousProperties['EvaluatorConfig']);
-      // A caller handing no record at all reads only on a config change. The
-      // gap test uses the members AWS always answers: `provider` is optional
-      // in `GetEvaluator`, so keying on it would re-read on every update of an
-      // evaluator AWS reports none for.
+      // Do not key the re-read on `provider`: `GetEvaluator` may never return it.
       const reRead =
         configChanged ||
         (recorded !== undefined &&
           (carried.createdAt === undefined || carried.evaluatorType === undefined));
-      // A failed read after a config change drops the carried type / provider,
-      // which may be stale; the resolver's heal re-reads them later.
+      // A failed read after a config change must drop the carried type / provider, which may be
+      // stale.
       const read = reRead
         ? ((await this.readBackEvaluator(
             evaluatorIdFromArn(evaluatorArn),
@@ -506,11 +389,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Apply CFn tag-list changes via TagResource / UntagResource. Both sides are
-   * read through `planTagDiff` (go-to-k/cdkd#3994): an unreadable record
-   * untags nothing.
-   */
   private async syncTags(
     evaluatorArn: string,
     resourceType: string,
@@ -536,9 +414,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Delete a BedrockAgentCore Evaluator
-   */
   async delete(
     logicalId: string,
     physicalId: string,
@@ -566,8 +441,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
         return;
       }
       const cause = error instanceof Error ? error : undefined;
-      // go-to-k/cdkd#7653: a real in-use reference is never retried; the wrap
-      // withholds AWS's text, so name the holder here.
       const lockedHint =
         error instanceof Error &&
         error.name === 'ValidationException' &&
@@ -586,25 +459,16 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
             cause
           )
       );
-      // The wrap names an AWS failure by its CLASS, and the delete classifiers
-      // read `NotFoundException` in a message as "already deleted": only the
-      // typed not-found above means this resource is gone (go-to-k/cdkd#2319).
+      // Only the typed not-found above means gone: `NotFound` text in a wrapped message reads as
+      // already deleted.
       throw error instanceof Error && error.name.includes('NotFound')
         ? markNotGone(thrown)
         : thrown;
     }
   }
 
-  /** The retry wait; a field so a test can skip real waits. */
   protected concurrentDeleteSleep: ((ms: number) => Promise<void>) | undefined = undefined;
 
-  /**
-   * `DeleteEvaluator`, re-sent while AWS refuses it for another evaluator's
-   * in-flight delete ({@link isConcurrentEvaluatorDelete}, go-to-k/cdkd#7653),
-   * on {@link CONCURRENT_DELETE_RETRY}'s schedule; Ctrl-C ends the wait. Any
-   * other failure, and the last refusal, is thrown to `delete()`'s catch, so
-   * the engine's own classifiers decide on it as before.
-   */
   private async sendDelete(
     evaluatorId: string,
     logicalId: string,
@@ -630,12 +494,7 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * go-to-k/cdkd#6242: `GetEvaluator` after a create / update, or `undefined`
-   * when it fails: the operation itself succeeded, so a failed read omits the
-   * members only it supplies rather than failing the deploy (the resolver's
-   * heal re-reads them on a later one).
-   */
+  /** A failed read-back must not fail the deploy: the create / update itself succeeded. */
   private async readBackEvaluator(
     evaluatorId: string,
     mask: MaskerFn
@@ -652,11 +511,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     }
   }
 
-  /**
-   * Get resource attribute (for Fn::GetAtt resolution). The CFn read-only
-   * attribute set is EvaluatorArn / EvaluatorId / Status / CreatedAt /
-   * UpdatedAt / EvaluatorType / Provider.
-   */
   async getAttribute(
     physicalId: string,
     _resourceType: string,
@@ -690,20 +544,10 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     throw new Error(`Unsupported attribute: ${attributeName} for AWS::BedrockAgentCore::Evaluator`);
   }
 
-  /** go-to-k/cdkd#8234: the keys readCurrentState reports whenever set (see ResourceProvider.getDriftReadbackKeys). */
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return AGENTCORE_EVALUATOR_READBACK_KEYS;
   }
 
-  /**
-   * Read the AWS-current Evaluator configuration in CFn-property shape.
-   *
-   * Issues `GetEvaluator` + `ListTagsForResource` and surfaces the keys
-   * `create()` accepts, re-shaped to PascalCase (the free-form
-   * `additionalModelRequestFields` document is passed through verbatim).
-   * Returns `RESOURCE_NOT_FOUND` when the evaluator is gone
-   * (`ResourceNotFoundException`).
-   */
   async readCurrentState(
     physicalId: string,
     _logicalId: string,
@@ -734,9 +578,8 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
       );
       result['Tags'] = tagMapToCfnList(tagsResp.tags ?? {});
     } catch (err) {
-      // go-to-k/cdkd#6759: only a gone evaluator omits the key; any other
-      // failure (AccessDenied, throttling) throws, so `cdkd drift` reports
-      // the resource not compared instead of never comparing its Tags.
+      // Omit Tags only for a gone evaluator; other failures must throw, so drift reports the
+      // resource as not compared.
       if (!(err instanceof ResourceNotFoundException)) throw err;
       this.logger.debug(
         `Failed to read tags for evaluator ${physicalId}: ${describeAwsFailure(err).detail}`
@@ -746,21 +589,11 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     return result;
   }
 
-  /**
-   * Adopt an existing BedrockAgentCore Evaluator into cdkd state.
-   *
-   * **Explicit override only.** Pass `--resource <logicalId>=<value>` where
-   * `<value>` is the evaluator ARN or the bare evaluator ID; an ID is
-   * resolved to the canonical ARN (the physical id shape `create()`
-   * records) via `GetEvaluator`.
-   */
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) {
       return null;
     }
-    // Issue #3627: both forms are read back, so the record carries `Status` /
-    // `CreatedAt` as `create()` records them; the ARN form made no AWS call and
-    // the resolver served the ARN for both. A missing evaluator is `null`.
+    // The ARN form is read back too, so the record carries `Status` / `CreatedAt`.
     const isArn = input.knownPhysicalId.includes(':evaluator/');
     let response;
     try {
@@ -782,7 +615,6 @@ export class AgentCoreEvaluatorProvider implements ResourceProvider {
     };
   }
 
-  /** go-to-k/cdkd#7977: whether no evaluator is at the ARN `physicalId` (`GetEvaluator` ResourceNotFoundException). */
   async readResourceAbsence(
     physicalId: string,
     resourceType: string,

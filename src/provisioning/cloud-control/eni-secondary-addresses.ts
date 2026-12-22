@@ -1,39 +1,6 @@
 /**
- * An `AWS::EC2::NetworkInterface` `PrivateIpAddresses` change that Cloud
- * Control reports as SUCCESS without applying (go-to-k/cdkd#7099). Measured in
- * us-east-1 on 2026-11-27: adding or changing a secondary address returned
- * SUCCESS, and DescribeNetworkInterfaces still showed the primary only.
- * CloudFormation applies the same template change in place (UPDATE_COMPLETE,
- * same interface id, the secondary present), so cdkd applies it too, through
- * EC2 `AssignPrivateIpAddresses` / `UnassignPrivateIpAddresses`, once Cloud
- * Control has returned. Measured on the same interface: both calls take effect
- * at once, and Cloud Control's GetResource returns the new list right after.
- *
- * The difference is taken from the LIVE list (unassigning only what the
- * template removed), so a
- * run that failed halfway converges on the next deploy: the caller runs this
- * also when the template changed the list and the live list differs from it,
- * whether or not the live list still equals the previous one. Addresses are
- * assigned before any is unassigned: a refused assignment then leaves the
- * interface as it was, never short of an address it serves. Only an
- * unattached interface was measured. On an attached one at its instance
- * type's address limit, the assignment is expected to refuse a swap before
- * anything changes, but that is unmeasured. `AllowReassignment` stays off,
- * so an address another interface holds is refused, never taken from it.
- * One consequence: moving an address from interface A to interface B in one
- * deploy can be refused, because nothing orders B's assignment after A's
- * unassignment. That fails safe (the refused assignment changes nothing on B,
- * and no address is taken from A). It converges under `--no-rollback` (the
- * next deploy finds A's unassignment done), or when the removal from A and
- * the addition to B go in two deploys. The default rollback reverts A's
- * update, which assigns the address back to A, so the next deploy can repeat
- * the same conflict. What CloudFormation does for such a move is unmeasured.
- *
- * A removed list is normalized to its primary alone (#8040). A desired side that also
- * declares `SecondaryPrivateIpAddressCount` (AWS picks those addresses), lacks
- * exactly one primary entry, or names a different primary (`PrivateIpAddress`
- * is create-only, and EC2 refuses to unassign a primary) is left to the
- * caller's `[cc-silent-noop]` failure.
+ * Cloud Control reports SUCCESS without applying secondary address changes; apply via EC2, assign
+ * before unassign, no AllowReassignment.
  */
 import { coerceCfnBoolean } from '../config-shape.js';
 import { isIPv4 } from 'node:net';
@@ -48,7 +15,6 @@ import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export const NETWORK_INTERFACE_TYPE = 'AWS::EC2::NetworkInterface';
 export const SECONDARY_ADDRESS_KEY = 'PrivateIpAddresses';
 
-/** The secondary addresses to assign and unassign so `live` matches `desired`. */
 export interface SecondaryAddressPlan {
   assign: string[];
   unassign: string[];
@@ -59,7 +25,6 @@ interface AddressList {
   secondaries: Set<string>;
 }
 
-/** A `PrivateIpAddresses` list's primary and secondaries, or undefined for any other shape. */
 function addressList(value: unknown): AddressList | undefined {
   if (!Array.isArray(value)) return undefined;
   const primaries: string[] = [];
@@ -81,11 +46,8 @@ function addressList(value: unknown): AddressList | undefined {
 }
 
 /**
- * Cloud Control accepts a whole-list removal but keeps every secondary.
- * On the private copies used for patch generation, express that removal as
- * the primary alone, so the same live reconciliation handles both shapes.
- * On rollback of that removal the previous list is the primary alone too.
- * Never synthesize a list beside a declared count.
+ * Cloud Control accepts a whole-list removal but keeps the secondaries, so express it as the
+ * primary alone. Not beside a declared count.
  */
 export function normalizeRemovedPrivateAddresses(
   previous: Record<string, unknown>,
@@ -103,14 +65,11 @@ export function normalizeRemovedPrivateAddresses(
   const declared = addressList(removing ? previous[key] : desired[key]);
   if (!declared) return;
   if (!declared.secondaries.size) {
-    // The primary belongs to the interface. A primary-only addition could
-    // not have assigned a secondary, so there is nothing to undo.
     if (removing && context?.replayingState) delete previous[key];
     return;
   }
   const primary = { Primary: true, PrivateIpAddress: declared.primary };
   if (!removing) {
-    // Re-adding a previously dropped list must assign its secondaries too.
     previous[key] = [primary];
     return;
   }
@@ -124,7 +83,6 @@ export function normalizeRemovedPrivateAddresses(
     original.primary !== declared.primary ||
     [...original.secondaries].some((ip) => !isIPv4(ip))
   ) {
-    // Leave the removal for the paired-key pass to preserve the live list.
     return;
   }
   desired[key] = [
@@ -133,7 +91,7 @@ export function normalizeRemovedPrivateAddresses(
   ];
 }
 
-/** Only validated addresses, never other fields from a read model, enter the record. */
+/** Only validated addresses, never other read-model fields, enter the record. */
 export function livePrivateAddresses(
   live: Readonly<Record<string, unknown>>,
   attempted: Readonly<Record<string, unknown>>
@@ -151,10 +109,6 @@ export function livePrivateAddresses(
   ];
 }
 
-/**
- * The plan that makes `live`'s secondary addresses `desired`'s, empty when
- * they already match, or undefined when this fixup does not cover the shape.
- */
 export function secondaryAddressPlan(
   desired: Readonly<Record<string, unknown>>,
   live: Readonly<Record<string, unknown>> | undefined,
@@ -165,10 +119,8 @@ export function secondaryAddressPlan(
   const want = addressList(desired[SECONDARY_ADDRESS_KEY]);
   const have = addressList(live[SECONDARY_ADDRESS_KEY]);
   if (want === undefined || have === undefined || want.primary !== have.primary) return undefined;
-  // With `previous`, only an address the template REMOVED is unassigned: one
-  // added outside cdkd (it may carry an Elastic IP association) is left, as a
-  // deploy that does not touch the list leaves it. A `drift --revert` passes
-  // the read-back as `previous`, so it still reverts such an address.
+  // With `previous`, unassign only template-removed addresses: others may carry an Elastic IP.
+  // Drift revert passes the read-back, so it still removes them.
   const was = previous === undefined ? undefined : addressList(previous[SECONDARY_ADDRESS_KEY]);
   if (previous !== undefined && was === undefined) return undefined;
   return {
@@ -179,10 +131,6 @@ export function secondaryAddressPlan(
   };
 }
 
-/**
- * The template changed the secondary-address list (`previous` and `desired`
- * differ as sets) and the live list is missing or not yet `desired`'s.
- */
 export function secondaryAddressesNeedApplying(
   previous: Readonly<Record<string, unknown>>,
   desired: Readonly<Record<string, unknown>>,
@@ -194,14 +142,12 @@ export function secondaryAddressesNeedApplying(
   return plan === undefined || plan.assign.length + plan.unassign.length > 0;
 }
 
-/** The EC2 calls this fixup sends; a seam for tests. */
 export interface SecondaryAddressClient {
   assign(networkInterfaceId: string, addresses: string[]): Promise<void>;
   unassign(networkInterfaceId: string, addresses: string[]): Promise<void>;
   destroy(): void;
 }
 
-/** An EC2 client in the Cloud Control client's region. */
 export async function secondaryAddressClient(
   regionOf: () => Promise<string | undefined>
 ): Promise<SecondaryAddressClient | undefined> {
@@ -239,10 +185,6 @@ export async function secondaryAddressClient(
   };
 }
 
-/**
- * Apply `plan` to the interface. A refused call fails the update, naming the
- * EC2 operation and AWS's reason (caller identity masked).
- */
 export async function applySecondaryAddressPlan(
   client: SecondaryAddressClient,
   plan: SecondaryAddressPlan,
@@ -271,14 +213,6 @@ export async function applySecondaryAddressPlan(
 const READBACK_ATTEMPTS = 3;
 const READBACK_DELAY_MS = 1000;
 
-/**
- * Apply an unapplied `PrivateIpAddresses` change through EC2, then re-read the
- * interface. Returns the fresh read model once its secondary addresses are the
- * desired ones, so the caller drops the key from its unapplied list; undefined
- * when this fixup does not cover the shape or the region cannot be resolved,
- * leaving the caller's `[cc-silent-noop]` failure. A refused EC2 call throws,
- * and so does a re-read that still lacks the change EC2 accepted.
- */
 export async function applyUnappliedSecondaryAddresses(input: {
   previous: Readonly<Record<string, unknown>>;
   desired: Readonly<Record<string, unknown>>;
@@ -292,8 +226,6 @@ export async function applyUnappliedSecondaryAddresses(input: {
 }): Promise<Record<string, unknown> | undefined> {
   let live = input.live;
   let plan = secondaryAddressPlan(input.desired, live, input.previous);
-  // A sparse SUCCESS and failed best-effort read cannot certify that EC2
-  // released any addresses. Recover only for a real list delta (#8040).
   if (!plan && secondaryAddressesNeedApplying(input.previous, input.desired, live)) {
     live = await input.reread();
     plan = secondaryAddressPlan(input.desired, live, input.previous);

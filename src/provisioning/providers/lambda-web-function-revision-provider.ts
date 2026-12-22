@@ -641,7 +641,7 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
     );
   }
 
-  /** `build` runs twice, so it must stay a side-effect-free constructor call that threads `cause`. */
+  /** `build` runs twice: it must stay a side-effect-free constructor call that threads `cause`. */
   private wrapStatusReasonError(
     mask: ((text: string) => string) | undefined,
     reason: { code?: string | undefined; message?: string | undefined },
@@ -656,8 +656,8 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
   }
 
   /**
-   * Thrown messages are persisted and AWS text can name the caller's role ARN, so an AWS failure's
-   * message carries only its error class.
+   * Thrown messages are persisted and AWS text can name role ARNs, so an AWS failure's message
+   * carries only its error class.
    */
   private wrapError(
     operation: string,

@@ -10,7 +10,7 @@ export const membershipTiming = { absentRecheckMs: 2000 };
 
 /**
  * Re-read before `gone`: the listing can lag a fresh Subscribe. A cross-account topic may refuse
- * the list call (`unconfirmable`).
+ * the list call.
  */
 export async function confirmTopicMembership(
   client: SNSClient,
@@ -49,8 +49,8 @@ export async function confirmTopicMembership(
 }
 
 /**
- * SNS answers GetSubscriptionAttributes even after the topic is deleted; a pending subscription is
- * listed as `PendingConfirmation`, not its ARN.
+ * GetSubscriptionAttributes still answers after the topic is deleted; the listing shows a pending
+ * one as `PendingConfirmation`, not its ARN.
  */
 export async function readTopicMembership(
   client: SNSClient,
