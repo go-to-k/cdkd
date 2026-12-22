@@ -420,7 +420,7 @@ type is classified in the first table, where `upserts-other-id` is the same shap
 | `AWS::EC2::NetworkPerformanceMetricSubscription` | member | Id is the full tuple (source, destination, metric, statistic) (inferred) |
 | `AWS::EC2::RouteServerAssociation` | member | Id is (route server, VPC); the VPC key is part of the id (inferred) |
 | `AWS::EC2::RouteServerPropagation` | member | Id is (route server, route table); many tables per server (inferred) |
-| `AWS::EC2::SecurityGroupEgress` | refuses | an identical rule is refused InvalidPermission.Duplicate; distinct rules coexist (documented) |
+| `AWS::EC2::SecurityGroupEgress` | same-id | an identical rule is adopted under its own rule id: the handler reports InvalidPermission.Duplicate as a success; distinct rules coexist (measured, #8915) |
 | `AWS::EC2::SecurityGroupVpcAssociation` | member | Id is (group, VPC); a group associates with many VPCs (inferred) |
 | `AWS::EC2::SnapshotBlockPublicAccess` | same-id | Id is the account (or region) singleton key; Put/Update upserts in place (inferred) |
 | `AWS::EC2::SqlHaStandbyDetectedInstance` | same-id | Id is InstanceId (the slot key) (inferred) |
