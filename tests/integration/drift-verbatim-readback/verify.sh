@@ -254,8 +254,9 @@ revert_ids_before() { # usage: revert_ids_before <tag>
 # A Cloud Control patch's `"op":"replace"` is a JSON Patch verb, not a resource replacement.
 revert_ids_after() { # usage: revert_ids_after <tag> <revert log>
   # These debug lines name every stack in the state bucket, and a rules module.
-  grep -vE 'DEBUG.*\[(S3StateBackend|ReplacementRulesRegistry)\]' "$2" >"$2.checked" || true
-  revert_identity_verify "${ARTIFACT_DIR}/revert-ids-$1-before" "${ARTIFACT_DIR}/revert-ids-$1-after" "${REVERT_IDS}" "$2.checked" \
+  grep -vE 'DEBUG.*\[(S3StateBackend|ReplacementRulesRegistry)\]' "$2" >"$2.kept" || true
+  mv "$2.kept" "$2"
+  revert_identity_verify "${ARTIFACT_DIR}/revert-ids-$1-before" "${ARTIFACT_DIR}/revert-ids-$1-after" "${REVERT_IDS}" "$2" \
     'ignore="op":"replace"' || exit 1
 }
 
