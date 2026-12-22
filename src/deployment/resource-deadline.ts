@@ -405,7 +405,7 @@ export function throwIfDeadlineExpired(lastError?: unknown): void {
  * SENT once the deadline has fired (the SDK checks its abort signal only
  * before each sleep, so a poll after a sleep the deadline ended would still
  * go out), plus the deadline's `abortSignal` joined with `signal`. Use it for
- * every `waitUntil*` call: `waitUntilX(deadlineWaiterConfig({ client, maxWaitTime }), input)`.
+ * every SDK waiter call, as its config argument.
  */
 export function deadlineWaiterConfig<
   C extends { send: (...args: never[]) => unknown },

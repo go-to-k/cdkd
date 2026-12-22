@@ -910,7 +910,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           const startedAt = Date.now();
           await vi.runAllTimersAsync();
           expect(((await outer) as Error).message).toBe('deadline fired');
-          expect(await inner).toBe('resolved');
+          // The wait itself ends with its warning; the update's next step then
+          // stops at the deadline (#8837) instead of writing behind the timeout.
+          const stopped = (await inner) as Error;
+          expect(stopped).toBeInstanceOf(Error);
+          expect((stopped.cause as Error).name).toBe('ResourceDeadlineStoppedError');
           // Reads at 0, 0.5, ..., 5 s; the last sleep is cut to the deadline.
           expect(Date.now() - startedAt).toBe(5_250);
           expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(11);
