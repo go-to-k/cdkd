@@ -8,6 +8,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { CdkdError } from '../utils/error-handler.js';
 import {
   keptDeclaredName,
+  nameChangeAdvice,
   replaceFreesKeptName,
 } from './deploy-engine/update-replace/declared-name.js';
 import type { DeployEngineOptions } from './deploy-engine/options.js';
@@ -122,7 +123,7 @@ export function refuseStatefulReplaceResourceTargets(input: {
           ? ''
           : safeMsg`; the template declares ${declaredName}, which the replacement, created ` +
             safeMsg`before the old resource is deleted, would ask for again and collide on: ` +
-            `change or remove it as well`)
+            safeMsg`${nameChangeAdvice(record.resourceType, declaredName)} it as well`)
     );
   }
   if (lines.length === 0) return;
