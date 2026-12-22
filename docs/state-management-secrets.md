@@ -402,23 +402,45 @@ record.
 
 AWS returns the `SecretAccessKey` of an `AWS::IAM::AccessKey` only when the
 key is created. cdkd treats it as a `NoEcho` response: the resource that reads
-it in the same deploy gets the real value, and the record stores `***`, as do
-the `properties` of every reader, `outputs` and the rollback journal. A record
-written by an older cdkd is masked on its next `cdkd deploy`; its earlier
-object versions still hold the value, so delete those or run
-[`cdkd scrub`](cli-scrub.md) and rotate the key.
+it in the same deploy gets the real value, and cdkd stores `***` in its place
+everywhere it writes: the key's record, every reader's `properties`, `outputs`,
+the exports index and the rollback journal.
+
+A state an older cdkd wrote holds the value in the clear:
+
+- `cdkd deploy` masks it on its next run, even when nothing else changed.
+- `cdkd scrub` masks it too, and on a versioned state bucket purges the
+  rewritten file's earlier versions. Once a deploy has already masked it, run
+  `cdkd scrub --purge-history` to remove the earlier versions.
+- Rotate the key either way: a value that was stored in the clear must be
+  treated as exposed.
+
+#### When a reader needs the secret later
 
 After the deploy that created the key, cdkd cannot supply the value again.
-`cdkd deploy` refuses, before any AWS write, a plan that creates or updates a
-resource reading it, and `cdkd diff` shows the same message:
 
-- a resource that starts reading the secret after the key exists;
-- a reader that is replaced, or whose other properties change.
+| Change to a resource that reads the secret | What cdkd does |
+| --- | --- |
+| Created after the key exists, in this or another stack | Refused before any AWS write |
+| Replaced | Refused before any AWS write |
+| The property holding the secret changes | Refused before any AWS write |
+| An `AWS::SecretsManager::Secret` whose `SecretString` is the secret alone, other properties change | Updated; `SecretString` is not sent |
+| Any other reader, other properties change | Refused before any AWS write |
+| A property that names the resource (create-only) reads the secret | Refused, even on the key's first deploy |
 
-Create a new key in the same deploy instead, by changing the key's `Serial`
-property. Its readers then take the new secret, and the old key is deleted, so
-everything that uses it must switch to the new one. CloudFormation keeps the
-secret inside the service and can serve these cases; cdkd keeps no copy.
+`cdkd diff` prints the same message for each refusal. To proceed, create a new
+key in the same deploy by changing the key's `Serial` property: its readers
+take the new secret and the old key is deleted, so everything using the old
+secret must switch to the new one. A reader in another stack gets the new
+value only when both stacks deploy in one run (`cdkd deploy --all`).
+
+If a deploy that rotates the key fails, the rollback cannot give a reader the
+old secret back. It keeps the new key and its readers as they are, and says so;
+deploy again to finish the rotation.
+
+CloudFormation keeps the secret inside the service and can serve these cases;
+cdkd keeps no copy. See
+[CloudFormation compatibility](cloudformation-compatibility.md#cdkd-can-stop-an-update-that-cloudformation-accepts).
 
 ### What other commands do with the mask
 
