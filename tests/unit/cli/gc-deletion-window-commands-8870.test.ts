@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   objects: new Map<string, { body: string; ver: number }>(),
   calls: [] as string[],
   onMarkerRead: undefined as (() => void) | undefined,
+  uploadedAt: new Date(0),
 }));
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
@@ -37,7 +38,7 @@ const s3Send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<
   const name = cmd.constructor.name;
   h.calls.push(`s3:${name}`);
   if (name === 'ListObjectsV2Command') {
-    return { Contents: [{ Key: 'garbage.bin', Size: 1, LastModified: new Date(0) }] };
+    return { Contents: [{ Key: 'garbage.bin', Size: 1, LastModified: h.uploadedAt }] };
   }
   if (name === 'ListObjectVersionsCommand') {
     return { Versions: [{ Key: 'garbage.bin', VersionId: 'v1' }] };
@@ -143,6 +144,7 @@ beforeEach(() => {
   h.objects.clear();
   h.calls.length = 0;
   h.onMarkerRead = undefined;
+  h.uploadedAt = new Date(0);
   h.objects.set('cdkd-bootstrap/us-east-1.json', { body: MARKER_BODY, ver: 1 });
   h.objects.set(STATE, { body: JSON.stringify({ resources: {}, lastModified: 1 }), ver: 1 });
 });
@@ -172,6 +174,25 @@ describe('cdkd gc re-lists after the confirmation (go-to-k/cdkd#8870)', () => {
     expect(at('marker:running:absent')).toBeLessThan(relist);
     expect(relist).toBeLessThan(at('s3:DeleteObjectsCommand'));
     expect(at('s3:DeleteObjectsCommand')).toBeLessThan(at('marker:done:"running"'));
+  });
+});
+
+describe('cdkd gc re-lists its candidates under the running marker (go-to-k/cdkd#8870)', () => {
+  it('keeps a planned object a deploy uploaded again during the prompt', async () => {
+    h.onMarkerRead = () => {
+      h.uploadedAt = new Date();
+    };
+    await runGc();
+    expect(h.calls.filter((c) => c === 's3:ListObjectsV2Command')).toHaveLength(2);
+    expect(h.calls).not.toContain('s3:DeleteObjectsCommand');
+    expect(h.calls.at(-1)).toBe('marker:done:"running"');
+  });
+
+  it('re-lists only after running is written', async () => {
+    await runGc();
+    const relist = h.calls.lastIndexOf('s3:ListObjectsV2Command');
+    expect(h.calls.indexOf('marker:running:absent')).toBeLessThan(relist);
+    expect(relist).toBeLessThan(h.calls.indexOf('s3:DeleteObjectsCommand'));
   });
 });
 

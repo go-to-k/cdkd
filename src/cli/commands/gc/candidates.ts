@@ -158,6 +158,12 @@ export async function listEcrCandidates(
   return candidates;
 }
 
+/** The planned candidates a later listing still reports as candidates; never one it adds. */
+export function stillCandidates<T>(planned: T[], relisted: T[], id: (c: T) => string): T[] {
+  const still = new Set(relisted.map(id));
+  return planned.filter((c) => still.has(id(c)));
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ['KiB', 'MiB', 'GiB', 'TiB'];
