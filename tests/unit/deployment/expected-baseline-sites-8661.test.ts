@@ -343,6 +343,8 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'a', Resource: '*' }] }, false],
     ['a whole principal of one value', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
       { Statement: [{ Effect: 'Allow', Principal: { AWS: 'arn' }, Action: 'a', Resource: '*' }] }, true],
+    ['a whole statement', { Statement: [{ 'Fn::If': ['C', { Effect: 'Allow' }, { Ref: 'AWS::NoValue' }] }] },
+      { Statement: [{ Effect: 'Allow', Principal: '*', Action: 'sqs:*', Resource: '*' }] }, false],
     ['a whole principal of two values', { Statement: [{ Effect: 'Allow', Principal: { Ref: 'P' }, Action: 'a', Resource: '*' }] },
       { Statement: [{ Effect: 'Allow', Principal: { AWS: ['arn', '*'] }, Action: 'a', Resource: '*' }] }, false],
     ['two pairs of alike statements',

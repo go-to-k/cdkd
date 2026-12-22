@@ -546,9 +546,8 @@ export function leavesInOrderOf(
     const source = valueAtCoordinate(ordered, kept.slice(0, listed));
     if (list === undefined || !Array.isArray(live) || !Array.isArray(source)) return out;
     const pairing = listPairing(live, source, isSecretReference);
-    if (pairing === undefined) return out;
     // The secret's item may be one the template dropped, whose identity nothing records.
-    const declared = new Set(source.map((_, i) => pairing(i)));
+    const declared = new Set(pairing && source.map((_, i) => pairing(i)));
     live.forEach((_, i) => {
       if (!declared.has(i)) out.push([...list, i, ...tail]);
     });

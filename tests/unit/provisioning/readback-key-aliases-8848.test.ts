@@ -575,6 +575,21 @@ describe('a kept secret in a list AWS returns in another order', () => {
     expect(JSON.stringify(next)).not.toContain(OLD_SECRET);
   });
 
+  it('after the template empties the list', async () => {
+    const tags = { Tags: [{ Key: 'z', Value: REFERENCE }] };
+    const resources = {
+      R: withOffTemplateEchoesMasked(record({ Tags: [] }), {}, new Set(), [{ properties: tags }]),
+    };
+    await importCapture(resources, ['R'], {
+      Tags: [
+        { Key: 'a', Value: 'public' },
+        { Key: 'z', Value: OLD_SECRET },
+      ],
+    });
+    expect(resources.R.observedProperties).toBeDefined();
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  });
+
   it('by state refresh-observed', async () => {
     const saved: string[] = [];
     await refreshObservedForStack(

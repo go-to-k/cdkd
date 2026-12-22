@@ -359,6 +359,7 @@ function filledList(
   }
   if (bare.length !== 0 && bare.length !== rest.size) return UNPAIRED;
   const left = [...rest];
+  if (policy && bare.length > 0 && !left.every((at) => holdsOneValue(live[at]))) return UNPAIRED;
   bare.forEach((index, i) => (out[index] = live[left[i]!]));
   return out;
 }
