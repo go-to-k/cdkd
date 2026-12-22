@@ -90,7 +90,7 @@ cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e
 cc-removal-lifted-refusals	2026-12-21T10:11:09Z	PASS	140	verify.sh	rc ok, orph clean; RCS triple/Flow Definition/Q guardrail WordPolicy removals
 cc-removal-read-back-groups	2026-12-19T17:44:29Z	PASS	758	verify.sh	rc ok, orph clean (#8677)
 cc-required-name-generation	2026-11-29T13:00:26Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
-cc-required-write-only-create-only	2026-12-21T02:34:32Z	PASS	131	verify.sh	rc ok, orph clean; deploy/diff/revert refused, renamed --replace-resource replaced
+cc-required-write-only-create-only	2026-12-22T05:46:07Z	PASS	110	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 cc-scheduled-action-rhp-revert	2026-11-29T10:47:07Z	PASS	277	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-to-sdk-reroute	2026-12-15T16:52:45Z	PASS	171	verify.sh	rc ok, AWS pending confirmation metadata awaiting automatic expiry, us-west-2
 cc-to-sdk-reroute-cloudfront-distribution	2026-11-29T09:59:38Z	PASS	478	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -281,7 +281,7 @@ esm-replacement-rollback	2026-12-22T04:29:21Z	PASS	136	verify.sh	#8842 rollback 
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 eventbridge	2026-12-16T17:16:05Z	PASS	325	verify.sh	rc ok, orph clean; Phase 1.1 #8454 ok
 eventbridge-api-destination	2026-11-29T12:54:20Z	PASS	82	verify.sh	rc ok, orph clean; #7208 full sweep
-eventbridge-archive	2026-12-20T02:19:13Z	PASS	211	verify.sh	rc ok, orph clean; bus rename refused at the plan (#8687)
+eventbridge-archive	2026-12-22T05:46:07Z	PASS	191	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 eventbridge-pipes	2026-12-20T14:45:39Z	PASS	416	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
 eventbridge-scheduler	2026-11-29T12:59:39Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -378,7 +378,7 @@ kinesis-stream-mode-switch	2026-12-20T14:45:39Z	PASS	416	verify.sh	PR #8744 8071
 kinesisvideo-empty-tags-update	2026-12-21T11:28:50Z	PASS	227	verify.sh	rc ok, orph clean; #8817 regression
 kms-encryption	2026-12-09T20:42:38Z	PASS	138	verify.sh	sha b4a9121a3, rc ok, orph clean (#7961)
 kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
-kvs-import-source-replace	2026-12-15T07:58:30Z	PASS	75	verify.sh	us-east-1; ImportSource removal refused as replacement; destroy 0 errors, 0 orphans; bucket purged
+kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-role-switch	2026-11-29T12:28:54Z	PASS	117	verify.sh	rc ok, orph clean; #7208 full sweep
 lambda	2026-12-22T05:15:56Z	PASS	136	verify.sh	dd211c5d8 rc ok, orph clean (fixture comment trim)
 lambda-accelerator-config	2026-11-29T14:52:35Z	PASS	874	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -457,7 +457,7 @@ local-start-service-watch-fast	2026-11-12T13:54:58Z	PASS	50	verify.sh	cdk-local 
 local-start-web-function	2026-12-16T08:13:59Z	PASS	15	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.173.1 bump
 local-start-web-function-from-state	2026-11-29T12:44:43Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 log-pipeline	2026-11-29T11:42:17Z	PASS	132	standard	rc ok, orph clean; #7208 full sweep
-loggroup-class-guard	2026-12-19T15:10:43Z	PASS	160	verify.sh	rc ok, orph clean, #8648 removal replaced (3c CC AlreadyExists collision path)
+loggroup-class-guard	2026-12-22T05:46:07Z	PASS	146	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 loggroup-kms-associate	2026-11-29T13:00:29Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
 loggroup-never-expire-guard	2026-12-09T00:57:14Z	PASS	141	verify.sh	rc ok, orph clean; #7896 string retention recorded as number
 logs-delivery	2026-12-15T09:15:18Z	PASS	110	verify.sh	us-east-1: rc ok, destroy 0 errors, 0 orphans
@@ -484,7 +484,7 @@ nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fres
 nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
 nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
-nested-stack-replace-guard	2026-11-29T12:52:55Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
+nested-stack-replace-guard	2026-12-22T05:46:07Z	PASS	56	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 nested-stack-rollback	2026-12-22T04:24:13Z	PASS	101	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 nested-stack-secret	2026-11-30T13:43:43Z	PASS	391	verify.sh	rc ok, orph clean (#7388)
 nested-stack-transform	2026-11-29T14:51:17Z	PASS	122	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -566,7 +566,7 @@ replaced-delete-failed-rollback	2026-12-22T04:32:53Z	PASS	210	verify.sh	#8842 ro
 replaced-queue-topic-failed-rollback	2026-12-22T03:58:46Z	PASS	74	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 replaced-user-of-removed-resource	2026-11-29T12:50:57Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
 replacement-fanout	2026-12-15T16:15:58Z	PASS	80	verify.sh	rc ok, orph clean, us-east-1
-replacement-immutable-name	2026-12-15T13:42:43Z	PASS	155	verify.sh	862a2ecf9 rc ok, orph clean
+replacement-immutable-name	2026-12-22T05:46:07Z	PASS	157	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-15T00:50:55Z	PASS	140	verify.sh	Issue 8319: counted the role and inline policy, listed only the allowed trust change, destroy and orphan scan clean
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean

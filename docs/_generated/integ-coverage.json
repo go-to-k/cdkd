@@ -15278,6 +15278,7 @@
     "AWS::ServiceCatalog::PortfolioProductAssociation",
     "AWS::ServiceCatalog::ResourceUpdateConstraint",
     "AWS::StepFunctions::Activity",
+    "AWS::StepFunctions::StateMachineVersion",
     "AWS::StorageGateway::NFSFileShare",
     "AWS::StorageGateway::SMBFileShare",
     "AWS::VerifiedPermissions::PolicyStore",

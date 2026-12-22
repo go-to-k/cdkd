@@ -31,10 +31,20 @@ export class ReplacementImmutableNameStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    new sfn.StateMachine(this, 'SM', {
+    // CDKD_TEST_MIXED changes the state machine in place, and two create-only
+    // properties of its version: a literal, and one the plan cannot read yet.
+    const mixed = process.env.CDKD_TEST_MIXED === 'true';
+    const machine = new sfn.StateMachine(this, 'SM', {
       stateMachineName: `${this.stackName}-sm-${suffix}`,
-      definitionBody: sfn.DefinitionBody.fromChainable(new sfn.Pass(this, 'Pass')),
+      definitionBody: sfn.DefinitionBody.fromChainable(
+        new sfn.Pass(this, 'Pass', { comment: mixed ? 'mixed' : 'base' })
+      ),
     });
+    new sfn.CfnStateMachineVersion(this, 'SMVersion', {
+      stateMachineArn: machine.stateMachineArn,
+      stateMachineRevisionId: machine.stateMachineRevisionId,
+      description: mixed ? 'mixed' : 'base',
+    }).applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
 
     new events.Rule(this, 'Rule', {
       ruleName: `${this.stackName}-rule-${suffix}`,

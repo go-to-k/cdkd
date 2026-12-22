@@ -160,7 +160,7 @@ _revert_identity_probe() {
         [ -n "${ctx}" ] && [ "${ctx#*|}" != "${ctx}" ] || exit 1
         ns="${ctx%%|*}"; rest="${ctx#*|}"; metric="${rest%%|*}"; dims="${rest#*|}"
         [ "${dims}" = "${rest}" ] && dims=""
-        # All recorded dimensions must match, or another resource's detector on the same metric
+        # All recorded dimensions must match, or the detector of another resource on the same metric
         # would count.
         cond=""
         for d in $(printf '%s' "${dims}" | tr ',' ' '); do

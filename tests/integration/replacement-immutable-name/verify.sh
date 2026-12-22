@@ -46,12 +46,16 @@ stream_live() {
   [ -n "${s}" ] && [ "${s}" != "DELETING" ] && [ "${s}" != "None" ]
 }
 secret_active() {
-  local n
-  if ! n="$(aws secretsmanager list-secrets --region "${REGION}" \
-    --query "SecretList[?Name=='$1'].Name | [0]" --output text 2>&1)"; then
-    echo "FAIL: secret_active probe undetermined ($1): ${n}" >&2; exit 1
+  # describe-secret, not list-secrets: the list lags a create.
+  local d
+  if ! d="$(aws secretsmanager describe-secret --secret-id "$1" --region "${REGION}" \
+    --query 'DeletedDate' --output text 2>&1)"; then
+    if grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${d}"; then
+      return 1
+    fi
+    echo "FAIL: secret_active probe undetermined ($1): ${d}" >&2; exit 1
   fi
-  [ "${n}" = "$1" ]
+  [ "${d}" = "None" ]
 }
 sm_live() {
   # DeleteStateMachine is async: DELETING counts as gone.
@@ -130,7 +134,7 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-echo "==> Phase 1: deploy v1 (6 resources)"
+echo "==> Phase 1: deploy v1"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
@@ -174,6 +178,42 @@ stream_live  "${STACK}-stream-v1" || { echo "FAIL: stream-v1 gone after the refu
 sm_live      "${STACK}-sm-v1"     || { echo "FAIL: sm-v1 gone after the refused Phase 1b" >&2; exit 1; }
 echo "    refused at the plan: no create, no rollback, v1 intact"
 
+# The version reads its revision id from the state machine the same deploy updates.
+echo "==> Phase 1c: a literal and an unresolved replacing change together refuse at the plan"
+sm_revision() {
+  aws stepfunctions describe-state-machine --region "${REGION}" --state-machine-arn "$1" \
+    --query '[revisionId, definition]' --output json
+}
+SM_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${STACK}-sm-v1'].stateMachineArn | [0]" --output text)"
+SM_BEFORE="$(sm_revision "${SM_ARN}")"
+MIXED_LOG="$(mktemp)"
+CDKD_TEST_MIXED=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${MIXED_LOG}" 2>&1 \
+  || { echo "FAIL: cdkd diff exited non-zero in Phase 1c" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+grep -q 'cdkd deploy refuses this stateful replacement at its plan, before any change' "${MIXED_LOG}" \
+  || { echo "FAIL: Phase 1c diff did not warn about the stateful refusal" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+SMVERSION_ROWS="$(grep -A12 'SMVersion' "${MIXED_LOG}" || true)"
+{ grep -qF -- '- Description: [requires replacement]' <<<"${SMVERSION_ROWS}" \
+  && grep -qF -- '- StateMachineRevisionId: [may require replacement]' <<<"${SMVERSION_ROWS}"; } \
+  || { echo "FAIL: Phase 1c diff shows no proven Description beside a pending StateMachineRevisionId" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+if CDKD_TEST_MIXED=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${MIXED_LOG}" 2>&1; then
+  echo "FAIL: Phase 1c deploy without --force-stateful-recreation succeeded" >&2; cat "${MIXED_LOG}" >&2; exit 1
+fi
+grep -q 'SMVersion (AWS::StepFunctions::StateMachineVersion) requires replacement (immutable property changed: Description)' "${MIXED_LOG}" \
+  || { echo "FAIL: Phase 1c deploy did not refuse the version" >&2; cat "${MIXED_LOG}" >&2; exit 1; }
+if grep -qE 'updated|Creating new|Rolling back' "${MIXED_LOG}"; then
+  echo "FAIL: Phase 1c deploy touched resources before refusing (refusal was not at the plan)" >&2
+  cat "${MIXED_LOG}" >&2; exit 1
+fi
+rm -f "${MIXED_LOG}"
+# An update and its rollback leave another revision id behind.
+SM_AFTER="$(sm_revision "${SM_ARN}")"
+[ "${SM_AFTER}" = "${SM_BEFORE}" ] \
+  || { echo "FAIL: Phase 1c the refused deploy changed the state machine: ${SM_BEFORE} -> ${SM_AFTER}" >&2; exit 1; }
+echo "    refused at the plan: the state machine was not touched"
+
 echo "==> Phase 2: re-deploy renaming all to -v2 (must replace, not in-place)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
@@ -206,4 +246,4 @@ echo "    all 6 v2 resources deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — immutable-Name replacement across 6 types, all phases passed (incl. the #7963 plan-time refusal)"
+echo "[verify] PASS — immutable-Name replacement across 6 types, all phases passed (incl. both plan-time refusals)"
