@@ -61,7 +61,8 @@ cleanup() {
         --region "${REGION}" >/dev/null 2>&1 || true
     done
   done
-  if aws s3api head-bucket --bucket "${REF_BUCKET}" >/dev/null 2>&1; then
+  # Only a clear not-found skips the teardown; an undecidable probe attempts it and is re-checked below.
+  if ! ( gone_probe aws s3api head-bucket --bucket "${REF_BUCKET}" ); then
     aws s3api list-object-versions --bucket "${REF_BUCKET}" --output json \
       --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}, Quiet: `true`}' \
       > "${REF_TMP}/delete.json" 2>/dev/null
@@ -83,6 +84,7 @@ cleanup() {
       echo "WARN: could not delete ${REF_BUCKET}" >&2
       ref_failed=1
     fi
+    ( gone_probe aws s3api head-bucket --bucket "${REF_BUCKET}" ) || ref_failed=1
   fi
   rm -rf "${REF_TMP}"
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -395,4 +397,6 @@ echo "    issue #5300 functions and REFERENCE layer deleted"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
+trap - EXIT INT TERM
+cleanup
 echo "[verify] PASS — Lambda LayerVersion content change auto-replaces (no --replace) and re-points the consuming function; REFERENCE storage mode reaches AWS on layer and function create and on UpdateFunctionCode (issue #5300); a reordered layer list reads as drift (issue #6761); a drift revert of the layer permission (no update handler) is counted update-not-supported (issue #7357); all phases passed"
