@@ -88,9 +88,9 @@ again if it, or a nested stack in it, kept anything: a resource, an orphaned
 or superseded copy, an output, or an operation its rollback still has to
 revert or look up. It also counts while a deploy holds its lock, and when no
 rollback journal shows that its first deploy failed and was rolled back
-(earlier versions did not always leave one). Destroy such a consumer first. A first deploy that
-failed under `--no-rollback` keeps counting until it is rolled back or
-destroyed, as in CloudFormation.
+(earlier versions did not always leave one): destroy such a consumer first. A
+first deploy that failed under `--no-rollback` keeps counting until it is
+rolled back or destroyed, as in CloudFormation.
 
 ### Destroy the consumer first
 

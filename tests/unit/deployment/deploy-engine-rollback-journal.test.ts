@@ -1010,11 +1010,11 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
   });
 
   describe('the proof that a first deploy was rolled back (#8951)', () => {
-    const failing = (opts: { currentEtag?: string; noRollback?: boolean; reads?: boolean; created?: boolean; refusedAlone?: boolean }) => {
+    const failing = (opts: { currentEtag?: string; noRollback?: boolean; reads?: boolean; created?: boolean; refusedAlone?: boolean; nested?: boolean }) => {
       const engine: DeployEngine = buildEngine({
         changes: new Map([
           ...(opts.refusedAlone ? [] : [['A', makeChange('A')] as const]),
-          ['B', makeChange('B')],
+          ['B', { ...makeChange('B'), ...(opts.nested && { resourceType: 'AWS::CloudFormation::Stack' }) }],
         ]),
         deps: opts.refusedAlone ? { B: [] } : { A: [], B: ['A'] },
         failOn: new Set(['B']),
@@ -1056,6 +1056,12 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
 
     it('is written when the only create was refused before it was sent', async () => {
       await expect(failing({ refusedAlone: true }).deploy(stackName, template)).rejects.toThrow();
+      expect(written()).toEqual([PROOF]);
+    });
+
+    it('is written for a stack without reads whose nested stack may have them', async () => {
+      const engine = failing({ refusedAlone: true, reads: false, nested: true });
+      await expect(engine.deploy(stackName, template)).rejects.toThrow();
       expect(written()).toEqual([PROOF]);
     });
 

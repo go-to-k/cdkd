@@ -242,8 +242,8 @@ export async function deleteRollbackJournalBestEffort(
 }
 
 /**
- * An empty segment that says the first deploy was rolled back. Only for a record that lists
- * cross-stack reads: without it `consumerHoldsNothing` keeps counting the stack as a consumer.
+ * An empty segment that says the first deploy was rolled back. Only for a stack that may
+ * have cross-stack reads: without it `consumerHoldsNothing` keeps counting the stack as a consumer.
  */
 export async function proveRolledBackFirstDeploy(
   deps: RollbackDeps,

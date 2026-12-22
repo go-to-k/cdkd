@@ -64,8 +64,11 @@ async function settledSidecars(
 async function neverDeployed(
   backend: EmptyConsumerReader,
   topLevelStack: string,
-  region: string
+  region: string,
+  record: { state: StackState } | null
 ): Promise<boolean> {
+  // A success stamps the journal it supersedes, for the case where deleting it then fails.
+  if (record === null || !isEmptyList(record.state.supersededJournalSegments)) return false;
   const journal = await backend.loadRollbackJournal(topLevelStack, region);
   return journal?.segments[0]?.initialDeploy === true;
 }
@@ -119,7 +122,11 @@ export async function consumerHoldsNothing(
   try {
     // The lock on both sides and the unchanged record: no deploy ran while these reads were made.
     if (await locked()) return false;
-    if (!(await neverDeployed(backend, topLevelStack, region))) return false;
+    const topLevel =
+      topLevelStack === stackName
+        ? record
+        : await backend.getState(topLevelStack, region, { readOnly: true });
+    if (!(await neverDeployed(backend, topLevelStack, region, topLevel))) return false;
     const sidecars = await settledSidecars(backend, stackName, region);
     if (sidecars === undefined) return false;
     if (!(await nestedStacksHoldNothing(backend, stackName, region, sidecars.failedNested))) {

@@ -201,6 +201,11 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
     expect(await blocks({ segments })).toBe(true);
   });
 
+  it('succeeded once, and its superseded journal could not be deleted', async () => {
+    const stamp = { supersededJournalSegments: [{}] } as unknown as Partial<StackState>;
+    expect(await blocks({ states: [emptyRecord(stamp)] })).toBe(true);
+  });
+
   it('is being deployed', async () => {
     expect(await blocks({ locked: true })).toBe(true);
     expect(await blocks({ locked: new Error('AccessDenied') })).toBe(true);

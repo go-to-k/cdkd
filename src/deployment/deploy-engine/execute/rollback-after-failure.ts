@@ -99,8 +99,11 @@ export async function rollbackFailedDeploy(
 
   /** A clean rollback that left no failed operation also left no journal. */
   const keepFirstDeployProof = async (): Promise<void> => {
-    const reads = engine.recordedImports.length + engine.recordedOutputReads.length;
-    if (!initialDeploy || engine.options.noRollback || reads === 0) return;
+    // A nested stack records its reads itself, and takes its proof from here.
+    const reads =
+      engine.recordedImports.length + engine.recordedOutputReads.length > 0 ||
+      [...run.changes.values()].some((c) => c.resourceType === 'AWS::CloudFormation::Stack');
+    if (!initialDeploy || engine.options.noRollback || !reads) return;
     const nothingSent = completedOperations.length + failedOperations.length === 0;
     // With an operation left, a missing journal means its write failed: never claim it settled.
     if (!nothingSent && !(autoRollbackClean && rollbackRemainingFailedOps.length === 0)) return;
