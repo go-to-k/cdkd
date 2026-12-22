@@ -268,6 +268,7 @@ if [ "${RC}" -ne 0 ]; then
   exit 1
 fi
 assert_policy_cleared D "${OVERLAP_QUEUE_D_URL}" "(a) after the overlapown deploy (the failed create's queue)"
+assert_policy_held C "${OVERLAP_QUEUE_C_URL}" "(a) after the overlapown deploy (the record's policy)" OverlapOwn
 assert_policy_held_steadily C "${OVERLAP_QUEUE_C_URL}" "(a) after the overlapown deploy (the record's policy)" OverlapOwn
 assert_gone "(a) the journal ${JOURNAL_KEY} still exists after the successful overlapown deploy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
@@ -295,6 +296,7 @@ if [ "${RC}" -ne 2 ]; then
   echo "FAIL: (b) cdkd rollback exited ${RC}; expected 2 (D left in place, warned)" >&2
   exit 1
 fi
+assert_policy_held C "${OVERLAP_QUEUE_C_URL}" "(b) after cdkd rollback (put back to the record's policy)" OverlapOwn
 assert_policy_held_steadily C "${OVERLAP_QUEUE_C_URL}" "(b) after cdkd rollback (put back to the record's policy)" OverlapOwn
 assert_policy_held_steadily D "${OVERLAP_QUEUE_D_URL}" "(b) after cdkd rollback (the outside write)" OutsideWriter
 assert_gone "(b) the journal ${JOURNAL_KEY} still exists after cdkd rollback" \
