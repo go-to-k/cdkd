@@ -45,8 +45,10 @@ import {
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
   forceUnlockHint,
+  type ListedStateObject,
 } from './state-file-keys.js';
 import { mentionsAssetStorage } from './gc/asset-references.js';
+import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
@@ -99,7 +101,9 @@ export async function promptBootstrapDestroyConfirm(input: {
 /** The whole bucket covers custom --state-prefix. */
 export async function scanStateReferences(
   stateBackend: Pick<S3StateBackend, 'listRawObjects' | 'getRawObject'>,
-  marker: BootstrapMarker
+  marker: BootstrapMarker,
+  /** Receives the listing taken before the reads, for the re-list before deleting. */
+  listing?: { before?: ListedStateObject[] }
 ): Promise<string[]> {
   const byStack = new Map<
     string,
@@ -151,6 +155,7 @@ export async function scanStateReferences(
       'ASSET_STORAGE_IN_USE'
     );
   }
+  if (listing !== undefined) listing.before = before;
   return [...byStack.values()].map(({ label, state, other, unreadable }) => {
     const base = !other
       ? label
@@ -177,7 +182,8 @@ async function emptyAndDeleteBucket(
    * Set expectedRegion only for the per-region asset bucket; the state bucket may live in any
    * region.
    */
-  expectedRegion: string | undefined
+  expectedRegion: string | undefined,
+  beforeChunk?: () => Promise<void>
 ): Promise<boolean> {
   try {
     await s3Client.send(new HeadBucketCommand({ Bucket: bucket, ExpectedBucketOwner: accountId }));
@@ -221,6 +227,8 @@ async function emptyAndDeleteBucket(
       // listing-key-raw-ok: `v.Key` here is the DECODED value the `.map` above
       // already produced, not a raw listing key.
       .map((v) => ({ Key: v.Key!, ...(v.VersionId && { VersionId: v.VersionId }) }));
+    // After the page arrived and before its delete: a slow page must not outlive the lease.
+    await beforeChunk?.();
     if (entries.length > 0) {
       const response = await s3Client.send(
         new DeleteObjectsCommand({
@@ -254,13 +262,15 @@ async function deleteContainerRepo(
   containerRepo: string,
   region: string,
   profile: string | undefined,
-  logger: Logger
+  logger: Logger,
+  bounded = false
 ): Promise<void> {
-  const ecrClient = new ECRClient({
+  const client = new ECRClient({
     ...awsClientDefaults({ profile }),
     region,
     ...(profile && { profile }),
   });
+  const ecrClient = bounded ? boundedClient(client) : client;
   try {
     await ecrClient.send(
       new DeleteRepositoryCommand({ repositoryName: containerRepo, force: true })
@@ -274,7 +284,7 @@ async function deleteContainerRepo(
       throw normalizeAwsError(error, { operation: 'DeleteRepository' });
     }
   } finally {
-    ecrClient.destroy();
+    client.destroy();
   }
 }
 
@@ -488,9 +498,10 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
       marker = parseBootstrapMarker(markerBody, resolvedMarkerKey);
     }
 
+    const scanListing: { before?: ListedStateObject[] } = {};
     if (marker && !options.force) {
       logger.info('Scanning stack state for references to the asset storage...');
-      const referencing = await scanStateReferences(stateBackend, marker);
+      const referencing = await scanStateReferences(stateBackend, marker, scanListing);
       if (referencing.length > 0) {
         throw new CdkdError(
           `Refusing to destroy asset storage for region '${region}': ` +
@@ -596,24 +607,39 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
 
     // Delete the marker LAST so a crash mid-teardown leaves the region still opted in.
     if (marker) {
-      await emptyAndDeleteBucket(
-        awsClients.s3,
-        marker.assetBucket,
-        accountId,
-        'Asset bucket',
-        logger,
-        region
+      const storage = marker;
+      await withDeletionWindow(
+        {
+          backend: stateBackend,
+          region,
+          // --force skipped the scan, so there is no listing to compare against.
+          scanListing: options.force ? undefined : (scanListing.before ?? []),
+          rerun: cdkdRemedy('cdkd bootstrap', '--destroy'),
+          logger,
+        },
+        async (window) => {
+          await emptyAndDeleteBucket(
+            boundedClient(awsClients.s3),
+            storage.assetBucket,
+            accountId,
+            'Asset bucket',
+            logger,
+            region,
+            window.heartbeat
+          );
+          await window.heartbeat();
+          await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);
+          // The bucket is versioned: purge old marker versions, even when the delete partly fails.
+          try {
+            await stateBackend.deleteRawObjects([resolvedMarkerKey]);
+          } finally {
+            await stateBackend.purgeNoncurrentVersions([resolvedMarkerKey], {
+              objectDescription:
+                "the bootstrap marker, which names this region's asset bucket and container-asset ECR repository",
+            });
+          }
+        }
       );
-      await deleteContainerRepo(marker.containerRepo, region, options.profile, logger);
-      // The bucket is versioned: purge old marker versions, even when the delete partly fails.
-      try {
-        await stateBackend.deleteRawObjects([resolvedMarkerKey]);
-      } finally {
-        await stateBackend.purgeNoncurrentVersions([resolvedMarkerKey], {
-          objectDescription:
-            "the bootstrap marker, which names this region's asset bucket and container-asset ECR repository",
-        });
-      }
       logger.info(`✓ Deleted bootstrap marker (${resolvedMarkerKey})`);
 
       // Warn, never delete: an unread sibling marker may be the only record of differently named
