@@ -507,7 +507,7 @@ async function ensureDestinationBucket(
             safeMsg`existing destination ${bucketName} ` +
             weaker +
             ", so nothing was copied. Set the destination's default encryption to a KMS key " +
-            "(bootstrap's --state-kms-key option with a customer managed key and --state-bucket naming " +
+            "(bootstrap's --state-kms-key-id option with a customer managed key and --state-bucket naming " +
             'that bucket, or the S3 default-encryption setting for the AWS managed aws/s3 key) and re-run.',
           'STATE_MIGRATE_ENCRYPTION'
         );
