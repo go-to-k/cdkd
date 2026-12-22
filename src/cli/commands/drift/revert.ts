@@ -508,6 +508,7 @@ export async function runRevert(
         ) {
           const resources: Record<string, ResourceState> = { ...report.state.resources };
           let settledCount = 0;
+          let leftCount = 0;
           for (const [logicalId, settled] of settledByRevert) {
             const existing = resources[logicalId];
             if (!existing) continue;
@@ -518,7 +519,10 @@ export async function runRevert(
               ),
               ...unsettledItemsField(settled, unsettledPropertiesOf(settled)),
             };
-            settledCount++;
+            const left = unsettledPropertiesOf(settled);
+            const before = unsettledPropertiesOf(existing);
+            if ([...before].some((name) => !left.has(name))) settledCount++;
+            if ([...left].some((name) => !before.has(name))) leftCount++;
           }
           let recordedCount = 0;
           const liveByLogicalId = new Map<string, Record<string, unknown>>();
@@ -583,7 +587,7 @@ export async function runRevert(
             };
           }
 
-          if (recordedCount === 0 && reRecordedCount === 0 && settledCount === 0) {
+          if (recordedCount === 0 && reRecordedCount === 0 && settledCount + leftCount === 0) {
             return;
           }
           const recordedParts: string[] = [];
@@ -602,6 +606,8 @@ export async function runRevert(
               `that a failed deploy's unsettled properties are settled on ${settledCount} resource(s)`
             );
           }
+          const leftWhat = 'which properties the revert left for the next deploy to send again';
+          if (leftCount > 0) recordedParts.push(`${leftWhat} on ${leftCount} resource(s)`);
           const recordedWhat = recordedParts.join(' and ');
 
           // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
@@ -641,6 +647,7 @@ export async function runRevert(
               ...(settledCount > 0
                 ? ["that a failed deploy's unsettled properties are settled"]
                 : []),
+              ...(leftCount > 0 ? [leftWhat] : []),
             ].join(' and ');
             logger.warn(
               `Reverted ${report.stackName} (${report.region}), but could not record ${unrecorded}: ` +

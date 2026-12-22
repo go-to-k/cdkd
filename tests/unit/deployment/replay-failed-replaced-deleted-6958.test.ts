@@ -82,4 +82,16 @@ describe('recreate-failed-replaced-deleted under a destroy (#6958)', () => {
     expect(getProviderFor).toHaveBeenCalledWith({ resourceType: TYPE, provisionedBy: undefined });
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("hands the old record's AWS reading to the re-create (#8877)", async () => {
+    const { s, create } = scope(false);
+    create.mockResolvedValue({ physicalId: 'IGW|igw-1|vpc-a' });
+    const reading = { InternetGatewayId: 'igw-1', seen: true };
+    s.op.previousState!.observedProperties = reading;
+    await replayReplacedDeleted('recreate-failed-replaced-deleted', s).catch(() => undefined);
+    expect(create.mock.calls[0]?.[3]).toMatchObject({
+      replayingState: true,
+      restoredObservedProperties: reading,
+    });
+  });
 });

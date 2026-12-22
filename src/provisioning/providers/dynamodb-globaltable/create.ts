@@ -51,8 +51,9 @@ export async function create(
   const warn = log.warn;
   log.debug(`Creating DynamoDB GlobalTable ${logicalId}`);
   const preflight = createPreflight.call(this, logicalId, resourceType, properties, context);
-  const { desiredReplicaTags, tableName, billingMode } = preflight;
+  const { desiredReplicaTags, tableName } = preflight;
   const {
+    billingMode,
     currentRegion,
     replicas,
     createParams,
