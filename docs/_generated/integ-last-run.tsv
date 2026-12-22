@@ -230,7 +230,6 @@ dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; f
 dynamodb-globaltable	2026-12-22T12:05:54Z	PASS	2234	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 dynamodb-globaltable-implied-stream	2026-12-15T17:51:29Z	PASS	381	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-globaltable-replica-settings	2026-12-22T14:12:07Z	PASS	4394	verify.sh	rc ok, orph clean
-dynamodb-globaltable-replica-settings	2026-12-22T10:20:39Z	FAIL	4431	verify.sh	us-east-1 + us-west-2, PR #8839 f194a14bb; Phase 6e drift exit 1 (WarmThroughput 13000 unsettled, AWS 14000); orph clean
 dynamodb-globaltable-unsettled-index-insights	2026-12-15T17:46:18Z	PASS	100	verify.sh	us-east-1; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T17:54:44Z	PASS	582	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-gsi-update	2026-12-20T19:46:18Z	PASS	5596	verify.sh	rc ok, orph clean (PR #8767)
