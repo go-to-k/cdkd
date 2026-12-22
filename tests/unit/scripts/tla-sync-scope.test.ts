@@ -60,6 +60,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'kms-pending-deletion/CdkdKmsPendingDeletion.tla',
       'late-apply/CdkdLateApply.tla',
       'lock/CdkdLock.tla',
+      'lost-child-readers/CdkdLostChildReaders.tla',
       'managed-stack-settle/CdkdManagedStackSettle.tla',
       'nat-clear/CdkdNatClear.tla',
       'observed-restore/CdkdObservedRestore.tla',

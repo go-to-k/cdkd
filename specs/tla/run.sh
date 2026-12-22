@@ -81,6 +81,9 @@ BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
+# lost-child-readers/CdkdLostChildReaders.tla.
+CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
+BUG_CONFIGS="$BUG_CONFIGS lost-child-readers/L-prefix:ReaderOnLiveChild"
 CI_CONFIGS="$CI_CONFIGS band-recreate/B"
 BUG_CONFIGS="$BUG_CONFIGS band-recreate/B-prefix:NoRegrownDetector"
 # gc-scan/CdkdGcScan.tla (#8864).
@@ -180,6 +183,7 @@ module_for() {
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
+    lost-child-readers) echo CdkdLostChildReaders.tla ;;
     band-recreate) echo CdkdBandRecreate.tla ;;
     gc-scan) echo CdkdGcScan.tla ;;
     failed-update-revert) echo CdkdFailedUpdateRevert.tla ;;
