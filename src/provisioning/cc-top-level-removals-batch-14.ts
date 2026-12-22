@@ -81,6 +81,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
       Tags: RESET_14,
     },
   ],
+  [
+    'AWS::AmazonMQ::Broker',
+    {
+      Logs: RESET_14,
+      MaintenanceWindowStartTime: KEPT_14,
+      SecurityGroups: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::AmplifyGen3::App', { Backend: RESET_14, Tags: RESET_14, Web: RESET_14 }],
   [
     'AWS::AmplifyGen3::IntegrationConfiguration',
@@ -428,7 +437,43 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::EMR::WALWorkspace', { Tags: RESET_14 }],
   ['AWS::EMRContainers::SecurityConfiguration', { Tags: RESET_14 }],
   ['AWS::EMRContainers::VirtualCluster', { Tags: RESET_14 }],
+  [
+    'AWS::ElastiCache::GlobalReplicationGroup',
+    { GlobalReplicationGroupDescription: KEPT_14, Tags: RESET_14 },
+  ],
+  [
+    'AWS::ElastiCache::ServerlessCache',
+    {
+      CacheUsageLimits: RESET_14,
+      DailySnapshotTime: KEPT_14,
+      Description: KEPT_14,
+      MajorEngineVersion: KEPT_14,
+      SecurityGroupIds: KEPT_14,
+      SnapshotRetentionLimit: refused14(
+        'the ElastiCache handler fails an update that removes SnapshotRetentionLimit (InternalFailure)',
+        'keep SnapshotRetentionLimit in the template'
+      ),
+      Tags: RESET_14,
+      UserGroupId: RESET_14,
+    },
+  ],
+  ['AWS::ElastiCache::ServerlessCacheSnapshot', { Tags: RESET_14 }],
+  ['AWS::ElastiCache::Snapshot', { Tags: RESET_14 }],
   ['AWS::ElasticLoadBalancingProxy::Proxy', { CustomerKmsKeyArn: RESET_14, Tags: RESET_14 }],
+  [
+    'AWS::Elasticsearch::Domain',
+    {
+      AccessPolicies: KEPT_14,
+      AdvancedOptions: KEPT_14,
+      CognitoOptions: KEPT_14,
+      DomainEndpointOptions: KEPT_14,
+      EBSOptions: KEPT_14,
+      ElasticsearchClusterConfig: KEPT_14,
+      LogPublishingOptions: KEPT_14,
+      SnapshotOptions: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
   ['AWS::ElementalInference::Dictionary', { Tags: RESET_14 }],
   ['AWS::ElementalInference::Feed', { AccessRoleArn: RESET_14, Tags: RESET_14 }],
   [
@@ -492,6 +537,23 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   [
     'AWS::GlobalAccelerator::CrossAccountAttachment',
     { Name: refused14('CloudFormation requires Name on update', 'keep Name in the template') },
+  ],
+  [
+    'AWS::Grafana::Workspace',
+    {
+      DataSources: KEPT_14,
+      Description: KEPT_14,
+      GrafanaVersion: KEPT_14,
+      Name: KEPT_14,
+      NetworkAccessControl: RESET_14,
+      NotificationDestinations: KEPT_14,
+      OrganizationRoleName: KEPT_14,
+      PluginAdminEnabled: KEPT_14,
+      SamlConfiguration: KEPT_14,
+      StackSetName: KEPT_14,
+      Tags: RESET_14,
+      VpcConfiguration: RESET_14,
+    },
   ],
   ['AWS::GreengrassV2::Deployment', { Tags: RESET_14 }],
   ['AWS::HealthAgent::Domain', { Tags: RESET_14 }],

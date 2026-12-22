@@ -19,7 +19,7 @@ AWS::AccessAnalyzer::Analyzer AnalyzerConfiguration
 AWS::AccountAccess::Application Tags
 AWS::AgentRegistry::Publisher Tags
 AWS::AgentRegistry::Registry AutoDetectionEnabled AutoDetectionScope
-AWS::AmazonMQ::Broker AutoMinorVersionUpgrade DataReplicationMode Logs MaintenanceWindowStartTime ResourceShareArns SecurityGroups StorageSize Tags
+AWS::AmazonMQ::Broker AutoMinorVersionUpgrade DataReplicationMode ResourceShareArns StorageSize
 AWS::Amplify::Domain AutoSubDomainCreationPatterns AutoSubDomainIAMRole EnableAutoSubDomain
 AWS::AmplifyGen3::DomainAssociation Tags
 AWS::AmplifyGen3::Environment Backend EnvironmentRolePermissionMode GradualRolloutConfig NetworkConfig SourceConfig Tags WafLogConfigs Web
@@ -253,12 +253,10 @@ AWS::EMR::InstanceFleetConfig ResizeSpecifications TargetOnDemandCapacity Target
 AWS::EMRContainers::Endpoint Tags
 AWS::EMRServerless::Application IdentityCenterConfiguration ImageConfiguration
 AWS::EVS::Environment Tags
-AWS::ElastiCache::CacheCluster AZMode IpDiscovery LogDeliveryConfigurations PreferredAvailabilityZones
-AWS::ElastiCache::GlobalReplicationGroup Engine GlobalReplicationGroupDescription Tags
-AWS::ElastiCache::ReplicationGroup ClusterMode Durability IpDiscovery LogDeliveryConfigurations NumCacheClusters
-AWS::ElastiCache::ServerlessCache CacheUsageLimits DailySnapshotTime Description Endpoint MajorEngineVersion ReaderEndpoint SecurityGroupIds SnapshotRetentionLimit Tags UserGroupId
-AWS::ElastiCache::ServerlessCacheSnapshot Tags
-AWS::ElastiCache::Snapshot Tags
+AWS::ElastiCache::CacheCluster AZMode PreferredAvailabilityZones
+AWS::ElastiCache::GlobalReplicationGroup Engine
+AWS::ElastiCache::ReplicationGroup ClusterMode
+AWS::ElastiCache::ServerlessCache Endpoint ReaderEndpoint
 AWS::ElasticBeanstalk::Environment Tier
 AWS::ElasticLoadBalancingProxy::Proxy Attributes
 AWS::ElasticLoadBalancingV2::LoadBalancer MinimumLoadBalancerCapacity
@@ -305,7 +303,7 @@ AWS::Glue::Integration DataFilter Description Tags
 AWS::Glue::IntegrationResourceProperty SourceProcessingProperties
 AWS::Glue::Schema CheckpointVersion Description
 AWS::Glue::Trigger Predicate Schedule
-AWS::Grafana::Workspace DataSources Description GrafanaVersion Name NetworkAccessControl NotificationDestinations OrganizationRoleName OrganizationalUnits PluginAdminEnabled RoleArn SamlConfiguration StackSetName Tags VpcConfiguration
+AWS::Grafana::Workspace OrganizationalUnits RoleArn
 AWS::GroundStation::DataflowEndpointGroupV2 Tags
 AWS::GroundStation::MissionProfile Name
 AWS::GuardDuty::CustomDetectionRuleAssociation Tags
@@ -436,7 +434,7 @@ AWS::MPA::IdentitySource Tags
 AWS::MSK::Channel IcebergDestinationConfiguration S3DestinationConfiguration
 AWS::MSK::Cluster ClientAuthentication EncryptionInfo StorageMode
 AWS::MSK::Configuration LatestRevision
-AWS::MWAA::Environment AirflowConfigurationOptions AirflowVersion EnvironmentClass IdentityCenterConfiguration LoggingConfiguration MaxWebservers MaxWorkers MinWebservers MinWorkers PluginsS3ObjectVersion PluginsS3Path RequirementsS3ObjectVersion RequirementsS3Path Schedulers StartupScriptS3ObjectVersion StartupScriptS3Path Tags Teams WebserverAccessMode WeeklyMaintenanceWindowStart
+AWS::MWAA::Environment IdentityCenterConfiguration LoggingConfiguration Teams
 AWS::Macie::AllowList Description Tags
 AWS::Macie::CustomDataIdentifier Tags
 AWS::Macie::FindingsFilter Action Description FindingCriteria Name Position Tags
@@ -485,7 +483,7 @@ AWS::ODB::CloudExadataInfrastructure MaintenanceWindow Tags
 AWS::ODB::CloudVmCluster DbNodes IamRoles Tags
 AWS::ODB::OdbNetwork DisplayName Tags
 AWS::ODB::OdbPeeringConnection DisplayName Tags
-AWS::OSIS::Pipeline BufferOptions EncryptionAtRestOptions LogPublishingOptions PipelineRoleArn ResourcePolicy Tags
+AWS::OSIS::Pipeline EncryptionAtRestOptions PipelineRoleArn ResourcePolicy
 AWS::Oam::Link LinkConfiguration Tags
 AWS::Oam::Sink Policy Tags
 AWS::ObservabilityAdmin::Connector Tags TelemetryManifest
@@ -499,10 +497,8 @@ AWS::Omics::AnnotationStore Description
 AWS::Omics::Configuration Description Tags
 AWS::Omics::SequenceStore S3AccessPolicy
 AWS::Omics::VariantStore Description
-AWS::OpenSearch::DataSource Description
-AWS::OpenSearchMemory::Space EventExpiryDays ExtractionModelId MemoryExpiryDays MemoryStrategies Tags
-AWS::OpenSearchServerless::SecurityConfig Description IamFederationOptions IamIdentityCenterOptions SamlOptions
-AWS::OpenSearchService::Application AppConfigs DataSources Endpoint IamIdentityCenterOptions Tags
+AWS::OpenSearchServerless::SecurityConfig IamIdentityCenterOptions
+AWS::OpenSearchService::Application Endpoint IamIdentityCenterOptions
 AWS::OpenSearchService::Domain DomainEndpointOptions EncryptionAtRestOptions IdentityCenterOptions NodeToNodeEncryptionOptions SkipShardMigrationWait VPCOptions
 AWS::Organizations::Account ParentIds Tags
 AWS::Organizations::Organization FeatureSet
@@ -708,9 +704,8 @@ AWS::SupportApp::SlackChannelConfiguration ChannelName NotifyOnAddCorrespondence
 AWS::SupportAuthZ::SupportPermit Tags
 AWS::SystemsManagerSAP::Application Tags
 AWS::Timestream::Database KmsKeyId Tags
-AWS::Timestream::InfluxDBBackup Tags
-AWS::Timestream::InfluxDBCluster DbInstanceType DbParameterGroupIdentifier FailoverMode LogDeliveryConfiguration MaintenanceSchedule Port Tags
-AWS::Timestream::InfluxDBInstance AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentType LogDeliveryConfiguration MaintenanceSchedule Port Tags
+AWS::Timestream::InfluxDBCluster DbInstanceType DbParameterGroupIdentifier FailoverMode LogDeliveryConfiguration MaintenanceSchedule Port
+AWS::Timestream::InfluxDBInstance AllocatedStorage DbInstanceType DbParameterGroupIdentifier DbStorageType DeploymentType LogDeliveryConfiguration MaintenanceSchedule Port
 AWS::Timestream::ScheduledQuery Tags
 AWS::Timestream::Table MagneticStoreWriteProperties RetentionProperties Schema Tags
 AWS::Transfer::Server EndpointType

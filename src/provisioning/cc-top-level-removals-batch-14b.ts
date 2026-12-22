@@ -92,6 +92,28 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ['AWS::MSK::Replicator', { LogDelivery: KEPT_14, Tags: RESET_14 }],
   ['AWS::MSK::VpcConnection', { Tags: RESET_14 }],
   [
+    'AWS::MWAA::Environment',
+    {
+      AirflowConfigurationOptions: KEPT_14,
+      AirflowVersion: KEPT_14,
+      EnvironmentClass: KEPT_14,
+      MaxWebservers: KEPT_14,
+      MaxWorkers: KEPT_14,
+      MinWebservers: KEPT_14,
+      MinWorkers: KEPT_14,
+      PluginsS3ObjectVersion: RESET_14,
+      PluginsS3Path: KEPT_14,
+      RequirementsS3ObjectVersion: RESET_14,
+      RequirementsS3Path: KEPT_14,
+      Schedulers: KEPT_14,
+      StartupScriptS3ObjectVersion: RESET_14,
+      StartupScriptS3Path: KEPT_14,
+      Tags: RESET_14,
+      WebserverAccessMode: KEPT_14,
+      WeeklyMaintenanceWindowStart: KEPT_14,
+    },
+  ],
+  [
     'AWS::MWAAServerless::Workflow',
     {
       Code: RESET_14,
@@ -164,6 +186,55 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
   ],
   ['AWS::Notifications::EventRule', { EventPattern: KEPT_14 }],
   ['AWS::Notifications::NotificationConfiguration', { AggregationDuration: KEPT_14 }],
+  [
+    'AWS::OSIS::Pipeline',
+    { BufferOptions: KEPT_14, LogPublishingOptions: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::OpenSearch::DataSource', { Description: KEPT_14 }],
+  [
+    'AWS::OpenSearchMemory::Space',
+    {
+      EventExpiryDays: KEPT_14,
+      ExtractionModelId: KEPT_14,
+      MemoryExpiryDays: KEPT_14,
+      MemoryStrategies: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
+  [
+    'AWS::OpenSearchServerless::SecurityConfig',
+    {
+      Description: refused14(
+        'OpenSearch Serverless rejects an update with no change to the security config ("No changes detected in policy or policy description")',
+        'keep Description, or change SamlOptions in the same deploy',
+        { onlyWhileDeclared: ['SamlOptions'], onlyWhileSetUnchanged: 'SamlOptions' }
+      ),
+      IamFederationOptions: refused14(
+        'OpenSearch Serverless rejects an update with no change to the security config ("No changes detected in policy or policy description")',
+        'keep IamFederationOptions, or change Description in the same deploy',
+        { onlyWhileSetUnchanged: 'Description' }
+      ),
+      SamlOptions: refused14(
+        'OpenSearch Serverless rejects an update with no change to the security config ("No changes detected in policy or policy description")',
+        'keep SamlOptions, or change Description in the same deploy',
+        { onlyWhileSetUnchanged: 'Description' }
+      ),
+    },
+  ],
+  [
+    'AWS::OpenSearchService::Application',
+    {
+      AppConfigs: refused14(
+        'OpenSearch rejects an application update with an empty AppConfigs',
+        'keep AppConfigs in the template'
+      ),
+      DataSources: refused14(
+        'the OpenSearch handler rejects an update without DataSources',
+        'keep DataSources in the template'
+      ),
+      Tags: RESET_14,
+    },
+  ],
   [
     'AWS::PCS::ComputeNodeGroup',
     {
@@ -292,6 +363,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
     { Description: RESET_14, Properties: RESET_14, Tags: RESET_14 },
   ],
   ['AWS::Textract::Adapter', { AutoUpdate: KEPT_14, Description: KEPT_14, Tags: RESET_14 }],
+  ['AWS::Timestream::InfluxDBBackup', { Tags: RESET_14 }],
+  ['AWS::Timestream::InfluxDBCluster', { Tags: RESET_14 }],
+  ['AWS::Timestream::InfluxDBInstance', { Tags: RESET_14 }],
   ['AWS::Transcribe::MedicalVocabulary', { Tags: RESET_14 }],
   ['AWS::Translate::ParallelData', { Tags: RESET_14 }],
   ['AWS::Translate::Terminology', { Description: RESET_14, Tags: RESET_14 }],
