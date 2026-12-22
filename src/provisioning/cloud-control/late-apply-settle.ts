@@ -17,6 +17,7 @@ import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tag
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
@@ -364,7 +365,7 @@ export async function confirmedUpdate(
             );
             elb.catch((error: unknown) =>
               ids.log.warn(
-                `${ids.logicalId}: cdkd cannot read the Classic ELB policy attachments, so it cannot confirm the sent Policies: ${error instanceof Error ? error.message : String(error)}`
+                `${ids.logicalId}: cdkd cannot read the Classic ELB policy attachments, so it cannot confirm the sent Policies: ${describeAwsFailure(error).detail}`
               )
             );
           }
@@ -380,7 +381,7 @@ export async function confirmedUpdate(
             );
           } catch (error) {
             ids.log.debug(
-              `${ids.logicalId}: could not read the Classic ELB attachments: ${String(error)}`
+              `${ids.logicalId}: could not read the Classic ELB attachments: ${describeAwsFailure(error).detail}`
             );
             return undefined;
           }
