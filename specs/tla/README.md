@@ -609,5 +609,4 @@ any model cites (or a model) cannot merge until the `tla-sync` skill
 (`.claude/skills/tla-sync/SKILL.md`) reviews the change against the models and
 sets the marker. `.claude/hooks/tla-sync-gate.sh` enforces it;
 `tests/unit/scripts/tla-sync-scope.test.ts` keeps the gate's scope covering
-every cited file, and each cited symbol present in a file its model lists. The
-models in that test's `LINE_CITED` still cite `file.ts:line`.
+every cited file, and each cited symbol present in a file its model lists.

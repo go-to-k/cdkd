@@ -40,11 +40,11 @@
      src/provisioning/cloud-control/sdk-pre-delete-steps.ts
 
    Code map:
-     DelEsm   delete.ts#noteMappingDeleteForRoles (registers the mapping
+     DelEsm   lambda-eventsource/delete.ts#noteMappingDeleteForRoles (registers the mapping
               in its region, esm-role-interface-wait.ts#noteMappingDelete), then
-              delete.ts#deleteWhenSettled (DeleteEventSourceMapping),
+              lambda-eventsource/delete.ts#deleteWhenSettled (DeleteEventSourceMapping),
               then (WaitGone)
-              delete.ts#waitForGoneAfterDelete until GetEventSourceMapping answers
+              lambda-eventsource/delete.ts#waitForGoneAfterDelete until GetEventSourceMapping answers
               not-found.  Its cap (15 min) outlasts every measured window,
               so the cap (shared with the settle wait under an explicit
               --resource-timeout, goneWaitBudgetMs) is not modelled; past it
