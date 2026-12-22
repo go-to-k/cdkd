@@ -35,10 +35,7 @@ export const DELETE_IDENTITY_ATTRIBUTES: Readonly<Record<string, string>> = {
   'AWS::S3Vectors::VectorBucket': 'CreationTime',
   'AWS::RDS::DBProxy': 'DBProxyArn',
   'AWS::RDS::DBProxyEndpoint': 'DBProxyEndpointArn',
-  // Each holds a part AWS assigns: a UUID, or the host of the URL.
-  'AWS::Lightsail::Alarm': 'AlarmArn',
   'AWS::GameLift::GameServerGroup': 'AutoScalingGroupArn',
-  'AWS::Lambda::Url': 'FunctionUrl',
   'AWS::Pipes::Pipe': 'CreationTime',
   'AWS::Lambda::MicrovmImage': 'CreatedAt',
   'AWS::Lambda::WebFunctionEndpoint': 'CreatedAt',

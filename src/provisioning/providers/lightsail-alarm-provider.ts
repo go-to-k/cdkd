@@ -1,5 +1,3 @@
-import { confirmRecordedIdentity } from '../recorded-identity-read.js';
-import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   LightsailClient,
   PutAlarmCommand,
@@ -334,34 +332,11 @@ export class LightsailAlarmProvider implements ResourceProvider {
       physicalId,
       'pre-delete'
     );
-    let sawAlarm = false;
     try {
-      await confirmRecordedIdentity({
-        label: 'Lightsail alarm',
-        permission: 'lightsail:GetAlarms',
-        resourceType,
-        logicalId,
-        physicalId,
-        context,
-        read: () =>
-          this.send('GetAlarms', logicalId, (client) =>
-            client.send(new GetAlarmsCommand({ alarmName: physicalId }))
-          ),
-        // GetAlarms can lag a create, so an empty first list proves nothing: the delete decides.
-        // After another alarm was read, it does not confirm ours.
-        identityOf: ({ alarms }) => {
-          const live = alarms?.find((alarm) => alarm.name === physicalId);
-          if (live === undefined && !sawAlarm)
-            return context?.recordedAttributes?.['AlarmArn'] as string;
-          sawAlarm = true;
-          return live?.arn;
-        },
-      });
       await this.send('DeleteAlarm', logicalId, (client) =>
         client.send(new DeleteAlarmCommand({ alarmName: physicalId }))
       );
     } catch (error) {
-      if (error instanceof RecordedIdentityError) throw error;
       if (this.isNotFound(error)) {
         assertRegionMatch(
           await this.getClient().config.region(),

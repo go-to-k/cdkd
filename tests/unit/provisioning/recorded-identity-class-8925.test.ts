@@ -19,8 +19,6 @@ import { NotFoundException as TableGone, S3TablesClient } from '@aws-sdk/client-
 import { NotFoundException as VectorGone, S3VectorsClient } from '@aws-sdk/client-s3vectors';
 import { DBProxyEndpointNotFoundFault, DBProxyNotFoundFault, RDSClient } from '@aws-sdk/client-rds';
 import { NotFoundException as PipeGone, PipesClient } from '@aws-sdk/client-pipes';
-import { LambdaClient, ResourceNotFoundException as UrlGone } from '@aws-sdk/client-lambda';
-import { LightsailClient, NotFoundException as AlarmGone } from '@aws-sdk/client-lightsail';
 import { GameLiftClient, NotFoundException as GroupGone } from '@aws-sdk/client-gamelift';
 import {
   LambdaMicrovmsClient,
@@ -137,28 +135,6 @@ const CASES: Case[] = [
       DBProxyEndpoints: [{ DBProxyEndpointName: 'ep', DBProxyEndpointArn: id }],
     }),
     gone: () => new DBProxyEndpointNotFoundFault(gone),
-  },
-  {
-    type: 'AWS::Lambda::Url',
-    client: LambdaClient,
-    physicalId: `arn:aws:lambda:${ACCT}:function:fn`,
-    read: 'GetFunctionUrlConfigCommand',
-    del: 'DeleteFunctionUrlConfigCommand',
-    mine: 'https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.lambda-url.us-east-1.on.aws/',
-    other: 'https://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.lambda-url.us-east-1.on.aws/',
-    answer: (id) => ({ FunctionUrl: id }),
-    gone: () => new UrlGone(gone),
-  },
-  {
-    type: 'AWS::Lightsail::Alarm',
-    client: LightsailClient,
-    physicalId: 'al',
-    read: 'GetAlarmsCommand',
-    del: 'DeleteAlarmCommand',
-    mine: `arn:aws:lightsail:${ACCT}:Alarm/f199bc8b-e966-4a89-bae3-fa1127a45e88`,
-    other: `arn:aws:lightsail:${ACCT}:Alarm/0c5d2a70-1111-4a89-bae3-fa1127a45e88`,
-    answer: (id) => ({ alarms: [{ name: 'al', arn: id }] }),
-    gone: () => new AlarmGone(gone),
   },
   {
     type: 'AWS::GameLift::GameServerGroup',
@@ -305,7 +281,7 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
     answer(c, [Object.assign(new Error('denied'), { name: 'AccessDeniedException' })]);
     const error = await run(c, { [key]: c.mine });
     expect(error).toBeInstanceOf(RecordedIdentityError);
-    expect((error as Error).message).toMatch(/\b(?:rds|s3tables|s3vectors|pipes|lambda|lightsail|gamelift|scheduler):/);
+    expect((error as Error).message).toMatch(/\b(?:rds|s3tables|s3vectors|pipes|lambda|gamelift|scheduler):/);
     expect(writes()).toEqual([]);
   });
 
@@ -399,25 +375,10 @@ it('a vector bucket that takes the name before the second try is not deleted', a
   expect(sent.filter((name) => name === c.del)).toHaveLength(1);
 });
 
-it('an empty list after another Lightsail alarm was read confirms nothing', async () => {
-  const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;
-  const listed = [{ alarms: [{ name: 'al', arn: c.other }] }, { alarms: [] }];
-  answer({ ...c, answer: () => listed.shift() }, [c.other]);
-  expect(await run(c, { AlarmArn: c.mine })).toBeInstanceOf(RecordedIdentityError);
-  expect(sent).not.toContain(c.del);
-});
-
 it('joins the delete of a game server group that lost its Auto Scaling group', async () => {
   const c = CASES.find(({ type }) => type === 'AWS::GameLift::GameServerGroup')!;
   answer({ ...c, answer: () => ({ GameServerGroup: { Status: 'DELETING' } }) }, [c.mine]);
   expect(await run(c, { AutoScalingGroupArn: c.mine })).toBeUndefined();
-});
-
-it('sends the delete of a Lightsail alarm GetAlarms does not list yet', async () => {
-  const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;
-  answer({ ...c, answer: () => ({ alarms: [] }) }, [c.mine]);
-  expect(await run(c, { AlarmArn: c.mine })).toBeUndefined();
-  expect(sent).toContain(c.del);
 });
 
 describe('the compared value', () => {
@@ -462,6 +423,14 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
       [
         'its AnomalyDetectorId is built from the metric: one made again for it gets the same id',
         ['AWS::CloudWatch::AnomalyDetector'],
+      ],
+      [
+        'holds no data; an update puts a missing alarm again, so its own AlarmArn can change',
+        ['AWS::Lightsail::Alarm'],
+      ],
+      [
+        "holds no data; Fn::GetAtt serves FunctionUrl, so keeping the recorded one would give a consumer a dead host (FunctionArn is the function's)",
+        ['AWS::Lambda::Url'],
       ],
       ['its provider compares the recorded RepositoryId before the delete; its ARN is built from its name', ['AWS::CodeCommit::Repository']],
       ['its provider compares the recorded group ARN, which holds a UUID', ['AWS::AutoScaling::AutoScalingGroup']],
