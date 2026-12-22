@@ -3,6 +3,10 @@ import {
   type DescribeScalableTargetsCommandOutput,
   type ScalableTarget,
 } from '@aws-sdk/client-application-auto-scaling';
+import {
+  rethrowIfDeadlineStopped,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import { withRetry } from '../../../deployment/retry.js';
 import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
@@ -247,12 +251,14 @@ export async function settleRegionalTargets(
     target: Target,
     settings: Record<string, unknown> | undefined
   ): Promise<void> => {
+    const client = await provider.autoScalingClientForRegion(region, currentRegion);
+    throwIfDeadlineExpired();
     const applied = await provider.applyAutoScalingDiff(
       physicalId,
       target.dimension,
       settings === undefined ? {} : undefined,
       settings,
-      await provider.autoScalingClientForRegion(region, currentRegion),
+      client,
       target.indexName,
       undefined,
       maskSecrets
@@ -336,6 +342,7 @@ export async function settleRegionalTargets(
             ),
           `${autoScalingResourceId(physicalId)} targets in ${region}`,
           {
+            stopAtResourceDeadline: true,
             isRetryable: (_message, error) => isThrottlingError(error),
             isInterrupted: watch.isInterrupted,
             onInterrupted: watch.onInterrupted,
@@ -348,6 +355,7 @@ export async function settleRegionalTargets(
       return found;
     } catch (error) {
       if (isInterruptedWaitError(error)) throw error;
+      rethrowIfDeadlineStopped(error);
       provider.logger.warn(
         maskSecrets(
           `Could not list the auto-scaling targets of ${physicalId} in ${region} ` +

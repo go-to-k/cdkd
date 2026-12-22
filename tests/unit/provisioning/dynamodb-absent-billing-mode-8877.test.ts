@@ -70,8 +70,13 @@ import {
 } from '../../../src/provisioning/providers/dynamodb-globaltable/scalable-target-regions.js';
 import {
   InterruptedWaitError,
+  interruptWatchTestSeam,
   resetInterruptWatchLatch,
 } from '../../../src/provisioning/interrupt-watch.js';
+import {
+  isResourceDeadlineStop,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
 import { autoScalingRetryDelays } from '../../../src/provisioning/providers/dynamodb-globaltable/capacity.js';
 import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
 import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
@@ -1447,6 +1452,53 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(targetCalls()).toEqual(SETTLED);
     });
 
+    /** Runs the switch under a deadline that passes at the first call `at` answers true for. */
+    const switchPast = async (at: (name: string, region: string) => boolean, refuse?: Error) => {
+      liveReplicated('PAY_PER_REQUEST');
+      const own = mockAutoScalingSend.getMockImplementation()!;
+      let passed = false;
+      const after: string[] = [];
+      mockAutoScalingSend.mockImplementation(async (command: unknown, region: string) => {
+        const name = (command as object).constructor.name;
+        if (passed) after.push(`${name} ${region}`);
+        else if (at(name, region)) {
+          passed = true;
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          if (refuse) throw refuse;
+        }
+        return own(command, region);
+      });
+      let work: Promise<unknown> | undefined;
+      const outcome = await withResourceDeadline(
+        () => (work = update(replicated(6, 6, { BillingMode: 'PROVISIONED' }), replicated(6, 6))),
+        {
+          warnAfterMs: 100,
+          timeoutMs: 300,
+          onTimeout: () => new Error('timed out'),
+        }
+      ).catch((error: unknown) => error);
+      expect(String(outcome)).toContain('timed out');
+      return { stopped: await work!.catch((error: unknown) => error), after };
+    };
+
+    it('no region is settled past --resource-timeout', async () => {
+      const { stopped, after } = await switchPast(
+        (name, region) => name === 'PutScalingPolicyCommand' && region === 'us-east-1'
+      );
+      expect(isResourceDeadlineStop(stopped)).toBe(true);
+      expect(after.filter((call) => /Register|Deregister|Put|Delete/.test(call))).toEqual([]);
+    });
+
+    it('a listing --resource-timeout stopped is not asked again and not a warning', async () => {
+      const { stopped, after } = await switchPast(
+        (name, region) => name === 'DescribeScalableTargetsCommand' && region === 'us-west-2',
+        Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+      );
+      expect(String(stopped)).toContain('Rate exceeded');
+      expect(after).toEqual([]);
+      expect(warned(/Could not list the auto-scaling targets/)).toBe(false);
+    });
+
     it('Ctrl-C ends the wait of a throttled listing', async () => {
       liveReplicated('PAY_PER_REQUEST');
       const own = mockAutoScalingSend.getMockImplementation()!;
@@ -1461,18 +1513,20 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
         }
         return own(command, region);
       });
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
       const keep = (): void => {};
       process.on('SIGINT', keep);
       try {
         await expect(
           update(replicated(6, 6, { BillingMode: 'PROVISIONED' }), replicated(6, 6))
-        ).rejects.toThrow(InterruptedWaitError);
+        ).rejects.toMatchObject({ cause: expect.any(InterruptedWaitError) });
       } finally {
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
         process.off('SIGINT', keep);
         delete autoScalingRetryDelays.sleep;
         resetInterruptWatchLatch();
       }
-      expect(listed).toBe(1);
+      expect(listed).toBe(2);
       expect(warned(/Could not list the auto-scaling targets/)).toBe(false);
     });
 

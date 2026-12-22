@@ -72,6 +72,7 @@ import {
 } from './gsi-diff.js';
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
   deployRegionWrites,
@@ -523,6 +524,7 @@ export async function updateInScope(
         (i) => i.IndexName ?? []
       );
       for (const target of deployRegionWrites(properties, recorded, currentRegion, live)) {
+        throwIfDeadlineExpired();
         await this.applyAutoScalingDiff(
           physicalId,
           target.dimension,
