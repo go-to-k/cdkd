@@ -41,7 +41,8 @@ export function sentDiffPaths(
   >,
   resourceType: string,
   recordedProperties: Record<string, unknown>,
-  sentScalarTypes?: ScalarTypeTree
+  sentScalarTypes?: ScalarTypeTree,
+  physicalId?: string
 ): string[] {
   const keys = new Set(paths.map((p) => p.split('.', 1)[0] ?? ''));
   const sentTargets: Record<string, unknown> = {};
@@ -72,7 +73,7 @@ export function sentDiffPaths(
   return calculateResourceDrift(
     withoutUnreadWriteOnlyLeaves(canonical.baseline, {}, listPaths),
     withoutUnreadWriteOnlyLeaves(
-      withoutEfsAddedResource(resourceType, canonical.baseline, canonical.aws),
+      withoutEfsAddedResource(resourceType, canonical.baseline, canonical.aws, physicalId),
       {},
       listPaths
     ),

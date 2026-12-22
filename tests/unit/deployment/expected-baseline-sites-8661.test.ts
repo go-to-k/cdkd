@@ -553,6 +553,20 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(await template(held('fs-0b'))).not.toEqual([]);
     const observed = { ...fs, observedProperties: held('fs-0a') };
     expect(await driftPaths(observed, held('fs-0a'))).toEqual([]);
+    const role = (aws: unknown) => ({ ...statement, Principal: { AWS: aws } });
+    const unresolved = {
+      ...fs,
+      properties: { FileSystemPolicy: { Statement: [role({ 'Fn::GetAtt': ['Role', 'Arn'] })] } },
+    };
+    const own = held('fs-0a').FileSystemPolicy.Statement[0]!.Resource;
+    const read = {
+      FileSystemPolicy: {
+        Version: '2008-10-17',
+        Statement: [{ ...role('arn:aws:iam::123456789012:role/r'), Resource: own }],
+      },
+    };
+    const first = await baselineHoldingExpected({ logicalId: ID, record: unresolved, read, provider: provider(() => read) });
+    expect(await driftPaths({ ...unresolved, observedProperties: first.baseline }, read)).toEqual([]);
   });
 
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {

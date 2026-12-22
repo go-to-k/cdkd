@@ -2,6 +2,7 @@
  * A baseline taken from a fresh read must keep every difference drift would report, else drift
  * compares AWS with itself.
  */
+import { withoutEfsAddedResource } from '../provisioning/settle-after-own-write.js';
 import { computeDriftChanges } from '../cli/commands/drift/compare-changes.js';
 import { settledWriteOnlyDriftPaths } from '../cli/commands/drift/baseline-keys.js';
 import { revertPathSegments } from '../cli/commands/drift/redaction.js';
@@ -121,7 +122,7 @@ async function seedExpected(
         read,
         declared,
         key,
-        verbatimEchoDriftKeys(record.resourceType)
+        record.resourceType
       );
       if (standsIn) unseeded.push({ key, reason: 'unresolved' });
       if (!differs) continue;
@@ -142,13 +143,15 @@ async function seedExpected(
  */
 function keepReadAtIntrinsics(
   baseline: Record<string, unknown>,
-  read: Record<string, unknown>,
+  answer: Record<string, unknown>,
   declared: Record<string, unknown>,
   key: string,
-  policyKeys: readonly string[]
+  resourceType: string
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
+  const read = withoutEfsAddedResource(resourceType, declared, answer);
+  const policyKeys = verbatimEchoDriftKeys(resourceType);
   const isPolicyKey = policyKeys.includes(key);
   if (
     paths.length > 0 &&

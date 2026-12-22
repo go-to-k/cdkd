@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { verbatimEchoDriftKeys } from '../../../src/analyzer/drift-verbatim-paths.js';
+import { preFixBaselineUncomparedDriftKeys } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { findRevertUnbaselinedAwsKeys } from '../../../src/cli/commands/drift/revert-merge.js';
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
-import { streamPolicyMatchesDeclared } from '../../../src/provisioning/dynamodb-stream-members.js';
+import { reverseMapStreamPolicy, streamPolicyMatchesDeclared } from '../../../src/provisioning/dynamodb-stream-members.js';
 
 const statement = { Effect: 'Deny', Principal: '*', Action: 'dynamodb:GetRecords', Resource: '*' };
 const stream = (document: unknown, extra: Record<string, unknown> = {}) => ({
@@ -48,5 +49,24 @@ describe('a DynamoDB policy read back with the Version AWS adds', () => {
     expect(streamPolicyMatchesDeclared(read({}), block)).toBe(true);
     expect(streamPolicyMatchesDeclared(read({ Condition: {} }), block)).toBe(false);
     expect(streamPolicyMatchesDeclared('not json', block)).toBe(false);
+    const text = JSON.stringify({ Statement: [statement] });
+    const asText = { ResourcePolicy: { PolicyDocument: text } };
+    expect(reverseMapStreamPolicy(read({}), asText)).toEqual({ PolicyDocument: text });
+    expect(reverseMapStreamPolicy(read({ Condition: {} }), asText)).toEqual({
+      PolicyDocument: read({ Condition: {} }),
+    });
+  });
+
+  it('is not drift on a snapshot an earlier version recorded without that Version', () => {
+    const declared = stream({ Statement: [statement] });
+    const heals = (live: unknown) =>
+      preFixBaselineUncomparedDriftKeys(
+        'AWS::DynamoDB::Table',
+        declared,
+        declared,
+        stream(live)
+      ).includes('StreamSpecification.ResourcePolicy');
+    expect(heals({ Version: '2008-10-17', Statement: [statement] })).toBe(true);
+    expect(heals({ Version: '2008-10-17', Statement: [{ ...statement, Condition: {} }] })).toBe(false);
   });
 });

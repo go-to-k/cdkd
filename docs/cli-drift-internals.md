@@ -958,8 +958,7 @@ trust policy) write `Version: 2008-10-17`
 into a document that omits it, which is what an omitted `Version` means. On
 this baseline that live value is not compared against a template without one. A
 live `2012-10-17` there (policy variables on) and any change to a declared
-`Version` still are. `AWS::ECR::Repository` is not exempt, because its readback
-carries no `RepositoryPolicyText`.
+`Version` still are.
 
 Run **`cdkd state refresh-observed '<stack>'`**, or redeploy, if you want them
 reverted too. Either populates `observedProperties`, after which the baseline

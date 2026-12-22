@@ -105,13 +105,13 @@ export function preFixBaselineUncomparedDriftKeys(
   if (observed === undefined) return [];
   // Never heal a recorded IAM unique id facing a live IAM ARN: principal canonicalization decides
   // that pair, else it is drift.
-  return preFixBaselineKeys(resourceType, observed, properties, aws).filter(
-    (key) =>
-      !(
-        holdsPrincipalForm({ [key]: observed[key] }, 'uniqueIds') &&
-        holdsPrincipalForm({ [key]: aws[key] }, 'arns')
-      )
-  );
+  return preFixBaselineKeys(resourceType, observed, properties, aws).filter((path) => {
+    const key = path.split('.', 1)[0]!;
+    return !(
+      holdsPrincipalForm({ [key]: observed[key] }, 'uniqueIds') &&
+      holdsPrincipalForm({ [key]: aws[key] }, 'arns')
+    );
+  });
 }
 
 function preFixBaselineKeys(
@@ -127,6 +127,13 @@ function preFixBaselineKeys(
     const bag = properties as Record<string, unknown>;
     return [
       ...(staleTablePolicyBaseline(observed, bag, aws) ? ['ResourcePolicy'] : []),
+      ...(staleTablePolicyBaseline(
+        observed['StreamSpecification'],
+        bag['StreamSpecification'],
+        aws['StreamSpecification']
+      )
+        ? ['StreamSpecification.ResourcePolicy']
+        : []),
       ...(tagsHeal.liveIsDeclared(bag, aws, observed) ? [tagsHeal.key] : []),
     ];
   }
@@ -377,11 +384,7 @@ const OWN_WRITE_MEMBERS: ReadonlyMap<string, readonly OwnWriteHeal[]> = new Map(
   })
 );
 
-function staleTablePolicyBaseline(
-  observed: Record<string, unknown>,
-  properties: Record<string, unknown>,
-  aws: Record<string, unknown>
-): boolean {
+function staleTablePolicyBaseline(observed: unknown, properties: unknown, aws: unknown): boolean {
   const recorded = readStreamPolicy(observed);
   const declared = readStreamPolicy(properties);
   const live = readStreamPolicy(aws);

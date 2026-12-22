@@ -193,14 +193,8 @@ export function reverseMapStreamPolicy(
     return { PolicyDocument: livePolicy };
   }
   if (typeof declared !== 'string') return { PolicyDocument: parsed };
-  let declaredParsed: unknown;
-  try {
-    declaredParsed = JSON.parse(declared);
-  } catch {
-    return { PolicyDocument: livePolicy };
-  }
   return {
-    PolicyDocument: canonicalJson(declaredParsed) === canonicalJson(parsed) ? declared : livePolicy,
+    PolicyDocument: policyDocumentMatchesDeclared(livePolicy, declared) ? declared : livePolicy,
   };
 }
 

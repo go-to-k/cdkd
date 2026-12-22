@@ -162,10 +162,6 @@ export function isPlainRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Merge into the SENT bag, only without `observedProperties`: wholesale-replace providers (`Put*`)
- * never read the previous side.
- */
 /** The paths below `topLevelKey` of the documents nested in it. */
 export function nestedVerbatimPaths(
   verbatimKeys: readonly string[],
@@ -195,6 +191,10 @@ export function withNestedVerbatim(
   return out;
 }
 
+/**
+ * Merge into the SENT bag, only without `observedProperties`: wholesale-replace providers (`Put*`)
+ * never read the previous side.
+ */
 export function mergeUntemplatedValue(awsValue: unknown, desiredValue: unknown): unknown {
   // `[]` must merge too: taking it wholesale would strip every tag, including `AmazonECSManaged`.
   const desiredIsEmptyArray = Array.isArray(desiredValue) && desiredValue.length === 0;
