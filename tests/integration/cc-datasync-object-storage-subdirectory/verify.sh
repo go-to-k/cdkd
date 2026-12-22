@@ -38,7 +38,7 @@ LOCK_KEY="${STATE_PREFIX}lock.json"
 
 echo "==> Testing ${STACK} with state prefix ${STATE_PREFIX}"
 test -f "${LOCAL_DIST}"
-unset CDKD_TEST_REMOVAL CDKD_TEST_FAIL
+unset CDKD_TEST_REMOVAL CDKD_TEST_FAIL CDKD_TEST_SECRET
 
 assert_empty() {
   assert_gone "state still present" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -158,11 +158,92 @@ URI2="$(location_uri "${ARN}")"
 test "${URI2}" = "${URI1}" || { echo "FAIL: phase 2 LocationUri is '${URI2}', expected '${URI1}' (AWS keeps it under CloudFormation)" >&2; exit 1; }
 echo "    OK: AWS keeps ${URI2}"
 
+# go-to-k/cdkd#8907: the location moves between a secret DataSync manages under a KMS key and a
+# customer-managed one, both ways, and a failed deploy moves it back.
+secret_kind() {
+  aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}" --output json |
+    jq -r '[(if .CmkSecretConfig.KmsKeyArn then "cmk" else empty end),
+            (if .CustomSecretConfig.SecretArn then "custom" else empty end),
+            (if .ManagedSecretConfig.SecretArn then "managed" else empty end)] | join("+")'
+}
+assert_kind() { # usage: assert_kind <kind> <phase>
+  local kind recorded
+  kind="$(secret_kind)"
+  test "${kind}" = "$1" || { echo "FAIL: $2: AWS holds a '${kind}' secret, expected '$1'" >&2; exit 1; }
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" >/dev/null
+  recorded="$(jq -r '.resources.Loc.properties | [(if .CmkSecretConfig then "cmk" else empty end), (if .CustomSecretConfig then "custom" else empty end)] | join("+")' "${WORK}/state.json")"
+  test "${recorded}" = "$1" || { echo "FAIL: $2: the record holds '${recorded}', expected '$1'" >&2; exit 1; }
+  test "$(jq -r .resources.Loc.physicalId "${WORK}/state.json")" = "${ARN}" ||
+    { echo "FAIL: $2 replaced the location" >&2; exit 1; }
+}
+SECRET_VALUE=""
+assert_no_secret() { # usage: assert_no_secret <phase>; reads the logs and the state, prints neither
+  local file
+  test "${#SECRET_VALUE}" -ge 32 || { echo "FAIL: $1: the secret value was not read" >&2; exit 1; }
+  for file in "${WORK}"/*; do
+    if grep -qF -- "${SECRET_VALUE}" "${file}"; then
+      echo "FAIL: $1: $(basename "${file}") holds the secret value" >&2
+      exit 1
+    fi
+  done
+}
+move_to() { # usage: move_to <kind> <phase>
+  if ! CDKD_TEST_SECRET="$1" CDKD_TEST_REMOVAL=true deploy --verbose >"${WORK}/move-$1.log" 2>&1; then
+    tail -40 "${WORK}/move-$1.log" >&2
+    echo "FAIL: $2: the move to a $1 secret did not complete (#8907)" >&2
+    exit 1
+  fi
+  assert_kind "$1" "$2"
+  assert_no_secret "$2"
+}
+fail_move_to() { # usage: fail_move_to <kind> <kind it goes back to> <phase>
+  local log="${WORK}/fail-$1.log"
+  if CDKD_TEST_SECRET="$1" CDKD_TEST_REMOVAL=true CDKD_TEST_FAIL=true deploy --verbose >"${log}" 2>&1; then
+    echo "FAIL: $3: the deploy succeeded, but the failing queue should have failed it" >&2
+    exit 1
+  fi
+  if ! sed 's/\x1b\[[0-9;]*m//g' "${log}" | grep -qF 'Rollback: Loc restored successfully'; then
+    grep -F 'Rollback' "${log}" >&2 || true
+    echo "FAIL: $3: the rollback did not report Loc restored" >&2
+    exit 1
+  fi
+  assert_kind "$2" "$3"
+  assert_no_secret "$3"
+}
+
+echo "==> Phase 3: DataSync manages the secret under a KMS key"
+CDKD_TEST_SECRET=cmk CDKD_TEST_REMOVAL=true deploy >"${WORK}/cmk.log" 2>&1 ||
+  { tail -40 "${WORK}/cmk.log" >&2; echo "FAIL: phase 3: the deploy failed" >&2; exit 1; }
+SECRET_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r .resources.Secret.physicalId)"
+SECRET_VALUE="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${SECRET_ARN}" --query SecretString --output text)"
+assert_kind cmk "phase 3"
+assert_no_secret "phase 3"
+
+echo "==> Phase 3b: move to the customer-managed secret beside a failing queue: rolled back"
+fail_move_to custom cmk "phase 3b"
+
+echo "==> Phase 4: move to the customer-managed secret"
+move_to custom "phase 4"
+if ! grep -F 'patch operations for Loc:' "${WORK}/move-custom.log" | grep -qF '/CmkSecretConfig/KmsKeyArn'; then
+  echo "FAIL: phase 4: the patch does not remove the KMS key member; the arm did not run" >&2
+  exit 1
+fi
+
+echo "==> Phase 4b: move back beside a failing queue: rolled back to the customer-managed secret"
+fail_move_to cmk custom "phase 4b"
+
+echo "==> Phase 5: move back to the secret DataSync manages"
+move_to cmk "phase 5"
+echo "    OK: moved both ways, with no secret value in the logs or the state"
+
+KEY_ID="$(jq -r .resources.Key.physicalId "${WORK}/state.json")"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
 assert_empty
 assert_gone "location still present" aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}"
+KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
+test "${KEY_STATE}" = PendingDeletion || { echo "FAIL: the KMS key is ${KEY_STATE}, expected PendingDeletion" >&2; exit 1; }
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}"
-echo "[verify] PASS — removed Subdirectory completed and AWS kept it"
+echo "[verify] PASS — removed Subdirectory completed and AWS kept it; the secret moved both ways"
