@@ -33,7 +33,10 @@ export function sentDiffPaths(
   paths: readonly string[],
   provider: Pick<
     ResourceProvider,
-    'canonicalizeDriftProperties' | 'getDriftUnorderedPaths' | 'getDriftUnknownPaths'
+    | 'canonicalizeDriftProperties'
+    | 'spellUnsetAsBaseline'
+    | 'getDriftUnorderedPaths'
+    | 'getDriftUnknownPaths'
   >,
   resourceType: string,
   recordedProperties: Record<string, unknown>,
@@ -51,12 +54,18 @@ export function sentDiffPaths(
     );
   }
   const protocols = canonicalizeIpProtocols(sentTargets, live, resourceType);
-  const canonical = provider.canonicalizeDriftProperties
+  const perSide = provider.canonicalizeDriftProperties
     ? {
         baseline: provider.canonicalizeDriftProperties(resourceType, protocols.baseline),
         aws: provider.canonicalizeDriftProperties(resourceType, protocols.aws),
       }
     : protocols;
+  const canonical = provider.spellUnsetAsBaseline
+    ? {
+        baseline: perSide.baseline,
+        aws: provider.spellUnsetAsBaseline(resourceType, perSide.baseline, perSide.aws),
+      }
+    : perSide;
   const unknown = provider.getDriftUnknownPaths?.(resourceType, recordedProperties) ?? [];
   const listPaths = unknownListPaths(unknown);
   return calculateResourceDrift(

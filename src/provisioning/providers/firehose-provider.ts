@@ -90,10 +90,10 @@ import {
   readResourceAbsence,
 } from './firehose/read-state.js';
 import {
-  canonicalizeDisabledExtendedS3Blocks,
   completeLegacyHttpEndpointBaseline,
   moveLegacyS3DescriptionInBaseline,
 } from './firehose/describe-to-cfn.js';
+import { withUnsetSpelledAsBaseline } from './firehose/revert-clears.js';
 import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 
 // Schema write-only blocks the SDK read reports whenever set are declared too
@@ -534,7 +534,15 @@ export class FirehoseProvider implements ResourceProvider {
   ): Record<string, unknown> {
     // go-to-k/cdkd#8458: a Snowflake credential is in no read, so it is on
     // neither side: never compared, printed, or recorded by `--accept`.
-    return canonicalizeDisabledExtendedS3Blocks(withoutSnowflakeCredentials(properties));
+    return withoutSnowflakeCredentials(properties);
+  }
+
+  spellUnsetAsBaseline(
+    _resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withUnsetSpelledAsBaseline(baseline, aws);
   }
 
   /**

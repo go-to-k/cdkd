@@ -237,6 +237,9 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ConnectionInput: stateResource.properties?.['ConnectionInput'],
               },
             }),
+            ...(outcome.resourceType === 'AWS::KinesisFirehose::DeliveryStream' && {
+              revertTemplateProperties: stateResource.properties ?? {},
+            }),
             maskSecrets: createSecretMasker(secrets),
             expectedRegion: report.region,
             recordedAttributes: stateResource.attributes,

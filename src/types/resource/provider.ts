@@ -265,6 +265,16 @@ export interface ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
+  /**
+   * `aws` with each member unset on both sides spelled as `baseline` spells it. A member the
+   * baseline sets must stay compared. Pure, non-mutating, by identity when nothing applies.
+   */
+  spellUnsetAsBaseline?(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown>;
+
   /** List only keys the read reports whenever set: a wrong entry reports phantom drift. */
   getDriftReadbackKeys?(
     resourceType: string,
