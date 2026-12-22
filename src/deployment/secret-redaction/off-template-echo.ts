@@ -461,6 +461,15 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     coordinates.filter((at) => isOffTemplate(bag, properties, at, isSecretReference));
   const unidentified = (from: unknown, coordinate: NoEchoCoordinate): (string | number)[][] =>
     possiblePathsOf(readback, from, coordinate, isSecretReference, true);
+  // Only under these keys can the bag show that a removed value was secret.
+  let keysRewritten: ReadonlySet<unknown> | undefined;
+  const rewrittenKeys = (): ReadonlySet<unknown> =>
+    (keysRewritten ??= new Set(
+      offTemplateOnly([
+        ...maskedStringLeaves(bag, mentionsMask).map((at) => [...at]),
+        ...secretReferenceLeaves(bag, isSecretReference).map(({ coordinate }) => [...coordinate]),
+      ]).map(([top]) => top)
+    ));
   for (const prior of input.prior ?? []) {
     const priorProperties = prior.properties;
     if (!isPlainObject(priorProperties)) continue;
@@ -519,10 +528,11 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     }
     // A prior holding RESOLVED values spells no reference; a leaf this write's scan rewrote is the
     // evidence it was secret.
-    for (const coordinate of holdsSecret(bag)
+    for (const coordinate of rewrittenKeys().size > 0
       ? maskedStringLeaves(priorProperties, () => true)
       : []) {
       const top = coordinate[0];
+      if (!rewrittenKeys().has(top)) continue;
       if (
         typeof top === 'string' &&
         Object.hasOwn(properties, top) &&
