@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../types/resource/contexts.js';
-import { containsMask } from './secret-redaction/noecho-leaves.js';
-import { mentionsMaskedIdSegment } from './secret-redaction/recorded-secrecy.js';
+import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
@@ -26,12 +25,7 @@ export function unmovedInReplay(
 ): Pick<UpdateContext, 'unmovedUnsettledProperties'> {
   const unmoved = [...(names ?? [])].filter((name) => {
     const value = to?.[name];
-    return (
-      value !== undefined &&
-      isDeepStrictEqual(from?.[name], value) &&
-      !containsMask(value) &&
-      !mentionsMaskedIdSegment(value)
-    );
+    return value !== undefined && isDeepStrictEqual(from?.[name], value) && !mentionsMask(value);
   });
   return unmoved.length === 0 ? {} : { unmovedUnsettledProperties: new Set(unmoved) };
 }

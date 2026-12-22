@@ -32,10 +32,11 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
 export CDKD_TEST_RUN_ID
 NAME="cdkd-tags-${CDKD_TEST_RUN_ID}"
-STATE_PREFIX="cdkd-8873-${CDKD_TEST_RUN_ID}"
-STATE_KEY="${STATE_PREFIX}/${STACK}/${REGION}/state.json"
-LOCK_KEY="${STATE_PREFIX}/${STACK}/${REGION}/lock.json"
-JOURNAL_KEY="${STATE_PREFIX}/${STACK}/${REGION}/rollback-journal.json"
+. ../s3-versions.sh
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
+STATE_KEY="${STATE_PREFIX}state.json"
+LOCK_KEY="${STATE_PREFIX}lock.json"
+JOURNAL_KEY="${STATE_PREFIX}rollback-journal.json"
 ENDPOINT_TYPE=AWS::CertificateManager::AcmeEndpoint
 PROVIDER_TYPE=AWS::CredentialBroker::CredentialProvider
 POOL_TYPE=AWS::CredentialBroker::CredentialProviderPool
@@ -93,32 +94,40 @@ pool_ids() { # the CredentialProviderPoolIdentifier of the run's pool
 }
 ENDPOINT=""
 STARTED=false
-cleanup() { (
-  set +eu
-  if [ "${STARTED}" = true ]; then
-    case "${CDKD_TEST_RUN_ID}" in
-      ????????????????) ;;
-      *) echo "WARN: teardown sweep refused for '${CDKD_TEST_RUN_ID}'" >&2; return 1 ;;
-    esac
-    # A first deploy can fail with only some resources recorded, so destroy if state records any.
-    if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
-      jq -e '(.resources // {}) | length > 0' >/dev/null; then
-      node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
-        --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+cleanup() {
+  (
+    set +eu
+    if [ "${STARTED}" = true ]; then
+      case "${CDKD_TEST_RUN_ID}" in
+        ????????????????) ;;
+        *) echo "WARN: teardown sweep refused for '${CDKD_TEST_RUN_ID}'" >&2; return 1 ;;
+      esac
+      # A first deploy can fail with only some resources recorded, so destroy if state records any.
+      if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
+        jq -e '(.resources // {}) | length > 0' >/dev/null; then
+        node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
+          --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
+      fi
+      # Its run tag is gone after the last update, so the recorded ARN comes first.
+      if [ -n "${ENDPOINT}" ] && ! (gone_probe aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"); then
+        cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}" || echo "WARN: the endpoint may still exist" >&2
+      fi
+      sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Run" and .Value == $r)'
+      sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
+      local pool
+      for pool in $(pool_ids); do
+        sweep "${PROVIDER_TYPE}" '.Name == $n' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
+      done
+      sweep "${POOL_TYPE}" '.Name == $n'
+      if ! (gone_probe aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}"); then
+        aws secretsmanager delete-secret --secret-id "${NAME}" --force-delete-without-recovery \
+          --region "${REGION}" >/dev/null || echo "WARN: the secret may still exist" >&2
+      fi
+      # The current state stays for `cdkd state destroy`.
+      s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX}" noncurrent || true
     fi
-    # Its run tag is gone after the last update, so the recorded ARN comes first.
-    if [ -n "${ENDPOINT}" ] && ! (gone_probe aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"); then
-      cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}" || echo "WARN: the endpoint may still exist" >&2
-    fi
-    sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Run" and .Value == $r)'
-    sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
-    local pool
-    for pool in $(pool_ids); do
-      sweep "${PROVIDER_TYPE}" '.Name == $n' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
-    done
-    sweep "${POOL_TYPE}" '.Name == $n'
-  fi
-) }
+  )
+}
 # EXIT owns teardown, even on interruption; the signal handler only reports it.
 interrupted() { echo "Interrupted, cleaning up ${NAME}" >&2; }
 trap cleanup EXIT
@@ -130,7 +139,7 @@ STARTED=true
 plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
 deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes "$@"
+    --region "${REGION}" --yes "$@"
 }
 assert_tags() { # expected {key: value} of every resource
   local pair actual
@@ -139,6 +148,8 @@ assert_tags() { # expected {key: value} of every resource
     [ "${actual}" = "$(jq -cS . <<<"$1")" ] || fail "${pair%% *}: expected tags $1, got ${actual}"
   done
 }
+
+provider_updated_at() { model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -er '.UpdatedAt'; }
 
 unset CDKD_TEST_UPDATE
 echo "==> Create the three resources"
@@ -152,12 +163,17 @@ POOL="$(state Pool | jq -er '.physicalId')"
 ENVIRONMENT="$(state Environment | jq -er '.physicalId')"
 assert_tags "{\"Probe\":\"before\",\"Dropped\":\"x\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 
+UPDATED_AT="$(provider_updated_at)"
 AFTER="{\"Probe\":\"after\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 echo "==> Change one tag and drop another"
 CDKD_TEST_UPDATE=after deploy
 assert_tags "${AFTER}"
 
-echo "==> A failed deploy puts the tags back"
+echo "==> A failed deploy puts the tags back, also beside the marks an earlier cdkd left"
+MARKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -ce '
+  .resources.Endpoint.unsettledProperties = ["CertificateAuthority", "Tags"]
+  | .resources.Provider.unsettledProperties = ["ProviderConfigurationInput", "Tags"]')"
+aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" <<<"${MARKED}"
 # Colors are stripped after the run: a pipe would die first on Ctrl-C, and cdkd with it.
 if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1)"; then fail "the refused role deployed"; fi
 out="$(plain <<<"${out}")"
@@ -188,13 +204,18 @@ for pair in "Endpoint ${ENDPOINT}" "Provider ${PROVIDER}" "Environment ${ENVIRON
   [ "$(state "${pair%% *}" | jq -er '.physicalId')" = "${pair#* }" ] || fail "${pair%% *} was replaced"
 done
 
+[ "$(provider_updated_at)" = "${UPDATED_AT}" ] || fail "a tag change also updated the credential provider"
+
 echo "==> Destroy and verify cleanup"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-  --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
+  --region "${REGION}" --force
 assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"
 assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
 assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
+assert_gone "secret still exists" aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "cc-service-tags state teardown"
 echo "[verify] PASS — tag changes, a rollback, refused mixed updates and a tag removal of three types Cloud Control cannot update, and clean destroy"

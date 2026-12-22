@@ -33,6 +33,8 @@ export class CcServiceTagsStack extends cdk.Stack {
       return resource;
     };
 
+    // A real reference: a tag change must not take the resolved key for a changed one.
+    const key = add('Key', 'AWS::SecretsManager::Secret', { Name: name, SecretString: 'not-a-real-key' });
     const pool = add('Pool', 'AWS::CredentialBroker::CredentialProviderPool', { Name: name });
     const tagged = [
       add('Endpoint', 'AWS::CertificateManager::AcmeEndpoint', {
@@ -45,7 +47,7 @@ export class CcServiceTagsStack extends cdk.Stack {
         CredentialProviderPoolIdentifier: pool.getAtt('CredentialProviderPoolIdentifier'),
         Name: name,
         ProviderConfigurationInput: {
-          ApiKeyConfiguration: { ApiKeySecretInput: { ApiKey: 'not-a-real-key' } },
+          ApiKeyConfiguration: { ApiKeySecretInput: { ApiKey: `{{resolve:secretsmanager:${name}:SecretString}}` } },
         },
         Tags: tagsOf('Provider'),
       }),
@@ -56,6 +58,8 @@ export class CcServiceTagsStack extends cdk.Stack {
         Tags: tagsOf('Environment'),
       }),
     ];
+
+    tagged[1]!.addDependency(key);
 
     if (phase === 'rollback') {
       // IAM refuses the principal after the tags have changed, so the rollback restores them.
