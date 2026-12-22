@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-6 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14 } from './cc-top-level-removals-batch-14.js';
 import { RESET_13 } from './cc-top-level-removals-batch-13.js';
 import { refused12 } from './cc-top-level-removals-batch-12.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -68,6 +69,9 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::IVS::Channel',
     {
+      InsecureIngest: KEPT_14,
+      MultitrackInputConfiguration: KEPT_14,
+      RecordingConfigurationArn: KEPT_14,
       Authorized: KEPT,
       ContainerFormat: KEPT,
       LatencyMode: KEPT,
@@ -81,6 +85,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_6: ReadonlyArray<
   [
     'AWS::IVSChat::Room',
     {
+      LoggingConfigurationIdentifiers: KEPT_14,
+      MessageReviewHandler: KEPT_14,
       MaximumMessageLength: roomRemoval('MaximumMessageLength'),
       MaximumMessageRatePerSecond: roomRemoval('MaximumMessageRatePerSecond'),
       Name: roomRemoval('Name'),

@@ -398,13 +398,14 @@ describe('every alternative pair through the finder (#8196)', () => {
   });
 
   it('applies to a read-back-omitted removal (#8171) on the plan and on the revert alike', () => {
-    const sfn = 'AWS::StepFunctions::StateMachine';
+    // An unmeasured removal: a measured row decides before this check does.
+    const resolver = 'AWS::AppSync::Resolver';
     const proven = {
-      resourceType: sfn,
+      resourceType: resolver,
       physicalId: 'arn',
       provisionedBy: 'cc-api',
-      properties: { DefinitionString: 'x' },
-      ccReadModelOmittedKeys: ['DefinitionString'],
+      properties: { RequestMappingTemplate: 'x' },
+      ccReadModelOmittedKeys: ['RequestMappingTemplate'],
     } as unknown as ResourceState;
     const plan = (sent?: string) =>
       findCcWriteOnlyRemovalRefusals({
@@ -413,13 +414,13 @@ describe('every alternative pair through the finder (#8196)', () => {
             'R',
             {
               logicalId: 'R',
-              resourceType: sfn,
+              resourceType: resolver,
               changeType: 'UPDATE',
               propertyChanges: [
-                { path: 'DefinitionString', oldValue: 'x', newValue: undefined, requiresReplacement: false },
+                { path: 'RequestMappingTemplate', oldValue: 'x', newValue: undefined, requiresReplacement: false },
                 ...(sent === undefined
                   ? []
-                  : [{ path: sent, oldValue: undefined, newValue: { s: 1 }, requiresReplacement: false }]),
+                  : [{ path: sent, oldValue: undefined, newValue: 's3://b/k', requiresReplacement: false }]),
               ],
             } as ResourceChange,
           ],
@@ -427,13 +428,13 @@ describe('every alternative pair through the finder (#8196)', () => {
         stateResources: { R: proven },
         routesToCloudControl: () => true,
       }).map((row) => row.property);
-    expect(plan()).toEqual(['DefinitionString']);
-    expect(plan('Definition')).toEqual([]);
+    expect(plan()).toEqual(['RequestMappingTemplate']);
+    expect(plan('RequestMappingTemplateS3Location')).toEqual([]);
     const revert = (restored: Record<string, unknown>) =>
-      classifyCcRemovals(sfn, restored, { DefinitionString: 'x' }, undefined, [], true, proven)
+      classifyCcRemovals(resolver, restored, { RequestMappingTemplate: 'x' }, undefined, [], true, proven)
         .readbackOmitted;
-    expect(revert({})).toEqual(['DefinitionString']);
-    expect(revert({ Definition: { s: 1 } })).toEqual([]);
+    expect(revert({})).toEqual(['RequestMappingTemplate']);
+    expect(revert({ RequestMappingTemplateS3Location: 's3://b/k' })).toEqual([]);
   });
 
   it('keeps a group with a read-back member superseded only by that member', () => {

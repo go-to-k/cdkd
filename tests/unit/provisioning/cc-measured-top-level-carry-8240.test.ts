@@ -44,10 +44,8 @@ describe('measured top-level block removals (#8240)', () => {
       }
     }
     expect(unresolved.sort()).toEqual(baseline('cc-read-only-removal-unmeasured-baseline.txt'));
-    // #8040 batch 13: tighten the cap after AppStream Stack StorageConnectors
-    // (kept) and Lightsail Domain DomainEntries (reset) were measured.
-    // #8797 measured six more rows: 56 outstanding.
-    expect(unresolved.length).toBeLessThanOrEqual(56);
+    // Measurements only lower this cap (#8040, #8797).
+    expect(unresolved.length).toBeLessThanOrEqual(53);
     // Other measured outcomes (including refusals and omitted removals)
     // belong to their observed shapes. A new descendant needs a fresh A/B.
     expect(measured.sort()).toEqual([
@@ -57,6 +55,7 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::CloudFront::Function.FunctionMetadata FunctionARN',
       'AWS::CustomerProfiles::Domain.DataStore Readiness',
       'AWS::CustomerProfiles::Domain.RuleBasedMatching Status',
+      'AWS::DataZone::ProjectProfile.EnvironmentConfigurations *.ConfigurationParameters.ResolvedParameters *.EnvironmentConfigurationId',
       'AWS::EKS::Capability.Configuration ArgoCd.AwsIdc.IdcManagedApplicationArn ArgoCd.ServerUrl',
       'AWS::EKS::Cluster.KubernetesNetworkConfig ServiceIpv6Cidr',
       'AWS::Events::Connection.AuthParameters ConnectivityParameters.ResourceParameters.ResourceAssociationArn',
@@ -67,6 +66,8 @@ describe('measured top-level block removals (#8240)', () => {
       'AWS::IoTSiteWise::AssetModel.AssetModelHierarchies *.Id',
       'AWS::Lightsail::Domain.DomainEntries *.Id',
       'AWS::Lightsail::Instance.Networking MonthlyTransfer.GbPerMonthAllocated',
+      'AWS::MediaPackageV2::OriginEndpoint.HlsManifests *.Url',
+      'AWS::MediaPackageV2::OriginEndpoint.LowLatencyHlsManifests *.Url',
       'AWS::RDS::DBCluster.MasterUserSecret SecretArn',
       'AWS::RDS::DBInstance.MasterUserSecret SecretArn',
       'AWS::Route53Resolver::FirewallRuleGroup.FirewallRules *.FirewallRuleType.AutoAllowlist.AutoAllowlistFirewallDomainListId *.FirewallThreatProtectionId *.Status',
