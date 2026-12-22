@@ -4,4 +4,4 @@
   - Completed with a warning naming the AWS read to check, which showed no value even while one was declared: a Cognito user pool's `EmailAuthenticationMessage` and `EmailAuthenticationSubject`, a Customer Profiles integration's `EventTriggerNames` and a MediaConnect flow source's `SenderControlPort` and `SenderIpAddress`.
   - Refused only when nothing is left for AWS to update: an EventBridge archive's last `Description`, `EventPattern` or `RetentionDays` now deploys beside a declared `KmsKeyIdentifier`, and an EC2 Fleet's `ExcessCapacityTerminationPolicy` beside a changed `TargetCapacitySpecification`.
   - Refused without needing a read-back as proof, because CloudFormation fails it: a SimpleDB domain's `Description` and a virtual MFA device's `Tags`.
-  - A removal still unmeasured keeps being refused, and the message now says so instead of implying CloudFormation fails it.
+  - A removal still unmeasured keeps being refused, and the message now says it is unmeasured.
