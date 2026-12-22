@@ -4,8 +4,8 @@
     "classifiedCount": 154,
     "enriched": 52,
     "noComputedAttr": 19,
-    "unenrichedGap": 1,
-    "sdkFallbackGap": 82,
+    "unenrichedGap": 0,
+    "sdkFallbackGap": 83,
     "allowListedTypes": 94
   },
   "types": [
@@ -1429,8 +1429,8 @@
     },
     {
       "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
-      "bucket": "unenriched-computed",
-      "sdkBacked": false,
+      "bucket": "sdk-fallback-gap",
+      "sdkBacked": true,
       "readOnlyProperties": [
         "State",
         "TransitGatewayMeteringPolicyId",

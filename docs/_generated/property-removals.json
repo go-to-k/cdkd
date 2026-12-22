@@ -572,7 +572,7 @@
 {"type":"AWS::EC2::TransitGatewayAttachmentNatConfiguration","sdk":false,"properties":{"NatSystemRouteSupport":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"kept-cfn-parity"}}},
 {"type":"AWS::EC2::TransitGatewayConnect","sdk":false,"properties":{"Tags":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"reset"}}},
 {"type":"AWS::EC2::TransitGatewayConnectPeer","sdk":false,"properties":{"Tags":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"reset"}}},
-{"type":"AWS::EC2::TransitGatewayMeteringPolicy","sdk":false,"properties":{"MiddleboxAttachmentIds":null,"Tags":null}},
+{"type":"AWS::EC2::TransitGatewayMeteringPolicy","sdk":true,"properties":{"MiddleboxAttachmentIds":null,"Tags":null}},
 {"type":"AWS::EC2::TransitGatewayMulticastDomain","sdk":false,"properties":{"Options":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"kept-cfn-parity"},"Tags":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"reset"}}},
 {"type":"AWS::EC2::TransitGatewayNetworkFunctionAttachment","sdk":false,"properties":{"AvailabilityZoneIds":null,"AvailabilityZones":null,"Tags":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"reset"}}},
 {"type":"AWS::EC2::TransitGatewayPeeringAttachment","sdk":false,"properties":{"Tags":{"measuredOn":"2026-12-20","evidence":"#8040","verdict":"reset"}}},
