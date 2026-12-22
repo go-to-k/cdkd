@@ -26,6 +26,7 @@ export const VERDICTS: Record<string, Verdict> = {
   'AWS::DocDB::DBInstance': refusedAs('InvalidDBInstanceStateFault', 'sendDeleteOrJoin'),
   'AWS::FSx::FileSystem': refusedAs('any refusal while Lifecycle DELETING', 'sendDeleteOrJoin'),
   'AWS::Lambda::MicrovmImage': refusedAs('any refusal while DELETING', 'sendDeleteOrJoin'),
+  'AWS::Lambda::Function': refusedAs('any refusal while State Deleting', 'sendDeleteOrJoin'),
   'AWS::Lambda::WebFunctionEndpoint': refusedAs('any refusal while Deleting', 'sendDeleteOrJoin'),
   'AWS::ServiceDiscovery::HttpNamespace': refusedAs('DuplicateRequest', 'sendDeleteOrJoin'),
   'AWS::ServiceDiscovery::PrivateDnsNamespace': refusedAs('DuplicateRequest', 'sendDeleteOrJoin'),

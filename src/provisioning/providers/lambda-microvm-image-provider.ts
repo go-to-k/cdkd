@@ -1,4 +1,4 @@
-import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { confirmRecordedIdentity, isRecordedIdentity } from '../recorded-identity-read.js';
 import {
   LambdaMicrovmsClient,
   CreateMicrovmImageCommand,
@@ -393,9 +393,14 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
             faults: 'any',
             isNotFound: (error) => error instanceof ResourceNotFoundException,
             deletingStatuses: ['DELETING'],
-            readStatus: async () =>
-              (await this.client.send(new GetMicrovmImageCommand({ imageIdentifier: physicalId })))
-                .state ?? 'unknown',
+            readStatus: async () => {
+              const live = await this.client.send(
+                new GetMicrovmImageCommand({ imageIdentifier: physicalId })
+              );
+              const id = live.createdAt?.toISOString();
+              if (!isRecordedIdentity(resourceType, context, id)) return 'unknown';
+              return live.state ?? 'unknown';
+            },
             assertRegion: async () =>
               assertRegionMatch(
                 await this.client.config.region(),

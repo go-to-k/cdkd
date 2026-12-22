@@ -16,6 +16,10 @@ import { ElastiCacheClient } from '@aws-sdk/client-elasticache';
 import { EMRClient } from '@aws-sdk/client-emr';
 import { FileSystemNotFound, FSxClient } from '@aws-sdk/client-fsx';
 import {
+  LambdaClient,
+  ResourceNotFoundException as FunctionNotFound,
+} from '@aws-sdk/client-lambda';
+import {
   LambdaCoreClient,
   ResourceNotFoundException as LambdaNotFound,
 } from '@aws-sdk/client-lambda-core';
@@ -41,6 +45,7 @@ import { EFSProvider } from '../../../src/provisioning/providers/efs-provider.js
 import { ElastiCacheProvider } from '../../../src/provisioning/providers/elasticache-provider.js';
 import { EMRClusterProvider } from '../../../src/provisioning/providers/emr-cluster-provider.js';
 import { FSxFileSystemProvider } from '../../../src/provisioning/providers/fsx-filesystem-provider.js';
+import { LambdaFunctionProvider } from '../../../src/provisioning/providers/lambda-function-provider.js';
 import { LambdaMicrovmImageProvider } from '../../../src/provisioning/providers/lambda-microvm-image-provider.js';
 import { LambdaNetworkConnectorProvider } from '../../../src/provisioning/providers/lambda-network-connector-provider.js';
 import { LambdaWebFunctionEndpointProvider } from '../../../src/provisioning/providers/lambda-web-function-endpoint-provider.js';
@@ -162,6 +167,18 @@ const DRIVERS: Record<string, Driver> = {
     answer: (state) => ({ state }),
     gone: typed(MicrovmNotFound as never),
     refusal: () => fault('ConflictException'),
+  },
+  'AWS::Lambda::Function': {
+    provider: () => new LambdaFunctionProvider(),
+    id: 'fn-1',
+    remove: 'DeleteFunctionCommand',
+    read: 'GetFunctionCommand',
+    live: 'Active',
+    deleting: 'Deleting',
+    answer: (State) => ({ Configuration: { State } }),
+    gone: typed(FunctionNotFound as never),
+    refusal: () => fault('ResourceConflictException'),
+    properties: { CapacityProviderConfig: {} },
   },
   'AWS::Lambda::WebFunctionEndpoint': {
     provider: () => new LambdaWebFunctionEndpointProvider(),
@@ -298,6 +315,7 @@ const CLIENTS = [
   ElastiCacheClient,
   EMRClient,
   FSxClient,
+  LambdaClient,
   LambdaCoreClient,
   LambdaMicrovmsClient,
   LambdaWebClient,
@@ -342,7 +360,8 @@ function causeNames(error: unknown): string[] {
 async function run(
   type: string,
   expectedRegion = 'us-east-1',
-  removeProtection = false
+  removeProtection = false,
+  recordedAttributes?: Record<string, unknown>
 ): Promise<unknown> {
   const d = DRIVERS[type]!;
   let done = false;
@@ -351,6 +370,7 @@ async function run(
     .delete('L', d.id, type, d.properties ?? {}, {
       expectedRegion,
       ...(removeProtection && { removeProtection }),
+      ...(recordedAttributes && { recordedAttributes }),
     })
     .then(
       () => undefined,
@@ -417,9 +437,40 @@ describe('a wait after an accepted delete (go-to-k/cdkd#8947)', () => {
       expect(await run(type)).toBeUndefined();
       expect(deletes).toBe(1);
     });
+
+    it('ten failed status reads in a row do not end the wait', async () => {
+      acceptedThenFailedRead(d, TRANSIENT[2]![1], 10);
+      expect(await run(type)).toBeUndefined();
+      expect(deletes).toBe(1);
+    });
   });
 
-  it.each(Object.keys(DRIVERS).filter((t) => t !== 'AWS::EC2::Instance'))(
+  it.each([
+    ['AWS::EFS::MountTarget', /ECONNRESET/],
+    ['AWS::Lambda::Function', /could not be read/],
+  ])('%s: a wait that ends without one good read is not a success', async (type, message) => {
+    acceptedThenFailedRead(DRIVERS[type]!, TRANSIENT[2]![1], Number.POSITIVE_INFINITY);
+    expect(((await run(type)) as Error).message).toMatch(message);
+    expect(deletes).toBe(1);
+  });
+
+  it('the replica wait of a global table reads again', async () => {
+    let polls = 0;
+    respond = () => {
+      polls++;
+      if (polls === 1) throw TRANSIENT[0]![1]();
+      return { Table: { Replicas: [] } };
+    };
+    const wait = new DynamoDBGlobalTableProvider().waitForReplicaGone('t-1', 'eu-west-1', 'L');
+    const outcome = expect(wait).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await outcome;
+    expect(polls).toBe(2);
+  });
+
+  // The SDK waiter polls on after any error; the Lambda wait warns and returns.
+  const READ_ERROR_DOES_NOT_THROW = new Set(['AWS::EC2::Instance', 'AWS::Lambda::Function']);
+  it.each(Object.keys(DRIVERS).filter((t) => !READ_ERROR_DOES_NOT_THROW.has(t)))(
     '%s: a refused status read still ends the wait',
     async (type) => {
       acceptedThenFailedRead(
@@ -500,6 +551,84 @@ describe('a refused second delete (go-to-k/cdkd#8947)', () => {
       refused(d, [d.deleting]);
       expect(await run(type)).toBeInstanceOf(Error);
       expect(reads).toBe(0);
+    }
+  );
+});
+
+describe('what is no proof of a delete in flight (go-to-k/cdkd#8947)', () => {
+  it.each([
+    ['another kind of operation', { Type: 'UPDATE_HTTP_NAMESPACE', Status: 'PENDING' }],
+    ['a delete that failed', { Type: 'DELETE_NAMESPACE', Status: 'FAIL' }],
+    ['a delete without a status', { Type: 'DELETE_NAMESPACE' }],
+  ])('a Cloud Map refusal naming %s of the same namespace', async (_what, operation) => {
+    refused(namespace, []);
+    const refuse = respond;
+    respond = (command, input) =>
+      command === namespace.read
+        ? { Operation: { ...operation, Targets: { NAMESPACE: NS } } }
+        : refuse(command, input);
+    expect(causeNames(await run('AWS::ServiceDiscovery::HttpNamespace'))).toContain(
+      'DuplicateRequest'
+    );
+  });
+
+  it.each(['AWS::DocDB::DBInstance', 'AWS::Neptune::DBInstance'])(
+    '%s: another error whose text says "not found"',
+    async (type) => {
+      const d = DRIVERS[type]!;
+      const other = (): Error => fault('KMSKeyNotAccessibleFault', 'key not found');
+      refused(d, Array.from({ length: 1000 }, other));
+      expect(causeNames(await run(type))).toContain(d.refusal().name);
+      deletes = 0;
+      acceptedThenFailedRead(d, other, 1000);
+      expect(await run(type)).toBeInstanceOf(Error);
+    }
+  );
+
+  it.each(['AWS::Lambda::MicrovmImage', 'AWS::Lambda::WebFunctionEndpoint'])(
+    '%s: the delete of another resource that took the name',
+    async (type) => {
+      const d = DRIVERS[type]!;
+      const ours = new Date('2026-01-01T00:00:00.000Z');
+      const attributes = { CreatedAt: ours.toISOString() };
+      for (const [createdAt, joined] of [
+        [ours, true],
+        [new Date('2026-02-02T00:00:00.000Z'), false],
+      ] as const) {
+        deletes = 0;
+        let after = 0;
+        respond = (command) => {
+          if (command === d.remove) {
+            deletes++;
+            throw d.refusal();
+          }
+          if (deletes === 0) return { state: d.live, createdAt: ours };
+          if (++after > 2 && joined) return answerOrThrow(d.gone());
+          return { state: d.deleting, createdAt };
+        };
+        const outcome = await run(type, 'us-east-1', false, attributes);
+        if (joined) expect(outcome).toBeUndefined();
+        else expect(causeNames(outcome)).toContain(d.refusal().name);
+        expect(deletes).toBe(1);
+      }
+    }
+  );
+
+  it('an EMR cluster terminating as read by a client in another region', async () => {
+    const d = DRIVERS['AWS::EMR::Cluster']!;
+    refused(d, [d.deleting]);
+    expect(((await run('AWS::EMR::Cluster', 'eu-west-1')) as Error).message).toMatch(/eu-west-1/);
+  });
+});
+
+describe('a status that lags behind the delete (go-to-k/cdkd#8947)', () => {
+  it.each(['AWS::DocDB::DBInstance', 'AWS::Neptune::DBInstance'])(
+    '%s: is read again until it shows the delete',
+    async (type) => {
+      const d = DRIVERS[type]!;
+      refused(d, ['available', 'available', d.deleting]);
+      expect(await run(type)).toBeUndefined();
+      expect(deletes).toBe(1);
     }
   );
 });

@@ -214,7 +214,7 @@ export async function waitForFileSystemDeleted(
     let fs: FileSystem | undefined;
     let sawResponse = true;
     try {
-      fs = await this.describeForPoll(fileSystemId, transientState);
+      fs = await this.describeForPoll(fileSystemId, transientState, Number.POSITIVE_INFINITY);
       if (fs === undefined && transientState.count > 0) {
         sawResponse = false;
       }

@@ -1007,6 +1007,14 @@ if ! deployment_event_keys > "${EVENT_KEYS_3G}"; then
   echo "[verify] FAIL: step 3g: could not list the deployments/ prefix before the destroy" >&2
   exit 1
 fi
+for pair in "docdb ${DOCDB_INSTANCE_ID}" "neptune ${NEPTUNE_INSTANCE_ID}"; do
+  status=$(aws "${pair%% *}" describe-db-instances --db-instance-identifier "${pair#* }" --region "${REGION}" \
+    --query 'DBInstances[0].DBInstanceStatus' --output text) || status="unreadable"
+  if [ "${status}" != "deleting" ]; then
+    echo "[verify] FAIL: step 3g premise: ${pair#* } reads '${status}' right before the destroy, expected deleting" >&2
+    exit 1
+  fi
+done
 DESTROY_3G_LOG="$(mktemp)"
 if ${CLI} destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -1050,9 +1058,12 @@ for instance_lid in DocdbInstance NeptuneInstance; do
   fi
 done
 for pair in "docdb ${DOCDB_INSTANCE_ID}" "neptune ${NEPTUNE_INSTANCE_ID}"; do
-  if gone=$(aws "${pair%% *}" describe-db-instances --db-instance-identifier "${pair#* }" --region "${REGION}" 2>&1 >/dev/null) \
-    || ! grep -q 'DBInstanceNotFound' <<<"${gone}"; then
+  if gone=$(aws "${pair%% *}" describe-db-instances --db-instance-identifier "${pair#* }" --region "${REGION}" 2>&1 >/dev/null); then
     echo "[verify] FAIL: step 3g: cdkd dropped ${pair#* } from state before AWS had deleted it (go-to-k/cdkd#8947)" >&2
+    exit 1
+  fi
+  if ! grep -q 'DBInstanceNotFound' <<<"${gone}"; then
+    echo "[verify] FAIL: step 3g: could not read whether ${pair#* } is gone (probe failed with something other than DBInstanceNotFound)" >&2
     exit 1
   fi
 done

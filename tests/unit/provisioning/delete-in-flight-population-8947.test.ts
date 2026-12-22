@@ -4,7 +4,8 @@
  *
  * Derived from the registered providers: every function a type's `delete()` reaches that sleeps
  * or polls is classed here, and every type that waits after its delete was accepted states what
- * AWS answers to a second delete. A new waiting delete fails until both are written.
+ * AWS answers to a second delete. A new function that waits fails until both are written; a second
+ * wait inside a function already classed is not seen.
  */
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -28,7 +29,7 @@ const WAITS: Record<string, WaitClass> = {
   [`${P}ec2/nat-gateway.ts#deleteNatGateway`]: 'noThrow',
   [`${P}lambda-function/delete.ts#cleanupLambdaEnis`]: 'noThrow',
   [`${P}lambda-function/delete.ts#deleteEniWithRetry`]: 'noThrow',
-  [`${P}lambda-function/delete.ts#waitForFunctionGone`]: 'noThrow',
+  [`${P}lambda-function/delete.ts#waitForFunctionGone`]: 'rereads',
   [`${P}logs-loggroup/delete.ts#deleteAgainIfLateLambdaLogsReturn`]: 'noThrow',
   [`${P}route53/change-wait.ts#waitForRoute53ChangeInsync`]: 'noThrow',
   [`${P}ec2/instance-lifecycle.ts#terminateInstance`]: 'sdkWaiter',
@@ -54,13 +55,22 @@ const WAITS: Record<string, WaitClass> = {
   [`${P}servicediscovery/core.ts#pollOperation`]: 'rereads',
   ...Object.fromEntries(
     [
+      '../deployment/intrinsic-resolver/dynamic-ref-lookups.ts#sendWithThrottleRetry',
+      'final-snapshot/in-flight-delete.ts#sendDeleteOrJoin',
+      `${P}agentcore-evaluator-provider.ts#sendDelete`,
+      `${P}dynamodb-globaltable/autoscaling.ts#applyAutoScalingDiff`,
+      `${P}dynamodb-globaltable/autoscaling.ts#deregisterRemovedReplicaScalableTargets`,
+      `${P}dynamodb-globaltable/waits.ts#readReplicaTableRetired`,
+      `${P}ec2/gateway-attachment.ts#detachVpcGateway`,
+      `${P}ec2/igw-eip.ts#deleteInternetGateway`,
+      `${P}ec2/igw-eip.ts#release`,
+      `${P}lambda-function/delete.ts#deleteImpl`,
+      `${P}s3-bucket/adopt.ts#probeBucketRegion`,
       'dynamodb-index-busy-delete.ts#deleteTableWithIndexBusyRetry',
       'dynamodb-index-busy-delete.ts#waitForIndexesSettled',
       'dynamodb-tag-conflict.ts#sendAfterTableTags',
       'final-snapshot/in-flight-delete.ts#statusShowsDelete',
       'recorded-identity.ts#assertRecordedIdentity',
-      '../deployment/guard-read-retry.ts#withGuardReadRetry',
-      '../deployment/retry.ts#withRetry',
       `${P}agentcore-runtime/wait.ts#waitForRuntimeSettledBeforeDelete`,
       `${P}asg/delete.ts#pause`,
       `${P}asg/delete.ts#scaleInThenDelete`,
@@ -84,7 +94,6 @@ const WAITS: Record<string, WaitClass> = {
       `${P}ec2/igw-eip.ts#deleteEip`,
       `${P}ec2/security-group.ts#deleteSecurityGroup`,
       `${P}ec2/subnet-attributes.ts#deleteSubnet`,
-      `${P}ec2/tags-errors.ts#withDependencyViolationRetry`,
       `${P}ec2/vpc.ts#deleteVpc`,
       `${P}efs/file-system.ts#deleteFileSystem`,
       `${P}eventbridge-bus-delete.ts#deleteBusOnceManagedRulesClear`,
@@ -125,6 +134,9 @@ const WAITS: Record<string, WaitClass> = {
     ].map((key): [string, WaitClass] => [key, 'before'])
   ),
 };
+
+/** Classed at each function that calls them, since the caller decides what they repeat. */
+const RETRY_HELPERS = new Set(['withRetry', 'withGuardReadRetry', 'withDependencyViolationRetry']);
 
 /** Runs a nested destroy with its own retries, not one AWS delete. */
 const OWN_DESTROY = new Set(['AWS::CloudFormation::Stack']);
@@ -231,7 +243,9 @@ function reachedDeletes(): Map<string, Reached> {
             );
             const declared = symbol?.declarations ?? [];
             const called = ts.isCallExpression(parent.name === n ? parent.parent : parent);
-            if (n.text === 'setTimeout' || n.text === 'deadlineSleep') hit();
+            if (RETRY_HELPERS.has(n.text)) {
+              if (called) hit();
+            } else if (n.text === 'setTimeout' || n.text === 'deadlineSleep') hit();
             else if (/^waitUntil/.test(n.text) && declared[0] && inPackages(declared[0])) hit();
             else if (/sleep/i.test(n.text) && !/budget/i.test(n.text) && called) {
               if (declared.some((d) => !inPackages(d))) hit();
@@ -291,6 +305,16 @@ describe('deletes that wait after AWS accepted them (go-to-k/cdkd#8947)', () => 
     );
     expect(registered.size).toBeGreaterThan(140);
     expect([...types.keys()].sort()).toEqual([...registered].filter((t) => !OWN_DESTROY.has(t)).sort());
+  });
+
+  it('registers no type by variable except for emulators', () => {
+    const source = readFileSync(resolve(ROOT, 'src/provisioning/register-providers.ts'), 'utf8');
+    const blocks = source.split(/\.register\(\s*(?=[a-z]\w*,)/);
+    expect(blocks.length - 1).toBeGreaterThan(0);
+    for (const before of blocks.slice(0, -1)) {
+      expect(before.slice(-400)).toMatch(/Emulator|Emulated/);
+      expect(before.slice(-400)).toMatch(/isActive\(\)/);
+    }
   });
 
   it('classes every wait a delete reaches, and lists no wait that is gone', () => {

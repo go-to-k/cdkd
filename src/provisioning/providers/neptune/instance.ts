@@ -41,6 +41,7 @@ import {
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import {
+  isDbInstanceGone,
   rdsFamilyInstanceStatusSite,
   sendDeleteOrJoin,
 } from '../../final-snapshot/in-flight-delete.js';
@@ -382,7 +383,7 @@ export async function deleteDBInstanceOnce(
         ),
       {
         ...rdsFamilyInstanceStatusSite(() => this.describeDBInstance(physicalId)),
-        isNotFound: (error) => this.isNotFoundError(error, 'DBInstanceNotFoundFault'),
+        isNotFound: isDbInstanceGone,
         assertRegion: async () =>
           assertRegionMatch(
             await this.getClient().config.region(),
@@ -405,7 +406,7 @@ export async function deleteDBInstanceOnce(
     await this.waitForInstanceDeleted(physicalId);
     flip.deleteAccepted = true;
   } catch (error) {
-    if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) {
+    if (isDbInstanceGone(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {

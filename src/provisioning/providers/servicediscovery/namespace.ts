@@ -232,7 +232,7 @@ async function namespaceDeleteStatus(
   );
   const deletesIt =
     operation?.Type === 'DELETE_NAMESPACE' &&
-    operation.Status !== 'FAIL' &&
+    ['SUBMITTED', 'PENDING', 'SUCCESS'].includes(operation.Status ?? '') &&
     operation.Targets?.['NAMESPACE'] === namespaceId;
   return deletesIt ? 'deleting' : 'unknown';
 }

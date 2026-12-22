@@ -1,5 +1,6 @@
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deadlineRetrySleep } from '../../deployment/resource-deadline.js';
 import { isTransientReadFailure } from '../status-read-again.js';
 import {
   PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS,
@@ -248,6 +249,11 @@ export function rdsFamilyInstanceStatusSite(
   };
 }
 
+/** By class only: a "not found" in another error's text says nothing about the instance. */
+export function isDbInstanceGone(error: unknown): boolean {
+  return isAwsFault(error, ['DBInstanceNotFoundFault']);
+}
+
 /**
  * Sends the delete of a type that takes no final snapshot. A refusal joins the delete already
  * under way only when the resource's own status reads it; the caller's gone-wait follows either.
@@ -275,7 +281,11 @@ export async function sendDeleteOrJoin(
         throw readError;
       }
     };
-    if (!(await statusShowsDelete({ ...site, readStatus }))) throw error;
+    const { sleep } = site;
+    const backOff = sleep && ((ms: number) => deadlineRetrySleep(ms, error, sleep));
+    if (!(await statusShowsDelete({ ...site, readStatus, ...(backOff && { sleep: backOff }) }))) {
+      throw error;
+    }
     await site.assertRegion();
     site.logger.debug(safeMsg`${site.what} is already deleting; waiting for it`);
     return 'joined';

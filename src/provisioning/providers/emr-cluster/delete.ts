@@ -106,6 +106,13 @@ export async function deleteOnce(
   }
 
   if (currentState === 'TERMINATING') {
+    assertRegionMatch(
+      await this.getClient().config.region(),
+      context?.expectedRegion,
+      resourceType,
+      logicalId,
+      physicalId
+    );
     flip.deleteAccepted = true;
     this.logger.debug(safeMsg`EMR Cluster ${physicalId} is already terminating; waiting for it`);
     await this.waitForClusterTerminated(physicalId, logicalId, resourceType, context?.maskSecrets);
@@ -253,7 +260,7 @@ export async function waitForClusterTerminated(
   while (Date.now() - startTime < sdkWaitCapMs('AWS::EMR::Cluster', this.maxWaitMs)) {
     let cluster: Cluster | undefined;
     try {
-      cluster = await this.describeForPoll(clusterId, transientState);
+      cluster = await this.describeForPoll(clusterId, transientState, Number.POSITIVE_INFINITY);
     } catch (error) {
       if (error instanceof InvalidRequestException) return;
       const cause = error instanceof Error ? error : undefined;

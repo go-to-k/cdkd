@@ -306,6 +306,7 @@ export async function waitForMountTargetDeleted(
   const pollIntervalMs = 5000;
   const maxWaitMs = sdkWaitCapMs('AWS::EFS::MountTarget', 120000);
   const startTime = Date.now();
+  let unread: unknown;
 
   while (Date.now() - startTime < maxWaitMs) {
     try {
@@ -315,6 +316,7 @@ export async function waitForMountTargetDeleted(
         })
       );
 
+      unread = undefined;
       const mountTarget = response.MountTargets?.[0];
       if (!mountTarget) {
         return;
@@ -328,11 +330,13 @@ export async function waitForMountTargetDeleted(
         return;
       }
       if (!readsStatusAgain(error, this.logger, `EFS MountTarget ${logicalId}`)) throw error;
+      unread = error;
     }
 
     await deadlineSleep(pollIntervalMs);
   }
 
+  if (unread !== undefined) throw unread;
   this.logger.warn(
     `Timed out waiting for EFS MountTarget ${mountTargetId} deletion for ${logicalId} (120s)`
   );

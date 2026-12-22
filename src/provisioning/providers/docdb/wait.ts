@@ -16,6 +16,7 @@ import { SETTLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, CLUSTER_AVAILABLE_MAX_WAIT_MS }
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { isDbInstanceGone } from '../../final-snapshot/in-flight-delete.js';
 
 /** A timeout here is a warning, not a failure: AWS already accepted the change. */
 export async function waitForApplied<T>(
@@ -312,7 +313,7 @@ export async function waitForInstanceDeleted(
 
       if (!instance) return;
     } catch (error) {
-      if (isDocDBNotFoundError(error, 'DBInstanceNotFoundFault')) {
+      if (isDbInstanceGone(error)) {
         return;
       }
       if (!readsStatusAgain(error, this.logger, `DocDB DBInstance ${dbInstanceIdentifier}`))

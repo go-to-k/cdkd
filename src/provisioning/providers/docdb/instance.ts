@@ -19,7 +19,7 @@ import type {
   UpdateContext,
 } from '../../../types/resource.js';
 import { refuseMalformedDesiredTags } from '../../tag-list.js';
-import { applyDocDBTagDiff, isDocDBNotFoundError } from '../docdb-shared.js';
+import { applyDocDBTagDiff } from '../docdb-shared.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
 import {
   declaredChange,
@@ -30,6 +30,7 @@ import {
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 import {
+  isDbInstanceGone,
   rdsFamilyInstanceStatusSite,
   sendDeleteOrJoin,
 } from '../../final-snapshot/in-flight-delete.js';
@@ -304,7 +305,7 @@ export async function deleteDBInstance(
         this.getClient().send(new DeleteDBInstanceCommand({ DBInstanceIdentifier: physicalId })),
       {
         ...rdsFamilyInstanceStatusSite(() => this.describeDBInstance(physicalId)),
-        isNotFound: (error) => isDocDBNotFoundError(error, 'DBInstanceNotFoundFault'),
+        isNotFound: isDbInstanceGone,
         assertRegion: async () =>
           assertRegionMatch(
             await this.getClient().config.region(),
@@ -323,7 +324,7 @@ export async function deleteDBInstance(
 
     await this.waitForInstanceDeleted(physicalId);
   } catch (error) {
-    if (isDocDBNotFoundError(error, 'DBInstanceNotFoundFault')) {
+    if (isDbInstanceGone(error)) {
       const clientRegion = await this.getClient().config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {

@@ -18,6 +18,7 @@
      src/provisioning/providers/docdb/instance.ts
      src/provisioning/providers/servicediscovery/namespace.ts
      src/provisioning/providers/fsx-filesystem/delete.ts
+     src/provisioning/providers/lambda-function/delete.ts
      src/provisioning/providers/lambda-microvm-image-provider.ts
      src/provisioning/providers/lambda-web-function-endpoint-provider.ts
      src/provisioning/status-read-again.ts

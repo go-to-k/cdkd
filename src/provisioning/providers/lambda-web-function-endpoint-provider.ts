@@ -1,4 +1,4 @@
-import { confirmRecordedIdentity } from '../recorded-identity-read.js';
+import { confirmRecordedIdentity, isRecordedIdentity } from '../recorded-identity-read.js';
 import {
   LambdaWebClient,
   CreateWebFunctionEndpointCommand,
@@ -367,9 +367,12 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
             faults: 'any',
             isNotFound: (error) => error instanceof ResourceNotFoundException,
             deletingStatuses: ['Deleting'],
-            readStatus: async () =>
-              (await this.client.send(new GetWebFunctionEndpointCommand(target))).state ??
-              'unknown',
+            readStatus: async () => {
+              const live = await this.client.send(new GetWebFunctionEndpointCommand(target));
+              const id = live.createdAt?.toISOString();
+              if (!isRecordedIdentity(resourceType, context, id)) return 'unknown';
+              return live.state ?? 'unknown';
+            },
             assertRegion: async () =>
               assertRegionMatch(
                 await this.client.config.region(),

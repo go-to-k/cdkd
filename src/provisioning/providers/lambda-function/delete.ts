@@ -30,6 +30,7 @@ import {
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { readsStatusAgain } from '../../status-read-again.js';
+import { sendDeleteOrJoin } from '../../final-snapshot/in-flight-delete.js';
 
 export async function deleteImpl(
   this: LambdaFunctionProvider,
@@ -85,7 +86,28 @@ export async function deleteImpl(
   }
 
   try {
-    await this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: physicalId }));
+    await sendDeleteOrJoin(
+      () => this.lambdaClient.send(new DeleteFunctionCommand({ FunctionName: physicalId })),
+      {
+        faults: 'any',
+        isNotFound: (error) => error instanceof ResourceNotFoundException,
+        deletingStatuses: ['Deleting'],
+        readStatus: async () =>
+          (await this.lambdaClient.send(new GetFunctionCommand({ FunctionName: physicalId })))
+            .Configuration?.State ?? 'unknown',
+        assertRegion: async () =>
+          assertRegionMatch(
+            await this.lambdaClient.config.region(),
+            context?.expectedRegion,
+            resourceType,
+            logicalId,
+            physicalId
+          ),
+        sleep: deadlineSleep,
+        logger: this.logger,
+        what: `Lambda function ${logicalId}`,
+      }
+    );
     this.logger.debug(`Successfully deleted Lambda function ${logicalId}`);
   } catch (error) {
     if (error instanceof ResourceNotFoundException) {
@@ -176,9 +198,11 @@ export async function waitForFunctionGone(
       sdkWaitCapMs('AWS::Lambda::Function', this.functionUpdateMaxWaitSeconds * 1000),
       enclosingDeadlineRemainingMs() - this.latestPublishedDeadlineMarginMs
     );
+  let unread: unknown;
   for (;;) {
     try {
       await this.lambdaClient.send(new GetFunctionCommand({ FunctionName: functionName }));
+      unread = undefined;
     } catch (error) {
       if (error instanceof ResourceNotFoundException) return;
       if (!readsStatusAgain(error, log, `Lambda function ${logicalId}`)) {
@@ -187,13 +211,17 @@ export async function waitForFunctionGone(
         log.warn(`Waiting for Lambda function ${logicalId} to go failed: ${failure.summary}`);
         return;
       }
+      unread = error;
     }
     if (Date.now() >= deadline) {
       const stillDeleting = new ProvisioningError(
-        `Lambda function ${logicalId} is still being deleted`,
+        unread === undefined
+          ? `Lambda function ${logicalId} is still being deleted`
+          : `Lambda function ${logicalId} was deleted, but its status could not be read to confirm it is gone`,
         resourceType,
         logicalId,
-        functionName
+        functionName,
+        unread instanceof Error ? unread : undefined
       );
       markDeleteStarted(stillDeleting);
       throw stillDeleting;
