@@ -214,6 +214,13 @@ describe('heldCopyRemedy per holder kind (go-to-k/cdkd#8841)', () => {
     }
   });
 
+  it('a tainted holder is told which rewrite counts', () => {
+    expect(heldCopyRemedy([positioned])).not.toContain('Only a rewrite');
+    const text = heldCopyRemedy([{ ...positioned, tainted: true }]);
+    expect(text).toContain('rewrites each reader');
+    expect(text).toContain('Only a rewrite whose written value reads no `{{resolve:...}}` reference');
+  });
+
   it('a mix names the unprovable holders apart', () => {
     const text = heldCopyRemedy([positioned, pathless]);
     expect(text).toContain('rewrites each reader');

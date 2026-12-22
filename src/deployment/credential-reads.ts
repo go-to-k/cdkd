@@ -51,7 +51,7 @@ function readsIn(
   }));
 }
 
-/** The credential reads of `logicalId`'s properties (empty for none); `undefined` without its definition. */
+/** `logicalId`'s credential reads (empty for none); `undefined` without its definition. */
 export function credentialReadsOf(
   template: CloudFormationTemplate | undefined,
   logicalId: string,
@@ -109,7 +109,7 @@ export function outputsReadingCredentialOf(
     .sort();
 }
 
-/** The journal field for a failed UPDATE of `logicalId`: always present when the template has it. */
+/** The journal field for a failed UPDATE of `logicalId`: present when the template has it. */
 export function credentialReadsField(
   template: CloudFormationTemplate | undefined,
   logicalId: string,
@@ -119,7 +119,7 @@ export function credentialReadsField(
   return reads === undefined ? {} : { credentialReads: reads };
 }
 
-/** The journaled field, or `undefined` when absent or malformed. A list index is never a position. */
+/** The journaled field, `undefined` when absent or malformed. A list index is no position. */
 export function journaledCredentialReads(op: {
   credentialReads?: unknown;
 }): CredentialRead[] | undefined {

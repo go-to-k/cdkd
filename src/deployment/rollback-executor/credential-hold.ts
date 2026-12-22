@@ -33,7 +33,13 @@ export function heldCopyRemedy(holders: readonly unknown[]): string {
     `Change each reader named so it no longer reads the key and run ${deploy}: a deploy that ` +
     `rewrites each reader, or finds it gone, deletes the kept key (a reader you remove counts ` +
     `from the deploy after its removal); then rotate the key again for a new secret`;
-  if (unprovable.length === 0) return `cdkd keeps it in state. ${rewrite}. ${iam}`;
+  const tainted = holders.some(
+    (holder) => (holder as { tainted?: unknown } | null)?.tainted === true
+  )
+    ? `. Only a rewrite whose written value reads no \`{{resolve:...}}\` reference, custom ` +
+      `resource, SSM-typed parameter, key or other reader counts`
+    : '';
+  if (unprovable.length === 0) return `cdkd keeps it in state. ${rewrite}${tainted}. ${iam}`;
   const names = unprovable.map(shownLogicalId).join(', ');
   const one = unprovable.length === 1;
   const remove =
@@ -41,7 +47,7 @@ export function heldCopyRemedy(holders: readonly unknown[]): string {
     `${one ? 'that reader' : 'those readers'} and run ${deploy}, and the deploy after deletes ` +
     `the kept key`;
   return holders.some((holder) => provableByWrite(holder) || provableByRead(holder))
-    ? `cdkd keeps it in state. ${rewrite}; ${remove}. ${iam}`
+    ? `cdkd keeps it in state. ${rewrite}; ${remove}${tainted}. ${iam}`
     : `cdkd keeps it in state; ${remove}. ${iam}`;
 }
 
@@ -179,7 +185,7 @@ export function credentialHoldFor(
       });
     }
     if (record === undefined && failed === undefined) {
-      // Not a resource of this stack (a nested Output's reader): only the copy's own absence releases it.
+      // Not this stack's resource (a nested Output's reader): only the copy's absence releases it.
       return attributes.map((attribute) => ({ ...base, attribute }));
     }
     const masked = maskedProperties([record, failed?.previousState], failed?.attemptedProperties);

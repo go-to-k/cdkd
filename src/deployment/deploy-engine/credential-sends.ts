@@ -7,7 +7,7 @@ import { matchCredentialMac, type CredentialMacMatch } from '../rotated-credenti
 import type { ResourceUpdateResult } from '../../types/resource/results.js';
 import type { SupersededResourceRecord } from '../../types/state.js';
 
-/** A completed in-place write: its paths written whole, and each held holder's sent-leaf verdict. */
+/** A completed in-place write: paths written whole, and each held holder's sent-leaf verdict. */
 export interface CompletedSend {
   physicalId: string;
   resourceType: string;
@@ -35,7 +35,7 @@ export interface SentValues {
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** The sent value at `position`: ABSENT only where its present plain-object parent lacks the key. */
+/** The sent value at `position`: ABSENT only where a present plain-object parent lacks it. */
 const ABSENT = Symbol('absent');
 const UNREADABLE = Symbol('unreadable');
 function sentAt(properties: unknown, position: readonly string[]): unknown {
@@ -87,16 +87,6 @@ const holderIdsOf = (holders: readonly unknown[]): string[] =>
 
 const SSM_PARAMETER_TYPE = /^\s*AWS::SSM::Parameter::Value</;
 
-/** Template parameters whose value is read from SSM at deploy time. */
-function ssmParametersOf(template: unknown): string[] {
-  const parameters = (template as { Parameters?: unknown } | null | undefined)?.Parameters;
-  if (!isPlainObject(parameters)) return [];
-  return Object.entries(parameters).flatMap(([name, definition]) => {
-    const type = isPlainObject(definition) ? definition['Type'] : undefined;
-    return typeof type === 'string' && SSM_PARAMETER_TYPE.test(type) ? [name] : [];
-  });
-}
-
 const sameIdentity = (
   h: Record<string, unknown>,
   logicalId: string,
@@ -113,9 +103,68 @@ function excludedFor(entry: SupersededResourceRecord, holders: readonly unknown[
   return excluded;
 }
 
+const CARRYING_RESOURCE = /^(Custom::|AWS::CloudFormation::(CustomResource|Stack)$)/;
+
+/** Template ids read at deploy time: SSM-typed parameters, custom resources, nested stacks. */
+function deployTimeSourcesOf(template: unknown): string[] {
+  const { Parameters: parameters, Resources: resources } = (template ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const typed = (bag: unknown, test: (type: string) => boolean): string[] =>
+    isPlainObject(bag)
+      ? Object.entries(bag).flatMap(([name, definition]) => {
+          const type = isPlainObject(definition) ? definition['Type'] : undefined;
+          return typeof type === 'string' && test(type) ? [name] : [];
+        })
+      : [];
+  return [
+    ...typed(parameters, (type) => SSM_PARAMETER_TYPE.test(type)),
+    ...typed(resources, (type) => CARRYING_RESOURCE.test(type)),
+  ];
+}
+
+const ownHolders = (
+  holders: readonly unknown[],
+  logicalId: string,
+  physicalId: string,
+  resourceType: string
+): Array<Record<string, unknown>> =>
+  holders.filter(
+    (holder): holder is Record<string, unknown> =>
+      holder !== null &&
+      typeof holder === 'object' &&
+      sameIdentity(holder as Record<string, unknown>, logicalId, physicalId, resourceType)
+  );
+
 /**
- * Before an update of a held reader is sent: marks its holders tainted when the value could carry
- * the credential (any dynamic reference resolved, or a read of the producer, a holder or SSM).
+ * The template members whose resolution an update of a held reader counts: its audited write's
+ * sources, `'all'` for another type, `undefined` when it holds no copy.
+ */
+export function heldReaderMembers(
+  run: DeployEngine['replacementRun'],
+  logicalId: string,
+  resourceType: string,
+  physicalId: string
+): readonly string[] | 'all' | undefined {
+  const held = heldEntriesOf(run);
+  if (held.length === 0) return undefined;
+  const holds = held.some((entry) => {
+    const holders = entry.heldForCredentialReaders!.holders;
+    return (
+      ownHolders(Array.isArray(holders) ? holders : [], logicalId, physicalId, resourceType)
+        .length > 0
+    );
+  });
+  if (!holds) return undefined;
+  return Object.hasOwn(AUDITED_WHOLE_WRITES, resourceType)
+    ? AUDITED_WHOLE_WRITES[resourceType]!.sources
+    : 'all';
+}
+
+/**
+ * Before a held reader's update is sent: marks its holders tainted when the written member could
+ * carry the credential. Returns whether a holder was newly marked, which must be saved first.
  */
 export function noteHeldReaderWrite(
   engine: Pick<DeployEngine, 'replacementRun'>,
@@ -123,37 +172,40 @@ export function noteHeldReaderWrite(
   resourceType: string,
   physicalId: string,
   template: unknown
-): void {
+): boolean {
   const run = engine.replacementRun;
   const held = heldEntriesOf(run);
-  if (held.length === 0) return;
+  if (held.length === 0) return false;
   const reads = run.resolutionReadsOf.get(logicalId);
   const templateProperties = (
     template as { Resources?: Record<string, { Properties?: unknown }> } | undefined
   )?.Resources?.[logicalId]?.Properties;
-  const ssm = ssmParametersOf(template);
+  const members = heldReaderMembers(run, logicalId, resourceType, physicalId);
+  const read =
+    members === undefined || members === 'all' || !isPlainObject(templateProperties)
+      ? [templateProperties]
+      : members.map((key) => templateProperties[key]);
+  const deployTime = deployTimeSourcesOf(template);
+  let changed = false;
   for (const entry of held) {
     const hold = entry.heldForCredentialReaders!;
     const holders: unknown[] = Array.isArray(hold.holders) ? hold.holders : [];
-    const own = holders.filter(
-      (holder): holder is Record<string, unknown> =>
-        holder !== null &&
-        typeof holder === 'object' &&
-        sameIdentity(holder as Record<string, unknown>, logicalId, physicalId, resourceType)
-    );
+    const own = ownHolders(holders, logicalId, physicalId, resourceType);
     if (own.length === 0) continue;
     const excluded = excludedFor(entry, holders, logicalId);
-    for (const name of ssm) excluded.add(name);
+    for (const name of deployTime) excluded.add(name);
     const tainted =
       reads === undefined ||
       reads.dynamicReferences > 0 ||
-      !cannotCarry(templateProperties, excluded);
+      !read.every((node) => cannotCarry(node, excluded));
     if (!tainted) continue;
     for (const holder of own) {
+      if (holder['tainted'] !== true) changed = true;
       holder['tainted'] = true;
       run.taintedThisDeploy.add(holder);
     }
   }
+  return changed;
 }
 
 export function heldEntriesOf(

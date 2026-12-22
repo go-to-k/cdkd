@@ -276,7 +276,10 @@ export async function updateInPlace(
     previousSettled
   );
 
-  noteHeldReaderWrite(engine, logicalId, resourceType, currentResource.physicalId, template);
+  if (noteHeldReaderWrite(engine, logicalId, resourceType, currentResource.physicalId, template)) {
+    // A crash after the send must not lose the mark.
+    await engine.writeAheadHold?.();
+  }
   let result;
   let resultProvisionedBy = updateDecision.provisionedBy;
   // captureProvider moves in lockstep with resultProvisionedBy from the same decision; re-deriving

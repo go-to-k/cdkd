@@ -126,7 +126,7 @@ export interface CredentialHolderScope {
   logger: Logger;
 }
 
-/** The holder's live value at its path; `GONE` when AWS reports it gone, `undefined` for any doubt. */
+/** The holder's live value at its path; `GONE` when AWS reports it gone, `undefined` on doubt. */
 async function readLiveLeaf(
   holder: CredentialHolder & { physicalId: string; path: readonly string[] },
   read: LiveRead | ProviderRead,

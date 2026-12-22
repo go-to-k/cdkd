@@ -107,7 +107,7 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
           logicalId: 'Key',
           supersededAt: 1,
           state: record(HELD, 'AWS::IAM::AccessKey', { UserName: 'u' }),
-          heldForCredentialReaders: { macs: {}, holders },
+          heldForCredentialReaders: { macs: {}, holders: structuredClone(holders) },
         },
       ],
       outputs: {},
@@ -125,7 +125,7 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
                   description === undefined
                     ? { Name: param.Name, Type: param.Type }
                     : typeof description === 'object'
-                      ? { Name: param.Name, Type: param.Type, Description: description }
+                      ? { Name: param.Name, Type: param.Type, ...(description as object) }
                       : { ...param, Description: description },
               },
             },
@@ -168,15 +168,36 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     expect(deletedHeld()).toBe(true);
   });
 
+  const taintOfSaved = (state: StackState | undefined) =>
+    state?.supersededResources?.[0]?.heldForCredentialReaders?.holders[0]?.tainted;
+
   it.each([
     ['a Join', { 'Fn::Join': ['', ['{{res', 'olve:ssm:/src}}']] }],
     ['a Sub', { 'Fn::Sub': ['{{${v}:ssm:/src}}', { v: 'resolve' }] }],
-  ])('an update resolving a reference %s assembles keeps the copy and saves its holder tainted', async (_l, assembled) => {
-    await deploy(undefined, assembled);
-    expect(provider.update).toHaveBeenCalled();
-    expect(provider.update.mock.calls[0]![3]).toMatchObject({ Description: 'from-ssm' });
+  ])('a reference %s assembles in the written member taints the holder, saved before the send', async (_l, assembled) => {
+    await deploy(undefined, { Value: assembled });
+    expect(provider.update.mock.calls[0]![3]).toMatchObject({ Value: 'from-ssm' });
     expect(deletedHeld()).toBe(false);
-    expect(saved()?.supersededResources?.[0]?.heldForCredentialReaders?.holders[0]?.tainted).toBe(true);
+    expect(taintOfSaved(saved())).toBe(true);
+    const ahead = stateBackend.saveState.mock.calls.findIndex((c) => taintOfSaved(c[2] as StackState) === true);
+    expect(ahead).toBeGreaterThanOrEqual(0);
+    expect(stateBackend.saveState.mock.invocationCallOrder[ahead]).toBeLessThan(
+      provider.update.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('an assembled reference outside the written member neither taints nor blocks the proof', async () => {
+    await deploy(undefined, { Description: { 'Fn::Join': ['', ['{{res', 'olve:ssm:/src}}']] } });
+    expect(provider.update.mock.calls[0]![3]).toMatchObject({ Description: 'from-ssm' });
+    expect(deletedHeld()).toBe(true);
+  });
+
+  it('an already tainted holder is not saved again before the send', async () => {
+    await deploy([{ ...PARAM_HOLDER, tainted: true }], { Value: { 'Fn::Join': ['', ['{{res', 'olve:ssm:/src}}']] } });
+    const before = stateBackend.saveState.mock.invocationCallOrder.filter(
+      (order) => order < provider.update.mock.invocationCallOrder[0]!
+    );
+    expect(before).toEqual([]);
   });
 
   it('keeps the held copy when the value sent at the position cannot be checked against the MAC', async () => {

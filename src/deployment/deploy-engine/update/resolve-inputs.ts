@@ -2,6 +2,7 @@ import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import type { ResolverContext } from '../../intrinsic-resolver/context.js';
 import { noteSecretNamedRecord, registerNoEchoAttributes, secretNameBagFor } from '../masking.js';
 import { auditResolvedAssetReferences } from '../record-shape.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -43,7 +44,7 @@ import {
   passedSecretMacEntriesFor,
 } from '../noecho-macs.js';
 import { aliasPolicySecretGuard, resolveAliasUpdatePolicy } from '../update-policy.js';
-import { heldEntriesOf } from '../credential-sends.js';
+import { heldReaderMembers } from '../credential-sends.js';
 
 export async function resolveUpdateInputs(
   engine: DeployEngine,
@@ -86,10 +87,12 @@ export async function resolveUpdateInputs(
   // the secrets.
   const updateSecrets = context.recordedSecretValues ?? new Map<string, string>();
   engine.secretsRun.perResourceSecrets.set(logicalId, updateSecrets);
-  if (heldEntriesOf(engine.replacementRun).length > 0) {
-    context.resolutionReads = { dynamicReferences: 0 };
-    engine.replacementRun.resolutionReadsOf.set(logicalId, context.resolutionReads);
-  }
+  const heldMembers = heldReaderMembers(
+    engine.replacementRun,
+    logicalId,
+    resourceType,
+    currentResource.physicalId
+  );
   const noEchoOverrides = await noEchoAttributeOverridesFor(
     engine.noEchoRun,
     engine.noEchoDeps(),
@@ -103,7 +106,15 @@ export async function resolveUpdateInputs(
     engine,
     logicalId,
     resourceType,
-    (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>,
+    (heldMembers === undefined
+      ? await engine.resolver.resolve(desiredProps, context)
+      : await resolveCountingMembers(
+          engine,
+          logicalId,
+          desiredProps,
+          context,
+          heldMembers
+        )) as Record<string, unknown>,
     context.recordedSecretValues,
     { template, desiredProps }
   );
@@ -341,3 +352,43 @@ export async function resolveUpdateInputs(
 }
 
 export type ResolvedUpdateInputs = Awaited<ReturnType<typeof resolveUpdateInputs>>;
+
+/** Resolves a held reader's properties, counting the dynamic references only `members` reach. */
+async function resolveCountingMembers(
+  engine: DeployEngine,
+  logicalId: string,
+  desiredProps: Record<string, unknown>,
+  context: ResolverContext,
+  members: readonly string[] | 'all'
+): Promise<Record<string, unknown>> {
+  const reads = { dynamicReferences: 0 };
+  engine.replacementRun.resolutionReadsOf.set(logicalId, reads);
+  const counted = async (value: unknown): Promise<unknown> => {
+    context.resolutionReads = reads;
+    try {
+      return await engine.resolver.resolve(value, context);
+    } finally {
+      delete context.resolutionReads;
+    }
+  };
+  if (members === 'all') return (await counted(desiredProps)) as Record<string, unknown>;
+  const pick = (inMembers: boolean): Record<string, unknown> =>
+    Object.fromEntries(
+      Object.entries(desiredProps).filter(([key]) => members.includes(key) === inMembers)
+    );
+  const rest = (await engine.resolver.resolve(pick(false), context)) as Record<string, unknown>;
+  const member = (await counted(pick(true))) as Record<string, unknown>;
+  const resolved: Record<string, unknown> = {};
+  for (const key of Object.keys(desiredProps)) {
+    const source = members.includes(key) ? member : rest;
+    if (Object.hasOwn(source, key)) {
+      Object.defineProperty(resolved, key, {
+        value: source[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  return resolved;
+}

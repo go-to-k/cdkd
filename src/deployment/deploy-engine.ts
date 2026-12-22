@@ -289,6 +289,8 @@ export class DeployEngine {
   /** @internal */
   writeAheadRecord: ((logicalId: string, record: ResourceState) => Promise<void>) | undefined =
     undefined;
+  /** @internal Saves the held copies' holders before a send; on failure nothing is sent. */
+  writeAheadHold: (() => Promise<void>) | undefined = undefined;
   /** @internal */
   stackRecordsView: StackRecordsView | undefined = undefined;
   /** @internal */

@@ -171,18 +171,19 @@ things are outside its reach:
   wrote the reader's value whole where the secret sits (an SSM parameter's
   `Value`, a Secrets Manager secret's `SecretString` when it is sent, or a
   Lambda function's `Environment`; a Cloud Control update never counts, since
-  its patch can merge), resolving the reader's properties reached no
+  its patch can merge), resolving that written property reached no
   `{{resolve:...}}` reference (one a `Fn::Join` or `Fn::Sub` assembles
   included), and its template reads no cross-stack value, SSM-typed parameter,
-  the key or another of its readers, and the value sent where the key sat is not the key
+  custom resource, nested stack, the key or another of its readers, and the
+  value sent where the key sat is not the key
   (checked against the keyed MAC) or is gone from it; a verbatim read
   shows another value twice, or AWS reports the reader gone on two reads. A
   reader proven off is dropped from the copy's record, so readers can move off
   in separate deploys. A reader whose failed update may still be landing is
   released only by such a write or once it is gone. So is a reader any update
   of which failed those template checks, since its value may now hold the key
-  inside a longer string: state marks it, and only a later update passing
-  every check, or the reader being gone, clears it. Until then it warns, naming the copy and its
+  inside a longer string: state marks it before the update is sent, and only a
+  later update passing every check, or the reader being gone, clears it. Until then it warns, naming the copy and its
   readers. Rotating again does not work while it is held: the user then holds
   two keys, IAM's limit, and `cdkd deploy` refuses to update a reader that
   still reads the key. So change each named reader to stop reading the key and

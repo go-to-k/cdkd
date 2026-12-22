@@ -219,6 +219,12 @@ async function executeDeploymentBody(
     saveChain = ahead.catch(() => undefined);
     await ahead;
   };
+  engine.writeAheadHold = async (): Promise<void> => {
+    if (currentEtag === undefined) return;
+    const ahead = saveChain.then(() => savePartialState('credential hold (write-ahead)'));
+    saveChain = ahead.catch(() => undefined);
+    await ahead;
+  };
 
   const deleteChanges = new Set(
     Array.from(changes.entries())

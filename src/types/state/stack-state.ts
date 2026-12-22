@@ -173,7 +173,7 @@ export interface HeldCredentialHolder {
   path?: string[];
   /** The top-level properties that may hold it; absent when unknown (no write can prove it off). */
   properties?: string[];
-  /** Its failed update may still land the credential: a read proves nothing; a later write or gone does. */
+  /** Its failed update may still land the credential: only a later write or gone proves it off. */
   mayStillApply?: true;
   /** A write may have embedded the credential: only a clean audited write or gone proves it off. */
   tainted?: true;

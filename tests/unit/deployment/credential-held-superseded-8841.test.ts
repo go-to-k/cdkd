@@ -531,9 +531,16 @@ describe('a held credential copy at a later deploy (#8841)', () => {
         noEchoRun: { noEchoMacKept: new Map() },
       } as never;
     };
-    const templateOf = (value: unknown, parameters: Record<string, unknown> = {}) => ({
+    const templateOf = (
+      value: unknown,
+      parameters: Record<string, unknown> = {},
+      extra: { properties?: Record<string, unknown>; resources?: Record<string, unknown> } = {}
+    ) => ({
       Parameters: parameters,
-      Resources: { Param: { Type: PARAM, Properties: { Type: 'String', Value: value } } },
+      Resources: {
+        ...extra.resources,
+        Param: { Type: PARAM, Properties: { Type: 'String', Value: value, ...extra.properties } },
+      },
     });
     // One deploy: the update is noted before its send, recorded once it completed, then cleanup runs.
     const write = async (
@@ -612,6 +619,33 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       const host = { supersededResources: [entry([{ ...param }])] };
       live['/app/k'] = `prefix-${NEW}`;
       expect(await write(host, value, `prefix-${NEW}`, { parameters })).toEqual([]);
+      expect(taintOf(host)).toBe(true);
+    });
+
+    it.each([
+      ['Custom::AWS', { 'Fn::GetAtt': ['Reader', 'Parameter.Value'] }],
+      ['AWS::CloudFormation::CustomResource', { Ref: 'Reader' }],
+      ['AWS::CloudFormation::Stack', { 'Fn::Sub': 'prefix-${Reader.Outputs.Value}' }],
+    ])('a value a %s resource returns taints the write (it can echo a holder)', (type, read) => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      const value = { 'Fn::Join': ['', ['prefix-', read]] };
+      const template = templateOf(value, {}, { resources: { Reader: { Type: type, Properties: {} } } });
+      expect(noteHeldReaderWrite(deployOf(host), 'Param', PARAM, '/app/k', template)).toBe(true);
+      expect(taintOf(host)).toBe(true);
+    });
+
+    it('a read of the producer outside the written member does not taint', () => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      const template = templateOf('plain', {}, {
+        properties: { Description: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] } },
+      });
+      expect(noteHeldReaderWrite(deployOf(host), 'Param', PARAM, '/app/k', template)).toBe(false);
+      expect(taintOf(host)).toBeUndefined();
+    });
+
+    it('a holder already tainted reports no change, so nothing is saved again', () => {
+      const host = { supersededResources: [entry([{ ...param, tainted: true as const }])] };
+      expect(noteHeldReaderWrite(deployOf(host, 1), 'Param', PARAM, '/app/k', templateOf('x'))).toBe(false);
       expect(taintOf(host)).toBe(true);
     });
 

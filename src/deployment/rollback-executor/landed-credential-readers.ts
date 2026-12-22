@@ -59,7 +59,7 @@ function sentUpdate(op: FailedOperation): boolean {
   return op.changeType === 'UPDATE' && op.attemptedProperties !== undefined;
 }
 
-/** The reads of `key` by `reader`; an older journal without positions may count one unknown read. */
+/** The reads of `key` by `reader`; an older journal without positions counts one unknown read. */
 function readsOf(
   reader: FailedOperation,
   key: CompletedOperation

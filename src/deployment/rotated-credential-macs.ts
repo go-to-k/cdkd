@@ -23,7 +23,7 @@ export interface CredentialMacScope {
   client?: () => NoEchoMacClient;
 }
 
-/** The stack, region and logical id a MAC was taken under, kept so a later check re-binds exactly. */
+/** The stack, region and logical id a MAC was taken under, so a later check re-binds exactly. */
 export interface CredentialMacBinding {
   stackName: string;
   region: string;

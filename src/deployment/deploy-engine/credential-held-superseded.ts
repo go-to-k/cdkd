@@ -124,7 +124,7 @@ function narrowHolders(
 
 export interface HeldCopies {
   kept: Set<SupersededResourceRecord>;
-  /** Each entry whose every holder was proven off, mapped to the row now in `host` without its hold. */
+  /** Each entry with every holder proven off, mapped to its row now in `host`, hold dropped. */
   released: Map<SupersededResourceRecord, SupersededResourceRecord>;
 }
 
@@ -163,7 +163,7 @@ export async function credentialHeldCopies(
         holders.map((holder) => holding(engine, holder, entry, live))
       );
       if (holders.length > 0 && verdicts.every((verdict) => verdict === 'not-held')) {
-        // Saved even if the delete then fails: a later deploy cannot prove an unreadable holder again.
+        // Saved even if the delete fails: a later deploy cannot prove an unreadable holder again.
         if (host !== undefined) released.set(entry, releaseHold(host, entry));
         return;
       }
