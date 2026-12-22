@@ -1,5 +1,4 @@
 import { confirmRecordedIdentity } from '../recorded-identity-read.js';
-import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   LambdaWebClient,
   CreateWebFunctionEndpointCommand,
@@ -383,7 +382,6 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
       }
       await this.waitForGone(parts.functionArn, parts.childId, logicalId);
     } catch (error) {
-      if (error instanceof RecordedIdentityError) throw error;
       throw this.wrapError(
         'delete',
         logicalId,

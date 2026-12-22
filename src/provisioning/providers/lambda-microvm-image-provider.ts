@@ -1,5 +1,4 @@
 import { confirmRecordedIdentity } from '../recorded-identity-read.js';
-import { RecordedIdentityError } from '../recorded-identity.js';
 import {
   LambdaMicrovmsClient,
   CreateMicrovmImageCommand,
@@ -405,7 +404,6 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       await this.waitForDeleted(physicalId, logicalId);
       this.logger.debug(`Successfully deleted MicroVM image ${logicalId}`);
     } catch (error) {
-      if (error instanceof RecordedIdentityError) throw error;
       throw this.wrapError(
         'delete',
         logicalId,

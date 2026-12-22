@@ -260,6 +260,7 @@ async function run(c: Case, recorded: Record<string, unknown> | undefined): Prom
 
 beforeEach(() => {
   sent = [];
+  log.warn.mockClear();
   vi.stubEnv('AWS_REGION', 'us-east-1');
   vi.useFakeTimers({ toFake: ['setTimeout'] });
 });
@@ -320,6 +321,30 @@ describe.each(CASES)('$type is deleted by name only when it is the recorded one'
     expect(sent).toContain(c.del);
   });
 });
+
+it.each(['AWS::DocDB::DBCluster', 'AWS::Neptune::DBCluster'])(
+  '%s: protection an earlier attempt turned off is not turned on for another cluster, and said',
+  async (type) => {
+    const c = CASES.find((each) => each.type === type)!;
+    answer(c, [c.other]);
+    const flip = { flippedOffByThisRun: true, deleteAccepted: false };
+    const provider = realAws.getProvider(type) as unknown as {
+      deleteDBClusterOnce: (...args: unknown[]) => Promise<void>;
+    };
+    const context = { expectedRegion: 'us-east-1', recordedAttributes: { ClusterResourceId: c.mine } };
+    let error: unknown;
+    let done = false;
+    void provider
+      .deleteDBClusterOnce('Res', c.physicalId, type, ...(type.includes('DocDB') ? [{}] : []), context, flip)
+      .catch((e: unknown) => (error = e))
+      .finally(() => (done = true));
+    while (!done) await vi.advanceTimersByTimeAsync(1000);
+    expect(error).toBeInstanceOf(RecordedIdentityMismatchError);
+    expect(flip.flippedOffByThisRun).toBe(false);
+    expect(log.warn.mock.calls.flat().join()).toContain('did not turn it back on');
+    expect(sent).toEqual([c.read, c.read]);
+  }
+);
 
 it('sends the delete of a Lightsail alarm GetAlarms does not list yet', async () => {
   const c = CASES.find(({ type }) => type === 'AWS::Lightsail::Alarm')!;
