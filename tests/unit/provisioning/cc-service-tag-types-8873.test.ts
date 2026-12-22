@@ -4,11 +4,14 @@ import {
   explainRefusedUpdate,
   SERVICE_TAG_TYPES,
 } from '../../../src/provisioning/cloud-control/service-tag-types.js';
+import { markTouchedKeysOnFailure } from '../../../src/provisioning/cloud-control/failed-update-marks.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
 
 /** Every client this module opens, with the wire input of each call. */
 const calls: Array<{ client: string; region: unknown; command: string; input: unknown }> = [];
 const failing = new Set<string>();
+let status: number | undefined;
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
@@ -18,7 +21,10 @@ function fake(name: string) {
     send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
       const kind = command.constructor.name;
       calls.push({ client: name, region: this.config.region, command: kind, input: command.input });
-      if (failing.has(kind)) return Promise.reject(new Error(`${kind} denied`));
+      if (failing.has(kind)) {
+        const $metadata = { httpStatusCode: status };
+        return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata }));
+      }
       const set = command.input['tags'] ?? command.input['Tags'];
       if (Array.isArray(set))
         for (const t of set) tags.set(t.key ?? t.Key, t.value ?? t.Value);
@@ -69,6 +75,7 @@ function run(
     patch?: JsonPatchOp[];
     context?: Parameters<typeof applyTypeTags>[1]['context'];
     id?: string;
+    region?: string | undefined;
   } = {}
 ) {
   const read = () => Promise.resolve({ Tags: list(Object.fromEntries(tags)) });
@@ -81,7 +88,7 @@ function run(
     context: args.context,
     unapplied: [],
     live: { read, readRequired: read, invalidate: () => undefined },
-    region: () => Promise.resolve('eu-west-1'),
+    region: () => Promise.resolve('region' in args ? args.region : 'eu-west-1'),
     warn: () => undefined,
   });
 }
@@ -93,6 +100,7 @@ afterEach(() => {
   calls.length = 0;
   destroyed.length = 0;
   failing.clear();
+  status = undefined;
 });
 
 describe('a tags-only update of a type Cloud Control cannot update (#8873)', () => {
@@ -166,11 +174,45 @@ describe('what reaches the service', () => {
 
   it('changes the tags beside a secret reference it does not send', async () => {
     const reference = '{{resolve:secretsmanager:s}}';
-    const context = { maskSecrets: (text: string) => text.replaceAll('hunter22', reference) };
+    const maskSecrets = (text: string) => text.replaceAll('hunter22', reference);
+    const context = { maskSecrets, changedProperties: new Set(['Tags']) };
     const same = { ...bags({ a: reference }, { a: 'hunter22' }), patch: [TAGS, input], context };
     expect(await run(PROVIDER, same)).toMatchObject({ sent: true });
     expect(JSON.stringify(calls)).not.toContain('hunter22');
     expect(calls.map((c) => c.command)).toEqual(['TagResourceCommand']);
+  });
+
+  it.each([
+    ['another secret', '{{resolve:secretsmanager:other}}', 'hunter22'],
+    ['text around the reference', '{{resolve:secretsmanager:s}}', 'Bearer hunter22'],
+  ])('does not take a secret moved to %s for unchanged', async (_, recorded, value) => {
+    const maskSecrets = (text: string) =>
+      text.replaceAll('hunter22', '{{resolve:secretsmanager:s}}');
+    const moved = { ...bags({ a: recorded }, { a: value }), patch: [TAGS, input] };
+    const changedProperties = new Set(['Tags', 'ProviderConfigurationInput']);
+    expect(await run(PROVIDER, { ...moved, context: { maskSecrets, changedProperties } })).toBe(
+      undefined
+    );
+    // Without the engine's list nothing proves the reference is the same one.
+    expect(await run(PROVIDER, { ...moved, context: { maskSecrets } })).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['may have applied', undefined, 1],
+    ['may have applied', 500, 1],
+    ['refused', 403, 0],
+  ])('a tag call AWS %s (status %s) records the added keys %s time(s)', async (_, code, times) => {
+    failing.add('TagResourceCommand');
+    status = code;
+    const markAttempted = vi.fn();
+    await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
+    expect(markAttempted).toHaveBeenCalledTimes(times);
+  });
+
+  it('refuses an unknown region', async () => {
+    await expect(run(PROVIDER, { region: undefined })).rejects.toThrow('Cannot identify');
+    expect(calls).toEqual([]);
   });
 
   it('leaves a property an earlier failure left unsettled to Cloud Control', async () => {
@@ -206,21 +248,55 @@ describe('what reaches the service', () => {
 });
 
 describe('a refused update', () => {
-  const refusal = () =>
-    Object.assign(new Error('Model validation failed'), { name: 'ValidationException' });
-  const text = (type: string, error: unknown = refusal()) =>
-    (explainRefusedUpdate(type, error) as Error).message;
+  const sync = (message: string) =>
+    Object.assign(new Error(message), { name: 'ValidationException' });
+  const handler = (type: string, message: string, code = 'InvalidRequest') =>
+    new CloudControlOperationFailedError(message, type, 'R', ARN, code, 'UPDATE');
+  const text = (type: string, error: unknown) => (explainRefusedUpdate(type, error) as Error).message;
+  const SCHEMA = 'Schema violations found: [#: required key [CertificateAuthority] not found]';
 
-  it('says what can be changed, and what to do for a SageMaker app', () => {
-    expect(text('AWS::SCN::Dataset')).toMatch(
-      /^Model validation failed\n.*did not change the resource\. cdkd can change its Tags, in an update that changes nothing else on this dataset/
-    );
-    expect(text('AWS::SageMaker::App')).toContain('remove the app from the template');
+  it.each([
+    ['AWS::Assurance::Environment', '#/DomainPrefix: failed validation constraint', 'environment'],
+    [
+      'AWS::CleanRoomsML::ConfiguredModelAlgorithmAssociation',
+      '#/P/FilesToExport: expected minimum item count: 1',
+      'association',
+    ],
+    ['AWS::SCN::Dataset', '#/Schema/PrimaryKeys: expected minimum item count: 1', 'dataset'],
+  ])('%s: says what can be changed', (type, detail, noun) => {
+    const refused = text(type, sync(`Model validation failed (${detail})`));
+    expect(refused).toContain('did not change the resource. cdkd can change its Tags');
+    expect(refused).toContain(`changes nothing else on this ${noun}`);
   });
 
-  it('keeps other types and other failures as they are', () => {
-    expect(text('AWS::Test::Other')).toBe('Model validation failed');
-    const denied = Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
-    expect(text('AWS::SCN::Dataset', denied)).toBe('denied');
+  it('explains the refusal the handler reports, and marks nothing it touched', async () => {
+    const type = 'AWS::CertificateManager::AcmeEndpoint';
+    expect(text(type, handler(type, SCHEMA))).toContain('cdkd can change its Tags');
+    const markUnsettled = vi.fn();
+    const fail = (error: Error) =>
+      markTouchedKeysOnFailure(Promise.reject(error), [{ op: 'add', path: '/Contact' }], {
+        markUnsettled,
+      }).catch(() => undefined);
+    await fail(handler(type, SCHEMA));
+    expect(markUnsettled).not.toHaveBeenCalled();
+    await fail(handler(type, 'Contact is not valid'));
+    await fail(handler('AWS::Test::Other', SCHEMA));
+    expect(markUnsettled.mock.calls).toEqual([['Contact'], ['Contact']]);
+  });
+
+  it('tells how to change the tags of a SageMaker app', () => {
+    const error = sync('Model validation failed (#/ResourceSpec/SageMakerImageArn: pattern)');
+    expect(text('AWS::SageMaker::App', error)).toContain('remove the app from the template');
+  });
+
+  it("keeps other types, other failures and refusals of the template's own values", () => {
+    for (const [type, error] of [
+      ['AWS::Test::Other', sync(`Model validation failed (${SCHEMA})`)],
+      ['AWS::SCN::Dataset', sync('Model validation failed (#/Description: maximum length)')],
+      ['AWS::SCN::Dataset', handler('AWS::SCN::Dataset', 'Rate exceeded', 'Throttling')],
+    ] as const) {
+      const before = error.message;
+      expect(text(type, error)).toBe(before);
+    }
   });
 });

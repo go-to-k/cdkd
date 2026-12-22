@@ -5,8 +5,6 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { parsePointer } from '../cc-patch-model.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
-import { isContentRefusalCode } from '../cc-named-member-retry.js';
-import { refusalText } from '../cc-up-front-removal-fallback.js';
 import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 import { applyServiceTags, type ServiceTagClient, type ServiceTagsResult } from './service-tags.js';
@@ -18,6 +16,8 @@ interface ServiceTagType {
   readonly service: string;
   /** What Cloud Control answers to every update, measured on us-east-1. */
   readonly evidence: string;
+  /** The part of that answer that tells it from a refusal of the template's own values. */
+  readonly refusal: string;
   readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
 }
 
@@ -35,6 +35,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'environment',
       service: 'Assurance',
       evidence: '`#/DomainPrefix` pattern; the member is create-only',
+      refusal: '#/DomainPrefix',
       open: async (region, resourceArn) => {
         const { AssuranceClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-assurance');
@@ -59,6 +60,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'ACME endpoint',
       service: 'Certificate Manager',
       evidence: '`required key [CertificateAuthority] not found`, also when the patch adds it',
+      refusal: 'required key [CertificateAuthority] not found',
       open: async (region, ResourceArn) => {
         const { ACMClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-acm');
@@ -83,6 +85,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'association',
       service: 'Clean Rooms ML',
       evidence: '`FilesToExport: expected minimum item count: 1`, under a create-only property',
+      refusal: 'FilesToExport: expected minimum item count',
       open: async (region, resourceArn) => {
         const { CleanRoomsMLClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-cleanroomsml');
@@ -102,6 +105,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       service: 'Credential Broker',
       evidence:
         '`required key [ProviderConfigurationInput] not found`, also when the patch adds it',
+      refusal: 'required key [ProviderConfigurationInput] not found',
       open: async (region, resourceArn) => {
         const { CredentialBrokerControlClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-credentialbroker-control');
@@ -120,6 +124,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'dataset',
       service: 'Supply Chain',
       evidence: '`#/Schema/PrimaryKeys: expected minimum item count: 1`, a create-only property',
+      refusal: '#/Schema/PrimaryKeys: expected minimum item count',
       open: async (region, resourceArn) => {
         const { SupplyChainClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-supplychain');
@@ -148,11 +153,12 @@ export interface TypeTagsInput {
 }
 
 /**
- * The patch re-sends unchanged write-only values too. A secret reference resolved to its value is no change: sending it only to reach a tag could
+ * The patch re-sends unchanged write-only values too. A secret reference resolved to its value is no change unless the engine names the key changed, as for a move to another secret: sending it only to reach a tag could
  * rotate the secret.
  */
 function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
   const { patch, previous, desired, context } = input;
+  const changed = context?.changedProperties;
   const keys = new Set(patch.map((op) => parsePointer(op.path)?.[0]));
   if (!keys.delete('Tags')) return false;
   return [...keys].every(
@@ -162,7 +168,8 @@ function changesOnlyTags(input: Omit<TypeTagsInput, 'live'>): boolean {
       Object.hasOwn(previous, key) &&
       Object.hasOwn(desired, key) &&
       (isDeepStrictEqual(desired[key], previous[key]) ||
-        onlySecretReferencesDiffer(desired[key], previous[key], context?.maskSecrets))
+        (changed?.has(key) === false &&
+          onlySecretReferencesDiffer(desired[key], previous[key], context?.maskSecrets)))
   );
 }
 
@@ -199,22 +206,33 @@ export async function applyTypeTags(
 
 /** `AWS::SageMaker::App` has no row above: its 10 MB client would ship for one tag call. */
 const APP_TYPE = 'AWS::SageMaker::App';
+const APP_REFUSAL = '#/ResourceSpec/SageMakerImageArn';
 
-/** Say what can be done about a type whose every Cloud Control update is refused. */
+/** Whether Cloud Control refused the model it read back itself, before it applied anything. */
+export function isReadModelRefusal(resourceType: string, error: unknown): error is Error {
+  const refusal =
+    resourceType === APP_TYPE ? APP_REFUSAL : SERVICE_TAG_TYPES.get(resourceType)?.refusal;
+  return (
+    refusal !== undefined &&
+    error instanceof Error &&
+    /Model validation failed|Schema violations found/.test(error.message) &&
+    error.message.includes(refusal)
+  );
+}
+
+/** Say what can be done about a resource whose every Cloud Control update is refused. */
 export function explainRefusedUpdate(resourceType: string, error: unknown): unknown {
+  if (!isReadModelRefusal(resourceType, error)) return error;
   const type = SERVICE_TAG_TYPES.get(resourceType);
-  if (type === undefined && resourceType !== APP_TYPE) return error;
-  if (refusalText(error) === undefined) return error;
-  if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) return error;
   const lead =
-    `\ncdkd: Cloud Control refuses every update of ${resourceType}, because the model it reads ` +
-    `back fails its own schema (go-to-k/cdkd#8873), so this update did not change the resource. `;
+    `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because the model it ` +
+    `reads back fails its own schema (go-to-k/cdkd#8873), so this update did not change the resource. `;
   const remedy =
     type === undefined
       ? 'To change its tags, remove the app from the template and deploy, then add it back with the new tags and deploy again.'
       : `cdkd can change its Tags, in an update that changes nothing else on this ${type.noun}. To change another property, replace the resource.`;
   try {
-    (error as Error).message += lead + remedy;
+    error.message += lead + remedy;
   } catch {
     // A frozen error: propagate it as AWS sent it.
   }

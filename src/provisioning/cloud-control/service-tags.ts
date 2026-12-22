@@ -41,6 +41,12 @@ export interface ServiceTagsResult {
   unsettled?: boolean;
 }
 
+function refusedByService(error: unknown): boolean {
+  const status = (error as { $metadata?: { httpStatusCode?: number } } | undefined)?.$metadata
+    ?.httpStatusCode;
+  return status !== undefined && status >= 400 && status < 500;
+}
+
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
   const { logicalId, physicalId, resourceType, noun, service } = input;
   const { previous, desired, before, live, context } = input;
@@ -72,8 +78,17 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
   try {
     context?.markUnsettled?.('Tags');
     if (plan.set.size) {
-      await client.tag(Object.fromEntries(plan.set));
-      if (added.length) context?.markAttempted?.('Tags', added);
+      const attempted = (): void => {
+        if (added.length) context?.markAttempted?.('Tags', added);
+      };
+      try {
+        await client.tag(Object.fromEntries(plan.set));
+      } catch (error) {
+        // A refused key is not cdkd's to remove later; without a refusal AWS may have set it.
+        if (!refusedByService(error)) attempted();
+        throw error;
+      }
+      attempted();
     }
     if (plan.remove.length) await client.untag(plan.remove);
   } finally {

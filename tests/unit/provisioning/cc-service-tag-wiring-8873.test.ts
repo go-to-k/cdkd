@@ -81,7 +81,7 @@ describe('CloudControlProvider.update of a type Cloud Control cannot update (#88
       TYPE,
       bag({ a: 'new' }, key('hunter22')),
       bag({ a: 'old', gone: 'x' }, key(REFERENCE)),
-      { maskSecrets }
+      { maskSecrets, changedProperties: new Set(['Tags']) }
     );
     expect(result).toMatchObject({ physicalId: ARN, wasReplaced: false, sentTopLevelKeys: ['Tags'] });
     expect(result.leftUnsettled).toBeUndefined();

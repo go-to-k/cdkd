@@ -14,7 +14,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
-import { liveToConfirm } from './settled-lists.js';
+import { sentListShown } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
@@ -139,7 +139,10 @@ function showsSent(
       return true;
     }
   }
-  return showsDesired(sent, liveToConfirm(resourceType, name, sent, live, previous, context));
+  return (
+    sentListShown(resourceType, name, sent, live, previous, context) ??
+    showsDesired(sent, live[name])
+  );
 }
 
 function withRemovalsToResend(

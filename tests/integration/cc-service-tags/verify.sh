@@ -55,18 +55,42 @@ model() { # type, identifier
   aws cloudcontrol get-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
     --query ResourceDescription.Properties --output text
 }
-# Delete what this run created and the state does not hold: matched by the run's own name, or, for
+cc_delete() { # type, identifier; waits, so that a pool goes after its provider
+  local token status
+  token="$(aws cloudcontrol delete-resource --type-name "$1" --identifier "$2" --region "${REGION}" \
+    --query ProgressEvent.RequestToken --output text)" || return 0
+  for _ in $(seq 1 60); do
+    status="$(aws cloudcontrol get-resource-request-status --request-token "${token}" --region "${REGION}" \
+      --query ProgressEvent.OperationStatus --output text)"
+    case "${status}" in
+      SUCCESS) return 0 ;;
+      FAILED | CANCEL_COMPLETE) break ;;
+    esac
+    sleep 5
+  done
+  echo "WARN: $1 was not deleted (${status:-unknown})" >&2
+}
+# Delete what this run created and the state does not hold, matched by the run's own name or, for
 # the endpoint, which has none, by the run's tag.
-sweep() { # type, jq condition on the model
+sweep() { # type, jq condition on the model, optional list model
   local id
-  for id in $(aws cloudcontrol list-resources --type-name "$1" --region "${REGION}" --output json |
-    jq -r '.ResourceDescriptions[].Identifier'); do
+  for id in $(aws cloudcontrol list-resources --type-name "$1" --region "${REGION}" \
+    ${3:+--resource-model "$3"} --output json | jq -r '.ResourceDescriptions[].Identifier'); do
     if model "$1" "${id}" | jq -e --arg n "${NAME}" --arg r "${CDKD_TEST_RUN_ID}" "$2" >/dev/null 2>&1; then
-      echo "sweeping ${1}" >&2
-      aws cloudcontrol delete-resource --type-name "$1" --identifier "${id}" --region "${REGION}" >/dev/null
+      echo "sweeping $1" >&2
+      cc_delete "$1" "${id}"
     fi
   done
 }
+pool_ids() { # the CredentialProviderPoolIdentifier of the run's pool
+  local id
+  for id in $(aws cloudcontrol list-resources --type-name "${POOL_TYPE}" --region "${REGION}" --output json |
+    jq -r '.ResourceDescriptions[].Identifier'); do
+    model "${POOL_TYPE}" "${id}" |
+      jq -r --arg n "${NAME}" 'select(.Name == $n) | .CredentialProviderPoolIdentifier'
+  done
+}
+ENDPOINT=""
 STARTED=false
 cleanup() { (
   set +eu
@@ -81,9 +105,16 @@ cleanup() { (
       node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
         --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes || echo "WARN: state destroy failed" >&2
     fi
-    sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Dropped" and .Value == $r)'
+    # Its run tag is gone after the last update, so the recorded ARN comes first.
+    if [ -n "${ENDPOINT}" ] && model "${ENDPOINT_TYPE}" "${ENDPOINT}" >/dev/null 2>&1; then
+      cc_delete "${ENDPOINT_TYPE}" "${ENDPOINT}"
+    fi
+    sweep "${ENDPOINT_TYPE}" 'any(.Tags[]?; .Key == "Run" and .Value == $r)'
     sweep "${ENVIRONMENT_TYPE}" '.EnvironmentName == $n'
-    sweep "${PROVIDER_TYPE}" '.Name == $n'
+    local pool
+    for pool in $(pool_ids); do
+      sweep "${PROVIDER_TYPE}" '.Name == $n' "{\"CredentialProviderPoolIdentifier\":\"${pool}\"}"
+    done
     sweep "${POOL_TYPE}" '.Name == $n'
   fi
 ) }
@@ -95,6 +126,7 @@ trap '(exit 143); interrupted; exit 143' TERM
 assert_no_state
 STARTED=true
 
+plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
 deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --state-prefix "${STATE_PREFIX}" --region "${REGION}" --yes "$@"
@@ -116,21 +148,33 @@ done
 ENDPOINT="$(state Endpoint | jq -er '.physicalId')"
 PROVIDER="$(state Provider | jq -er '.physicalId')"
 ENVIRONMENT="$(state Environment | jq -er '.physicalId')"
-assert_tags "{\"Probe\":\"before\",\"Dropped\":\"${CDKD_TEST_RUN_ID}\"}"
+assert_tags "{\"Probe\":\"before\",\"Dropped\":\"x\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
 
-echo "==> Change one tag and drop the other"
+AFTER="{\"Probe\":\"after\",\"Run\":\"${CDKD_TEST_RUN_ID}\"}"
+echo "==> Change one tag and drop another"
 CDKD_TEST_UPDATE=after deploy
-assert_tags '{"Probe":"after"}'
+assert_tags "${AFTER}"
 
 echo "==> A failed deploy puts the tags back"
-if CDKD_TEST_UPDATE=rollback deploy; then fail "the refused role deployed"; fi
-assert_tags '{"Probe":"after"}'
+if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1 | plain)"; then fail "the refused role deployed"; fi
+grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the role was not what failed: ${out}"
+for id in Endpoint Provider Environment; do
+  grep -qE "✓ ${id} .*updated" <<<"${out}" || fail "${id} was not updated before the failure: ${out}"
+  grep -qF "Rollback: ${id} restored successfully" <<<"${out}" || fail "${id} was not rolled back: ${out}"
+done
+assert_tags "${AFTER}"
 
-echo "==> Another change beside the tags fails before any tag of that resource changes"
-if out="$(CDKD_TEST_UPDATE=mixed deploy 2>&1)"; then fail "Cloud Control now updates ${ENVIRONMENT_TYPE}: drop its tag step"; fi
-grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
-  fail "the refusal does not say what can be changed: ${out}"
-assert_tags '{"Probe":"after"}'
+echo "==> Another change beside the tags is refused, and the next tag change still deploys"
+for id in Environment Endpoint; do
+  if out="$(CDKD_TEST_UPDATE="mixed-${id}" deploy --no-rollback 2>&1 | plain)"; then
+    fail "Cloud Control now updates ${id}: review its tag step"
+  fi
+  grep -qF 'cdkd can change its Tags, in an update that changes nothing else' <<<"${out}" ||
+    fail "the refusal does not say what can be changed: ${out}"
+  state "${id}" | jq -e '(.unsettledProperties // []) == []' >/dev/null || fail "${id} was left unsettled"
+  # Without a rollback, a tag changed before the refusal would still show.
+  assert_tags "${AFTER}"
+done
 
 echo "==> Remove the tags"
 CDKD_TEST_UPDATE=untagged deploy
@@ -145,6 +189,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
 assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-name "${ENDPOINT_TYPE}" --identifier "${ENDPOINT}" --region "${REGION}"
 assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
+[ -z "$(pool_ids)" ] || fail "credential provider pool still exists"
 assert_no_state
 trap - EXIT INT TERM
-echo "[verify] PASS — tag changes, a rollback, a refused mixed update and a tag removal of three types Cloud Control cannot update, and clean destroy"
+echo "[verify] PASS — tag changes, a rollback, refused mixed updates and a tag removal of three types Cloud Control cannot update, and clean destroy"

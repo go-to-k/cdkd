@@ -16,13 +16,17 @@ export class CcServiceTagsStack extends cdk.Stack {
     const phase = process.env.CDKD_TEST_UPDATE ?? 'before';
     const run = process.env.CDKD_TEST_RUN_ID ?? 'standalone';
     const name = `cdkd-tags-${run}`;
-    const Tags =
-      phase === 'untagged'
-        ? undefined
-        : [
-            { Key: 'Probe', Value: phase },
-            ...(phase === 'before' ? [{ Key: 'Dropped', Value: run }] : []),
-          ];
+    const mixed = phase.startsWith('mixed-') ? phase.slice('mixed-'.length) : undefined;
+    // In a mixed phase only that resource changes, so the others prove nothing was touched.
+    const tagsOf = (logicalId: string) => {
+      if (phase === 'untagged') return undefined;
+      const probe = mixed !== undefined && mixed !== logicalId ? 'after' : phase;
+      return [
+        { Key: 'Probe', Value: probe },
+        { Key: 'Run', Value: run },
+        ...(phase === 'before' ? [{ Key: 'Dropped', Value: 'x' }] : []),
+      ];
+    };
     const add = (logicalId: string, type: string, properties: Record<string, unknown>) => {
       const resource = new cdk.CfnResource(this, logicalId, { type, properties });
       resource.overrideLogicalId(logicalId);
@@ -34,8 +38,8 @@ export class CcServiceTagsStack extends cdk.Stack {
       add('Endpoint', 'AWS::CertificateManager::AcmeEndpoint', {
         AuthorizationBehavior: 'PRE_APPROVED',
         CertificateAuthority: { PublicCertificateAuthority: {} },
-        Contact: 'REQUIRED',
-        Tags,
+        Contact: mixed === 'Endpoint' ? 'NOT_REQUIRED' : 'REQUIRED',
+        Tags: tagsOf('Endpoint'),
       }),
       add('Provider', 'AWS::CredentialBroker::CredentialProvider', {
         CredentialProviderPoolIdentifier: pool.getAtt('CredentialProviderPoolIdentifier'),
@@ -43,13 +47,13 @@ export class CcServiceTagsStack extends cdk.Stack {
         ProviderConfigurationInput: {
           ApiKeyConfiguration: { ApiKeySecretInput: { ApiKey: 'not-a-real-key' } },
         },
-        Tags,
+        Tags: tagsOf('Provider'),
       }),
       add('Environment', 'AWS::Assurance::Environment', {
         EnvironmentName: name,
-        Description: phase === 'mixed' ? 'changed' : 'probe',
+        Description: mixed === 'Environment' ? 'changed' : 'probe',
         Regions: [this.region],
-        Tags,
+        Tags: tagsOf('Environment'),
       }),
     ];
 
