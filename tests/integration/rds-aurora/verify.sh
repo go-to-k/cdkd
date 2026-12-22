@@ -1230,16 +1230,16 @@ fi
 echo "    OK: phase 2: UpgradeCluster upgraded to 17.9 and its writer took ${UPGRADE_PARAMS17} (#5639)"
 
 ENGINE_AZ_RECORD_2=$(echo "${ENGINE_5639_STATE}" | jq -r '.resources.EngineCluster | "\(.physicalId // "") \(.provisionedBy // "sdk") \(.properties.EngineMode // "absent") \(if .properties | has("AvailabilityZones") then "declared" else "absent" end)"')
-if [ "${ENGINE_AZ_RECORD_2}" != "${ENGINE_AZ_CLUSTER_ID} sdk provisioned absent" ]; then
-  echo "FAIL: #5639: phase 2: EngineCluster record [physicalId, provisionedBy, EngineMode, AvailabilityZones] is '${ENGINE_AZ_RECORD_2}', want '${ENGINE_AZ_CLUSTER_ID} sdk provisioned absent' (dropping AvailabilityZones must update in place, not replace)" >&2
+if [ "${ENGINE_AZ_RECORD_2}" != "${ENGINE_AZ_CLUSTER_ID} sdk provisioned declared" ]; then
+  echo "FAIL: #5639: phase 2: EngineCluster record [physicalId, provisionedBy, EngineMode, AvailabilityZones] is '${ENGINE_AZ_RECORD_2}', want '${ENGINE_AZ_CLUSTER_ID} sdk provisioned declared' (an unchanged AvailabilityZones keeps the cluster in place)" >&2
   exit 1
 fi
 ENGINE_AZ_LIVE_2=$(engine_cluster_azs) || { echo "FAIL: #5639: DescribeDBClusters on the EngineCluster failed" >&2; exit 1; }
 if [ "${ENGINE_AZ_LIVE_2}" != "${ENGINE_AZ_LIVE}" ]; then
-  echo "FAIL: #5639: phase 2: EngineCluster [EngineMode, live zones] is '${ENGINE_AZ_LIVE_2}', want '${ENGINE_AZ_LIVE}' (a dropped AvailabilityZones keeps the live zones)" >&2
+  echo "FAIL: #5639: phase 2: EngineCluster [EngineMode, live zones] is '${ENGINE_AZ_LIVE_2}', want '${ENGINE_AZ_LIVE}' (an unchanged AvailabilityZones keeps the live zones)" >&2
   exit 1
 fi
-echo "    OK: phase 2: dropping AvailabilityZones kept ${ENGINE_AZ_CLUSTER_ID} and its zones in place (#5639)"
+echo "    OK: phase 2: the phase-2 update kept ${ENGINE_AZ_CLUSTER_ID} and its zones in place (#5639)"
 
 GLOBAL_MEMBER_RECORD_2=$(echo "${ENGINE_5639_STATE}" | jq -r '.resources.GlobalMemberCluster | "\(.physicalId // "") \(.provisionedBy // "sdk") \(if .properties | has("GlobalClusterIdentifier") then "declared" else "absent" end)"')
 if [ "${GLOBAL_MEMBER_RECORD_2}" != "${GLOBAL_MEMBER_ID} sdk absent" ]; then

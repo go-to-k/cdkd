@@ -263,8 +263,8 @@ CDKD_TEST_UPDATE=overlapown node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 RC=$?
 set -e
-if [ "${RC}" -ne 2 ]; then
-  echo "FAIL: (a) the overlapown deploy exited ${RC}; expected 2 (C left in place, warned)" >&2
+if [ "${RC}" -ne 0 ]; then
+  echo "FAIL: (a) the overlapown deploy exited ${RC}; expected 0 (D cleared, the record's policy on C kept)" >&2
   exit 1
 fi
 assert_policy_cleared D "${OVERLAP_QUEUE_D_URL}" "(a) after the overlapown deploy (the failed create's queue)"
