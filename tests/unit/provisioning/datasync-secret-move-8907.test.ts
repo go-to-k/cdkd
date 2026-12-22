@@ -3,6 +3,7 @@
  * customer-managed one, as CloudFormation lets it. DataSync refuses both kinds together, and Cloud
  * Control refuses to remove the CmkSecretConfig block, so the patch removes its writable member.
  */
+import fc from 'fast-check';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 
 const send = vi.fn();
@@ -341,6 +342,35 @@ describe('the name of the secret DataSync just deleted', () => {
     const keyed = patches.map((patch) => at(JSON.parse(patch) as PatchOp[], 'CmkSecretConfig').length);
     expect(keyed).toEqual([1, 1, 1, 1, 1, 0]);
     expect(JSON.stringify(logged.mock.calls)).toContain('stored under the AWS managed key');
+  });
+
+  // Property twin of specs/tla/datasync-secret-move/CdkdDataSyncSecretMove.tla
+  // (RevertCompletes, KeyRestored).
+  it('property: a revert completes, and gives up a KMS key only when it is unusable, with a warning', async () => {
+    const budget = 4; // the model's Budget (specs/tla/datasync-secret-move/M.cfg)
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: budget }),
+        fc.boolean(),
+        fc.boolean(),
+        async (hold, declared, usable) => {
+          fc.pre(!declared || usable);
+          vi.clearAllMocks();
+          wireRefusals(Array<string>(usable ? hold : budget + 1).fill(HELD), custom);
+          const observed = { ...managed, CmkSecretConfig: LIVE_CMK };
+          const desired = declared ? { ...managed, CmkSecretConfig: KEY } : managed;
+          const { error, patches } = await run(desired, custom, undefined, {
+            replayingState: true,
+            restoredObservedProperties: observed,
+          });
+          expect(error).toBeUndefined();
+          const last = JSON.parse(patches.at(-1)!) as PatchOp[];
+          expect(at(last, 'CmkSecretConfig')).toHaveLength(usable ? 1 : 0);
+          expect(JSON.stringify(logged.mock.calls).includes('AWS managed key')).toBe(!usable);
+        }
+      ),
+      { numRuns: 60 }
+    );
   });
 
   it('never drops a KMS key the template declares', async () => {
