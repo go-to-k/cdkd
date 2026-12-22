@@ -24,6 +24,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 . ../cr-log-groups.sh
+. ../supply-chain-buckets.sh
 STACK="CdkdCcReadBackResendsExample"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -59,6 +60,9 @@ sweep_read_model_resends() {
     jq -r --arg n "${NAME}" '.instances[]? | select(.instanceName == $n and .state != "Deleted" and .state != "Deleting") | .instanceId'); do
     aws supplychain delete-instance --instance-id "${id}" --region "${REGION}" >/dev/null
   done
+  if ! (gone_probe aws sagemaker describe-feature-group --feature-group-name "${NAME}" --region "${REGION}"); then
+    aws sagemaker delete-feature-group --feature-group-name "${NAME}" --region "${REGION}"
+  fi
   for id in $(aws b2bi list-partnerships --region "${REGION}" --output json |
     jq -r --arg n "${NAME}" '.partnerships[]? | select(.name == $n) | .partnershipId'); do
     aws b2bi delete-partnership --partnership-id "${id}" --region "${REGION}"
@@ -71,6 +75,15 @@ sweep_read_model_resends() {
   done
 }
 STARTED=false
+# The buckets stay until the instance is gone.
+sweep_instance_buckets() { # instance id
+  for _ in $(seq 1 60); do
+    [ "$(aws supplychain list-instances --region "${REGION}" --output json | jq --arg i "$1" \
+      '[.instances[]? | select(.instanceId == $i and .state != "Deleted")] | length')" != 0 ] || break
+    sleep 5
+  done
+  supply_chain_delete_buckets "$1" "${REGION}"
+}
 cleanup() { (
   set +eu
   if [ "${STARTED}" = true ]; then
@@ -78,6 +91,8 @@ cleanup() { (
       CdkdCcReadBackResendsExample-?*) ;;
       *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
     esac
+    local instance_id
+    instance_id="$(supply_chain_instance_id "${NAME}" "${REGION}")"
     # A first deploy can fail with only the bucket or role recorded, so destroy if state records
     # any resource.
     if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
@@ -92,6 +107,7 @@ cleanup() { (
       jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
       while read -r id; do aws appsync delete-graphql-api --api-id "${id}" --region "${REGION}"; done
     sweep_read_model_resends
+    [ -z "${instance_id}" ] || sweep_instance_buckets "${instance_id}"
     sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
     local page token="" id
     local -a args=()
@@ -180,6 +196,24 @@ assert_read_model_resends() { # phase
   [ "$1" != untagged ] || keys='["own"]'
   assert_model TwinChild ".Description == \$phase and (.PropertyDefinitions | keys) == ${keys}" --arg phase "$1"
 }
+assert_feature_group() { # features, throughput mode
+  local live
+  live="$(aws sagemaker describe-feature-group --feature-group-name "${NAME}" --region "${REGION}" --output json |
+    jq -r '"\([.FeatureDefinitions[].FeatureName] | join(" ")) \(.ThroughputConfig.ThroughputMode) \(.OnlineStoreConfig.TtlDuration.Value)"')" || return 1
+  [ "${live}" = "$1 $2 1" ] || fail "expected the feature group to hold $1 $2 1, got ${live}"
+  state FeatureGroup | jq -e --arg f "$1" '
+    ([.properties.FeatureDefinitions[].FeatureName] | join(" ")) == $f and (.unsettledProperties // []) == []' >/dev/null ||
+    fail "the state of the feature group differs from $1"
+}
+SECOND_CALL="FeatureGroup: Cloud Control reported a failure, but AWS holds the sent"
+update_with_second_call() { # phase, sent property; the output is shown either way
+  local out rc=0
+  out="$(CDKD_TEST_UPDATE="$1" deploy --verbose --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver 2>&1)" || rc=$?
+  printf '%s\n' "${out}"
+  [ "${rc}" = 0 ] || fail "the $1 deploy failed"
+  grep -qF "${SECOND_CALL} $2" <<<"${out}" ||
+    fail "Cloud Control now updates a feature group with a TTL: review feature-group-second-call.ts"
+}
 
 unset CDKD_TEST_UPDATE
 echo "==> Create the pool and the stream, then move both to Cloud Control"
@@ -194,9 +228,11 @@ assert_pool before
 assert_stream before
 assert_resolver before
 assert_read_model_resends before
+assert_feature_group "id ts" OnDemand
 
 echo "==> Update the LITE pool's tag, the stream's tag and prefix, and the resolver's code on Cloud Control"
-CDKD_TEST_UPDATE=after deploy --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver
+update_with_second_call after FeatureDefinitions
+assert_feature_group "id ts added" OnDemand
 assert_cc Pool
 assert_cc Stream
 assert_cc Resolver
@@ -208,7 +244,8 @@ assert_read_model_resends after
 
 echo "==> Remove the tags and the inheritance: AWS refuses each update with the values it reads back"
 IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
-CDKD_TEST_UPDATE=untagged deploy --pin-cc-api Pool --pin-cc-api Stream --pin-cc-api Resolver
+update_with_second_call untagged ThroughputConfig
+assert_feature_group "id ts added" Provisioned
 assert_read_model_resends untagged
 KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
 [ "${KEPT_IDS}" = "${IDS}" ] || fail "a resource was replaced: ${IDS} -> ${KEPT_IDS}"
@@ -216,6 +253,7 @@ KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r
 echo "==> Destroy and verify cleanup"
 BUCKET="$(state Bucket83908E77 | jq -er '.physicalId')"
 ROLE="$(state Role1ABCC5F0 | jq -er '.physicalId')"
+INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
@@ -233,8 +271,11 @@ for LEFT in \
   COUNT="$(aws "${SERVICE}" "${VERB}" --region "${REGION}" --output json | jq -er --arg n "${NAME}" "[${FILTER}] | length")"
   [ "${COUNT}" = 0 ] || fail "${COUNT} left by ${SERVICE} ${VERB}"
 done
+supply_chain_delete_buckets "${INSTANCE##*/}" "${REGION}"
+supply_chain_assert_buckets_gone "${INSTANCE##*/}" "${REGION}"
+assert_gone "feature group still exists" aws sagemaker describe-feature-group --feature-group-name "${NAME}" --region "${REGION}"
 assert_gone "TwinMaker workspace still exists" aws iottwinmaker get-workspace --workspace-id "${NAME}" --region "${REGION}"
 assert_no_state
 trap - EXIT INT TERM
 sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
-echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool, an S3-code AppSync resolver, and types whose read model their own update refuses, and clean destroy"
+echo "[verify] PASS — Cloud Control updates of a legacy-S3 Firehose stream, a LITE Cognito user pool, an S3-code AppSync resolver, types whose read model their own update refuses, and a feature group with a TTL, and clean destroy"

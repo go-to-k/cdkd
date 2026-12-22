@@ -33,6 +33,7 @@ CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex
 export CDKD_TEST_RUN_ID
 NAME="cdkd-tags-${CDKD_TEST_RUN_ID}"
 . ../s3-versions.sh
+. ../supply-chain-buckets.sh
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 STATE_KEY="${STATE_PREFIX}state.json"
 LOCK_KEY="${STATE_PREFIX}lock.json"
@@ -94,36 +95,6 @@ pool_ids() { # the CredentialProviderPoolIdentifier of the run's pool
       jq -r --arg n "${NAME}" 'select(.Name == $n) | .CredentialProviderPoolIdentifier'
   done
 }
-# The service creates two versioned buckets with an instance and leaves them behind when it is deleted,
-# also under CloudFormation (measured).
-service_buckets() { # instance id
-  [[ "$1" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
-  printf '%s\n' "aws-supply-chain-accesslogs$1" "aws-supply-chain-data-$1"
-}
-delete_service_buckets() { # instance id; only once the instance is gone
-  local bucket batch names
-  names="$(service_buckets "$1")" || { echo "WARN: no Supply Chain instance id: '$1'" >&2; return 1; }
-  for bucket in ${names}; do
-    # An access log can still arrive between the emptying and the delete.
-    for _ in $(seq 1 12); do
-      if (gone_probe aws s3api head-bucket --bucket "${bucket}" --region "${REGION}"); then continue 2; fi
-      for _ in $(seq 1 20); do
-        batch="$(aws s3api list-object-versions --bucket "${bucket}" --region "${REGION}" --max-items 500 --output json |
-          jq -ce '[(.Versions // [])[], (.DeleteMarkers // [])[] | {Key, VersionId}] | select(length > 0) | {Objects: ., Quiet: true}')" || break
-        aws s3api delete-objects --bucket "${bucket}" --region "${REGION}" --delete "${batch}" >/dev/null || break
-      done
-      aws s3api delete-bucket --bucket "${bucket}" --region "${REGION}" || sleep 5
-    done
-    echo "WARN: the bucket ${bucket} may still exist" >&2
-  done
-}
-run_instance_id() { # by the run's name, for a deploy that failed before its state was read
-  local id
-  for id in $(aws cloudcontrol list-resources --type-name "${INSTANCE_TYPE}" --region "${REGION}" --output json |
-    jq -r '.ResourceDescriptions[].Identifier'); do
-    model "${INSTANCE_TYPE}" "${id}" | jq -r --arg n "${NAME}" 'select(.InstanceName == $n) | .InstanceId'
-  done
-}
 ENDPOINT=""
 INSTANCE=""
 STARTED=false
@@ -136,7 +107,7 @@ cleanup() {
         *) echo "WARN: teardown sweep refused for '${CDKD_TEST_RUN_ID}'" >&2; return 1 ;;
       esac
       local instance_id="${INSTANCE##*/}"
-      [ -n "${instance_id}" ] || instance_id="$(run_instance_id)"
+      [ -n "${instance_id}" ] || instance_id="$(supply_chain_instance_id "${NAME}" "${REGION}")"
       # A first deploy can fail with only some resources recorded, so destroy if state records any.
       if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
         jq -e '(.resources // {}) | length > 0' >/dev/null; then
@@ -156,7 +127,7 @@ cleanup() {
       sweep "${POOL_TYPE}" '.Name == $n'
       # Its namespace and dataset go with the instance.
       sweep "${INSTANCE_TYPE}" '.InstanceName == $n'
-      [ -z "${instance_id}" ] || delete_service_buckets "${instance_id}"
+      [ -z "${instance_id}" ] || supply_chain_delete_buckets "${instance_id}" "${REGION}"
       local secret
       for secret in "${NAME}" "${NAME}-other"; do
         if ! (gone_probe aws secretsmanager describe-secret --secret-id "${secret}" --region "${REGION}"); then
@@ -333,17 +304,8 @@ if out="$(aws cloudcontrol get-resource --type-name "${DATASET_TYPE}" --identifi
   fail "dataset still exists"
 fi
 grep -qE 'HandlerErrorCode: NotFound|Access denied, instance not belong to account' <<<"${out}" || fail "cannot check the dataset: ${out}"
-delete_service_buckets "${INSTANCE##*/}"
-BUCKETS="$(service_buckets "${INSTANCE##*/}")" || fail "no instance id in ${INSTANCE}"
-for bucket in ${BUCKETS}; do
-  # A deleted bucket can show once more for a moment, so one read that finds it proves nothing.
-  GONE=false
-  for _ in $(seq 1 12); do
-    if gone_probe aws s3api head-bucket --bucket "${bucket}" --region "${REGION}"; then GONE=true && break; fi
-    sleep 5
-  done
-  [ "${GONE}" = true ] || fail "bucket ${bucket} still exists"
-done
+supply_chain_delete_buckets "${INSTANCE##*/}" "${REGION}"
+supply_chain_assert_buckets_gone "${INSTANCE##*/}" "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
 assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
 # A deleted secret can stay describable for a moment, with its deletion date.
