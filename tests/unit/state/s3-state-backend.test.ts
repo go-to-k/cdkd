@@ -1540,6 +1540,51 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     });
   });
 
+  // go-to-k/cdkd#8951
+  describe('listNestedStackNames', () => {
+    it('names every nested stack of the region by any object it has, over all pages', async () => {
+      s3Client.send
+        .mockResolvedValueOnce({
+          Contents: [
+            { Key: 'cdkd/Parent~A/us-east-1/state.json' },
+            { Key: 'cdkd/Parent~A/us-east-1/lock.json' },
+            { Key: 'cdkd/Parent~Ledger/us-east-1/create-tokens.json' },
+            { Key: 'cdkd/Parent~Other/eu-west-1/state.json' },
+          ],
+          IsTruncated: true,
+          NextContinuationToken: 'next',
+        })
+        .mockResolvedValueOnce({
+          Contents: [
+            { Key: 'cdkd/Parent~A~Deep/us-east-1/rollback-journal.json' },
+            { Key: 'cdkd/Parent~Legacy/state.json' },
+          ],
+          IsTruncated: false,
+        });
+
+      expect(await backend.listNestedStackNames('Parent', 'us-east-1')).toEqual([
+        'Parent~A',
+        'Parent~Ledger',
+        'Parent~A~Deep',
+        'Parent~Legacy',
+      ]);
+      const inputs = s3Client.send.mock.calls
+        .filter((call: unknown[]) => call[0] instanceof ListObjectsV2Command)
+        .map((call: unknown[]) => (call[0] as ListObjectsV2Command).input);
+      expect(inputs.map((input) => [input.Prefix, input.ContinuationToken])).toEqual([
+        ['cdkd/Parent~', undefined],
+        ['cdkd/Parent~', 'next'],
+      ]);
+    });
+
+    it('throws when the listing fails, never answering "none"', async () => {
+      s3Client.send.mockRejectedValueOnce(new Error('AccessDenied'));
+      await expect(backend.listNestedStackNames('Parent', 'us-east-1')).rejects.toThrow(
+        /Failed to list nested stacks/
+      );
+    });
+  });
+
   describe('listStacks', () => {
     // go-to-k/cdkd#6396: a destroy lists a parent's `<Parent>~*` children with
     // ONE prefix-scoped request, never the whole bucket.

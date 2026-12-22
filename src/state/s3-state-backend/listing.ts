@@ -110,6 +110,53 @@ export async function listStacks(this: S3StateBackend, namePrefix = ''): Promise
   }
 }
 
+/**
+ * Every nested stack below `stackName`, at any depth, with any object in `region`: one whose
+ * record was never saved can still have a journal or a create-token ledger.
+ */
+export async function listNestedStackNames(
+  this: S3StateBackend,
+  stackName: string,
+  region: string
+): Promise<string[]> {
+  await this.ensureClientForBucket();
+  try {
+    const prefix = `${this.config.prefix}/`;
+    const names = new Set<string>();
+    let continuationToken: string | undefined;
+    do {
+      const response = await this.s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: this.config.bucket,
+          ...(await this.ownerParam()),
+          Prefix: `${prefix}${stackName}~`,
+          Delimiter: EVENT_HISTORY_DELIMITER,
+          EncodingType: LISTING_ENCODING_TYPE,
+          ...(continuationToken && { ContinuationToken: continuationToken }),
+        })
+      );
+      for (const obj of response.Contents ?? []) {
+        const segments = decodeListingKey(obj.Key)?.slice(prefix.length).split('/') ?? [];
+        // A legacy key has no region segment.
+        if (segments[0] && (segments.length === LEGACY_KEY_DEPTH || segments[1] === region)) {
+          names.add(segments[0]);
+        }
+      }
+      continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return [...names];
+  } catch (error) {
+    const normalized = normalizeAwsError(error, {
+      bucket: this.config.bucket,
+      operation: 'ListObjectsV2',
+    });
+    throw this.wrapS3Failure(
+      normalized,
+      (text) => new StateError(`Failed to list nested stacks: ${text}`, normalized)
+    );
+  }
+}
+
 export async function listTopLevelPrefixes(this: S3StateBackend): Promise<string[]> {
   const client = await this.clientForScan();
   const out: string[] = [];

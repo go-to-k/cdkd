@@ -68,6 +68,7 @@ import {
   deleteLegacyState,
 } from './s3-state-backend/state-record.js';
 import {
+  listNestedStackNames,
   listStacks,
   listTopLevelPrefixes,
   putRawObject,
@@ -358,6 +359,10 @@ export class S3StateBackend {
 
   listStacks(namePrefix?: string): Promise<StackStateRef[]> {
     return listStacks.call(this, namePrefix);
+  }
+
+  listNestedStackNames(stackName: string, region: string): Promise<string[]> {
+    return listNestedStackNames.call(this, stackName, region);
   }
 
   listTopLevelPrefixes(): Promise<string[]> {

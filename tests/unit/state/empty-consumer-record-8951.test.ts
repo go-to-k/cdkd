@@ -59,7 +59,7 @@ interface World {
   /** Records of nested stacks, by stack name. */
   nested?: Record<
     string,
-    { state?: StackState | null; segments?: RollbackJournalSegment[]; sent?: string[]; unlisted?: true }
+    { state?: StackState | null; segments?: RollbackJournalSegment[]; sent?: string[] }
   >;
 }
 
@@ -79,8 +79,11 @@ function backendOf({
     listStacks: vi.fn(async () => [
       { stackName: 'Producer', region: REGION },
       { stackName: 'Consumer', region: REGION },
-      ...Object.keys(nested).filter((name) => !nested[name]!.unlisted).map((stackName) => ({ stackName, region: REGION })),
+      ...Object.keys(nested).filter((name) => nested[name]!.state).map((stackName) => ({ stackName, region: REGION })),
     ]),
+    listNestedStackNames: vi.fn(async (parent: string) =>
+      Object.keys(nested).filter((name) => name.startsWith(`${parent}~`))
+    ),
     getState: vi.fn(async (name: string) => {
       if (name !== 'Consumer' && name !== 'Producer') {
         const state = nested[name]?.state;
@@ -248,16 +251,14 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
     }],
     ['never saved its record but journaled a create', {
       'Consumer~Child': {
-        unlisted: true,
         segments: [segment({ failedOperations: [{ ...refusedCreate, physicalId: 'q' }] })],
       },
     }],
     ['never saved its record but sent a create', {
-      'Consumer~Child': { unlisted: true, sent: ['Fs'] },
+      'Consumer~Child': { sent: ['Fs'] },
     }],
     ['never saved its record, nor did the one below it', {
       'Consumer~Child': {
-        unlisted: true,
         segments: [
           segment({
             failedOperations: [
@@ -266,7 +267,7 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
           }),
         ],
       },
-      'Consumer~Child~Grand': { unlisted: true, sent: ['Fs'] },
+      'Consumer~Child~Grand': { sent: ['Fs'] },
     }],
     ['holds one two levels down', {
       'Consumer~Child': { state: emptyRecord({ imports: undefined, outputReads: undefined }) },

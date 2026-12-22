@@ -7,6 +7,7 @@ export type EmptyConsumerReader = Pick<
   S3StateBackend,
   | 'listStacks'
   | 'getState'
+  | 'listNestedStackNames'
   | 'loadRollbackJournal'
   | 'loadCreateTokenLedger'
   | 'lockUnderPrefix'
@@ -41,28 +42,17 @@ const segmentLeftNothing: SegmentTest = (segment) =>
 const segmentRolledBack: SegmentTest = (segment) =>
   segment.reason === 'auto-rollback-clean' && segmentLeftNothing(segment);
 
-/** What a rollback kept beside the record; `undefined` when it kept something. */
-async function settledSidecars(
+/** No rollback or lookup is left to do for what the stack's journal and token ledger name. */
+async function sidecarsSettled(
   backend: EmptyConsumerReader,
   stackName: string,
   region: string,
   settled: SegmentTest
-): Promise<{ failedNested: string[] } | undefined> {
+): Promise<boolean> {
   const segments = (await backend.loadRollbackJournal(stackName, region))?.segments ?? [];
-  if (!segments.every(settled)) return undefined;
+  if (!segments.every(settled)) return false;
   const ledger = await backend.loadCreateTokenLedger(stackName, region);
-  if (Object.keys(ledger?.sent ?? {}).length > 0) return undefined;
-  return { failedNested: failedNestedStacks(stackName, segments) };
-}
-
-export function failedNestedStacks(
-  stackName: string,
-  segments: readonly RollbackJournalSegment[]
-): string[] {
-  return segments
-    .flatMap((segment) => segment.failedOperations ?? [])
-    .filter((op) => op.resourceType === 'AWS::CloudFormation::Stack')
-    .map((op) => `${stackName}~${op.logicalId}`);
+  return Object.keys(ledger?.sent ?? {}).length === 0;
 }
 
 /**
@@ -83,27 +73,18 @@ async function neverDeployed(
 
 /**
  * The first nested stack that holds something. It is handed the imported value, and only the
- * parent's record names the import. One whose record was never saved is named by its parent's
- * journal only.
+ * parent's record names the import.
  */
 export async function nestedStackHolding(
   backend: EmptyConsumerReader,
   stackName: string,
   region: string,
-  failedNested: readonly string[],
   settled: SegmentTest = segmentLeftNothing
 ): Promise<string | undefined> {
-  const listed = (await backend.listStacks(`${stackName}~`))
-    .filter((ref) => ref.stackName.startsWith(`${stackName}~`) && (ref.region ?? region) === region)
-    .map((ref) => ref.stackName);
-  const seen = new Set([...listed, ...failedNested]);
-  // Iterating a Set also visits the names added on the way.
-  for (const nested of seen) {
+  for (const nested of await backend.listNestedStackNames(stackName, region)) {
     const got = await backend.getState(nested, region, { readOnly: true });
     if (got !== null && !recordHoldsNothing(got.state)) return nested;
-    const sidecars = await settledSidecars(backend, nested, region, settled);
-    if (sidecars === undefined) return nested;
-    for (const name of sidecars.failedNested) seen.add(name);
+    if (!(await sidecarsSettled(backend, nested, region, settled))) return nested;
   }
   return undefined;
 }
@@ -137,15 +118,8 @@ export async function consumerHoldsNothing(
         ? record
         : await backend.getState(topLevelStack, region, { readOnly: true });
     if (!(await neverDeployed(backend, topLevelStack, region, topLevel))) return false;
-    const sidecars = await settledSidecars(backend, stackName, region, segmentRolledBack);
-    if (sidecars === undefined) return false;
-    const holding = await nestedStackHolding(
-      backend,
-      stackName,
-      region,
-      sidecars.failedNested,
-      segmentRolledBack
-    );
+    if (!(await sidecarsSettled(backend, stackName, region, segmentRolledBack))) return false;
+    const holding = await nestedStackHolding(backend, stackName, region, segmentRolledBack);
     if (holding !== undefined) return false;
     const latest = await backend.getState(stackName, region, { readOnly: true });
     if (latest !== null && latest.etag !== record.etag) return false;

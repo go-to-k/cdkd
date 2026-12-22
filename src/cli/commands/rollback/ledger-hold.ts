@@ -68,13 +68,12 @@ async function nestedStacksHoldRecord(
   stackName: string,
   region: string,
   record: Pick<StackState, 'imports' | 'outputReads'>,
-  failedNested: readonly string[],
   logger: ConsoleLogger
 ): Promise<boolean> {
   if (!record.imports?.length && !record.outputReads?.length) return false;
   let why = 'its nested stacks could not be read, so whether they hold anything is unknown.';
   try {
-    const holding = await nestedStackHolding(stateBackend, stackName, region, failedNested);
+    const holding = await nestedStackHolding(stateBackend, stackName, region);
     if (holding === undefined) return false;
     why =
       `its nested stack ${stackRegionShown(holding, region)} still holds something, which may ` +
@@ -83,7 +82,7 @@ async function nestedStacksHoldRecord(
     logger.debug(safeMsg`Nested stack read failed: ${asIsMessage(String(error))}`);
   }
   logger.warn(
-    safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd state show'))} on its nested stacks to see what they hold. Once they hold nothing, ${proseQuoted(cdkdRemedy('cdkd destroy'))} removes this record.`
+    safeMsg`State for ${stackRegionShown(stackName, region)} kept: ${why} Run ${proseQuoted(cdkdRemedy('cdkd deploy'))} next, which takes up what the nested stack kept. To give it up instead, run ${proseQuoted(cdkdRemedy('cdkd state destroy'))} on the nested stack if it has a state record, then ${proseQuoted(cdkdRemedy('cdkd destroy'))} on this one.`
   );
   return true;
 }
@@ -97,12 +96,10 @@ export async function removeFullyRolledBackRecord(
   region: string,
   logger: ConsoleLogger,
   emptied: boolean,
-  record: Pick<StackState, 'imports' | 'outputReads'>,
-  failedNested: readonly string[]
+  record: Pick<StackState, 'imports' | 'outputReads'>
 ): Promise<void> {
   if (!emptied || (await ledgerHoldsRecord(stateBackend, stackName, region, logger))) return;
-  if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, failedNested, logger))
-    return;
+  if (await nestedStacksHoldRecord(stateBackend, stackName, region, record, logger)) return;
   await stateBackend.deleteState(stackName, region);
   // Order matters: delete the record, then write the empty retained.json tombstone, then release
   // the registry marker.

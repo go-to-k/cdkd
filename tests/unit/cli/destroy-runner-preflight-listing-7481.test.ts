@@ -102,6 +102,7 @@ function makeCtx(
         getState,
         listStacks,
         prefix: 'cdkd',
+        listNestedStackNames: vi.fn().mockResolvedValue([]),
         lockUnderPrefix: vi.fn().mockResolvedValue(false),
         loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
         loadRollbackJournal: vi.fn(async (name: string) =>
