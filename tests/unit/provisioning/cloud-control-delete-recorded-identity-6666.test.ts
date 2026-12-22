@@ -300,6 +300,7 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
     async (type, key, properties, deletionPolicy) => {
       mockRdsDelete.mockReset().mockResolvedValue(undefined);
       wire({ [key]: 'other' });
+      let done = false;
       const outcome = provider
         .delete('MyRes', 'my-db', type, properties, {
           expectedRegion: REGION,
@@ -307,8 +308,11 @@ describe('Cloud Control delete compares a recorded AWS-minted id (issue #6666)',
           recordedAttributes: { [key]: 'mine' },
           deletionPolicy,
         })
-        .catch((e: unknown) => e);
-      await vi.advanceTimersByTimeAsync(RECORDED_IDENTITY_REREAD_DELAY_MS);
+        .catch((e: unknown) => e)
+        .finally(() => {
+          done = true;
+        });
+      while (!done) await vi.advanceTimersByTimeAsync(1000);
       expect(await outcome).toBeInstanceOf(RecordedIdentityError);
       expect(sent()).toEqual(['GetResourceCommand', 'GetResourceCommand']);
       expect(mockRdsDelete).not.toHaveBeenCalled();

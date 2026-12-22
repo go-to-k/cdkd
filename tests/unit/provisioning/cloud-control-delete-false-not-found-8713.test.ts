@@ -97,14 +97,18 @@ describe('a Cloud Control delete answered NotFound for a resource still read (#8
         : respond(cmd)
     );
     vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let done = false;
     try {
       const outcome = provider
         .delete('Role', 'r', 'AWS::IAM::Role', {}, {
           expectedRegion: 'us-east-1',
           recordedAttributes: { RoleId: 'mine' },
         })
-        .catch((e: unknown) => e);
-      await vi.advanceTimersByTimeAsync(30_000);
+        .catch((e: unknown) => e)
+        .finally(() => {
+          done = true;
+        });
+      while (!done) await vi.advanceTimersByTimeAsync(1000);
       expect(await outcome).toBeInstanceOf(RecordedIdentityError);
     } finally {
       vi.useRealTimers();
