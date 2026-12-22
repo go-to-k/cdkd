@@ -660,6 +660,7 @@ servicediscovery	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-e
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
+ses-receipt-rule-head	2026-12-22T18:01:21Z	PASS	348	verify.sh	us-east-1, #8917; rc ok, orph clean
 sg-circular-dependency	2026-11-28T18:15:03Z	PASS	321	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-12-11T06:16:55Z	PASS	100	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)
