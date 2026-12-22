@@ -12,14 +12,13 @@ import type { UpdateLiveModel } from './update-live-read.js';
 import { applyServiceTags, type ServiceTagClient, type ServiceTagsResult } from './service-tags.js';
 
 type Model = Record<string, unknown>;
-type ClientConfig = ReturnType<typeof ambientClientDefaults> & { region: string };
 
 interface ServiceTagType {
   readonly noun: string;
   readonly service: string;
   /** What Cloud Control answers to every update, measured on us-east-1. */
   readonly evidence: string;
-  readonly open: (config: ClientConfig, arn: string) => Promise<ServiceTagClient>;
+  readonly open: (region: string, arn: string) => Promise<ServiceTagClient>;
 }
 
 /**
@@ -36,10 +35,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'environment',
       service: 'Assurance',
       evidence: '`#/DomainPrefix` pattern; the member is create-only',
-      open: async (config, resourceArn) => {
+      open: async (region, resourceArn) => {
         const { AssuranceClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-assurance');
-        const client = new AssuranceClient(config);
+        const client = new AssuranceClient({ ...ambientClientDefaults(), region });
         return {
           tag: (tags) =>
             client.send(
@@ -60,10 +59,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'ACME endpoint',
       service: 'Certificate Manager',
       evidence: '`required key [CertificateAuthority] not found`, also when the patch adds it',
-      open: async (config, ResourceArn) => {
+      open: async (region, ResourceArn) => {
         const { ACMClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-acm');
-        const client = new ACMClient(config);
+        const client = new ACMClient({ ...ambientClientDefaults(), region });
         return {
           tag: (tags) =>
             client.send(
@@ -84,10 +83,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'association',
       service: 'Clean Rooms ML',
       evidence: '`FilesToExport: expected minimum item count: 1`, under a create-only property',
-      open: async (config, resourceArn) => {
+      open: async (region, resourceArn) => {
         const { CleanRoomsMLClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-cleanroomsml');
-        const client = new CleanRoomsMLClient(config);
+        const client = new CleanRoomsMLClient({ ...ambientClientDefaults(), region });
         return {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
@@ -103,10 +102,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       service: 'Credential Broker',
       evidence:
         '`required key [ProviderConfigurationInput] not found`, also when the patch adds it',
-      open: async (config, resourceArn) => {
+      open: async (region, resourceArn) => {
         const { CredentialBrokerControlClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-credentialbroker-control');
-        const client = new CredentialBrokerControlClient(config);
+        const client = new CredentialBrokerControlClient({ ...ambientClientDefaults(), region });
         return {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
@@ -121,10 +120,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
       noun: 'dataset',
       service: 'Supply Chain',
       evidence: '`#/Schema/PrimaryKeys: expected minimum item count: 1`, a create-only property',
-      open: async (config, resourceArn) => {
+      open: async (region, resourceArn) => {
         const { SupplyChainClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-supplychain');
-        const client = new SupplyChainClient(config);
+        const client = new SupplyChainClient({ ...ambientClientDefaults(), region });
         return {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
@@ -194,7 +193,7 @@ export async function applyTypeTags(
     noun: type.noun,
     service: type.service,
     before,
-    open: () => type.open({ ...ambientClientDefaults(), region }, physicalId),
+    open: () => type.open(region, physicalId),
   });
 }
 
