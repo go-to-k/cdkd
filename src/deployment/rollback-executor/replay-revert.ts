@@ -322,7 +322,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
         (verifiable
           ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
-          : `${UNVERIFIED_COPY_REMEDY}.`)
+          : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
     );
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
