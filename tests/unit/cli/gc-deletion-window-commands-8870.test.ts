@@ -10,6 +10,10 @@ const h = vi.hoisted(() => ({
   calls: [] as string[],
   onMarkerRead: undefined as (() => void) | undefined,
   uploadedAt: new Date(0),
+  assetObjects: 1,
+  images: 0,
+  versionPages: 1,
+  onDelete: undefined as (() => void) | undefined,
 }));
 
 vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
@@ -38,11 +42,22 @@ const s3Send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<
   const name = cmd.constructor.name;
   h.calls.push(`s3:${name}`);
   if (name === 'ListObjectsV2Command') {
-    return { Contents: [{ Key: 'garbage.bin', Size: 1, LastModified: h.uploadedAt }] };
+    return {
+      Contents: Array.from({ length: h.assetObjects }, (_, i) => ({
+        Key: `garbage-${i}.bin`,
+        Size: 1,
+        LastModified: h.uploadedAt,
+      })),
+    };
   }
   if (name === 'ListObjectVersionsCommand') {
-    return { Versions: [{ Key: 'garbage.bin', VersionId: 'v1' }] };
+    const page = Number(cmd.input['KeyMarker'] ?? 0) + 1;
+    return {
+      Versions: [{ Key: `garbage-${page}.bin`, VersionId: 'v1' }],
+      ...(page < h.versionPages && { IsTruncated: true, NextKeyMarker: String(page) }),
+    };
   }
+  if (name === 'DeleteObjectsCommand') h.onDelete?.();
   return {};
 });
 
@@ -67,7 +82,13 @@ vi.mock('@aws-sdk/client-ecr', async (importOriginal) => {
     ECRClient: vi.fn(() => ({
       send: async (cmd: { constructor: { name: string } }) => {
         h.calls.push(`ecr:${cmd.constructor.name}`);
-        return { imageDetails: [] };
+        if (cmd.constructor.name === 'BatchDeleteImageCommand') h.onDelete?.();
+        return {
+          imageDetails: Array.from({ length: h.images }, (_, i) => ({
+            imageDigest: `sha256:${String(i).padStart(64, '0')}`,
+            imagePushedAt: new Date(0),
+          })),
+        };
       },
       destroy: vi.fn(),
     })),
@@ -145,6 +166,10 @@ beforeEach(() => {
   h.calls.length = 0;
   h.onMarkerRead = undefined;
   h.uploadedAt = new Date(0);
+  h.assetObjects = 1;
+  h.images = 0;
+  h.versionPages = 1;
+  h.onDelete = undefined;
   h.objects.set('cdkd-bootstrap/us-east-1.json', { body: MARKER_BODY, ver: 1 });
   h.objects.set(STATE, { body: JSON.stringify({ resources: {}, lastModified: 1 }), ver: 1 });
 });
@@ -228,5 +253,40 @@ describe('cdkd bootstrap --destroy re-lists after the confirmation (go-to-k/cdkd
       'marker:done:"running"',
     ]);
     expect(deletes().length).toBeGreaterThan(0);
+  });
+});
+
+describe('the deletion heartbeats between chunks (go-to-k/cdkd#8870)', () => {
+  const realNow = Date.now();
+  let offset = 0;
+  beforeEach(() => {
+    offset = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow + offset);
+    // Each delete call takes longer than the heartbeat interval.
+    h.onDelete = () => {
+      offset += 2 * 60 * 1000;
+    };
+  });
+  const beats = () => h.calls.filter((c) => c.startsWith('marker:running:"'));
+
+  it('gc renews running between S3 delete chunks', async () => {
+    h.assetObjects = 1001;
+    await runGc();
+    expect(beats()).toEqual(['marker:running:"running"']);
+  });
+
+  it('gc renews running between ECR delete chunks', async () => {
+    h.assetObjects = 0;
+    h.images = 101;
+    await runGc();
+    expect(beats()).toEqual(['marker:running:"running"']);
+  });
+
+  it('bootstrap --destroy renews running between version pages and before the repository', async () => {
+    h.versionPages = 2;
+    await runTeardown();
+    expect(beats()).toEqual(['marker:running:"running"', 'marker:running:"running"']);
+    const lastBeat = h.calls.lastIndexOf('marker:running:"running"');
+    expect(lastBeat).toBeLessThan(h.calls.indexOf('ecr:DeleteRepositoryCommand'));
   });
 });
