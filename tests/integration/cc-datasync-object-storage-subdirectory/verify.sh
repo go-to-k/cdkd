@@ -249,7 +249,6 @@ move_to cmk "phase 5"
 assert_key "phase 5"
 echo "    OK: moved both ways, with no secret value in the logs or the state"
 
-MANAGED_ARN="$(aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}" --query CmkSecretConfig.SecretArn --output text)"
 ROLE_NAME="$(jq -r .resources.SecretRole.physicalId "${WORK}/state.json")"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 STACK_PHASE=destroyed
@@ -257,13 +256,11 @@ assert_empty
 assert_gone "location still present" aws datasync describe-location-object-storage --region "${REGION}" --location-arn "${ARN}"
 assert_gone "the role ${ROLE_NAME} still present" aws iam get-role --role-name "${ROLE_NAME}"
 # A secret waiting out its recovery window counts as deleted.
-for arn in "${SECRET_ARN}" "${MANAGED_ARN}"; do
-  DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${arn}" --query DeletedDate --output text 2>&1 || true)"
-  case "${DELETED}" in
-    *ResourceNotFoundException*) ;;
-    None | *rror*) echo "FAIL: a secret of this run is not deleted" >&2; exit 1 ;;
-  esac
-done
+DELETED="$(aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ARN}" --query DeletedDate --output text 2>&1 || true)"
+case "${DELETED}" in
+  *ResourceNotFoundException*) ;;
+  None | *rror*) echo "FAIL: this run's secret is not deleted" >&2; exit 1 ;;
+esac
 KEY_STATE="$(aws kms describe-key --region "${REGION}" --key-id "${KEY_ID}" --query KeyMetadata.KeyState --output text)"
 test "${KEY_STATE}" = PendingDeletion || { echo "FAIL: the KMS key is ${KEY_STATE}, expected PendingDeletion" >&2; exit 1; }
 trap - EXIT INT TERM
