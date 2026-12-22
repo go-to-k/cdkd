@@ -48,11 +48,7 @@ import {
   takePreDeleteSnapshot,
 } from './delete-context.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import {
-  ACCESS_KEY_REFUSED_REASON,
-  isAccessKeySkipReason,
-  noteAccessKeyReleased,
-} from '../../stack-access-keys.js';
+import { ACCESS_KEY_REFUSED_SKIP_REASON, isAccessKeySkipReason } from '../../stack-access-keys.js';
 
 /** A failed or skipped delete of the old resource only warns: its replacement already exists. */
 export async function deleteReplacedAfterCreate(
@@ -132,7 +128,6 @@ export async function deleteReplacedAfterCreate(
     );
     return;
   }
-  if (isRetry) releaseRotatedHold(run, logicalId, currentResource);
   if (!isRetry) {
     deps.logger.info(
       safeMsg`  Deleting old ${logicalId} (${displayPhysicalId(oldResourceType, currentResource.physicalId)})...`
@@ -260,7 +255,7 @@ export async function deleteReplacedAfterCreate(
   // A user with a key this stack may not delete: tracked as an old copy; a refusal also exits 2.
   const keySkip = deleteSkipReason(deleteResult);
   if (isAccessKeySkipReason(keySkip)) {
-    if (keySkip === ACCESS_KEY_REFUSED_REASON) {
+    if (keySkip === ACCESS_KEY_REFUSED_SKIP_REASON) {
       run.replacedDeleteSkips.set(
         logicalId,
         `the replaced ${oldResourceType} (${displayPhysicalId(oldResourceType, currentResource.physicalId)}) was not deleted (${keySkip}) and stays recorded as an old copy`
@@ -485,28 +480,6 @@ function deferToCleanupPhase(
   return deleteNeedsThisRunsNoEchoValues(oldResource, context.noEchoDeleteValues);
 }
 
-/** A retry runs only after the deploy succeeded, when every template reader has the new key. */
-function releaseRotatedHold(
-  run: ReplacementRunState,
-  logicalId: string,
-  oldResource: ResourceState
-): void {
-  const recorded = run.supersededEntries.get(logicalId);
-  if (
-    oldResource.heldForCredentialReaders === undefined &&
-    recorded?.heldForCredentialReaders === undefined
-  ) {
-    return;
-  }
-  noteAccessKeyReleased(oldResource.resourceType, oldResource.physicalId);
-  if (recorded === undefined || run.supersededHost === undefined) return;
-  const { heldForCredentialReaders: _row, ...row } = recorded;
-  const { heldForCredentialReaders: _record, ...state } = recorded.state;
-  const released: SupersededResourceRecord = { ...row, state };
-  addSuperseded(run.supersededHost, released);
-  run.supersededEntries.set(logicalId, released);
-}
-
 function oldIdHeldByAnotherRecord(
   deps: ReplacementDeps,
   logicalId: string,
@@ -547,9 +520,6 @@ export function recordSupersededForDeferral(
     logicalId,
     supersededAt: Date.now(),
     state: oldResource,
-    ...(oldResource.heldForCredentialReaders !== undefined && {
-      heldForCredentialReaders: oldResource.heldForCredentialReaders,
-    }),
     ...(context.updateReplacePolicy !== undefined && {
       updateReplacePolicy: context.updateReplacePolicy,
     }),

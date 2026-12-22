@@ -379,7 +379,7 @@ export function credentialReadSites(
         for (const [producer, attribute] of subPlaceholderReads(operand)) {
           add(producer, attribute, path);
         }
-        if (Array.isArray(operand)) walk(operand[1], path, false);
+        if (Array.isArray(operand)) walkSubVariables(operand[1], (v) => walk(v, path, false));
         return;
       }
       if (name === 'Ref' || name.startsWith('Fn::')) {
@@ -443,6 +443,13 @@ function getAttOperand(
     if (typeof bound === 'string') return { producer: operand[0], attribute: bound };
   }
   return { producer: operand[0], attribute: undefined };
+}
+
+/** The resolver resolves each variable-map value on its own: a key named `Ref` is a variable. */
+function walkSubVariables(variables: unknown, walk: (value: unknown) => void): void {
+  if (variables === null || typeof variables !== 'object') return;
+  if (Array.isArray(variables)) walk(variables);
+  else for (const value of Object.values(variables)) walk(value);
 }
 
 function subPlaceholderReads(operand: unknown): Array<[string, string]> {
@@ -592,7 +599,7 @@ function nestedOutputReadNodes(
             out.push({ 'Fn::GetAtt': [target, attribute] });
           }
         }
-        if (variables !== null && typeof variables === 'object') walk(variables);
+        walkSubVariables(variables, walk);
         return;
       }
       if (name === 'Fn::GetAtt') {

@@ -12,7 +12,7 @@ The S3 state record is the user contract: **migration must be transparent** — 
 
 ```typescript
 interface StackState {
-  version: 1 | 2 | ... | 19; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`, 19 only with `heldForCredentialReaders` (a superseded entry) or `heldAccessKeys`
+  version: 1 | 2 | ... | 19; // each bump is its fields' `vN+`; 17 only with `noEchoValueMacs`, 18 only with `versionsSent`, 19 only with `heldForCredentialReaders` (a superseded entry)
   minReaderVersion?: StateSchemaVersion; // no bump (#6440): absent = version; bump rule: state-schema-internals
   stackName: string;
   region?: string; // required on v2+ (the S3 key); on READ the KEY wins and a disagreeing body warns
@@ -38,7 +38,6 @@ interface StackState {
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it, never a failure save; `cdkd rollback` keeps only their proven orphans (#7524)
-  heldAccessKeys?: HeldAccessKey[]; // v19: current keys `--orphan` kept for readers; a load marks the record, a save lifts marks back, an entry whose key no record holds is dropped (`src/state/held-access-keys.ts`); carried by `stackInstanceIdCarriedFrom` (#8841)
   lastModified: number;
 }
 

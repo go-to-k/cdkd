@@ -3,7 +3,11 @@ import { holdStartedRotations } from './rollback-executor/started-credential-rea
  * A child's journal segments match the parent's by runId, not position: a self-rolled-back child
  * leaves segments the parent never reverts.
  */
-import { recordStackAccessKeys, withStackAccessKeys } from './stack-access-keys.js';
+import {
+  noteJournaledAccessKeyCreates,
+  recordStackAccessKeys,
+  withStackAccessKeys,
+} from './stack-access-keys.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { withPrintingSecrets } from './resource-secrets-scope.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -656,6 +660,7 @@ async function revertNestedChildScoped(args: {
       segments.flatMap((segment) => segment.operations ?? []),
       true
     );
+    noteJournaledAccessKeyCreates(segments.flatMap((segment) => segment.operations ?? []));
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();

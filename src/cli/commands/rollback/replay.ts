@@ -1,5 +1,9 @@
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import {
+  letGoOrphanTargets,
+  refuseOrphanedHeldRotations,
+} from '../../../deployment/rollback-executor/orphan-targets.js';
+import {
   recordsToReplay,
   supersededAfterRollback,
   holdsSupersededResources,
@@ -7,6 +11,7 @@ import {
   withoutSuperseded,
 } from '../../../deployment/superseded-resources.js';
 import {
+  noteJournaledAccessKeyCreates,
   recordStackAccessKeys,
   withStackAccessKeys,
 } from '../../../deployment/stack-access-keys.js';
@@ -196,6 +201,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const stackInstanceId = stackInstanceIdOf(stateData?.state, displayStackName(stackName));
     let journal = await setup.stateBackend.loadRollbackJournal(stackName, region);
     if (interrupted) throw interruptedError();
+    // Before the first write: resolving pending Cloud Control requests rewrites the journal.
+    if (journal) refuseOrphanedHeldRotations(journal.segments, new Set(options.orphan ?? []));
     if (
       await resolvePendingCloudControlRequests({
         journal: setup.stateBackend,
@@ -525,6 +532,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const orphaned = orphanReaders(journal.segments, stateResources, orphanLogicalIds);
     // Before any pass of any segment, the failed-op passes included.
     holdStartedRotations(journal.segments.flatMap((segment) => segment.operations ?? []));
+    noteJournaledAccessKeyCreates(journal.segments.flatMap((segment) => segment.operations ?? []));
+    letGoOrphanTargets(journal.segments, orphanLogicalIds, stateResources);
     try {
       while (journal.segments.length > 0) {
         if (interrupted) break;

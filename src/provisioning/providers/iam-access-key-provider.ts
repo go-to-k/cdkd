@@ -615,25 +615,54 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     return result;
   }
 
-  /** GetAccessKeyLastUsed answers AccessDenied, not NoSuchEntity, for an unknown key id. */
+  /**
+   * Present only where a full listing of its user holds it. Absent from the recorded user's listing
+   * is gone only when no user owns the id either: the user may have been renamed.
+   */
   private async findAccessKey(
     accessKeyId: string,
     recordedUserName?: string
   ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
-    let userName = recordedUserName;
-    if (userName === undefined) {
-      try {
-        const lastUsed = await this.iamClient.send(
-          new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
-        );
-        userName = lastUsed.UserName;
-      } catch (err) {
-        if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
-        throw err;
-      }
-      if (!userName) return undefined;
+    if (recordedUserName !== undefined) {
+      const listed = await this.listUserForKey(recordedUserName, accessKeyId);
+      if (listed !== RESOURCE_NOT_FOUND) return listed;
     }
+    const owner = await this.ownerById(accessKeyId, recordedUserName !== undefined);
+    if (owner === RESOURCE_NOT_FOUND || owner === undefined) return owner;
+    if (recordedUserName === undefined) return this.listUserForKey(owner, accessKeyId);
+    // Two reads disagree (the recorded user lacks it, the id names an owner): unknown, never gone.
+    if (owner.toLowerCase() === recordedUserName.toLowerCase()) return undefined;
+    const listed = await this.listUserForKey(owner, accessKeyId);
+    return listed === RESOURCE_NOT_FOUND ? undefined : listed;
+  }
 
+  /**
+   * GetAccessKeyLastUsed answers AccessDenied for a deleted key id: no owner only beside a full
+   * listing without the key, never alone.
+   */
+  private async ownerById(
+    accessKeyId: string,
+    listedAbsent: boolean
+  ): Promise<string | ResourceNotFound | undefined> {
+    try {
+      const lastUsed = await this.iamClient.send(
+        new GetAccessKeyLastUsedCommand({ AccessKeyId: accessKeyId })
+      );
+      return lastUsed.UserName ? lastUsed.UserName : undefined;
+    } catch (err) {
+      if (err instanceof NoSuchEntityException) return RESOURCE_NOT_FOUND;
+      const name = (err as { name?: unknown } | null)?.name;
+      if (listedAbsent && (name === 'AccessDenied' || name === 'AccessDeniedException')) {
+        return RESOURCE_NOT_FOUND;
+      }
+      throw err;
+    }
+  }
+
+  private async listUserForKey(
+    userName: string,
+    accessKeyId: string
+  ): Promise<{ userName: string; status: string | undefined } | ResourceNotFound | undefined> {
     let marker: string | undefined;
     let firstPage = true;
     do {
@@ -691,7 +720,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
     if (!input.knownPhysicalId) return null;
     const found = await this.findAccessKey(input.knownPhysicalId, recordedOwner(input.properties));
-    if (found === RESOURCE_NOT_FOUND) return null;
+    if (found === RESOURCE_NOT_FOUND || found === undefined) return null;
     return {
       physicalId: input.knownPhysicalId,
       attributes: { Id: input.knownPhysicalId },
@@ -699,7 +728,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   }
 }
 
-/** IAM user names are 1-64 of [\w+=,.@-]; anything else (a redaction, an intrinsic) names no user. */
+/** IAM user names are 1-64 of [\w+=,.@-]; a redaction or an intrinsic names no user. */
 function recordedOwner(properties: Record<string, unknown> | undefined): string | undefined {
   const userName = properties?.['UserName'];
   return typeof userName === 'string' && /^[\w+=,.@-]{1,64}$/.test(userName) ? userName : undefined;

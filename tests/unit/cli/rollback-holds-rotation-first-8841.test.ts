@@ -92,6 +92,14 @@ const rotation = {
     provisionedBy: 'sdk',
   },
 };
+const keyCreate = {
+  logicalId: 'Key',
+  changeType: 'CREATE',
+  resourceType: KEY,
+  physicalId: 'AKIANEWEXAMPLE',
+  properties: { UserName: 'u' },
+  provisionedBy: 'sdk',
+};
 const userCreate = {
   logicalId: 'User',
   changeType: 'CREATE',
@@ -101,7 +109,11 @@ const userCreate = {
   provisionedBy: 'sdk',
 };
 
-function install(segments: Record<string, unknown>[]): void {
+function install(
+  segments: Record<string, unknown>[],
+  keyDeps = true,
+  keyPolicy?: string
+): { saveState: ReturnType<typeof vi.fn> } {
   const record: StackState = {
     version: 19,
     stackName: STACK,
@@ -112,7 +124,8 @@ function install(segments: Record<string, unknown>[]): void {
         resourceType: KEY,
         properties: { UserName: 'u' },
         provisionedBy: 'sdk',
-        dependencies: ['User'],
+        ...(keyDeps && { dependencies: ['User'] }),
+        ...(keyPolicy !== undefined && { deletionPolicy: keyPolicy }),
       },
       User: { physicalId: 'u', resourceType: USER, properties: { UserName: 'u' }, provisionedBy: 'sdk' },
     } as StackState['resources'],
@@ -151,18 +164,24 @@ function install(segments: Record<string, unknown>[]): void {
     exportIndexStore: {},
     dispose: vi.fn(),
   });
+  return backend;
 }
 
 describe('cdkd rollback holds a started rotation before its first destructive step (go-to-k/cdkd#8841)', () => {
   let strippableAtUserDelete: boolean[];
+  let failedKeyStrippable: boolean[];
 
   beforeEach(() => {
     vi.clearAllMocks();
     strippableAtUserDelete = [];
+    failedKeyStrippable = [];
     provider.update.mockResolvedValue({ physicalId: 'x', wasReplaced: false });
     provider.create.mockResolvedValue({ physicalId: 'x' });
     provider.delete.mockImplementation(async (_l: string, _id: string, type: string) => {
-      if (type === USER) strippableAtUserDelete.push(strippableAccessKey('AKIANEWEXAMPLE'));
+      if (type === USER) {
+        strippableAtUserDelete.push(strippableAccessKey('AKIANEWEXAMPLE'));
+        failedKeyStrippable.push(strippableAccessKey('AKIAFAILEDEXAMPLE'));
+      }
       return undefined;
     });
   });
@@ -176,5 +195,63 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     );
     expect(strippableAtUserDelete.length).toBeGreaterThan(0);
     expect(strippableAtUserDelete.every((strippable) => !strippable)).toBe(true);
+  });
+
+  it.each([
+    ['user first, one segment', [{ operations: [userCreate, keyCreate] }]],
+    ['key first, one segment', [{ operations: [keyCreate, userCreate] }]],
+    ['user in the newer segment', [{ operations: [keyCreate] }, { operations: [userCreate] }]],
+    ['user in the older segment', [{ operations: [userCreate] }, { operations: [keyCreate] }]],
+  ])('an --orphan created key is let go before any step reaches its user: %s', async (_l, segments) => {
+    install(segments as Record<string, unknown>[], false);
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
+      () => undefined
+    );
+    expect(strippableAtUserDelete.length).toBeGreaterThan(0);
+    expect(strippableAtUserDelete.every((strippable) => !strippable)).toBe(true);
+    expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIANEWEXAMPLE')).toBe(false);
+  });
+
+  it('an --orphan key only its state record names is let go too', async () => {
+    install([{ operations: [userCreate] }], false);
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
+      () => undefined
+    );
+    expect(strippableAtUserDelete).toEqual([false]);
+  });
+
+  it.each([
+    ['a completed CREATE whose record no save reached', 'operations'],
+    ['a failed CREATE', 'failedOperations'],
+  ])('an --orphan key the journal alone names is let go: %s', async (_l, list) => {
+    const unsaved = { ...keyCreate, physicalId: 'AKIAFAILEDEXAMPLE' };
+    install(
+      [list === 'operations' ? { operations: [userCreate, unsaved] } : { operations: [userCreate], failedOperations: [unsaved] }],
+      false
+    );
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never).catch(
+      () => undefined
+    );
+    expect(failedKeyStrippable.length).toBeGreaterThan(0);
+    expect(failedKeyStrippable.every((strippable) => !strippable)).toBe(true);
+  });
+
+  it('a journaled key CREATE under RetainExceptOnCreate is the rollback own to strip', async () => {
+    install([{ operations: [userCreate, keyCreate] }], false, 'RetainExceptOnCreate');
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as never).catch(
+      () => undefined
+    );
+    expect(strippableAtUserDelete).toEqual([true]);
+  });
+
+  it('--orphan of a rotation a reader may hold refuses before any write or AWS call', async () => {
+    const backend = install([{ operations: [rotation] }]);
+    await expect(
+      rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION, orphan: ['Key'] } as never)
+    ).rejects.toMatchObject({ code: 'ORPHAN_HELD_ROTATION' });
+    expect(backend.saveState).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.update).not.toHaveBeenCalled();
   });
 });

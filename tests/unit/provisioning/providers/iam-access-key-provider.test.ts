@@ -417,12 +417,47 @@ describe('IAMAccessKeyProvider', () => {
           IsTruncated: true,
           Marker: 'page2',
         })
-        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
+        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
       await expect(
         provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
       ).resolves.toBe(RESOURCE_NOT_FOUND);
-      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+      // No owner by id either (IAM's AccessDenied for a deleted key id).
+      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(1);
       expect(callsOf(ListAccessKeysCommand).map((c) => c['UserName'])).toEqual(['ci-user', 'ci-user']);
+    });
+
+    it.each([
+      ['renamed', { UserName: 'renamed-user' }, { UserName: 'renamed-user', Status: 'Active' }],
+      ['the same user (two reads disagree)', { UserName: 'CI-USER' }, undefined],
+      ['no owner name', {}, undefined],
+    ])('a key absent from the recorded user that the id names under %s is never gone', async (_l, owner, read) => {
+      mockSend
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
+        .mockResolvedValueOnce(owner)
+        .mockResolvedValueOnce({ AccessKeyMetadata: [{ AccessKeyId: KEY_ID, Status: 'Active' }], IsTruncated: false });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toEqual(read);
+    });
+
+    it('a renamed owner whose listing lacks the key is unknown, never gone', async () => {
+      mockSend
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
+        .mockResolvedValueOnce({ UserName: 'renamed-user' })
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).resolves.toBeUndefined();
+    });
+
+    it('a throttled owner read after a listing miss is never gone', async () => {
+      mockSend
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
+        .mockRejectedValueOnce(Object.assign(new Error('slow'), { name: 'Throttling' }));
+      await expect(
+        provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
+      ).rejects.toThrow('slow');
     });
 
     it('reads a present key off the recorded user', async () => {
@@ -436,7 +471,7 @@ describe('IAMAccessKeyProvider', () => {
     });
 
     it('treats the recorded user missing on the first page as gone', async () => {
-      mockSend.mockRejectedValueOnce(notFound());
+      mockSend.mockRejectedValueOnce(notFound()).mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
       await expect(
         provider.readCurrentState(KEY_ID, 'CiKey', TYPE, { UserName: 'ci-user' })
       ).resolves.toBe(RESOURCE_NOT_FOUND);
@@ -498,9 +533,20 @@ describe('IAMAccessKeyProvider', () => {
         provisionedBy: 'sdk' as const,
         properties: { UserName: 'ci-user' },
       };
-      mockSend.mockResolvedValue({ AccessKeyMetadata: [], IsTruncated: false });
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (command instanceof GetAccessKeyLastUsedCommand) throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        return { AccessKeyMetadata: [], IsTruncated: false };
+      });
       await expect(resourceGone(held, { providerRegistry: registry })).resolves.toBe(true);
-      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+      mockSend.mockReset();
+      // The recorded user was renamed: the key lives on under the new name.
+      mockSend.mockImplementation(async (command: { input?: Record<string, unknown> }) => {
+        if (command instanceof GetAccessKeyLastUsedCommand) return { UserName: 'renamed-user' };
+        return command.input?.['UserName'] === 'renamed-user'
+          ? { AccessKeyMetadata: [{ AccessKeyId: KEY_ID }], IsTruncated: false }
+          : { AccessKeyMetadata: [], IsTruncated: false };
+      });
+      await expect(resourceGone(held, { providerRegistry: registry })).resolves.toBe(false);
       mockSend.mockReset();
       mockSend.mockRejectedValue(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
       await expect(
@@ -518,11 +564,19 @@ describe('IAMAccessKeyProvider', () => {
 
   describe('import', () => {
     it('returns null for an override absent from the recorded user listing', async () => {
-      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false });
+      mockSend
+        .mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: false })
+        .mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'AccessDenied' }));
       await expect(
         provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: { UserName: 'ci-user' }, knownPhysicalId: KEY_ID })
       ).resolves.toBeNull();
-      expect(callsOf(GetAccessKeyLastUsedCommand)).toHaveLength(0);
+    });
+
+    it('returns null when presence is unconfirmed (a truncated listing without a marker)', async () => {
+      mockSend.mockResolvedValueOnce({ AccessKeyMetadata: [], IsTruncated: true });
+      await expect(
+        provider.import({ logicalId: 'CiKey', resourceType: TYPE, stackName: 'S', region: 'us-east-1', properties: { UserName: 'ci-user' }, knownPhysicalId: KEY_ID })
+      ).resolves.toBeNull();
     });
 
 

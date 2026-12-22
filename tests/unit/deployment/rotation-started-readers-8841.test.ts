@@ -10,9 +10,12 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
-import { applyHeldAccessKeys, liftHeldAccessKeys } from '../../../src/state/held-access-keys.js';
 import {
-  ACCESS_KEY_HELD_REASON,
+  ORPHAN_HELD_ROTATION,
+  refuseOrphanedHeldRotations,
+} from '../../../src/deployment/rollback-executor/orphan-targets.js';
+import {
+  ACCESS_KEY_HELD_SKIP_REASON,
   accessKeyDeleteRefusal,
   noteOwnAccessKey,
   recordStackAccessKeys,
@@ -256,9 +259,9 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       keyChange?: 'CREATE' | 'DELETE';
       held?: boolean;
       failPlan?: boolean;
-      keyMarked?: boolean;
       keyRetainOnReplace?: boolean;
       keyDeletionRetain?: boolean;
+      keyDeletionPolicy?: string;
       recreate?: boolean;
       /** The Key row changes Type to a name-adopting type, named. */
       keyTypeTo?: string;
@@ -268,22 +271,15 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     const prior = priorOf(readers);
     if (opts.keyChange === 'CREATE') delete prior['Key'];
     if (opts.keyRetainOnReplace) prior['Key']!.updateReplacePolicy = 'Retain';
+    if (opts.keyDeletionRetain) prior['Key']!.deletionPolicy = 'Retain';
+    if (opts.keyDeletionPolicy) prior['Key']!.deletionPolicy = opts.keyDeletionPolicy as never;
     const loaded = {
-        version: opts.keyMarked ? 19 : 18,
+        version: 18,
         stackName: STACK,
         region: 'us-east-1',
         resources: structuredClone(prior),
         outputs: {},
         lastModified: Date.now(),
-        ...(opts.keyMarked && {
-          heldAccessKeys: [
-            {
-              logicalId: 'Key',
-              physicalId: prior['Key']!.physicalId,
-              heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] },
-            },
-          ],
-        }),
         ...(opts.held && {
           supersededResources: [
             {
@@ -300,8 +296,6 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
           ],
         }),
       } as StackState;
-    // What the real backend's load does.
-    applyHeldAccessKeys(loaded);
     backend['getState']!.mockResolvedValue({ state: loaded, etag: 'etag-old' });
     const keyChange: ResourceChange =
       opts.keyChange === 'DELETE'
@@ -422,6 +416,7 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
             Properties: opts.keyTypeTo !== undefined ? { QueueName: 'renamed-queue' } : rotate ? ROTATED : KEY_PROPS,
             ...(opts.keyRetainOnReplace && { UpdateReplacePolicy: 'Retain' }),
             ...(opts.keyDeletionRetain && { DeletionPolicy: 'Retain' }),
+            ...(opts.keyDeletionPolicy && { DeletionPolicy: opts.keyDeletionPolicy }),
           },
         }),
         ...Object.fromEntries(
@@ -725,66 +720,28 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(provider.readCurrentState.mock.calls.some((c) => c[0] === 'AKIAHELDEXAMPLE')).toBe(false);
     });
 
-    it('an in-place update of a current key marked held keeps the mark', async () => {
-      expect(await deploy([], { rotate: false, keyMarked: true })).toBeUndefined();
-      const persisted = liftHeldAccessKeys(saves.at(-1)!);
-      expect(persisted.heldAccessKeys).toEqual([
-        { logicalId: 'Key', physicalId: 'AKIAOLDEXAMPLE', heldForCredentialReaders: { holders: [{ logicalId: 'Param' }] } },
-      ]);
-      expect(persisted.resources['Key']?.heldForCredentialReaders).toBeUndefined();
-    });
-
     // The real key provider asks the scope before deleting (stack-access-keys-8841.test.ts).
     const keyDeleteAsksScope = (): void => {
       provider.delete.mockImplementation((_l: string, id: string) =>
         Promise.resolve(
           accessKeyDeleteRefusal(id, 'u') === undefined
             ? undefined
-            : { outcome: 'skipped', reason: ACCESS_KEY_HELD_REASON }
+            : { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON }
         )
       );
     };
-    const oldKeyRow = () =>
-      saves.at(-1)?.supersededResources?.find((e) => e.state.physicalId === 'AKIAOLDEXAMPLE');
 
-    it('a successful rotation of a current key marked held releases it: the old copy is deleted', async () => {
+    it('a rotation under DeletionPolicy: Retain and UpdateReplacePolicy: Delete deletes its old key', async () => {
       keyDeleteAsksScope();
-      expect(await deploy([], { keyMarked: true })).toBeUndefined();
+      expect(await deploy([], { keyDeletionRetain: true })).toBeUndefined();
       expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(true);
       await expect(provider.delete.mock.results.at(-1)?.value).resolves.toBeUndefined();
-      expect(oldKeyRow()).toBeUndefined();
-      expect(JSON.stringify(liftHeldAccessKeys(saves.at(-1)!))).not.toContain('heldForCredentialReaders');
     });
 
-    it('a successful rotation whose old-copy delete fails leaves an ordinary old copy', async () => {
-      provider.delete.mockRejectedValue(new Error('Throttling: Rate exceeded'));
-      expect(await deploy([], { keyMarked: true })).toBeUndefined();
-      expect(oldKeyRow()).toBeDefined();
-      expect(oldKeyRow()?.heldForCredentialReaders).toBeUndefined();
-      expect(oldKeyRow()?.state.heldForCredentialReaders).toBeUndefined();
-    });
-
-    it('a successful deploy removing a current key marked held deletes it', async () => {
+    it('a rotation under UpdateReplacePolicy: Retain keeps its old key', async () => {
       keyDeleteAsksScope();
-      expect(await deploy([], { keyMarked: true, keyChange: 'DELETE' })).toBeUndefined();
-      expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(true);
-      await expect(provider.delete.mock.results.at(-1)?.value).resolves.toBeUndefined();
-      expect(saves.at(-1)?.resources['Key']).toBeUndefined();
-      expect(liftHeldAccessKeys(saves.at(-1)!).heldAccessKeys).toBeUndefined();
-    });
-
-    it('a failed rotation of a current key marked held keeps the old copy held', async () => {
-      keyDeleteAsksScope();
-      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
-      let strippableDuringDeploy: boolean | undefined;
-      provider.update.mockImplementation((...args: unknown[]) => {
-        if (args[0] === 'Param') strippableDuringDeploy = strippableAccessKey('AKIAOLDEXAMPLE');
-        return update(...args);
-      });
-      expect(await deploy(['Param'], { keyMarked: true, noRollback: true })).toBeDefined();
+      expect(await deploy([], { keyRetainOnReplace: true })).toBeUndefined();
       expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAOLDEXAMPLE')).toBe(false);
-      expect(oldKeyRow()?.heldForCredentialReaders?.holders).toEqual([{ logicalId: 'Param' }]);
-      expect(strippableDuringDeploy).toBe(false);
     });
 
     it('warns nothing without a kept key', async () => {
@@ -858,6 +815,19 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expect(seen.value).toBe(false);
     });
 
+    it('an in-place update under RetainExceptOnCreate creates no key: it stays kept', async () => {
+      const seen = { value: undefined as boolean | undefined };
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((...args: unknown[]) => {
+        if (args[0] === 'Plain') seen.value = strippableAccessKey('AKIAOLDEXAMPLE');
+        return update(...args);
+      });
+      expect(
+        await deploy(['Plain'], { rotate: false, keyDeletionPolicy: 'RetainExceptOnCreate' })
+      ).toBeUndefined();
+      expect(seen.value).toBe(false);
+    });
+
     it('without the policy the old key stays the stack own until its delete', async () => {
       const seen = strippableAfterReplacement();
       expect(await deploy(['Plain'])).toBeUndefined();
@@ -871,17 +841,16 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expectKept((await replay(ops, state, failed)).supersededResources, ['Param']);
     });
 
-    it('--orphan leaves the new key current and marks it held, in schema 19', async () => {
-      const { ops, failed, state } = await journaled(['Param']);
-      expect(state['Key']?.physicalId).toBe('AKIANEWEXAMPLE');
-      await replayRollback(ops, state, STACK, replayCtx(), {
-        failedOperations: failed,
-        orphanLogicalIds: new Set(['Key']),
-      });
-      expect(deletedNewKey()).toBe(false);
-      expect(state['Key']?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
-      const saved = JSON.parse(JSON.stringify({ resources: state })) as StackState;
-      expect(stateSchemaVersionFor(saved)).toBe(19);
+    it('--orphan of a rotation a reader may hold is refused before anything runs', async () => {
+      const { ops } = await journaled(['Param']);
+      expect(() => refuseOrphanedHeldRotations([{ operations: ops }], new Set(['Key']))).toThrow(
+        expect.objectContaining({ code: ORPHAN_HELD_ROTATION })
+      );
+      expect(() => refuseOrphanedHeldRotations([{ operations: ops }], new Set(['Param']))).not.toThrow();
+      const unread = [{ ...ops[0]!, readersPresent: true, readerStarted: false, startedReaders: undefined }];
+      expect(() => refuseOrphanedHeldRotations([{ operations: unread }], new Set(['Key']))).not.toThrow();
+      const unknown = [{ ...ops[0]!, readerStarted: undefined, startedReaders: undefined }];
+      expect(() => refuseOrphanedHeldRotations([{ operations: unknown }], new Set(['Key']))).toThrow();
     });
 
     it.each([
@@ -950,6 +919,47 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
         await replayFailedOperations([failedCreate], {}, STACK, replayCtx());
         expect(provider.delete.mock.calls.some((c) => c[1] === 'AKIAFAILEDCREATE1')).toBe(false);
         expect(strippableAccessKey('AKIAFAILEDCREATE1')).toBe(false);
+      });
+    });
+
+    describe('a failed key CREATE no record holds', () => {
+      const orphan = (): FailedOperation => ({
+        logicalId: 'Key',
+        changeType: 'CREATE',
+        resourceType: 'AWS::IAM::AccessKey',
+        provisionedBy: 'sdk',
+        physicalId: 'AKIAFAILEDCREATE1',
+        physicalIdRecoveredFromError: true,
+        attemptedProperties: { UserName: 'u' },
+      });
+      const deletedOrphan = async (extra: Partial<RollbackExecutorContext>, op = orphan()) => {
+        provider.delete.mockImplementation((_l: string, id: string) =>
+          Promise.resolve(
+            accessKeyDeleteRefusal(id, 'u') === undefined
+              ? undefined
+              : { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON }
+          )
+        );
+        return withStackAccessKeys(false, async () => {
+          await replayFailedOperations([op], {}, STACK, replayCtx(extra)).catch(() => undefined);
+          const call = provider.delete.mock.calls.findIndex((c) => c[1] === 'AKIAFAILEDCREATE1');
+          return call >= 0 && (await provider.delete.mock.results[call]!.value) === undefined;
+        });
+      };
+
+      it.each([
+        ['the automatic rollback, from its own provider report', { liveRecordsInMemory: true as const }],
+        ['cdkd rollback, after the identity check', { foreignHolder: async () => undefined }],
+        ['the destroy journal cleanup, proven up front', 'proven'],
+      ] as const)('is deleted by %s', async (_l, extra) => {
+        const op = orphan();
+        const ctx = extra === 'proven' ? { orphanDeleteProven: new Set([op]) } : extra;
+        expect(await deletedOrphan(ctx, op)).toBe(true);
+      });
+
+      it('is not deleted unproven', async () => {
+        expect(await deletedOrphan({})).toBe(false);
+        expect(await deletedOrphan({ foreignHolder: async () => ({ kind: 'held', by: 'Other' }) })).toBe(false);
       });
     });
 

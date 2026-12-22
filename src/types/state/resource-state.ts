@@ -1,4 +1,3 @@
-import type { HeldCredentialReaders } from './stack-state.js';
 import type { ReferenceProvenance } from './stack-state.js';
 
 export interface ResourceState {
@@ -86,12 +85,6 @@ export interface ResourceState {
   deletionPolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
 
   updateReplacePolicy?: 'Delete' | 'Retain' | 'Snapshot' | 'RetainExceptOnCreate' | undefined;
-
-  /**
-   * In memory only: a current access key `--orphan` left while a reader may hold it. Persisted in
-   * `StackState.heldAccessKeys`; never written on the record.
-   */
-  heldForCredentialReaders?: HeldCredentialReaders | undefined;
 
   /** Absent means `sdk` (pre-v7). `cc-api` is sticky by default. */
   provisionedBy?: 'sdk' | 'cc-api' | undefined;

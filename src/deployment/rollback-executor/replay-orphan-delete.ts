@@ -1,5 +1,4 @@
-import { startedCredentialReaders } from './started-credential-readers.js';
-import { noteAccessKeyLetGo, noteHeldAccessKey } from '../stack-access-keys.js';
+import { noteAccessKeyLetGo } from '../stack-access-keys.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import {
   noteRolledBackCreate,
@@ -66,13 +65,6 @@ export async function replayOrphanFlag(s: ReplayOpScope): Promise<void> {
     });
   } else {
     logger.info(`  Rollback: Leaving ${safe(op.logicalId)} at its new state (--orphan)`);
-    // The new key stays current: persist the hold so no later process deletes it.
-    const kept = stateResources[op.logicalId];
-    const readers = startedCredentialReaders(op, false);
-    if (readers.length > 0 && kept !== undefined && kept.physicalId === op.physicalId) {
-      kept.heldForCredentialReaders = { holders: readers.map((logicalId) => ({ logicalId })) };
-      noteHeldAccessKey(op.physicalId);
-    }
   }
   return;
 }

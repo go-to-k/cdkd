@@ -436,8 +436,13 @@ export async function provisionCreateUpdateNode(
       }),
   };
   completedOperations.push(completedOp);
-  // Any route's new key (Cloud Control's included) is the stack's own for a later user delete.
-  if (change.resourceType === 'AWS::IAM::AccessKey' && typeof completedOp.physicalId === 'string')
+  // Any route's new key (Cloud Control's included) is one this attempt created; an update keeping
+  // its id created nothing, so RetainExceptOnCreate still keeps it.
+  if (
+    change.resourceType === 'AWS::IAM::AccessKey' &&
+    typeof completedOp.physicalId === 'string' &&
+    completedOp.physicalId !== previousState?.physicalId
+  )
     noteOwnAccessKey(completedOp.physicalId);
   // A rotation's rollback keeps the new copy when any later op of a reader started.
   const evaluation = { conditions, parameters: parameterValues };

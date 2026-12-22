@@ -12,8 +12,8 @@ import type { DeploymentApprovalRequest } from '../../../src/deployment/deploy-e
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import {
-  ACCESS_KEY_HELD_REASON,
-  ACCESS_KEY_REFUSED_REASON,
+  ACCESS_KEY_HELD_SKIP_REASON,
+  ACCESS_KEY_REFUSED_SKIP_REASON,
 } from '../../../src/deployment/stack-access-keys.js';
 import {
   NestedCleanupQueue,
@@ -279,7 +279,7 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
     });
 
     it("counts a refused old copy its queued pass skipped as the root's skip", async () => {
-      del.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_REFUSED_REASON });
+      del.mockResolvedValue({ outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON });
       const queue = new NestedCleanupQueue();
       await withNestedCleanupQueue(queue, () => makeEngine(false, nested).deploy(STACK_NAME, template));
       const outcome = await queue.runAll({ interrupted: () => false }, {
@@ -316,8 +316,8 @@ describe('an unchanged deploy retries a recorded superseded delete (#5111)', () 
 
   // A refused old copy is an unaddressed delete (exit 2); the intended hold is not.
   it.each([
-    ['refused', ACCESS_KEY_REFUSED_REASON, 1],
-    ['held', ACCESS_KEY_HELD_REASON, 0],
+    ['refused', ACCESS_KEY_REFUSED_SKIP_REASON, 1],
+    ['held', ACCESS_KEY_HELD_SKIP_REASON, 0],
   ])('counts an access-key %s skip of the old copy as skipped: %s', async (_l, reason, skipped) => {
     for (const changed of [false, true]) {
       del.mockReset().mockResolvedValue({ outcome: 'skipped', reason });

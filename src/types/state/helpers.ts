@@ -93,7 +93,6 @@ export function stackInstanceIdCarriedFrom(
         | 'nestedStackTags'
         | 'signalReceiverStackId'
         | 'supersededJournalSegments'
-        | 'heldAccessKeys'
       >
     | null
     | undefined
@@ -109,7 +108,6 @@ export function stackInstanceIdCarriedFrom(
   | 'nestedStackTags'
   | 'signalReceiverStackId'
   | 'supersededJournalSegments'
-  | 'heldAccessKeys'
 > {
   return {
     ...(previous?.stackInstanceId !== undefined && { stackInstanceId: previous.stackInstanceId }),
@@ -134,7 +132,6 @@ export function stackInstanceIdCarriedFrom(
     ...(previous?.supersededJournalSegments !== undefined && {
       supersededJournalSegments: previous.supersededJournalSegments,
     }),
-    ...(previous?.heldAccessKeys !== undefined && { heldAccessKeys: previous.heldAccessKeys }),
   };
 }
 

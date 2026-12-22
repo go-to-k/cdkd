@@ -1,5 +1,10 @@
 import type { ResourceDeleteResult } from '../types/resource.js';
-import { accessKeyDeleteRefusal, userAccessKeysRefusal } from '../deployment/stack-access-keys.js';
+import {
+  ACCESS_KEY_HELD_SKIP_REASON,
+  ACCESS_KEY_REFUSED_SKIP_REASON,
+  accessKeyDeleteRefusal,
+  userAccessKeysRefusal,
+} from '../deployment/stack-access-keys.js';
 
 /** Skips deleting an access key the operating stack may not delete (kept, or no stack scope). */
 export function heldAccessKeyDeleteSkip(
@@ -12,7 +17,9 @@ export function heldAccessKeyDeleteSkip(
   const refusal = accessKeyDeleteRefusal(physicalId, properties?.['UserName']);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
-  return { outcome: 'skipped', reason: refusal.reason };
+  return refusal.reason === ACCESS_KEY_HELD_SKIP_REASON
+    ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON }
+    : { outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON };
 }
 
 /** Skips deleting `userName` while it has a key the operating stack may not delete. */
@@ -24,5 +31,7 @@ export function userAccessKeysDeleteSkip(
   const refusal = userAccessKeysRefusal(userName, keyIds);
   if (refusal === undefined) return undefined;
   logger.warn(refusal.message);
-  return { outcome: 'skipped', reason: refusal.reason };
+  return refusal.reason === ACCESS_KEY_HELD_SKIP_REASON
+    ? { outcome: 'skipped', reason: ACCESS_KEY_HELD_SKIP_REASON }
+    : { outcome: 'skipped', reason: ACCESS_KEY_REFUSED_SKIP_REASON };
 }

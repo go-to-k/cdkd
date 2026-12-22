@@ -6,7 +6,6 @@ import { cdkdRemedy, pasteableCommand, proseQuoted } from '../utils/pasteable-co
 interface StateSource {
   resources?: unknown;
   supersededResources?: unknown;
-  heldAccessKeys?: unknown;
 }
 
 /** One stack operation's view of the access keys it may delete. */
@@ -19,8 +18,6 @@ interface StackAccessKeys {
   readonly held: Set<string>;
   /** Keys this operation let go (Retain, `--orphan`): no longer the stack's. */
   readonly letGo: Set<string>;
-  /** Held keys a successful rotation replaced: no template reader uses them any longer. */
-  readonly released: Set<string>;
 }
 
 const scope = new AsyncLocalStorage<StackAccessKeys>();
@@ -39,7 +36,6 @@ export function withStackAccessKeys<T>(explicitDestroy: boolean, fn: () => T): T
       created: new Set(),
       held: new Set(),
       letGo: new Set(),
-      released: new Set(),
     },
     fn
   );
@@ -55,6 +51,29 @@ export function noteOwnAccessKey(keyId: string): void {
   scope.getStore()?.created.add(keyId);
 }
 
+/** A failed CREATE's orphan whose identity the rollback proved is that attempt's own key. */
+export function noteProvenAccessKeyCreate(resourceType: unknown, keyId: unknown): void {
+  if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
+    noteOwnAccessKey(keyId);
+  }
+}
+
+/** A journaled completed CREATE proves its key was the failed attempt's own creation. */
+export function noteJournaledAccessKeyCreates(
+  ops: Iterable<{ changeType?: unknown; resourceType?: unknown; physicalId?: unknown }>
+): void {
+  for (const op of ops) {
+    if (
+      op.changeType === 'CREATE' &&
+      op.resourceType === ACCESS_KEY &&
+      typeof op.physicalId === 'string' &&
+      op.physicalId !== ''
+    ) {
+      noteOwnAccessKey(op.physicalId);
+    }
+  }
+}
+
 /** A key the operation keeps for readers: no delete but the stack's explicit destroy takes it. */
 export function noteHeldAccessKey(keyId: string): void {
   scope.getStore()?.held.add(keyId);
@@ -64,13 +83,6 @@ export function noteHeldAccessKey(keyId: string): void {
 export function noteAccessKeyLetGo(resourceType: unknown, keyId: unknown): void {
   if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
     scope.getStore()?.letGo.add(keyId);
-  }
-}
-
-/** Call only once the deploy that rotated `keyId` away succeeded. */
-export function noteAccessKeyReleased(resourceType: unknown, keyId: unknown): void {
-  if (resourceType === ACCESS_KEY && typeof keyId === 'string' && keyId !== '') {
-    scope.getStore()?.released.add(keyId);
   }
 }
 
@@ -102,12 +114,27 @@ function keyRecord(record: unknown): KeyRecord | undefined {
   };
 }
 
-// RetainExceptOnCreate deletes only the key this attempt created; an old copy's replace policy
-// governs it.
-function retained(key: KeyRecord, created: boolean, oldCopy: boolean): boolean {
-  const kept = (policy: unknown): boolean =>
-    policy === 'Retain' || (policy === 'RetainExceptOnCreate' && !created);
-  return kept(key.deletionPolicy) || (oldCopy && kept(key.updateReplacePolicy));
+// Per operation: a current key's delete follows DeletionPolicy (RetainExceptOnCreate deletes only
+// the key this attempt created); an old copy's follows UpdateReplacePolicy alone.
+function kept(policy: unknown, created: boolean): boolean {
+  return policy === 'Retain' || (policy === 'RetainExceptOnCreate' && !created);
+}
+
+function bagOf(source: StateSource): Record<string, unknown> | undefined {
+  const resources = source.resources;
+  return resources !== null && typeof resources === 'object'
+    ? (resources as Record<string, unknown>)
+    : undefined;
+}
+
+/** Whether a later source records `logicalId` under another id: this record is then an old copy. */
+function movedOn(keys: StackAccessKeys, from: number, logicalId: string, keyId: string): boolean {
+  for (let i = keys.sources.length - 1; i > from; i--) {
+    const bag = bagOf(keys.sources[i]!);
+    if (bag === undefined || !Object.hasOwn(bag, logicalId)) continue;
+    return keyRecord(bag[logicalId])?.id !== keyId;
+  }
+  return false;
 }
 
 /** Reads the operating stack's records of `keyId` now, so a record dropped since counts as gone. */
@@ -116,42 +143,32 @@ function verdictOf(keys: StackAccessKeys, keyId: string): Verdict {
   const created = keys.created.has(keyId);
   let own = created;
   let held = keys.held.has(keyId);
-  for (const source of keys.sources) {
-    const resources = source.resources;
-    if (resources !== null && typeof resources === 'object') {
-      for (const record of Object.values(resources as Record<string, unknown>)) {
-        const key = keyRecord(record);
-        if (key?.id !== keyId) continue;
-        if (retained(key, created, false)) return 'kept';
-        if (
-          (record as { heldForCredentialReaders?: unknown }).heldForCredentialReaders !== undefined
-        ) {
-          held = true;
-        }
-        own = true;
-      }
-    }
-    const heldList = source.heldAccessKeys;
-    if (Array.isArray(heldList)) {
-      for (const entry of heldList as Array<{ physicalId?: unknown } | null>) {
-        if (entry?.physicalId === keyId) held = true;
-      }
+  let retained = false;
+  keys.sources.forEach((source, index) => {
+    for (const [logicalId, record] of Object.entries(bagOf(source) ?? {})) {
+      const key = keyRecord(record);
+      if (key?.id !== keyId) continue;
+      const oldCopy = movedOn(keys, index, logicalId, keyId);
+      if (kept(oldCopy ? key.updateReplacePolicy : key.deletionPolicy, created)) retained = true;
+      own = true;
     }
     const rows = source.supersededResources;
-    if (!Array.isArray(rows)) continue;
+    if (!Array.isArray(rows)) return;
     for (const row of rows as Array<{
       state?: unknown;
+      updateReplacePolicy?: unknown;
       heldForCredentialReaders?: unknown;
     } | null>) {
       const key = keyRecord(row?.state);
       if (key?.id !== keyId) continue;
-      if (retained(key, created, true)) return 'kept';
+      if (kept(row?.updateReplacePolicy ?? key.updateReplacePolicy, created)) retained = true;
       if (row?.heldForCredentialReaders !== undefined) held = true;
       own = true;
     }
-  }
+  });
+  if (retained) return 'kept';
   if (!own) return 'foreign';
-  return held && !keys.released.has(keyId) ? 'held' : 'own';
+  return held ? 'held' : 'own';
 }
 
 /** Whether the operating stack records `keyId` at all: never an orphan of a failed create. */
@@ -179,7 +196,7 @@ export function accessKeyDeleteRefusal(
     if (verdict === 'own' || (verdict === 'held' && keys.explicitDestroy)) return undefined;
     if (verdict === 'held') {
       return {
-        reason: ACCESS_KEY_HELD_REASON,
+        reason: ACCESS_KEY_HELD_SKIP_REASON,
         message:
           safeMsg`Not deleting the access key ${keyId}: cdkd keeps it for resources that may ` +
           safeMsg`still use it. Change them so they no longer read it, delete it with ` +
@@ -189,7 +206,7 @@ export function accessKeyDeleteRefusal(
     }
   }
   return {
-    reason: ACCESS_KEY_REFUSED_REASON,
+    reason: ACCESS_KEY_REFUSED_SKIP_REASON,
     message:
       safeMsg`Not deleting the access key ${keyId}: no stack operation that may delete it is ` +
       `running. Delete it with ` +
@@ -218,7 +235,8 @@ export function userAccessKeysRefusal(
     .map((id) => deleteKeptKeyCommand({ physicalId: id, properties: { UserName: userName } }))
     .join('; ');
   return {
-    reason: kept.length === ids.length ? ACCESS_KEY_HELD_REASON : ACCESS_KEY_REFUSED_REASON,
+    reason:
+      kept.length === ids.length ? ACCESS_KEY_HELD_SKIP_REASON : ACCESS_KEY_REFUSED_SKIP_REASON,
     message:
       safeMsg`Not deleting the IAM user ${userName}: it has access keys this stack does not own ` +
       safeMsg`or may not delete (${ids.join(', ')}), and IAM refuses to delete a user that has ` +
@@ -251,13 +269,13 @@ export function deleteKeptKeyCommand(key: { physicalId: unknown; properties?: un
 
 // Fixed: a skip reason is substring-classified, so it carries no AWS text or not-found phrase.
 /** The intended hold: a key this stack keeps for its readers, or a user owning only such keys. */
-export const ACCESS_KEY_HELD_REASON =
+export const ACCESS_KEY_HELD_SKIP_REASON =
   'it is, or owns, an access key cdkd keeps for resources that may use it';
 /** A refusal: the user owns a key this operation may not delete. */
-export const ACCESS_KEY_REFUSED_REASON =
+export const ACCESS_KEY_REFUSED_SKIP_REASON =
   'it owns an access key this stack does not own or may not delete';
 
 /** Whether a skip reason is one of this module's. */
 export function isAccessKeySkipReason(reason: string | undefined): boolean {
-  return reason === ACCESS_KEY_HELD_REASON || reason === ACCESS_KEY_REFUSED_REASON;
+  return reason === ACCESS_KEY_HELD_SKIP_REASON || reason === ACCESS_KEY_REFUSED_SKIP_REASON;
 }

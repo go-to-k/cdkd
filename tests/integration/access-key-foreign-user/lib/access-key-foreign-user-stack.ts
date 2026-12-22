@@ -2,8 +2,12 @@ import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
-/** The fixed name both stacks agree on, without a cross-stack reference between them. */
-export const USER_NAME = 'CdkdForeignKeyUserOwner-user';
+/** The per-run name both stacks agree on, without a cross-stack reference between them. */
+const USER_NAME_FROM_RUN = process.env.CDKD_FOREIGN_KEY_USER_NAME;
+if (USER_NAME_FROM_RUN === undefined || USER_NAME_FROM_RUN === '') {
+  throw new Error('CDKD_FOREIGN_KEY_USER_NAME is unset: run this fixture through verify.sh');
+}
+export const USER_NAME: string = USER_NAME_FROM_RUN;
 
 export class UserOwnerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

@@ -430,6 +430,36 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(seen).toEqual([false, false]);
   });
 
+  it('owns a key a journaled CREATE made, even under RetainExceptOnCreate', async () => {
+    const create = {
+      logicalId: 'Key',
+      changeType: 'CREATE',
+      resourceType: 'AWS::IAM::AccessKey',
+      physicalId: 'AKIANEWEXAMPLE',
+    };
+    const h = harness({
+      segments: [seg('run-1', [], { operations: [create] as never })],
+      state: childState({
+        Key: {
+          physicalId: 'AKIANEWEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: { UserName: 'u' },
+          deletionPolicy: 'RetainExceptOnCreate',
+        },
+      }),
+    });
+    const seen: boolean[] = [];
+    replay.duringReplay = () => {
+      seen.push(strippableAccessKey('AKIANEWEXAMPLE'));
+    };
+    try {
+      await h.run('run-1');
+    } finally {
+      replay.duringReplay = undefined;
+    }
+    expect(seen).toEqual([true]);
+  });
+
   it('runs each replay as the child: its name, no templates, the same run', async () => {
     const h = harness({ segments: [seg('run-1', ['Q'])] });
 

@@ -30,7 +30,9 @@ cd "$(dirname "$0")"
 
 OWNER="CdkdForeignKeyUserOwner"
 HOLDER="CdkdForeignKeyHolder"
-USER_NAME="${OWNER}-user"
+# Per run: a fixed name would collide with a concurrent run or a leftover of a failed one.
+USER_NAME="cdkd-akfu-$(date +%s)-${RANDOM}"
+export CDKD_FOREIGN_KEY_USER_NAME="${USER_NAME}"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="$(mktemp)"

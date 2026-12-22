@@ -63,6 +63,15 @@ describe('credentialReadsOf', () => {
     ).toEqual([]);
   });
 
+  // The resolver resolves each variable-map value on its own, whatever the variable is named.
+  it.each(['Ref', 'Fn::GetAtt', 'Fn::Sub', 'Fn::If'])(
+    'an Fn::Sub variable map with a variable named %s still reads each value',
+    (name) => {
+      const value = { 'Fn::Sub': ['${X}', { [name]: 'just text', X: SECRET }] };
+      expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([READ]);
+    }
+  );
+
   it('an Fn::Sub placeholder its variable map shadows reads nothing', () => {
     const value = { 'Fn::Sub': ['${Key.SecretAccessKey}', { 'Key.SecretAccessKey': 'x' }] };
     expect(credentialReadsOf(template({ Value: value }), 'Reader')).toEqual([]);

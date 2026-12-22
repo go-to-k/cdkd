@@ -18,6 +18,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { createMaskedLogSinks, type MaskedLogSinks } from '../../masked-retry-logger.js';
 import { markDeleteStarted, type DeleteProgress } from '../../delete-started.js';
+import { markNotGone } from '../../not-gone.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { assertRecordedIdentity, RecordedIdentityError } from '../../recorded-identity.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
@@ -79,6 +80,10 @@ export async function deleteUser(
 
     // Before any strip: a key this stack does not own refuses the delete, as IAM's DeleteConflict.
     const keyIds = await listAllAccessKeyIds.call(this, physicalId);
+    if (keyIds === undefined) {
+      log.debug(`User ${v(physicalId)} is gone before its keys were listed, skipping deletion`);
+      return;
+    }
     const skip = userAccessKeysDeleteSkip(physicalId, keyIds, log);
     if (skip !== undefined) return skip;
 
@@ -187,11 +192,11 @@ export async function removeUserFromAllGroups(
   }
 }
 
-/** Every key id of `userName`, all pages; `[]` when the user is gone. Never a partial list. */
+/** Every key id of `userName`, all pages; `undefined` when the user is gone. Never partial. */
 export async function listAllAccessKeyIds(
   this: IAMUserGroupProvider,
   userName: string
-): Promise<string[]> {
+): Promise<string[] | undefined> {
   const ids: string[] = [];
   let marker: string | undefined;
   try {
@@ -212,10 +217,10 @@ export async function listAllAccessKeyIds(
     } while (marker !== undefined);
   } catch (error) {
     // Only the first page's NoSuchEntity means the user is gone; a later one aborts the delete.
-    if (error instanceof NoSuchEntityException && ids.length === 0 && marker === undefined) {
-      return [];
-    }
-    throw error;
+    const firstPage = ids.length === 0 && marker === undefined;
+    if (error instanceof NoSuchEntityException && firstPage) return undefined;
+    // A later page's failure proves nothing gone: never read as an already-deleted user.
+    throw firstPage ? error : markNotGone(error);
   }
   return ids;
 }

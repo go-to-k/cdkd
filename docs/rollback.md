@@ -155,8 +155,8 @@ things are outside its reach:
   deploy: completed, failed or interrupted, whatever its revert does. AWS can
   apply an update and then report it failed, for example after a timeout, and
   no read can prove a reader does not hold the secret. The deploy journals
-  which resources read the key (never a value), and a journal with no such
-  record, from an older cdkd, counts every resource whose record names the key.
+  which resources read the key (never a value). A journal without that record,
+  from an older cdkd, cannot tell, so the rollback keeps the new key.
   The rollback also keeps an IAM user the failed deploy created or replaced
   that owns the kept key, since deleting the user deletes its keys.
 
@@ -201,16 +201,22 @@ things are outside its reach:
   and no delete outside a stack's deploy, rollback or destroy removes a key.
   A rollback holds every rotation a reader started before it replays
   anything, so an earlier step reaching the key's user cannot remove the key.
-  A key left by `cdkd rollback --orphan` while a reader may hold it is marked
-  in state and kept the same way.
+  Every resource named by `--orphan` is let go before the first step too.
 
-  Rotating such a key yourself (a `Serial` change) releases it once the deploy
-  succeeds: every reader in the template then reads the new key, so the old
-  one is deleted like any rotated key's old copy, and a copy of its secret
-  kept outside the template is yours to replace, as for any rotation. Until
-  the deploy succeeds the old key is not deleted, and if the deploy fails it
-  stays kept under the rule above. Removing such a key from the template
-  releases it the same way: a successful deploy deletes it.
+  `cdkd rollback --orphan <Key>` refuses, before it changes anything, when
+  `<Key>` is such a rotation (or the journal cannot tell): orphaning would
+  leave the new key recorded as the current one, where a later deploy could
+  delete it. Run the rollback without `--orphan` for the key: it restores the
+  old key and keeps the new one as the kept copy above.
+
+  Which policy keeps a key depends on the step. Deleting a key the template
+  removed follows its `DeletionPolicy`; the old key of a rotation follows its
+  `UpdateReplacePolicy` alone, so `DeletionPolicy: Retain` with
+  `UpdateReplacePolicy: Delete` still deletes the old key. A key the failed
+  deploy created is deleted under `RetainExceptOnCreate`, as CloudFormation's
+  rollback does, and a failed create's key whose id cdkd proved (from the
+  provider's own report, or by its identity check on a re-run) is deleted by
+  that id.
 
 ### Resources with a `DeletionPolicy`
 

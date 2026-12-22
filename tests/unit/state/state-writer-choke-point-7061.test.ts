@@ -152,7 +152,7 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
   ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
-  ['src/cli/commands/rollback/replay.ts#runRollbackReplay#<ref>']: {
+  ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
     why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
     count: 2,
@@ -239,7 +239,7 @@ const SITES: Record<string, Site> = {
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
   [`${ENGINE}/deploy-flow/no-change.ts#deployWithoutChanges#importableOutputs( maskCreateOnlyCredentialCopies(refreshedState.resources, { ...refreshedState, outputs: redactOutputs(engine.maskingDeps(), refreshedState.outputs), }) )`]:
     { kind: 'redacted', by: 'redactOutputs', count: 1 },
-  ['src/deployment/nested-child-journal.ts#revertNestedChildFromJournal#importableOutputs(nextState())']: {
+  ['src/deployment/nested-child-journal.ts#revertNestedChildScoped#importableOutputs(nextState())']: {
     kind: 'carry',
     why: "publishes the child's outputs the revert restored from its journal, copied from state at rest",
     count: 1,
