@@ -9,7 +9,12 @@ import {
 import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineRemainingMs,
+  runSwap,
+  sleepWithinDeadline,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { waitForKinesisEnableActive } from '../dynamodb-settle-waits.js';
@@ -101,7 +106,7 @@ export async function applyKinesisStreamingDestination(
   }
 
   // Disable streaming to the previous stream when it changed or was removed.
-  if (prevArn) {
+  const disable = async (): Promise<void> => {
     await this.retryOnTransientControlPlane(
       () =>
         this.dynamoDBClient.send(
@@ -119,11 +124,10 @@ export async function applyKinesisStreamingDestination(
         `Disabled Kinesis streaming destination ${prevArn} on DynamoDB table ${tableName}`
       )
     );
-    await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
-  }
+  };
 
   // Enable streaming to the new stream when present.
-  if (newArn) {
+  const enable = async (): Promise<void> => {
     const s = spec as Record<string, unknown>;
     const precision = s['ApproximateCreationDateTimePrecision'] as string | undefined;
     await this.retryOnTransientControlPlane(
@@ -150,15 +154,46 @@ export async function applyKinesisStreamingDestination(
     this.logger.debug(
       maskSecrets(`Enabled Kinesis streaming destination ${newArn} on DynamoDB table ${tableName}`)
     );
-    // go-to-k/cdkd#7132: the enable answers ENABLING, and CloudFormation
-    // completes only once the destination reads ACTIVE.
+  };
+  // go-to-k/cdkd#7132: the enable answers ENABLING, and CloudFormation
+  // completes only once the destination reads ACTIVE.
+  const enabled = async (): Promise<void> => {
     await waitForKinesisEnableActive(
       this.dynamoDBClient,
       tableName,
-      newArn,
+      newArn as string,
       `DynamoDB table ${tableName}`,
       { maskSecrets, debug: (message) => this.logger.debug(message) }
     );
+  };
+
+  if (prevArn && newArn) {
+    // go-to-k/cdkd#8837: the table streams nowhere between the disable and
+    // the enable, so once the disable went out, its settle wait and the
+    // enable run to their end.
+    // The wait confirming the enable is the swap's caller's.
+    await runSwap({
+      what: `DynamoDB table ${tableName} Kinesis destination change`,
+      first: async (accepted) => {
+        await disable();
+        accepted();
+      },
+      second: async () => {
+        await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+        await enable();
+      },
+    });
+    await enabled();
+  } else if (prevArn) {
+    await disable();
+    await this.waitForKinesisDisableSettled(tableName, prevArn, maskSecrets);
+    // The wait warns and returns at the deadline: stop before the update's
+    // next write.
+    throwIfDeadlineExpired();
+  } else if (newArn) {
+    throwIfDeadlineExpired();
+    await enable();
+    await enabled();
   }
 }
 
@@ -237,11 +272,8 @@ export async function waitForKinesisDisableSettled(
       if (!pending) return;
       last = pending.DestinationStatus ?? 'unknown';
       if (poll === KINESIS_DISABLE_SETTLE_POLLS) break;
-      await new Promise((resolve) =>
-        setTimeout(
-          resolve,
-          Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-        )
+      await sleepWithinDeadline(
+        Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
       );
     }
   } finally {
@@ -356,13 +388,11 @@ export async function waitForKinesisDestinationSettled(
     maskSecrets(`Kinesis streaming destination on ${tableName} settling`)
   );
   let last: KinesisDataStreamDestination | undefined;
-  const sleep = (): Promise<void> =>
-    new Promise((resolve) =>
-      setTimeout(
-        resolve,
-        Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-      )
+  const sleep = async (): Promise<void> => {
+    await sleepWithinDeadline(
+      Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
     );
+  };
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();

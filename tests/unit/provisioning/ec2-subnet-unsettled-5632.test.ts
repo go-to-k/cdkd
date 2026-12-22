@@ -181,6 +181,8 @@ describe('subnet partial-update recovery (#5632)', () => {
   });
 
   it('stops a pending detach on SIGINT without replacement or compensation writes', async () => {
+    // go-to-k/cdkd#8837: the recovery runs on Ctrl-C too (its own bounded
+    // reads), and writes nothing while the detach is pending.
     keepDetachPending();
     const names = new Set<string>();
     disarmInterruptWatchForTests();
@@ -196,14 +198,37 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect(isInterruptedWaitError(error)).toBe(true);
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(2);
+      // Two in the update, then the recovery's baseline and 30 bounded reads.
+      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(33);
     } finally {
       disarmInterruptWatchForTests();
       delete interruptWatchTestSeam.commandOwnsInterrupts;
     }
   });
 
-  it('stops after the real resource deadline and issues no late recovery writes', async () => {
+  it('re-attaches the detached block on a Ctrl-C after the detach, then rethrows the interrupt (#8837)', async () => {
+    const implementation = send.getMockImplementation()!;
+    send.mockImplementation(async (command: unknown) => {
+      const result = await implementation(command);
+      if (command instanceof DisassociateSubnetCidrBlockCommand) process.emit('SIGINT');
+      return result;
+    });
+    vi.spyOn(provider as unknown as { sleep(ms: number): Promise<void> }, 'sleep').mockResolvedValue();
+    disarmInterruptWatchForTests();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    try {
+      const error: unknown = await provider.update('Subnet', 'subnet-test', type, { ...original, Ipv6CidrBlock: second }, original).catch(error => error);
+      expect(isInterruptedWaitError(error)).toBe(true);
+      // The new block was never attached; the old one was put back.
+      expect(send.mock.calls.filter(([command]) => command instanceof AssociateSubnetCidrBlockCommand).map(([command]) => command.input.Ipv6CidrBlock)).toEqual([first]);
+      expect(associations.filter(item => item.Ipv6CidrBlockState?.State === 'associated').map(item => item.Ipv6CidrBlock)).toEqual([first]);
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+    }
+  });
+
+  it('stops after the real resource deadline; the recovery, run on past it, writes nothing while the detach is pending', async () => {
     keepDetachPending();
     const names = new Set<string>();
     let providerOutcome: Promise<unknown> | undefined;
@@ -221,7 +246,10 @@ describe('subnet partial-update recovery (#5632)', () => {
       expect((error as Error).message).toContain('Timed out waiting');
       expect(names).toEqual(new Set(['Ipv6CidrBlock']));
       expectOnlyDetach();
-      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(2);
+      // go-to-k/cdkd#8837 (runSwap): the detach went out, so its wait runs on
+      // its own bound past the deadline, then the recovery's own bounded
+      // attempt (a baseline and 30 reads).
+      expect(send.mock.calls.filter(([command]) => command instanceof DescribeSubnetsCommand)).toHaveLength(62);
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();

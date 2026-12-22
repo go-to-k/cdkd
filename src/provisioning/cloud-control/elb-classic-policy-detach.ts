@@ -1,16 +1,13 @@
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { markNonRetryable } from '../../deployment/retryable-errors.js';
-import type { ProgressEvent } from '@aws-sdk/client-cloudcontrol';
-import type { CloudControlProvider } from '../cloud-control-provider.js';
 import type { IdLogSink } from './id-log.js';
 import type { UpdateLiveModel } from './update-live-read.js';
-import {
-  switchLakeFormationOffServiceLinkedRole,
-  type LakeFormationRoleSwitchInput,
-} from './lakeformation-role-switch.js';
-import { applyProvisionedProductTags } from './sc-provisioned-product-tags.js';
 import { carriedLivePaths, markCarriedFromLive } from '../cc-nested-create-only-patch.js';
+import {
+  continueAfterDeadline,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 
 /**
  * ELB refuses deleting an attached policy (409) and Cloud Control cannot detach: its read model
@@ -225,7 +222,9 @@ export function planClassicElbDetaches(
   const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
-  const recreated = recreatedPolicies(previous, desired, { portedOnly: readback });
+  const recreated = recreatedPolicies(previous, desired, {
+    portedOnly: readback,
+  });
   const named = listenerPolicyNames(desired);
   const deleted = new Set(stickinessPoliciesToDelete(previous, desired, live, options));
   // A Listeners change re-creates all listeners; detaching first would let the handler delete an
@@ -270,7 +269,7 @@ export function planListenerReattaches(
   return out;
 }
 
-type PatchOp = { op: string; path: string; value?: unknown };
+export type PatchOp = { op: string; path: string; value?: unknown };
 
 function isDefaultSslPolicy(entry: unknown): boolean {
   if (!isObject(entry) || entry['PolicyType'] !== 'SSLNegotiationPolicyType') return false;
@@ -477,7 +476,10 @@ export async function buildClassicElbPolicyClient(
     DeleteLoadBalancerPolicyCommand,
     DescribeLoadBalancerPoliciesCommand,
   } = await import('@aws-sdk/client-elastic-load-balancing');
-  const client = new ElasticLoadBalancingClient({ ...ambientClientDefaults(), region });
+  const client = new ElasticLoadBalancingClient({
+    ...ambientClientDefaults(),
+    region,
+  });
   return {
     async describe(name) {
       let response;
@@ -532,7 +534,10 @@ export async function buildClassicElbPolicyClient(
     },
     async deletePolicy(name, policyName) {
       await client.send(
-        new DeleteLoadBalancerPolicyCommand({ LoadBalancerName: name, PolicyName: policyName })
+        new DeleteLoadBalancerPolicyCommand({
+          LoadBalancerName: name,
+          PolicyName: policyName,
+        })
       );
     },
     async referencePolicyAttributes(reference) {
@@ -571,16 +576,27 @@ export interface ClassicElbDetachInput {
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
+  /** Called once AWS took each detach or delete (go-to-k/cdkd#8837). */
+  onWrite?: (() => void) | undefined;
 }
 
 export interface ClassicElbUpdateFinish {
   plan: ClassicElbDetach[];
   reattach(): Promise<void>;
+  /**
+   * Put back what the detaches took off, but a deleted policy (warned): for
+   * an update that was never sent (go-to-k/cdkd#8837).
+   */
+  restoreDetached(): Promise<void>;
   destroy(): void;
 }
 
 export async function prepareClassicElbUpdate(
-  provider: { cloudControlClient: { config: { region: () => Promise<string | undefined> } } },
+  provider: {
+    cloudControlClient: {
+      config: { region: () => Promise<string | undefined> };
+    };
+  },
   input: ClassicElbDetachInput,
   buildClient: (
     regionOf: () => Promise<string | undefined>
@@ -623,18 +639,45 @@ export async function prepareClassicElbUpdate(
     return undefined;
   }
   const client = await buildClient(() => provider.cloudControlClient.config.region());
+  const done: Array<{
+    kind: 'backend' | 'listener';
+    port: string;
+    names: string[];
+    /** What the detach left attached. */
+    keep: string[];
+  }> = [];
+  const gone = new Set<string>();
   const finish: ClassicElbUpdateFinish = {
     plan: [],
-    async reattach() {
-      const after = await client.describe(physicalId);
-      if (after === undefined) return;
-      for (const step of planListenerReattaches(properties, after)) {
-        log.info(
-          `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
+    // Puts back what prepare detached when the update never went out; it
+    // finishes past the per-resource deadline (go-to-k/cdkd#8837).
+    restoreDetached: () =>
+      continueAfterDeadline(async () => {
+        for (const { kind, port, names, keep } of done.reverse()) {
+          const back = names.filter((name) => !gone.has(name));
+          // Nothing to put back when only deleted policies were taken off.
+          if (back.length === keep.length && back.every((name, i) => name === keep[i])) continue;
+          if (kind === 'backend') await client.setBackend(physicalId, port, back);
+          else await client.setListener(physicalId, port, back);
+        }
+        if (gone.size === 0) return;
+        log.warn(
+          `${logicalId}: the update did not apply after cdkd deleted Classic ELB stickiness ${gone.size === 1 ? 'policy' : 'policies'} ${[...gone].join(', ')}; re-run the deploy to create ${gone.size === 1 ? 'it' : 'them'} again`
         );
-        await client.setListener(physicalId, step.port, step.policyNames);
-      }
-    },
+      }),
+    // A restore of what the update took off: it finishes past the
+    // per-resource deadline (go-to-k/cdkd#8837).
+    reattach: () =>
+      continueAfterDeadline(async () => {
+        const after = await client.describe(physicalId);
+        if (after === undefined) return;
+        for (const step of planListenerReattaches(properties, after)) {
+          log.info(
+            `${logicalId}: re-attaching Classic ELB ${step.policyNames.length === 1 ? 'policy' : 'policies'} ${step.policyNames.join(', ')} to listener port ${step.port} after the update (go-to-k/cdkd#8138)`
+          );
+          await client.setListener(physicalId, step.port, step.policyNames);
+        }
+      }),
     destroy() {
       client.destroy();
     },
@@ -644,25 +687,50 @@ export async function prepareClassicElbUpdate(
     if (live === undefined) return finish;
     const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
-    for (const step of finish.plan) {
-      const where = step.kind === 'backend' ? 'backend port' : 'listener port';
-      log.info(
-        `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
-      );
-      if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
-      else await client.setListener(physicalId, step.port, step.keep);
-    }
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
-    for (const name of deleted) {
-      log.info(
-        `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
-      );
-      await client.deletePolicy(physicalId, name);
-    }
+    // The deadline is checked once, before the first write: a stop between
+    // two detaches would leave some taken off and the update unsent, with
+    // nothing re-attaching them (go-to-k/cdkd#8837).
+    if (finish.plan.length > 0 || deleted.length > 0) throwIfDeadlineExpired();
+    await continueAfterDeadline(async () => {
+      for (const step of finish.plan) {
+        const where = step.kind === 'backend' ? 'backend port' : 'listener port';
+        log.info(
+          `${logicalId}: detaching Classic ELB ${step.drop.length === 1 ? 'policy' : 'policies'} ${step.drop.join(', ')} from ${where} ${step.port} before the update (go-to-k/cdkd#8080)`
+        );
+        if (step.kind === 'backend') await client.setBackend(physicalId, step.port, step.keep);
+        else await client.setListener(physicalId, step.port, step.keep);
+        done.push({
+          kind: step.kind,
+          port: step.port,
+          names: live[step.kind].get(step.port) ?? [],
+          keep: step.keep,
+        });
+        input.onWrite?.();
+      }
+      for (const name of deleted) {
+        log.info(
+          `${logicalId}: deleting Classic ELB stickiness policy ${name}, which the update drops or changes, before the update (go-to-k/cdkd#8080)`
+        );
+        await client.deletePolicy(physicalId, name);
+        gone.add(name);
+        input.onWrite?.();
+      }
+    });
     const model = await keepLive(finish.plan.length > 0 || deleted.length > 0);
     if (model !== undefined) await respellReadModelSslPolicies(input, model, client);
     return finish;
   } catch (error) {
+    // go-to-k/cdkd#8837: the update is not sent; put back what went out.
+    if (done.length > 0 || gone.size > 0) {
+      await finish
+        .restoreDetached()
+        .catch(() =>
+          log.warn(
+            `${logicalId}: could not put back the Classic ELB listener policies cdkd detached before the update; re-run the deploy`
+          )
+        );
+    }
     client.destroy();
     throw error;
   }
@@ -689,30 +757,4 @@ async function respellReadModelSslPolicies(
     `${logicalId}: sending Classic ELB SSL ${rewritten.respelled.length === 1 ? 'policy' : 'policies'} ${rewritten.respelled.join(', ')} as ${rewritten.respelled.length === 1 ? 'its' : 'their'} Reference-Security-Policy alone, which Elastic Load Balancing accepts on create (go-to-k/cdkd#8146)`
   );
   patch.splice(0, patch.length, ...rewritten.patch);
-}
-
-export async function runUpdateSteps(
-  provider: CloudControlProvider,
-  input: LakeFormationRoleSwitchInput & {
-    desiredFromAwsReadback?: boolean | undefined;
-    patch?: PatchOp[] | undefined;
-    live?: UpdateLiveModel | undefined;
-    stepUnapplied?: string[][] | undefined;
-  },
-  send: () => Promise<ProgressEvent | undefined>,
-  buildClient?: (regionOf: () => Promise<string | undefined>) => Promise<ClassicElbPolicyClient>
-): Promise<ProgressEvent | undefined> {
-  const elb = await prepareClassicElbUpdate(provider, input, buildClient);
-  try {
-    const event =
-      (await switchLakeFormationOffServiceLinkedRole(provider, input)) ?? (await send());
-    await elb?.reattach();
-    await applyProvisionedProductTags(provider, {
-      ...input,
-      reportUnapplied: (path) => input.stepUnapplied?.push(path),
-    });
-    return event;
-  } finally {
-    elb?.destroy();
-  }
 }

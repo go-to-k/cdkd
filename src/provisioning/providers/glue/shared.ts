@@ -23,6 +23,7 @@ import {
 } from '../../tag-list.js';
 import { ambientRegion } from '../../../utils/stack-aws-scope.js';
 import { derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export const CRAWLER_STOP_MAX_ATTEMPTS = 30;
 
@@ -33,7 +34,7 @@ export const TRIGGER_DEACTIVATE_MAX_ATTEMPTS = 30;
 export const TRIGGER_DEACTIVATE_POLL_INTERVAL_MS = 1000;
 
 export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }
 
 const ICEBERG_TABLE_INPUT_KEYS = ['IcebergTableInput', 'CreateIcebergTableInput'] as const;

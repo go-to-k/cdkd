@@ -910,7 +910,11 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
           const startedAt = Date.now();
           await vi.runAllTimersAsync();
           expect(((await outer) as Error).message).toBe('deadline fired');
-          expect(await inner).toBe('resolved');
+          // The wait itself ends with its warning; the update's next step then
+          // stops at the deadline (#8837) instead of writing behind the timeout.
+          const stopped = (await inner) as Error;
+          expect(stopped).toBeInstanceOf(Error);
+          expect((stopped.cause as Error).name).toBe('ResourceDeadlineStoppedError');
           // Reads at 0, 0.5, ..., 5 s; the last sleep is cut to the deadline.
           expect(Date.now() - startedAt).toBe(5_250);
           expect(countOfCommand(DescribeKinesisStreamingDestinationCommand)).toBe(11);
@@ -922,26 +926,48 @@ describe('DynamoDBTableProvider backfill (#609)', () => {
         }
       });
 
-      it('stops the wait on Ctrl-C', async () => {
+      it("stops a removal's wait on Ctrl-C", async () => {
         disarmInterruptWatchForTests();
         interruptWatchTestSeam.commandOwnsInterrupts = () => true;
         try {
-          const baselineListeners = process.listeners('SIGINT');
           route([read([OLD, 'ACTIVE'])]);
           const inner = mockSend.getMockImplementation()!;
           mockSend.mockImplementation(async (cmd: unknown) => {
-            if (cmd instanceof DescribeKinesisStreamingDestinationCommand) {
-              const ours = process.listeners('SIGINT').filter((l) => !baselineListeners.includes(l));
-              expect(ours.length).toBeGreaterThan(0);
-              for (const l of ours) (l as unknown as () => void)();
+            if (cmd instanceof DescribeKinesisStreamingDestinationCommand) process.emit('SIGINT');
+            return inner(cmd);
+          });
+
+          const error = await runUpdate(OLD, undefined).catch((e: unknown) => e);
+          expect(isInterruptedWaitError(error)).toBe(true);
+          expect(order).toEqual(['disable', 'describe']);
+        } finally {
+          interruptWatchTestSeam.commandOwnsInterrupts = undefined;
+          disarmInterruptWatchForTests();
+        }
+      });
+
+      it('finishes a stream change on Ctrl-C after the disable: settles, enables the new stream, then stops (#8837)', async () => {
+        disarmInterruptWatchForTests();
+        interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+        vi.useFakeTimers();
+        try {
+          route([read([OLD, 'ACTIVE']), read(), read([NEW, 'ACTIVE'])]);
+          const inner = mockSend.getMockImplementation()!;
+          let pressed = false;
+          mockSend.mockImplementation(async (cmd: unknown) => {
+            if (cmd instanceof DescribeKinesisStreamingDestinationCommand && !pressed) {
+              pressed = true;
+              process.emit('SIGINT');
             }
             return inner(cmd);
           });
 
-          const error = await runUpdate(OLD, NEW).catch((e: unknown) => e);
-          expect(isInterruptedWaitError(error)).toBe(true);
-          expect(order).toEqual(['disable', 'describe']);
+          const done = runUpdate(OLD, NEW).catch((e: unknown) => e);
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(isInterruptedWaitError(await done)).toBe(true);
+          expect(order.slice(0, 4)).toEqual(['disable', 'describe', 'describe', 'enable']);
         } finally {
+          vi.useRealTimers();
           interruptWatchTestSeam.commandOwnsInterrupts = undefined;
           disarmInterruptWatchForTests();
         }

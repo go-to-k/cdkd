@@ -9,6 +9,7 @@ import type { MaskerFn } from '../masked-retry-logger.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { markNotGone } from '../not-gone.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 
 export interface ManagedRuleWait {
   pollIntervalMs: number;
@@ -42,13 +43,17 @@ export async function deleteBusOnceManagedRulesClear(opts: {
   const deadline = Date.now() + timeoutMs;
   const watch = startInterruptWatch(`EventBus ${logicalId} managed-rule wait`);
   let retriedEmptyListing = false;
+  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it waited out.
+  let lastRefusal: unknown;
   try {
     for (;;) {
+      throwIfDeadlineExpired(lastRefusal);
       try {
         await remove();
         return;
       } catch (error) {
         if (!isRefusal(error)) throw error;
+        lastRefusal = error;
       }
       const rules = await listRulesOnBus(client, busName);
       const unmanaged = rules.filter((rule) => !rule.managedBy);

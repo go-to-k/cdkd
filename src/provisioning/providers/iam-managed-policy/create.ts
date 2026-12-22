@@ -30,6 +30,7 @@ import {
   policyIdentityToken,
 } from './shared.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
+import { continueAfterDeadline } from '../../../deployment/resource-deadline.js';
 
 /** Must make no AWS call: replacement runs it before deleting the old policy. */
 export function createPreflight(
@@ -213,14 +214,17 @@ export async function create(
     } catch (innerError) {
       if (!adopted) {
         try {
-          await this.detachAllPrincipals(policyArn);
-          await this.deleteAllNonDefaultVersions(policyArn);
-          await this.iamClient.send(new DeletePolicyCommand({ PolicyArn: policyArn }));
-          retractCreatedResource(logicalId, resourceType, policyArn);
-          leftBehindArn = undefined;
-          log.debug(
-            `Cleaned up partially-created managed policy ${logicalId} (${v(policyArn)}) after attachment failure`
-          );
+          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
+          await continueAfterDeadline(async () => {
+            await this.detachAllPrincipals(policyArn);
+            await this.deleteAllNonDefaultVersions(policyArn);
+            await this.iamClient.send(new DeletePolicyCommand({ PolicyArn: policyArn }));
+            retractCreatedResource(logicalId, resourceType, policyArn);
+            leftBehindArn = undefined;
+            log.debug(
+              `Cleaned up partially-created managed policy ${logicalId} (${v(policyArn)}) after attachment failure`
+            );
+          });
         } catch (cleanupError) {
           const aws = pasteableAwsCommand(log.mask);
           const cleanupFailure = describeAwsFailure(cleanupError);

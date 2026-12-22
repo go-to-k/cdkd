@@ -42,7 +42,10 @@ import {
   resolveDynamoDbDeleteBudgetMs,
 } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
-import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
+import {
+  continueAfterDeadline,
+  enclosingDeadlineRemainingMs,
+} from '../../../deployment/resource-deadline.js';
 import type { ResourceCreateResult, CreateContext, SecretMasker } from '../../../types/resource.js';
 import { vectorIndexesForCreate } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -643,7 +646,9 @@ export async function create(
     let tableLeftBehind = false;
     if (tableCreated) {
       try {
-        await this.rollBackCreatedTable(logicalId, tableName, maskSecrets, createdTableId);
+        await continueAfterDeadline(() =>
+          this.rollBackCreatedTable(logicalId, tableName, maskSecrets, createdTableId)
+        );
         retractCreatedResource(logicalId, resourceType, tableName);
         debug(`Rolled back partially-created DynamoDB table ${tableName}`);
       } catch (cleanupError) {

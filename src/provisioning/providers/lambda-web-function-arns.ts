@@ -1,5 +1,6 @@
 const CHILD_ARN =
   /^(arn:[^:]+:lambda:[^:]+:\d{12}:web-function\/[^/]+)\/(revision|endpoint)\/([^/]+)$/;
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export interface WebFunctionChildArn {
   functionArn: string;
@@ -52,5 +53,5 @@ export const LAMBDA_WEB_MAX_POLL_ATTEMPTS = 1200;
 export const READ_AFTER_CREATE_GRACE_POLLS = 10;
 
 export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }

@@ -38,13 +38,13 @@ export class GlobalClusterAndForceOptionsStack extends cdk.Stack {
     const global = new rds.CfnGlobalCluster(this, 'Global', {
       globalClusterIdentifier: `${prefix}-global`,
       engine: 'aurora-mysql',
-      engineVersion: '8.0.mysql_aurora.3.08.2',
+      engineVersion: '8.0.mysql_aurora.3.10.0',
       deletionProtection: false,
     });
     const cluster = new rds.CfnDBCluster(this, 'Cluster', {
       dbClusterIdentifier: `${prefix}-cluster`,
       engine: 'aurora-mysql',
-      engineVersion: '8.0.mysql_aurora.3.08.2',
+      engineVersion: '8.0.mysql_aurora.3.10.0',
       globalClusterIdentifier: global.ref,
       masterUsername: 'admin',
       masterUserPassword: `{{resolve:secretsmanager:${password.ref}}}`,

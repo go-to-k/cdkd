@@ -22,6 +22,7 @@ import { wrapDocDBFailure } from '../docdb-shared.js';
 import { isDbIdentifier } from './shared.js';
 import { clusterCreatePreflight } from './cluster-create.js';
 import { instanceCreatePreflight } from './instance.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: DocDBProvider): DocDBClient {
   if (!this.docdbClient) {
@@ -442,5 +443,5 @@ export async function readDbResourceIdIfExists(
 }
 
 export function sleep(this: DocDBProvider, ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return deadlineSleep(ms);
 }

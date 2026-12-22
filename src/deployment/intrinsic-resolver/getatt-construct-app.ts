@@ -18,6 +18,7 @@ import { secretPhysicalIdSegment } from '../../provisioning/secret-physical-id.j
 import { startInterruptWatch } from '../../provisioning/interrupt-watch.js';
 import { isThrottlingError, isTransientServerError } from '../retryable-errors.js';
 import { connectInstanceIdOf } from '../../provisioning/connect-instance-id.js';
+import { deadlineSleep } from '../resource-deadline.js';
 
 /**
  * go-to-k/cdkd#6913: what a completed read reporting no
@@ -926,5 +927,5 @@ function urlHost(value: unknown): string | undefined {
 export const connectInstanceAttributeWait = {
   polls: 120,
   delayMs: 5_000,
-  sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number): Promise<void> => deadlineSleep(ms),
 };

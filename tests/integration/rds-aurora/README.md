@@ -6,7 +6,7 @@ This example deploys an Aurora Serverless v2 (MySQL) cluster with minimal cost c
 
 - **VPC** - 1 AZ, no NAT gateways, isolated subnets only
 - **Security Group** - Allows MySQL (3306) access from within the VPC
-- **Aurora Serverless v2 Cluster** - MySQL 3.08.0, 0.5-1 ACU capacity. Created
+- **Aurora Serverless v2 Cluster** - MySQL 3.10.0, 0.5-1 ACU capacity. Created
   on the SDK route (every key the L2 emits is handled since issue #2762), then
   verify.sh rewrites its record to `provisionedBy: cc-api`, the Cloud Control
   route the record keeps on later deploys, and asserts that route and that

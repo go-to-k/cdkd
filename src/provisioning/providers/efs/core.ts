@@ -29,6 +29,10 @@ import { mountTargetCreatePreflight } from './mount-target.js';
 import { accessPointCreatePreflight } from './access-point.js';
 import { EFS_FILE_SYSTEM_IMMUTABLE_PROPERTIES } from './file-system.js';
 import { warnImmutablesKeptOnRevert } from '../../immutable-property-guard.js';
+import {
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 export function getClient(this: EFSProvider): EFSClient {
   if (!this.client) {
@@ -258,7 +262,10 @@ export async function retryOnTransientControlPlane<T>(
   maxAttempts = 8
 ): Promise<T> {
   let delayMs = 2000;
+  let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
+    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await op();
     } catch (error) {
@@ -275,10 +282,11 @@ export async function retryOnTransientControlPlane<T>(
         // PutFileSystemPolicy refuses a principal that IAM has not propagated yet.
         isResourcePolicyPrincipalError(msg);
       if (!transient || attempt >= maxAttempts) throw error;
+      lastRefusal = error;
       log.debug(
         `Transient error on "${label}" (attempt ${attempt}/${maxAttempts}): ${msg} — retrying in ${delayMs}ms`
       );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      await deadlineRetrySleep(delayMs, error);
       delayMs = Math.min(delayMs * 2, 30000);
     }
   }

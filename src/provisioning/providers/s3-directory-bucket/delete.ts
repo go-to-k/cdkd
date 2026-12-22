@@ -14,6 +14,7 @@ import { markNotGone } from '../../not-gone.js';
 import { displayIdent, displaySafe } from '../../../utils/display-safe.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { S3DirectoryBucketProvider } from '../s3-directory-bucket-provider.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * This text is persisted. Omit the command for a secret, empty, `/`-containing or
@@ -118,6 +119,7 @@ export async function deleteBucketWithEmptyRetry(
   const mask = maskerOrIdentity(maskSecrets);
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
       this.logger.debug(`Successfully deleted S3 Express Directory Bucket ${logicalId}`);
@@ -134,12 +136,14 @@ export async function deleteBucketWithEmptyRetry(
             `Directory bucket ${mask(bucketName)} not empty (attempt ${attempt}/${maxAttempts}), emptying (auto-delete opt-in present)...`
           )
         );
+        throwIfDeadlineExpired();
         await this.emptyBucket(bucketName, mask);
         continue;
       }
       throw error;
     }
   }
+  throwIfDeadlineExpired();
   await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
   this.logger.debug(`Successfully deleted S3 Express Directory Bucket ${logicalId}`);
 }
@@ -164,6 +168,7 @@ export async function emptyBucket(
 
     const objects = listResponse.Contents;
     if (objects && objects.length > 0) {
+      throwIfDeadlineExpired();
       await this.s3Client.send(
         new DeleteObjectsCommand({
           Bucket: bucketName,

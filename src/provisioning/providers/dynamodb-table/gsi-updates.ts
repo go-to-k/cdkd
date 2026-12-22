@@ -15,6 +15,7 @@ import type { VectorIndexPlan } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { liveCapacityAlreadyMatches } from './capacity.js';
 import { sameJsonValue } from './indexes.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
  * Apply a {@link planVectorIndexUpdates} plan (go-to-k/cdkd#2762): each op in
@@ -54,6 +55,7 @@ export async function applyVectorIndexUpdates(
   await this.waitForTableAndIndexesActive(physicalId, undefined, { maskSecrets });
   beforeFirstOp();
   for (const op of plan.ops) {
+    throwIfDeadlineExpired();
     const input: UpdateTableCommandInput = {
       TableName: physicalId,
       VectorIndexUpdates: [op],
@@ -61,6 +63,7 @@ export async function applyVectorIndexUpdates(
     if (op.Create && desiredAttributeDefinitions) {
       input.AttributeDefinitions = desiredAttributeDefinitions;
     }
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
     if (op.Create?.IndexName !== undefined) onCreated(op.Create.IndexName);
     await this.waitForTableAndIndexesActive(physicalId, undefined, { maskSecrets });
@@ -541,6 +544,7 @@ export async function runGsiOps(
   // next debug line added here is masked by construction.
   const debug = (message: string): void => this.logger.debug(maskSecrets(message));
   for (const op of ops) {
+    throwIfDeadlineExpired();
     const input: UpdateTableCommandInput = {
       TableName: physicalId,
       GlobalSecondaryIndexUpdates: [op],
@@ -552,6 +556,7 @@ export async function runGsiOps(
     if (op.Create && desiredAttributeDefinitions) {
       input.AttributeDefinitions = desiredAttributeDefinitions;
     }
+    throwIfDeadlineExpired();
     await this.dynamoDBClient.send(new UpdateTableCommand(input));
     // go-to-k/cdkd#5498: AFTER the call resolved: AWS accepted the Create, so
     // this index is one cdkd started (a call that throws added nothing).

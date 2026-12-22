@@ -38,6 +38,11 @@ import {
   toSdkReplicaThroughputOverrides,
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import {
+  deadlineRetrySleep,
+  deadlineSleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Add a single replica region. Issues one `UpdateTableCommand` with
@@ -120,6 +125,7 @@ export async function addReplica(
   // that window. Anything but DELETING is re-thrown untouched — a live table
   // of that name is not cdkd's to wait out, let alone remove.
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       markUnsettled('Replicas');
       await this.dynamoDBClient.send(
@@ -140,7 +146,7 @@ export async function addReplica(
       // table's own view of the region can trail the region itself, which is
       // the lag this retry exists for, and a copy found gone on the FIRST poll
       // would otherwise be retried at once.
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_COPY_RELEASE_POLL_MS));
+      await deadlineRetrySleep(REPLICA_COPY_RELEASE_POLL_MS, error);
     }
   }
 
@@ -234,6 +240,8 @@ export async function sendReplicaDeletionProtection(
   opts: { budget?: ElapsedBudget | undefined } = {}
 ): Promise<void> {
   await this.waitForGlobalTableSettled(tableName, logicalId, maskSecrets, { ...opts, region });
+  // go-to-k/cdkd#8837: the settle wait may have crossed --resource-timeout.
+  throwIfDeadlineExpired();
   await this.writeReplicaDeletionProtection(tableName, region, enabled);
 }
 
@@ -293,7 +301,7 @@ export async function waitForReplicaProtectionSettled(
         );
         if (source.Table?.TableStatus === 'ACTIVE') return;
       }
-      await new Promise((resolve) => setTimeout(resolve, REPLICA_PROTECTION_SETTLE_POLL_MS));
+      await deadlineSleep(REPLICA_PROTECTION_SETTLE_POLL_MS);
     }
   } finally {
     watch.dispose();
@@ -367,6 +375,7 @@ export async function convergeReplicaDeletionProtection(
             `to false explicitly to silence this warning.`
         );
       }
+      throwIfDeadlineExpired();
       await this.setReplicaDeletionProtection(tableName, region, newDpe, logicalId, maskSecrets);
       continue;
     }
@@ -388,6 +397,7 @@ export async function convergeReplicaDeletionProtection(
       );
     }
     if (typeof live === 'boolean' && live !== newDpe) {
+      throwIfDeadlineExpired();
       await this.setReplicaDeletionProtection(tableName, region, newDpe, logicalId, maskSecrets);
     }
   }
@@ -512,6 +522,7 @@ export async function convergeReplicaDisassociationProtection(
             `last deployed), so nothing is sent. Declare it to change it.`
         );
       } else if (origin === 'replay' && previous === false && (await readLive()) === false) {
+        throwIfDeadlineExpired();
         await this.setReplicaDisassociationProtection(
           tableName,
           region,
@@ -531,6 +542,7 @@ export async function convergeReplicaDisassociationProtection(
     const live = await readLive();
     if (live === declared) continue;
     if (live === undefined && !changed) continue;
+    throwIfDeadlineExpired();
     await this.setReplicaDisassociationProtection(
       tableName,
       region,
@@ -572,6 +584,7 @@ export async function setReplicaDisassociationProtection(
   );
   // A refusal propagates as the deletion-protection write's does: the
   // caller's masked wrap names its class, never AWS's text (#2319).
+  throwIfDeadlineExpired(); // go-to-k/cdkd#8837: the settle wait may have crossed it
   markUnsettled('Replicas');
   this.logger.debug(
     maskSecrets(
@@ -641,6 +654,7 @@ export async function convergeReplicaSettings(
     return;
   }
   for (const replica of kept) {
+    throwIfDeadlineExpired();
     const region = replica['Region'] as string;
     const live = liveReplicas?.find((r) => r.RegionName === region);
     if (!live) continue;
@@ -662,6 +676,7 @@ export async function convergeReplicaSettings(
     // reported; this pass runs again on the table's next update.
     try {
       markUnsettled('Replicas');
+      throwIfDeadlineExpired();
       await this.dynamoDBClient.send(
         new UpdateTableCommand({
           TableName: tableName,

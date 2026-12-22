@@ -15,6 +15,7 @@ import { planTagDiff, tagMapAsList, tagPlanWarning } from '../../tag-list.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { ApiGatewayV2Provider } from '../apigatewayv2-provider.js';
 import type { TagChange } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────
 
@@ -210,6 +211,7 @@ export async function applyStageRemovals(
     );
   }
   for (const routeKey of droppedRouteSettingKeys) {
+    throwIfDeadlineExpired();
     await this.sendTolerantOfNotFound(() =>
       this.getClient().send(
         new DeleteRouteSettingsCommand({ ApiId: apiId, StageName: stageName, RouteKey: routeKey })
@@ -230,6 +232,7 @@ export async function deleteRouteRequestParameters(
   droppedKeys: readonly string[]
 ): Promise<void> {
   for (const key of droppedKeys) {
+    throwIfDeadlineExpired();
     await this.sendTolerantOfNotFound(() =>
       this.getClient().send(
         new DeleteRouteRequestParameterCommand({

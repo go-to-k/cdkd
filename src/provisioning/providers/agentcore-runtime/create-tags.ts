@@ -10,6 +10,10 @@ import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { CfnTagEntry } from '../../tag-list.js';
 import { isUserTagKey } from './shared.js';
+import {
+  deadlineRetrySleep,
+  throwIfDeadlineExpired,
+} from '../../../deployment/resource-deadline.js';
 
 /**
  * Backoff between attempts of a post-create tag call (go-to-k/cdkd#2762); its
@@ -43,16 +47,20 @@ export async function sendCreateTagCallWithRetry<T>(
   sleep: (ms: number) => Promise<void>,
   debug: (message: string) => void
 ): Promise<T> {
+  let lastRefusal: unknown;
   for (let attempt = 0; ; attempt++) {
+    // go-to-k/cdkd#8837: no re-send past --resource-timeout.
+    throwIfDeadlineExpired(lastRefusal);
     try {
       return await send();
     } catch (error) {
       const delay = CREATE_TAG_RETRY_DELAYS_MS[attempt];
       if (delay === undefined || !isTransientTagFailure(error)) throw error;
+      lastRefusal = error;
       debug(
         safeMsg`Post-create tag call failed transiently (${describeAwsFailure(error).summary}); retrying in ${delay}ms`
       );
-      await sleep(delay);
+      await deadlineRetrySleep(delay, error, (ms) => sleep(ms));
     }
   }
 }

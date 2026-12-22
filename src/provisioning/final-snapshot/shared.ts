@@ -2,6 +2,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { markRedactedCause } from '../../deployment/retryable-errors.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 /** Minimal logger surface used here (avoids coupling to the full Logger type). */
 export type InfoLogger = { info(message: string): void; debug(message: string): void };
@@ -90,7 +91,7 @@ export const EBS_FINAL_SNAPSHOT_TAG_KEY = 'cdkd:final-snapshot-of';
 
 /** Test seam (matches the `describe-type.ts` / macro-expander pattern). */
 export const finalSnapshotDelays = {
-  sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep: (ms: number) => deadlineSleep(ms),
 };
 
 export const PRE_DELETE_SNAPSHOT_POLL_INTERVAL_MS = 5_000;

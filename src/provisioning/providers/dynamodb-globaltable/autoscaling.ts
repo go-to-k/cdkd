@@ -215,6 +215,7 @@ export async function applyAutoScalingDiff(
             ),
           `${resourceId} (${dimension})`,
           {
+            stopAtResourceDeadline: true,
             // `isRetryable` is invoked as `(message, error)`. Passing
             // `isThrottlingError` DIRECTLY hands it the message STRING, on
             // which it finds no `.name` / `.$metadata` / `.cause` and always
@@ -305,6 +306,7 @@ export async function applyAutoScalingDiff(
             ),
           `${policyName}`,
           {
+            stopAtResourceDeadline: true,
             isRetryable: (_message, error) => isThrottlingError(error),
             maxRetries: asMaxRetries,
             isInterrupted: watch.isInterrupted,
@@ -376,6 +378,7 @@ export async function applyAutoScalingDiff(
           ),
         `${resourceId} (${dimension})`,
         {
+          stopAtResourceDeadline: true,
           isRetryable: (_message, error) => isThrottlingError(error),
           maxRetries: asMaxRetries,
           isInterrupted: watch.isInterrupted,
@@ -420,6 +423,7 @@ export async function applyAutoScalingDiff(
           ),
         `${resourceId} (${dimension})`,
         {
+          stopAtResourceDeadline: true,
           isRetryable: (_message, error) => isThrottlingError(error),
           maxRetries: asMaxRetries,
           isInterrupted: watch.isInterrupted,
@@ -764,6 +768,7 @@ export async function deregisterRemovedReplicaScalableTargets(
             ),
           `${tableResourceId} targets in ${region}`,
           {
+            stopAtResourceDeadline: true,
             isRetryable: (_message, error) => isThrottlingError(error),
             maxRetries: autoScalingRetriesWithinDeleteBudget(
               options.budget,

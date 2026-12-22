@@ -18,7 +18,7 @@
      Conflict the handler's FAILED ResourceConflict while the resource is busy
               (update-conflict-resend.ts#isUpdateResourceConflict)
      Resend   update-conflict-resend.ts#resendUpdateOnConflict, re-sent while resends < Budget
-              (#CONFLICT_RESEND_DELAYS_MS), after the wait; only on
+              (#CONFLICT_RESEND_DELAYS_MS), after #waitUnlessInterrupted; only on
               the deploy's update (#updateWithConflictResend; cloud-control-provider.ts#update enters)
      Success  the handler finds the change applied and the resource settled
      Not modelled: the 15 min window (CONFLICT_RESEND_WINDOW_MS), the resource

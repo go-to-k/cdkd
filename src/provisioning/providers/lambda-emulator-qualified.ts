@@ -14,6 +14,7 @@ import { configIntegerRefusal, coerceCfnInteger } from '../config-shape.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { errorNamed } from '../resource-absence.js';
 import { sdkWaitCapMs } from '../resource-timeout-registry.js';
+import { deadlineSleep } from '../../deployment/resource-deadline.js';
 
 export function splitQualifiedArn(
   arn: string
@@ -83,7 +84,7 @@ function wrapStatusReasonError(
 
 export type Mask = (text: string) => string;
 const identity: Mask = (text) => text;
-const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const defaultSleep = (ms: number): Promise<void> => deadlineSleep(ms);
 
 /** Mask name and qualifier as whole values first: substring masking skips very short secrets. */
 export function maskedQualifiedArn(arn: string, mask: Mask): string {

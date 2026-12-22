@@ -22,6 +22,7 @@ import {
   buildDeliveryStatusAttributeMap,
   deliveryStatusRemovalResetValue,
 } from './shared.js';
+import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export async function update(
   this: SNSTopicProvider,
@@ -121,6 +122,7 @@ export async function applyUpdate(
       } else {
         value = stringifyValue(newVal);
       }
+      throwIfDeadlineExpired();
       await this.snsClient.send(
         new SetTopicAttributesCommand({
           TopicArn: physicalId,
@@ -148,6 +150,7 @@ export async function applyUpdate(
       'skip'
     );
     for (const [attributeName, attributeValue] of desiredAttributes) {
+      throwIfDeadlineExpired();
       if (previousAttributes.get(attributeName) === attributeValue) continue;
       await this.snsClient.send(
         new SetTopicAttributesCommand({
@@ -158,6 +161,7 @@ export async function applyUpdate(
       );
     }
     for (const attributeName of previousAttributes.keys()) {
+      throwIfDeadlineExpired();
       if (desiredAttributes.has(attributeName)) continue;
       await this.snsClient.send(
         new SetTopicAttributesCommand({
@@ -259,6 +263,7 @@ export async function reconcileInlineSubscriptions(
 
   for (const sub of newSubs) {
     if (!oldKeys.has(key(sub['Protocol'], sub['Endpoint']))) {
+      throwIfDeadlineExpired();
       await this.subscribeInline(topicArn, sub, logicalId, mask);
     }
   }
@@ -283,6 +288,7 @@ export async function reconcileInlineSubscriptions(
   } while (nextToken);
 
   for (const sub of removed) {
+    throwIfDeadlineExpired();
     const arn = arnByKey.get(key(sub['Protocol'], sub['Endpoint']));
     if (!arn) {
       this.logger.debug(
@@ -290,6 +296,7 @@ export async function reconcileInlineSubscriptions(
       );
       continue;
     }
+    throwIfDeadlineExpired();
     await this.snsClient.send(new UnsubscribeCommand({ SubscriptionArn: arn }));
     this.logger.debug(`Unsubscribed ${arn} from topic ${topicArn} for ${logicalId}`);
   }

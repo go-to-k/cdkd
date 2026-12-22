@@ -46,6 +46,7 @@ import {
   type TableMaintenanceWrite,
   TABLE_MAINTENANCE,
 } from './shared.js';
+import { deadlineSleep, throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 export function createTableBucketPreflight(
   this: S3TablesProvider,
@@ -351,6 +352,7 @@ export async function applyTableMaintenanceUpdate(
   }
   for (const { key, type, value } of writes) {
     markUnsettled(key);
+    throwIfDeadlineExpired();
     await this.getClient().send(
       new PutTableMaintenanceConfigurationCommand({ ...table, type, value })
     );
@@ -402,6 +404,7 @@ export async function deleteTableBucket(
     }
   }
   for (let attempt = 1; ; attempt++) {
+    throwIfDeadlineExpired();
     try {
       await this.getClient().send(
         new DeleteTableBucketCommand({
@@ -535,7 +538,7 @@ async function settledTableBucketContents(
   if (isEmpty(held)) return 'empty';
   let unchanged = 0;
   for (let poll = 0; poll < HELD_MAX_POLLS && unchanged < HELD_STABLE_POLLS; poll++) {
-    await new Promise((resolve) => setTimeout(resolve, HELD_POLL_MS));
+    await deadlineSleep(HELD_POLL_MS);
     const next = await listTableBucketContents.call(this, tableBucketARN);
     if (isEmpty(next)) return 'empty';
     unchanged = key(next) === key(held) ? unchanged + 1 : 0;
@@ -559,6 +562,7 @@ export async function emptyTableBucket(
 
   let namespaceContinuationToken: string | undefined;
   do {
+    throwIfDeadlineExpired();
     const namespacesResult = await this.getClient().send(
       new ListNamespacesCommand({
         tableBucketARN,
@@ -567,6 +571,7 @@ export async function emptyTableBucket(
     );
 
     for (const ns of namespacesResult.namespaces ?? []) {
+      throwIfDeadlineExpired();
       const namespaceName = ns.namespace?.[0];
       if (!namespaceName) continue;
 
@@ -581,6 +586,7 @@ export async function emptyTableBucket(
         );
 
         for (const table of tablesResult.tables ?? []) {
+          throwIfDeadlineExpired();
           if (!table.name) continue;
           this.logger.debug(
             `Deleting table ${namespaceName}/${table.name} from bucket ${tableBucketARN}`
@@ -605,6 +611,7 @@ export async function emptyTableBucket(
 
       this.logger.debug(`Deleting namespace ${namespaceName} from bucket ${tableBucketARN}`);
       try {
+        throwIfDeadlineExpired();
         await this.getClient().send(
           new DeleteNamespaceCommand({
             tableBucketARN,

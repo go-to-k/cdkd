@@ -17,6 +17,7 @@ import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import { logicalIdShown } from '../../composite-id.js';
 import { isPlainImportValue, VALUE_NOT_SHOWN } from '../../import-helpers.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
 
 /**
  * Delete a CloudFront Distribution
@@ -305,7 +306,7 @@ export async function waitForDistributionStable(
       // Interruptible sleep: check SIGINT every second
       const sleepEnd = Date.now() + delay;
       while (Date.now() < sleepEnd && !interrupted) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await deadlineSleep(1000);
       }
       delay = Math.min(delay * 1.5, maxDelay);
     }

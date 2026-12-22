@@ -29,11 +29,11 @@ import { ElasticLoadBalancingClient } from '@aws-sdk/client-elastic-load-balanci
 import {
   buildClassicElbPolicyClient,
   respellSslPolicies,
-  runUpdateSteps,
   sslPoliciesSpelledAsReadModel,
   type ClassicElbDetachInput,
   type ClassicElbPolicyClient,
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { runUpdateSteps } from '../../../src/provisioning/cloud-control/update-steps.js';
 import type { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { UpdateLiveModel } from '../../../src/provisioning/cloud-control/update-live-read.js';
 

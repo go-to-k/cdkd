@@ -62,6 +62,7 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { abortableSleep, deferReadiness } from '../deferred-readiness.js';
+import { continueAfterDeadline, deadlineSleep } from '../../deployment/resource-deadline.js';
 
 const READBACK_KEYS: readonly string[] = [
   'BalancingStrategy',
@@ -252,7 +253,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
   groupWait = {
     pollIntervalMs: 5_000,
     timeoutMs: 900_000,
-    sleep: (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms: number): Promise<void> => deadlineSleep(ms),
   };
 
   getClient(): GameLiftClient {
@@ -447,7 +448,7 @@ export class GameLiftGameServerGroupProvider implements ResourceProvider {
     mask: MaskerFn
   ): Promise<ProvisioningError> {
     try {
-      await this.deleteGroup(arn, 'FORCE_DELETE', mask);
+      await continueAfterDeadline(() => this.deleteGroup(arn, 'FORCE_DELETE', mask));
       retractCreatedResource(logicalId, resourceType, arn);
       return thrown;
     } catch (cleanupError) {

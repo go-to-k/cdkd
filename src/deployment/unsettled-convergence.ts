@@ -49,6 +49,7 @@ import {
 import { safeMsg } from '../utils/display-safe.js';
 import { withGuardReadRetry } from './guard-read-retry.js';
 import { isThrottlingError } from './retryable-errors/marks.js';
+import { deadlineSleep } from './resource-deadline.js';
 
 /** Keys whose update merges into what AWS holds rather than replacing it. */
 export const MERGE_SEMANTICS_KEYS: ReadonlySet<string> = new Set(['Tags']);
@@ -739,6 +740,8 @@ export async function waitForUnsettledSettled(
       if (args.isInterrupted()) return 'interrupted';
       const left = deadline - Date.now();
       if (left <= 0) return 'moving';
+      // A plain timer raced against the running call: it sends nothing, and
+      // a rejecting loser would surface unhandled (go-to-k/cdkd#8837).
       await Promise.race([
         done,
         new Promise((resolve) => setTimeout(resolve, Math.min(250, left))),
@@ -768,7 +771,7 @@ export async function waitForUnsettledSettled(
     const until = Date.now() + Math.min(args.pollMs, left);
     while (Date.now() < until) {
       if (args.isInterrupted()) return 'interrupted';
-      await new Promise((resolve) => setTimeout(resolve, Math.min(250, until - Date.now())));
+      await deadlineSleep(Math.min(250, until - Date.now()));
     }
   }
 }
