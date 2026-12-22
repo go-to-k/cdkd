@@ -638,7 +638,7 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
-                  unsettledRecordedValues: recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined), // prettier-ignore
+                  unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
                   typedPayloadLeaves: prev.typedPayloadLeaves,
                   recordedCustomResourceStackId: current.customResourceStackId,
                   restoredObservedProperties: prev.observedProperties,
@@ -824,4 +824,20 @@ function classicElbForwardValues(
       previous?.observedProperties
     ),
   };
+}
+
+/** `--revert-failed` sends the attempted bag as a recorded side: keep only what that update owned. */
+function classicElbOwnedAttempt<T extends Record<string, unknown> | undefined>(
+  op: FailedOperation,
+  previous: ResourceState,
+  attempted: Record<string, unknown> | undefined,
+  values: T
+): T {
+  if (
+    op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE ||
+    attempted === undefined ||
+    values === undefined
+  )
+    return values;
+  return ownedForwardSide(values, previous.properties ?? {}, previous.observedProperties) as T;
 }

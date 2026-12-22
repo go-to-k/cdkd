@@ -3,6 +3,7 @@ import {
   arrayOf,
   desiredAttachments,
   isObject,
+  listenerPolicyNames,
   managedNames,
   policyName,
   portKey,
@@ -76,12 +77,20 @@ export function ownedForwardSide(
   for (const key of ['Policies', ...Object.keys(STICKINESS_ATTRIBUTE)]) {
     if (Array.isArray(forward[key])) out[key] = forward[key].filter((p) => owned(policyName(p)));
   }
-  if (Array.isArray(forward['Listeners'])) {
-    out['Listeners'] = forward['Listeners'].map((entry) =>
-      isObject(entry) && Array.isArray(entry['PolicyNames'])
-        ? { ...entry, PolicyNames: entry['PolicyNames'].filter(owned) }
-        : entry
-    );
+  // An attachment is the update's unless the pre-deploy read already showed it at that port.
+  const attachedBefore =
+    observedBefore === undefined ? undefined : listenerPolicyNames(observedBefore);
+  if (attachedBefore !== undefined && Array.isArray(forward['Listeners'])) {
+    out['Listeners'] = forward['Listeners'].map((entry) => {
+      if (!isObject(entry) || !Array.isArray(entry['PolicyNames'])) return entry;
+      const held = attachedBefore.get(portKey(entry['LoadBalancerPort']) ?? '');
+      return {
+        ...entry,
+        PolicyNames: entry['PolicyNames'].filter(
+          (name) => before.has(name as string) || !(held?.has(name as string) ?? false)
+        ),
+      };
+    });
   }
   return out;
 }

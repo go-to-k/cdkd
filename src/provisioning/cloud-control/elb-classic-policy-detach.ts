@@ -107,7 +107,7 @@ function addTo(map: Map<string, Set<string>>, port: string, name: string): void 
   set.add(name);
 }
 
-function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
+export function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const entry of arrayOf(desired['Listeners'])) {
     if (!isObject(entry)) continue;
@@ -311,6 +311,32 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
   return changed;
 }
 
+/** Only a policy AWS holds as a failed update defined it is that update's, not an out-of-band twin. */
+function unheldAsDefined(name: string, policy: Bag, live: ClassicElbAttachments): boolean {
+  return live.stickinessDefinitions?.get(name) !== spellingOf(policy);
+}
+
+/** Stickiness names only a failed update's side declared that AWS holds with another definition. */
+function sideOnlyTwins(
+  previous: Bag,
+  desired: Bag,
+  live: ClassicElbAttachments,
+  sides: readonly Bag[] | undefined
+): Set<string> {
+  const known = new Set([
+    ...declaredPolicies(previous).keys(),
+    ...declaredPolicies(desired).keys(),
+  ]);
+  const out = new Set<string>();
+  for (const side of sides ?? []) {
+    for (const [name, policy] of declaredPolicies(side)) {
+      if (known.has(name) || !STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
+      if (unheldAsDefined(name, policy, live)) out.add(name);
+    }
+  }
+  return out;
+}
+
 /**
  * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`, so a
  * read-back previous side takes them from the template-sourced sides.
@@ -338,9 +364,7 @@ export function stickinessPoliciesToDelete(
         if (!before.has(name)) before.set(name, kept);
         continue;
       }
-      // Only a policy AWS holds as this side defined it is that update's, not an out-of-band twin.
-      if (before.has(name) || live.stickinessDefinitions?.get(name) !== spellingOf(policy))
-        continue;
+      if (before.has(name) || unheldAsDefined(name, policy, live)) continue;
       before.set(name, policy);
     }
   }
@@ -391,10 +415,13 @@ export function planClassicElbDetaches(
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
-  const managed = new Set([
-    ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
-    ...managedNames(desired),
-  ]);
+  const twins = sideOnlyTwins(previous, desired, live, options.previousPoliciesReadBack);
+  const managed = new Set(
+    [
+      ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
+      ...managedNames(desired),
+    ].filter((name) => !twins.has(name))
+  );
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
   const recreated = recreatedPolicies(previous, desired, {

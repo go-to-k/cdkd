@@ -135,6 +135,14 @@ describe('stickinessPoliciesToDelete over the failed update sides (go-to-k/cdkd#
     );
   });
 
+  it('leaves attached a same-name policy AWS holds with another definition', () => {
+    const attached: ClassicElbAttachments = {
+      ...live(['st', 'st9'], '60'),
+      listener: new Map([['80', ['st', 'st9']]]),
+    };
+    expect(planClassicElbDetaches(V1, V1, attached, sides)).toEqual([]);
+  });
+
   it('runs the step when only the failed update side differs from the revert', async () => {
     const calls: string[] = [];
     const client: ClassicElbPolicyClient = {
@@ -184,18 +192,30 @@ describe('ownedForwardSide', () => {
     expect(ownedForwardSide(ATTEMPTED, V1, OBSERVED)).toEqual(ATTEMPTED);
   });
 
-  it('drops one the pre-deploy read listed (out of band), from Policies and listeners alike', () => {
+  it('drops a policy the pre-deploy read listed (out of band) but keeps the attachment the update made', () => {
     const forward = { ...ATTEMPTED, Listeners: [{ ...LISTENER, PolicyNames: ['st9', 'st'] }] };
     expect(ownedForwardSide(forward, V1, OBSERVED_ST9)).toEqual({
+      Policies: [PP, ST],
+      Listeners: [{ ...LISTENER, PolicyNames: ['st9', 'st'] }],
+    });
+  });
+
+  it('drops an out-of-band attachment the pre-deploy read already showed at that port', () => {
+    const observed = {
+      ...OBSERVED_ST9,
+      Listeners: [{ ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st', 'st9'] }],
+    };
+    const forward = { ...ATTEMPTED, Listeners: [{ ...LISTENER, PolicyNames: ['st9', 'st'] }] };
+    expect(ownedForwardSide(forward, V1, observed)).toEqual({
       Policies: [PP, ST],
       Listeners: [{ ...LISTENER, PolicyNames: ['st'] }],
     });
   });
 
-  it('drops every name the record lacks when there is no pre-deploy read', () => {
+  it('drops every policy the record lacks but keeps attachments when there is no pre-deploy read', () => {
     expect(ownedForwardSide(ATTEMPTED, V1, undefined)).toEqual({
       Policies: [PP, ST],
-      Listeners: [{ ...LISTENER, PolicyNames: [] }],
+      Listeners: [{ ...LISTENER, PolicyNames: ['nopolicy'] }],
     });
   });
 });
@@ -208,6 +228,7 @@ describe('the automatic rollback hands the failed update values to the revert (g
       lateSuccess?: boolean;
       earlier?: string[];
       observed?: Record<string, unknown> | null;
+      manual?: boolean;
     } = {}
   ) {
     const update = vi.fn().mockResolvedValue({ physicalId: PID, attributes: {} });
@@ -261,7 +282,13 @@ describe('the automatic rollback hands the failed update values to the revert (g
         },
       ],
     ]);
-    await replayFailedOperations([op], { Lb: current }, 'S', ctx, { previousFromRecord: own });
+    await replayFailedOperations(
+      [op],
+      { Lb: current },
+      'S',
+      ctx,
+      c.manual === true ? {} : { previousFromRecord: own }
+    );
     expect(update).toHaveBeenCalledTimes(1);
     return update.mock.calls[0]![5] as UpdateContext;
   }
@@ -291,5 +318,14 @@ describe('the automatic rollback hands the failed update values to the revert (g
   it('passes none when the op carries no attempted bag', async () => {
     const context = await replay(undefined);
     expect(context).not.toHaveProperty('unsettledForwardValues');
+  });
+
+  it('--revert-failed sends only the policies the failed update owned as its recorded side', async () => {
+    const held = await replay(ATTEMPTED, { manual: true, observed: OBSERVED_ST9 });
+    expect(held.unsettledRecordedValues?.['Policies']).toEqual([PP, ST]);
+    const added = await replay(ATTEMPTED, { manual: true });
+    expect(added.unsettledRecordedValues?.['Policies']).toEqual([PP, ST, ST9]);
+    const other = await replay(ATTEMPTED, { manual: true, observed: OBSERVED_ST9, type: 'AWS::OpenSearchService::Domain' });
+    expect(other.unsettledRecordedValues?.['Policies']).toEqual([PP, ST, ST9]);
   });
 });
