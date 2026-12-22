@@ -208,6 +208,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'rollback, outside any resource deadline',
   },
+  'src/deployment/deploy-engine/deploy-flow/used-assets-check.ts': {
+    count: 2,
+    reason: "the pre-provisioning gc-marker wait and its Ctrl-C watch, before any resource deadline starts",
+  },
   'src/utils/apigateway-pacing.ts': {
     count: 1,
     reason:

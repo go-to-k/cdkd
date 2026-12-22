@@ -15,6 +15,7 @@ import {
   withSystemTagsCarried,
   type ReadModelSchema,
 } from '../cc-read-model-refusals.js';
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { getLogger } from '../../utils/logger.js';
 
@@ -122,7 +123,9 @@ export function readModelReconcilingSend<T>(args: {
       }
       throw error;
     };
+    let refusal: unknown;
     for (;;) {
+      throwIfDeadlineExpired(refusal);
       try {
         const result = await send(out);
         learned.first = undefined;
@@ -130,6 +133,7 @@ export function readModelReconcilingSend<T>(args: {
         return result;
       } catch (error) {
         learned.failed = { error };
+        refusal = error;
         if (!learnFrom(error)) return propagate(error);
         const next = await corrected(patch).catch(() => out);
         if (JSON.stringify(next) === JSON.stringify(out)) return propagate(error);
