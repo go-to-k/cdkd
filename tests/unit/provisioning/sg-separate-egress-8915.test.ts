@@ -24,6 +24,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import {
+  legacyIpv6EgressGroups,
   legacySeparateEgressGroups,
   legacySeparateEgressWarning,
 } from '../../../src/deployment/sg-ipv6-egress-advisory.js';
@@ -39,6 +40,7 @@ import { createdBeforeFailure } from '../../../src/provisioning/auxiliary-failur
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { createSeparateEgressRule } from '../../../src/provisioning/cloud-control/sg-default-egress.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
+import { siblingOwnedRevertDesired } from '../../../src/provisioning/sibling-owned-members.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const SG = 'AWS::EC2::SecurityGroup';
@@ -704,6 +706,89 @@ describe('a stack deployed before the fix (#8915)', () => {
       }
     }
   );
+
+  const V6_HTTPS: Rule = { IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIpv6: '::/0' };
+  const ICMP6: Rule = { IpProtocol: '58', FromPort: -1, ToPort: -1, DestinationSecurityGroupId: 'sg-1' };
+  const separateAll = { siblings: { R: byIdentity(V4) } };
+  const separateV6 = { siblings: { R: byIdentity(V6_HTTPS) } };
+
+  // AWS adds `::/0` to a group allowing all IPv4 egress when its VPC gains an IPv6 block (#8911).
+  it.each([
+    ['a separate allow-all IPv4 rule', [], [V4, V6], separateAll, undefined, 0],
+    ['the same, recorded with ::/0', [V6], [V4, V6], separateAll, undefined, 0],
+    ['the same, another rule added by hand', [], [V4, V6, HTTPS], separateAll, undefined, 1],
+    [
+      'a separate allow-all IPv4 rule beside one that limits IPv6',
+      [],
+      [V4, V6, V6_HTTPS],
+      { siblings: { ...separateAll.siblings, S: byIdentity(V6_HTTPS) } },
+      undefined,
+      1,
+    ],
+    ['only a narrow separate rule', [V4], [V6, HTTPS], { siblings }, undefined, 1],
+    [
+      'only a narrow rule of another stack',
+      [V4],
+      [V4, V6, HTTPS],
+      { siblings: { [injectiveKey('B', 'R')]: siblings.R } },
+      undefined,
+      0,
+    ],
+    ['inline rules limiting IPv4, a separate allow-all IPv4 rule', [HTTPS], [HTTPS, V4, V6], separateAll, [HTTPS], 1],
+    [
+      'inline rules limiting IPv4, an allow-all IPv4 rule of another stack',
+      [HTTPS],
+      [HTTPS, V4, V6],
+      { siblings: { [injectiveKey('B', 'R')]: separateAll.siblings.R } },
+      [HTTPS],
+      1,
+    ],
+    [
+      'a narrow separate rule, an allow-all IPv4 rule of another stack',
+      [],
+      [HTTPS, V4, V6],
+      { siblings: { ...siblings, [injectiveKey('B', 'R')]: separateAll.siblings.R } },
+      undefined,
+      1,
+    ],
+    ['a separate allow-all IPv4 rule, a recorded ::/0 already revoked', [V6], [V4], separateAll, undefined, 0],
+    ['inline allow-all IPv4, a recorded ::/0 already revoked', [V4, V6], [V4], { siblings: {} }, [V4], 0],
+    ['no egress declared, a recorded ::/0 revoked', [V4, V6], [V4], { siblings: {} }, undefined, 1],
+    ['an inline ICMPv6 rule', [V4, ICMP6], [V4, V6, ICMP6], { siblings: {} }, [V4, ICMP6], 1],
+    ['a separate ICMPv6 rule', [V4], [V4, V6, ICMP6], { siblings: { R: byIdentity(ICMP6) } }, [V4], 1],
+    ['an inline rule cdkd cannot read', [V4], [V4, V6], { siblings: {} }, [V4, '***' as never], 1],
+    ['inline allow-all IPv4, a separate rule limiting IPv6', [V4], [V4, V6, V6_HTTPS], separateV6, [V4], 1],
+    ['the same, recorded with ::/0', [V4, V6], [V4, V6, V6_HTTPS], separateV6, [V4], 1],
+    ['the same, ::/0 revoked', [V4, V6], [V4, V6_HTTPS], separateV6, [V4], 0],
+  ] as Array<[string, Rule[], Rule[], object, Rule[] | undefined, number]>)(
+    'drift after the VPC gains IPv6 with %s',
+    async (_name, observed, liveRules, context, declared, count) => {
+      expect(await drift(observed, liveRules, context, declared)).toHaveLength(count);
+    }
+  );
+
+  it('a revert of another rule keeps the ::/0 rule beside a separate allow-all IPv4 rule', () => {
+    const desired = siblingOwnedRevertDesired(
+      SG,
+      G,
+      { SecurityGroupEgress: [] },
+      { SecurityGroupEgress: [V4, V6, HTTPS] },
+      {},
+      separateAll as never
+    );
+    const kept = desired['SecurityGroupEgress'] as Rule[];
+    expect(kept).toHaveLength(2);
+    expect(kept).toEqual(expect.arrayContaining([V4, V6]));
+  });
+
+  it.each([
+    ['inline allow-all IPv4 beside a separate rule limiting IPv6', group([V4], [V4, V6]), { R: egress(V6_HTTPS) }, [], ['Sg']],
+    ['a separate allow-all IPv4 rule', group(undefined, [V6]), { R: egress(V4) }, [], []],
+  ])('the deploy names a group holding ::/0: %s', (_name, sg, rules, separate, inline) => {
+    const state = { resources: { Sg: sg, ...rules } };
+    expect(legacySeparateEgressGroups(state)).toEqual(separate);
+    expect(legacyIpv6EgressGroups(state)).toEqual(inline);
+  });
 
   it.each([
     ['holding the default', group(undefined, [V4]), siblings, ['Sg']],

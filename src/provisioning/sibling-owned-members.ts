@@ -1,5 +1,5 @@
 import type { ReadCurrentStateContext } from '../types/resource.js';
-import { withoutReplacedDefaultEgress } from './sg-egress-holders.js';
+import { withAwsAddedIpv6Egress, withoutReplacedDefaultEgress } from './sg-egress-holders.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { injectiveKey } from '../state/record-keys.js';
 import {
@@ -225,11 +225,29 @@ export function stripSiblingOwnedParentMembers(
   let out = stripSiblingOwnedSgRules(
     resourceType,
     physicalId,
-    withoutReplacedDefaultEgress(resourceType, physicalId, members.baseline, properties, context),
+    withoutReplacedDefaultEgress(
+      resourceType,
+      physicalId,
+      members.baseline,
+      properties,
+      context,
+      aws
+    ),
     members.aws,
     properties,
     context
   );
+  out = {
+    baseline: withAwsAddedIpv6Egress(
+      resourceType,
+      physicalId,
+      { recorded: baseline, baseline: out.baseline },
+      out.aws,
+      properties,
+      context
+    ),
+    aws: out.aws,
+  };
   for (const [row, owned] of ownedByRow(resourceType, physicalId, context)) {
     out = {
       baseline: withoutOwned(out.baseline, row, owned, properties, out.aws),
@@ -312,9 +330,17 @@ export function siblingOwnedRevertDesired(
     properties,
     context
   ).baseline;
-  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context);
+  out = withoutReplacedDefaultEgress(resourceType, physicalId, out, properties, context, aws);
   out = stripSiblingOwnedSgRules(resourceType, physicalId, out, aws, properties, context).baseline;
   out = withLiveHelperOwnedMembers(resourceType, physicalId, out, aws, properties, context);
+  out = withAwsAddedIpv6Egress(
+    resourceType,
+    physicalId,
+    { recorded: desired, baseline: out },
+    aws,
+    properties,
+    context
+  );
   for (const [row, owned] of ownedByRow(resourceType, physicalId, context)) {
     const path = pathOf(row);
     const stripped = withoutOwned(out, row, owned, properties, aws);

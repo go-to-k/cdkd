@@ -3,6 +3,7 @@ import {
   defaultEgressReplacedBySeparateRules,
   isAwsDefaultEgress,
 } from '../provisioning/sg-egress-holders.js';
+import { declaresEgressRules } from '../provisioning/sg-rule-identity.js';
 import type { ResourceState, StackState } from '../types/state.js';
 import { pasteableAwsCommand } from '../provisioning/replacement-protection-advice.js';
 import { displayPhysicalId } from '../provisioning/secret-physical-id.js';
@@ -17,7 +18,10 @@ export function legacyIpv6EgressGroups(state: Pick<StackState, 'resources'>): st
       out.push(logicalId);
     }
   }
-  return out;
+  const inline = groupsHoldingReplacedDefault(state, (record) =>
+    declaresEgressRules(record.properties?.['SecurityGroupEgress'])
+  );
+  return [...new Set([...out, ...inline])];
 }
 
 export function legacyIpv6EgressWarning(
@@ -40,6 +44,16 @@ export function legacyIpv6EgressWarning(
 
 /** Groups whose baseline still holds AWS's default although separate egress rules replace it. */
 export function legacySeparateEgressGroups(state: Pick<StackState, 'resources'>): string[] {
+  return groupsHoldingReplacedDefault(
+    state,
+    (record) => !declaresEgressRules(record.properties?.['SecurityGroupEgress'])
+  );
+}
+
+function groupsHoldingReplacedDefault(
+  state: Pick<StackState, 'resources'>,
+  include: (record: ResourceState) => boolean
+): string[] {
   const records = Object.entries(state.resources ?? {});
   if (!records.some(([, record]) => record?.resourceType === 'AWS::EC2::SecurityGroupEgress')) {
     return [];
@@ -47,7 +61,11 @@ export function legacySeparateEgressGroups(state: Pick<StackState, 'resources'>)
   return records
     .filter(([, record]) => {
       const recorded = record?.observedProperties?.['SecurityGroupEgress'];
-      if (record?.resourceType !== 'AWS::EC2::SecurityGroup' || !Array.isArray(recorded)) {
+      if (
+        record?.resourceType !== 'AWS::EC2::SecurityGroup' ||
+        !Array.isArray(recorded) ||
+        !include(record)
+      ) {
         return false;
       }
       return defaultEgressReplacedBySeparateRules(
