@@ -1,4 +1,5 @@
 /** Tag changes through a service's own API, for a resource Cloud Control cannot update. */
+import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -72,6 +73,8 @@ export function serviceTagClient(
   // Inside the retry, so that it runs once per attempt, and never for a call that made none.
   (client.middlewareStack as RelativeStack).addRelativeTo(
     (next) => async (args) => {
+      // A read or an earlier attempt may have crossed --resource-timeout; nothing is sent after it.
+      throwIfDeadlineExpired();
       try {
         return await next(args);
       } catch (error) {
