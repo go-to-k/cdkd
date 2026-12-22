@@ -178,7 +178,7 @@ export async function replayRollbackUnbound(
   const pendingNewDeletes = new Map<
     CompletedOperation,
     {
-      finish: () => Promise<void>;
+      finish: (finalReaders?: () => HeldCredentialReaders | undefined) => Promise<void>;
       keep:
         | ((reason: string, held?: HeldCredentialReaders, final?: boolean) => Promise<void>)
         | undefined;
@@ -589,8 +589,8 @@ export async function replayRollbackUnbound(
         },
         defer: (finish, keep) => {
           pendingNewDeletes.set(op, {
-            finish: async () => {
-              await finish();
+            finish: async (finalReaders) => {
+              await finish(finalReaders);
               if (typeof newId === 'string') pendingNewIds.delete(newId);
             },
             keep,
@@ -627,7 +627,7 @@ export async function replayRollbackUnbound(
           true
         );
       } else {
-        await pending?.finish();
+        await pending?.finish(() => newCopyReaders(op, true).credentialHold?.());
       }
       continue;
     }

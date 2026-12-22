@@ -113,7 +113,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    finish: () => Promise<void>,
+    /** `finalReaders`: who is still on the copy after every revert; held if the delete fails. */
+    finish: (finalReaders?: () => HeldCredentialReaders | undefined) => Promise<void>,
     keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;

@@ -18,6 +18,10 @@ export class ReplacementRunState {
   replacedDeleteSkips = new Map<string, string>();
   /** Per logical id, what a completed in-place update declared written; only with a held copy. */
   completedSends: Map<string, CompletedSend> | undefined = undefined;
+  /** Per logical id, the dynamic references its update resolved; only with a held copy. */
+  resolutionReadsOf = new Map<string, { dynamicReferences: number }>();
+  /** Holders an update of this deploy tainted; no write of this deploy clears them. */
+  taintedThisDeploy = new WeakSet<object>();
   /** Producers this deploy rotated whose credential a template reader reads. */
   rotatedCredentialProducers = new Set<string>();
   heldEntriesCache: { rows: unknown; held: readonly SupersededResourceRecord[] } | undefined =

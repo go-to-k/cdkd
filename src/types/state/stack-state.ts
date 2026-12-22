@@ -175,6 +175,8 @@ export interface HeldCredentialHolder {
   properties?: string[];
   /** Its failed update may still land the credential: a read proves nothing; a later write or gone does. */
   mayStillApply?: true;
+  /** A write may have embedded the credential: only a clean audited write or gone proves it off. */
+  tainted?: true;
 }
 
 export interface SupersededResourceRecord {

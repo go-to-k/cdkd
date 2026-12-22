@@ -140,6 +140,20 @@ describe('a completed reader of the rotated copy (go-to-k/cdkd#8841)', () => {
     ]);
   });
 
+  it.each([
+    ['another physical id', { physicalId: '/app/other' }],
+    ['another type', { resourceType: 'AWS::SecretsManager::Secret' }],
+    ['another route', { provisionedBy: 'cc-api' }],
+  ])('a record with %s than the op holds both, by identity and without a position', (_l, over) => {
+    const value = { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] };
+    const state = { Param: { ...STATE['Param']!, ...over } as ResourceState };
+    const held = credentialHoldFor(KEY, ['Param'], [], state, { completed: completedWith(value) });
+    expect(held?.holders.map((h) => [h.physicalId, h.resourceType, h.provisionedBy, h.path])).toEqual([
+      ['/app/k', 'AWS::SSM::Parameter', undefined, undefined],
+      [state['Param']!.physicalId, state['Param']!.resourceType, state['Param']!.provisionedBy, undefined],
+    ]);
+  });
+
   it('a composite read stays pathless, though state masks the whole leaf', () => {
     const value = { 'Fn::Join': ['', ['{"k":"', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, '"}']] };
     const held = credentialHoldFor(KEY, ['Param'], [], STATE, { completed: completedWith(value) });
@@ -168,7 +182,7 @@ describe('heldCopyRemedy per holder kind (go-to-k/cdkd#8841)', () => {
   it('a positioned holder on an audited SDK write is told a rewrite deletes the key', () => {
     const text = heldCopyRemedy([positioned]);
     expect(text).toContain('a deploy that rewrites each reader');
-    expect(text).not.toContain('no update cdkd can check');
+    expect(text).not.toContain('no update or read cdkd can check');
     expect(text).toContain('delete the kept key in IAM');
   });
 
@@ -179,17 +193,31 @@ describe('heldCopyRemedy per holder kind (go-to-k/cdkd#8841)', () => {
     ['a holder outside the audited member', { ...positioned, logicalId: 'Ds', path: ['Description'] }, 'Ds'],
   ])('%s is told to remove the reader or delete the key in IAM, never that a rewrite helps', (_l, holder, name) => {
     const text = heldCopyRemedy([holder]);
-    expect(text).toContain(`no update cdkd can check proves ${name} off the key`);
+    expect(text).toContain(`no update or read cdkd can check proves ${name} off the key`);
     expect(text).toContain('remove that reader');
     expect(text).toContain('the deploy after deletes the kept key');
     expect(text).toContain('delete the kept key in IAM');
     expect(text).not.toContain('rewrites each reader');
   });
 
+  it('a Cloud Control Secret or SSM holder at its verbatim member is told a change proves it off', () => {
+    for (const holder of [
+      { logicalId: 'Sec', resourceType: 'AWS::SecretsManager::Secret', provisionedBy: 'cc-api', attribute: 'SecretAccessKey', path: ['SecretString'] },
+      { logicalId: 'Par', resourceType: 'AWS::SSM::Parameter', provisionedBy: 'cc-api', attribute: 'SecretAccessKey', path: ['Value'] },
+    ]) {
+      const text = heldCopyRemedy([holder]);
+      expect(text).toContain('rewrites each reader');
+      expect(text).not.toContain('no update or read cdkd can check');
+      expect(heldCopyRemedy([{ ...holder, tainted: true }])).toContain(
+        `no update or read cdkd can check proves ${holder.logicalId} off the key`
+      );
+    }
+  });
+
   it('a mix names the unprovable holders apart', () => {
     const text = heldCopyRemedy([positioned, pathless]);
     expect(text).toContain('rewrites each reader');
-    expect(text).toContain('no update cdkd can check proves Joined off the key');
+    expect(text).toContain('no update or read cdkd can check proves Joined off the key');
     expect(text).not.toContain('proves Fn');
   });
 });

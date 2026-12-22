@@ -137,6 +137,19 @@ describe('providers declare only what their command wrote whole (#8841)', () => 
       expect(result.wroteWholeValuesAt).toEqual([['Environment']]);
     });
 
+    it('an Environment without Variables attaches the {Variables: {}} it actually sent', async () => {
+      prime();
+      const result = await new LambdaFunctionProvider().update(
+        'Fn',
+        'fn',
+        'AWS::Lambda::Function',
+        { Role: ROLE, Environment: {} },
+        { Role: ROLE, Environment: { Variables: { T: 'held-key-value' } } }
+      );
+      expect(inputOf(UpdateFunctionConfigurationCommand)['Environment']).toEqual({ Variables: {} });
+      expect(sentValuesOf(result)).toEqual({ Environment: { Variables: {} } });
+    });
+
     it('a code-only update sends no configuration and declares nothing', async () => {
       mockSend.mockResolvedValue({ Configuration: { FunctionName: 'fn', LastUpdateStatus: 'Successful' } });
       const env = { Variables: { T: 'held-key-value' } };
@@ -151,6 +164,7 @@ describe('providers declare only what their command wrote whole (#8841)', () => 
         mockSend.mock.calls.some((c) => c[0] instanceof UpdateFunctionConfigurationCommand)
       ).toBe(false);
       expect(result.wroteWholeValuesAt).toBeUndefined();
+      expect(sentValuesOf(result)).toBeUndefined();
     });
   });
 });

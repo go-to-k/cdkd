@@ -5,7 +5,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { carriedNotHeldByConsumers } from '../../../src/deployment/deploy-engine/consumer-held-superseded.js';
-import { recordCompletedSend } from '../../../src/deployment/deploy-engine/credential-sends.js';
+import {
+  noteHeldReaderWrite,
+  recordCompletedSend,
+} from '../../../src/deployment/deploy-engine/credential-sends.js';
 import { setCredentialRereadDelayMs } from '../../../src/deployment/credential-holder-read.js';
 import {
   settleRotatedCredentialMacs,
@@ -447,7 +450,7 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       const base = engine() as unknown as Record<string, unknown>;
       return {
         ...base,
-        replacementRun: { completedSends: undefined, heldEntriesCache: undefined, supersededHost: host },
+        replacementRun: { completedSends: undefined, heldEntriesCache: undefined, resolutionReadsOf: new Map(), taintedThisDeploy: new WeakSet(), supersededHost: host },
         noEchoRun: { noEchoMacKept: new Map() },
       } as never;
     };
@@ -510,6 +513,120 @@ describe('a held credential copy at a later deploy (#8841)', () => {
       expect(deleted[0]!.heldForCredentialReaders).toBeUndefined();
       expect(host.supersededResources).toEqual([deleted[0]]);
       expect(kms.calls).toBeGreaterThan(0);
+    });
+  });
+  describe('a write that may embed the key taints its holder', () => {
+    const PARAM = 'AWS::SSM::Parameter';
+    const deployOf = (host: { supersededResources?: SupersededResourceRecord[] }, dynamicReferences = 0) => {
+      const base = engine() as unknown as Record<string, unknown>;
+      return {
+        ...base,
+        replacementRun: {
+          completedSends: undefined,
+          heldEntriesCache: undefined,
+          resolutionReadsOf: new Map([['Param', { dynamicReferences }]]),
+          taintedThisDeploy: new WeakSet(),
+          supersededHost: host,
+        },
+        noEchoRun: { noEchoMacKept: new Map() },
+      } as never;
+    };
+    const templateOf = (value: unknown, parameters: Record<string, unknown> = {}) => ({
+      Parameters: parameters,
+      Resources: { Param: { Type: PARAM, Properties: { Type: 'String', Value: value } } },
+    });
+    // One deploy: the update is noted before its send, recorded once it completed, then cleanup runs.
+    const write = async (
+      host: { supersededResources?: SupersededResourceRecord[] },
+      value: unknown,
+      sentValue: string,
+      options: { dynamicReferences?: number; parameters?: Record<string, unknown>; route?: 'sdk' | 'cc-api' } = {}
+    ) => {
+      const run = deployOf(host, options.dynamicReferences);
+      const template = templateOf(value, options.parameters);
+      noteHeldReaderWrite(run, 'Param', PARAM, '/app/k', template);
+      recordCompletedSend(run, 'S', 'Param', PARAM, '/app/k', { wroteWholeValuesAt: [['Value']] }, {
+        properties: { Type: 'String', Value: sentValue },
+        templateProperties: template.Resources.Param.Properties,
+        route: options.route ?? 'sdk',
+      });
+      return carriedNotHeldByConsumers(run, 'S', [host.supersededResources![0]!], {}, host);
+    };
+    const saved = (host: { supersededResources?: SupersededResourceRecord[] }) =>
+      JSON.parse(JSON.stringify(host)) as { supersededResources: SupersededResourceRecord[] };
+    const taintOf = (host: { supersededResources?: SupersededResourceRecord[] }) =>
+      host.supersededResources?.[0]?.heldForCredentialReaders?.holders[0]?.tainted;
+
+    it('prefix-K2 from a reference: its reads MAC unequal, yet the copy stays at this deploy and the next', async () => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      live['/app/k'] = `prefix-${NEW}`;
+      const assembled = { 'Fn::Join': ['', ['prefix-', '{{res', 'olve:secretsmanager:Creds}}']] };
+      expect(await write(host, assembled, `prefix-${NEW}`, { dynamicReferences: 1 })).toEqual([]);
+      expect(taintOf(host)).toBe(true);
+      // The next deploy reads the persisted taint and writes nothing.
+      const next = saved(host);
+      const run = deployOf(next);
+      expect(await carriedNotHeldByConsumers(run, 'S', [next.supersededResources[0]!], {}, next)).toEqual([]);
+      expect(taintOf(next)).toBe(true);
+    });
+
+    it('a later clean audited write clears the taint and its proof applies', async () => {
+      const host = { supersededResources: [entry([{ ...param, tainted: true as const }])] };
+      live['/app/k'] = OTHER;
+      const deleted = await write(host, OTHER, OTHER);
+      expect(deleted.map((e) => e.logicalId)).toEqual(['Key']);
+    });
+
+    it('a clean audited write that re-sends the key clears the taint, so a later read decides', async () => {
+      const host = { supersededResources: [entry([{ ...param, tainted: true as const }])] };
+      expect(await write(host, NEW, NEW)).toEqual([]);
+      expect(taintOf(host)).toBeUndefined();
+    });
+
+    it('a malformed taint mark keeps the copy though the read shows another value', async () => {
+      live['/app/k'] = OTHER;
+      const held1 = entry([{ ...param, tainted: 'yes' } as never]);
+      expect(await carriedNotHeldByConsumers(engine(), 'S', [held1], {})).toEqual([]);
+    });
+
+    it('a Cloud Control write neither proves nor clears the taint', async () => {
+      const host = { supersededResources: [entry([{ ...param, provisionedBy: 'cc-api' as const, tainted: true as const }])] };
+      live['/app/k'] = OTHER;
+      expect(await write(host, OTHER, OTHER, { route: 'cc-api' })).toEqual([]);
+      expect(taintOf(host)).toBe(true);
+    });
+
+    it('a tainted holder AWS reports gone still releases the copy', async () => {
+      const host = { supersededResources: [entry([{ ...param, tainted: true as const }])] };
+      live['/app/k'] = RESOURCE_NOT_FOUND;
+      const run = deployOf(host);
+      expect(await carriedNotHeldByConsumers(run, 'S', [host.supersededResources[0]!], {}, host)).toHaveLength(1);
+    });
+
+    it.each([
+      ['a GetAtt of the producer', { 'Fn::Join': ['', ['prefix-', { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }]] }, {}],
+      ['a trimmed Sub reference to the producer', { 'Fn::Sub': 'prefix-${ Key.SecretAccessKey }' }, {}],
+      ['an SSM-typed parameter', { 'Fn::Sub': 'prefix-${Fed}' }, { Fed: { Type: 'AWS::SSM::Parameter::Value<String>' } }],
+      ['a Ref to an SSM-typed parameter', { Ref: 'Fed' }, { Fed: { Type: 'AWS::SSM::Parameter::Value<String>' } }],
+    ])('%s taints the write', async (_l, value, parameters) => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      live['/app/k'] = `prefix-${NEW}`;
+      expect(await write(host, value, `prefix-${NEW}`, { parameters })).toEqual([]);
+      expect(taintOf(host)).toBe(true);
+    });
+
+    it('a write whose resolution was never counted is tainted', async () => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      const run = deployOf(host);
+      (run as { replacementRun: { resolutionReadsOf: Map<string, unknown> } }).replacementRun.resolutionReadsOf.clear();
+      noteHeldReaderWrite(run, 'Param', PARAM, '/app/k', templateOf('plain'));
+      expect(taintOf(host)).toBe(true);
+    });
+
+    it('a clean write of another resource leaves the holder untainted', async () => {
+      const host = { supersededResources: [entry([{ ...param }])] };
+      noteHeldReaderWrite(deployOf(host), 'Param', PARAM, '/app/other', templateOf({ Ref: 'Key' }));
+      expect(taintOf(host)).toBeUndefined();
     });
   });
 });

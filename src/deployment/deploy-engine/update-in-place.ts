@@ -1,4 +1,4 @@
-import { recordCompletedSend } from './credential-sends.js';
+import { noteHeldReaderWrite, recordCompletedSend } from './credential-sends.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -276,6 +276,7 @@ export async function updateInPlace(
     previousSettled
   );
 
+  noteHeldReaderWrite(engine, logicalId, resourceType, currentResource.physicalId, template);
   let result;
   let resultProvisionedBy = updateDecision.provisionedBy;
   // captureProvider moves in lockstep with resultProvisionedBy from the same decision; re-deriving

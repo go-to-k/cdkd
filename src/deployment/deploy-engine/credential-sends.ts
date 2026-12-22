@@ -7,7 +7,7 @@ import { matchCredentialMac, type CredentialMacMatch } from '../rotated-credenti
 import type { ResourceUpdateResult } from '../../types/resource/results.js';
 import type { SupersededResourceRecord } from '../../types/state.js';
 
-/** A completed in-place write: the paths declared written whole, and per held holder its sent leaf's verdict. */
+/** A completed in-place write: its paths written whole, and each held holder's sent-leaf verdict. */
 export interface CompletedSend {
   physicalId: string;
   resourceType: string;
@@ -70,7 +70,9 @@ function cannotCarry(node: unknown, excluded: ReadonlySet<string>): boolean {
     if (key === 'Fn::Sub') {
       const text = Array.isArray(value) ? value[0] : value;
       if (typeof text !== 'string') return false;
-      for (const match of text.matchAll(SUB_REFERENCE)) if (excluded.has(match[1]!)) return false;
+      for (const match of text.matchAll(SUB_REFERENCE)) {
+        if (excluded.has(match[1]!.trim())) return false;
+      }
     }
     if (!cannotCarry(value, excluded)) return false;
   }
@@ -83,7 +85,80 @@ const holderIdsOf = (holders: readonly unknown[]): string[] =>
     return typeof id === 'string' ? [id] : [];
   });
 
-function heldEntriesOf(run: DeployEngine['replacementRun']): readonly SupersededResourceRecord[] {
+const SSM_PARAMETER_TYPE = /^\s*AWS::SSM::Parameter::Value</;
+
+/** Template parameters whose value is read from SSM at deploy time. */
+function ssmParametersOf(template: unknown): string[] {
+  const parameters = (template as { Parameters?: unknown } | null | undefined)?.Parameters;
+  if (!isPlainObject(parameters)) return [];
+  return Object.entries(parameters).flatMap(([name, definition]) => {
+    const type = isPlainObject(definition) ? definition['Type'] : undefined;
+    return typeof type === 'string' && SSM_PARAMETER_TYPE.test(type) ? [name] : [];
+  });
+}
+
+const sameIdentity = (
+  h: Record<string, unknown>,
+  logicalId: string,
+  physicalId: string,
+  resourceType: string
+): boolean =>
+  h['logicalId'] === logicalId &&
+  h['physicalId'] === physicalId &&
+  h['resourceType'] === resourceType;
+
+function excludedFor(entry: SupersededResourceRecord, holders: readonly unknown[], writer: string) {
+  const excluded = new Set([entry.logicalId, ...holderIdsOf(holders)]);
+  excluded.delete(writer);
+  return excluded;
+}
+
+/**
+ * Before an update of a held reader is sent: marks its holders tainted when the value could carry
+ * the credential (any dynamic reference resolved, or a read of the producer, a holder or SSM).
+ */
+export function noteHeldReaderWrite(
+  engine: Pick<DeployEngine, 'replacementRun'>,
+  logicalId: string,
+  resourceType: string,
+  physicalId: string,
+  template: unknown
+): void {
+  const run = engine.replacementRun;
+  const held = heldEntriesOf(run);
+  if (held.length === 0) return;
+  const reads = run.resolutionReadsOf.get(logicalId);
+  const templateProperties = (
+    template as { Resources?: Record<string, { Properties?: unknown }> } | undefined
+  )?.Resources?.[logicalId]?.Properties;
+  const ssm = ssmParametersOf(template);
+  for (const entry of held) {
+    const hold = entry.heldForCredentialReaders!;
+    const holders: unknown[] = Array.isArray(hold.holders) ? hold.holders : [];
+    const own = holders.filter(
+      (holder): holder is Record<string, unknown> =>
+        holder !== null &&
+        typeof holder === 'object' &&
+        sameIdentity(holder as Record<string, unknown>, logicalId, physicalId, resourceType)
+    );
+    if (own.length === 0) continue;
+    const excluded = excludedFor(entry, holders, logicalId);
+    for (const name of ssm) excluded.add(name);
+    const tainted =
+      reads === undefined ||
+      reads.dynamicReferences > 0 ||
+      !cannotCarry(templateProperties, excluded);
+    if (!tainted) continue;
+    for (const holder of own) {
+      holder['tainted'] = true;
+      run.taintedThisDeploy.add(holder);
+    }
+  }
+}
+
+export function heldEntriesOf(
+  run: DeployEngine['replacementRun']
+): readonly SupersededResourceRecord[] {
   const rows = run.supersededHost?.supersededResources;
   const cached = run.heldEntriesCache;
   if (cached !== undefined && cached.rows === rows) return cached.held;
@@ -137,13 +212,12 @@ export function recordCompletedSend(
   for (const entry of held) {
     const hold = entry.heldForCredentialReaders!;
     const holders: unknown[] = Array.isArray(hold.holders) ? hold.holders : [];
+    let excluded: Set<string> | undefined;
     for (const holder of holders) {
       if (holder === null || typeof holder !== 'object') continue;
       const h = holder as Record<string, unknown>;
       if (
-        h['logicalId'] !== logicalId ||
-        h['physicalId'] !== physicalId ||
-        h['resourceType'] !== resourceType ||
+        !sameIdentity(h, logicalId, physicalId, resourceType) ||
         typeof h['attribute'] !== 'string' ||
         !isPosition(h['path'])
       ) {
@@ -151,31 +225,35 @@ export function recordCompletedSend(
       }
       const position = h['path'];
       const sentLeaf = sentAt(sentValuesOf(result) ?? sent.properties, position);
-      const excluded = new Set([entry.logicalId, ...holderIdsOf(holders)]);
-      excluded.delete(logicalId);
-      const verdict: Promise<CredentialMacMatch> =
+      excluded ??= excludedFor(entry, holders, logicalId);
+      const carry = excluded;
+      const unproven =
+        run.taintedThisDeploy.has(holder) ||
         audited === undefined ||
         sent.route !== 'sdk' ||
         position[0] !== audited.written ||
         !paths.some((written) => covers(written, position)) ||
         !isPlainObject(sent.templateProperties) ||
-        !audited.sources.every((key) => cannotCarry(templateOf(key), excluded))
-          ? Promise.resolve('unknown')
-          : sentLeaf === ABSENT
-            ? Promise.resolve('differs')
-            : typeof sentLeaf !== 'string' || sentLeaf === ''
-              ? Promise.resolve('unknown')
-              : matchCredentialMac(
-                  {
-                    logicalId: entry.logicalId,
-                    physicalId: entry.state.physicalId,
-                    newCredentialMacs: hold.macs,
-                    newCredentialMacBinding: hold.binding,
-                  },
-                  h['attribute'],
-                  sentLeaf,
-                  { logger: engine.logger }
-                ).catch(() => 'unknown' as const);
+        !audited.sources.every((key) => cannotCarry(templateOf(key), carry));
+      // A clean audited write replaced the whole value at the position.
+      if (!unproven) delete h['tainted'];
+      const verdict: Promise<CredentialMacMatch> = unproven
+        ? Promise.resolve('unknown')
+        : sentLeaf === ABSENT
+          ? Promise.resolve('differs')
+          : typeof sentLeaf !== 'string' || sentLeaf === ''
+            ? Promise.resolve('unknown')
+            : matchCredentialMac(
+                {
+                  logicalId: entry.logicalId,
+                  physicalId: entry.state.physicalId,
+                  newCredentialMacs: hold.macs,
+                  newCredentialMacBinding: hold.binding,
+                },
+                h['attribute'],
+                sentLeaf,
+                { logger: engine.logger }
+              ).catch(() => 'unknown' as const);
       sentLeaves.set(holder, verdict);
     }
   }
@@ -183,7 +261,7 @@ export function recordCompletedSend(
   run.completedSends.set(logicalId, { physicalId, resourceType, paths, sentLeaves });
 }
 
-/** Whether a completed write of the holder's resource sent a value at its position proven not the key. */
+/** Whether this deploy's completed write of the holder sent a value proven not the key. */
 export async function sentOver(
   engine: Pick<DeployEngine, 'replacementRun'>,
   holder: object,

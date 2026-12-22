@@ -467,7 +467,7 @@ export async function finishReverseReplacement(
         `are reverted`
     );
     deferral.defer(
-      async () => {
+      async (finalReaders) => {
         let gone = false;
         try {
           const holder = supersededHolderOf(superseded, stateResources);
@@ -512,6 +512,14 @@ export async function finishReverseReplacement(
             ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
             error: maskedRollbackEventError(finishError, mask),
           });
+        }
+        // The copy stays: hold it only for the readers still on it once every revert ran.
+        if (!gone && finalReaders !== undefined) {
+          const before = superseded.heldForCredentialReaders;
+          holdFor(finalReaders(), true);
+          if (superseded.heldForCredentialReaders !== before && recordSuperseded) {
+            await afterOp?.(op.logicalId);
+          }
         }
         // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();

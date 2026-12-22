@@ -51,6 +51,8 @@ function engineWith(holders: object[], options: { kept?: Set<string>; held?: boo
     replacementRun: {
       completedSends: undefined as Map<string, unknown> | undefined,
       heldEntriesCache: undefined,
+      resolutionReadsOf: new Map<string, { dynamicReferences: number }>(),
+      taintedThisDeploy: new WeakSet<object>(),
       supersededHost: { supersededResources: options.held === false ? [] : [entry] },
     },
     noEchoRun: {
@@ -130,6 +132,20 @@ describe('the completed-send ledger (#8841)', () => {
     const engine = engineWith([h]);
     record(engine, [['Environment']], sentWith(value));
     expect(await sentOver(engine as never, h, ID)).toBe(false);
+  });
+
+  it('an Environment sent as {Variables: {}} proves the holder off by the absent leaf', async () => {
+    const h = holderOf();
+    const engine = engineWith([h]);
+    const result = attachSentValues({ physicalId: 'fn-1', wasReplaced: false, wroteWholeValuesAt: [['Environment']] }, {
+      Environment: { Variables: {} },
+    });
+    recordCompletedSend(engine as never, 'S', 'Fn', TYPE, 'fn-1', result, {
+      properties: { Environment: {} },
+      templateProperties: { Environment: {} },
+      route: 'sdk',
+    });
+    expect(await sentOver(engine as never, h, ID)).toBe(true);
   });
 
   it.each([

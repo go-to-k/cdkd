@@ -38,6 +38,11 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
 );
 
+vi.mock('../../../src/deployment/intrinsic-resolver/dynamic-ref-lookups.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSSMReference: vi.fn(async () => ({ value: 'from-ssm', secure: false, type: 'String' })),
+}));
+
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 const STACK = 'held-send-stack';
@@ -88,7 +93,7 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
   async function deploy(
     holders: NonNullable<Holder>['holders'] = [PARAM_HOLDER],
     // Undefined drops Value, so the sent leaf is absent and needs no MAC.
-    description: string | null | undefined = undefined,
+    description: unknown = undefined,
     carried?: StackState
   ): Promise<void> {
     const param = { Name: '/app/k', Type: 'String', Value: 'v', Description: 'a' };
@@ -119,7 +124,9 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
                 Properties:
                   description === undefined
                     ? { Name: param.Name, Type: param.Type }
-                    : { ...param, Description: description },
+                    : typeof description === 'object'
+                      ? { Name: param.Name, Type: param.Type, Description: description }
+                      : { ...param, Description: description },
               },
             },
     };
@@ -150,12 +157,26 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     ).deploy(STACK, t);
   }
 
+  const saved = (): StackState | undefined =>
+    stateBackend.saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
+
   const deletedHeld = (): boolean => provider.delete.mock.calls.some((call) => call[1] === HELD);
 
   it('deletes the held copy after the holder\'s update sent its holding property', async () => {
     await deploy();
     expect(provider.update).toHaveBeenCalled();
     expect(deletedHeld()).toBe(true);
+  });
+
+  it.each([
+    ['a Join', { 'Fn::Join': ['', ['{{res', 'olve:ssm:/src}}']] }],
+    ['a Sub', { 'Fn::Sub': ['{{${v}:ssm:/src}}', { v: 'resolve' }] }],
+  ])('an update resolving a reference %s assembles keeps the copy and saves its holder tainted', async (_l, assembled) => {
+    await deploy(undefined, assembled);
+    expect(provider.update).toHaveBeenCalled();
+    expect(provider.update.mock.calls[0]![3]).toMatchObject({ Description: 'from-ssm' });
+    expect(deletedHeld()).toBe(false);
+    expect(saved()?.supersededResources?.[0]?.heldForCredentialReaders?.holders[0]?.tainted).toBe(true);
   });
 
   it('keeps the held copy when the value sent at the position cannot be checked against the MAC', async () => {
@@ -178,9 +199,6 @@ describe('a completed send proves a held copy\'s holder off it (#8841)', () => {
     await deploy();
     expect(deletedHeld()).toBe(false);
   });
-
-  const saved = (): StackState | undefined =>
-    stateBackend.saveState.mock.calls.at(-1)?.[2] as StackState | undefined;
 
   it('a no-change deploy saves the drop of a held copy AWS reports gone (no delete, v19 cleared)', async () => {
     provider.readCurrentState.mockImplementation(async (id: string) =>

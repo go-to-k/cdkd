@@ -3,6 +3,7 @@ import { journaledCredentialReads } from '../credential-reads.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { shownLogicalId } from './messages.js';
 import { provableByWrite } from '../credential-whole-writes.js';
+import { provableByRead } from '../credential-holder-read.js';
 import { mentionsMask, recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import type {
   HeldCredentialHolder,
@@ -11,12 +12,14 @@ import type {
 } from '../../types/state.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
-/** The holders no write can prove off: no position, or no audited SDK whole write. */
+/** The holders neither an audited SDK whole write nor a verbatim live read can prove off. */
 function unprovableHolders(holders: readonly unknown[]): string[] {
   const names = new Set<string>();
   for (const holder of holders) {
     const { logicalId } = (holder ?? {}) as { logicalId?: unknown };
-    if (typeof logicalId === 'string' && !provableByWrite(holder)) names.add(logicalId);
+    if (typeof logicalId === 'string' && !provableByWrite(holder) && !provableByRead(holder)) {
+      names.add(logicalId);
+    }
   }
   return [...names].sort();
 }
@@ -34,10 +37,10 @@ export function heldCopyRemedy(holders: readonly unknown[]): string {
   const names = unprovable.map(shownLogicalId).join(', ');
   const one = unprovable.length === 1;
   const remove =
-    `no update cdkd can check proves ${names} off the key: remove ` +
+    `no update or read cdkd can check proves ${names} off the key: remove ` +
     `${one ? 'that reader' : 'those readers'} and run ${deploy}, and the deploy after deletes ` +
     `the kept key`;
-  return holders.some(provableByWrite)
+  return holders.some((holder) => provableByWrite(holder) || provableByRead(holder))
     ? `cdkd keeps it in state. ${rewrite}; ${remove}. ${iam}`
     : `cdkd keeps it in state; ${remove}. ${iam}`;
 }
@@ -67,6 +70,28 @@ function maskedProperties(
   return readable ? [...keys].sort() : undefined;
 }
 
+interface ResourceIdentity {
+  resourceType: string | undefined;
+  physicalId: string | undefined;
+  provisionedBy: 'sdk' | 'cc-api' | undefined;
+}
+
+function completedIdentity(op: CompletedOperation): ResourceIdentity {
+  const physicalId = op.physicalId ?? op.previousState?.physicalId;
+  return {
+    resourceType: op.resourceType,
+    physicalId: typeof physicalId === 'string' && physicalId !== '' ? physicalId : undefined,
+    provisionedBy: op.provisionedBy ?? op.previousState?.provisionedBy,
+  };
+}
+
+// An absent route is legacy SDK; an absent id matches nothing.
+const sameIdentity = (a: ResourceIdentity, b: ResourceIdentity): boolean =>
+  a.physicalId !== undefined &&
+  a.physicalId === b.physicalId &&
+  a.resourceType === b.resourceType &&
+  (a.provisionedBy ?? 'sdk') === (b.provisionedBy ?? 'sdk');
+
 /**
  * What a kept credential copy's superseded entry carries so a later deploy can prove each holder
  * moved off it. A reader that reads nothing of the copy holds nothing; one whose reads are unknown
@@ -88,8 +113,16 @@ export function credentialHoldFor(
 ): HeldCredentialReaders | undefined {
   const attributes = createOnlyCredentialAttributesOf(target.resourceType);
   if (attributes.length === 0) return undefined;
+  const completedById = new Map<string, CompletedOperation>();
+  for (const op of readers.completed ?? []) {
+    if (!completedById.has(op.logicalId)) completedById.set(op.logicalId, op);
+  }
+  const failedById = new Map<string, FailedOperation>();
+  for (const op of failedOperations ?? []) {
+    if (!failedById.has(op.logicalId)) failedById.set(op.logicalId, op);
+  }
   const holders = holderIds.flatMap((id): HeldCredentialHolder[] => {
-    const failed = failedOperations?.find((op) => op.logicalId === id);
+    const failed = failedById.get(id);
     const record = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
     const resourceType = failed?.resourceType ?? record?.resourceType;
     const physicalId =
@@ -104,13 +137,36 @@ export function credentialHoldFor(
       ...(readers.mayStillApply?.(failed) === true && { mayStillApply: true as const }),
     };
     // Positions come only from the journaled template reads, never from a masked recorded leaf.
-    const completed =
-      failed === undefined ? readers.completed?.find((op) => op.logicalId === id) : undefined;
+    const completed = failed === undefined ? completedById.get(id) : undefined;
     const journaled = failed ?? completed;
     const reads =
       journaled === undefined
         ? undefined
         : journaledCredentialReads(journaled)?.filter((read) => read.producer === target.logicalId);
+    // A completed op's positions name the resource it wrote: another resource now under its
+    // logical id (a later attempt's replacement) is held by both identities, without a position.
+    const opIdentity = completed === undefined ? undefined : completedIdentity(completed);
+    if (
+      reads !== undefined &&
+      opIdentity !== undefined &&
+      !sameIdentity(opIdentity, { resourceType, physicalId, provisionedBy })
+    ) {
+      const opBase = {
+        logicalId: id,
+        ...(opIdentity.resourceType !== undefined && { resourceType: opIdentity.resourceType }),
+        ...(opIdentity.physicalId !== undefined && { physicalId: opIdentity.physicalId }),
+        ...(opIdentity.provisionedBy !== undefined && { provisionedBy: opIdentity.provisionedBy }),
+      };
+      const masked = maskedProperties([record], undefined);
+      return attributes.flatMap((attribute) => [
+        { ...opBase, attribute },
+        {
+          ...base,
+          attribute,
+          ...(masked !== undefined && masked.length > 0 && { properties: masked }),
+        },
+      ]);
+    }
     if (reads !== undefined) {
       return reads.map((read) => {
         const property = read.property ?? read.path?.[0];

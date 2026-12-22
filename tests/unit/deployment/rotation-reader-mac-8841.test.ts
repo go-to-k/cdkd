@@ -798,7 +798,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(readScans.count).toBe(0);
     });
 
-    it("a completed reader's journaled position reaches the kept copy's holder", async () => {
+    it("a completed reader's journaled position stays with that op's resource, not a later record", async () => {
       const { ops, failed, state } = await journaled(['Param']);
       await oldKeyGone(ops);
       laterReader(ops, state);
@@ -811,8 +811,12 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         ...segmentCleanupOptions(true, host),
       });
       const entry = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
-      const later = entry?.heldForCredentialReaders?.holders.find((h) => h.logicalId === 'Later');
-      expect(later?.path).toEqual(['Value']);
+      const later = entry?.heldForCredentialReaders?.holders.filter((h) => h.logicalId === 'Later');
+      // The op wrote /app/later-failed-deploy; the record now names another parameter.
+      expect(later?.map((h) => [h.physicalId, h.path])).toEqual([
+        ['/app/later-failed-deploy', undefined],
+        ['/app/later-replaced', undefined],
+      ]);
     });
 
     it('a force quit right after the first save: the next deploy still keeps the copy for Later', async () => {
@@ -925,6 +929,53 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(holdersIn(firstRecorded[0])).toEqual(['Later', 'Param']);
       expect(holdersIn(host.supersededResources)).toEqual(['Param']);
       expect(holdersIn(persisted.at(-1))).toEqual(['Param']);
+    });
+
+    it('a failed delete of the new key keeps only the readers left on it once every revert ran', async () => {
+      live['/app/k'] = OLD;
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      const record = {
+        physicalId: '/app/later',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        properties: { Name: '/app/later', Type: 'String', Value: SECRET_MASK },
+        dependencies: ['Key'],
+      } as ResourceState;
+      ops.unshift({
+        logicalId: 'Later',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        physicalId: '/app/later',
+        previousState: { ...record, properties: { Name: '/app/later', Type: 'String', Value: 'plain-old' } },
+      } as CompletedOperation);
+      state['Later'] = record;
+      const update = provider.update.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update.mockImplementation((logicalId: string, ...rest: unknown[]) =>
+        logicalId === 'Later'
+          ? Promise.resolve({ physicalId: '/app/later', wasReplaced: false, attributes: {} })
+          : update(logicalId, ...rest)
+      );
+      provider.delete.mockImplementation(async (logicalId: string) => {
+        if (logicalId === 'Key') throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+      });
+      const { host, firstRecorded } = snapshottingHost();
+      const persisted: Array<StackState['supersededResources']> = [];
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+        afterOp: () => {
+          persisted.push(structuredClone(host.supersededResources));
+        },
+      });
+      const keyEntry = (entries: StackState['supersededResources']) =>
+        entries?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(keyEntry(firstRecorded[0])?.heldForCredentialReaders?.holders.length).toBeGreaterThan(0);
+      // Both readers moved off the new key: the retry deletes it as an ordinary superseded copy.
+      expect(keyEntry(host.supersededResources)).toBeDefined();
+      expect(keyEntry(host.supersededResources)?.heldForCredentialReaders).toBeUndefined();
+      expect(keyEntry(persisted.at(-1))?.heldForCredentialReaders).toBeUndefined();
     });
 
     it('a re-created old key leaves the new one recorded held from its first record', async () => {

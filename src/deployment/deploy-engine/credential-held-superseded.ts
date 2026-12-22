@@ -31,8 +31,16 @@ const isOptionalId = (value: unknown): boolean =>
 /** A holder this check can read: anything malformed or partial is left to keep the copy. */
 function wellFormed(holder: unknown): holder is HeldCredentialHolder {
   if (holder === null || typeof holder !== 'object') return false;
-  const { logicalId, attribute, path, properties, mayStillApply, physicalId, resourceType } =
-    holder as Record<string, unknown>;
+  const {
+    logicalId,
+    attribute,
+    path,
+    properties,
+    mayStillApply,
+    physicalId,
+    resourceType,
+    tainted,
+  } = holder as Record<string, unknown>;
   const provisionedBy = (holder as Record<string, unknown>)['provisionedBy'];
   return (
     typeof logicalId === 'string' &&
@@ -46,7 +54,8 @@ function wellFormed(holder: unknown): holder is HeldCredentialHolder {
     (properties === undefined || isNames(properties)) &&
     // A position outside its recorded keys contradicts itself.
     (path === undefined || properties === undefined || properties.includes(path[0]!)) &&
-    (mayStillApply === undefined || mayStillApply === true)
+    (mayStillApply === undefined || mayStillApply === true) &&
+    (tainted === undefined || tainted === true)
   );
 }
 
@@ -75,8 +84,8 @@ async function holding(
   // update that might still have landed.
   const identity = { logicalId: holder.logicalId, physicalId, resourceType: holder.resourceType };
   if (await sentOver(engine, holder, identity)) return 'not-held';
-  // A failed update still landing can write the credential after any read.
-  if (holder.mayStillApply === true) {
+  // A failed update still landing, or a value that may embed the credential, defeats any read.
+  if (holder.mayStillApply === true || holder.tainted === true) {
     return (await resourceGone(target, engine)) ? 'not-held' : 'unknown';
   }
   const hold = entry.heldForCredentialReaders!;

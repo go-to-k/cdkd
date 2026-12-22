@@ -60,6 +60,7 @@ import {
   refuseImageFunctionUnsupported,
 } from './shared.js';
 import { sdkWaitCapMs, sdkWaiterSeconds } from '../../resource-timeout-registry.js';
+import { attachSentValues } from '../../sent-whole-values.js';
 
 export async function update(
   this: LambdaFunctionProvider,
@@ -250,6 +251,7 @@ export async function update(
     }
     const hasConfigChanges = changedConfigFields.length > 0;
     let wroteEnvironment = false;
+    let sentEnvironment: unknown;
 
     if (hasConfigChanges) {
       const readbackPrevious = (field: string): { previous: unknown } | undefined =>
@@ -308,6 +310,7 @@ export async function update(
       // progress.
       await this.waitForFunctionUpdated(logicalId, resourceType, physicalId, log);
       wroteEnvironment = configParams.Environment !== undefined;
+      sentEnvironment = configParams.Environment;
     }
 
     // Detach code signing BEFORE the code update (it is validated against the attached config);
@@ -500,12 +503,14 @@ export async function update(
       }
     );
 
-    return {
+    const result: ResourceUpdateResult = {
       physicalId,
       wasReplaced: false,
       ...(wroteEnvironment && { wroteWholeValuesAt: [['Environment']] }),
       attributes: functionAttributes(getResponse.Configuration),
     };
+    // The environment as normalized for the send is what a held credential is checked against.
+    return wroteEnvironment ? attachSentValues(result, { Environment: sentEnvironment }) : result;
   } catch (error) {
     if (error instanceof ProvisioningError) {
       throw error;

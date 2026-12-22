@@ -43,6 +43,7 @@ import {
   passedSecretMacEntriesFor,
 } from '../noecho-macs.js';
 import { aliasPolicySecretGuard, resolveAliasUpdatePolicy } from '../update-policy.js';
+import { heldEntriesOf } from '../credential-sends.js';
 
 export async function resolveUpdateInputs(
   engine: DeployEngine,
@@ -85,6 +86,10 @@ export async function resolveUpdateInputs(
   // the secrets.
   const updateSecrets = context.recordedSecretValues ?? new Map<string, string>();
   engine.secretsRun.perResourceSecrets.set(logicalId, updateSecrets);
+  if (heldEntriesOf(engine.replacementRun).length > 0) {
+    context.resolutionReads = { dynamicReferences: 0 };
+    engine.replacementRun.resolutionReadsOf.set(logicalId, context.resolutionReads);
+  }
   const noEchoOverrides = await noEchoAttributeOverridesFor(
     engine.noEchoRun,
     engine.noEchoDeps(),

@@ -122,22 +122,27 @@
    `PathCheck = FALSE` takes a write of a holder with no recorded position as
    one (the `O-pathless-prefix` witness), and `RouteCheck = FALSE` takes a
    Cloud Control write, whose patch can merge, as one (the `O-cc-prefix`
-   witness), all found in review. *)
+   witness), all found in review.  `TaintCheck = FALSE` lets a verbatim read
+   release a reader whose write may have embedded the credential, which then
+   MACs unequal (the `O-taint-prefix` witness), and `TaintPersists = FALSE`
+   keeps that mark for one deploy only (the `O-taintsave-prefix` witness). *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
           MacCheck, HoldCheck, SaveDeferred, DeclaredOnly, SentMacCheck, ProvenanceCheck,
-          PathCheck, RouteCheck
+          PathCheck, RouteCheck, TaintCheck, TaintPersists
 
 Readers == {"R1", "R2"}
 \* A holder known only to read the credential somewhere in a property: no position.
 Pathless == {"R2"}
 
 VARIABLES orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held, late, saved, sent, cleared
+          fwdFailed, landed, unreadable, held, late, saved, sent, cleared,
+          embedded, tainted
 
 vars == <<orphaned, revertFails, credential, newer, keepable, ran, failed, on, copy,
-          fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
+          fwdFailed, landed, unreadable, held, late, saved, sent, cleared,
+          embedded, tainted>>
 
 Init ==
   \* Readers whose forward update failed: no completed op, so no step here.
@@ -166,6 +171,10 @@ Init ==
   /\ saved = {}
   /\ sent = {}
   /\ cleared = {}
+  \* Readers whose live value holds the credential inside a longer one, and
+  \* those a write that could carry it marked (`tainted`, kept in state).
+  /\ embedded = {}
+  /\ tainted = {}
 
 \* A reader's step.  An orphaned reader stays on the copy; a reverted one
 \* moves to its old configuration unless its revert fails, or it holds the
@@ -180,7 +189,8 @@ Revert(r) ==
                    /\ (r \in revertFails \/ (RefuseUnrestorable /\ r \in credential))
                 THEN failed \cup {r} ELSE failed
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, copy,
-                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared,
+                 embedded, tainted>>
 
 \* The readers the copy's step sees as still using it.
 \* What the replay knows: a failed revert, or an orphaned reader.
@@ -203,11 +213,15 @@ Remove ==
   /\ held' = IF copy' = "kept" THEN Holders ELSE held
   /\ saved' = IF copy' = "kept" THEN (IF SaveDeferred THEN Holders ELSE Holders \ late) ELSE saved
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, late, sent, cleared>>
+                 fwdFailed, landed, unreadable, late, sent, cleared, embedded, tainted>>
 
 \* A holder proven off the kept copy: a completed write sent another value, or
 \* a verbatim read (a journaled position) shows another one.
-ProvenOff(r) == r \in sent \/ (r \in fwdFailed \ unreadable /\ on[r] # "copy")
+ProvenOff(r) ==
+  \/ r \in sent
+  \* An embedded value reads back unequal although the reader still uses it.
+  \/ (r \in fwdFailed \ unreadable /\ (on[r] # "copy" \/ r \in embedded)
+      /\ ~(TaintCheck /\ r \in tainted))
 
 \* A later deploy's cleanup of the kept copy.  A non-credential orphaned
 \* reader's record names the copy's physical id; a credential reader's holds
@@ -223,8 +237,9 @@ NextDeploy ==
   /\ cleared' = cleared \cup {r \in saved : ProvenOff(r)}
   /\ saved' = {r \in saved : ~ProvenOff(r)}
   /\ sent' = {}
+  /\ tainted' = IF TaintPersists THEN tainted ELSE {}
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, held, late>>
+                 fwdFailed, landed, unreadable, held, late, embedded>>
 
 \* A later deploy completes a write of the reader.  Only a write the provider
 \* declared carried the holding value whole moves the reader off and proves it
@@ -248,6 +263,12 @@ MoveOffWrite(r, declared, carries, cc) ==
                /\ ~(r \in Pathless /\ PathCheck)
                /\ ~(cc /\ RouteCheck)
             THEN sent \cup {r} ELSE sent
+  \* A clean audited write replaces the whole value at a known position.
+  /\ LET clean == declared /\ carries = "none" /\ ~cc /\ r \notin Pathless
+     IN /\ embedded' = IF carries = "embedded" THEN embedded \cup {r}
+                       ELSE IF clean THEN embedded \ {r} ELSE embedded
+        /\ tainted' = IF carries # "none" THEN tainted \cup {r}
+                      ELSE IF clean THEN tainted \ {r} ELSE tainted
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  fwdFailed, landed, unreadable, held, late, saved, cleared>>
 
@@ -258,7 +279,8 @@ MoveOffUnproven(r) ==
   /\ on[r] = "copy"
   /\ on' = [on EXCEPT ![r] = "moved"]
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
-                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared,
+                 embedded, tainted>>
 
 \* The user deletes the kept key in IAM; no reader is moved.
 DeleteInIam ==
@@ -266,7 +288,8 @@ DeleteInIam ==
   /\ ran = Readers
   /\ copy' = "gone"
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
-                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared>>
+                 fwdFailed, landed, unreadable, held, late, saved, sent, cleared,
+                 embedded, tainted>>
 
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
@@ -285,6 +308,7 @@ TypeOK ==
   /\ copy \in {"live", "deleted", "kept", "refused", "gone", "dropped"}
   /\ held \subseteq Readers /\ saved \subseteq held /\ sent \subseteq Readers
   /\ cleared \subseteq held
+  /\ embedded \subseteq Readers /\ tainted \subseteq Readers
 
 \* No reader `--orphan` left in AWS is on a copy the rollback deleted.
 NoReaderOnDeletedCopy == copy = "deleted" => \A r \in orphaned : on[r] # "copy"
