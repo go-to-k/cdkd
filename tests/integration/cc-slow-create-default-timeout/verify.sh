@@ -59,7 +59,7 @@ cleanup() {
   CLEANUP_LOG="$(mktemp)"
   if [ -f "${LOCAL_DIST}" ]; then
     # Settles a create a killed run left behind before it deletes, so it can take an hour.
-    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${CLEANUP_LOG}" 2>&1
+    node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >"${CLEANUP_LOG}" 2>&1
     CLEANUP_RC=$?
     tail -20 "${CLEANUP_LOG}"
     [ "${CLEANUP_RC}" = "0" ] || grep -q "No state found" "${CLEANUP_LOG}" || echo "WARN: 'cdkd state destroy' failed; an MSK cluster of this fixture may still be billed" >&2

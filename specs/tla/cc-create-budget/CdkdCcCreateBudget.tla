@@ -45,10 +45,11 @@
    #8869: with no --resource-timeout, every Cloud Control type polls for
    Derived ticks (ccOperationBudget: the registry handler's own timeout,
    absent = 120 min, at most 120 min), and the caller's deadline is 90 ticks
-   above it. X runs it with Bound = 285, the slowest measured create
+   above it, counted from when the CREATE starts (raiseDefaultDeadline). X runs it with Bound = 285, the slowest measured create
    (47.5 min, AWS::MSK::Cluster); E-prefix (Derived = 0) is the flat cap
    every type outside the hand-written table had.
-   Further cited file:
+   Further cited files:
+     src/deployment/optional-resource-deadline.ts
      src/provisioning/cloud-control/handler-settle.ts *)
 EXTENDS Naturals
 
