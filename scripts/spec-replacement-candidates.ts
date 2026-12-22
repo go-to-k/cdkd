@@ -55,6 +55,7 @@ export interface SpecReplacementCandidate {
   readonly type: string;
   readonly path: readonly string[];
   readonly spec: 'yes' | 'maybe' | 'not-supported';
+  readonly flag?: true;
 }
 
 export type DocsNotSupported = (type: string, struct: string | undefined, property: string) => boolean;
@@ -155,7 +156,9 @@ export function deriveCandidates(
             : docsNotSupported(type, struct, name)
               ? 'not-supported'
               : undefined;
-        if (spec !== undefined) out.push({ type, path, spec });
+        if (spec !== undefined) {
+          out.push({ type, path, spec, ...(property.type?.type === 'boolean' && { flag: true }) });
+        }
         if (spec === 'yes' || path.length >= MAX_DEPTH) continue;
         // Array and map rows cannot be compared per element, so they may never be `replace`.
         const { ref, through } = memberRef(property.type);

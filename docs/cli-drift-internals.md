@@ -270,7 +270,8 @@ its revert keeps an AWS-authored value the template never declared (an
 untemplated tag), so state still differs from what AWS applied as sent. A
 differing path is re-read twice more, 5 s and 8 s apart, before it counts. A
 re-read that cannot compare the resource (not compared, no reader, deleted,
-or a thrown stack read) is a `not verified` warning, not a failure. A key the
+or a thrown stack read) is a `not verified` warning, not a failure, unless the
+revert withheld a member of it: that counts as `withheld by cdkd`. A key the
 provider reported narrowing (#1644) is not verified, since its answer is the
 value AWS applied. The re-read writes nothing.
 

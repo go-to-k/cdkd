@@ -62,6 +62,24 @@ export function recordedCcDeleteIdentity(
   return recordedIdentityId(resourceType, context);
 }
 
+/**
+ * Every `--remove-protection` delete of these goes to an SDK provider that compares the id itself.
+ * Refusing first would drop its warning that a retried delete left the protection off.
+ */
+const REMOVE_PROTECTION_DELEGATE_COMPARES_IDENTITY: ReadonlySet<string> = new Set([
+  'AWS::DynamoDB::GlobalTable',
+]);
+
+export function removeProtectionDelegateComparesIdentity(
+  resourceType: string,
+  context: DeleteContext | undefined
+): boolean {
+  return (
+    context?.removeProtection === true &&
+    REMOVE_PROTECTION_DELEGATE_COMPARES_IDENTITY.has(resourceType)
+  );
+}
+
 export const SDK_DELETE_FAMILIES: ReadonlyMap<string, 'rds' | 'neptune'> = new Map([
   ['AWS::RDS::DBCluster', 'rds'],
   ['AWS::RDS::DBInstance', 'rds'],

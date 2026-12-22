@@ -406,6 +406,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     const withheld = [
       ...(updateResult?.withheld ?? []),
       ...offFeatureWithheld(offFeatureDropped),
+      ...(args.nestedWithheld ?? []),
       ...keptForSiblings,
     ];
     tally.reverted.push({

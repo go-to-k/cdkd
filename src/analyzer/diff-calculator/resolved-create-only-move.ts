@@ -5,6 +5,7 @@ import {
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
+import { switchedOffReplacingMember } from '../replacement-rules/removal-arm.js';
 import { onlineReshardingKeepsInPlace } from './elasticache-online-resharding.js';
 import { versionUpgradeKeepsInPlace } from './version-upgrade-policy.js';
 
@@ -51,6 +52,8 @@ export function resolvedCreateOnlyMove(input: {
     if (move === 'moved') moved.push(path.join('.'));
     else if (move === 'uncomparable') uncomparable.push(path.join('.'));
   }
+  const switchedOff = switchedOffReplacingMember(resourceType, key, current, desired);
+  if (switchedOff !== undefined) moved.push(switchedOff);
   if (moved.length > 0) return { verdict: 'replace', paths: moved };
   if (uncomparable.length > 0) return { verdict: 'uncomparable', paths: uncomparable };
   return { verdict: 'keep' };
