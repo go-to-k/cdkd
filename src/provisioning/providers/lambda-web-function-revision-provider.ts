@@ -71,6 +71,7 @@ import {
   LAMBDA_WEB_MAX_POLL_ATTEMPTS,
 } from './lambda-web-function-arns.js';
 import { continueAfterDeadline } from '../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../status-read-again.js';
 
 /**
  * CreateWebFunctionRevision has no idempotency token: a replay adds a second revision.
@@ -631,7 +632,8 @@ export class LambdaWebFunctionRevisionProvider implements ResourceProvider {
         );
       } catch (error) {
         if (error instanceof ResourceNotFoundException) return;
-        throw error;
+        if (!readsStatusAgain(error, this.logger, `Lambda web function revision ${logicalId}`))
+          throw error;
       }
       await sleep(LAMBDA_WEB_POLL_INTERVAL_MS);
     }

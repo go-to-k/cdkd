@@ -56,6 +56,8 @@ import { coerceCfnBoolean } from '../config-shape.js';
 import { readUnlessReported } from '../reported-mode.js';
 import { abortableSleep, deferReadiness, throwIfReadinessAborted } from '../deferred-readiness.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../status-read-again.js';
+import { sendDeleteOrJoin } from '../final-snapshot/in-flight-delete.js';
 
 /** `CDKD_NO_WAIT` returns before the build ends; a later `CREATE_FAILED` goes unobserved. */
 export class LambdaMicrovmImageProvider implements ResourceProvider {
@@ -385,7 +387,28 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
           read: () => this.client.send(new GetMicrovmImageCommand({ imageIdentifier: physicalId })),
           identityOf: (live) => live.createdAt?.toISOString(),
         });
-        await this.client.send(new DeleteMicrovmImageCommand({ imageIdentifier: physicalId }));
+        await sendDeleteOrJoin(
+          () => this.client.send(new DeleteMicrovmImageCommand({ imageIdentifier: physicalId })),
+          {
+            faults: 'any',
+            isNotFound: (error) => error instanceof ResourceNotFoundException,
+            deletingStatuses: ['DELETING'],
+            readStatus: async () =>
+              (await this.client.send(new GetMicrovmImageCommand({ imageIdentifier: physicalId })))
+                .state ?? 'unknown',
+            assertRegion: async () =>
+              assertRegionMatch(
+                await this.client.config.region(),
+                context?.expectedRegion,
+                resourceType,
+                logicalId,
+                physicalId
+              ),
+            sleep: deadlineSleep,
+            logger: this.logger,
+            what: `MicroVM image ${logicalId}`,
+          }
+        );
       } catch (error) {
         if (error instanceof ResourceNotFoundException) {
           const clientRegion = await this.client.config.region();
@@ -606,23 +629,23 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
 
   private async waitForDeleted(imageArn: string, logicalId: string): Promise<void> {
     for (let attempt = 1; attempt <= this.maxPollAttempts; attempt++) {
-      let resp: GetImageResult;
+      let resp: GetImageResult | undefined;
       try {
         resp = (await this.client.send(
           new GetMicrovmImageCommand({ imageIdentifier: imageArn })
         )) as GetImageResult;
       } catch (error) {
         if (error instanceof ResourceNotFoundException) return;
-        throw error;
+        if (!readsStatusAgain(error, this.logger, `MicroVM image ${logicalId}`)) throw error;
       }
-      if (resp.state === 'DELETE_FAILED') {
+      if (resp?.state === 'DELETE_FAILED') {
         throw new Error(
           `MicroVM image ${logicalId} (${imageArn}) entered DELETE_FAILED. ` +
             `Check the CloudWatch build logs under /aws/lambda-microvms/ to diagnose.`
         );
       }
       this.logger.debug(
-        `MicroVM image ${imageArn} state: ${resp.state} (delete attempt ${attempt}/${this.maxPollAttempts})`
+        `MicroVM image ${imageArn} state: ${resp?.state} (delete attempt ${attempt}/${this.maxPollAttempts})`
       );
       await deadlineSleep(this.pollIntervalMs);
     }

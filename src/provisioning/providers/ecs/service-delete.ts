@@ -30,6 +30,7 @@ import {
   serviceInactiveWait,
   markNotGoneOnNotFoundClass,
 } from './shared.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function deleteService(
   this: ECSProvider,
@@ -180,14 +181,16 @@ export async function waitForServiceInactive(
       lastStatus = status ?? 'unknown';
     } catch (error) {
       if (this.isClusterNotFoundException(error)) return;
-      const readFailure = new ProvisioningError(
-        `Failed to confirm ECS service ${logicalId} deletion: ${error instanceof Error ? error.name : 'unknown error'}`,
-        resourceType,
-        logicalId,
-        physicalId,
-        error instanceof Error ? error : undefined
-      );
-      throw markDeleteStarted(readFailure);
+      if (!readsStatusAgain(error, this.logger, `ECS service ${logicalId}`)) {
+        const readFailure = new ProvisioningError(
+          `Failed to confirm ECS service ${logicalId} deletion: ${error instanceof Error ? error.name : 'unknown error'}`,
+          resourceType,
+          logicalId,
+          physicalId,
+          error instanceof Error ? error : undefined
+        );
+        throw markDeleteStarted(readFailure);
+      }
     }
     if (serviceInactiveWait.now() >= deadline) {
       throw markNonRetryable(

@@ -29,6 +29,7 @@ import {
 } from '../../lambda-late-log-delivery.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function deleteImpl(
   this: LambdaFunctionProvider,
@@ -180,10 +181,12 @@ export async function waitForFunctionGone(
       await this.lambdaClient.send(new GetFunctionCommand({ FunctionName: functionName }));
     } catch (error) {
       if (error instanceof ResourceNotFoundException) return;
-      const failure = describeAwsFailure(error);
-      log.debug(log.mask(`Waiting for Lambda function ${logicalId} to go: ${failure.detail}`));
-      log.warn(`Waiting for Lambda function ${logicalId} to go failed: ${failure.summary}`);
-      return;
+      if (!readsStatusAgain(error, log, `Lambda function ${logicalId}`)) {
+        const failure = describeAwsFailure(error);
+        log.debug(log.mask(`Waiting for Lambda function ${logicalId} to go: ${failure.detail}`));
+        log.warn(`Waiting for Lambda function ${logicalId} to go failed: ${failure.summary}`);
+        return;
+      }
     }
     if (Date.now() >= deadline) {
       const stillDeleting = new ProvisioningError(

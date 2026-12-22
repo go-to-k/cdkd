@@ -29,6 +29,10 @@ import {
   instanceAttributes,
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
+import {
+  rdsFamilyInstanceStatusSite,
+  sendDeleteOrJoin,
+} from '../../final-snapshot/in-flight-delete.js';
 
 export function instanceCreatePreflight(
   this: DocDBProvider,
@@ -295,10 +299,24 @@ export async function deleteDBInstance(
   this.logger.debug(`Deleting DocDB DBInstance ${logicalId}: ${physicalId}`);
 
   try {
-    await this.getClient().send(
-      new DeleteDBInstanceCommand({
-        DBInstanceIdentifier: physicalId,
-      })
+    await sendDeleteOrJoin(
+      () =>
+        this.getClient().send(new DeleteDBInstanceCommand({ DBInstanceIdentifier: physicalId })),
+      {
+        ...rdsFamilyInstanceStatusSite(() => this.describeDBInstance(physicalId)),
+        isNotFound: (error) => isDocDBNotFoundError(error, 'DBInstanceNotFoundFault'),
+        assertRegion: async () =>
+          assertRegionMatch(
+            await this.getClient().config.region(),
+            context?.expectedRegion,
+            resourceType,
+            logicalId,
+            physicalId
+          ),
+        sleep: (ms) => this.sleep(ms),
+        logger: this.logger,
+        what: `DocDB DBInstance ${logicalId}`,
+      }
     );
 
     this.logger.debug(`Successfully initiated deletion of DocDB DBInstance ${logicalId}`);

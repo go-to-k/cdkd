@@ -30,6 +30,7 @@ import {
   deferReadiness,
   throwIfReadinessAborted,
 } from '../../deferred-readiness.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export function cacheClusterCreatePreflight(
   logicalId: string,
@@ -354,7 +355,7 @@ export async function waitForClusterDeleted(
       if (this.isNotFoundError(error, 'CacheClusterNotFoundFault')) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `CacheCluster ${logicalId}`)) throw error;
     }
 
     await this.sleep(delay);

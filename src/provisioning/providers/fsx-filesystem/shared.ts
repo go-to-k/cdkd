@@ -2,6 +2,7 @@ import { coerceCfnBoolean } from '../../config-shape.js';
 import type { FileSystem } from '@aws-sdk/client-fsx';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isTransientReadFailure } from '../../status-read-again.js';
 
 export const DEFAULT_MAX_WAIT_MS = 60 * 60 * 1000;
 export const DEFAULT_POLL_INTERVAL_MS = 15_000;
@@ -137,6 +138,7 @@ export const isAdministrativeActionInProgress = (error: unknown): error is Error
 export const isTransientFsxError = (error: unknown): boolean => {
   const name = error instanceof Error ? error.name : '';
   return (
+    isTransientReadFailure(error) ||
     name === 'ThrottlingException' ||
     name === 'ServiceLimitExceeded' ||
     name === 'InternalServerError' ||

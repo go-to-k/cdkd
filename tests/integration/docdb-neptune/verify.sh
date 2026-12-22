@@ -971,6 +971,37 @@ aws neptune create-db-instance --db-instance-identifier "${OOB_NEPTUNE_INSTANCE_
 aws docdb wait db-instance-available --db-instance-identifier "${OOB_DOCDB_INSTANCE_ID}" --region "${REGION}"
 aws neptune wait db-instance-available --db-instance-identifier "${OOB_NEPTUNE_INSTANCE_ID}" --region "${REGION}"
 
+# Start both instance deletes out of band, so cdkd's own delete is the refused second one.
+for pair in "docdb ${DOCDB_INSTANCE_ID}" "neptune ${NEPTUNE_INSTANCE_ID}"; do
+  svc=${pair%% *}
+  id=${pair#* }
+  aws "${svc}" wait db-instance-available --db-instance-identifier "${id}" --region "${REGION}"
+  aws "${svc}" delete-db-instance --db-instance-identifier "${id}" --region "${REGION}" >/dev/null
+done
+for pair in "docdb ${DOCDB_INSTANCE_ID}" "neptune ${NEPTUNE_INSTANCE_ID}"; do
+  svc=${pair%% *}
+  id=${pair#* }
+  status=""
+  for _ in $(seq 1 24); do
+    status=$(aws "${svc}" describe-db-instances --db-instance-identifier "${id}" --region "${REGION}" \
+      --query 'DBInstances[0].DBInstanceStatus' --output text) || status="unreadable"
+    [ "${status}" = "deleting" ] && break
+    sleep 5
+  done
+  if [ "${status}" != "deleting" ]; then
+    echo "[verify] FAIL: step 3g premise: ${svc} instance ${id} reads '${status}' after its out-of-band delete, expected deleting" >&2
+    exit 1
+  fi
+  if second=$(aws "${svc}" delete-db-instance --db-instance-identifier "${id}" --region "${REGION}" 2>&1 >/dev/null); then
+    echo "[verify] FAIL: step 3g premise: AWS accepted a second delete of ${svc} instance ${id}; the arm proves nothing" >&2
+    exit 1
+  fi
+  if ! grep -q 'InvalidDBInstanceState' <<<"${second}"; then
+    echo "[verify] FAIL: step 3g premise: the second delete of ${svc} instance ${id} was refused with something other than InvalidDBInstanceState" >&2
+    exit 1
+  fi
+done
+
 EVENT_KEYS_3G="$(mktemp)"
 if ! deployment_event_keys > "${EVENT_KEYS_3G}"; then
   echo "[verify] FAIL: step 3g: could not list the deployments/ prefix before the destroy" >&2
@@ -1008,6 +1039,24 @@ if [ -n "${UNEXPECTED_3G}" ]; then
   echo "[verify] FAIL: step 3g: deletes failed outside the engineered set: $(printf '%s ' ${UNEXPECTED_3G})" >&2
   exit 1
 fi
+if ! STATE_3G=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"); then
+  echo "[verify] FAIL: step 3g: could not read the state after the failed destroy" >&2
+  exit 1
+fi
+for instance_lid in DocdbInstance NeptuneInstance; do
+  if [ "$(jq -r --arg l "${instance_lid}" '.resources | has($l)' <<<"${STATE_3G}")" != "false" ]; then
+    echo "[verify] FAIL: step 3g: ${instance_lid}, already deleting when cdkd deleted it, is still in state (go-to-k/cdkd#8947)" >&2
+    exit 1
+  fi
+done
+for pair in "docdb ${DOCDB_INSTANCE_ID}" "neptune ${NEPTUNE_INSTANCE_ID}"; do
+  if gone=$(aws "${pair%% *}" describe-db-instances --db-instance-identifier "${pair#* }" --region "${REGION}" 2>&1 >/dev/null) \
+    || ! grep -q 'DBInstanceNotFound' <<<"${gone}"; then
+    echo "[verify] FAIL: step 3g: cdkd dropped ${pair#* } from state before AWS had deleted it (go-to-k/cdkd#8947)" >&2
+    exit 1
+  fi
+done
+echo "[verify] step 3g ok: cdkd waited for both instance deletes already under way (go-to-k/cdkd#8947)"
 for kept_lid in NeptuneClusterParams DocdbSubnetGroup NeptuneSubnetGroup; do
   if ! grep -qE "${kept_lid} \([A-Za-z0-9:]+\) not deleted \(" <<<"${DESTROY_3G_PLAIN}"; then
     echo "[verify] FAIL: step 3g: ${kept_lid} is not reported as kept behind a refused cluster (go-to-k/cdkd#5670)" >&2

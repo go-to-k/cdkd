@@ -6,9 +6,12 @@ import {
   UpdatePrivateDnsNamespaceCommand,
   UpdatePublicDnsNamespaceCommand,
   DeleteNamespaceCommand,
+  DuplicateRequest,
   GetNamespaceCommand,
+  GetOperationCommand,
   NamespaceNotFound,
   ResourceInUse,
+  type ServiceDiscoveryClient,
   type HttpNamespaceChange,
   type PrivateDnsNamespaceChange,
   type PublicDnsNamespaceChange,
@@ -33,6 +36,8 @@ import {
   PRIVATE_DNS_NAMESPACE_DEFAULT_SOA_TTL,
   markNotGoneOnNotFoundClass,
 } from './shared.js';
+import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { sendDeleteOrJoin } from '../../final-snapshot/in-flight-delete.js';
 
 export function namespaceCreatePreflight(
   logicalId: string,
@@ -215,6 +220,23 @@ export async function updateNamespace(
 export const NAMESPACE_DRAIN_RETRY = { maxRetries: 24, initialDelayMs: 3_000, maxDelayMs: 15_000 };
 export const NAMESPACE_HAS_SERVICES = /has associated services/i;
 
+/** `DuplicateRequest` can name any operation, so read that it is the delete of this namespace. */
+async function namespaceDeleteStatus(
+  client: ServiceDiscoveryClient,
+  operationId: string | undefined,
+  namespaceId: string
+): Promise<'deleting' | 'unknown'> {
+  if (operationId === undefined) return 'unknown';
+  const { Operation: operation } = await client.send(
+    new GetOperationCommand({ OperationId: operationId })
+  );
+  const deletesIt =
+    operation?.Type === 'DELETE_NAMESPACE' &&
+    operation.Status !== 'FAIL' &&
+    operation.Targets?.['NAMESPACE'] === namespaceId;
+  return deletesIt ? 'deleting' : 'unknown';
+}
+
 export async function deleteNamespace(
   this: ServiceDiscoveryProvider,
   logicalId: string,
@@ -232,9 +254,35 @@ export async function deleteNamespace(
     try {
       await withRetry(
         async () => {
-          const response = await client.send(new DeleteNamespaceCommand({ Id: physicalId }));
-
-          const operationId = response.OperationId;
+          let operationId: string | undefined;
+          await sendDeleteOrJoin(
+            async () => {
+              try {
+                operationId = (await client.send(new DeleteNamespaceCommand({ Id: physicalId })))
+                  .OperationId;
+              } catch (error) {
+                if (error instanceof DuplicateRequest) operationId = error.DuplicateOperationId;
+                throw error;
+              }
+            },
+            {
+              faults: ['DuplicateRequest'],
+              isNotFound: (error) => error instanceof NamespaceNotFound,
+              deletingStatuses: ['deleting'],
+              readStatus: () => namespaceDeleteStatus(client, operationId, physicalId),
+              assertRegion: async () =>
+                assertRegionMatch(
+                  await client.config.region(),
+                  context?.expectedRegion,
+                  resourceType,
+                  logicalId,
+                  physicalId
+                ),
+              sleep: deadlineSleep,
+              logger: this.logger,
+              what: `Cloud Map namespace ${logicalId}`,
+            }
+          );
           if (operationId) {
             await this.pollOperation(operationId, logicalId, resourceType);
           }

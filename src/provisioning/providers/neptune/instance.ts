@@ -37,6 +37,10 @@ import {
   markChangedUnsettled,
 } from './shared.js';
 import { deferReadiness } from '../../deferred-readiness.js';
+import {
+  rdsFamilyInstanceStatusSite,
+  sendDeleteOrJoin,
+} from '../../final-snapshot/in-flight-delete.js';
 
 export function instanceCreatePreflight(
   this: NeptuneProvider,
@@ -364,17 +368,38 @@ export async function deleteDBInstanceOnce(
       }
     }
 
-    await this.getClient().send(
-      new DeleteDBInstanceCommand({
-        DBInstanceIdentifier: physicalId,
-        SkipFinalSnapshot: true,
-      })
+    const outcome = await sendDeleteOrJoin(
+      () =>
+        this.getClient().send(
+          new DeleteDBInstanceCommand({
+            DBInstanceIdentifier: physicalId,
+            SkipFinalSnapshot: true,
+          })
+        ),
+      {
+        ...rdsFamilyInstanceStatusSite(() => this.describeDBInstance(physicalId)),
+        isNotFound: (error) => this.isNotFoundError(error, 'DBInstanceNotFoundFault'),
+        assertRegion: async () =>
+          assertRegionMatch(
+            await this.getClient().config.region(),
+            context?.expectedRegion,
+            resourceType,
+            logicalId,
+            physicalId
+          ),
+        sleep: (ms) => this.sleep(ms),
+        logger: this.logger,
+        what: `Neptune DBInstance ${logicalId}`,
+      }
     );
-    flip.deleteAccepted = true;
+    // Latch a joined delete only once its wait confirms it, so a wrong join keeps the protection
+    // restore.
+    if (outcome === 'sent') flip.deleteAccepted = true;
 
     this.logger.debug(`Successfully initiated deletion of Neptune DBInstance ${logicalId}`);
 
     await this.waitForInstanceDeleted(physicalId);
+    flip.deleteAccepted = true;
   } catch (error) {
     if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) {
       const clientRegion = await this.getClient().config.region();

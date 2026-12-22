@@ -14,6 +14,7 @@ import { isTerminalDbWaitStatus } from '../deletion-protection-compensation.js';
 import { CLUSTER_AVAILABLE_MAX_WAIT_MS, DEADLINE_MARGIN_MS, SETTLE_MAX_WAIT_MS } from './shared.js';
 import { abortableSleep, throwIfReadinessAborted } from '../../deferred-readiness.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function waitForApplied(
   this: NeptuneProvider,
@@ -200,7 +201,7 @@ export async function waitForClusterDeleted(
       if (this.isNotFoundError(error, 'DBClusterNotFoundFault')) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `Neptune DBCluster ${logicalId}`)) throw error;
     }
 
     await this.sleep(delay);
@@ -263,7 +264,8 @@ export async function waitForInstanceDeleted(
       if (this.isNotFoundError(error, 'DBInstanceNotFoundFault')) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `Neptune DBInstance ${dbInstanceIdentifier}`))
+        throw error;
     }
 
     await this.sleep(delay);

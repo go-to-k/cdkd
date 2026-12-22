@@ -22,6 +22,7 @@ import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
 import { deadlineSleep } from '../../../deployment/resource-deadline.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export async function updateMountTarget(
   this: EFSProvider,
@@ -326,7 +327,7 @@ export async function waitForMountTargetDeleted(
       if (error instanceof MountTargetNotFound) {
         return;
       }
-      throw error;
+      if (!readsStatusAgain(error, this.logger, `EFS MountTarget ${logicalId}`)) throw error;
     }
 
     await deadlineSleep(pollIntervalMs);

@@ -1,9 +1,10 @@
 ------------------------- MODULE CdkdDeleteInFlight -------------------------
-(* A final-snapshot delete sent again while AWS is still deleting the
-   resource (go-to-k/cdkd#7933): this run's retry after its gone-wait failed,
+(* A delete sent again while AWS is still deleting the resource
+   (go-to-k/cdkd#7933, #8947): this run's retry after its gone-wait failed,
    or a re-run after an earlier run's wait ran out, or a delete someone else
    started.  AWS refuses a second delete while one runs; what cdkd may do with
-   that refusal is decided by the snapshot the delete in flight is taking.
+   that refusal is decided by the snapshot the delete in flight is taking, or,
+   for a type that takes none (Kind = "plain"), by the resource's own status.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/provisioning/final-snapshot/in-flight-delete.ts
@@ -13,6 +14,13 @@
      src/provisioning/providers/neptune/cluster-delete.ts
      src/provisioning/providers/docdb/cluster-delete.ts
      src/provisioning/providers/elasticache/cache-cluster.ts
+     src/provisioning/providers/neptune/instance.ts
+     src/provisioning/providers/docdb/instance.ts
+     src/provisioning/providers/servicediscovery/namespace.ts
+     src/provisioning/providers/fsx-filesystem/delete.ts
+     src/provisioning/providers/lambda-microvm-image-provider.ts
+     src/provisioning/providers/lambda-web-function-endpoint-provider.ts
+     src/provisioning/status-read-again.ts
      src/provisioning/cloud-control/write-only-delete-parameters/direct-delete-wait.ts
 
    Code map:
@@ -32,8 +40,12 @@
                pre-delete join also waits for the snapshot to read
                `available` (`confirmSnapshotAvailable`): snapshots never fail
                in this model, so that wait always ends.
-     Wait      the site's gone-wait; WaitFails is a throttled poll or a wait
-               that ran out, which the destroy loop or a re-run retries whole
+               `sendDeleteOrJoin` (plain): the status reads deleting, or the
+               service says the resource is gone; any other status (busy with
+               another change) fails with the refusal
+     Wait      the site's gone-wait; WaitFails is a wait that ran out, or a poll
+               that failed for a reason `readsStatusAgain` does not read
+               again; the destroy loop or a re-run retries the delete whole
 
    AWS traits (measured on #7933, us-east-1):
      a delete in flight refuses every second delete (the RDS family's same
@@ -43,7 +55,8 @@
        generated one of an earlier run of THIS generation of the resource),
        "foreign" (anyone else's, a sibling's sharing cdkd's cut name prefix,
        or an earlier generation's under the same name).
-   Not modelled: AWS accepting a second delete WITH the snapshot dropped
+   Not modelled: a status that lags behind an accepted delete (it is read
+   again, then fails closed), and AWS accepting a second delete WITH the snapshot dropped
    (Aurora / Neptune / DocDB do, measured): cdkd never sends one.
    Narrower than Kind = "atomic" here: the direct delete
    (`deleteThenWaitGone`, `templateNamedSnapshot: true`) names the template's
@@ -63,8 +76,10 @@ VARIABLES res, inflight, snap, phase, result, retries
 vars == <<res, inflight, snap, phase, result, retries>>
 
 Init ==
-  /\ res \in {"live", "deleting"}
-  /\ inflight \in IF res = "live" THEN {"none"} ELSE {"earlier", "foreign", "nosnap"}
+  /\ res \in IF Kind = "plain" THEN {"live", "busy", "deleting"} ELSE {"live", "deleting"}
+  /\ inflight \in CASE res # "deleting" -> {"none"}
+                   [] Kind = "plain" -> {"nosnap"}
+                   [] OTHER -> {"earlier", "foreign", "nosnap"}
   /\ snap \in [Ids -> {"none", "creating", "available"}]
   /\ snap["own"] = "none"
   /\ \A i \in {"earlier", "foreign"} : (snap[i] # "none") <=> (inflight = i)
@@ -77,16 +92,22 @@ SnapDone(i) ==
 
 DeleteDone ==
   /\ res = "deleting"
-  /\ inflight = "nosnap" \/ (inflight \in Ids /\ snap[inflight] = "available")
+  /\ Kind = "plain" \/ inflight = "nosnap" \/ (inflight \in Ids /\ snap[inflight] = "available")
   /\ res' = "gone"
+  /\ UNCHANGED <<inflight, snap, phase, result, retries>>
+
+Settle ==
+  /\ res = "busy" /\ res' = "live"
   /\ UNCHANGED <<inflight, snap, phase, result, retries>>
 
 Generated(i) == i \in {"own", "earlier"}
 
 Join ==
-  IF Kind = "atomic"
-    THEN snap["own"] \in {"creating", "available"} \/ snap["earlier"] \in {"creating", "available"}
-    ELSE /\ res = "deleting"
+  CASE Kind = "atomic" ->
+         snap["own"] \in {"creating", "available"} \/ snap["earlier"] \in {"creating", "available"}
+    [] Kind = "plain" -> res \in {"deleting", "gone"}
+    [] Kind = "predelete" ->
+         /\ res = "deleting"
          /\ \E i \in Ids : Generated(i) /\ snap[i] \in {"creating", "available"}
 
 \* AWS refused the call: the fixed rule, or the two pre-fix arms.
@@ -103,9 +124,11 @@ Send ==
   /\ phase = "send"
   /\ CASE res = "live" ->
             /\ res' = "deleting" /\ inflight' = "own"
-            /\ snap' = [snap EXCEPT !["own"] = IF Kind = "atomic" THEN "creating" ELSE "available"]
+            /\ snap' = [snap EXCEPT !["own"] = CASE Kind = "atomic" -> "creating"
+                                                [] Kind = "predelete" -> "available"
+                                                [] Kind = "plain" -> "none"]
             /\ phase' = "wait" /\ UNCHANGED result
-       [] res = "deleting" -> Refused /\ UNCHANGED <<res, inflight, snap>>
+       [] res \in {"busy", "deleting"} -> Refused /\ UNCHANGED <<res, inflight, snap>>
        [] res = "gone" ->
             IF snap["own"] # "none" /\ Kind = "atomic"
               THEN Refused /\ UNCHANGED <<res, inflight, snap>>
@@ -124,12 +147,12 @@ WaitFails ==
 
 Next ==
   \/ \E i \in Ids : SnapDone(i)
-  \/ DeleteDone \/ Send \/ WaitGone \/ WaitFails
+  \/ DeleteDone \/ Settle \/ Send \/ WaitGone \/ WaitFails
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ res \in {"live", "deleting", "gone"}
+  /\ res \in {"live", "busy", "deleting", "gone"}
   /\ inflight \in Ids \cup {"none", "nosnap"}
   /\ snap \in [Ids -> {"none", "creating", "available"}]
   /\ phase \in {"send", "wait", "done"}
@@ -142,4 +165,7 @@ SnapshotBehindOk ==
 
 \* A retry never fails on the delete this run itself started.
 OwnRetryJoins == result = "fail" => inflight # "own"
+
+\* The refusal alone is no proof: cdkd never waits on a resource nobody deletes.
+WaitsOnADelete == phase = "wait" => res \in {"deleting", "gone"}
 =============================================================================

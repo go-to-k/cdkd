@@ -35,6 +35,7 @@ import {
   vpcGatewayAttachmentAttributes,
 } from './network-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
+import { readsStatusAgain } from '../../status-read-again.js';
 
 export function resolveVpcGatewayAttachmentTarget(
   this: EC2Provider,
@@ -178,7 +179,8 @@ export async function waitForVpnGatewayAttachment(
           .map((a) => String(a.State));
       } catch (error) {
         if (target === 'detached' && isEc2NotFoundCode(error)) return;
-        throw error;
+        if (!readsStatusAgain(error, this.logger, `VPCGatewayAttachment ${logicalId}`)) throw error;
+        states = ['unreadable'];
       }
       if (target === 'attached' && states.includes('attached')) return;
       if (target === 'detached' && states.every((st) => st === 'detached')) return;
