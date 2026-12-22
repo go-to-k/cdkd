@@ -654,6 +654,64 @@ describe('a kept secret in a list AWS returns in another order', () => {
     }
   });
 
+  describe('a removed member of a changed list item', () => {
+    const item = (Retries: number, extra = {}) => ({ Id: 'a', Arn: 'arn', Retries, ...extra });
+    const write = (
+      read: Record<string, unknown>,
+      removed: Record<string, unknown>,
+      next: Record<string, unknown> = { Targets: [item(2)] },
+      extra: Record<string, unknown> = {},
+      prior: unknown[] = [record({ Targets: [item(1, removed)] })]
+    ) =>
+      withOffTemplateEchoesMasked(
+        record(next, { observedProperties: read, ...extra }),
+        { readback: read },
+        new Set(),
+        prior as never
+      );
+
+    it('masks it whole when its value is a list', () => {
+      const read = { Targets: [item(2, { Groups: [OLD_SECRET, 'other'] })] };
+      const written = write(read, { Groups: [REFERENCE] });
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
+    it('leaves a list member another item declares', () => {
+      const declared = { Retries: 5, Groups: ['public-group'] };
+      const read = {
+        Targets: [
+          { ...structuredClone(declared), Mode: 'x' },
+          { Retries: 2, Groups: [OLD_SECRET], Mode: 'x' },
+        ],
+      };
+      const written = write(read, {}, { Targets: [{ Retries: 2 }, declared] }, {}, [
+        record({ Targets: [{ Retries: 1, Groups: [REFERENCE] }, declared] }),
+      ]);
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+      expect(JSON.stringify(written.observedProperties)).toContain('public-group');
+      expect(written.observedMaskedLeaves).toEqual([['Targets', 1, 'Groups']]);
+    });
+
+    it('masks the same value where AWS echoes it elsewhere', () => {
+      const read = { Targets: [item(2, { RoleArn: OLD_SECRET })], RoleArn: OLD_SECRET };
+      const written = write(read, { RoleArn: REFERENCE });
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
+    it('masks it on a later read when the first read omits it', () => {
+      const first = write({ Targets: [item(2)] }, { RoleArn: REFERENCE });
+      expect(first.observedProperties).toEqual({ Targets: [item(2)] });
+      const later = write(
+        { Targets: [item(2, { RoleArn: OLD_SECRET })] },
+        {},
+        { Targets: [item(2)] },
+        { observedMaskedLeaves: first.observedMaskedLeaves },
+        []
+      );
+      expect(later.observedProperties).toEqual({ Targets: [item(2, { RoleArn: '***' })] });
+    });
+  });
+
   it('masks a removed member AWS keeps, though its list item changed beside it', () => {
     const item = (Retries: number, extra = {}) => ({ Id: 'a', Arn: 'arn', Retries, ...extra });
     const next = { Targets: [item(2)] };

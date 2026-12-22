@@ -17,6 +17,7 @@ import {
   removedKeyOf,
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
+import { isDeepStrictEqual } from 'node:util';
 import { priorUnderKeysOf } from '../../provisioning/readback-key-aliases.js';
 
 export interface OffTemplateEchoRecord {
@@ -297,7 +298,9 @@ function isOffTemplate(
       if (pairing === undefined) {
         const rest = coordinate.slice(depth + 1);
         const leaf = valueAtCoordinate(live[segment], rest);
-        return leaf === undefined || !source.some((item) => valueAtCoordinate(item, rest) === leaf);
+        return (
+          leaf === undefined || !source.some((item) => isSame(valueAtCoordinate(item, rest), leaf))
+        );
       }
       const recordedIndex = source.findIndex((_, i) => pairing(i) === segment);
       if (recordedIndex < 0) return true;
@@ -361,6 +364,21 @@ function isKeyed(live: unknown, source: unknown, coordinate: NoEchoCoordinate): 
     const held = at && valueAtCoordinate(live, at);
     return Array.isArray(list) && Array.isArray(held) && identityKeyFor(held, list) !== undefined;
   });
+}
+
+const isMemberName = (segment: string | number): boolean => typeof segment === 'string';
+
+const isSame = (a: unknown, b: unknown): boolean =>
+  a === b || (typeof a === 'object' && typeof b === 'object' && isDeepStrictEqual(a, b));
+
+/** Whether both records hold as many items in the list `coordinate` enters last. */
+function keepsListLength(before: unknown, after: unknown, coordinate: NoEchoCoordinate): boolean {
+  const list = coordinate.slice(
+    0,
+    coordinate.findLastIndex((segment) => !isMemberName(segment))
+  );
+  const [a, b] = [valueAtCoordinate(before, list), valueAtCoordinate(after, list)];
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length;
 }
 
 /** How many items of the list `coordinate` enters last declare its member. */
@@ -493,19 +511,36 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       if (removal === 'dropped-item') {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
-        const present = unidentified(priorProperties, coordinate).filter(
+        const member = coordinate.slice(0, coordinate.findLastIndex(isMemberName) + 1);
+        const isMember = member.some((segment) => typeof segment === 'number');
+        const present = unidentified(priorProperties, isMember ? member : coordinate).filter(
           (place) => valueAtCoordinate(readback, place) !== undefined
         );
-        const isMember = typeof coordinate.at(-1) === 'string';
-        const isHeldBesides = isMember && present.length > declaredCount(properties, coordinate);
+        const isHeldBesides = isMember && present.length > declaredCount(properties, member);
         const guesses = input.unsent || isHeldBesides ? present : [];
         // A deploy sent the list, so a place known by position only holds what it sent.
         const isSure = input.unsent || isKeyed(readback, priorProperties, coordinate);
         const hits = offTemplateOnly(held && isSure ? [held] : guesses);
         removedHits.push(...hits);
-        if (held === undefined || hits.length === 0) continue;
-        const leaf = valueAtCoordinate(readback, held);
-        learn(text === undefined ? leaf : plaintextFor(text, leaf));
+        if (hits.length === 0) {
+          // A later read may return it.
+          if (
+            isMember &&
+            !isSure &&
+            valueAtCoordinate(properties, member) === undefined &&
+            keepsListLength(priorProperties, properties, member)
+          ) {
+            unread.push(member);
+          }
+          continue;
+        }
+        for (const place of held ? [held] : hits) {
+          const value = valueAtCoordinate(readback, place);
+          for (const at of maskedStringLeaves(value, () => true)) {
+            const leaf = valueAtCoordinate(value, at);
+            learn(text === undefined ? leaf : plaintextFor(text, leaf));
+          }
+        }
         continue;
       }
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
