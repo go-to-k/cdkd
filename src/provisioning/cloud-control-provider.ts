@@ -13,6 +13,7 @@ import { getLogger } from '../utils/logger.js';
 import { JsonPatchGenerator } from './json-patch-generator.js';
 import {
   CLASSIC_ELB_RESOURCE_TYPE,
+  classicElbListenersShown,
   attachmentsFingerprint,
   classicElbPoliciesShown,
 } from './cloud-control/elb-classic-policy-detach.js';
@@ -612,17 +613,20 @@ export class CloudControlProvider implements ResourceProvider {
 
   /**
    * The read model cannot show a Classic ELB policy's ports, so `Policies` counts as held only
-   * where this provider's own settle just confirmed the attachments with ELB.
+   * where this provider's own settle just confirmed the attachments with ELB; `Listeners` are
+   * compared in the read model's spelling.
    */
   unsettledValueSettled(
     resourceType: string,
     name: string,
     desired: Record<string, unknown>,
-    _live: unknown,
+    live: unknown,
     liveProperties?: Record<string, unknown>,
     physicalId?: string
   ): boolean | undefined {
-    if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE || name !== 'Policies') return undefined;
+    if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
+    if (name === 'Listeners') return classicElbListenersShown(desired, live);
+    if (name !== 'Policies') return undefined;
     if (physicalId === undefined) return undefined;
     const confirmed = this.classicElbAttachmentsHeld.get(physicalId);
     this.classicElbAttachmentsHeld.delete(physicalId);

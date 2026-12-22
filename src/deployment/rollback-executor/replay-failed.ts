@@ -65,6 +65,7 @@ import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   unsettledContextOf,
   unsettledItemsOf,
+  forwardUnsettledValuesFor,
   recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
@@ -507,6 +508,8 @@ export async function replayFailedOperationsUnbound(
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
+                  // What the failed update sent: the revert must also undo what it added.
+                  ...forwardUnsettledValuesFor(op.attemptedProperties, own.names),
                 }
             : unsettledContextOf(current, prev);
           logger.info(

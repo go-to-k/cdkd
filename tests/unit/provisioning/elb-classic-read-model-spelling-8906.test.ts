@@ -1,0 +1,220 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { ElasticLoadBalancingClient } from '@aws-sdk/client-elastic-load-balancing';
+
+// go-to-k/cdkd#8906: the post-update checks read a Classic ELB's Listeners and Policies in the
+// Cloud Control read model's spelling, so a revert AWS applied is not reported as unapplied.
+
+const mockCcSend = vi.fn();
+const mockCfnSend = vi.fn();
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    cloudControl: { send: mockCcSend, config: { region: () => Promise.resolve('us-east-1') } },
+    cloudFormation: { send: mockCfnSend },
+  }),
+}));
+
+vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
+  getAccountInfo: () =>
+    Promise.resolve({ partition: 'aws', region: 'us-east-1', accountId: '123456789012' }),
+}));
+
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
+import { classicElbListenersShown } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
+import { classicElbPoliciesHeld } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
+import { unsettledAfterUpdateWithItems } from '../../../src/deployment/unsettled-convergence.js';
+
+const T = 'AWS::ElasticLoadBalancing::LoadBalancer';
+const LB = 'my-lb';
+const PP = {
+  PolicyName: 'pp',
+  PolicyType: 'ProxyProtocolPolicyType',
+  Attributes: [{ Name: 'ProxyProtocol', Value: 'true' }],
+  InstancePorts: ['80'],
+};
+const ST = {
+  PolicyName: 'st',
+  PolicyType: 'LBCookieStickinessPolicyType',
+  Attributes: [{ Name: 'CookieExpirationPeriod', Value: '60' }],
+  LoadBalancerPorts: ['80'],
+};
+const LISTENER = { LoadBalancerPort: '80', InstancePort: '80', Protocol: 'HTTP' };
+/** The elb-classic-policy-detach fixture's template. */
+const V1 = { Listeners: [LISTENER], Policies: [PP, ST] };
+/** Its Cloud Control read model, measured after the automatic rollback. */
+const READ_MODEL = {
+  Listeners: [{ ...LISTENER, InstanceProtocol: 'HTTP', PolicyNames: ['st'] }],
+  Policies: [{ ...PP, InstancePorts: [], LoadBalancerPorts: [] }],
+  LBCookieStickinessPolicy: [{ PolicyName: 'st', CookieExpirationPeriod: '60' }],
+  AppCookieStickinessPolicy: [],
+};
+
+describe('classicElbListenersShown', () => {
+  it('holds the template in the read model spelling', () => {
+    expect(classicElbListenersShown(V1, READ_MODEL.Listeners)).toBe(true);
+  });
+
+  it('a policy a port should hold is missing', () => {
+    expect(classicElbListenersShown(V1, [{ ...READ_MODEL.Listeners[0], PolicyNames: [] }])).toBe(
+      false
+    );
+  });
+
+  it('a managed policy attached to a port the template does not name', () => {
+    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'pp'] }];
+    expect(classicElbListenersShown(V1, live)).toBe(false);
+  });
+
+  it('an unmanaged name on the port (ELB default SSL policy, out of band) is tolerated', () => {
+    const live = [{ ...READ_MODEL.Listeners[0], PolicyNames: ['st', 'ELBSecurityPolicy-2016-08'] }];
+    expect(classicElbListenersShown(V1, live)).toBe(true);
+  });
+
+  it('a declared member differs, a listener is missing or extra', () => {
+    expect(
+      classicElbListenersShown(V1, [{ ...READ_MODEL.Listeners[0], InstancePort: '81' }])
+    ).toBe(false);
+    expect(classicElbListenersShown(V1, [])).toBe(false);
+    expect(
+      classicElbListenersShown(V1, [
+        ...READ_MODEL.Listeners,
+        { LoadBalancerPort: '81', InstancePort: '81', Protocol: 'HTTP', PolicyNames: [] },
+      ])
+    ).toBe(false);
+    expect(classicElbListenersShown(V1, undefined)).toBe(false);
+  });
+
+  it('an undeclared InstanceProtocol differs only when the template declares it', () => {
+    const declared = { ...V1, Listeners: [{ ...LISTENER, InstanceProtocol: 'TCP' }] };
+    expect(classicElbListenersShown(declared, READ_MODEL.Listeners)).toBe(false);
+  });
+
+  it('settles Listeners after a revert through the provider verdict', async () => {
+    const provider = new CloudControlProvider();
+    vi.spyOn(provider, 'readCurrentState').mockResolvedValue(structuredClone(READ_MODEL));
+    const args = (names: string[]) => ({
+      provider,
+      logicalId: 'Lb',
+      physicalId: LB,
+      resourceType: T,
+      recordedProperties: {},
+      names: new Set(names),
+      desired: V1,
+    });
+    await expect(unsettledAfterUpdateWithItems(args(['Listeners']))).resolves.toMatchObject({
+      kept: [],
+    });
+    vi.spyOn(provider, 'readCurrentState').mockResolvedValue({
+      ...READ_MODEL,
+      Listeners: [{ ...READ_MODEL.Listeners[0], PolicyNames: [] }],
+    });
+    await expect(unsettledAfterUpdateWithItems(args(['Listeners']))).resolves.toMatchObject({
+      kept: ['Listeners'],
+    });
+  });
+});
+
+describe('classicElbPoliciesHeld', () => {
+  it('holds the template against the read model', () => {
+    expect(classicElbPoliciesHeld(V1, READ_MODEL, V1, undefined)).toBe(true);
+  });
+
+  it('a policy a previous side managed and the template drops is still live', () => {
+    const live = {
+      ...READ_MODEL,
+      LBCookieStickinessPolicy: [
+        ...READ_MODEL.LBCookieStickinessPolicy,
+        { PolicyName: 'st9', CookieExpirationPeriod: '120' },
+      ],
+    };
+    const st9 = {
+      PolicyName: 'st9',
+      PolicyType: 'LBCookieStickinessPolicyType',
+      Attributes: [{ Name: 'CookieExpirationPeriod', Value: '120' }],
+    };
+    expect(
+      classicElbPoliciesHeld(V1, live, V1, {
+        unsettledProperties: new Set(['Policies']),
+        unsettledForwardValues: { Policies: [PP, ST, st9] },
+      })
+    ).toBe(false);
+    // An unmanaged one is not this update's.
+    expect(classicElbPoliciesHeld(V1, live, V1, undefined)).toBe(true);
+  });
+
+  it('a template policy the read model lacks', () => {
+    expect(classicElbPoliciesHeld(V1, { ...READ_MODEL, LBCookieStickinessPolicy: [] }, V1, undefined)).toBe(false);
+  });
+});
+
+describe('CloudControlProvider.update over a read-back previous Policies', () => {
+  let readModel: Record<string, unknown>;
+
+  beforeEach(() => {
+    readModel = READ_MODEL;
+    mockCcSend.mockReset();
+    mockCfnSend.mockReset();
+    clearCreateOnlyPropertiesCache();
+    mockCcSend.mockImplementation(async (command: { constructor: { name: string } }) => {
+      switch (command.constructor.name) {
+        case 'GetResourceCommand':
+          return {
+            ResourceDescription: {
+              Properties: JSON.stringify({ ...readModel, LoadBalancerName: LB }),
+            },
+          };
+        case 'UpdateResourceCommand':
+          return { ProgressEvent: { RequestToken: 'upd', OperationStatus: 'IN_PROGRESS' } };
+        case 'GetResourceRequestStatusCommand':
+          return { ProgressEvent: { OperationStatus: 'SUCCESS' } };
+        default:
+          return {};
+      }
+    });
+    mockCfnSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        primaryIdentifier: ['/properties/LoadBalancerName'],
+        createOnlyProperties: ['/properties/LoadBalancerName', '/properties/Scheme'],
+        writeOnlyProperties: [],
+        readOnlyProperties: ['/properties/DNSName'],
+      }),
+    });
+    vi.spyOn(ElasticLoadBalancingClient.prototype, 'send').mockImplementation(
+      async (command: { constructor: { name: string } }) =>
+        command.constructor.name === 'DescribeLoadBalancersCommand'
+          ? {
+              LoadBalancerDescriptions: [
+                {
+                  BackendServerDescriptions: [{ InstancePort: 80, PolicyNames: ['pp'] }],
+                  ListenerDescriptions: [{ Listener: { LoadBalancerPort: 80 }, PolicyNames: ['st'] }],
+                  Policies: { LBCookieStickinessPolicies: [{ PolicyName: 'st' }], OtherPolicies: ['pp'] },
+                },
+              ],
+            }
+          : {}
+    );
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const provider = (): CloudControlProvider => {
+    const p = new CloudControlProvider();
+    (p as unknown as { INITIAL_POLL_INTERVAL_MS: number }).INITIAL_POLL_INTERVAL_MS = 1;
+    return p;
+  };
+  // A previous side spelled like the read model: Policies lists only pp, as AWS reads it back.
+  const previous = { Listeners: [LISTENER], Policies: [{ ...PP, InstancePorts: [] }] };
+
+  it('does not report Policies unapplied when the read model shows the template', async () => {
+    const result = await provider().update('Lb', LB, T, V1, previous);
+    expect(result.leftUnsettled ?? []).not.toContain('Policies');
+  });
+
+  it('still reports it when the read model lacks a template policy', async () => {
+    readModel = { ...READ_MODEL, LBCookieStickinessPolicy: [] };
+    const result = await provider().update('Lb', LB, T, V1, previous);
+    expect(result.leftUnsettled ?? []).toContain('Policies');
+  });
+});

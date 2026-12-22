@@ -216,6 +216,49 @@ export function classicElbPoliciesShown(
   );
 }
 
+function spelled(value: unknown): string {
+  const text =
+    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? `${value}`
+      : JSON.stringify(value);
+  return (text ?? '').toLowerCase();
+}
+
+/**
+ * Whether the read model shows the template's `Listeners`: it fills `InstanceProtocol` and lists
+ * under `PolicyNames` every policy attached to the port, the `LoadBalancerPorts` ones included.
+ */
+export function classicElbListenersShown(desired: Bag, live: unknown): boolean {
+  const byPort = (list: unknown): Map<string, Bag> | undefined => {
+    const out = new Map<string, Bag>();
+    for (const entry of arrayOf(list)) {
+      const key = isObject(entry) ? portKey(entry['LoadBalancerPort']) : undefined;
+      if (key === undefined || out.has(key)) return undefined;
+      out.set(key, entry as Bag);
+    }
+    return out;
+  };
+  const want = byPort(desired['Listeners']);
+  const held = byPort(live);
+  if (want === undefined || held === undefined || want.size !== held.size) return false;
+  const expected = desiredAttachments(desired).listener;
+  const managed = managedNames(desired);
+  for (const [port, entry] of want) {
+    const shown = held.get(port);
+    if (shown === undefined) return false;
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === 'PolicyNames' || value === undefined) continue;
+      if (spelled(value) !== spelled(shown[key])) return false;
+    }
+    const names = new Set(arrayOf(shown['PolicyNames']).filter((n) => typeof n === 'string'));
+    for (const name of expected.get(port) ?? []) if (!names.has(name)) return false;
+    for (const name of names) {
+      if (managed.has(name) && !(expected.get(port)?.has(name) ?? false)) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * The names the previous sides manage; a read-back side also lists ELB's default SSL policy, which
  * no template names (its shape is indistinguishable from a template SSL policy named like its reference).
@@ -309,15 +352,25 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
   return changed;
 }
 
-/** Never matches on a drift revert: the read model lists no stickiness policies under `Policies`. */
+/**
+ * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`, so a
+ * read-back previous side takes them from the template-sourced sides.
+ */
 export function stickinessPoliciesToDelete(
   previous: Bag,
   desired: Bag,
   live: ClassicElbAttachments,
-  options: { desiredFromAwsReadback?: boolean | undefined } = {}
+  options: {
+    desiredFromAwsReadback?: boolean | undefined;
+    previousPoliciesReadBack?: readonly Bag[] | undefined;
+  } = {}
 ): string[] {
   if (options.desiredFromAwsReadback === true) return [];
   const before = declaredPolicies(previous);
+  for (const side of options.previousPoliciesReadBack ?? []) {
+    for (const [name, policy] of declaredPolicies(side))
+      if (!before.has(name)) before.set(name, policy);
+  }
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
   const stillNamed = managedNames(desired);

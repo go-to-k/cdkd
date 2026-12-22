@@ -478,7 +478,7 @@ describe('CloudControlProvider.unsettledValueSettled', () => {
 
   it('gives no verdict for another key or type', () => {
     const provider = new CloudControlProvider();
-    expect(provider.unsettledValueSettled(TYPE, 'Listeners', desired, [], readModel, 'lb-1')).toBeUndefined();
+    expect(provider.unsettledValueSettled(TYPE, 'Scheme', desired, 'x', readModel, 'lb-1')).toBeUndefined();
     expect(
       provider.unsettledValueSettled('AWS::SQS::Queue', 'Policies', desired, [], readModel, 'lb-1')
     ).toBeUndefined();

@@ -431,6 +431,21 @@ export async function confirmedUpdate(
   }
 }
 
+/** Whether the read model shows a Classic ELB update's `Policies`, in its own spelling. */
+export function classicElbPoliciesHeld(
+  desired: Readonly<Record<string, unknown>>,
+  live: Record<string, unknown>,
+  previous: Readonly<Record<string, unknown>> | undefined,
+  context: UpdateContext | undefined
+): boolean {
+  const managed = previouslyManagedNames(
+    classicElbPreviousSides(previous, context),
+    { ...desired },
+    false
+  );
+  return classicElbPoliciesShown({ ...desired }, live, (n) => !managed.has(n), managed);
+}
+
 /**
  * The sides a Classic ELB revert's managed policy names come from: a rollback replaces an unsettled
  * `Policies` in `previous` with AWS's read-back, so the recorded and forward values name them.
