@@ -1,5 +1,6 @@
 import { withoutRedactedSiblingMembers } from '../provisioning/sibling-owned-members/redacted-siblings.js';
 import {
+  type UnexplainedKey,
   unexplainedKeys,
   withoutUnexplainedMembers,
 } from '../provisioning/sibling-owned-members/unexplained-members.js';
@@ -39,6 +40,28 @@ interface Reading {
   mask: (text: string) => string;
 }
 
+type Siblings = NonNullable<ReadCurrentStateContext['siblings']>;
+
+const openKeys = (
+  { resourceType, physicalId, properties }: Reading['record'],
+  bag: Bag,
+  siblings: Siblings,
+  previous: Bag | undefined,
+  certain = false
+): UnexplainedKey[] =>
+  unexplainedKeys(resourceType, physicalId, bag, properties, siblings, { previous, certain });
+
+const withoutSiblings = (
+  { resourceType, physicalId, properties }: Reading['record'],
+  bag: Bag,
+  siblings: Siblings,
+  previous: Bag | undefined
+): Bag =>
+  withoutRedactedSiblingMembers(resourceType, physicalId, bag, properties, siblings, {
+    previous,
+    context: { afterOwnWrite: true },
+  });
+
 /**
  * Keeps a member that may be another stack's secret out of a baseline a deploy or a rollback
  * stores. No stack is listed or read before a readback holds a new member nothing here explains.
@@ -52,34 +75,27 @@ export class OtherStackMembers {
     this.deps = deps;
   }
 
+  /** The top-level keys whose new members nothing in this stack accounts for. No call is made. */
+  unexplainedKeysOf(reading: Omit<Reading, 'logicalId' | 'mask'>): string[] {
+    const { record, readback, previous } = reading;
+    if (openKeys(record, readback, {}, previous).length === 0) return [];
+    const own = reading.siblings() ?? {};
+    // First what may be an own redacted record's, then only a certain match explains the rest.
+    const kept = withoutSiblings(record, readback, own, previous);
+    return openKeys(record, kept, own, previous, true).map(({ path }) => path[0]!);
+  }
+
   async withoutOthersSecrets(reading: Reading): Promise<Bag> {
     const { logicalId, record, readback, previous, mask } = reading;
-    const { resourceType, physicalId, properties } = record;
-    const open = (
-      bag: Bag,
-      siblings: NonNullable<ReturnType<Reading['siblings']>>,
-      certain = false
-    ) =>
-      unexplainedKeys(resourceType, physicalId, bag, properties, siblings, { previous, certain });
-    if (open(readback, {}).length === 0) return readback;
-    const own = reading.siblings() ?? {};
-    if (open(readback, own).length === 0) return readback;
-
+    if (this.unexplainedKeysOf(reading).length === 0) return readback;
     const { others, unread } = await this.load(logicalId, record);
-    const siblings = { ...others.siblings, ...own };
-    let kept = withoutRedactedSiblingMembers(
-      resourceType,
-      physicalId,
-      readback,
-      properties,
-      siblings,
-      { previous, context: { afterOwnWrite: true } }
-    );
-    const left = unread === '' ? [] : open(kept, siblings, true);
+    const siblings = { ...others.siblings, ...reading.siblings() };
+    let kept = withoutSiblings(record, readback, siblings, previous);
+    const left = unread === '' ? [] : openKeys(record, kept, siblings, previous, true);
     if (left.length > 0) {
       kept = withoutUnexplainedMembers(kept, left, previous);
       this.deps.logger.warn(
-        safeMsg`${mask(logicalId)} (${resourceType}): AWS holds a new ${left.map(({ key }) => key).join(', ')} member this stack does not record, and the state of other stacks could not be read (${asIsMessage(mask(unread))}), so the member was left out of the drift baseline: it may be a secret of another stack. ${unreadableStacksRemedy(this.deps.stackName)}`
+        safeMsg`${mask(logicalId)} (${record.resourceType}): AWS holds a new ${left.map(({ key }) => key).join(', ')} member this stack does not record, and the state of other stacks could not be read (${asIsMessage(mask(unread))}), so the member was left out of the drift baseline: it may be a secret of another stack. ${unreadableStacksRemedy(this.deps.stackName)}`
       );
     }
     return kept === readback ? readback : carryRedactionMarks(readback, kept);

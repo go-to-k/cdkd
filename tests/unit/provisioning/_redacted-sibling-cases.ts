@@ -1,3 +1,5 @@
+import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
+
 type Bag = Record<string, unknown>;
 
 /** One case per pair whose sibling can hide a member of its parent. */
@@ -143,3 +145,17 @@ export function put(path: string, value: unknown): Bag {
     .reduce<unknown>((inner, segment) => ({ [segment]: inner }), value) as Bag;
 }
 
+/**
+ * A readable record of the same kind whose parent only is redacted, so it may or may not be this
+ * one's: it explains no member for certain, and the member shows no secret of its own.
+ */
+export function withHiddenParent(pair: string): { resourceType: string; physicalId: string; properties: Bag } {
+  const [child, parent, key] = pair.split('|') as [string, string, string];
+  const spec = REDACTED_SIBLING_SPECS.find((s) => s.child === child && s.parent === parent && s.key === key)!;
+  const c = CASES[pair]!;
+  const properties = c.child('PUBLIC');
+  for (const field of spec.parentFields) {
+    if (field in properties) properties[field] = Array.isArray(properties[field]) ? ['***'] : '***';
+  }
+  return { resourceType: child, physicalId: c.childId ?? 'hidden-parent-1', properties };
+}

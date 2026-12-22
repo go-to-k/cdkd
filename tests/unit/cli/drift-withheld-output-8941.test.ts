@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
-import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
+import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
 
 /**
  * go-to-k/cdkd#8941: what `cdkd drift` prints and stores, for every pair, while the stack that may
@@ -72,6 +72,7 @@ type Bag = Record<string, unknown>;
 const pairs = Object.keys(CASES);
 let live: Bag;
 let parent: ResourceState;
+let beside: Record<string, unknown> = {};
 async function drift(...flags: string[]): Promise<{ code: number; text: string }> {
   const original = process.stdout.write.bind(process.stdout);
   let stdout = '';
@@ -98,14 +99,18 @@ async function drift(...flags: string[]): Promise<{ code: number; text: string }
 let exitSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.clearAllMocks();
+  beside = {};
   saveState.mockResolvedValue('"2"');
   listStacks.mockResolvedValue(['TestStack', 'Theirs'].map((stackName) => ({ stackName, region: 'us-east-1' })));
   mockGetState.mockImplementation(async (name: string) => {
     if (name === 'Theirs') throw new Error('denied');
-    const state = { version: 18, stackName: name, region: 'us-east-1', resources: { Parent: parent }, outputs: {}, lastModified: 0 };
+    const state = { version: 18, stackName: name, region: 'us-east-1', resources: { ...beside, Parent: parent }, outputs: {}, lastModified: 0 };
     return { state: structuredClone(state) as unknown as StackState, etag: '"1"' };
   });
-  providerOf.mockReturnValue({ readCurrentState: async () => structuredClone(live) });
+  providerOf.mockImplementation((type: string) => ({
+    readCurrentState: async (_p: string, _l: string, _t: string, own: unknown) =>
+      structuredClone(type === parent.resourceType ? live : own),
+  }));
   exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
     throw new Error('__exit__');
   }) as never);
@@ -166,6 +171,17 @@ describe.each(RECORDS)('a member of an unreadable stack, when the record holds %
     // A baseline started now would hide whatever AWS lost beside the member.
     if (recorded === 'no baseline') expect(saveState).not.toHaveBeenCalled();
   });
+});
+
+it.each(pairs)('--accept starts no baseline beside a record that may name another parent: %s', async (pair) => {
+  const { secret } = setUp(pair, 'no baseline');
+  const { stranger } = CASES[pair]!;
+  if (stranger !== undefined) Object.assign(parent.properties, put(pair.split('|')[2]!, [stranger]));
+  beside = { Hidden: withHiddenParent(pair) };
+  const { text } = await drift('--accept', '--yes');
+  expect(text).toContain("not accepting 'Other'");
+  expect(JSON.stringify(saveState.mock.calls)).not.toContain(secret);
+  expect(text).not.toContain(secret);
 });
 
 it('is reported as withheld on most keys, so the tests above compare something', async () => {

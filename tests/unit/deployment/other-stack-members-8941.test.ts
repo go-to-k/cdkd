@@ -8,7 +8,7 @@ import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-
 import { REDACTED_SIBLING_SPECS } from '../../../src/provisioning/sibling-owned-members/redacted-siblings.js';
 import { SIBLING_WRITE_PAIRS } from '../../../src/provisioning/sibling-owned-members.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
-import { CASES, PARENT, put } from '../provisioning/_redacted-sibling-cases.js';
+import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
 
 /**
  * go-to-k/cdkd#8941: a deploy, an automatic rollback and `cdkd rollback` store a readback. A member
@@ -62,11 +62,12 @@ function scenario(pair: string) {
     c.stranger === undefined ? (members.length > 0 ? put(key, members[0]) : {}) : put(key, [...own, ...members]);
   const parent = record(parentType, c.parentId ?? PARENT, c.parentProperties ?? {});
   others = { Other: stack('Other', { Child: record(childType, c.childId ?? 'child-1', c.child(REFERENCE)) }) };
-  return { key, parent, secret, clean: bag(), live: bag(c.live(secret)) };
+  const beside: Record<string, ResourceState> = {};
+  return { key, parent, secret, clean: bag(), live: bag(c.live(secret)), beside };
 }
 
 type Path = (
-  s: ReturnType<typeof scenario>,
+  s: Omit<ReturnType<typeof scenario>, 'beside'> & { beside?: Record<string, ResourceState> },
   previous: Bag | undefined,
   using?: OtherStackMembers
 ) => Promise<Bag>;
@@ -87,8 +88,8 @@ const captureOf = (otherStacks: OtherStackMembers): ObservedCapture =>
 const PATHS: Record<string, Path> = {
   'a capture after an update': async (s, previous, using = lookup()) => {
     const capture = captureOf(using);
-    const now = { Parent: structuredClone(s.parent) };
-    const before = { Parent: { ...s.parent, ...(previous && { observedProperties: previous }) } };
+    const now = { ...s.beside, Parent: structuredClone(s.parent) };
+    const before = { ...s.beside, Parent: { ...s.parent, ...(previous && { observedProperties: previous }) } };
     capture.kickOffObservedCapture(
       { readCurrentState: async () => structuredClone(s.live) } as never,
       'Parent',
@@ -102,7 +103,7 @@ const PATHS: Record<string, Path> = {
   },
   'a masked-baseline re-capture': async (s, previous = {}, using = lookup()) => {
     const capture = captureOf(using);
-    const before = { Parent: { ...s.parent, observedProperties: previous } };
+    const before = { ...s.beside, Parent: { ...s.parent, observedProperties: previous } };
     const read = structuredClone(s.live);
     capture.recapturedBaselines.set(read, previous);
     capture.observedCaptureTasks.set('Parent', Promise.resolve(read));
@@ -116,7 +117,7 @@ const PATHS: Record<string, Path> = {
       op: { logicalId: 'Parent', resourceType: s.parent.resourceType },
       desiredProps: s.parent.properties,
       restored: prev,
-      stateResources: { Parent: prev },
+      stateResources: { ...s.beside, Parent: prev },
       secrets: new Map() as never,
       noEcho: { substituted: [] },
       mask: (text) => text,
@@ -130,13 +131,17 @@ const PATHS: Record<string, Path> = {
   },
 };
 
-describe.each(Object.entries(PATHS))('%s', (_label, run) => {
+describe.each(Object.entries(PATHS))('%s', (label, run) => {
+  // A rollback stores a list it left alone as this stack declares it, so there is nothing to ask.
+  const looksUp = (pair: string): boolean =>
+    label !== 'a rollback' || CASES[pair]!.parentProperties === undefined;
+
   it.each(Object.keys(CASES))('stores no secret of another stack: %s', async (pair) => {
     const s = scenario(pair);
     const stored = await run(s, s.clean);
     expect(JSON.stringify(stored)).not.toContain(s.secret);
     expect(stored).toMatchObject(s.clean);
-    expect(listStacks).toHaveBeenCalledTimes(1);
+    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) ? 1 : 0);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -146,9 +151,27 @@ describe.each(Object.entries(PATHS))('%s', (_label, run) => {
     const stored = await run(s, s.clean);
     expect(JSON.stringify(stored)).not.toContain(s.secret);
     expect(stored).toMatchObject(s.clean);
+    if (!looksUp(pair)) return expect(logger.warn).not.toHaveBeenCalled();
     expect(warned()).toContain('(Other)');
     expect(warned()).toContain('cdkd state refresh-observed Mine');
     expect(warned()).not.toContain(s.secret);
+  });
+
+  it.each(Object.keys(CASES))('does not take it for a record that may name another parent: %s', async (pair) => {
+    for (unreadable of [false, true]) {
+      const s = scenario(pair);
+      s.beside['Hidden'] = withHiddenParent(pair) as unknown as ResourceState;
+      expect(JSON.stringify(await run(s, s.clean))).not.toContain(s.secret);
+    }
+    expect(listStacks).toHaveBeenCalledTimes(looksUp(pair) ? 2 : 0);
+  });
+
+  it.each(Object.keys(CASES))('asks nothing about the member of a redacted record of this stack: %s', async (pair) => {
+    const s = scenario(pair);
+    s.beside['Child'] = others['Other']!.resources['Child']!;
+    await run(s, s.clean);
+    expect(listStacks).not.toHaveBeenCalled();
+    expect(getState).not.toHaveBeenCalled();
   });
 
   it.each(Object.keys(CASES))('does not ask again about a recorded member: %s', async (pair) => {

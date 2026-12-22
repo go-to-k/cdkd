@@ -11,6 +11,7 @@ import type { StackDriftReport } from '../../../src/cli/commands/drift/outcome.j
 import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';
 import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { CASES, PARENT, put, withHiddenParent } from '../provisioning/_redacted-sibling-cases.js';
 
 /**
  * go-to-k/cdkd#8931: commands that store a parent's readback while the sibling that hides its
@@ -44,6 +45,7 @@ const stack = (stackName: string, resources: Record<string, ResourceState>): Sta
 
 let stacks: Record<string, StackState>;
 let unreadable: string[];
+let live: Record<string, unknown>;
 const saves: StackState[] = [];
 const backend = {
   listStacks: async () => Object.keys(stacks).map((stackName) => ({ stackName, region: REGION })),
@@ -60,7 +62,8 @@ const log = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
 const registry = {
   shouldSkipResource: () => false,
   getProviderFor: () => ({
-    provider: { readCurrentState: async () => structuredClone(LIVE) },
+    provider: { readCurrentState: async (_p: string, logicalId: string, _t: string, own: unknown) =>
+        structuredClone(logicalId === 'Hidden' ? own : live) },
     provisionedBy: 'sdk',
   }),
 };
@@ -69,6 +72,7 @@ const said = (): string => JSON.stringify([log.info, log.warn, log.debug].map((f
 beforeEach(() => {
   saves.length = 0;
   unreadable = [];
+  live = LIVE;
   stacks = { S: stack('S', { Topic: topic() }), Other: stack('Other', { Sub: subscription }) };
 });
 
@@ -193,6 +197,43 @@ describe('import', () => {
     expect(saves[0]!.resources['Topic']!.observedProperties).toEqual({ Subscription: [OWN] });
     expect(saves[0]!.resources['Topic']).not.toHaveProperty('observedCaptureMissed');
     expect(JSON.stringify(saves) + said()).not.toContain(SECRET);
+  });
+});
+
+describe('beside a record that may name another parent', () => {
+  it.each(Object.keys(CASES))('neither command stores the member: %s', async (pair) => {
+    const [childType, resourceType, key] = pair.split('|') as [string, string, string];
+    const c = CASES[pair]!;
+    const secret = c.secret ?? 'SECRET-VALUE';
+    const whole = c.stranger === undefined;
+    live = put(key, whole ? c.live(secret) : [c.stranger, c.live(secret)]);
+    const child = { resourceType: childType, physicalId: c.childId ?? 'child-1', properties: c.child('***') };
+    for (unreadable of [[], ['Other']]) {
+      const resources = () =>
+        structuredClone({
+          Hidden: withHiddenParent(pair),
+          Parent: {
+            resourceType,
+            physicalId: c.parentId ?? PARENT,
+            properties: { ...c.parentProperties, ...(!whole && put(key, [c.stranger])) },
+          },
+        }) as unknown as Record<string, ResourceState>;
+      stacks = { S: stack('S', resources()), Other: stack('Other', { Child: child as unknown as ResourceState }) };
+      await refreshObservedForStack(
+        'S',
+        REGION,
+        backend,
+        { acquireLock: async () => true, releaseLock: async () => {} } as never,
+        registry as never,
+        { dryRun: false, logger: log as never, loadOtherStacks: createCrossStackWriterLoader(backend, await backend.listStacks()) }
+      );
+      const state = stack('S', resources());
+      await capture({ stateBackend: backend, logger: log as never, stackName: 'S', region: REGION }, false, [
+        state, registry as never, log as never, new ObservedBaselineRefusals(), new Set(['Parent']), 'reconcile-with-aws',
+      ]);
+      expect(JSON.stringify(state)).not.toContain(secret);
+    }
+    expect(JSON.stringify(saves) + said()).not.toContain(secret);
   });
 });
 

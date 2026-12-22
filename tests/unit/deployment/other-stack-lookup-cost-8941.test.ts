@@ -165,6 +165,35 @@ describe.each([
     expect(listStacks).not.toHaveBeenCalled();
   });
 
+  it('asks nothing in three rollbacks that leave the inline list alone', async () => {
+    const { record, live } = setUp(parent, HIDDEN, true);
+    let now = record;
+    for (const version of ['1', '2', '3']) {
+      const tags = record.properties['Tags'];
+      const attempted = { ...record.properties, Tags: [{ Key: 'v', Value: version }] };
+      now = await rollBack(parent, now, attempted, live(tags));
+      expect(now.observedProperties![parent.key]).toEqual([parent.own]);
+    }
+    expect(listStacks).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('does not take a list the rollback changed without waiting for one it left alone', async () => {
+    vi.stubEnv('CDKD_NO_WAIT', 'true');
+    try {
+      const { record } = setUp(parent, HIDDEN, true);
+      const added = { ...parent.own, ...(parent === GROUP ? { FromPort: 23, ToPort: 23 } : { PolicyName: 'added' }) };
+      const attempted = { ...record.properties, [parent.key]: [added] };
+      const stillThere = { ...attempted, [parent.key]: [added, parent.theirs] };
+      const next = await rollBack(parent, record, attempted, stillThere);
+      // The other record's rule may be on any port, so the group's added one is left out too.
+      expect(next.observedProperties![parent.key]).toEqual(parent === GROUP ? [] : [added]);
+      expect(listStacks).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('names no key as written by another resource when its member was left out', async () => {
     const { record, live } = setUp(parent, HIDDEN, false);
     getState.mockRejectedValue(new Error('denied'));

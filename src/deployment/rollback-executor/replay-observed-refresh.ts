@@ -136,15 +136,18 @@ export async function withRefreshedObservedBaseline(
   }
   let held = observed;
   const { otherStacks } = refresh;
+  const reading = {
+    record: { ...record, properties: refresh.desiredProps ?? record.properties },
+    previous: record.observedProperties,
+    siblings: () => readContext.siblings,
+  };
   const settle =
     inPlace && otherStacks
       ? async (baseline: Record<string, unknown>): Promise<Record<string, unknown>> => {
           const kept = await otherStacks.withoutOthersSecrets({
+            ...reading,
             logicalId: refresh.op.logicalId,
-            record: { ...record, properties: refresh.desiredProps ?? record.properties },
             readback: baseline,
-            previous: record.observedProperties,
-            siblings: () => readContext.siblings,
             mask: refresh.mask,
           });
           held = withChangedKeys(held, baseline, kept);
@@ -160,6 +163,7 @@ export async function withRefreshedObservedBaseline(
     provider,
     readContext,
     settle,
+    settleKeys: settle && otherStacks?.unexplainedKeysOf({ ...reading, readback: held }),
     logger: refresh.logger,
   });
   const writtenKeys = undeclaredWrittenKeysOf(

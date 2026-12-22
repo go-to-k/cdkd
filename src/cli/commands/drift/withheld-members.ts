@@ -5,7 +5,10 @@ import {
   type UnexplainedKey,
   unexplainedKeys,
 } from '../../../provisioning/sibling-owned-members/unexplained-members.js';
-import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
+import {
+  stripRedactedSiblingMembers,
+  withoutRedactedSiblingMembers,
+} from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readableStateHint } from '../../../deployment/cross-stack-writers.js';
 
@@ -60,8 +63,17 @@ export function withholdUnexplained(
   );
   const live = open(compared.aws);
   const recorded = open(compared.baseline);
-  if (live.length === 0 && recorded.length === 0) return { changes };
-  const startsBaseline = resource.observedProperties === undefined && live.length > 0;
+  // A baseline would store more than is compared: a record that may name this parent hides a key
+  // from the comparison, and the save leaves it in.
+  const storable = withoutRedactedSiblingMembers(
+    resourceType,
+    physicalId,
+    bags.aws,
+    properties,
+    context?.siblings
+  );
+  const startsBaseline = resource.observedProperties === undefined && open(storable).length > 0;
+  if (live.length === 0 && recorded.length === 0 && !startsBaseline) return { changes };
   const paths = new Set<string>();
   const shown = changes.map((change) => {
     const awsValue = withhold(change.path, change.awsValue, live);

@@ -474,17 +474,17 @@ one), and the command says so and how to go on.
 `cdkd deploy` and `cdkd rollback` read the other stacks only when a resource
 they updated holds a member that is new since its last snapshot and that
 nothing in the stack, and no AWS default, explains. An ordinary deploy reads
-none, and neither does an update that leaves alone a list the resource declares
-itself, unless that list holds a secret of its own. If another stack's state cannot be read then, the snapshot leaves that
-member out, and cdkd names the stack: make its state readable
-(`cdkd state show <stack>` prints why it is not) and run
-`cdkd state refresh-observed`. A member another stack records as redacted is
-never stored, so each later update of a resource that declares no such list
-reads the other stacks again. A stack whose deploy is still running may have
-written its member before its record, so nothing recognizes the member at that
-moment; `cdkd state refresh-observed` afterwards removes it. A redacted
-resource in another region (IAM and Route 53 excepted) or another state bucket
-is not recognized.
+none, and neither does an update or a rollback that leaves alone a list the
+resource declares itself, unless that list holds a secret of its own. If
+another stack's state cannot be read then, the snapshot leaves that member out,
+and cdkd names the stack: make its state readable (`cdkd state show <stack>`
+prints why it is not) and run `cdkd state refresh-observed`. A member another
+stack records as redacted is never stored, so each later update of a resource
+that declares no such list reads the other stacks again. A stack whose deploy
+is still running may have written its member before its record, so nothing
+recognizes the member at that moment; `cdkd state refresh-observed` afterwards
+removes it. A redacted resource in another region (IAM and Route 53 excepted)
+or another state bucket is not recognized.
 
 ### Writers in other stacks
 
