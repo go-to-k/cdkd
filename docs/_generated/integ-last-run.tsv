@@ -126,7 +126,7 @@ codebuild-drift-readback	2026-12-17T09:33:56Z	PASS	140	verify.sh	rc ok, orph cle
 codebuild-project	2026-12-21T09:16:15Z	PASS	240	verify.sh	rc ok, orph clean; #8803 provenance retry (§8-d: RED with retry + row reverted, GREEN with row only removed)
 codebuild-webhook	2026-11-29T14:45:32Z	FAIL	7	verify.sh	env: CDKD_INTEG_WEBHOOK_REPO / _CONNECTION_ARN unset
 codecommit	2026-12-03T15:38:23Z	PASS	241	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
-codedeploy-lambda-deployment-group	2026-12-15T20:25:25Z	PASS	1307	verify.sh	8e474f075 rc ok, 13 destroyed, orph clean, us-east-1
+codedeploy-lambda-deployment-group	2026-12-22T09:49:16Z	PASS	1363	verify.sh	#8872 71761fbbb rc ok, orph clean, us-east-1
 cognito	2026-12-19T13:41:55Z	PASS	305	verify.sh	rc ok, orph clean (#8656 EMAIL_OTP create 7b/9b)
 cognito-custom-attribute-add	2026-12-18T18:57:25Z	PASS	270	verify.sh	rc ok, orph clean
 cognito-identity-pool	2026-11-29T13:01:24Z	PASS	47	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -482,7 +482,7 @@ nested-cleanup-at-root	2026-12-15T16:13:07Z	PASS	205	verify.sh	rc ok, orph clean
 nested-old-copy-retry	2026-11-29T11:36:57Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-stack	2026-12-04T19:47:19Z	PASS	85	verify.sh	rc ok, orph clean (PR #7696)
-nested-stack-3level	2026-11-29T20:15:47Z	PASS	536	verify.sh	#7330 2e217ae71 rc ok, orph clean
+nested-stack-3level	2026-12-22T09:49:16Z	PASS	536	verify.sh	#8872 71761fbbb rc ok, orph clean, us-east-1
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-22T05:46:07Z	PASS	56	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 nested-stack-rollback	2026-12-22T06:32:42Z	PASS	100	verify.sh	98530eb82 us-east-1; own bucket, deleted; orph clean
@@ -570,7 +570,7 @@ replacement-immutable-name	2026-12-22T05:46:07Z	PASS	157	verify.sh	#8844 plan re
 replacement-rename-onto-holder	2026-12-12T06:54:14Z	PASS	682	verify.sh	rc ok, orph clean (#8124 name keys)
 require-approval-broadening	2026-12-15T00:50:55Z	PASS	140	verify.sh	Issue 8319: counted the role and inline policy, listed only the allowed trust change, destroy and orphan scan clean
 resource-policy-fresh-principal	2026-11-30T18:47:33Z	PASS	115	verify.sh	rc ok, orph clean
-resource-timeout-stops-retries	2026-12-21T19:44:49Z	PASS	200	verify.sh	rc ok, orph clean; phases 66s/71s under 1m
+resource-timeout-stops-retries	2026-12-22T09:49:16Z	PASS	201	verify.sh	#8872 71761fbbb rc ok, orph clean, us-east-1
 retain-orphan-redeploy	2026-12-15T08:36:31Z	PASS	323	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 retain-orphan-secret	2026-12-15T08:36:31Z	PASS	88	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
