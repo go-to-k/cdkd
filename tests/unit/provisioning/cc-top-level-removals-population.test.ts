@@ -272,6 +272,7 @@ describe('Cloud Control top-level removal population (#8037)', () => {
   const SDK_OMISSIONS = new Map<string, readonly string[] | undefined>([
     ['AWS::AppSync::GraphQLApi.MergedApiExecutionRoleArn', undefined],
     ['AWS::Cognito::UserPool.WebAuthnRelyingPartyID', ['EnabledMfas', 'WebAuthnFactorConfiguration', 'WebAuthnUserVerification']],
+    ['AWS::DLM::LifecyclePolicy.PolicyDetails', undefined],
     ['AWS::EC2::VPCEndpoint.DnsOptions', undefined],
     ['AWS::RDS::DBCluster.MasterUserSecret', undefined],
     ['AWS::RDS::DBCluster.StorageType', ['AllocatedStorage', 'Iops']],

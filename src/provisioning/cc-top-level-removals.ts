@@ -7,6 +7,7 @@ import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
 import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
+import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
 import { findTopLevelRequiredViolation } from './top-level-required.js';
 import { provenReadOnlyRemovalRefusal } from './cc-read-only-removal-proof.js';
@@ -430,6 +431,7 @@ const BATCH_1_ROWS: ReadonlyArray<
         nextStep: 'keep AuthorizationType in the template',
       },
       Description: KEPT,
+      InvocationConnectivityParameters: RESET_8874,
       KmsKeyIdentifier: RESET,
     },
   ],
