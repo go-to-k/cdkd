@@ -23,12 +23,14 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK="CdkdCcSlowCreateDefaultTimeoutExample"
 REGION="${AWS_REGION:-us-east-1}"
 FIXTURE_TAG="cc-slow-create-default-timeout"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 TYPE="AWS::Timestream::InfluxDBInstance"
 # The poll cap an ordinary Cloud Control type had before go-to-k/cdkd#8869.
 OLD_CAP_SECONDS=900
@@ -50,6 +52,9 @@ cleanup() {
   case "${INFLUX_ID:-}" in
     ?*) aws timestream-influxdb delete-db-instance --identifier "${INFLUX_ID}" --region "${REGION}" >/dev/null 2>&1 || true ;;
   esac
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" noncurrent || true
+  fi
   for vpc in $(fixture_vpcs); do
     echo "WARN: ${vpc} of this fixture is still there; rerun '/cleanup' once its InfluxDB instance is gone" >&2
   done
@@ -108,6 +113,8 @@ LEFT_SECRETS="$(aws secretsmanager list-secrets --region "${REGION}" --filters "
 [ -z "${LEFT_SECRETS}" ] || [ "${LEFT_SECRETS}" = "None" ] || {
   echo "FAIL: the secret Timestream made for the instance outlived it: ${LEFT_SECRETS}" >&2; exit 1; }
 INFLUX_ID=""
+s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 
 # Last, so a fast run still tears everything down. It is not a pass: nothing passed the old cap.
 if [ "${CREATE_SECONDS}" -le "${OLD_CAP_SECONDS}" ]; then
