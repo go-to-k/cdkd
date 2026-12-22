@@ -50,15 +50,30 @@ describe('verbatimEchoDriftKeys (go-to-k/cdkd#6624)', () => {
   });
 
   it.each([
-    ['AWS::DynamoDB::Table', 'ResourcePolicy', 'PolicyDocument'],
-    ['AWS::Logs::DeliveryDestination', 'DeliveryDestinationPolicy', 'DeliveryDestinationPolicy'],
-  ])('lists the document %s nests in %s', (type, key, nested) => {
-    expect(verbatimEchoDriftKeys(type)).toEqual([key, `${key}.${nested}`]);
+    [
+      'AWS::DynamoDB::Table',
+      [
+        'ResourcePolicy',
+        'ResourcePolicy.PolicyDocument',
+        'StreamSpecification.ResourcePolicy.PolicyDocument',
+      ],
+    ],
+    [
+      'AWS::Logs::DeliveryDestination',
+      ['DeliveryDestinationPolicy', 'DeliveryDestinationPolicy.DeliveryDestinationPolicy'],
+    ],
+  ])('lists the documents %s nests', (type, paths) => {
+    expect(verbatimEchoDriftKeys(type)).toEqual(paths);
   });
 
   it.each([
     ['AWS::ECR::Repository', 'RepositoryPolicyText', (d: unknown) => d],
     ['AWS::DynamoDB::Table', 'ResourcePolicy', (d: unknown) => ({ PolicyDocument: d })],
+    [
+      'AWS::DynamoDB::Table',
+      'StreamSpecification',
+      (d: unknown) => ({ StreamViewType: 'KEYS_ONLY', ResourcePolicy: { PolicyDocument: d } }),
+    ],
     [
       'AWS::Logs::DeliveryDestination',
       'DeliveryDestinationPolicy',
@@ -114,6 +129,23 @@ describe('verbatimEchoDriftKeys (go-to-k/cdkd#6624)', () => {
       'AWS::SNS::Topic.DataProtectionPolicy',
       'AWS::SQS::Queue.RedriveAllowPolicy',
       'AWS::SQS::Queue.RedrivePolicy',
+      // Nested, by definition: held in a list, which compares whole, or no IAM policy document.
+      'AWS::CodeBuild::Project#ProjectTriggers.PullRequestBuildPolicy',
+      'AWS::Cognito::UserPool#Policies.PasswordPolicy',
+      'AWS::Cognito::UserPool#Policies.SignInPolicy',
+      'AWS::DynamoDB::GlobalTable#CapacityAutoScalingSettings.TargetTrackingScalingPolicyConfiguration',
+      'AWS::DynamoDB::GlobalTable#ReplicaSpecification.ResourcePolicy',
+      'AWS::DynamoDB::GlobalTable#ReplicaStreamSpecification.ResourcePolicy',
+      'AWS::DynamoDB::GlobalTable#ResourcePolicy.PolicyDocument',
+      'AWS::ECS::TaskDefinition#ContainerDefinition.RestartPolicy',
+      'AWS::EMR::Cluster#InstanceGroupConfig.AutoScalingPolicy',
+      'AWS::EMR::Cluster#ScalingAction.SimpleScalingPolicyConfiguration',
+      'AWS::EMR::InstanceGroupConfig#ScalingAction.SimpleScalingPolicyConfiguration',
+      'AWS::Events::Rule#Target.RetryPolicy',
+      'AWS::IAM::Group#Policy.PolicyDocument',
+      'AWS::IAM::Role#Policy.PolicyDocument',
+      'AWS::IAM::User#Policy.PolicyDocument',
+      'AWS::Scheduler::Schedule#Target.RetryPolicy',
     ]);
     const dir = new URL('../../fixtures/cfn-schemas/', import.meta.url);
     const unsorted: string[] = [];
@@ -123,12 +155,17 @@ describe('verbatimEchoDriftKeys (go-to-k/cdkd#6624)', () => {
         resourceType: string;
         definitionShapes?: Record<string, Record<string, string>>;
       };
-      for (const [key, shape] of Object.entries(schema.definitionShapes?.['#top'] ?? {})) {
-        if (shape === 'scalar' || !/Polic(y|ies)/.test(key)) continue;
-        const name = `${schema.resourceType}.${key}`;
-        named.add(name);
-        if (!NOT_LISTED.has(name) && !verbatimEchoDriftKeys(schema.resourceType).includes(key)) {
-          unsorted.push(name);
+      const listed = verbatimEchoDriftKeys(schema.resourceType);
+      for (const [definition, members] of Object.entries(schema.definitionShapes ?? {})) {
+        const top = definition === '#top';
+        for (const [key, shape] of Object.entries(members)) {
+          if (shape === 'scalar' || !/Polic(y|ies)/.test(key)) continue;
+          const name = `${schema.resourceType}${top ? '' : `#${definition}`}.${key}`;
+          named.add(name);
+          const isListed = top
+            ? listed.includes(key)
+            : listed.some((path) => path.split('.').slice(1).includes(key));
+          if (!NOT_LISTED.has(name) && !isListed) unsorted.push(name);
         }
       }
     }

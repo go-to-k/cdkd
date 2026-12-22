@@ -3,7 +3,8 @@ import { sortPolicyValues } from './drift-unordered-policy-normalize.js';
 
 /**
  * Add a type only after measuring that its readback adds no key except the default of an omitted
- * `Version`. Name the top-level property, and beside it the path of a document nested in it.
+ * `Version`. Name a nested document by its path, and the block holding it only
+ * if that block holds nothing AWS may add.
  */
 const VERBATIM_ECHO_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
   'AWS::IAM::Role': ['AssumeRolePolicyDocument'],
@@ -27,7 +28,11 @@ const VERBATIM_ECHO_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
     'DeliveryDestinationPolicy.DeliveryDestinationPolicy',
   ],
   'AWS::OpenSearchService::Domain': ['AccessPolicies'],
-  'AWS::DynamoDB::Table': ['ResourcePolicy', 'ResourcePolicy.PolicyDocument'],
+  'AWS::DynamoDB::Table': [
+    'ResourcePolicy',
+    'ResourcePolicy.PolicyDocument',
+    'StreamSpecification.ResourcePolicy.PolicyDocument',
+  ],
 };
 
 const NONE: readonly string[] = [];

@@ -936,10 +936,11 @@ resource policies of `AWS::S3::BucketPolicy`, `AWS::SQS::QueuePolicy`,
 `AWS::EFS::FileSystem`, `AWS::Events::EventBus`, `AWS::EC2::VPCEndpoint`,
 `AWS::Logs::LogGroup`, `AWS::Logs::DeliveryDestination`,
 `AWS::OpenSearchService::Domain` and
-`AWS::DynamoDB::Table`, each measured on a real readback. `AWS::ApiGateway::RestApi`
+`AWS::DynamoDB::Table` (the table's and its stream's), each measured on a real readback. `AWS::ApiGateway::RestApi`
 is left out: API Gateway rewrites each `Resource` to a full ARN. The
 service adds no key of its own there (beyond the default of an omitted
-`Version`), so a key only AWS holds was added out of band. Detection walks the
+`Version`, and the file system ARN EFS adds as `Resource` to a statement
+without one, which `withoutEfsAddedResource` folds), so a key only AWS holds was added out of band. Detection walks the
 union of keys under it on this baseline too, and the revert sends the
 template's document whole and does not list it as preserved. S3, SQS, SNS, KMS,
 Secrets Manager and the IAM trust policy return a single-object `Statement` as

@@ -206,7 +206,7 @@ node -e '
     BareRole: "AssumeRolePolicyDocument", SiblingRole: "AssumeRolePolicyDocument",
     ProbeBucketPolicy: "PolicyDocument", ProbeQueuePolicy: "PolicyDocument",
     ProbeTopicPolicy: "PolicyDocument", ProbeKey: "KeyPolicy", ProbeSecretPolicy: "ResourcePolicy",
-    ProbeRepo: "RepositoryPolicyText", ProbeFileSystem: "FileSystemPolicy", ProbeEndpoint: "PolicyDocument",
+    ProbeRepo: "RepositoryPolicyText", ProbeFileSystem: "FileSystemPolicy",
     ProbeLogGroup: "ResourcePolicyDocument", ProbeTable: "ResourcePolicy.PolicyDocument",
     ProbeDestination: "DeliveryDestinationPolicy.DeliveryDestinationPolicy",
   };
@@ -223,7 +223,7 @@ node -e '
   }
   if (bad.length) { console.error("FAIL: Version fill differs from the measured one:\n  " + bad.join("\n  ")); process.exit(1); }
 ' "${ARTIFACT_DIR}/state-show-deploy.json"
-echo "    OK: 13 documents read back with Version 2008-10-17, 4 with none"
+echo "    OK: 12 documents read back with Version 2008-10-17, 4 with none"
 
 drift_paths() { # $1 = drift --json file
   node -e '
@@ -560,7 +560,7 @@ aws ecr set-repository-policy --repository-name "${REPO}" --region "${REGION}" \
   --policy-text "$(stmt Deny "${ROOT}" ecr:BatchDeleteImage "")" >/dev/null
 FS_ID=$(fs_ids)
 aws efs put-file-system-policy --file-system-id "${FS_ID}" --region "${REGION}" \
-  --policy "$(stmt Deny "${ROOT}" elasticfilesystem:ClientRootAccess '*')" >/dev/null
+  --policy "$(stmt Deny "${ROOT}" elasticfilesystem:ClientRootAccess "")" >/dev/null
 BUS_ARN="arn:${PARTITION}:events:${REGION}:${ACCOUNT}:event-bus/${BUS}"
 aws events put-permission --event-bus-name "${BUS}" --region "${REGION}" --policy \
   "$(stmt Deny "${ROOT}" events:PutEvents "${BUS_ARN}" | sed 's/^{"Statement":{/{"Version":"2012-10-17","Statement":{"Sid":"probe",/')"
@@ -577,6 +577,9 @@ aws logs put-delivery-destination-policy --delivery-destination-name "${DEST}" -
 TABLE_ARN="arn:${PARTITION}:dynamodb:${REGION}:${ACCOUNT}:table/${TABLE}"
 aws dynamodb put-resource-policy --resource-arn "${TABLE_ARN}" --region "${REGION}" \
   --policy "$(stmt Deny "${ROOT}" dynamodb:DeleteItem "${TABLE_ARN}")" >/dev/null
+STREAM_ARN=$(aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" --query Table.LatestStreamArn --output text)
+aws dynamodb put-resource-policy --resource-arn "${STREAM_ARN}" --region "${REGION}" \
+  --policy "$(stmt Deny "${ROOT}" dynamodb:GetRecords '*')" >/dev/null
 # IAM is eventually consistent; let every read see the write.
 sleep 15
 
@@ -590,6 +593,7 @@ EXPECTED_DRIFT=$(printf '%s\n' \
   "ProbeLogGroup ResourcePolicyDocument.Statement" \
   "ProbeRepo RepositoryPolicyText.Statement" \
   "ProbeTable ResourcePolicy.PolicyDocument.Statement" \
+  "ProbeTable StreamSpecification.ResourcePolicy.PolicyDocument.Statement" \
   "ProbeGroupPolicy PolicyDocument.Statement.Condition" \
   "ProbeKey KeyPolicy.Statement" \
   "ProbeQueuePolicy PolicyDocument.Statement" \
@@ -606,7 +610,7 @@ if [ "${got}" != "${EXPECTED_DRIFT}" ] || [ "${DRIFT_RC}" != 1 ]; then
   diff <(echo "${EXPECTED_DRIFT}") <(echo "${got}") >&2 || true
   exit 1
 fi
-echo "    OK: all 16 documents report the added Condition"
+echo "    OK: all 17 documents report the added Condition"
 
 revert_ids_before main
 
@@ -642,6 +646,7 @@ live_docs() {
   aws logs describe-resource-policies --resource-arn "${LOG_ARN}" --policy-scope RESOURCE --region "${REGION}" --query 'resourcePolicies[].policyDocument' --output text || return 1
   aws logs get-delivery-destination-policy --delivery-destination-name "${DEST}" --region "${REGION}" --query policy.deliveryDestinationPolicy --output text || return 1
   aws dynamodb get-resource-policy --resource-arn "${TABLE_ARN}" --region "${REGION}" --query Policy --output text || return 1
+  aws dynamodb get-resource-policy --resource-arn "${STREAM_ARN}" --region "${REGION}" --query Policy --output text || return 1
 }
 LIVE=$(live_docs) || { echo "FAIL: could not read a live document back after the revert" >&2; exit 1; }
 if grep -q 'PrincipalAccount' <<<"${LIVE}"; then

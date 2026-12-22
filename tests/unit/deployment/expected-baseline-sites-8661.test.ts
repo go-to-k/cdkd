@@ -516,6 +516,45 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
     expect(await driftPaths(seeded, { PolicyDocument: { ...declared, Version: '2008-10-17' }, Queues: ['q'] })).toEqual([]);
   });
 
+  it.each([
+    ['ResourcePolicy', (d: unknown) => ({ PolicyDocument: d })],
+    [
+      'StreamSpecification',
+      (d: unknown) => ({ StreamViewType: 'KEYS_ONLY', ResourcePolicy: { PolicyDocument: d } }),
+    ],
+  ])('a document nested in %s is seeded whole, with the Version AWS adds', async (key, hold) => {
+    const statement = { Effect: 'Deny', Principal: '*', Action: 'dynamodb:GetItem', Resource: '*' };
+    const declared = { [key]: hold({ Statement: statement }) };
+    const live = (extra: Record<string, unknown>) => ({
+      [key]: hold({ Version: '2008-10-17', Statement: [{ ...statement, ...extra }] }),
+    });
+    const table = (extra: Partial<ResourceState> = {}) =>
+      record(declared, { resourceType: 'AWS::DynamoDB::Table', ...extra });
+    const read = live({ Condition: { Bool: { 'aws:SecureTransport': 'false' } } });
+    const out = await baselineHoldingExpected({ logicalId: ID, record: table(), read, provider: provider(() => read) });
+    expect(out.seeded).toEqual([key]);
+    const seeded = table({ observedProperties: out.baseline });
+    expect(await driftPaths(seeded, read)).not.toEqual([]);
+    expect(await driftPaths(seeded, live({}))).toEqual([]);
+  });
+
+  it('EFS adds its own ARN as `Resource` to a statement without one; any other is drift', async () => {
+    const statement = { Effect: 'Deny', Principal: '*', Action: 'elasticfilesystem:ClientMount' };
+    const fs = record({ FileSystemPolicy: { Statement: [statement] } }, { resourceType: 'AWS::EFS::FileSystem', physicalId: 'fs-0a' });
+    const held = (id: string) => ({
+      FileSystemPolicy: {
+        Version: '2008-10-17',
+        Statement: [{ ...statement, Resource: `arn:aws:elasticfilesystem:us-east-1:123456789012:file-system/${id}` }],
+      },
+    });
+    const template = (live: Record<string, unknown>) =>
+      computeDriftChanges({ resource: fs, logicalId: ID, provider: provider(() => live), comparisonBaseline: fs.properties, aws: live, againstTemplate: true, resolvePrincipalUniqueId: async () => undefined });
+    expect(await template(held('fs-0a'))).toEqual([]);
+    expect(await template(held('fs-0b'))).not.toEqual([]);
+    const observed = { ...fs, observedProperties: held('fs-0a') };
+    expect(await driftPaths(observed, held('fs-0a'))).toEqual([]);
+  });
+
   it('leaves a key it never seeds: unsettled, an accepted create-only drop, a read-model omission', async () => {
     const out = await baselineHoldingExpected({
       logicalId: ID,

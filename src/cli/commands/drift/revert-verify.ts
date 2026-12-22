@@ -1,3 +1,4 @@
+import { withoutEfsAddedResource } from '../../../provisioning/settle-after-own-write.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -70,7 +71,11 @@ export function sentDiffPaths(
   const listPaths = unknownListPaths(unknown);
   return calculateResourceDrift(
     withoutUnreadWriteOnlyLeaves(canonical.baseline, {}, listPaths),
-    withoutUnreadWriteOnlyLeaves(canonical.aws, {}, listPaths),
+    withoutUnreadWriteOnlyLeaves(
+      withoutEfsAddedResource(resourceType, canonical.baseline, canonical.aws),
+      {},
+      listPaths
+    ),
     {
       ignorePaths: unknown,
       unionWalkObjects: true,

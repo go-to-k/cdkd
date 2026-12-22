@@ -131,8 +131,8 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
       fileSystemPolicy: doc({
         Effect: 'Deny',
         Principal: root,
+        // No Resource: EFS adds the file system's own ARN.
         Action: 'elasticfilesystem:ClientRootAccess',
-        Resource: '*',
       }),
     });
     fileSystem.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -207,6 +207,17 @@ export class DriftVerbatimReadbackStack extends cdk.Stack {
           Action: 'dynamodb:DeleteItem',
           Resource: `arn:${cdk.Aws.PARTITION}:dynamodb:${cdk.Aws.REGION}:${cdk.Aws.ACCOUNT_ID}:table/${tableName}`,
         }),
+      },
+      streamSpecification: {
+        streamViewType: 'KEYS_ONLY',
+        resourcePolicy: {
+          policyDocument: doc({
+            Effect: 'Deny',
+            Principal: root,
+            Action: 'dynamodb:GetRecords',
+            Resource: '*',
+          }),
+        },
       },
     });
     table.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
