@@ -6,6 +6,10 @@ import {
   explainRefusedUpdate,
   SERVICE_TAG_TYPES,
 } from '../../../src/provisioning/cloud-control/service-tag-types.js';
+import {
+  isResourceDeadlineStop,
+  withResourceDeadline,
+} from '../../../src/deployment/resource-deadline.js';
 import { serviceTagClient } from '../../../src/provisioning/cloud-control/service-tags.js';
 import { markTouchedKeysOnFailure } from '../../../src/provisioning/cloud-control/failed-update-marks.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
@@ -15,6 +19,7 @@ import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator
 const calls: Array<{ client: string; region: unknown; command: string; input: unknown }> = [];
 const failing = new Set<string>();
 let status: number | undefined;
+let slow = 0;
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
@@ -25,7 +30,10 @@ function fake(name: string) {
     middlewareStack = this.attempts.middlewareStack;
     constructor(readonly config: { region: unknown }) {}
     send(command: Sent) {
-      return this.attempts.attempt(() => this.answer(command));
+      return this.attempts.attempt(async () => {
+        if (slow) await new Promise((resolve) => setTimeout(resolve, slow));
+        return this.answer(command);
+      });
     }
     private answer(command: Sent): Promise<unknown> {
       const kind = command.constructor.name;
@@ -106,6 +114,7 @@ beforeEach(() => {
   tags = new Map(Object.entries({ keep: '1', change: 'old', drop: 'x', other: 'o', [SYSTEM]: 'S' }));
 });
 afterEach(() => {
+  slow = 0;
   calls.length = 0;
   destroyed.length = 0;
   failing.clear();
@@ -219,7 +228,32 @@ describe('what reaches the service', () => {
     expect(markAttempted).toHaveBeenCalledTimes(times);
   });
 
-  // The real SDK retry, which reports only its last attempt.
+  /** The real SDK retry, which reports only its last attempt. */
+  async function realTagger(left: unknown[], wait = 0) {
+    const { ACMClient, TagResourceCommand } =
+      await vi.importActual<typeof import('@aws-sdk/client-acm')>('@aws-sdk/client-acm');
+    const client = new ACMClient({
+      region: 'us-east-1',
+      ...(left.length === 0 && { endpoint: 'invalid' }),
+      credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
+      requestHandler: {
+        handle: async () => {
+          if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+          const next = left.shift();
+          if (typeof next === 'number')
+            return { response: { statusCode: next, headers: {}, body: Readable.from(['{}']) } };
+          const named = next === 'CredentialsProviderError' ? { name: next } : { code: next };
+          throw Object.assign(new Error('failed'), named);
+        },
+      },
+    });
+    const input = { ResourceArn: 'arn:aws:acm:us-east-1:123456789012:acme-endpoint/a', Tags: [] };
+    return serviceTagClient(client, {
+      tag: () => client.send(new TagResourceCommand(input)),
+      untag: () => Promise.resolve(),
+    });
+  }
+
   it.each<[unknown[], boolean]>([
     [['ENOTFOUND', 'ENOTFOUND', 'ENOTFOUND'], false],
     [['ECONNRESET', 'ENOTFOUND', 'ENOTFOUND'], true],
@@ -231,33 +265,45 @@ describe('what reaches the service', () => {
     // An endpoint that cannot be parsed fails before the first attempt.
     [[], false],
   ])('attempts that end in %j may have set a tag: %s', async (outcomes, maySet) => {
-    const { ACMClient, TagResourceCommand } =
-      await vi.importActual<typeof import('@aws-sdk/client-acm')>('@aws-sdk/client-acm');
     const left = [...outcomes];
-    const client = new ACMClient({
-      region: 'us-east-1',
-      ...(outcomes.length === 0 && { endpoint: 'invalid' }),
-      credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
-      requestHandler: {
-        handle: () => {
-          const next = left.shift();
-          if (typeof next === 'number')
-            return Promise.resolve({
-              response: { statusCode: next, headers: {}, body: Readable.from(['{}']) },
-            });
-          const named = next === 'CredentialsProviderError' ? { name: next } : { code: next };
-          return Promise.reject(Object.assign(new Error('failed'), named));
-        },
-      },
-    });
-    const input = { ResourceArn: 'arn:aws:acm:us-east-1:123456789012:acme-endpoint/a', Tags: [] };
-    const tagger = serviceTagClient(client, {
-      tag: () => client.send(new TagResourceCommand(input)),
-      untag: () => Promise.resolve(),
-    });
+    const tagger = await realTagger(left);
     await expect(tagger.tag({ a: '1' })).rejects.toThrow();
     expect(left).toEqual([]);
     expect(tagger.maySet()).toBe(maySet);
+  });
+
+  /** Runs `step` under a `--resource-timeout` it crosses, and waits for what it does after that. */
+  async function pastDeadline(step: () => Promise<unknown>): Promise<unknown> {
+    let inner: Promise<unknown> = Promise.resolve();
+    const timedOut = withResourceDeadline(() => (inner = step()), {
+      warnAfterMs: 5,
+      timeoutMs: 20,
+      onTimeout: () => new Error('timed out'),
+    });
+    await expect(timedOut).rejects.toThrow('timed out');
+    return inner.then(
+      () => undefined,
+      (error: unknown) => error
+    );
+  }
+
+  it('removes no tag once the resource timed out while tags were added', async () => {
+    slow = 60;
+    const markAttempted = vi.fn();
+    const error = await pastDeadline(() => run(PROVIDER, { context: { markAttempted } }));
+    expect(isResourceDeadlineStop(error)).toBe(true);
+    expect(calls.map((call) => call.command)).toEqual(['TagResourceCommand']);
+    expect(markAttempted).toHaveBeenCalledWith('Tags', ['add']);
+    expect(destroyed).toHaveLength(1);
+  });
+
+  it('lets the SDK send no second attempt once the resource timed out', async () => {
+    const left = ['ECONNRESET', 400];
+    const tagger = await realTagger(left, 60);
+    const error = await pastDeadline(() => tagger.tag({ a: '1' }));
+    expect(isResourceDeadlineStop(error)).toBe(true);
+    expect(left).toEqual([400]);
+    expect(tagger.maySet()).toBe(true);
   });
 
   it('restores the tags beside a secret a rollback resolved on both sides', async () => {
