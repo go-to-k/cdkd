@@ -40,6 +40,7 @@ describe('interrupt latch property twin (#8860)', () => {
         (ops) => {
           disarmInterruptWatchForTests();
           process.removeListener('SIGINT', commandHandler);
+          const baseline = process.listeners('SIGINT');
           let inScope = false;
           let signalled = false;
           const watches: { after: boolean; watch: InterruptWatch }[] = [];
@@ -67,7 +68,10 @@ describe('interrupt latch property twin (#8860)', () => {
               for (const { after, watch } of watches) {
                 if (after) expect(watch.isInterrupted()).toBe(true);
               }
-              if (!inScope) expect(interruptWatchListenerCount()).toBe(0);
+              if (!inScope) {
+                expect(interruptWatchListenerCount()).toBe(0);
+                expect(process.listeners('SIGINT')).toEqual(baseline);
+              }
             }
           } finally {
             for (const { watch } of watches) watch.dispose();

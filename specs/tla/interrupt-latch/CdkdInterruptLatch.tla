@@ -60,7 +60,7 @@ BeginScope ==
   /\ latched' = FALSE
   /\ signalled' = FALSE
   /\ watches' = <<>>
-  /\ UNCHANGED signals
+  /\ signals' = 0
 
 StartWatch ==
   /\ inScope
