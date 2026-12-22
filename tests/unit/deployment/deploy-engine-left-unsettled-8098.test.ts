@@ -302,6 +302,27 @@ describe('`cdkd rollback` over the persisted record (go-to-k/cdkd#8098)', () => 
     expect(update).toHaveBeenCalledOnce();
   });
 
+  it('a path the revert reports finished is dropped while AWS still shows its key unproven', async () => {
+    const path = 'Schedule.ScalableTargets.us-west-2.Write';
+    const update = vi.fn(async () => ({
+      physicalId: 'w',
+      wasReplaced: false,
+      leftUnsettledItems: { [path]: [] },
+    }));
+    const ctx = ctxWith(update);
+    const provider = { update, readCurrentState: async () => ({ ...BEFORE, Schedule: 'other' }) };
+    ctx.providerRegistry = {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    } as unknown as RollbackExecutorContext['providerRegistry'];
+    const state = {
+      Mw: recordOf({ unsettledProperties: ['Schedule'], unsettledItems: { [path]: ['a'] } }),
+    };
+    await replayRollback([op], state, 'stack', ctx);
+    expect(update).toHaveBeenCalledOnce();
+    expect(state.Mw.unsettledProperties).toEqual(['Schedule']);
+    expect(state.Mw.unsettledItems ?? {}).toEqual({});
+  });
+
   it('the same record without unsettled names is already reverted: nothing is sent', async () => {
     const update = vi.fn(async () => ({ physicalId: 'w', wasReplaced: false }));
     await replayRollback([op], { Mw: recordOf() }, 'stack', ctxWith(update));

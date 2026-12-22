@@ -29,7 +29,6 @@ import {
 import { guardIndexReplacements } from '../../dynamodb-index-names.js';
 import { vectorIndexesShapeDetail } from '../../dynamodb-vector-indexes.js';
 import {
-  pasteableAwsCommand,
   protectedReplacementAdvice,
 } from '../../replacement-protection-advice.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -77,10 +76,9 @@ import { unsettledItemsTopKey } from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import {
-  changedUnlistedRegion,
   deployRegionWrites,
+  recreateReplicaCommand,
   settleRegionalTargets,
-  unlistedReplicaRegions,
   withoutReadScalingIn,
   withoutReplicaReads,
 } from './scalable-target-regions.js';
@@ -494,29 +492,6 @@ export async function updateInScope(
       log,
       effectiveProperties,
     });
-    const listed = new Set((p0.describeResp.Table?.Replicas ?? []).map((r) => r.RegionName));
-    const unlisted = unlistedReplicaRegions(previousProperties, currentRegion, listed);
-    const recreateReplica = (region: string): string =>
-      pasteableAwsCommand(
-        maskSecrets
-      )`aws dynamodb update-table --region ${currentRegion} --table-name ${physicalId} --replica-updates 'Create={RegionName=${region}}'`.render();
-    const missing = changedUnlistedRegion(
-      unlisted,
-      properties,
-      previousProperties,
-      p0.newBilling === 'PAY_PER_REQUEST'
-    );
-    // A table of this name there is another one, so refuse before any call reaches it.
-    if (missing !== undefined) {
-      throw new ProvisioningError(
-        `AWS lists no replica of ${maskSecrets(physicalId)} in ${missing}, so its changed ` +
-          `settings cannot be applied. Nothing was applied to the table; remove ${missing} from ` +
-          `Replicas, or make the replica again and deploy: ${recreateReplica(missing)}`,
-        resourceType,
-        logicalId,
-        physicalId
-      );
-    }
     const p1 = await updatePhaseTable.call(this, {
       desiredGsiUnusable: p0.desiredGsiUnusable,
       previousProperties,
@@ -584,6 +559,7 @@ export async function updateInScope(
         );
       }
     }
+    const { listed, unlisted } = p0;
     for (const region of unlisted) {
       const declared = declaredCrossRegions(properties, currentRegion).includes(region);
       if (declared && p0.newBilling !== 'PROVISIONED' && p0.oldBilling !== 'PROVISIONED') continue;
@@ -591,7 +567,7 @@ export async function updateInScope(
         `AWS lists no replica of ${physicalId} in ${region}, so this update leaves the ` +
           `auto-scaling targets there alone` +
           (declared
-            ? `. To make the replica again, run: ${recreateReplica(region)}`
+            ? `. To make the replica again, run: ${recreateReplicaCommand(maskSecrets, physicalId, currentRegion, region)}`
             : ` and has no replica to delete.`)
       );
     }
@@ -651,6 +627,7 @@ export async function updateInScope(
       liveBillingMode: p0.liveBillingMode,
       properties,
       liveIndexNames: p0.liveIndexNames,
+      unlisted,
       warn,
       logicalId,
       physicalId,

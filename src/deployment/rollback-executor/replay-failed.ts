@@ -63,6 +63,7 @@ import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
+  itemsNotReported,
   unsettledContextOf,
   unsettledItemsOf,
   recordedUnsettledValues,
@@ -699,7 +700,7 @@ export async function replayFailedOperationsUnbound(
               names: converge.unsettledProperties ?? new Set(),
               desired: desiredProps ?? {},
               ...(converge.unsettledItems !== undefined && {
-                attemptedItems: converge.unsettledItems,
+                attemptedItems: itemsNotReported(converge.unsettledItems, revertFailedResult),
               }),
               restoredObserved: prev.observedProperties,
               forwardProperties: attemptedBag ?? current.properties,

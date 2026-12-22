@@ -393,6 +393,32 @@ describe('a replica deleted by hand (#8889)', () => {
     expect(mockSend.mock.calls.filter(([, region]) => region === WEST)).toEqual([]);
   });
 
+  it('a stack-wide tag is refused before the deploy region takes it', async () => {
+    const tagged = (value: string): Rec => {
+      const bag = template(fixed(9));
+      const Tags = [{ Key: 'k', Value: value }];
+      return { ...bag, Replicas: (bag['Replicas'] as Rec[]).map((entry) => ({ ...entry, Tags })) };
+    };
+    const marked: string[] = [];
+    await expect(
+      update(tagged('b'), tagged('a'), { markUnsettled: (name) => marked.push(name) })
+    ).rejects.toThrow(/lists no replica/);
+    expect(marked).toEqual([]);
+    expect(
+      mockSend.mock.calls.filter(([c]) => !c.constructor.name.startsWith('Describe'))
+    ).toEqual([]);
+  });
+
+  it('a rollback warns, leaves that region alone and does the rest', async () => {
+    const wide = { [WRITE]: { WriteCapacityAutoScalingSettings: auto(3, 8) } };
+    await update(template(fixed(8), { east: fixed(6), west: fixed(5) }, wide), template(fixed(9)), {
+      replayingState: true,
+    });
+    expect(warned(/settings cannot be applied; the rest of this update goes on/)).toBe(1);
+    expect(aws.targets.get(`${EAST} table Write`)).toBe('3-8');
+    expect(sent.filter((call) => call.includes(WEST))).toEqual([]);
+  });
+
   it('on demand, taking it out says so too', async () => {
     aws.mode = 'PAY_PER_REQUEST';
     const onDemand = (regions: string[]): Rec => ({

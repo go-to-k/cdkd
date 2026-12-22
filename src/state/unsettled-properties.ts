@@ -142,6 +142,15 @@ export function owedItemsOf(record: unknown): ReadonlyMap<string, ReadonlySet<st
   return new Map([...unsettledItemsOf(record)].filter(([path]) => OWED_PATH.test(path)));
 }
 
+/** `items` without the paths `result` reports; see {@link withoutReportedItems}. */
+export function itemsNotReported(
+  items: ReadonlyMap<string, ReadonlySet<string>>,
+  result: Parameters<typeof leftUnsettledItemsOf>[0]
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const reported = leftUnsettledItemsOf(result);
+  return new Map([...items].filter(([path]) => !reported.has(path)));
+}
+
 /** `record` without the paths `result` reports: an update that tried a path says what is left. */
 export function withoutReportedItems<R extends object>(
   record: R,

@@ -12,6 +12,7 @@ import { isThrottlingError } from '../../../deployment/retryable-errors.js';
 import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { pasteableAwsCommand } from '../../replacement-protection-advice.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import {
   DEFAULT_CAPACITY_UNITS,
@@ -96,6 +97,17 @@ export function unlistedReplicaRegions(
   return [...new Set(regionsOf(previousProperties))].filter(
     (region) => region !== currentRegion && !liveRegions.has(region)
   );
+}
+
+export function recreateReplicaCommand(
+  maskSecrets: SecretMasker,
+  tableName: string,
+  currentRegion: string,
+  region: string
+): string {
+  return pasteableAwsCommand(
+    maskSecrets
+  )`aws dynamodb update-table --region ${currentRegion} --table-name ${tableName} --replica-updates 'Create={RegionName=${region}}'`.render();
 }
 
 /**

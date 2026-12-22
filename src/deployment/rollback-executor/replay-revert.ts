@@ -68,7 +68,11 @@ import {
 import type { ReplayOpScope } from './replay-scope.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from './replaced-survivor.js';
 import { convertDeleteBag } from '../scalar-coerce.js';
-import { recordedUnsettledValues, unsettledContextOf } from '../../state/unsettled-properties.js';
+import {
+  itemsNotReported,
+  recordedUnsettledValues,
+  unsettledContextOf,
+} from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 
@@ -620,7 +624,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       names: converge.unsettledProperties ?? new Set(),
       desired: desiredProps ?? {},
       ...(converge.unsettledItems !== undefined && {
-        attemptedItems: converge.unsettledItems,
+        attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
       forwardProperties: current.properties,

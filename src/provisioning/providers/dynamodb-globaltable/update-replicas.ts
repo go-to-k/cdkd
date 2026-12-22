@@ -530,13 +530,14 @@ export async function sendNewIndexReads(
     Pick<UpdatePhasePlanResult, 'newBilling'> & {
       /** Only the indexes this update created: one deleted by hand is not made again. */
       created: ReadonlySet<string>;
+      unlistedRegions: readonly string[];
     }
 ): Promise<boolean> {
   const { properties, physicalId, logicalId, maskSecrets, currentRegion, newBilling } = scope;
   let indexesReady = false;
   for (const entry of (properties['Replicas'] ?? []) as Array<Record<string, unknown>>) {
     const region = entry['Region'] as string | undefined;
-    if (!region || region === currentRegion) continue;
+    if (!region || region === currentRegion || scope.unlistedRegions.includes(region)) continue;
     const replica = withIndexesIn(entry, (name) => scope.created.has(name));
     const indexes = toSdkReplicaGlobalSecondaryIndexes(
       replica['GlobalSecondaryIndexes'],

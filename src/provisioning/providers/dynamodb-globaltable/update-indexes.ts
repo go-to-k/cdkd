@@ -76,6 +76,7 @@ export async function updatePhaseIndexes(
       | 'newBilling'
       | 'liveBillingMode'
       | 'liveIndexNames'
+      | 'unlisted'
       | 'liveWarmByIndexName'
       | 'vectorIndexPlan'
     > &
@@ -100,6 +101,7 @@ export async function updatePhaseIndexes(
     liveBillingMode,
     properties,
     liveIndexNames,
+    unlisted,
     warn,
     logicalId,
     physicalId,
@@ -627,6 +629,7 @@ export async function updatePhaseIndexes(
       maskSecrets,
       currentRegion,
       newBilling,
+      unlistedRegions: unlisted,
       created: new Set(gsiDiff.added.flatMap((index) => index.IndexName ?? [])),
     }));
   if (autoScalingMeaningfulForIndexes) {
