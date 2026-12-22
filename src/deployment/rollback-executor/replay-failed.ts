@@ -13,7 +13,10 @@ import {
   type OwnUnsettled,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
+import {
+  CLASSIC_ELB_RESOURCE_TYPE,
+  takePreWriteAttachments,
+} from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
 import {
   attachedOnlyPorts,
   ownedForwardSide,
@@ -514,7 +517,7 @@ export async function replayFailedOperationsUnbound(
               : {
                   unsettledProperties: own.names,
                   ...(own.items.size > 0 && { unsettledItems: own.items }),
-                  ...classicElbForwardValues(op, own),
+                  ...classicElbForwardValues(op, own, ctx.region),
                 }
             : unsettledContextOf(current, prev);
           logger.info(
@@ -642,9 +645,6 @@ export async function replayFailedOperationsUnbound(
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
                   unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
-                  ...(op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
-                    attemptedBag !== undefined &&
-                    classicElbAttached(prev, attemptedBag)),
                   typedPayloadLeaves: prev.typedPayloadLeaves,
                   recordedCustomResourceStackId: current.customResourceStackId,
                   restoredObservedProperties: prev.observedProperties,
@@ -812,7 +812,8 @@ export async function replayFailedOperationsUnbound(
 /** What a failed Classic ELB update sent, so the revert also deletes the policies it added. */
 function classicElbForwardValues(
   op: FailedOperation,
-  own: OwnUnsettled
+  own: OwnUnsettled,
+  region: string
 ): {
   unsettledForwardValues?: Record<string, unknown>;
   classicElbAttachedPorts?: Map<string, Set<string>>;
@@ -832,15 +833,19 @@ function classicElbForwardValues(
       previous?.properties ?? {},
       previous?.observedProperties
     ),
-    ...classicElbAttached(previous, sent),
+    ...classicElbAttached(region, op.physicalId, previous, sent),
   };
 }
 
 function classicElbAttached(
+  region: string,
+  physicalId: string | undefined,
   previous: ResourceState | undefined,
   sent: Record<string, unknown>
 ): { classicElbAttachedPorts?: Map<string, Set<string>> } {
-  const ports = attachedOnlyPorts(sent, previous?.properties ?? {}, previous?.observedProperties);
+  const preWrite =
+    physicalId === undefined ? undefined : takePreWriteAttachments(region, physicalId);
+  const ports = attachedOnlyPorts(sent, previous?.properties ?? {}, preWrite);
   return ports.size > 0 ? { classicElbAttachedPorts: ports } : {};
 }
 

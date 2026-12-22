@@ -808,6 +808,8 @@ export interface ClassicElbDetachInput {
   previousPoliciesReadBack?: readonly Bag[] | undefined;
   /** Listener ports, by policy, a failed update attached a policy it did not create to. */
   classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  /** A revert: it reads the forward update's pre-write attachments, never records its own. */
+  replaying?: boolean | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -819,6 +821,28 @@ export interface ClassicElbUpdateFinish {
   reattach(): Promise<void>;
   restoreDetached(): Promise<void>;
   destroy(): void;
+}
+
+/** What ELB attached just before a forward update wrote, for its automatic rollback in this process. */
+const preWriteAttachments = new Map<string, ClassicElbAttachments>();
+
+export function notePreWriteAttachments(
+  region: string | undefined,
+  name: string,
+  live: ClassicElbAttachments
+): void {
+  preWriteAttachments.set(`${region ?? ''}\u0000${name}`, live);
+}
+
+/** Read once: a later update of the same load balancer records its own. */
+export function takePreWriteAttachments(
+  region: string | undefined,
+  name: string
+): ClassicElbAttachments | undefined {
+  const key = `${region ?? ''}\u0000${name}`;
+  const live = preWriteAttachments.get(key);
+  preWriteAttachments.delete(key);
+  return live;
 }
 
 export async function prepareClassicElbUpdate(
@@ -917,6 +941,8 @@ export async function prepareClassicElbUpdate(
   try {
     const live = await client.describe(physicalId);
     if (live === undefined) return finish;
+    if (input.replaying !== true)
+      notePreWriteAttachments(await provider.cloudControlClient.config.region(), physicalId, live);
     const options = {
       desiredFromAwsReadback: input.desiredFromAwsReadback,
       previousPoliciesReadBack: input.previousPoliciesReadBack,

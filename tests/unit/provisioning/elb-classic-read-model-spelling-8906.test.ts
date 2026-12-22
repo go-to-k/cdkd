@@ -34,6 +34,7 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { classicElbListenersShown } from '../../../src/provisioning/cloud-control/elb-classic-ownership.js';
+import { takePreWriteAttachments } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import {
   classicElbPoliciesHeld,
   confirmLateApplyRevert,
@@ -278,6 +279,20 @@ describe('CloudControlProvider.update reverting an unsettled Policies over its r
       expect.objectContaining({ LoadBalancerPort: 80, PolicyNames: ['st'] })
     );
     expect(await detached()).toEqual([]);
+  });
+
+  it('only the forward update records the pre-write attachments for its rollback', async () => {
+    const taken = async (ctx: Record<string, unknown> | undefined) => {
+      const p = provider();
+      const region = await (
+        p as unknown as { cloudControlClient: { config: { region: () => Promise<string> } } }
+      ).cloudControlClient.config.region();
+      takePreWriteAttachments(region, LB);
+      await p.update('Lb', LB, T, V1, { ...previous, Policies: [PP] }, ctx as never).catch(() => undefined);
+      return takePreWriteAttachments(region, LB);
+    };
+    expect(await taken(context)).toBeUndefined();
+    expect(await taken(undefined)).toBeDefined();
   });
 
   it('still reports it when the read model lacks a template policy', async () => {

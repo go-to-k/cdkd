@@ -3,11 +3,11 @@ import {
   arrayOf,
   desiredAttachments,
   isObject,
-  listenerPolicyNames,
   managedNames,
   policyName,
   portKey,
 } from './elb-classic-policy-detach.js';
+import type { ClassicElbAttachments } from './elb-classic-policy-detach.js';
 
 type Bag = Record<string, unknown>;
 
@@ -79,45 +79,47 @@ export function ownedForwardSide(
   for (const key of ['Policies', ...Object.keys(STICKINESS_ATTRIBUTE)]) {
     if (Array.isArray(forward[key])) out[key] = forward[key].filter((p) => owned(policyName(p)));
   }
-  // An attachment is the update's unless the pre-deploy read showed it at that port; no read proves none.
-  const attachedBefore =
-    observedBefore === undefined ? undefined : listenerPolicyNames(observedBefore);
+  // Attachments are owned per port through attachedOnlyPorts; here only what the record owns.
   if (Array.isArray(forward['Listeners'])) {
-    out['Listeners'] = forward['Listeners'].map((entry) => {
-      if (!isObject(entry) || !Array.isArray(entry['PolicyNames'])) return entry;
-      const held = attachedBefore?.get(portKey(entry['LoadBalancerPort']) ?? '');
-      const ours = (name: string) =>
-        before.has(name) || (attachedBefore !== undefined && !(held?.has(name) ?? false));
-      return { ...entry, PolicyNames: entry['PolicyNames'].filter((name) => ours(name as string)) };
-    });
+    out['Listeners'] = forward['Listeners'].map((entry) =>
+      isObject(entry) && Array.isArray(entry['PolicyNames'])
+        ? {
+            ...entry,
+            PolicyNames: entry['PolicyNames'].filter((name) => before.has(name as string)),
+          }
+        : entry
+    );
   }
   return out;
 }
 
 /**
- * Listener ports, by policy, where a failed update attached a policy it did not create through
- * `LoadBalancerPorts` and the pre-deploy read showed it absent; the read model shows no backend ones.
+ * Listener ports, by policy, where a failed update attached a policy the record does not own and
+ * ELB showed none just before that update wrote; the read model shows no backend attachments.
  */
 export function attachedOnlyPorts(
   forward: Bag,
   recorded: Bag,
-  observedBefore: Bag | undefined
+  preWrite: ClassicElbAttachments | undefined
 ): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
-  if (observedBefore === undefined) return out;
+  if (preWrite === undefined) return out;
   const before = managedNames(recorded);
-  const held = managedNames(observedBefore);
-  const shown = listenerPolicyNames(observedBefore);
+  const add = (name: unknown, value: unknown) => {
+    const port = portKey(value);
+    if (typeof name !== 'string' || before.has(name) || port === undefined) return;
+    if (preWrite.listener.get(port)?.includes(name) ?? false) return;
+    const ports = out.get(name) ?? new Set<string>();
+    ports.add(port);
+    out.set(name, ports);
+  };
   for (const policy of arrayOf(forward['Policies'])) {
-    const name = policyName(policy);
-    if (name === undefined || before.has(name) || !held.has(name) || !isObject(policy)) continue;
-    for (const value of arrayOf(policy['LoadBalancerPorts'])) {
-      const port = portKey(value);
-      if (port === undefined || (shown.get(port)?.has(name) ?? false)) continue;
-      const ports = out.get(name) ?? new Set<string>();
-      ports.add(port);
-      out.set(name, ports);
-    }
+    if (!isObject(policy)) continue;
+    for (const port of arrayOf(policy['LoadBalancerPorts'])) add(policyName(policy), port);
+  }
+  for (const entry of arrayOf(forward['Listeners'])) {
+    if (!isObject(entry)) continue;
+    for (const name of arrayOf(entry['PolicyNames'])) add(name, entry['LoadBalancerPort']);
   }
   return out;
 }
