@@ -1,6 +1,6 @@
 {
   "source": "https://schema.cloudformation.us-east-1.amazonaws.com/CloudformationSchema.zip",
-  "generatedAt": "2026-12-19",
+  "generatedAt": "2026-12-22",
   "primaryIdentifiers": {
     "AWS::ACMPCA::Certificate": ["Arn","CertificateAuthorityArn"],
     "AWS::ACMPCA::CertificateAuthority": ["Arn"],
@@ -1469,6 +1469,7 @@
     "AWS::ResilienceHub::App": ["AppArn"],
     "AWS::ResilienceHub::ResiliencyPolicy": ["PolicyArn"],
     "AWS::ResilienceHubV2::Policy": ["PolicyArn"],
+    "AWS::ResilienceHubV2::ScoringConfiguration": ["AccountId"],
     "AWS::ResilienceHubV2::Service": ["ServiceArn"],
     "AWS::ResilienceHubV2::ServiceFunction": ["ServiceArn","ServiceFunctionId"],
     "AWS::ResilienceHubV2::System": ["SystemArn"],
