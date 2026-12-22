@@ -51,13 +51,13 @@ function setNothing(error: unknown): boolean {
   return neverReachedAws(error) || (status !== undefined && status >= 400 && status < 500);
 }
 
+type Next = (args: object) => Promise<object>;
 interface SdkClient {
   readonly middlewareStack: unknown;
   destroy(): void;
 }
-type Next = (args: object) => Promise<object>;
 interface RelativeStack {
-  addRelativeTo?(
+  addRelativeTo(
     middleware: (next: Next) => Next,
     options: { name: string; relation: 'after'; toMiddleware: string }
   ): void;
@@ -69,25 +69,19 @@ export function serviceTagClient(
   calls: Pick<ServiceTagClient, 'tag' | 'untag'>
 ): ServiceTagClient {
   let maySet = false;
-  const judged = async <T>(attempt: () => Promise<T>): Promise<T> => {
-    try {
-      return await attempt();
-    } catch (error) {
-      maySet ||= !setNothing(error);
-      throw error;
-    }
-  };
-  // Inside the retry, so that it runs once per attempt.
-  (client.middlewareStack as RelativeStack | undefined)?.addRelativeTo?.(
-    (next) => (args) => judged(() => next(args)),
+  // Inside the retry, so that it runs once per attempt, and never for a call that made none.
+  (client.middlewareStack as RelativeStack).addRelativeTo(
+    (next) => async (args) => {
+      try {
+        return await next(args);
+      } catch (error) {
+        maySet ||= !setNothing(error);
+        throw error;
+      }
+    },
     { name: 'cdkdTagAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
   );
-  return {
-    tag: (tags) => judged(() => calls.tag(tags)),
-    untag: calls.untag,
-    maySet: () => maySet,
-    destroy: () => client.destroy(),
-  };
+  return { ...calls, maySet: () => maySet, destroy: () => client.destroy() };
 }
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
