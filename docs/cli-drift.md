@@ -395,13 +395,34 @@ rule and the same deploy removes it from the group's recorded snapshot, so
 drift does not report it as lost and `--revert` does not re-authorize it.
 
 A group whose template declares no `SecurityGroupEgress` rule (no list, or
-an empty `[]` one) keeps the allow-all egress rule AWS creates with it, as
+an empty `[]` one) and that no separate `AWS::EC2::SecurityGroupEgress` of its
+stack names keeps the allow-all egress rule AWS creates with it, as
 CloudFormation's group does, and drift
 compares it: revoking it out of band is reported and `--revert` re-authorizes
 it. A snapshot recorded before cdkd read that rule back holds no egress rule
 for such a group and reports nothing until `cdkd state refresh-observed --yes`
 re-reads it. An egress rule added from outside cdkd's state bucket (a
 CloudFormation stack, the console) is reported too, and `--revert` revokes it.
+
+A separate `AWS::EC2::SecurityGroupEgress` (the CDK's `disableInlineRules: true`
+writes every rule that way) replaces that allow-all rule: as in CloudFormation,
+creating one revokes it, IPv4 and IPv6, unless the stack declares the same rule.
+An allow-all rule someone gave a description is left, with a warning.
+Removing the separate rule later, or rolling back the deploy that added it, does
+not bring the allow-all rule back, so the group ends with no egress.
+
+For a group outside the stack (a nested stack is a separate one) cdkd leaves the
+rule and warns when it creates the separate rule, because another stack may
+declare the allow-all rule; CloudFormation revokes it there.
+
+A stack deployed before cdkd revoked the rule still holds it. When the group's
+snapshot lists the rule, a deploy warns, drift reports it, and `--revert` revokes
+it. A stack without a snapshot (`--no-capture-observed-state`) gets neither: run
+`cdkd state refresh-observed --yes` first.
+
+While a separate rule's address is a secret or `NoEcho` value and the group's
+snapshot lists no egress rule, drift does not compare the group's egress, so an
+allow-all rule added outside cdkd is not reported there.
 
 A rule your template does not list, which cdkd recorded in the group's
 snapshot and AWS no longer holds, is not reported, and `--revert` never

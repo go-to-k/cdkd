@@ -34,6 +34,7 @@ import { withLateReadPathsHealed } from '../../../provisioning/late-read-paths.j
 import { withoutClearedNestedMembers } from './revert-nested-unset.js';
 import { scalarTypeTreeFor } from '../../../provisioning/schema-scalar-coerce.js';
 import { undeclaredWrittenDriftKeys } from '../../../provisioning/undeclared-unset-recapture.js';
+import { separateEgressComparedKeys } from '../../../provisioning/sg-egress-holders.js';
 import {
   formatOwnedPath,
   scalingOwnedDifferences,
@@ -94,7 +95,15 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // Siblings fill keys after capture: undeclared captured-empty keys are skipped, or `--revert`
   // strips the sibling's config.
   const grantKeys = undeclaredGrantDriftKeys(resource.resourceType, resource.properties);
-  const comparedEmpty = undeclaredEmptyComparedDriftKeys(resource.resourceType);
+  const comparedEmpty = [
+    ...undeclaredEmptyComparedDriftKeys(resource.resourceType),
+    ...separateEgressComparedKeys(
+      resource.resourceType,
+      resource.physicalId,
+      resource.properties,
+      readContext
+    ),
+  ];
   const observedIgnorePaths = useObserved
     ? [
         ...undeclaredEmptyObservedKeys(observedBaseline!, resource.properties ?? {}, comparedEmpty),

@@ -54,7 +54,7 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-22T11:03:00Z	PASS	596	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, step G ok
 cc-aoss-index-refresh-interval	2026-12-17T21:00:30Z	PASS	320	verify.sh	rc ok, orph clean, d3dca6c0b
-cc-api-fallback	2026-12-22T13:41:03Z	PASS	321	verify.sh	sha 0606e1969; rc ok, orph clean
+cc-api-fallback	2026-12-22T18:59:01Z	PASS	297	verify.sh	PR #8923 (#8915/#8916) us-east-1; rc ok, orph clean
 cc-api-fallback-transitions	2026-12-22T13:37:12Z	PASS	90	verify.sh	sha 0606e1969; rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
@@ -249,11 +249,12 @@ ec2-instance	2026-12-22T09:26:59Z	PASS	1181	verify.sh	us-east-1, PR #8839 f194a1
 ec2-instance-fanout	2026-11-29T12:48:25Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 ec2-instance-volume-attachment-drift	2026-12-20T09:57:31Z	PASS	2119	verify.sh	rc ok, orph clean (#8714 844be5463)
 ec2-route-targets	2026-12-22T09:43:36Z	PASS	977	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-ec2-sg-ipv6-default-egress	2026-12-19T11:13:35Z	PASS	201	verify.sh	rc ok, orph clean; +Empty/Emptied/Cleared #8631
+ec2-sg-ipv6-default-egress	2026-12-22T18:54:04Z	PASS	195	verify.sh	PR #8923 (#8915/#8916) us-east-1; rc ok, orph clean
+ec2-sg-separate-egress	2026-12-22T19:05:11Z	PASS	357	verify.sh	PR #8923 (#8915/#8916) us-east-1; rc ok, orph clean
 ec2-sg-source-group-name	2026-12-17T12:26:37Z	PASS	120	verify.sh	rc ok, orph clean; #8485 Phase 2b arm; at e59e7c8
 ec2-subnet-dns64	2026-12-22T09:56:31Z	PASS	345	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 ec2-transit-gateway-metering-policy	2026-12-22T16:08:16Z	PASS	777	verify.sh	#8878 at 91798cebd: all phases incl. replacement and destroy; rc ok, orph clean
-ec2-vpc	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
+ec2-vpc	2026-12-22T18:53:55Z	PASS	341	verify.sh	PR #8923 (#8915/#8916) us-east-1; rc ok, orph clean
 ec2-vpc-endpoint	2026-12-08T13:12:46Z	PASS	486	verify.sh	PR #7866 sha feb6cc6c0 (#7864); rc=0, orph clean, region us-west-2
 ec2-vpc-ipam	2026-12-19T18:20:36Z	PASS	3507	verify.sh	rc ok, orph clean (#8675 94988b5b5)
 ecr	2026-12-03T10:42:06Z	PASS	80	standard	rc ok, destroy 0 errors, orph clean (#7627 b2, us-west-2)
@@ -279,7 +280,7 @@ elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc 
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)
 elasticsearch-domain-removal-replace	2026-12-22T10:12:56Z	PASS	3049	verify.sh	rc ok, orph clean
 elb-classic-healthcheck-removal	2026-12-12T02:00:25Z	PASS	105	verify.sh	rc ok, orph clean
-elb-classic-policy-detach	2026-12-22T16:21:34Z	PASS	556	verify.sh	rc 0, 0 orphans; HEAD 7828766b58, us-east-1 (PR #8909)
+elb-classic-policy-detach	2026-12-22T20:05:19Z	PASS	652	verify.sh	rc ok, orph clean; #8906 phase 1c
 elbv2-same-name-replacement	2026-12-03T10:42:06Z	PASS	76	verify.sh	rc ok, destroy 0 errors, orph clean (#7627 b2, us-east-1)
 emr-cluster	2026-12-17T16:07:50Z	PASS	2418	verify.sh	rc ok, orph clean, phases 3f/3g
 emr-instance-configs	2026-12-18T23:13:12Z	PASS	1959	verify.sh	rc ok, orph clean

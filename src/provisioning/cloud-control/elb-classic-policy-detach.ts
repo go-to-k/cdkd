@@ -8,6 +8,11 @@ import {
   continueAfterDeadline,
   throwIfDeadlineExpired,
 } from '../../deployment/resource-deadline.js';
+import {
+  type ClassicElbAttachments,
+  notePreWriteAttachments,
+  takePreWriteAttachments,
+} from './elb-classic-pre-write.js';
 
 /**
  * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
@@ -15,11 +20,7 @@ import {
  */
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
-export interface ClassicElbAttachments {
-  backend: Map<string, string[]>;
-  listener: Map<string, string[]>;
-  stickiness?: Set<string>;
-}
+export type { ClassicElbAttachments };
 
 const STICKINESS_TYPES = new Set(['LBCookieStickinessPolicyType', 'AppCookieStickinessPolicyType']);
 
@@ -32,11 +33,11 @@ export interface ClassicElbDetach {
 
 type Bag = Record<string, unknown>;
 
-function isObject(value: unknown): value is Bag {
+export function isObject(value: unknown): value is Bag {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function arrayOf(value: unknown): unknown[] {
+export function arrayOf(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
@@ -46,7 +47,7 @@ export function portKey(value: unknown): string | undefined {
   return undefined;
 }
 
-function policyName(policy: unknown): string | undefined {
+export function policyName(policy: unknown): string | undefined {
   if (!isObject(policy)) return undefined;
   const name = policy['PolicyName'];
   return typeof name === 'string' && name !== '' ? name : undefined;
@@ -82,7 +83,7 @@ function declaredPolicies(properties: Bag): Map<string, Bag> {
   return out;
 }
 
-function managedNames(properties: Bag): Set<string> {
+export function managedNames(properties: Bag): Set<string> {
   const names = new Set<string>(declaredPolicies(properties).keys());
   for (const key of ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy']) {
     for (const policy of arrayOf(properties[key])) {
@@ -105,7 +106,7 @@ function addTo(map: Map<string, Set<string>>, port: string, name: string): void 
   set.add(name);
 }
 
-function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
+export function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   for (const entry of arrayOf(desired['Listeners'])) {
     if (!isObject(entry)) continue;
@@ -118,7 +119,7 @@ function listenerPolicyNames(desired: Bag): Map<string, Set<string>> {
   return out;
 }
 
-function desiredAttachments(desired: Bag): {
+export function desiredAttachments(desired: Bag): {
   backend: Map<string, Set<string>>;
   listener: Map<string, Set<string>>;
 } {
@@ -145,7 +146,7 @@ function desiredAttachments(desired: Bag): {
   return { backend, listener };
 }
 
-const STICKINESS_ATTRIBUTE: Record<string, [key: string, type: string]> = {
+export const STICKINESS_ATTRIBUTE: Record<string, [key: string, type: string]> = {
   LBCookieStickinessPolicy: ['CookieExpirationPeriod', 'LBCookieStickinessPolicyType'],
   AppCookieStickinessPolicy: ['CookieName', 'AppCookieStickinessPolicyType'],
 };
@@ -263,7 +264,8 @@ export function holdsDesiredAttachments(
   desired: Bag,
   live: ClassicElbAttachments,
   previous: Bag | readonly Bag[] = {},
-  previousReadBack = false
+  previousReadBack = false,
+  attachedPorts?: ReadonlyMap<string, ReadonlySet<string>>
 ): boolean {
   const want = desiredAttachments(desired);
   const managed = new Set<string>([
@@ -271,13 +273,21 @@ export function holdsDesiredAttachments(
     ...managedNames(desired),
     ...[...want.listener.values()].flatMap((names) => [...names]),
   ]);
-  const same = (wanted: Map<string, Set<string>>, held: Map<string, string[]>): boolean =>
+  const same = (
+    wanted: Map<string, Set<string>>,
+    held: Map<string, string[]>,
+    ports?: ReadonlyMap<string, ReadonlySet<string>>
+  ): boolean =>
     [...new Set([...wanted.keys(), ...held.keys()])].every((port) => {
-      const have = new Set((held.get(port) ?? []).filter((name) => managed.has(name)));
+      const have = new Set(
+        (held.get(port) ?? []).filter(
+          (name) => managed.has(name) || (ports?.get(name)?.has(port) ?? false)
+        )
+      );
       const need = wanted.get(port) ?? new Set<string>();
       return have.size === need.size && [...need].every((name) => have.has(name));
     });
-  return same(want.backend, live.backend) && same(want.listener, live.listener);
+  return same(want.backend, live.backend) && same(want.listener, live.listener, attachedPorts);
 }
 
 /** What {@link holdsDesiredAttachments} confirmed for `desired`, as one comparable string. */
@@ -309,17 +319,56 @@ function changedPolicies(before: Map<string, Bag>, after: Map<string, Bag>): Set
   return changed;
 }
 
-/** Never matches on a drift revert: the read model lists no stickiness policies under `Policies`. */
+/** Side-only stickiness names AWS holds with another definition: an out-of-band twin, not the update's. */
+function sideOnlyTwins(
+  previous: Bag,
+  desired: Bag,
+  live: ClassicElbAttachments,
+  sides: readonly Bag[] | undefined
+): Set<string> {
+  const known = new Set([...managedNames(previous), ...managedNames(desired)]);
+  const out = new Set<string>();
+  for (const side of sides ?? []) {
+    for (const [name, policy] of declaredPolicies(side)) {
+      if (known.has(name) || !STICKINESS_TYPES.has(String(policy['PolicyType']))) continue;
+      if (live.stickinessDefinitions?.get(name) !== spellingOf(policy)) out.add(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * Never matches on a drift revert: the read model lists no stickiness policies under `Policies`, so a
+ * read-back previous side takes them from the template-sourced sides.
+ */
 export function stickinessPoliciesToDelete(
   previous: Bag,
   desired: Bag,
   live: ClassicElbAttachments,
-  options: { desiredFromAwsReadback?: boolean | undefined } = {}
+  options: {
+    desiredFromAwsReadback?: boolean | undefined;
+    previousPoliciesReadBack?: readonly Bag[] | undefined;
+  } = {}
 ): string[] {
   if (options.desiredFromAwsReadback === true) return [];
   const before = declaredPolicies(previous);
   const after = declaredPolicies(desired);
   const changed = changedPolicies(before, after);
+  for (const side of options.previousPoliciesReadBack ?? []) {
+    for (const [name, policy] of declaredPolicies(side)) {
+      const kept = after.get(name);
+      if (kept !== undefined) {
+        // A failed update may have applied its own definition of a kept name: re-create it.
+        if (definitionOf(kept) === definitionOf(policy)) continue;
+        changed.add(name);
+        if (!before.has(name)) before.set(name, kept);
+        continue;
+      }
+      if (before.has(name) || live.stickinessDefinitions?.get(name) !== spellingOf(policy))
+        continue;
+      before.set(name, policy);
+    }
+  }
   const stillNamed = managedNames(desired);
   const out: string[] = [];
   for (const [name, policy] of before) {
@@ -364,13 +413,17 @@ export function planClassicElbDetaches(
   options: {
     desiredFromAwsReadback?: boolean | undefined;
     previousPoliciesReadBack?: readonly Bag[] | undefined;
+    attachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
   } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
-  const managed = new Set([
-    ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
-    ...managedNames(desired),
-  ]);
+  const twins = sideOnlyTwins(previous, desired, live, options.previousPoliciesReadBack);
+  const managed = new Set(
+    [
+      ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
+      ...managedNames(desired),
+    ].filter((name) => !twins.has(name))
+  );
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
   const recreated = recreatedPolicies(previous, desired, {
@@ -388,8 +441,11 @@ export function planClassicElbDetaches(
       const drop: string[] = [];
       for (const name of attached) {
         const listed = kind === 'listener' && (named.get(port)?.has(name) ?? false);
+        const owned =
+          managed.has(name) ||
+          (kind === 'listener' && (options.attachedPorts?.get(name)?.has(port) ?? false));
         const dropped =
-          managed.has(name) &&
+          owned &&
           (deleted.has(name) ||
             (!listed &&
               !(kind === 'listener' && listenersRecreated) &&
@@ -661,13 +717,29 @@ export async function buildClassicElbPolicyClient(
         if (port !== undefined) listener.set(port, [...(entry.PolicyNames ?? [])]);
       }
       const stickiness = new Set<string>();
-      for (const entry of [
-        ...(description.Policies?.LBCookieStickinessPolicies ?? []),
-        ...(description.Policies?.AppCookieStickinessPolicies ?? []),
-      ]) {
-        if (entry.PolicyName !== undefined) stickiness.add(entry.PolicyName);
-      }
-      return { backend, listener, stickiness };
+      const stickinessDefinitions = new Map<string, string>();
+      const note = (
+        name: string | undefined,
+        type: string,
+        attribute: string,
+        value: string | number | undefined
+      ) => {
+        if (name === undefined) return;
+        stickiness.add(name);
+        const attributes = value === undefined ? [] : [{ Name: attribute, Value: `${value}` }];
+        stickinessDefinitions.set(name, spellingOf({ PolicyType: type, Attributes: attributes }));
+      };
+      for (const entry of description.Policies?.LBCookieStickinessPolicies ?? [])
+        note(
+          entry.PolicyName,
+          'LBCookieStickinessPolicyType',
+          'CookieExpirationPeriod',
+          entry.CookieExpirationPeriod
+        );
+      for (const entry of description.Policies?.AppCookieStickinessPolicies ?? [])
+        note(entry.PolicyName, 'AppCookieStickinessPolicyType', 'CookieName', entry.CookieName);
+      const policies = new Set([...stickiness, ...(description.Policies?.OtherPolicies ?? [])]);
+      return { backend, listener, stickiness, stickinessDefinitions, policies };
     },
     async setBackend(name, port, policyNames) {
       await client.send(
@@ -730,6 +802,10 @@ export interface ClassicElbDetachInput {
   desiredFromAwsReadback?: boolean | undefined;
   /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
   previousPoliciesReadBack?: readonly Bag[] | undefined;
+  /** Listener ports, by policy, a failed update attached a policy it did not create to. */
+  classicElbAttachedPorts?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  /** A revert: it reads the forward update's pre-write attachments, never records its own. */
+  replaying?: boolean | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
@@ -756,6 +832,9 @@ export async function prepareClassicElbUpdate(
 ): Promise<ClassicElbUpdateFinish | undefined> {
   const { logicalId, physicalId, resourceType, properties, previousProperties, log } = input;
   if (resourceType !== CLASSIC_ELB_RESOURCE_TYPE) return undefined;
+  // A forward update's rollback must never read an earlier update's pre-write read.
+  if (input.replaying !== true)
+    takePreWriteAttachments(await provider.cloudControlClient.config.region(), physicalId);
   const { patch, live: liveModel } = input;
   const purpose =
     'keep the live Classic ELB policies the handler would delete in the patch (go-to-k/cdkd#8138)';
@@ -787,7 +866,14 @@ export async function prepareClassicElbUpdate(
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     await liveModel.readRequired(purpose);
   }
-  if (!touchesPolicies(previousProperties, properties)) {
+  const sides = (input.previousPoliciesReadBack ?? []).map((side) => ({
+    ...previousProperties,
+    ...side,
+  }));
+  if (
+    (input.classicElbAttachedPorts?.size ?? 0) === 0 &&
+    ![previousProperties, ...sides].some((side) => touchesPolicies(side, properties))
+  ) {
     await keepLive(false);
     return undefined;
   }
@@ -832,11 +918,16 @@ export async function prepareClassicElbUpdate(
   try {
     const live = await client.describe(physicalId);
     if (live === undefined) return finish;
+    if (input.replaying !== true)
+      notePreWriteAttachments(await provider.cloudControlClient.config.region(), physicalId, live);
     const options = {
       desiredFromAwsReadback: input.desiredFromAwsReadback,
       previousPoliciesReadBack: input.previousPoliciesReadBack,
     };
-    finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
+    finish.plan = planClassicElbDetaches(previousProperties, properties, live, {
+      ...options,
+      attachedPorts: input.classicElbAttachedPorts,
+    });
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
     // Check the deadline only before the first write: stopping between detaches would leave them
     // off with nothing re-attaching.

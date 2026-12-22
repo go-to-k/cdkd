@@ -62,9 +62,25 @@ export async function create(
   await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
   const mask = maskerOrIdentity(context?.maskSecrets);
   const idLog = new IdScrubLog(this.logger, mask, holdsSecretDerivedLeaf(properties, mask));
-  return inIdLogScope(idLog, () =>
-    this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
-  );
+  const send = (): Promise<ResourceCreateResult> =>
+    inIdLogScope(idLog, () =>
+      this.createInIdLogScope(logicalId, resourceType, properties, idLog, mask)
+    );
+  return withCreateSideSteps(this, logicalId, resourceType, properties, send);
+}
+
+/** What CloudFormation's create also does, around a create or the resume of an interrupted one. */
+export async function withCreateSideSteps(
+  provider: CloudControlProvider,
+  logicalId: string,
+  resourceType: string,
+  properties: Record<string, unknown>,
+  create: () => Promise<ResourceCreateResult>,
+  resumed = false
+): Promise<ResourceCreateResult> {
+  if (resourceType !== 'AWS::EC2::SecurityGroupEgress') return create();
+  const { createSeparateEgressRule } = await import('./sg-default-egress.js');
+  return createSeparateEgressRule(provider, logicalId, properties, create, resumed);
 }
 
 export async function createInIdLogScope(

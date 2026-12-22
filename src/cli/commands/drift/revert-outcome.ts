@@ -49,6 +49,7 @@ import {
 } from '../../../provisioning/cloud-control/read-masked-members.js';
 import type { RevertTally, RevertDriftedOutcomeArgs } from './revert.js';
 import { applyRevertUpdate } from './revert-apply.js';
+import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { pairRewrittenKeys } from './revert-pair-baseline.js';
 import { buildReadCurrentStateContext } from './compare.js';
 import { notComparedManagedPolicyArns } from './not-compared-policies.js';
@@ -179,6 +180,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
   };
   let desiredProperties: Record<string, unknown>;
   let pairRewritten: Record<string, unknown> = {};
+  let replacedDefaultEgress: Record<string, unknown> = {};
   let resolvedDeclared: Record<string, unknown>;
   try {
     desiredProperties = await resolveStateSecretExpressions(
@@ -344,6 +346,16 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       grantKeys
     );
     desiredProperties = noBoundary.desired;
+    const healed = withoutReplacedDefaultEgress(
+      outcome.resourceType,
+      stateResource.physicalId,
+      stateResource.observedProperties ?? {},
+      stateResource.properties,
+      siblingContext
+    );
+    if (healed !== (stateResource.observedProperties ?? healed)) {
+      replacedDefaultEgress = { SecurityGroupEgress: healed['SecurityGroupEgress'] };
+    }
     desiredProperties = siblingOwnedRevertDesired(
       outcome.resourceType,
       stateResource.physicalId,
@@ -591,7 +603,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       revertBaseline,
       newProperties,
       routedThroughCloudControl: provisionedBy === 'cc-api',
-      pairRewritten,
+      pairRewritten: { ...replacedDefaultEgress, ...pairRewritten },
       nestedWithheld,
       ...(provisionedBy !== 'cc-api' &&
         args.writeOnlyResend.length > 0 && {

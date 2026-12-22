@@ -118,15 +118,6 @@ export async function revokeDefaultEgress(
   }
 }
 
-export async function revokeDefaultEgressFirstDeclared(
-  this: EC2Provider,
-  groupId: string
-): Promise<void> {
-  await this.revokeDefaultEgress(groupId, 'ipv4');
-  await this.revokeDefaultEgress(groupId, 'ipv6');
-}
-
 export const securityGroupDefaultEgressMethods = {
   revokeDefaultEgress,
-  revokeDefaultEgressFirstDeclared,
 };
