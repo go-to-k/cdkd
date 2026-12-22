@@ -11,6 +11,7 @@ import {
 } from '../../../src/provisioning/cloud-control/elb-classic-policy-detach.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { unsettledAfterUpdateWithItems } from '../../../src/deployment/unsettled-convergence.js';
+import { recordedUnsettledValues } from '../../../src/state/unsettled-properties.js';
 
 const TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -271,7 +272,12 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
   it('does not confirm while a policy only the failed update added is live', async () => {
     const added = { PolicyName: 'added', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
     const run = input({
-      previous: { ...desired, Policies: [...desired.Policies, added] },
+      previous: { ...desired, Policies: readModel.Policies },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: [...desired.Policies, added] },
+      },
       read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, added] }),
       attachmentsHeld: async () => true,
     });
@@ -283,10 +289,56 @@ describe('a Classic ELB Policies revert is confirmed against its read model and 
     const run = input({
       desired: withoutPolicies,
       previous: desired,
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: desired.Policies },
+      },
       read: async () => structuredClone(readModel),
       attachmentsHeld: async () => true,
     });
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
+  });
+
+  it('a removal re-send names no policy cdkd never managed', async () => {
+    const { Policies: _p, ...withoutPolicies } = desired;
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const run = input({
+      desired: withoutPolicies,
+      previous: desired,
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: { Policies: desired.Policies },
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, oob] }),
+      attachmentsHeld: async () => true,
+    });
+    await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb/);
+    const sent = vi.mocked(run.resend).mock.calls.map(([previous]) =>
+      ((previous?.['Policies'] ?? []) as { PolicyName: string }[]).map((p) => p.PolicyName)
+    );
+    expect(sent.length).toBeGreaterThan(0);
+    for (const names of sent) expect(names).not.toContain('oob');
+  });
+
+  it('a record without Policies (recordedUnsettledValues gives nothing) manages no read-back policy', async () => {
+    const oob = { PolicyName: 'oob', PolicyType: 'ProxyProtocolPolicyType', Attributes: PP.Attributes };
+    const recorded = recordedUnsettledValues({ Listeners: desired.Listeners }, new Set(['Policies']), undefined);
+    expect(recorded).toBeUndefined();
+    const run = input({
+      previous: { ...desired, Policies: [...readModel.Policies, oob] },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies']),
+        unsettledRecordedValues: recorded,
+        unsettledForwardValues: { Policies: desired.Policies },
+      },
+      read: async () => ({ ...structuredClone(readModel), Policies: [...readModel.Policies, oob] }),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(run);
+    expect(run.resend).not.toHaveBeenCalled();
   });
 
   it('reads the attachments on every poll, another name off or not', async () => {

@@ -265,7 +265,10 @@ export async function confirmLateApplyRevert(
           result = await input.resend(
             removals.size === 0
               ? previous
-              : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+              : withManagedClassicElbPolicies(
+                  withRemovalsToResend(previous ?? input.previous, removals, off, live),
+                  elbPolicies('Policies') ? previouslyManaged : undefined
+                )
           );
           lastSend = now();
           attachmentsProven = false;
@@ -431,12 +434,26 @@ function classicElbPreviousSides(
 ): Record<string, unknown>[] {
   const base: Record<string, unknown> = { ...(previous ?? {}) };
   const recorded = context?.unsettledRecordedValues;
-  // An unsettled previous `Policies` is the read-back; the record says what cdkd sent.
-  if (recorded !== undefined && context?.unsettledProperties?.has('Policies') === true) {
-    delete base['Policies'];
-  }
+  // An unsettled previous `Policies` is the read-back; only the record says what cdkd sent.
+  if (context?.unsettledProperties?.has('Policies') === true) delete base['Policies'];
   const sides = [{ ...base, ...(recorded ?? {}) }];
   if (context?.unsettledForwardValues !== undefined)
     sides.push({ ...context.unsettledForwardValues });
   return sides;
+}
+
+/** A re-send's previous `Policies` taken from AWS, less what cdkd never managed (kept by the update). */
+function withManagedClassicElbPolicies(
+  previous: Record<string, unknown>,
+  managed: ReadonlySet<string> | undefined
+): Record<string, unknown> {
+  const policies = previous['Policies'];
+  if (managed === undefined || !Array.isArray(policies)) return previous;
+  return {
+    ...previous,
+    Policies: policies.filter((entry: unknown) => {
+      const name = (entry as { PolicyName?: unknown } | null)?.PolicyName;
+      return typeof name === 'string' && managed.has(name);
+    }),
+  };
 }
