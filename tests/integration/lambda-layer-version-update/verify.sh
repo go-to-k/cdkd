@@ -63,7 +63,14 @@ cleanup() {
       --query '{Objects: [Versions, DeleteMarkers][][].{Key: Key, VersionId: VersionId}, Quiet: `true`}' \
       > "${REF_TMP}/delete.json" 2>/dev/null
     if [ "$(jq '.Objects | length' "${REF_TMP}/delete.json" 2>/dev/null)" != "0" ]; then
-      aws s3api delete-objects --bucket "${REF_BUCKET}" --delete "file://${REF_TMP}/delete.json" >/dev/null 2>&1
+      if ! REF_DEL_OUT="$(aws s3api delete-objects --bucket "${REF_BUCKET}" --output json \
+        --delete "file://${REF_TMP}/delete.json" 2>&1)"; then
+        echo "WARN: delete-objects failed on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2
+      else
+        case "${REF_DEL_OUT}" in
+          *'"Errors"'*) echo "WARN: delete-objects reported per-object errors on ${REF_BUCKET}: ${REF_DEL_OUT}" >&2 ;;
+        esac
+      fi
     fi
     aws s3api delete-bucket --bucket "${REF_BUCKET}" --region "${REGION}" >/dev/null 2>&1
   fi

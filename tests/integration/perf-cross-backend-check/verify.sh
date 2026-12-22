@@ -75,7 +75,7 @@ build_ref() { # usage: build_ref <ref> <dir>
 }
 
 sweep_seeds() {
-  local i payload
+  local i payload out
   case "${SEED_BASE:-}" in
     cdkd-perf-[0-9]*-[0-9]*) ;;
     *)
@@ -88,7 +88,13 @@ sweep_seeds() {
     payload="${payload}{\"Key\":\"${SEED_BASE}-${i}/x\"},"
   done
   payload="${payload%,}],\"Quiet\":true}"
-  aws s3api delete-objects --bucket "${STATE_BUCKET}" --delete "${payload}" >/dev/null
+  out="$(aws s3api delete-objects --bucket "${STATE_BUCKET}" --output json --delete "${payload}")"
+  case "${out}" in
+    *'"Errors"'*)
+      echo "FAIL: seed sweep reported per-object errors on ${STATE_BUCKET}: ${out}" >&2
+      return 1
+      ;;
+  esac
 }
 
 seed_prefixes() {

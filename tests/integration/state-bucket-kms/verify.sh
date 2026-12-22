@@ -63,12 +63,13 @@ KEY_ALIAS="alias/${STACK}-${RUN_ID}"
 KEY_ARN=""
 ALIAS_CREATED=0
 
-# Every version and delete marker, then the bucket. Best-effort: runs from
-# cleanup too. The bucket name is checked against this run's own prefix first
-# so an empty variable can never widen the sweep.
+# Every version and delete marker, then the bucket. Runs from cleanup too and
+# returns 1 on any failure, including a delete-objects answer that lists
+# per-object Errors (HTTP 200). The bucket name is checked against this run's
+# own prefix first so an empty variable can never widen the sweep.
 empty_and_delete_bucket() { (
   set +eu
-  local b="$1" objs
+  local b="$1" objs out rc=0
   case "${b}" in
     cdkd-kms-it-?*) ;;
     *) echo "[verify] WARN: teardown sweep refused for bucket '${b}'" >&2; return 0 ;;
@@ -77,13 +78,25 @@ empty_and_delete_bucket() { (
   for field in Versions DeleteMarkers; do
     while :; do
       objs="$(aws s3api list-object-versions --bucket "${b}" --max-keys 500 \
-        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)"
+        --query "${field}[0:500].{Key:Key,VersionId:VersionId}" --output json)" || { rc=1; break; }
       if [ -z "${objs}" ] || [ "${objs}" = "null" ] || [ "${objs}" = "[]" ]; then break; fi
-      aws s3api delete-objects --bucket "${b}" \
-        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" >/dev/null || break
+      if ! out="$(aws s3api delete-objects --bucket "${b}" --output json \
+        --delete "{\"Objects\": ${objs}, \"Quiet\": true}" 2>&1)"; then
+        echo "[verify] WARN: delete-objects failed on ${b}: ${out}" >&2
+        rc=1
+        break
+      fi
+      case "${out}" in
+        *'"Errors"'*)
+          echo "[verify] WARN: delete-objects reported per-object errors on ${b}: ${out}" >&2
+          rc=1
+          break
+          ;;
+      esac
     done
   done
-  aws s3api delete-bucket --bucket "${b}"
+  aws s3api delete-bucket --bucket "${b}" || rc=1
+  return "${rc}"
 ) }
 
 cleanup() {
