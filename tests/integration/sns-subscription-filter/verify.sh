@@ -295,11 +295,11 @@ if [ "${RC}" -ne 2 ]; then
   echo "FAIL: (b) cdkd rollback exited ${RC}; expected 2 (D left in place, warned)" >&2
   exit 1
 fi
-assert_policy_cleared C "${OVERLAP_QUEUE_C_URL}" "(b) after cdkd rollback (the failed create's document)"
+assert_policy_held_steadily C "${OVERLAP_QUEUE_C_URL}" "(b) after cdkd rollback (put back to the record's policy)" OverlapOwn
 assert_policy_held_steadily D "${OVERLAP_QUEUE_D_URL}" "(b) after cdkd rollback (the outside write)" OutsideWriter
 assert_gone "(b) the journal ${JOURNAL_KEY} still exists after cdkd rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
-echo "    OK: (b) the rollback cleared C and left the outside write on D"
+echo "    OK: (b) the rollback put the record's policy back on C and left the outside write on D"
 
 echo "==> Phase 1d: rewrite C through the OverlapOwn record (overlapownv2)"
 CDKD_TEST_UPDATE=overlapown,overlapownv2 node "${LOCAL_DIST}" deploy "${STACK}" \
