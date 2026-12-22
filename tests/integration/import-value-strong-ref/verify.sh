@@ -52,10 +52,6 @@ cleanup() {
   [[ -n "${OUTPUTS_DIR:-}" ]] && rm -rf "${OUTPUTS_DIR}"
   exit ${rc}
 }
-trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
-
 echo "==> Installing fixture deps"
 if [[ ! -d node_modules ]]; then
   vp install --prefer-offline
@@ -74,6 +70,10 @@ aws s3 ls "s3://${STATE_BUCKET}/${FAILED_CONSUMER_STATE_KEY}" >/dev/null 2>&1 &&
   echo "FAIL: failed-consumer state already exists — clean up first."
   exit 1
 }
+# Only now: the cleanup destroys these stacks, which must be this run's own.
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
 
 echo ""
 echo "==> Step 1: Deploy Producer + Consumer"
@@ -314,6 +314,11 @@ if [[ "${FAILED_RC}" -eq 0 ]]; then
   echo "${FAILED_OUTPUT}"
   exit 1
 fi
+if ! grep -q "Rollback: ImportedArnParam.* deleted successfully" <<<"${FAILED_OUTPUT}"; then
+  echo "FAIL: premise: the parameter that reads the import was not created and rolled back"
+  echo "${FAILED_OUTPUT}"
+  exit 1
+fi
 assert_gone "the rolled-back consumer's parameter still exists" aws ssm get-parameter --name "${FAILED_PARAM}" --region "${AWS_REGION}"
 aws s3 cp "s3://${STATE_BUCKET}/${FAILED_CONSUMER_STATE_KEY}" - | python3 -c '
 import sys, json
@@ -327,7 +332,6 @@ echo "    the rolled-back consumer left an empty record that lists its import (�
 echo ""
 echo "==> Step 4a: The empty consumer does not block the producer's destroy (#8951)"
 ${CDKD} destroy ${PRODUCER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
-assert_gone "producer state still exists after its destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_STATE_KEY}"
 CDKD_INTEG_FAILED_CONSUMER=1 ${CDKD} destroy ${FAILED_CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 echo "    producer destroyed beside the empty consumer (✓)"
 

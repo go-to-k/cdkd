@@ -1,7 +1,6 @@
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import type { ActiveImportConsumer } from '../utils/error-handler.js';
 import { consumerHoldsNothing, type EmptyConsumerReader } from './empty-consumer-record.js';
-import type { S3StateBackend } from './s3-state-backend.js';
 
 /**
  * Never trust the persistent exports index: a stale one can miss a consumer and let a destroy
@@ -10,10 +9,7 @@ import type { S3StateBackend } from './s3-state-backend.js';
 export async function scanActiveConsumers(
   producerStack: string,
   producerRegion: string,
-  ctx: {
-    stateBackend: Pick<S3StateBackend, 'listStacks'> & EmptyConsumerReader;
-    baseRegion: string;
-  },
+  ctx: { stateBackend: EmptyConsumerReader; baseRegion: string },
   onUnreadable?: (stackName: string, region: string) => void
 ): Promise<ActiveImportConsumer[]> {
   const refs = await ctx.stateBackend.listStacks();

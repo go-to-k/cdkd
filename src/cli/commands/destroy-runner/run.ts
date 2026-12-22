@@ -326,6 +326,8 @@ function preflightScanContext(
       listStacks: () => Promise.resolve([...listed]),
       getState: (stackName, region, options) => backend.getState(stackName, region, options),
       loadRollbackJournal: (stackName, region) => backend.loadRollbackJournal(stackName, region),
+      loadCreateTokenLedger: (stackName, region) =>
+        backend.loadCreateTokenLedger(stackName, region),
       lockUnderPrefix: (prefix, stackName, region) =>
         backend.lockUnderPrefix(prefix, stackName, region),
       prefix: backend.prefix,
