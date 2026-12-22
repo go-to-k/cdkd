@@ -11,6 +11,11 @@ describe('showsDesired and the aws: tags AWS keeps', () => {
     expect(showsDesired([own], [own, { Key: 'stale', Value: 'x' }, system])).toBe(false);
   });
 
+  it('does not take a tag filter for a tag', () => {
+    const filter = { Key: 'aws:cloudformation:stack-name', Value: 'old', Type: 'KEY_AND_VALUE' };
+    expect(showsDesired([{ ...filter, Key: 'a' }], [{ ...filter, Key: 'a' }, filter])).toBe(false);
+  });
+
   it('does not take an S3 object entry for a tag', () => {
     const document = (Key: string) => ({ BucketName: 'b', Key });
     expect(showsDesired([document('a')], [document('a'), document('aws:old')])).toBe(false);
