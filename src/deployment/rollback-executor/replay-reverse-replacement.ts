@@ -318,10 +318,12 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
     getStackRecords()?.ccCreateKeys?.confirmGone(op.logicalId, prev);
-    // go-to-k/cdkd#8842: its entry names nothing now; the re-create's id may differ.
-    const gone = { ...prev, resourceType: oldType };
-    const settled = { logicalId: op.logicalId, supersededAt: 0, state: gone };
-    s.movedIdCleanups?.onSupersededSettled?.(settled);
+    // go-to-k/cdkd#8842: its entry names nothing now (the re-create's id may differ), and is
+    // saved now: a re-create AWS refuses reaches no save of its own.
+    const state = { ...prev, resourceType: oldType };
+    s.movedIdCleanups?.onSupersededSettled?.({ logicalId: op.logicalId, supersededAt: 0, state });
+    if (deferredDeleteStillPending(ctx.supersededResources, prev, oldType))
+      await s.afterOp?.(op.logicalId);
     // go-to-k/cdkd#6713: the deploy sent this delete, so it is what took it.
     unconfirmedFoundGone = op.oldResourceMaySurvive === 'unconfirmed';
     logger.info(

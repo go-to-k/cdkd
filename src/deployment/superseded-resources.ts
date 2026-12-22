@@ -397,17 +397,20 @@ export function recordsToReplay(
  * state must leave the old field out (`withoutSuperseded`), or an empty
  * answer keeps what the rollback took back.
  *
- * MUTATES `base` (go-to-k/cdkd#8842): such an entry leaves it for good
- * ({@link dropHeldSuperseded}), since every later save of the same run starts
- * from `base` again.
+ * MUTATES `base` and `pending` (go-to-k/cdkd#8842): such an entry leaves both
+ * for good ({@link dropHeldSuperseded}), since every later save of the same run
+ * starts from them again.
  */
 export function supersededAfterRollback(
   base: Pick<StackState, 'supersededResources'>,
   pending: Pick<StackState, 'supersededResources'>,
   resources: Record<string, ResourceState>
 ): Pick<StackState, 'supersededResources'> {
-  const added = Array.isArray(pending.supersededResources) ? pending.supersededResources : [];
   dropHeldSuperseded(base, resources);
+  // Its own recordings too: an older segment can take back the very name a
+  // newer one's failed delete recorded.
+  dropHeldSuperseded(pending, resources);
+  const added = Array.isArray(pending.supersededResources) ? pending.supersededResources : [];
   const own = ownNotPending(base, added);
   const all = [...own, ...added];
   return all.length > 0 ? { supersededResources: all } : {};

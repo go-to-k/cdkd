@@ -238,7 +238,7 @@ the model changed so that an invariant that held on main no longer does.
 | `deadline-retry/D` | `MaxRetries = 3`, the deadline firing at any step outside a backoff it left room for, `Fix = TRUE`, `SharedFinal = TRUE` (main) | TypeOK, NoAttemptAfterTimeout, NoEarlyGiveUp, NoGuardLeftStripped | holds (CI) — #8836 fixed |
 | `deadline-retry/D-prefix` | as D with `Fix = FALSE` (main before #8836: the loop retries after the deadline fired) | NoAttemptAfterTimeout | **violated: #8836**, pre-fix witness |
 | `deadline-retry/D-unshared-final` | as D with `SharedFinal = FALSE` (#8836's first cut: the loop stopped on the deadline while the compensation's final-attempt answer read the budget alone) | NoGuardLeftStripped | **violated**, first-cut witness |
-| `superseded-entries/E` | 3 kept renames, old copies deleted by hand at any point before the rollback, a stopped run at any segment, another owner taking any free name; a re-created copy gets its own name back (`Fix = TRUE`, `RecordFailed = TRUE`, main) | TypeOK, NoStaleSuperseded, NoForeignDelete, EveryCopyTracked | holds (CI) — #8842 fixed |
+| `superseded-entries/E` | 3 kept renames to any free name, an earlier copy's included, old copies deleted by hand at any point before the rollback, a stopped run at any segment, another owner taking any free name; a re-created copy gets its own name back (`Fix = TRUE`, `RecordFailed = TRUE`, main) | TypeOK, NoStaleSuperseded, NoForeignDelete, EveryCopyTracked | holds (CI) — #8842 fixed |
 | `superseded-entries/E-minted` | as E with `Minted = TRUE`: AWS mints a new id for a re-created copy | as E | holds (CI) |
 | `superseded-entries/E-prefix` | as E with `Fix = FALSE` (main before #8842: an entry is only hidden while a record holds its id) | NoForeignDelete | **violated: #8842**, pre-fix witness |
 | `superseded-entries/E-unrecorded` | as E with `RecordFailed = FALSE` (the entries dropped, a failed delete of the newer copy after a re-create not recorded) | EveryCopyTracked | **violated**, first-cut witness |
@@ -369,7 +369,7 @@ tests and the check in `tla-models`, adding about 10 s.
 The first run corrected the model, not the code. CdkdJournal's `SaveState`
 wrote every op's record in one step (`st' = mem`). The per-resource save
 snapshots the records when it starts and lands later (`saveChain`,
-execute.ts:248-268), so an op that completed after the snapshot waits for the
+execute.ts:244-264), so an op that completed after the snapshot waits for the
 next save. `SaveState` now writes the ops completed up to some op `k` (each
 op carries its completion index `n`). The configs' verdicts are unchanged.
 

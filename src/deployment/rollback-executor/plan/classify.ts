@@ -178,6 +178,24 @@ function recreatedNewCopy(
 }
 
 /**
+ * go-to-k/cdkd#8842: a rolled-back CREATE's op, naming the id a newer journal
+ * segment's replay re-created its copy under ({@link recreatedNewCopy}): read
+ * by the journaled id, the resource would be left in AWS as a later attempt's.
+ */
+export function withRecreatedId(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>,
+  moves: ReplayMoves
+): CompletedOperation {
+  const current = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  return op.changeType === 'CREATE' && current && recreatedNewCopy(op, current, moves)
+    ? { ...op, physicalId: current.physicalId }
+    : op;
+}
+
+/**
  * True when the op recorded a replacement: the old physical id differs from the
  * new one, OR the resource's `Type` changed (issue #2668). The second arm is
  * not redundant — two types' physical-id namespaces can overlap (a log group

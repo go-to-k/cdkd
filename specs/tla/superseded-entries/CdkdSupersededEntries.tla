@@ -11,9 +11,12 @@
    entry came back once the next segment moved the record on and deleted that
    copy; the next deploy then deleted whatever had taken the name.
 
-   Scope: one resource, renamed by every deploy. The re-adopt deletes the newer
-   copy BEFORE it moves the record, so its failure changes nothing here and is
-   not modelled; the re-create deletes it after, and may fail.
+   Scope: one resource, renamed by every deploy to any name free in AWS, one an
+   earlier copy had included. The re-adopt deletes the newer copy BEFORE it
+   moves the record, so its failure changes nothing here and is not modelled;
+   the re-create deletes it after, and may fail. Copies cdkd leaves untracked on
+   purpose (`UpdateReplacePolicy: Retain`, a type `canRecordSuperseded` refuses)
+   and a first deploy's CREATE (the property twin has it) are left out.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/superseded-resources.ts
@@ -25,7 +28,8 @@
      src/deployment/nested-child-journal.ts
      src/cli/commands/rollback/replay.ts
    Code map:
-     Fail        a `--no-rollback` deploy replaces the resource, then fails.
+     Fail        a `--no-rollback` deploy replaces the resource, then fails; its
+                 start drops the entry of a copy the record holds.
      HandDelete  an old copy is deleted outside cdkd.
      Readopt     the replay takes a live old copy back; the save drops its entry
                  (`dropHeldSuperseded` through `supersededAfterRollback`).
@@ -37,13 +41,13 @@
      Deploy      the next deploy deletes every entry it loads.
    Fix = FALSE is main before #8842. RecordFailed = FALSE is a first cut: the
    entries are dropped, and a failed delete of the newer copy records nothing. *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys
 
-VARIABLES phase, k, rec, base, live, other, foreignDeleted
+VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted
 
-vars == <<phase, k, rec, base, live, other, foreignDeleted>>
+vars == <<phase, k, olds, rec, base, live, other, foreignDeleted>>
 
 Names == 1..(Deploys + 1)
 \* The id AWS mints when segment i's old copy is re-created.
@@ -56,6 +60,7 @@ Saved == base \ {rec}
 TypeOK ==
   /\ phase \in {"forward", "rollback", "undone", "deployed"}
   /\ k \in 0..Deploys
+  /\ olds \in Seq(Names)
   /\ rec \in Ids
   /\ base \subseteq Ids
   /\ live \subseteq Ids
@@ -65,6 +70,7 @@ TypeOK ==
 Init ==
   /\ phase = "forward"
   /\ k = 0
+  /\ olds = << >>
   /\ rec = 1
   /\ base = {}
   /\ live = {1}
@@ -75,39 +81,44 @@ Fail ==
   /\ phase = "forward"
   /\ k < Deploys
   /\ k' = k + 1
-  /\ rec' = rec + 1
-  /\ base' = base \cup {rec}
-  /\ live' = live \cup {rec + 1}
+  /\ olds' = Append(olds, rec)
+  /\ \E new \in Names \ live :
+       /\ rec' = new
+       /\ live' = live \cup {new}
+  /\ base' = Saved \cup {rec}
   /\ UNCHANGED <<phase, other, foreignDeleted>>
 
 HandDelete ==
   /\ phase = "forward"
   /\ \E i \in live \ {rec} : live' = live \ {i}
-  /\ UNCHANGED <<phase, k, rec, base, other, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted>>
 
 Start ==
   /\ phase = "forward"
   /\ k > 0
   /\ phase' = "rollback"
-  /\ UNCHANGED <<k, rec, base, live, other, foreignDeleted>>
+  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted>>
+
+\* The old copy segment k's replacement recorded.
+Old == olds[k]
 
 Popped == IF k = 1 THEN "undone" ELSE "rollback"
 
 Readopt ==
   /\ phase = "rollback"
-  /\ k \in live
-  /\ rec' = k
+  /\ Old \in live
+  /\ rec' = Old
   /\ live' = live \ {rec}
-  /\ base' = IF Fix THEN base \ {k} ELSE base
+  /\ base' = IF Fix THEN base \ {Old} ELSE base
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<other, foreignDeleted>>
+  /\ UNCHANGED <<olds, other, foreignDeleted>>
 
 Recreate ==
   /\ phase = "rollback"
-  /\ k \notin live
-  /\ LET new == IF Minted THEN Fresh(k) ELSE k
-         kept == IF Fix THEN base \ {k} ELSE base
+  /\ Old \notin live
+  /\ LET new == IF Minted THEN Fresh(k) ELSE Old
+         kept == IF Fix THEN base \ {Old} ELSE base
      IN /\ rec' = new
         /\ \/ /\ live' = (live \ {rec}) \cup {new}
               /\ base' = kept
@@ -115,17 +126,17 @@ Recreate ==
               /\ base' = IF Fix /\ RecordFailed THEN kept \cup {rec} ELSE kept
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<other, foreignDeleted>>
+  /\ UNCHANGED <<olds, other, foreignDeleted>>
 
 Rerun ==
   /\ phase = "rollback"
   /\ base' = Saved
-  /\ UNCHANGED <<phase, k, rec, live, other, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, live, other, foreignDeleted>>
 
 Take ==
   /\ phase = "undone"
   /\ \E i \in Names \ live : other' = other \cup {i}
-  /\ UNCHANGED <<phase, k, rec, base, live, foreignDeleted>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, live, foreignDeleted>>
 
 Deploy ==
   /\ phase = "undone"
@@ -133,7 +144,7 @@ Deploy ==
   /\ live' = live \ Saved
   /\ base' = {}
   /\ phase' = "deployed"
-  /\ UNCHANGED <<k, rec, other>>
+  /\ UNCHANGED <<k, olds, rec, other>>
 
 Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Deploy
 

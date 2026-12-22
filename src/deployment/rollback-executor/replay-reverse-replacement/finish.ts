@@ -28,6 +28,7 @@ import {
   maskedRollbackEventError,
   retainedSurvivorId,
 } from '../messages.js';
+import { readDeferralIdentity } from '../replaced-survivor.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -351,10 +352,22 @@ export async function finishReverseReplacement(
     op.provisionedBy
   );
   const supersededPolicy = current.updateReplacePolicy;
+  const deletesNew = !retained && !deletedNewFirst && !adoptedLiveNewResource;
+  // go-to-k/cdkd#8842: the generation of a name another owner could take
+  // later (an S3 bucket's), as the deploy's deferral records it (#6668).
+  const identity = deletesNew
+    ? await readDeferralIdentity(
+        ctx.providerRegistry,
+        op.resourceType,
+        current.physicalId,
+        ctx.region
+      )
+    : undefined;
   const superseded: SupersededResourceRecord = {
     logicalId: op.logicalId,
     supersededAt: Date.now(),
     state: current,
+    ...(identity !== undefined && { identity }),
     ...((supersededPolicy === 'Delete' ||
       supersededPolicy === 'Snapshot' ||
       supersededPolicy === 'RetainExceptOnCreate') && { updateReplacePolicy: supersededPolicy }),
@@ -365,14 +378,12 @@ export async function finishReverseReplacement(
   // Only what a later run can delete with the context this one has
   // (`canRecordSuperseded`); a principal's delete reads no inline-policy
   // claim, so a role qualifies. Anything else keeps the in-memory deferral.
-  const recordSuperseded = deferral?.onSuperseded !== undefined && canRecordSuperseded(current, {});
-  if (recordSuperseded) deferral?.onSuperseded?.(superseded);
-  // go-to-k/cdkd#8842: a delete sent right away, and failed, is recorded then.
-  const recordFailedDelete =
-    !recordSuperseded && canRecordSuperseded(current, {})
-      ? s.movedIdCleanups?.onSuperseded
-      : undefined;
-  const tracked = recordSuperseded || recordFailedDelete !== undefined;
+  // A delete sent right away is recorded too (go-to-k/cdkd#8842): one that
+  // fails, or a run killed before it, leaves the copy for the next deploy.
+  const hooks = deferral ?? s.movedIdCleanups;
+  const recordSuperseded =
+    deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
+  if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
@@ -496,7 +507,7 @@ export async function finishReverseReplacement(
               `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
               // go-to-k/cdkd#7635: cdkd's own constant clause.
               `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
-              (tracked
+              (recordSuperseded
                 ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
                 : `Delete it manually — it is no longer tracked in state.`)
           )
@@ -521,14 +532,10 @@ export async function finishReverseReplacement(
           `The replacement's new ${op.resourceType} (${displayPhysicalId(current.resourceType, current.physicalId)}) could not be ` +
           `deleted after the old resource was re-created: ` +
           `${survivorFailure}${survivorFailure.endsWith('.') ? '' : '.'} ` +
-          (tracked
+          (recordSuperseded
             ? `It is live and still billing; ${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
             : `It is live, still billing, and no longer tracked by cdkd — delete it yourself.`);
         result.warnings++;
-        if (recordFailedDelete !== undefined) {
-          recordFailedDelete(superseded);
-          await afterOp?.(op.logicalId);
-        }
       }
     }
     // Issue #4037: the re-created id is the OLD name's spelling, which the
@@ -614,6 +621,12 @@ export async function finishReverseReplacement(
       ),
     });
   };
+  /** The new copy is gone, or a record holds it: its entry goes, with a save. */
+  const settle = async (): Promise<void> => {
+    if (!recordSuperseded) return;
+    hooks?.onSupersededSettled?.(superseded);
+    await afterOp?.(op.logicalId);
+  };
   if (deferral !== undefined) {
     logger.info(
       safeMsg`  Rollback: old ${safe(op.logicalId)} re-created first; the new resource ` +
@@ -675,10 +688,7 @@ export async function finishReverseReplacement(
         }
         // Gone, or held by a record: the entry goes, with a save. A delete that
         // failed keeps it, so the next deploy retries it (#5111).
-        if (recordSuperseded && gone) {
-          deferral.onSupersededSettled?.(superseded);
-          await afterOp?.(op.logicalId);
-        }
+        if (gone) await settle();
       },
       recordSuperseded ? keep : undefined
     );
@@ -705,5 +715,5 @@ export async function finishReverseReplacement(
     );
     return;
   }
-  await finish();
+  if (await finish()) await settle();
 }

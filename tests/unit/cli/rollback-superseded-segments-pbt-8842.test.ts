@@ -5,15 +5,17 @@
  * name since, another stack's resource included.
  *
  * Generated: one to four stacked failed deploys, each giving up to three
- * resources a new name (create-first, the old copy's delete deferred), of a
- * type whose id is its name or one AWS mints. Old copies may be deleted by
- * hand before the rollback, and deletes may fail for a while, which stops the
- * command partway and re-runs it from the record it SAVED. Every entry point
+ * resources another name (create-first, the old copy's delete deferred), one
+ * an earlier copy had included, of a type whose id is its name or one AWS
+ * mints. The first deploy may be the stack's first, creating them. Old copies
+ * may be deleted by hand before the rollback, and AWS may refuse deletes and
+ * creates for a while, which stops the command partway and re-runs it from the
+ * record it SAVED. Every entry point
  * that saves such a list runs: `cdkd rollback`, a nested child's revert, and
  * the automatic rollback of the newest deploy. The oracle reads only the fake
  * AWS and the saved record.
  *
- * Property twin of `NoStaleSuperseded` in `specs/tla/segments`.
+ * Property twin of `NoStaleSuperseded` in `specs/tla/superseded-entries`.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
@@ -32,6 +34,7 @@ vi.mock('../../../src/provisioning/provider-registry.js', () => ({
     getProviderFor: () => ({ provider: holder.provider, provisionedBy: 'sdk' }),
     setCustomResourceResponseBucket: vi.fn(),
   })),
+  isCustomResource: () => false,
 }));
 vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
   startRunRecorder: () => ({ record: vi.fn(), finalize: vi.fn().mockResolvedValue(undefined) }),
@@ -49,18 +52,26 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 });
 
 import { rewriteResourceReferences } from '../../../src/analyzer/orphan-rewriter.js';
-import { withoutHeld } from '../../../src/cli/commands/import/stack-state.js';
+import { TemplateParser } from '../../../src/analyzer/template-parser.js';
+import { buildStackState } from '../../../src/cli/commands/import/stack-state.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { performRollback, type RollbackDeps } from '../../../src/deployment/deploy-engine/rollback.js';
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
-import { supersededAfterRollback } from '../../../src/deployment/superseded-resources.js';
+import {
+  addSuperseded,
+  dropHeldSuperseded,
+  supersededAfterRollback,
+} from '../../../src/deployment/superseded-resources.js';
+import { removeMovedRecords } from '../../../src/state/logical-id-rename.js';
+import { popRollbackJournalSegment } from '../../../src/state/s3-state-backend/rollback-journal.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8842);
-const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 80);
+const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 300);
 const REGION = 'us-east-1';
 /** Its id is its name. */
 const NAMED = 'AWS::SSM::Parameter';
@@ -68,43 +79,61 @@ const NAMED = 'AWS::SSM::Parameter';
 const MINTED = 'AWS::SNS::Subscription';
 
 interface Plan {
-  /** Per resource: its type and, per deploy, whether that deploy renames it. */
-  resources: Array<{ minted: boolean; renames: boolean[] }>;
+  /** Whether the first deploy creates the stack, and fails. */
+  initial: boolean;
+  /** Per resource: its type and the name (by number) each deploy gives it. */
+  resources: Array<{ minted: boolean; names: number[] }>;
   /** Old copies deleted by hand before the rollback, by position. */
   goneByHand: number[];
   /** How many deletes AWS refuses before it takes them again. */
   refusals: number;
+  /** How many re-creates AWS refuses before it takes them again. */
+  createRefusals: number;
 }
 
 const planOf = (segments: number): fc.Arbitrary<Plan> =>
   fc.record({
+    initial: fc.boolean(),
     resources: fc.array(
       fc.record({
         minted: fc.boolean(),
-        renames: fc.array(fc.boolean(), { minLength: segments, maxLength: segments }),
+        names: fc.array(fc.nat({ max: 3 }), { minLength: segments, maxLength: segments }),
       }),
       { minLength: 1, maxLength: 3 }
     ),
     goneByHand: fc.array(fc.nat({ max: 8 }), { maxLength: 2 }),
     refusals: fc.nat({ max: 2 }),
+    createRefusals: fc.nat({ max: 2 }),
   });
 const anyPlan = fc.integer({ min: 1, max: 4 }).chain(planOf);
 
 interface World {
   live: Map<string, Record<string, unknown>>;
+  /** The ids AWS answered as gone, minus those created again since. */
+  seenGone: Set<string>;
   state: StackState;
-  segments: Array<{ runId: string; operations: CompletedOperation[] }>;
+  segments: Array<{ runId: string; initialDeploy: boolean; operations: CompletedOperation[] }>;
 }
 
 /** The failed deploys of `plan`, run against a fake AWS `holder.provider` serves. */
 function forward(plan: Plan): World {
   const live = new Map<string, Record<string, unknown>>();
   let minted = 0;
-  let refusals = plan.refusals;
+  let { refusals, createRefusals } = plan;
+  const seenGone = new Set<string>();
+  const refused = (type: string, id: string, code: string): ProvisioningError =>
+    new ProvisioningError(
+      `test: ${code}`,
+      type,
+      id,
+      undefined,
+      Object.assign(new Error('refused for now'), { name: code, $metadata: { httpStatusCode: 400 } })
+    );
   const put = (type: string, properties: Record<string, unknown>): string => {
     const id = type === MINTED ? `minted-${++minted}` : String(properties['Name']);
     if (live.has(id)) throw new Error(`test: ${id} is taken`);
     live.set(id, properties);
+    seenGone.delete(id);
     return id;
   };
   const record = (type: string, name: string): ResourceState => {
@@ -119,26 +148,40 @@ function forward(plan: Plan): World {
     };
   };
   const resources: Record<string, ResourceState> = {};
-  plan.resources.forEach((r, i) => {
-    resources[`R${i}`] = record(r.minted ? MINTED : NAMED, `r${i}-v0`);
-  });
-  const superseded: SupersededResourceRecord[] = [];
-  const segments = (plan.resources[0]?.renames ?? []).map((_, deploy) => {
+  const host: Pick<StackState, 'supersededResources'> = {};
+  const typeOf = (r: Plan['resources'][number]): string => (r.minted ? MINTED : NAMED);
+  if (!plan.initial) {
+    plan.resources.forEach((r, i) => {
+      resources[`R${i}`] = record(typeOf(r), `r${i}-v0`);
+    });
+  }
+  const segments = (plan.resources[0]?.names ?? []).map((_, deploy) => {
+    dropHeldSuperseded(host, resources);
     const operations: CompletedOperation[] = [];
     plan.resources.forEach((r, i) => {
-      if (!r.renames[deploy]) return;
       const logicalId = `R${i}`;
-      const old = resources[logicalId]!;
-      const next = record(old.resourceType, `r${i}-v${deploy + 1}`);
-      superseded.push({ logicalId, supersededAt: deploy + 1, state: old });
+      const name = `r${i}-v${r.names[deploy]}`;
+      const old = resources[logicalId];
+      if (old?.properties['Name'] === name) return;
+      // A name an old copy still holds is free only once that copy is gone.
+      if (!r.minted) live.delete(name);
+      const next = record(typeOf(r), name);
       resources[logicalId] = next;
-      operations.push({
+      const base = {
         logicalId,
-        changeType: 'UPDATE',
-        resourceType: old.resourceType,
+        resourceType: next.resourceType,
         provisionedBy: 'sdk',
         physicalId: next.physicalId,
         properties: next.properties,
+      };
+      if (old === undefined) {
+        operations.push({ ...base, changeType: 'CREATE' } as CompletedOperation);
+        return;
+      }
+      addSuperseded(host, { logicalId, supersededAt: deploy + 1, state: old });
+      operations.push({
+        ...base,
+        changeType: 'UPDATE',
         previousState: old,
         previousResourceType: old.resourceType,
         wasReplaced: true,
@@ -147,31 +190,41 @@ function forward(plan: Plan): World {
         oldResourceMaySurvive: 'deferred',
       } as CompletedOperation);
     });
-    return { runId: `run-${deploy}`, operations };
+    return { runId: `run-${deploy}`, initialDeploy: plan.initial && deploy === 0, operations };
   });
+  const superseded = host.supersededResources ?? [];
+  const held = new Set(Object.values(resources).map((r) => r.physicalId));
   for (const at of plan.goneByHand) {
-    const entry = superseded[at];
-    if (entry !== undefined) live.delete(entry.state.physicalId);
+    const id = superseded[at]?.state.physicalId;
+    if (id !== undefined && !held.has(id)) live.delete(id);
   }
   holder.provider = {
-    create: async (_id: string, type: string, properties: Record<string, unknown>) => ({
-      physicalId: put(type, properties),
-      attributes: {},
-    }),
+    create: async (id: string, type: string, properties: Record<string, unknown>) => {
+      if (createRefusals > 0) {
+        createRefusals--;
+        throw refused(type, id, 'AccessDeniedException');
+      }
+      return { physicalId: put(type, properties), attributes: {} };
+    },
     update: async () => {
       throw new Error('test: no in-place update expected');
     },
-    delete: async (_id: string, physicalId: string) => {
+    delete: async (id: string, physicalId: string, type: string) => {
       if (refusals > 0) {
         refusals--;
-        throw Object.assign(new Error('test: refused for now'), { name: 'ConflictException' });
+        throw refused(type, id, 'ConflictException');
       }
       live.delete(physicalId);
     },
-    readCurrentState: async (physicalId: string) => live.get(physicalId) ?? RESOURCE_NOT_FOUND,
+    readCurrentState: async (physicalId: string) => {
+      const found = live.get(physicalId);
+      if (found === undefined) seenGone.add(physicalId);
+      return found ?? RESOURCE_NOT_FOUND;
+    },
   };
   return {
     live,
+    seenGone,
     state: {
       version: 10,
       stackName: 'S',
@@ -194,7 +247,8 @@ function expectNoStaleEntry(world: World, saved: StackState): void {
   expect([...held, ...entries].sort(), 'every live copy is tracked').toEqual([...world.live.keys()].sort());
 }
 
-const originalNames = (plan: Plan): string[] => plan.resources.map((_, i) => `r${i}-v0`);
+const originalNames = (plan: Plan): string[] =>
+  plan.initial ? [] : plan.resources.map((_, i) => `r${i}-v0`);
 const recordedNames = (state: StackState): unknown[] =>
   Object.keys(state.resources)
     .sort()
@@ -217,10 +271,19 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             ...s,
             timestamp: 1,
             reason: 'no-rollback-failure',
-            initialDeploy: false,
           })),
         };
         let saved = structuredClone(world.state);
+        let deleted = false;
+        const untracked: string[] = [];
+        const journalStore = {
+          loadRollbackJournal: async () => journal,
+          deleteRollbackJournal: async () => {
+            journal.segments.length = 0;
+          },
+          putRawObject: async () => undefined,
+          getRollbackJournalKey: () => 'k',
+        };
         setupMock.mockImplementation(async () => ({
           stateBackend: {
             listTopLevelPrefixes: async () => [],
@@ -229,7 +292,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             listStacks: async () => [{ stackName: 'S', region: REGION }],
             listRawKeys: async () => [],
             getState: async (name: string) =>
-              name === 'S' ? { state: structuredClone(saved), etag: 'e' } : null,
+              name === 'S' && !deleted ? { state: structuredClone(saved), etag: 'e' } : null,
             loadRollbackJournal: async () =>
               journal.segments.length === 0 ? null : structuredClone(journal),
             purgeRollbackJournalVersions: async () => undefined,
@@ -237,14 +300,20 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             warmConnections: async () => undefined,
             saveState: async (_s: string, _r: string, body: StackState) => {
               saved = structuredClone(body);
+              // A run killed right after any save leaves no live copy untracked.
+              const names = new Set([
+                ...Object.values(saved.resources).map((r) => r.physicalId),
+                ...(saved.supersededResources ?? []).map((e) => e.state.physicalId),
+              ]);
+              untracked.push(...[...world.live.keys()].filter((id) => !names.has(id)));
               return 'e';
             },
-            popRollbackJournalSegment: async () => {
-              journal.segments.pop();
-              return journal.segments.length;
-            },
+            popRollbackJournalSegment: (stack: string, region: string, moves?: never) =>
+              popRollbackJournalSegment.call(journalStore as never, stack, region, moves),
             setRollbackJournalFailedOperations: async () => undefined,
-            deleteState: async () => undefined,
+            deleteState: async () => {
+              deleted = true;
+            },
             loadCreateTokenLedger: async () => null,
             deleteRollbackJournal: async () => {
               journal.segments.length = 0;
@@ -264,34 +333,47 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           exportIndexStore: {},
           dispose: () => undefined,
         }));
-        for (let run = 0; run < 8 && journal.segments.length > 0; run++) {
+        for (let run = 0; run < 10 && journal.segments.length > 0; run++) {
           await rollbackCommand('S', { statePrefix: 'cdkd', verbose: false, force: true } as never).catch(
             () => undefined
           );
           // An op that stopped keeps its entries' copies live, so the
           // invariant holds after a partial run too.
-          if (journal.segments.length < world.segments.length) {
-            const entries = saved.supersededResources ?? [];
+          const entries = saved.supersededResources ?? [];
+          if (!deleted) {
+            const gone = entries.filter((e) => world.seenGone.has(e.state.physicalId));
+            expect(gone, 'entries this rollback read as gone').toEqual([]);
+          }
+          if (!deleted && journal.segments.length < world.segments.length) {
             const held = new Set(Object.values(saved.resources).map((r) => r.physicalId));
             expect(entries.filter((e) => held.has(e.state.physicalId))).toEqual([]);
           }
         }
         expect(journal.segments).toEqual([]);
+        expect(untracked, 'live copies a save left out').toEqual([]);
+        // A deleted record tracks nothing, so nothing may be left in AWS.
+        if (deleted) expect([...world.live.keys()], 'live under a deleted record').toEqual([]);
         expect(recordedNames(saved)).toEqual(originalNames(plan));
         expectNoStaleEntry(world, saved);
       }),
       { seed: SEED, numRuns: NUM_RUNS }
     );
-  });
+  }, 120_000);
 
   it("a nested child's revert over several segments of one run", async () => {
     await fc.assert(
       fc.asyncProperty(anyPlan, async (plan) => {
-        // Several replacing segments of one run are replayed without the moves
-        // `cdkd rollback` keeps (#7746), so a middle copy that has to be
-        // re-created under another id is not this property's subject.
-        const several = (plan.resources[0]?.renames.length ?? 0) > 1;
-        const world = forward({ ...plan, refusals: 0, ...(several && { goneByHand: [] }) });
+        // Segments of one run are replayed without the moves `cdkd rollback`
+        // keeps (#7746), so a middle copy of a minted id that has to be
+        // re-created is not this property's subject.
+        const moved =
+          (plan.resources[0]?.names.length ?? 0) > 1 && plan.resources.some((r) => r.minted);
+        const world = forward({
+          ...plan,
+          refusals: 0,
+          createRefusals: 0,
+          ...(moved && { goneByHand: [] }),
+        });
         let saved = structuredClone(world.state);
         const stateBackend = {
           getState: async () => ({ state: structuredClone(world.state), etag: 'e' }),
@@ -336,12 +418,12 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       }),
       { seed: SEED, numRuns: NUM_RUNS }
     );
-  });
+  }, 120_000);
 
   it('the automatic rollback of the newest deploy, over what earlier ones left', async () => {
     await fc.assert(
       fc.asyncProperty(anyPlan, async (plan) => {
-        const world = forward({ ...plan, refusals: 0 });
+        const world = forward({ ...plan, createRefusals: 0 });
         const current = structuredClone(world.state);
         const resources = structuredClone(world.state.resources);
         const newest = world.segments.at(-1)!;
@@ -360,7 +442,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           userInterrupted: () => false,
         } as unknown as RollbackDeps;
         const result = await performRollback(deps, newest.operations, resources, 'S', current);
-        expect(result.failures).toBe(0);
+        // A refused re-adopt keeps the journal; the re-run is the first property.
+        if (result.failures > 0) return;
         const saved: StackState = {
           ...current,
           resources,
@@ -372,17 +455,97 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         };
         // Copies deleted by hand under an OLDER deploy's entry were never read
         // by this rollback, so only what it undid is judged.
-        const undone = new Set(newest.operations.map((op) => op.previousState!.physicalId));
+        const undone = new Set(
+          newest.operations.flatMap((op) => [op.physicalId, op.previousState?.physicalId])
+        );
         const stale = saved
           .supersededResources!.map((e) => e.state.physicalId)
-          .filter((id) => undone.has(id));
+          .filter((id) => undone.has(id) && !world.live.has(id));
         expect(stale).toEqual([]);
+        const tracked = new Set([
+          ...Object.values(resources).map((r) => r.physicalId),
+          ...saved.supersededResources!.map((e) => e.state.physicalId),
+        ]);
+        expect([...world.live.keys()].filter((id) => !tracked.has(id)), 'untracked').toEqual([]);
+        const held = new Set(Object.values(resources).map((r) => r.physicalId));
+        expect(saved.supersededResources!.filter((e) => held.has(e.state.physicalId))).toEqual([]);
       }),
       { seed: SEED, numRuns: NUM_RUNS }
     );
+  }, 120_000);
+
+  it("records a bucket whose delete failed with its generation, so another owner's is told apart", async () => {
+    const BUCKET = 'AWS::S3::Bucket';
+    const bucket = (physicalId: string): ResourceState => ({
+      physicalId,
+      resourceType: BUCKET,
+      properties: { BucketName: physicalId },
+      attributes: {},
+      dependencies: [],
+      provisionedBy: 'sdk',
+    });
+    const provider = {
+      create: async () => ({ physicalId: 'old', attributes: {} }),
+      delete: async (id: string) => {
+        throw new ProvisioningError(
+          'test: not empty',
+          BUCKET,
+          id,
+          undefined,
+          Object.assign(new Error('not empty'), { name: 'BucketNotEmpty' })
+        );
+      },
+      readCurrentState: async () => RESOURCE_NOT_FOUND,
+      replacedSurvivorIdentity: async (id: string) =>
+        id === 'new' ? { kind: 'owned', identity: 'generation-1' } : { kind: 'gone' },
+    };
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
+    const state = { resources: { B: bucket('new') } } as unknown as StackState;
+    const result = await performRollback(
+      {
+        options: { skipFinalSnapshot: true },
+        logger,
+        providerRegistry: {
+          getProvider: () => provider,
+          getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+        },
+        stackRegion: REGION,
+        recordEvent: () => undefined,
+        recordedImports: () => [],
+        recordedOutputReads: () => [],
+        crossStackReadKeyNormalizer: () => (name: string) => name,
+        secretsRun: () => new SecretsRunState(),
+        resumedCreates: () => new Map(),
+        userInterrupted: () => false,
+      } as unknown as RollbackDeps,
+      [
+        {
+          logicalId: 'B',
+          changeType: 'UPDATE',
+          resourceType: BUCKET,
+          provisionedBy: 'sdk',
+          physicalId: 'new',
+          properties: { BucketName: 'new' },
+          previousState: bucket('old'),
+          previousResourceType: BUCKET,
+          wasReplaced: true,
+          oldResourceRetained: false,
+          oldDeletedBeforeCreate: false,
+        } as CompletedOperation,
+      ],
+      state.resources,
+      'S',
+      state
+    );
+    expect(result.superseded).toEqual([
+      expect.objectContaining({
+        identity: 'generation-1',
+        state: expect.objectContaining({ physicalId: 'new' }),
+      }),
+    ]);
   });
 
-  it('cdkd import and cdkd orphan drop the entry of a copy a record holds, and no other', async () => {
+  it('cdkd import, orphan and refactor drop the entry of a copy a record holds, and no other', async () => {
     const rec = (physicalId: string): ResourceState => ({
       physicalId,
       resourceType: NAMED,
@@ -410,9 +573,20 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     const orphaned = await rewriteResourceReferences(state, ['X'], {} as never, { force: true });
     expect(Object.keys(orphaned.state.resources)).toEqual(['R']);
     expect(ids(orphaned.state)).toEqual(['a']);
-    // An import that re-points X, or takes `a` back, likewise.
-    expect(ids(withoutHeld(state, { R: rec('c'), X: rec('z') }))).toEqual(['a']);
-    expect(ids(withoutHeld(state, { R: rec('a'), X: rec('z') }))).toEqual([]);
+    // An import that re-points X likewise.
+    const imported = buildStackState(
+      'S',
+      REGION,
+      [{ logicalId: 'X', resourceType: NAMED, outcome: 'imported', physicalId: 'z' }],
+      new TemplateParser(),
+      { Resources: { R: { Type: NAMED }, X: { Type: NAMED } } },
+      state,
+      true
+    );
+    expect(imported.resources['X']?.physicalId).toBe('z');
+    expect(ids(imported)).toEqual(['a']);
+    // `cdkd refactor` moving X to another stack likewise.
+    expect(ids(removeMovedRecords(state, [{ from: 'X', to: 'Y' }]))).toEqual(['a']);
     expect(ids(state)).toEqual(['a', 'b']);
   });
 });

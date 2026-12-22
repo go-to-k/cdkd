@@ -194,6 +194,12 @@ for suffix in a b; do assert_copies_live "${suffix}" "kept old copies"; done
 
 echo "==> Phase 3: one rollback over both"
 aws sns unsubscribe --region "${REGION}" --subscription-arn "${FIRST_SUBSCRIPTION}"
+for i in $(seq 1 12); do
+  gone_probe aws sns get-subscription-attributes --region "${REGION}" \
+    --subscription-arn "${FIRST_SUBSCRIPTION}" && break
+  [ "${i}" != "12" ] || { echo "FAIL: premise: the unsubscribed subscription still answers" >&2; exit 1; }
+  sleep 5
+done
 CDKD_TEST_SUFFIX=a run_cdkd rollback "${STACK}" --yes
 expect_rc 0 "cdkd rollback"
 assert_copies_live a "after the rollback"
@@ -203,8 +209,8 @@ RESTORED_SUBSCRIPTION="$(recorded_id Subscription)"
 [ "${RESTORED_SUBSCRIPTION}" != "${FIRST_SUBSCRIPTION}" ] \
   || { echo "FAIL: premise: the subscription deleted by hand was not re-created" >&2; exit 1; }
 aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${RESTORED_SUBSCRIPTION}" >/dev/null
-[ -z "$(superseded_logical_ids)" ] \
-  || { echo "FAIL: state still lists old copies to delete: $(superseded_logical_ids)" >&2; exit 1; }
+LEFT="$(superseded_logical_ids)"
+[ -z "${LEFT}" ] || { echo "FAIL: state still lists old copies to delete: ${LEFT}" >&2; exit 1; }
 
 echo "==> Phase 4: another owner takes the b names"
 # SQS refuses a deleted queue's name for 60 seconds.
@@ -236,6 +242,7 @@ assert_copies_gone a "after the destroy"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 delete_named_copies
+assert_copies_gone b "after deleting the other owner's resources"
 
 trap - EXIT INT TERM
 rm -f "${LOG}"

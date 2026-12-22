@@ -1,5 +1,4 @@
 import {
-  holdsSupersededResources,
   recordsToReplay,
   supersededAfterRollback,
   supersededResourcesOf,
@@ -932,7 +931,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         oldestInitialDeploy &&
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
-        !holdsSupersededResources(baseState)
+        supersededAfterRollback(baseState, supersededHost, stateResources).supersededResources ===
+          undefined
     );
 
     // 10. Exit codes.

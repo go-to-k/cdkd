@@ -2,6 +2,7 @@ import { subTarget } from '../utils/sub-target.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { stackInstanceIdCarriedFrom, type ResourceState, type StackState } from '../types/state.js';
 import { defineOwnKey, hasOwnKey, hasPlainPrototype } from '../utils/own-keys.js';
+import { dropHeldSuperseded } from '../deployment/superseded-resources.js';
 import { retiredNameGenerationsAfter, withNameGenerationReached } from './name-generation.js';
 
 /**
@@ -301,11 +302,15 @@ export function removeMovedRecords(state: StackState, moves: readonly LogicalIdM
     }
     defineOwnKey(resources, logicalId, withoutDependencies(record, leavingIds));
   }
-  const { skippedOutputs: _dropped, ...rest } = state;
+  // go-to-k/cdkd#8842: an old copy a leaving record holds again leaves with it;
+  // its entry would make this stack's next deploy delete the destination's.
+  const carried = { ...state };
+  dropHeldSuperseded(carried, state.resources);
+  const { skippedOutputs: _dropped, ...rest } = carried;
   void _dropped;
   return {
     ...rest,
-    ...stackInstanceIdCarriedFrom(state),
+    ...stackInstanceIdCarriedFrom(carried),
     resources,
     ...retiredNameGenerationsAfter(state, leaving),
     ...(Array.isArray(state.orphans) && {

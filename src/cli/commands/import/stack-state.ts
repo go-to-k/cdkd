@@ -632,7 +632,7 @@ export function buildStackState(
     // State schema v13: the stack's lifetime id travels with its record; a
     // record built from nothing gets the one its caller resolves before the
     // save (`stackInstanceIdForFirstWrite`).
-    ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState, resources)) : {}),
+    ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState)) : {}),
     // The cross-stack reads travel too (go-to-k/cdkd#6400): `state.imports` is
     // what the destroy-time strong-reference scan refuses a producer destroy
     // on, and a resource this import keeps or re-imports still makes the reads
@@ -728,15 +728,13 @@ export function importedNameGenerationFields(
 
 /**
  * go-to-k/cdkd#8842: `state` without the superseded entries whose copy one of
- * its records held, or one of the imported `resources` holds: the import
- * decides what becomes of such a copy, so no later deploy may delete it.
+ * its records holds: the import may point that record elsewhere, and no later
+ * deploy may delete the copy then. An entry an IMPORTED record holds is left to
+ * the next writer: that record's properties are not resolved yet, so they
+ * cannot tell two resources of one id apart.
  */
-export function withoutHeld(
-  state: StackState,
-  resources: Record<string, ResourceState>
-): StackState {
+export function withoutHeld(state: StackState): StackState {
   const carried = { ...state };
   dropHeldSuperseded(carried, state.resources ?? {});
-  dropHeldSuperseded(carried, resources);
   return carried;
 }

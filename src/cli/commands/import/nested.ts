@@ -613,10 +613,7 @@ export async function importNestedStackChildrenRecursive(args: {
         // The id checked above, with the lifetime's retired name generations
         // and the superseded resources still to delete (#5111): a rebuild
         // from nothing would drop them, leaving live resources unrecorded.
-        Object.assign(
-          childStackState,
-          stackInstanceIdCarriedFrom(withoutHeld(childPrior.state, childStackState.resources))
-        );
+        Object.assign(childStackState, stackInstanceIdCarriedFrom(withoutHeld(childPrior.state)));
         // And its cross-stack reads (go-to-k/cdkd#6400), as the root's
         // `buildStackState` carries them: the resolve below unions this run's
         // onto them, so a child resource whose resolve fails keeps its row.
