@@ -1,5 +1,9 @@
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import {
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
   nestedUnsetVerdictsFor,
   PROVIDER_CLEARED_PROPERTIES,
   type NestedUnsetVerdict,
@@ -95,7 +99,9 @@ function keepDeclared(desired: unknown, live: unknown, declared: unknown): unkno
     if (!Array.isArray(live) || !Array.isArray(declared)) return desired;
     const names = declared.map((item) => memberOf(item, 'Destination'));
     // An unresolved or masked name can be any live one.
-    const unresolved = names.some((n) => typeof n !== 'string' || /\{\{resolve:|\*\*\*/.test(n));
+    const unresolved = names.some(
+      (n) => typeof n !== 'string' || mentionsDynamicReference(n) || mentionsMask(n)
+    );
     const missing = live.filter((item) => {
       const name = memberOf(item, 'Destination');
       return (
