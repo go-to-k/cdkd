@@ -627,8 +627,8 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(sent()).toHaveLength(1);
   });
 
-  it('takes READY from the call over an older read, without a wait', async () => {
-    use(PROVIDER, { Name: 'n', Status: 'FAILED' });
+  it.each(['FAILED', 'UPDATING'])('takes READY from the call over an older %s, without a wait', async (Status) => {
+    use(PROVIDER, { Name: 'n', Status });
     answered = 'READY';
     const sleep = vi.spyOn(provider, 'sleep');
     const done = await update(bag('n', key('two')), bag('n', key('one')));
