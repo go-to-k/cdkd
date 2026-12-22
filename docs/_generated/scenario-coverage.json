@@ -4004,6 +4004,11 @@
       "scenarios": []
     },
     {
+      "name": "ses-receipt-rule-head",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "sg-circular-dependency",
       "annotated": true,
       "scenarios": [
@@ -5589,6 +5594,7 @@
     "servicecatalog-provisioned-product-tags",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
+    "ses-receipt-rule-head",
     "sg-ingress-secret-source",
     "sg-ingress-source-replacement",
     "sg-rule-description-update",

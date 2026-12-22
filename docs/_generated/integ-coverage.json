@@ -13397,6 +13397,7 @@
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "servicecatalog-product-stack",
+        "ses-receipt-rule-head",
         "sg-ingress-source-replacement",
         "sns-inline-subscription",
         "sns-sqs-event",
@@ -13901,6 +13902,9 @@
           "l1"
         ],
         "servicecatalog-product-stack": [
+          "l1"
+        ],
+        "ses-receipt-rule-head": [
           "l1"
         ],
         "sg-ingress-source-replacement": [
