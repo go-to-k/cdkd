@@ -710,7 +710,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       this.logger.debug(
         `MicroVM image ${imageArn} state: ${state} (attempt ${attempt}/${this.maxPollAttempts})`
       );
-      await abortableSleep(sleep, this.pollIntervalMs, signal);
+      await abortableSleep(deadlineSleep, this.pollIntervalMs, signal);
     }
 
     // Names `--resource-timeout`, so the logical id and the ARN are shown only
@@ -746,7 +746,7 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
       this.logger.debug(
         `MicroVM image ${imageArn} state: ${resp.state} (delete attempt ${attempt}/${this.maxPollAttempts})`
       );
-      await sleep(this.pollIntervalMs);
+      await deadlineSleep(this.pollIntervalMs);
     }
 
     throw new Error(
@@ -875,10 +875,6 @@ interface GetImageResult {
   latestFailedImageVersion?: string | undefined;
   createdAt?: Date | undefined;
   updatedAt?: Date | undefined;
-}
-
-function sleep(ms: number): Promise<void> {
-  return deadlineSleep(ms);
 }
 
 /**

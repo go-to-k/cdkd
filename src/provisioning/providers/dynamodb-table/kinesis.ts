@@ -10,8 +10,8 @@ import { describeAwsFailure, describeAwsStatusReason } from '../../../utils/aws-
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
-  deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
@@ -240,9 +240,7 @@ export async function waitForKinesisDisableSettled(
       if (!pending) return;
       last = pending.DestinationStatus ?? 'unknown';
       if (poll === KINESIS_DISABLE_SETTLE_POLLS) break;
-      await deadlineSleep(
-        Math.max(0, Math.min(KINESIS_DISABLE_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(KINESIS_DISABLE_SETTLE_POLL_MS);
     }
   } finally {
     watch.dispose();
@@ -356,10 +354,9 @@ export async function waitForKinesisDestinationSettled(
     maskSecrets(`Kinesis streaming destination on ${tableName} settling`)
   );
   let last: KinesisDataStreamDestination | undefined;
-  const sleep = (): Promise<void> =>
-    deadlineSleep(
-      Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-    );
+  const sleep = async (): Promise<void> => {
+    await sleepWithinDeadline(KINESIS_DESTINATION_SETTLE_POLL_MS);
+  };
   try {
     for (let poll = 1; poll <= maxPolls; poll++) {
       if (watch.isInterrupted()) throw watch.onInterrupted();

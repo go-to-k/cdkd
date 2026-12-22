@@ -105,7 +105,6 @@ export class S3BucketPolicyProvider implements ResourceProvider {
   protected transientUniqueIdRereadDelaysMs: readonly number[] = [2000, 3000, 4000];
   /** The wait between policy re-reads; replaced by tests. */
   sleep = (ms: number): Promise<void> => deadlineSleep(ms);
-
   // go-to-k/cdkd#7141: PutBucketPolicy replaces the bucket's whole policy, so a
   // replay converges; a Put that ended ambiguous notes it, so the replay's
   // look at the bucket accepts its own policy (decideOnExistingPolicy).

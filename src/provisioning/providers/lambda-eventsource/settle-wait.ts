@@ -11,8 +11,8 @@ import {
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
 import {
-  deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
@@ -187,7 +187,7 @@ export async function waitForMappingSettled(
         );
       }
       if (poll === maxPolls) break;
-      await deadlineSleep(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
+      await sleepWithinDeadline(pollMs);
     }
   } finally {
     watch.dispose();

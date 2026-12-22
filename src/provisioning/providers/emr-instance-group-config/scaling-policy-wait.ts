@@ -4,8 +4,8 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import { markNonRetryable, markRedactedCause } from '../../../deployment/retryable-errors.js';
 import {
-  deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { maskerOrIdentity, type MaskerFn } from '../../masked-retry-logger.js';
 
@@ -142,7 +142,7 @@ export async function waitForAutoScalingPolicySettled(
       }
       this.logger.debug(m(`Waiting for ${what} (state: ${last})`));
       if (poll === maxPolls) break;
-      await deadlineSleep(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
+      await sleepWithinDeadline(pollMs);
     }
   } finally {
     watch.dispose();

@@ -893,7 +893,6 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
       );
       await deadlineSleep(this.pollIntervalMs);
     }
-
     throw new ProvisioningError(
       `Timed out waiting for EMR instance group ${groupId} to reach RUNNING with ${expectedCount} instance(s) (${Math.round(capMs / 60000)} min)`,
       resourceType,

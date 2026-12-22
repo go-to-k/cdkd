@@ -31,7 +31,6 @@
    abandons a remnant.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
-     src/deployment/resource-deadline.ts
      src/deployment/retry.ts
      src/cli/commands/destroy-runner/delete-resource.ts
      src/deployment/superseded-resources.ts

@@ -9,6 +9,7 @@ import {
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import { logicalIdShown } from '../../composite-id.js';
@@ -433,9 +434,7 @@ export async function waitForClusterSettled(
         }
       }
       if (poll === maxPolls) break;
-      await clusterAttachmentsWait.sleep(
-        Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(pollMs, (ms) => clusterAttachmentsWait.sleep(ms));
     }
   } finally {
     watch.dispose();

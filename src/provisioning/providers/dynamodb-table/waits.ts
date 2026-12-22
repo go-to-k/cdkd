@@ -9,6 +9,7 @@ import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { SecretMasker } from '../../../types/resource.js';
 import { vectorIndexesSettled } from '../../dynamodb-vector-indexes.js';
@@ -173,9 +174,7 @@ export async function waitForTableSseSettled(
         return table;
       }
       if (poll === KINESIS_DESTINATION_SETTLE_POLLS) break;
-      await deadlineSleep(
-        Math.max(0, Math.min(KINESIS_DESTINATION_SETTLE_POLL_MS, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(KINESIS_DESTINATION_SETTLE_POLL_MS);
     }
   } finally {
     watch.dispose();

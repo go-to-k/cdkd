@@ -14,9 +14,9 @@ import { startInterruptWatch } from '../../interrupt-watch.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { describeAwsStatusReason } from '../../../utils/aws-failure-text.js';
 import {
-  deadlineSleep,
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import {
   ENCRYPTION_KEY,
@@ -256,9 +256,7 @@ export async function waitForEncryption(
         throw terminal;
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await deadlineSleep(
-        Math.max(0, Math.min(ENCRYPTION_POLL_INTERVAL_MS, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(ENCRYPTION_POLL_INTERVAL_MS);
     }
     throw markNonRetryable(
       new ProvisioningError(

@@ -17,6 +17,7 @@ import {
   deadlineAbortOption,
   enclosingDeadlineRemainingMs,
   rethrowIfDeadlineStopped,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -212,9 +213,7 @@ export async function waitForVolumeAttachment(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
-      await this.sleep(
-        Math.max(0, Math.min(VOLUME_ATTACHMENT_POLL_MS, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(VOLUME_ATTACHMENT_POLL_MS, (ms) => this.sleep(ms));
     }
   } finally {
     watch.dispose();
@@ -252,9 +251,7 @@ export async function waitForFailedLaunchTerminated(
       }
       if (state === 'terminated' || state === undefined) return 'terminated';
       if (watch.isInterrupted()) return 'interrupted';
-      await this.sleep(
-        Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs()))
-      );
+      await sleepWithinDeadline(INSTANCE_STATE_POLL_MS, (ms) => this.sleep(ms));
     }
   } finally {
     watch.dispose();

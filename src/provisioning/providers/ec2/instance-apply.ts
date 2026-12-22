@@ -13,6 +13,7 @@ import {
 import {
   enclosingDeadlineExpired,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
@@ -682,8 +683,11 @@ export async function waitForInstanceState(
         );
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
+      // The poll below ends at the deadline itself (go-to-k/cdkd#8837).
       await abortableSleep(
-        (ms) => this.sleep(ms),
+        async (ms) => {
+          await sleepWithinDeadline(ms, (t) => this.sleep(t));
+        },
         Math.max(0, Math.min(INSTANCE_STATE_POLL_MS, enclosingDeadlineRemainingMs())),
         opts.signal
       );

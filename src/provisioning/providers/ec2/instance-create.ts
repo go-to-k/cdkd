@@ -26,6 +26,7 @@ import {
   continueAfterDeadline,
   deadlineAbortOption,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../../interrupt-watch.js';
 import {
@@ -714,8 +715,9 @@ export async function ensureIamInstanceProfileAssociated(
       throw markNonRetryable(notConfirmed('did not read associated before the resource timeout'));
     }
   };
-  const pause = (ms: number): Promise<void> =>
-    this.sleep(Math.max(0, Math.min(ms, enclosingDeadlineRemainingMs())));
+  const pause = async (ms: number): Promise<void> => {
+    await sleepWithinDeadline(ms, (t) => this.sleep(t));
+  };
   const maxAttempts = 10;
   try {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {

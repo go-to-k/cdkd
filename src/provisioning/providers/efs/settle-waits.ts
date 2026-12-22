@@ -11,8 +11,8 @@ import {
   markNonRetryable,
 } from '../../../deployment/retryable-errors.js';
 import {
-  deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
@@ -104,7 +104,7 @@ async function pollUntilSettled<T>(
       if (verdict === 'settled') return;
       if (verdict instanceof Error) throw markNonRetryable(verdict);
       if (poll === maxPolls) break;
-      await deadlineSleep(Math.max(0, Math.min(pollMs, enclosingDeadlineRemainingMs())));
+      await sleepWithinDeadline(pollMs);
     }
   } finally {
     watch.dispose();

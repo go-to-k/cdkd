@@ -27,6 +27,7 @@ import { isInterruptedWaitError, startInterruptWatch } from '../../interrupt-wat
 import {
   deadlineSleep,
   enclosingDeadlineRemainingMs,
+  sleepWithinDeadline,
 } from '../../../deployment/resource-deadline.js';
 import { beginDeleteWait } from '../dynamodb-delete-budget.js';
 import { ElapsedBudget } from '../../../utils/elapsed-budget.js';
@@ -136,7 +137,7 @@ export async function waitForKinesisDisableSettled(
       // outlived it would keep polling with nobody waiting on it.
       if (enclosingDeadlineRemainingMs() <= 0) break;
       if (delayMs > 0) {
-        await deadlineSleep(Math.max(0, Math.min(delayMs, enclosingDeadlineRemainingMs())));
+        await sleepWithinDeadline(delayMs);
       }
       if (watch.isInterrupted()) throw watch.onInterrupted();
       let unsettled: string | undefined;
