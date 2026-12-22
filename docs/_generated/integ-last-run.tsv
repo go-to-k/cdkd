@@ -60,7 +60,7 @@ cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 fu
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
 cc-cognito-removals	2026-12-19T20:22:46Z	PASS	988	verify.sh	rc ok, orph clean (#8681 PR #8684, SmsRole + SdkPool sms arms, rollback-sms)
-cc-datasync-object-storage-subdirectory	2026-12-20T19:57:27Z	PASS	125	verify.sh	rc ok, orph clean (#8765 at 439c46ac9)
+cc-datasync-object-storage-subdirectory	2026-12-22T19:31:29Z	FAIL	150	verify.sh	PR 8938 at 60ad10a04, us-east-1; phase 3: DataSync unable to write secret under the fixture KMS key; cleanup clean
 cc-docdb-rotation	2026-12-20T19:42:50Z	PASS	325	verify.sh	PR #8774 dd83cda8d us-east-1 rc ok, orph clean
 cc-ec2-dedicated-host-destroy	2026-12-20T09:57:31Z	PASS	220	verify.sh	rc ok, orph clean, host released (#8714 844be5463)
 cc-ec2-volume-iops	2026-12-15T20:57:55Z	PASS	167	verify.sh	rc 0 on 0c65224e; gp2 restored at 100 IOPS without Throughput, drift clean, all 7 volumes gone

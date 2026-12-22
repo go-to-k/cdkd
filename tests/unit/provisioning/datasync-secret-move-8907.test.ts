@@ -393,6 +393,7 @@ describe('the name of the secret DataSync just deleted', () => {
           if (logged.mock.calls.some(([line]) => String(line).includes('re-sending'))) {
             return vi.advanceTimersByTimeAsync(slept);
           }
+          return undefined;
         })),
       { warnAfterMs: 1_000, timeoutMs, onTimeout: () => new Error('deadline fired') } as never
     ).catch(() => undefined);
