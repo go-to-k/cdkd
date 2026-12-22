@@ -9,7 +9,9 @@ import { collectUnresolvedIntrinsicObjectPaths } from '../cli/commands/drift/rev
 import { withoutDriftLookups } from '../provisioning/drift-lookup-scope.js';
 import { readbackKeysOf } from '../provisioning/cc-unset-at-capture.js';
 import {
+  canonicalPolicyFoldForm,
   isOmittedVersionDefault,
+  NOT_A_POLICY_PATH,
   verbatimEchoDriftKeys,
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
@@ -112,7 +114,13 @@ async function seedExpected(
       const outcome = seedKey(baseline, read, declared, key, keyChanges, record.resourceType);
       if (outcome === 'tags-shape') unseeded.push({ key, reason: 'tags-shape' });
       if (outcome !== 'wrote') continue;
-      const { differs, standsIn } = keepReadAtIntrinsics(baseline, read, declared, key);
+      const { differs, standsIn } = keepReadAtIntrinsics(
+        baseline,
+        read,
+        declared,
+        key,
+        verbatimEchoDriftKeys(record.resourceType)
+      );
       if (standsIn) unseeded.push({ key, reason: 'unresolved' });
       if (!differs) continue;
     }
@@ -134,7 +142,8 @@ function keepReadAtIntrinsics(
   baseline: Record<string, unknown>,
   read: Record<string, unknown>,
   declared: Record<string, unknown>,
-  key: string
+  key: string,
+  policyKeys: readonly string[]
 ): { differs: boolean; standsIn: boolean } {
   const paths = key === TAGS ? [] : collectUnresolvedIntrinsicObjectPaths(declared, new Set([key]));
   let standsIn = false;
@@ -143,7 +152,11 @@ function keepReadAtIntrinsics(
     const held = valueAt(read, segments);
     const expected = valueAt(declared, segments);
     if (Array.isArray(expected)) {
-      const filled = filledFromRead(expected, held);
+      const filled = filledFromRead(
+        expected,
+        held,
+        policyKeys.includes(key) ? { path: segments.join('.'), keys: policyKeys } : undefined
+      );
       if (filled === UNPAIRED) {
         // Whole: the merge may have fused an intrinsic item with a live one.
         setLeaf(baseline, segments, structuredClone(expected));
@@ -177,22 +190,47 @@ const holdsIntrinsic = (value: unknown): boolean =>
 const isIntrinsic = (value: unknown): boolean =>
   collectUnresolvedIntrinsicObjectPaths({ value }, new Set(['value']))[0] === 'value';
 
+/** `path` of a policy key: there a member only AWS holds is a change made outside cdkd. */
+interface PolicyPath {
+  readonly path: string;
+  readonly keys: readonly string[];
+}
+
+const policyMember = (at: PolicyPath | undefined, key: string): PolicyPath | undefined =>
+  at && { ...at, path: `${at.path}.${key}` };
+
+function policyForm(value: unknown, { path, keys }: PolicyPath): unknown {
+  const form = canonicalPolicyFoldForm(path, value, keys);
+  return form === NOT_A_POLICY_PATH ? value : form;
+}
+
 /** AWS's value where `expected` fits it, any value fitting an intrinsic; else `UNPAIRED`. */
-function filledFromRead(expected: unknown, live: unknown): unknown {
+function filledFromRead(expected: unknown, live: unknown, policy?: PolicyPath): unknown {
   if (live === undefined) return UNPAIRED;
   if (isIntrinsic(expected)) return structuredClone(live);
   if (!holdsIntrinsic(expected)) {
-    return isDeepStrictEqual(expectedOverLive(expected, live), live)
-      ? structuredClone(live)
-      : UNPAIRED;
+    const fits =
+      policy === undefined
+        ? isDeepStrictEqual(expectedOverLive(expected, live), live)
+        : isDeepStrictEqual(policyForm(expected, policy), policyForm(live, policy));
+    return fits ? structuredClone(live) : UNPAIRED;
   }
   if (Array.isArray(expected)) {
-    return Array.isArray(live) ? filledList(expected, live as unknown[]) : UNPAIRED;
+    if (Array.isArray(live)) return filledList(expected, live as unknown[], policy);
+    // A policy service returns a one-element list as its element.
+    return policy !== undefined && expected.length === 1
+      ? filledFromRead(expected[0], live, policy)
+      : UNPAIRED;
   }
   if (!isPlainRecord(expected) || !isPlainRecord(live)) return UNPAIRED;
+  if (policy && Object.keys(live).some((key) => !hasOwnKey(expected, key))) return UNPAIRED;
   const out = structuredClone(live);
   for (const [key, value] of Object.entries(expected)) {
-    const filled = filledFromRead(value, hasOwnKey(live, key) ? live[key] : undefined);
+    const filled = filledFromRead(
+      value,
+      hasOwnKey(live, key) ? live[key] : undefined,
+      policyMember(policy, key)
+    );
     if (filled === UNPAIRED) return UNPAIRED;
     setOwn(out, key, filled);
   }
@@ -200,23 +238,42 @@ function filledFromRead(expected: unknown, live: unknown): unknown {
 }
 
 /** In declared order. A literal item AWS lacks stays as declared, so drift reports it. */
-function filledList(expected: readonly unknown[], live: readonly unknown[]): unknown {
+function filledList(
+  expected: readonly unknown[],
+  live: readonly unknown[],
+  policy: PolicyPath | undefined
+): unknown {
   const rest = [...live];
   const out = expected.map((item) => structuredClone(item));
   const bare: number[] = [];
-  const partial: number[] = [];
+  let partial: number[] = [];
   expected.forEach((item, index) => {
     if (isIntrinsic(item)) return void bare.push(index);
     if (holdsIntrinsic(item)) return void partial.push(index);
-    const at = rest.findIndex((held) => filledFromRead(item, held) !== UNPAIRED);
+    let at = rest.findIndex((held) => isDeepStrictEqual(held, item));
+    if (at < 0) at = rest.findIndex((held) => filledFromRead(item, held, policy) !== UNPAIRED);
     if (at >= 0) out[index] = rest.splice(at, 1)[0];
   });
-  for (const index of partial) {
-    const fits = rest.flatMap((held, at) =>
-      filledFromRead(expected[index], held) === UNPAIRED ? [] : [at]
+  const take = (index: number, at: number): void => {
+    out[index] = filledFromRead(expected[index], rest.splice(at, 1)[0], policy);
+    partial = partial.filter((other) => other !== index);
+  };
+  while (partial.length > 0) {
+    const fits = partial.map((index) =>
+      rest.flatMap((held, at) =>
+        filledFromRead(expected[index], held, policy) === UNPAIRED ? [] : [at]
+      )
     );
-    if (fits.length !== 1) return UNPAIRED;
-    out[index] = filledFromRead(expected[index], rest.splice(fits[0]!, 1)[0]);
+    const sole = fits.findIndex((at) => at.length === 1);
+    if (sole >= 0) {
+      take(partial[sole]!, fits[sole]![0]!);
+      continue;
+    }
+    // Items cdkd cannot tell apart, each fitting every one of as many live items.
+    if (rest.length !== partial.length || fits.some((at) => at.length !== rest.length)) {
+      return UNPAIRED;
+    }
+    take(partial[0]!, 0);
   }
   if (bare.length !== 0 && bare.length !== rest.length) return UNPAIRED;
   bare.forEach((index, at) => (out[index] = structuredClone(rest[at])));

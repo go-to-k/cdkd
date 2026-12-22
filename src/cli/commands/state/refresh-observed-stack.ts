@@ -24,6 +24,7 @@ import {
   noEchoLeavesOf,
   maskedLeafCoordinatesOf,
   maskOffTemplateEchoes,
+  leavesInOrderOf,
 } from '../../../deployment/secret-redaction.js';
 import { PublicSsmProver } from '../../../deployment/public-ssm-proof.js';
 import { provenPublicValue } from '../../../deployment/secret-redaction/mask-only.js';
@@ -302,8 +303,7 @@ export async function refreshObservedForStack(
               physicalId: resource.physicalId,
               // Previously masked positions stay masked: no needle can find a removed secret
               // again.
-              previous: resource.observedMaskedLeaves,
-              previousWithoutReadback: resource.observedProperties === undefined,
+              previous: leavesInOrderOf(redacted, resource),
               publicTokens: new Set([region, stackName]),
               provenPublic: (token) => provenPublicValue(publicSsmProof, token),
             });

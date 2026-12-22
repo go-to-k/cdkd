@@ -4010,6 +4010,29 @@ describe('cdkd drift --revert refuses an unresolved intrinsic OBJECT baseline (i
     );
   });
 
+  it('refuses an intrinsic that also holds a secret reference', async () => {
+    const update = vi.fn();
+    const Value = { 'Fn::Join': ['', ['u:', SECRET_EXPR, { Ref: 'B' }]] };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Param: {
+          ...rawIntrinsicResource(),
+          properties: { Name: 'n', Value },
+          observedProperties: { Name: 'n', Value },
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Name: 'n', Value: 'live' }),
+      update,
+    });
+
+    await runDrift(['TestStack', '--revert', '--yes']);
+
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('refuses it where the baseline holds the list in another order', async () => {
     const update = vi.fn();
     const raw = { Key: 'a', Value: { Ref: 'B' } };

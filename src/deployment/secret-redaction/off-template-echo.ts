@@ -316,7 +316,6 @@ export interface OffTemplateEchoInput {
   readonly noEchoLeaves?: unknown;
   readonly physicalId?: unknown;
   readonly previous?: unknown;
-  readonly previousWithoutReadback?: boolean;
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
@@ -455,23 +454,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
   // needle may be gone.
-  // A position kept without a readback indexes a list as `properties` orders it, so it is sought in
-  // AWS's order too.
-  const located = (leaves: NoEchoCoordinate[] | undefined, unlocated: boolean) =>
-    (leaves ?? []).flatMap((coordinate) => {
-      if (!unlocated || !coordinate.some((segment) => typeof segment === 'number')) {
-        return [coordinate];
-      }
-      const at = readbackPathOf(readback, properties, coordinate, isSecretReference);
-      return at === undefined ? [coordinate] : [coordinate, at];
-    });
   const previous = [
-    ...located(
-      observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }),
-      input.previousWithoutReadback === true
-    ),
+    ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }) ?? []),
     ...(input.prior ?? []).flatMap((prior) =>
-      located(observedMaskedLeavesOf(prior), prior.observedProperties === undefined)
+      leavesInOrderOf(bag, { ...prior, properties }, isSecretReference)
     ),
   ];
   const holdsMaskAbove = (coordinate: NoEchoCoordinate): boolean =>
@@ -515,6 +501,29 @@ function positionsWithoutReadback(
     }
   }
   return canonicalCoordinates(out);
+}
+
+/**
+ * The record's masked positions in the list order of `bag`, its next snapshot. Kept without a
+ * snapshot, a position is in template or in AWS order, so both are named.
+ */
+export function leavesInOrderOf(
+  bag: unknown,
+  record: {
+    readonly properties?: unknown;
+    readonly observedProperties?: unknown;
+    readonly observedMaskedLeaves?: unknown;
+  },
+  isSecretReference: SecretReferenceTest = secretReferenceTest()
+): (string | number)[][] {
+  const ordered = record.observedProperties ?? record.properties ?? {};
+  return (observedMaskedLeavesOf(record) ?? []).flatMap((coordinate) => {
+    const kept = [...coordinate];
+    if (!kept.some((segment) => typeof segment === 'number')) return [kept];
+    const at = readbackPathOf(bag, ordered, kept, isSecretReference);
+    if (at === undefined) return [kept];
+    return record.observedProperties === undefined ? [kept, at] : [at];
+  });
 }
 
 export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(

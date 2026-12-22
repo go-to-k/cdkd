@@ -5,6 +5,7 @@ import {
   keepRecordedLiteralLeaves,
   maskReadbackAtCoordinates,
   maskOffTemplateEchoes,
+  leavesInOrderOf,
   noEchoLeavesOf,
   redactForState,
   type RecordedSecretValues,
@@ -162,8 +163,7 @@ export async function captureObservedForImportedResources(
               properties: resource.properties ?? {},
               noEchoLeaves: resource.noEchoLeaves,
               physicalId: resource.physicalId,
-              previous: resource.observedMaskedLeaves,
-              previousWithoutReadback: resource.observedProperties === undefined,
+              previous: leavesInOrderOf(redacted, resource),
               publicTokens: new Set(
                 [stackState.region, stackState.stackName].filter(
                   (token): token is string => typeof token === 'string' && token !== ''

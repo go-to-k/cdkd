@@ -29,11 +29,12 @@ import {
   ObservedBaselineRefusals,
 } from '../../../src/cli/commands/import.js';
 import { revertWriteOnlyResendNames } from '../../../src/cli/commands/drift/revert-write-only.js';
+import { refreshObservedForStack } from '../../../src/cli/commands/state/refresh-observed-stack.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
 import { withRefreshedObservedBaseline } from '../../../src/deployment/rollback-executor/replay-observed-refresh.js';
 import { substituteMarkedNoEchoLeaves } from '../../../src/deployment/rollback-executor/replay-noecho.js';
 import {
-  maskOffTemplateEchoes,
+  leavesInOrderOf,
   withOffTemplateEchoesMasked,
 } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { redactForState } from '../../../src/deployment/secret-redaction.js';
@@ -173,19 +174,20 @@ describe('a record an older cdkd wrote', () => {
   });
 });
 
+const capture = (from = provider()): ObservedCapture =>
+  new ObservedCapture({
+    logger: { debug: () => {}, warn: () => {} },
+    options: { captureObservedState: true, dryRun: false },
+    resolver: {} as never,
+    providerRegistry: {
+      getProviderFor: () => ({ provider: from, provisionedBy: 'sdk' }),
+    } as never,
+    printingSecretsFor: () => undefined,
+    fingerprintNoEchoValues: () => undefined,
+    provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
+  });
+
 describe('every writer of a snapshot, after the secret was rotated', () => {
-  const capture = (): ObservedCapture =>
-    new ObservedCapture({
-      logger: { debug: () => {}, warn: () => {} },
-      options: { captureObservedState: true, dryRun: false },
-      resolver: {} as never,
-      providerRegistry: {
-        getProviderFor: () => ({ provider: provider(), provisionedBy: 'sdk' }),
-      } as never,
-      printingSecretsFor: () => undefined,
-      fingerprintNoEchoValues: () => undefined,
-      provenanceCapture: () => ({ drainProvenanceCaptures: async () => 0 }) as never,
-    });
   const snapshot = (prefix: string): Bag => ({ [LEGACY]: block(prefix) });
 
   /** A deploy that changes only `Tags`, over `prior`. */
@@ -379,7 +381,11 @@ describe('a revert sends the block as the service updates it', () => {
 });
 
 /** A plain import's capture over `resources`, of which it rebuilt `imported`. */
-async function importCapture(resources: Record<string, ResourceState>, imported: string[]) {
+async function importCapture(
+  resources: Record<string, ResourceState>,
+  imported: string[],
+  read?: Record<string, unknown>
+) {
   await captureObservedForImportedResources(
     {
       version: STATE_SCHEMA_VERSION_CURRENT,
@@ -389,7 +395,12 @@ async function importCapture(resources: Record<string, ResourceState>, imported:
       outputs: {},
       lastModified: 0,
     },
-    { getProviderFor: () => ({ provider: provider(), provisionedBy: 'sdk' }) } as never,
+    {
+      getProviderFor: () => ({
+        provider: read ? { readCurrentState: async () => read } : provider(),
+        provisionedBy: 'sdk',
+      }),
+    } as never,
     { debug: () => {}, info: () => {}, warn: () => {} } as never,
     new ObservedBaselineRefusals(new Set()),
     new Set(imported),
@@ -446,24 +457,94 @@ it.each([
   expect(JSON.stringify(resources).includes(OLD_SECRET)).toBe(!kept);
 });
 
-it('finds a kept secret in a list AWS returns in another order', () => {
+describe('a kept secret in a list AWS returns in another order', () => {
   const properties = { Columns: [{ Name: 'a' }, { Name: 'b' }] };
-  const readback = { Columns: [{ Name: 'b', Comment: 'public' }, { Name: 'a', Comment: OLD_SECRET }] };
+  const readback = {
+    Columns: [
+      { Name: 'b', Comment: 'public' },
+      { Name: 'a', Comment: OLD_SECRET },
+    ],
+  };
   const leaves = [['Columns', 0, 'Comment']];
-  const direct = maskOffTemplateEchoes({
-    bag: readback,
-    readback,
-    properties,
-    noEchoLeaves: undefined,
-    previous: leaves,
-    previousWithoutReadback: true,
-  } as never);
-  expect(JSON.stringify(direct.bag)).not.toContain(OLD_SECRET);
-  const written = withOffTemplateEchoesMasked(
-    record(properties, { observedProperties: readback }),
-    { readback },
-    new Set(),
-    [{ properties, observedMaskedLeaves: leaves }]
-  );
-  expect(JSON.stringify(written)).not.toContain(OLD_SECRET);
+  const snapshot = {
+    Columns: [
+      { Name: 'a', Comment: '***' },
+      { Name: 'b', Comment: 'public' },
+    ],
+  };
+
+  it.each([
+    ['positions without a snapshot', undefined, [['Columns', 0, 'Comment'], ['Columns', 1, 'Comment']]],
+    ['positions of a snapshot in another order', snapshot, [['Columns', 1, 'Comment']]],
+  ])('is found from %s', (_n, observedProperties, expected) => {
+    const prior = { properties, observedMaskedLeaves: leaves, observedProperties };
+    expect(leavesInOrderOf(readback, prior)).toEqual(expected);
+    const written = withOffTemplateEchoesMasked(
+      record(properties, { observedProperties: readback }),
+      { readback },
+      new Set(),
+      [prior]
+    );
+    expect(JSON.stringify(written)).not.toContain(OLD_SECRET);
+  });
+
+  it.each([undefined, snapshot])('by an import that did not import it (snapshot: %#)', async (observed) => {
+    const resources = {
+      R: record(properties, {
+        observedMaskedLeaves: leaves,
+        ...(observed && { observedProperties: observed }),
+      }),
+    };
+    await importCapture(resources, [], readback);
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  });
+
+  const listed = (observedProperties: Record<string, unknown> | undefined) =>
+    record(properties, {
+      observedMaskedLeaves: leaves,
+      ...(observedProperties && { observedProperties }),
+    });
+  const reads = { readCurrentState: async () => structuredClone(readback) } as never;
+
+  it('by the deploy-start refresh', async () => {
+    const rec = listed(undefined);
+    const observed = capture(reads);
+    observed.kickOffAutoRefreshObservedProperties({ Fh: rec }, {
+      imports: [],
+      outputReads: [],
+    } as never);
+    await observed.drainObservedCaptures({ Fh: rec }, { Fh: rec });
+    expect(rec.observedMaskedLeaves).toContainEqual(['Columns', 1, 'Comment']);
+  });
+
+  it('by state refresh-observed', async () => {
+    const saved: string[] = [];
+    await refreshObservedForStack(
+      'S',
+      'us-east-1',
+      {
+        getState: async () => ({
+          state: {
+            version: STATE_SCHEMA_VERSION_CURRENT,
+            stackName: 'S',
+            region: 'us-east-1',
+            resources: { Fh: listed(snapshot) },
+            outputs: {},
+            lastModified: 0,
+          },
+          etag: 'e',
+        }),
+        saveState: async (_s: string, _r: string, state: unknown) => {
+          saved.push(JSON.stringify(state));
+          return 'e2';
+        },
+      } as never,
+      { acquireLock: async () => true, releaseLock: async () => {}, getLockInfo: async () => null } as never,
+      { shouldSkipResource: () => false, getProviderFor: () => ({ provider: reads, provisionedBy: 'sdk' }) } as never,
+      { dryRun: false, logger: { info() {}, warn() {}, debug() {}, error() {} } as never }
+    );
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toContain('public');
+    expect(saved[0]).not.toContain(OLD_SECRET);
+  });
 });

@@ -168,6 +168,12 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       { Targets: [{ Id: 'a', Arn: 'x' }, { Id: 'b', Arn: 'y' }] },
       { Targets: [{ 'Fn::GetAtt': ['T', 'Def'] }] },
     ],
+    [
+      'list items cdkd cannot tell apart',
+      { L: [{ P: 1, G: { Ref: 'A' } }, { P: 1, G: { Ref: 'B' } }], N: 1 },
+      { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 2 },
+      { L: [{ P: 1, G: 'a' }, { P: 1, G: 'b' }], N: 1 },
+    ],
     ['every tag', { Tags: { 'Fn::GetAtt': ['B', 'Tags'] }, N: 1 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 2 }, { Tags: [{ Key: 'a', Value: 'v' }], N: 1 }],
   ])('an unresolved intrinsic stays as read (go-to-k/cdkd#8854): %s', async (_n, properties, live, want) => {
     const out = await baselineHoldingExpected({
@@ -282,6 +288,43 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
       expect(await driftPaths(seeded, read)).not.toEqual([]);
       expect(await driftPaths(seeded, { ManagedPolicyName: 'p', PolicyDocument: doc })).toEqual([]);
     }
+  });
+
+  it('a statement holding an unresolved reference never absorbs a grant added outside cdkd', async () => {
+    const statement = (aws: unknown, extra: Record<string, unknown> = {}) => ({
+      Effect: 'Allow',
+      Principal: { AWS: aws },
+      Action: ['sqs:SendMessage', 'sqs:GetQueueUrl'],
+      Resource: '*',
+      ...extra,
+    });
+    const literal = { Effect: 'Allow', Principal: { Service: 's' }, Action: 'sqs:SendMessage', Resource: '*' };
+    const ref = { 'Fn::GetAtt': ['Role', 'Arn'] };
+    const policy = (properties: Record<string, unknown>) => ({ PolicyDocument: properties, Queues: ['q'] });
+    const queuePolicy = (extra: Partial<ResourceState> = {}) =>
+      record(policy({ Statement: [statement(ref), literal] }), {
+        resourceType: 'AWS::SQS::QueuePolicy',
+        ...extra,
+      });
+    const clean = [
+      { ...statement('arn'), Action: ['sqs:GetQueueUrl', 'sqs:SendMessage'] },
+      literal,
+    ];
+    const captured = async (live: unknown[]) => {
+      const read = policy({ Statement: live });
+      const out = await baselineHoldingExpected({
+        logicalId: ID,
+        record: queuePolicy(),
+        read,
+        provider: provider(() => read),
+      });
+      return driftPaths(queuePolicy({ observedProperties: out.baseline }), read);
+    };
+    expect(await captured(clean)).toEqual([]);
+    expect(await captured([statement('arn', { Principal: { AWS: 'arn', Service: 'x' } }), literal])).not.toEqual([]);
+    expect(await captured([statement('arn'), { ...literal, Principal: { Service: 's', AWS: '*' } }])).not.toEqual([]);
+    expect(await captured([statement('arn', { Condition: {} }), literal])).not.toEqual([]);
+    expect(await captured([...clean, statement('*')])).not.toEqual([]);
   });
 
   it("a document the template submits without `Version` keeps the service's 2008-10-17", async () => {

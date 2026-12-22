@@ -61,6 +61,7 @@ import {
 } from '../../provisioning/sibling-owned-members.js';
 import {
   createUnionSecretMasker,
+  leavesInOrderOf,
   carryRedactionMarks,
   markSameGenerationBag,
   maskReadbackAtCoordinates,
@@ -213,12 +214,15 @@ export class ObservedCapture {
         const prior = sent?.inPlace === true ? previous[logicalId] : undefined;
         const read = withCarriedKeys(this.deps, target, observed, !recapturedFrom && prior);
         const refresh = refreshes.get(logicalId) === entries[i]![1];
+        const before = { ...target };
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
           await installExpectedBaseline(this.deps, logicalId, target, read, stateResources, prior);
         } else {
           target.observedProperties =
             recapturedFrom !== undefined ? read : markSameGenerationBag({ ...read });
         }
+        const leaves = leavesInOrderOf(target.observedProperties, before);
+        if (leaves.length > 0) target.observedMaskedLeaves = leaves;
         if (
           sent !== undefined &&
           recapturedFrom === undefined &&

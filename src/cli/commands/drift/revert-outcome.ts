@@ -253,10 +253,7 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
     const spelled = (values: Iterable<unknown>): Set<string> =>
       new Set([...values].map((value) => JSON.stringify(value)));
     const template = spelled(
-      collectUnresolvedIntrinsicObjects(
-        stateResource.properties ?? {},
-        driftedTopLevelKeys
-      ).values()
+      collectUnresolvedIntrinsicObjects(resolvedDeclared, driftedTopLevelKeys).values()
     );
     const real = spelled(inAws.values());
     for (const [path, value] of held) {
