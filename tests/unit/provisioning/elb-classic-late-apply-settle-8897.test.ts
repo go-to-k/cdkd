@@ -743,3 +743,26 @@ describe('a replay settle removing an SSL policy its record names like its refer
     await expect(confirmLateApplyRevert(run)).rejects.toThrow(/Failed to restore Lb.*Policies/);
   });
 });
+
+describe('a replay settle with Listeners unsettled too', () => {
+  it('confirms although the read-back previous Listeners name the default SSL policy (no recorded values)', async () => {
+    const run = input({
+      desired: httpsDesired,
+      previous: {
+        ...httpsDesired,
+        Policies: httpsReadModel.Policies,
+        Listeners: [
+          { LoadBalancerPort: '443', InstancePort: '80', Protocol: 'HTTPS', PolicyNames: [DEFAULT_SSL] },
+        ],
+      },
+      context: {
+        replayingState: true,
+        unsettledProperties: new Set(['Policies', 'Listeners']),
+      },
+      read: async () => structuredClone(httpsReadModel),
+      attachmentsHeld: async () => true,
+    });
+    await confirmLateApplyRevert(run);
+    expect(run.resend).not.toHaveBeenCalled();
+  });
+});

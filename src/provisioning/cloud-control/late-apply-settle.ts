@@ -441,8 +441,8 @@ function classicElbPreviousSides(
 ): Record<string, unknown>[] {
   const base: Record<string, unknown> = { ...(previous ?? {}) };
   const recorded = context?.unsettledRecordedValues;
-  // An unsettled previous `Policies` is the read-back; only the record says what cdkd sent.
-  if (context?.unsettledProperties?.has('Policies') === true) delete base['Policies'];
+  // Each unsettled previous key is the read-back (Listeners list ELB's default SSL policy); the record says what cdkd sent.
+  for (const name of context?.unsettledProperties ?? []) delete base[name];
   const sides = [{ ...base, ...(recorded ?? {}) }];
   if (context?.unsettledForwardValues !== undefined)
     sides.push({ ...context.unsettledForwardValues });
