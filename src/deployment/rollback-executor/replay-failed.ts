@@ -81,7 +81,7 @@ import {
   withUnsettledProperties,
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
-import { namesToConfirm, unmovedInReplay } from '../confirmed-lists.js';
+import { namesToConfirm } from '../confirmed-lists.js';
 import { withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
@@ -649,7 +649,6 @@ export async function replayFailedOperationsUnbound(
                   recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                   ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                   ...converge,
-                  ...unmovedInReplay(converge.unsettledProperties, attemptedProps, desiredProps),
                   unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
                   // A Classic ELB revert's forward values carry only what that update owned.
                   ...(fromRecord &&

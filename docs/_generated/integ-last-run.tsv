@@ -222,6 +222,8 @@ drift-s3-fresh-bucket-baseline	2026-12-22T22:19:02Z	PASS	133	verify.sh	PR #8936 
 drift-sdk-unset-keys	2026-12-22T17:27:30Z	PASS	511	verify.sh	rc ok, orph clean
 drift-sg-sibling-rules	2026-12-22T22:41:40Z	PASS	696	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-sibling-query-logging-archive-rule	2026-12-22T22:22:59Z	PASS	241	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
+drift-sg-sibling-rules	2026-12-22T22:53:59Z	PASS	286	verify.sh	rc ok, orph clean, us-west-2
+drift-sibling-query-logging-archive-rule	2026-12-18T23:13:12Z	PASS	175	verify.sh	rc ok, orph clean
 drift-sibling-recapture-subnet-ipv6	2026-12-22T20:47:44Z	PASS	207	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 (#8931) 03382adbf us-east-1; rc ok, orph clean
 drift-unapplied-update	2026-12-22T15:22:12Z	PASS	215	verify.sh	PR 8895 at 5ce1993a9, us-east-1; rc ok, orph clean
