@@ -62,7 +62,7 @@ import {
 } from './preview-record-heals.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
-import { previewNodeRefusals } from './node-refusals.js';
+import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -108,6 +108,7 @@ export async function computeStackDiff(
     attributeHealer: unboundAttributeHealer,
     readLiveDbInstanceZone,
     parentUnresolvedParameters,
+    mayWriteSsm,
     inheritedNoEchoParameters,
     inheritedNoEchoParametersAnyVerdict,
     ssmNameHeal = 'apply',
@@ -148,6 +149,7 @@ export async function computeStackDiff(
   });
 
   const {
+    refusals: bindingRefusals,
     mergedParameters,
     unboundParameterNames,
     effectiveTemplate,
@@ -156,6 +158,7 @@ export async function computeStackDiff(
     everyConditionKnown,
     trustedConditions,
     stillUnknown,
+    unsettledConditions,
   } = await bindParametersAndConditions({
     template,
     parameters,
@@ -167,6 +170,8 @@ export async function computeStackDiff(
     inheritedSecrets,
     parentUnresolvedParameters,
     attributeHealer,
+    deployBinds: deployRunsPreflight({ ...options, ssmNameHeal }),
+    mayWriteSsm,
   });
 
   // `diffSecrets` log-only needles are for printing only and must not drive decisions.
@@ -481,6 +486,11 @@ export async function computeStackDiff(
       : Object.fromEntries(
           Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
         );
+  const settledConditions =
+    knownConditions &&
+    Object.fromEntries(
+      Object.entries(knownConditions).filter(([name]) => !unsettledConditions.has(name))
+    );
   const noEchoReaders = Object.keys(effectiveTemplate.Resources ?? {}).filter(
     (logicalId) =>
       changes.get(logicalId)?.changeType === 'NO_CHANGE' &&
@@ -500,13 +510,16 @@ export async function computeStackDiff(
     stateResources: stateForDiff.resources,
     stackHasInstanceId: stateForDiff.stackInstanceId !== undefined,
     template: effectiveTemplate,
-    knownConditions,
+    knownConditions: settledConditions,
     maskForLog,
-    scope: conditionScope,
+    scope: { ...conditionScope, stillUnknown: [...unsettledConditions] },
     options: { ...options, ssmNameHeal },
   });
-  blocking = [...blocking, ...refused.blocking];
-  for (const warning of refused.warnings) logger.warn(printing.mask(warning));
+  const binding = underNodeCondition(bindingRefusals, options.preflight);
+  blocking = [...binding.blocking, ...blocking, ...refused.blocking];
+  for (const warning of [...binding.warnings, ...refused.warnings]) {
+    logger.warn(printing.mask(warning));
+  }
 
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     template: effectiveTemplate,
@@ -708,6 +721,7 @@ export async function computeStackDiff(
     resolvedParameters: mergedParameters,
     conditions,
     knownConditions,
+    settledConditions,
     trust: {
       parameters: trustedParameters,
       conditions: trustedConditions,

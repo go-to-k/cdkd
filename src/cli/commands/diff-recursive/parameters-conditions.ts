@@ -24,8 +24,13 @@ import {
   parentSuppliedValues,
   readRecordedConditionVerdicts,
 } from '../../../deployment/condition-verdicts.js';
+import { collectReferencedParameterNames } from '../../../deployment/intrinsic-resolver/support.js';
 import { logger } from './logger.js';
 import { STABLE_PSEUDO_PARAMETERS } from './trust.js';
+import { previewBindingRefusals } from './binding-refusals.js';
+import { SSM_VALUE_PARAMETER_PREFIX, type MayWriteSsm } from './run-written-ssm.js';
+import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
 
@@ -38,6 +43,16 @@ export function collectRefTargets(value: unknown, refs: Set<string>): void {
   const obj = value as Record<string, unknown>;
   if (typeof obj['Ref'] === 'string') refs.add(obj['Ref']);
   for (const nested of Object.values(obj)) collectRefTargets(nested, refs);
+}
+
+/** The text of every `Fn::Sub` in `value`. */
+function substitutionText(value: unknown): string {
+  if (!value || typeof value !== 'object') return '';
+  return Object.entries(value)
+    .map(([key, nested]) =>
+      key === 'Fn::Sub' ? (JSON.stringify(nested) ?? '') : substitutionText(nested)
+    )
+    .join('\n');
 }
 
 function collectConditionTargets(value: unknown, names: Set<string>): void {
@@ -72,7 +87,12 @@ function unknownConditionNames(
     const parameterRefs = new Set<string>();
     collectRefTargets(definition, parameterRefs);
     for (const ref of parser.extractReferences(definition)) parameterRefs.add(ref);
-    if ([...parameterRefs].some((ref) => unknownParameterNames.has(ref))) unknown.add(name);
+    // The parser skips a pseudo parameter inside an `Fn::Sub`.
+    const text = substitutionText(definition);
+    const readsUnknown = [...unknownParameterNames].some(
+      (ref) => parameterRefs.has(ref) || (ref.startsWith('AWS::') && text.includes(`\${${ref}}`))
+    );
+    if (readsUnknown) unknown.add(name);
     const conditionRefs = new Set<string>();
     collectConditionTargets(definition, conditionRefs);
     conditionRefsOf.set(name, conditionRefs);
@@ -115,6 +135,8 @@ export async function bindParametersAndConditions({
   inheritedSecrets,
   parentUnresolvedParameters,
   attributeHealer,
+  deployBinds,
+  mayWriteSsm,
 }: {
   template: CloudFormationTemplate;
   parameters: Record<string, unknown> | undefined;
@@ -126,7 +148,11 @@ export async function bindParametersAndConditions({
   inheritedSecrets: RecordedSecretValues | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
+  /** False where the deploy runs no engine for this stack, so its refusals never surface. */
+  deployBinds: boolean;
+  mayWriteSsm: MayWriteSsm | undefined;
 }) {
+  const refusals: string[] = [];
   let mergedParameters: Record<string, unknown> | undefined = parameters;
   const unboundParameterNames = new Set<string>();
   // A `{{resolve:...}}` token is not the deployed value: it must not be type-coerced or used to
@@ -157,6 +183,27 @@ export async function bindParametersAndConditions({
   const templateParameters = nullPrototypeRecord<unknown>();
   const declaredParameters =
     template.Parameters && typeof template.Parameters === 'object' ? template.Parameters : {};
+  let referencedNames: ReadonlySet<string> | undefined;
+  const runWrittenParameters = new Set(
+    Object.entries(declaredParameters)
+      .filter(([name, definition]) => {
+        const { Type: type, Default: path } = (definition ?? {}) as unknown as Record<
+          string,
+          unknown
+        >;
+        return (
+          typeof type === 'string' &&
+          type.startsWith(SSM_VALUE_PARAMETER_PREFIX) &&
+          typeof path === 'string' &&
+          !Object.hasOwn(userParameters, name) &&
+          parentUnresolvedParameters?.has(name) !== true &&
+          // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
+          (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
+          mayWriteSsm?.(path) === true
+        );
+      })
+      .map(([name]) => name)
+  );
   for (const [name, definition] of Object.entries(declaredParameters)) {
     try {
       // Narrow only `Parameters`: the SSM unreferenced-skip reads the rest of the template.
@@ -171,6 +218,23 @@ export async function bindParametersAndConditions({
       logger.debug(
         `Diff parameter binding for stack ${displayStackName(stackName)} is partial: ${describeAwsFailure(error).detail}`
       );
+      const parentDecides =
+        parentUnresolvedParameters?.has(name) === true ||
+        (parameters !== undefined && Object.hasOwn(parameters, name));
+      if (!deployBinds || parentDecides) continue;
+      if (error instanceof Error && isMarkedNonRetryable(error)) {
+        if (runWrittenParameters.has(name)) {
+          logger.warn(
+            safeMsg`Unless another stack or nested stack of this app writes it first: ${error.message}`
+          );
+        } else {
+          refusals.push(error.message);
+        }
+      } else {
+        logger.warn(
+          safeMsg`Stack ${displayStackName(stackName)}: parameter ${displayIdent(name)} could not be read, so this diff shows its readers as (known after deploy), and \`cdkd deploy\` fails if it cannot read it either: ${describeAwsFailure(error).summary}`
+        );
+      }
     }
   }
   mergedParameters = { ...parameters, ...templateParameters };
@@ -210,10 +274,7 @@ export async function bindParametersAndConditions({
     // Must precede the supplied branch: an SSM-typed parameter is never trusted, even when
     // supplied.
     const declaredType = (definition as { Type?: unknown } | undefined)?.Type;
-    if (
-      typeof declaredType === 'string' &&
-      declaredType.startsWith('AWS::SSM::Parameter::Value<')
-    ) {
+    if (typeof declaredType === 'string' && declaredType.startsWith(SSM_VALUE_PARAMETER_PREFIX)) {
       continue;
     }
     if (parameters !== undefined && Object.hasOwn(parameters, name)) {
@@ -253,20 +314,35 @@ export async function bindParametersAndConditions({
       mismatchedRecords.push(name);
     }
   }
-  let everyConditionKnown = false;
-  let trustedConditions: ReadonlySet<string> = new Set();
-  try {
-    const knownTemplate: CloudFormationTemplate =
-      unknownConditions.size === 0 || !template.Conditions
-        ? template
-        : {
-            ...template,
-            Conditions: Object.fromEntries(
-              Object.entries(template.Conditions).filter(([name]) => !unknownConditions.has(name))
-            ),
-          };
-    const evaluated = await intrinsicResolver.evaluateConditions({
-      template: knownTemplate,
+  const maskedParameters = Object.entries(parameters ?? {})
+    .filter(([, value]) => holdsMaskLeaf(value))
+    .map(([name]) => name);
+  // Bound here on a value the deploy may replace.
+  const laterValues = new Set([
+    ...(parentUnresolvedParameters ?? []),
+    ...runWrittenParameters,
+    ...maskedParameters,
+    // A first deploy mints the id; a recorded stack keeps its own.
+    ...(currentState.stackInstanceId !== undefined || Object.keys(currentState.resources).length > 0
+      ? []
+      : ['AWS::StackId']),
+  ]);
+  const unsettledConditions = new Set([
+    // A recorded verdict is the last deploy's; the secret behind it may have changed since.
+    ...unknownConditions,
+    ...unknownConditionNames(template, laterValues),
+  ]);
+  const evaluateWithout = (excluded: ReadonlySet<string>): Promise<Record<string, boolean>> =>
+    intrinsicResolver.evaluateConditions({
+      template:
+        excluded.size === 0 || !template.Conditions
+          ? template
+          : {
+              ...template,
+              Conditions: Object.fromEntries(
+                Object.entries(template.Conditions).filter(([name]) => !excluded.has(name))
+              ),
+            },
       resources: currentState.resources,
       stateBackend,
       stackName,
@@ -277,6 +353,10 @@ export async function bindParametersAndConditions({
       ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
       ...(attributeHealer && { attributeHealer }),
     });
+  let everyConditionKnown = false;
+  let trustedConditions: ReadonlySet<string> = new Set();
+  try {
+    const evaluated = await evaluateWithout(unknownConditions);
     for (const [name, verdict] of Object.entries(recordedVerdicts)) evaluated[name] = verdict;
     conditions = evaluated;
     trustedConditions = trustedConditionNames(template, evaluated, trustedParameters);
@@ -284,8 +364,19 @@ export async function bindParametersAndConditions({
     everyConditionKnown = unboundParameterNames.size === 0 && unknownConditions.size === 0;
   } catch (error) {
     const message = `Diff condition evaluation for stack ${displayStackName(stackName)} skipped: ${describeAwsFailure(error).detail}`;
-    if (isSelectOutOfBounds(error)) {
-      logger.warn(`${message}. \`cdkd deploy\` refuses this template.`);
+    const certain =
+      isSelectOutOfBounds(error) && deployBinds
+        ? await evaluateWithout(unsettledConditions).then(
+            () => undefined,
+            (again: unknown) => (isSelectOutOfBounds(again) ? (again as Error) : undefined)
+          )
+        : undefined;
+    if (certain !== undefined) {
+      refusals.push(certain.message);
+    } else if (isSelectOutOfBounds(error)) {
+      logger.warn(
+        `${message}. \`cdkd deploy\` refuses this template${deployBinds ? ' unless a value it settles later changes the list' : ''}.`
+      );
     } else {
       logger.debug(message);
     }
@@ -304,7 +395,42 @@ export async function bindParametersAndConditions({
       safeMsg`Stack ${displayStackName(stackName)}: condition(s) ${names} depend on a parameter this diff cannot bind or read and have no matching recorded verdict; resources gated on them are not pruned, and an Fn::If on them takes its FALSE branch`
     );
   }
+  if (deployBinds) {
+    const unsettledParameters = new Set([
+      ...unboundParameterNames,
+      ...tokenParameterNames,
+      ...laterValues,
+      ...Object.entries(parameters ?? {})
+        .filter(([name]) => !Object.hasOwn(userParameters, name))
+        .map(([name]) => name),
+    ]);
+    refusals.push(
+      ...(await previewBindingRefusals({
+        template,
+        conditions,
+        unsettledConditions,
+        suppliedParameters: userParameters,
+        parameterValues: mergedParameters,
+        unsettledParameters,
+        runWrittenParameters,
+        resolvePseudo: (name) =>
+          intrinsicResolver.resolve(
+            { Ref: name },
+            {
+              template,
+              resources: currentState.resources,
+              stateBackend,
+              stackName,
+              stackIdTail: () => stackIdTailOf(currentState, stackName),
+              stackIdOverride: () => currentState?.signalReceiverStackId,
+              bestEffort: true,
+            }
+          ),
+      }))
+    );
+  }
   return {
+    refusals,
     mergedParameters,
     unboundParameterNames,
     effectiveTemplate,
@@ -313,6 +439,7 @@ export async function bindParametersAndConditions({
     everyConditionKnown,
     trustedConditions,
     stillUnknown,
+    unsettledConditions,
   };
 }
 

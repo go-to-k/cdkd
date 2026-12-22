@@ -1875,7 +1875,7 @@ describe('IntrinsicFunctionResolver - Dynamic References', () => {
       mockSSMSend.mockRejectedValue(notFound);
 
       await expect(resolveDynamicReferences(resolver, expr, defaultContext)).rejects.toThrow(
-        /not found/i
+        /is missing/
       );
       expect(mockSSMSend).toHaveBeenCalledTimes(1);
     });

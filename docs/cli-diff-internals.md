@@ -600,7 +600,7 @@ a bare token value. This applies to every list-shaped type alike, because the
 refusal asks the coercion what it destroyed rather than consulting a list of
 type names.
 
-## Exit `3`: the five conditions and the nodes that raise them
+## Exit `3`: the conditions and the nodes that raise them
 
 The preview is complete when this fires: every resource row, every Outputs row
 and every nested stack is printed first, and the reasons follow under a
@@ -667,6 +667,15 @@ refuses it then, before invoking any handler, and rolls back (a replaced
 backing Lambda is re-created by that rollback, see
 [a changed custom-resource ServiceToken](cli-deploy-custom-resources.md#a-changed-custom-resource-servicetoken)).
 
+**A template the deploy refuses while binding it.** Every deploy first gives
+each parameter a value, evaluates the conditions, and checks the parameter
+constraints, the template `Rules`, outputs that evaluate to `AWS::NoValue` and
+circular dependencies. The diff runs the same checks and reports each refusal in
+the deploy's words, on an unchanged stack too. It leaves out what it cannot
+judge: a check that reads a secret reference, a value a parent stack knows only after
+it deploys, an SSM parameter another stack of the run may write first, or the
+`AWS::StackId` of a stack not deployed yet.
+
 **A template the deploy's pre-flight refuses.** Before it reads any value or
 plans any row, `cdkd deploy` runs a fixed list of checks over every resource of
 the template, unchanged ones included: a provider for each type, properties the
@@ -686,8 +695,8 @@ the deploy runs it: a parent row it creates, or updates other than in its
 `DeletionPolicy` / `UpdateReplacePolicy`. Under a nested-stack row whose
 `Condition` the diff could not settle, its refusals are warnings.
 
-The first, fourth and fifth conditions, and a pre-flight refusal of a stack
-the deploy runs, are raised at every node the preview diffs.
+The first, fourth and fifth conditions, and a binding or pre-flight refusal of
+a stack the deploy runs, are raised at every node the preview diffs.
 Only the TOP-LEVEL stack raises the second and third, as a
 conservative choice: a deploy skips an unchanged nested-stack row, and an
 `UPDATE` that moves only `DeletionPolicy` / `UpdateReplacePolicy` never diffs
