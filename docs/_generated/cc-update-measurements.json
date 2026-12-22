@@ -1,7 +1,7 @@
 {
   "summary": {
-    "types": 351,
-    "clean": 259,
+    "types": 352,
+    "clean": 260,
     "refuses": 39,
     "no-mutable-property": 43,
     "not-measured": 0,
@@ -2079,6 +2079,13 @@
       "measured": "2026-11-20"
     },
     {
+      "type": "AWS::ResilienceHubV2::ScoringConfiguration",
+      "probe": "ScoreThresholds.Good (PutScoringConfiguration)",
+      "result": "clean",
+      "issue": 8891,
+      "measured": "2026-12-22"
+    },
+    {
       "type": "AWS::ResilienceHubV2::TestTemplate",
       "probe": "none: prerequisite unavailable",
       "result": "excluded",
@@ -2588,7 +2595,7 @@
   ],
   "population": {
     "types": 1865,
-    "measured": 341,
+    "measured": 342,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",
       "AWS::ACMPCA::Permission",

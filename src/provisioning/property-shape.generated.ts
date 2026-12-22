@@ -4074,6 +4074,10 @@ export const CFN_REFUSED_PROPERTY_SHAPES: ReadonlyMap<string, string> = new Map<
     '{"AvailabilitySlo":{"$":"object"},"DataRecovery":{"$":"object"},"MultiAz":{"$":"object"},"MultiRegion":{"$":"object"},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],
   [
+    'AWS::ResilienceHubV2::ScoringConfiguration',
+    '{"ScoreThresholds":{"$":"object"},"Signals":{"$":"object","FailureModeAssessment":{"$":"object","FailureModeAssessmentRecency":{"$":"object"},"FailureModeFindingResolutionRate":{"$":"object"},"FailureModeFindingSeverity":{"$":"object"},"PolicyAchievability":{"$":"object"}},"ResilienceTesting":{"$":"object","TestRunSuccessRate":{"$":"object"}}}}',
+  ],
+  [
     'AWS::ResilienceHubV2::Service',
     '{"Assertions":{"$":"array","[]":{"$":"object"}},"AssociatedSystems":{"$":"array","[]":{"$":"object","UserJourneyIds":{"$":"array"}}},"DevOpsAgentConfiguration":{"$":"object"},"EffectivePolicyValues":{"$":"object","AvailabilitySlo":{"$":"object"},"MultiAzDrApproach":{"$":"object"},"MultiAzRpo":{"$":"object"},"MultiAzRto":{"$":"object"},"MultiRegionDrApproach":{"$":"object"},"MultiRegionRpo":{"$":"object"},"MultiRegionRto":{"$":"object"}},"InputSources":{"$":"array","[]":{"$":"object","ResourceConfiguration":{"$":"object","Eks":{"$":"object","LabelSelector":{"$":"object","MatchExpressions":{"$":"array","[]":{"$":"object","Values":{"$":"array"}}},"MatchLabels":{"$":"object"}},"Namespaces":{"$":"array"}},"ResourceTags":{"$":"array","[]":{"$":"object","Values":{"$":"array"}}}}}},"PermissionModel":{"$":"object","CrossAccountRoleArns":{"$":"array","[]":{"$":"object"}}},"Regions":{"$":"array"},"ReportConfiguration":{"$":"object","ReportOutput":{"$":"array","[]":{"$":"object","S3":{"$":"object"}}}},"Tags":{"$":"array","[]":{"$":"object"}}}',
   ],

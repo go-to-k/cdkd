@@ -499,6 +499,7 @@ export const CLOUD_CONTROL_SLOTS: Readonly<Record<string, readonly [ParentSlotVe
   'AWS::RefactorSpaces::Application': ['minted-id', 'ApplicationIdentifier minted per create within EnvironmentIdentifier; many per parent, no shared slot (inferred)'],
   'AWS::RefactorSpaces::Route': ['minted-id', 'RouteIdentifier minted per create within EnvironmentIdentifier, ApplicationIdentifier; many per parent, no shared slot (inferred)'],
   'AWS::RefactorSpaces::Service': ['minted-id', 'ServiceIdentifier minted per create within EnvironmentIdentifier, ApplicationIdentifier; many per parent, no shared slot (inferred)'],
+  'AWS::ResilienceHubV2::ScoringConfiguration': ['refuses', 'Id is AccountId; one per account and Region, and a second create is refused AlreadyExists with the held values unchanged (measured, #8891)'],
   'AWS::ResilienceHubV2::ServiceFunction': ['minted-id', 'ServiceFunctionId minted per create within ServiceArn; many per parent, no shared slot (inferred)'],
   'AWS::ResilienceHubV2::UserJourney': ['minted-id', 'UserJourneyId minted per create within SystemIdentifier; many per parent, no shared slot (inferred)'],
   'AWS::ResourceExplorer2::DefaultViewAssociation': ['same-id', 'Id is the associated principal (account), the slot key (inferred)'],
