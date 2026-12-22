@@ -34,6 +34,7 @@ import {
   orphanedReaderRefs,
   renamedReverseReplacement,
   replaySteps,
+  readerReferences,
   revertReferences,
 } from './plan.js';
 import { isReplacementOp, withRecreatedId } from './plan/classify.js';
@@ -238,7 +239,7 @@ export async function replayRollbackUnbound(
         (other) =>
           other !== target &&
           include(other) &&
-          revertReferences(other, stateResources).has(target.logicalId)
+          readerReferences(other, stateResources).has(target.logicalId)
       )
       .map((other) => other.logicalId);
   }
@@ -285,7 +286,7 @@ export async function replayRollbackUnbound(
             (failed) =>
               failed !== target &&
               include(failed) &&
-              revertReferences(failed, stateResources).has(target.logicalId)
+              readerReferences(failed, stateResources).has(target.logicalId)
           )
           .map((failed) => failed.logicalId)
       ),

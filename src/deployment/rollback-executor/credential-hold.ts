@@ -1,9 +1,7 @@
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { journaledCredentialReads } from '../credential-reads.js';
-import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { shownLogicalId } from './messages.js';
-import { provableByWrite } from '../credential-whole-writes.js';
-import { provableByRead } from '../credential-holder-read.js';
 import { mentionsMask, recordedSecrecyOf } from '../secret-redaction/recorded-secrecy.js';
 import type {
   HeldCredentialHolder,
@@ -12,43 +10,48 @@ import type {
 } from '../../types/state.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
-/** The holders neither an audited SDK whole write nor a verbatim live read can prove off. */
-function unprovableHolders(holders: readonly unknown[]): string[] {
+/** The logical ids of `holders`, sorted; a malformed holder is named as unknown. */
+export function heldCopyReaderNames(holders: readonly unknown[]): string {
   const names = new Set<string>();
+  let unnamed = false;
   for (const holder of holders) {
     const { logicalId } = (holder ?? {}) as { logicalId?: unknown };
-    if (typeof logicalId === 'string' && !provableByWrite(holder) && !provableByRead(holder)) {
-      names.add(logicalId);
-    }
+    if (typeof logicalId === 'string' && logicalId !== '') names.add(logicalId);
+    else unnamed = true;
   }
-  return [...names].sort();
+  const shown = [...names].sort().map(shownLogicalId);
+  if (unnamed || shown.length === 0) shown.push('a reader cdkd could not name');
+  return shown.join(', ');
 }
 
-/** The remedy a kept copy held for `holders` names, per kind of holder; no trailing period. */
-export function heldCopyRemedy(holders: readonly unknown[]): string {
+/** The IAM command deleting the kept key; a value unsafe to paste becomes a hole. */
+export function deleteKeptKeyCommand(key: { physicalId: unknown; properties?: unknown }): string {
+  const bag = key.properties;
+  const userName =
+    bag !== null && typeof bag === 'object'
+      ? (bag as Record<string, unknown>)['UserName']
+      : undefined;
+  const opts = { plainIdent: true };
+  return pasteableCommand('aws iam delete-access-key', [
+    typeof userName === 'string'
+      ? { flag: '--user-name', value: userName, hole: 'user-name', opts }
+      : { flag: '--user-name', hole: 'user-name' },
+    typeof key.physicalId === 'string'
+      ? { flag: '--access-key-id', value: key.physicalId, hole: 'access-key-id', opts }
+      : { flag: '--access-key-id', hole: 'access-key-id' },
+  ]).command;
+}
+
+/** The remedy for a kept credential copy; no trailing period. */
+export function heldCopyRemedy(key: { physicalId: unknown; properties?: unknown }): string {
   const deploy = proseQuoted(cdkdRemedy('cdkd deploy'), '`');
-  const iam = 'Or delete the kept key in IAM yourself, and the next deploy drops it';
-  const unprovable = unprovableHolders(holders);
-  const rewrite =
-    `Change each reader named so it no longer reads the key and run ${deploy}: a deploy that ` +
-    `rewrites each reader, or finds it gone, deletes the kept key (a reader you remove counts ` +
-    `from the deploy after its removal); then rotate the key again for a new secret`;
-  const tainted = holders.some(
-    (holder) => (holder as { tainted?: unknown } | null)?.tainted === true
-  )
-    ? `. Only a rewrite whose written value reads no \`{{resolve:...}}\` reference, custom ` +
-      `resource, SSM-typed parameter, key or other reader counts`
-    : '';
-  if (unprovable.length === 0) return `cdkd keeps it in state. ${rewrite}${tainted}. ${iam}`;
-  const names = unprovable.map(shownLogicalId).join(', ');
-  const one = unprovable.length === 1;
-  const remove =
-    `no update or read cdkd can check proves ${names} off the key: remove ` +
-    `${one ? 'that reader' : 'those readers'} and run ${deploy}, and the deploy after deletes ` +
-    `the kept key`;
-  return holders.some((holder) => provableByWrite(holder) || provableByRead(holder))
-    ? `cdkd keeps it in state. ${rewrite}; ${remove}${tainted}. ${iam}`
-    : `cdkd keeps it in state; ${remove}. ${iam}`;
+  return (
+    'cdkd keeps it in state and deletes it only once AWS reports every reader named, or the key ' +
+    'itself, gone. To retire it: (1) point each reader named at the current key, or remove it; ' +
+    `(2) delete the kept key: ${deleteKeptKeyCommand(key)}; (3) the next ${deploy} drops the ` +
+    'record. Rotate the key again only after that: IAM allows two access keys per user, so a ' +
+    'rotation fails while this one is kept'
+  );
 }
 
 /**
@@ -99,9 +102,9 @@ const sameIdentity = (a: ResourceIdentity, b: ResourceIdentity): boolean =>
   (a.provisionedBy ?? 'sdk') === (b.provisionedBy ?? 'sdk');
 
 /**
- * What a kept credential copy's superseded entry carries so a later deploy can prove each holder
- * moved off it. A reader that reads nothing of the copy holds nothing; one whose reads are unknown
- * is held without a position, which keeps the copy until it is gone.
+ * What a kept credential copy's superseded entry carries: the readers that may hold it, each by
+ * the resource identity a later deploy reads for gone. A reader that reads nothing of the copy
+ * holds nothing.
  */
 export function credentialHoldFor(
   target: CompletedOperation,
@@ -149,12 +152,13 @@ export function credentialHoldFor(
       journaled === undefined
         ? undefined
         : journaledCredentialReads(journaled)?.filter((read) => read.producer === target.logicalId);
-    // A completed op's positions name the resource it wrote: another resource now under its
-    // logical id (a later attempt's replacement) is held by both identities, without a position.
+    // A journaled read list that names no read of this copy proves the op does not read it.
+    if (reads !== undefined && reads.length === 0) return [];
+    // A completed op names the resource it wrote: another resource now under its logical id (a
+    // later attempt's replacement) is held by both identities, without a position.
     const opIdentity = completed === undefined ? undefined : completedIdentity(completed);
     if (
-      reads !== undefined &&
-      opIdentity !== undefined &&
+      opIdentity?.physicalId !== undefined &&
       !sameIdentity(opIdentity, { resourceType, physicalId, provisionedBy })
     ) {
       const opBase = {

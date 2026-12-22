@@ -10,12 +10,12 @@
 #      tags: the rollback keeps the new key held for both; state is 19, both keys
 #      live, no plaintext in state.
 #   4  the released binary refuses the v19 record without a write.
-#   5  a local deploy with nothing to change keeps the held key (the secret
-#      still holds it) and says so.
-#   6  the named remedy: both readers move to literals, so their completed
-#      updates prove them off the held key (the function's environment cannot be
-#      read back verbatim: only its declared write proves it), and the cleanup
-#      deletes it; the state drops below 19. Then rotating again (the secret reading the key) succeeds.
+#   5  a local deploy with nothing to change keeps the held key and warns with
+#      its access key id and the IAM delete command.
+#   6  the named remedy: both readers move to literals, which releases nothing;
+#      the held key is deleted with that IAM command (its id from state), and the
+#      next deploy finds it gone and drops the record; the state drops below 19.
+#      Then rotating again (the secret reading the key) succeeds.
 #   7  hold a key again, then cdkd destroy deletes everything, held key included.
 
 set -euo pipefail
@@ -55,8 +55,10 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 USER_NAME="cdkd-schema-v18-v19-$(date +%s)-$$"
 export CDKD_TEST_USER_NAME="${USER_NAME}"
 HOLD_LINE="whose failed update already holds its new credential in AWS"
-KEPT_LINE="The replaced copy of Key was not deleted: Fn, Secret may still read its credential."
-REMEDY_SENTINEL="no longer reads the key"
+KEPT_LINE="was kept: Fn, Secret may still read its secret."
+REMEDY_SENTINEL="IAM allows two access keys per user"
+GONE_LINE="The replaced copy of Key is gone from AWS"
+GONE_SENTINEL="cdkd no longer tracks it"
 
 RELEASED_CDKD_PACKAGE="@cdkd/cli"
 RELEASED_CDKD_VERSION="0.384.23"
@@ -408,30 +410,44 @@ run_cdkd fail "released deploy over v19" "${RELEASED_BIN}" deploy "${STACK}" \
 assert_refusal "released deploy over v19"
 assert_eq "released refusals: state.json VersionId is unchanged" "$(state_version_id)" "${VID_V19}"
 
-echo "==> Phase 5: a deploy with nothing to change keeps the held key: the secret still holds it"
+echo "==> Phase 5: a deploy with nothing to change keeps the held key and names the IAM delete"
 deploy_env CDKD_TEST_SERIAL=1
 run_cdkd ok "local deploy (no change)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_line "local deploy (no change)" "${KEPT_LINE}" "${REMEDY_SENTINEL}"
+assert_line "local deploy (no change): the remedy command" \
+  "aws iam delete-access-key --user-name ${USER_NAME} --access-key-id ${KEY_2}" "${REMEDY_SENTINEL}"
 fetch_state "local deploy (no change)"
 assert_eq "local deploy (no change): the held entry is kept" "$(held_count)" "1"
 assert_eq "local deploy (no change): both keys are still live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
 
-echo "==> Phase 6: the named remedy: both readers stop reading the key, so the cleanup deletes the held key"
+echo "==> Phase 6: the named remedy: readers off the key, the held key deleted in IAM, then deploy"
 deploy_env CDKD_TEST_SERIAL=1 CDKD_TEST_SECRET_PLAIN=true
-run_cdkd ok "local deploy (secret literal)" "${LOCAL_DIST}" deploy "${STACK}" \
+run_cdkd ok "local deploy (readers off the key)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+# A reader changed to another value proves nothing: only its absence or the key's releases it.
+assert_line "local deploy (readers off the key): still kept" "${KEPT_LINE}" "${REMEDY_SENTINEL}"
+fetch_state "local deploy (readers off the key)"
+assert_eq "local deploy (readers off the key): the held entry is kept" "$(held_count)" "1"
+assert_eq "local deploy (readers off the key): both keys are still live" "$(user_keys)" "$(printf '%s\n' "${KEY_1}" "${KEY_2}" | sort | tr '\n' ' ' | sed 's/ $//')"
+HELD_KEY="$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .state.physicalId][0] // ""')"
+[ "${HELD_KEY}" = "${KEY_2}" ] || fail "the held entry names '${HELD_KEY}', expected the kept key"
+aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${HELD_KEY}"
+pass "the kept key (its id from state) is deleted in IAM"
+run_cdkd ok "local deploy (kept key deleted)" "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 if grep -qF "${KEPT_LINE}" "${DEPLOY_LOG}"; then
   tail -40 "${DEPLOY_LOG}" >&2
-  fail "local deploy (secret literal): the held key was kept though both readers moved off it"
+  fail "local deploy (kept key deleted): still warns the key is kept"
 fi
-pass "local deploy (secret literal): no kept line"
-fetch_state "local deploy (secret literal)"
+pass "local deploy (kept key deleted): no kept line"
+assert_line "local deploy (kept key deleted)" "${GONE_LINE}" "${GONE_SENTINEL}"
+fetch_state "local deploy (kept key deleted)"
 V="$(state_field '.version')"
-[ "${V}" -lt 19 ] || fail "local deploy (secret literal): state.version is ${V}, expected below 19"
-pass "local deploy (secret literal): state.version ${V} is below 19"
-assert_eq "local deploy (secret literal): no held entry is left" "$(held_count)" "0"
-assert_eq "local deploy (secret literal): only the recorded key is live" "$(user_keys)" "${KEY_1}"
+[ "${V}" -lt 19 ] || fail "local deploy (kept key deleted): state.version is ${V}, expected below 19"
+pass "local deploy (kept key deleted): state.version ${V} is below 19"
+assert_eq "local deploy (kept key deleted): no held entry is left" "$(held_count)" "0"
+assert_eq "local deploy (kept key deleted): only the recorded key is live" "$(user_keys)" "${KEY_1}"
 # The remedy's last step: rotating again (the secret reading the key) now fits IAM's two keys.
 deploy_env CDKD_TEST_SERIAL=4
 run_cdkd ok "local rotation after the remedy" "${LOCAL_DIST}" deploy "${STACK}" \
@@ -488,7 +504,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=45
+EXPECTED_ASSERTIONS=52
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2
@@ -496,5 +512,5 @@ if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
 fi
 
 echo ""
-echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key, moving both readers off it (the named remedy, the function proven only by its declared write) deletes it and drops below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
+echo "==> schema-v18-to-v19-migration test passed (the released record is read by the local binary, a rotation whose secret and function updates landed keeps the new key held and stamps 19, the released binary refuses it without a write, a no-change deploy keeps the held key and names the IAM delete, moving the readers off releases nothing, deleting the key in IAM (the named remedy) lets the next deploy drop it below 19, rotating again then succeeds, and the destroy deletes a held key too); ${ASSERTIONS_RUN} assertions executed"
 echo "[verify] PASS -- schema-v18-to-v19-migration"

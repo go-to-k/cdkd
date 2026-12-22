@@ -471,7 +471,7 @@ function sameRecord(
 
 export const PERSIST_DROPPED_ATTEMPTS = 4;
 
-/** The saved row's hold after this cleanup's proofs: narrowed, or dropped once all are proven. */
+/** The saved row's hold after this cleanup: narrowed by its gone holders, dropped once all are. */
 function narrowedHold(
   saved: SupersededResourceRecord['heldForCredentialReaders'],
   cleaned: SupersededResourceRecord

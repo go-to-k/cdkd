@@ -480,14 +480,8 @@ describe('shapes deliberately NOT treated as seeding, and the premises behind th
       'attributes',
       'wasReplaced',
       'effectiveProperties',
-      // Property-name literals only, never persisted; its one value is pinned below (#8841).
-      'wroteWholeValuesAt',
     ]);
 
-    expect(
-      [...familyBody(codeFiles, 'update').matchAll(/wroteWholeValuesAt:([^,]*),/g)].map((m) => m[1]!.trim()),
-      'wroteWholeValuesAt is no longer the pinned SecretString path literal; re-open #2212'
-    ).toEqual(["updateParams.SecretString === undefined ? undefined : [['SecretString']]"]);
     expect(
       EFFECTIVE_PROPS_RE.test(familyBody(codeFiles, 'update')),
       'effectiveProperties is no longer built by retainPreviousGenerateBlock — it may now be able ' +

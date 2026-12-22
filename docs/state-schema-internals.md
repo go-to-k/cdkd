@@ -1881,30 +1881,27 @@ secret (its journaled read's key, else every masked key of its records); a
 holder with none is not recorded unless its journal predates the read record (a
 clear-text journal: it is then recorded with no keys), and one outside the
 stack (a parent's reader of a nested Output) carries no type and no keys. A
-holder whose failed update may still land carries `mayStillApply: true`. The
+holder whose failed update may still land carries `mayStillApply: true`. A
+completed reader whose record a later attempt replaced is recorded twice, by
+the resource its op wrote and by the one its record names now, with no
+position; one whose journaled reads name only another key is not recorded. The
 MAC binding carries the producer's logical id at the MAC, so a later rename
 does not change it.
 
-At each later deploy's cleanup (only when such an entry exists), each holder is
-proven off the copy, concurrently, by the first of: an in-place update this
-deploy completed on the same physical id and type through an audited SDK
-whole write covering the holder's position (Lambda `Environment`, SSM
-`Value`, Secrets Manager `SecretString`), whose whole template value reads no
-dynamic reference, cross-stack value, producer or other holder, and whose
-sent value at the position MACs unequal or is absent under a present plain
-object (one KMS call per such holder with a sent string, none for an absent
-one; a Cloud Control write, a holder with no position or a nested stack row
-proves nothing); a verbatim read whose MAC differs twice;
-AWS reporting the holder gone on two reads of its recorded route (a mix of
-the two answers proves nothing). A `mayStillApply` holder is proven only by a
-write or by being gone. A proven holder is removed from the saved entry, and
-an entry whose every holder is proven loses its hold before the delete, so a
-failed delete keeps the proofs. Only when every holder is proven is the copy
-deleted. Otherwise, a copy AWS reports gone on two reads
-is dropped from state without a delete (a read can miss a live key), and any
-other answer keeps it and warns with the logical ids. Any malformed holder
-field (an unknown route, an empty id, a position outside its recorded keys)
-keeps the copy. `cdkd destroy` deletes it like any superseded entry.
+At each later deploy's cleanup (only when such an entry exists), the copy is
+released only when AWS reports every holder gone, concurrently, on two reads of
+its recorded route (a holder with no recorded physical id counts as gone once
+state no longer holds its logical id; one with no type never does). A reader
+that moved to another value releases nothing: no write and no live value read
+proves the key unused. A gone holder is removed from the saved entry, and an
+entry whose every holder is gone loses its hold before the delete. Otherwise a
+copy AWS reports gone on two reads is dropped from state without a delete (a
+read can miss a live key), and any other answer keeps it and warns with the
+stack, the key's logical id and access key ID, each holder's logical id, and
+the `aws iam delete-access-key` command to run once the readers are off it.
+Any malformed holder field (an unknown route, an empty id, a position outside
+its recorded keys) keeps the copy. `cdkd destroy` deletes it like any
+superseded entry.
 
 A bump, because the field is a protection flag: an older binary ignores it and
 deletes the copy a reader still uses. Conditional like 17 and 18, and with no

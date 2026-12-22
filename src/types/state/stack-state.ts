@@ -171,12 +171,10 @@ export interface HeldCredentialHolder {
   attribute: string;
   /** The leaf holding exactly the credential; absent when composed, in a list, or unknown. */
   path?: string[];
-  /** The top-level properties that may hold it; absent when unknown (no write can prove it off). */
+  /** The top-level properties that may hold it; absent when unknown. */
   properties?: string[];
-  /** Its failed update may still land the credential: only a later write or gone proves it off. */
+  /** Its failed update may still land the credential after the rollback. */
   mayStillApply?: true;
-  /** A write may have embedded the credential: only a clean audited write or gone proves it off. */
-  tainted?: true;
 }
 
 export interface SupersededResourceRecord {
@@ -200,8 +198,8 @@ export interface SupersededResourceRecord {
   heldForConsumers?: true;
 
   /**
-   * v19+: a rotated credential copy a failed reader may hold. Deleted only once every holder is
-   * proven to hold another value; an older binary ignoring it would delete the copy under them.
+   * v19+: a rotated credential copy a failed reader may hold. Deleted only once AWS reports every
+   * holder gone; an older binary ignoring it would delete the copy under them.
    */
   heldForCredentialReaders?: HeldCredentialReaders;
 

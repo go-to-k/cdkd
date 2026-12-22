@@ -99,8 +99,6 @@ export interface ResolverContext {
   recordedOutputReads?: StateOutputReadEntry[];
   /** Keyed by secret PLAINTEXT, valued by its `{{resolve:...}}` expression; never log the keys. */
   recordedSecretValues?: RecordedSecretValues;
-  /** Counts every `{{resolve:...}}` token this resolution reached, assembled ones included. */
-  resolutionReads?: { dynamicReferences: number };
   /**
    * Never substitute or pre-seed: copy a pair only where a Ref consumes it. Keys are secret
    * plaintext; never log them.

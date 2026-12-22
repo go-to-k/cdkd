@@ -56,11 +56,6 @@ interface ResourceUpdateResultBase
   leftUnsettled?: readonly string[];
   /** Never include a value. */
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
-  /**
-   * Property paths whose WHOLE value this update wrote to AWS (a path covers what lies under it).
-   * Declared only by a provider that knows it sent them; absent proves nothing was written.
-   */
-  wroteWholeValuesAt?: ReadonlyArray<readonly string[]> | undefined;
 }
 
 export type ResourceUpdateOutcome =

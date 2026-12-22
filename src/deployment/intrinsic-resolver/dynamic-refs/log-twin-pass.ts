@@ -121,9 +121,6 @@ export async function resolveDynamicReferencesWithLogTwin(
   while ((match = pattern.exec(value)) !== null) {
     matches.push({ fullMatch: match[0], inner: match[1]! });
   }
-  if (matches.length > 0 && context?.resolutionReads !== undefined) {
-    context.resolutionReads.dynamicReferences += matches.length;
-  }
   const twinTokens = dynamicReferenceTokens(logTwin);
   const tokensAligned = twinTokens.length === matches.length;
 

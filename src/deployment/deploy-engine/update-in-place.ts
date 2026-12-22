@@ -1,4 +1,3 @@
-import { noteHeldReaderWrite, recordCompletedSend } from './credential-sends.js';
 import { rollingSignalsFor, warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
@@ -276,10 +275,6 @@ export async function updateInPlace(
     previousSettled
   );
 
-  if (noteHeldReaderWrite(engine, logicalId, resourceType, currentResource.physicalId, template)) {
-    // A crash after the send must not lose the mark.
-    await engine.writeAheadHold?.();
-  }
   let result;
   let resultProvisionedBy = updateDecision.provisionedBy;
   // captureProvider moves in lockstep with resultProvisionedBy from the same decision; re-deriving
@@ -368,26 +363,6 @@ export async function updateInPlace(
       updateProvider
     );
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
-    if (
-      result.sentNothing !== true &&
-      result.wasReplaced !== true &&
-      result.outcome !== 'partial' &&
-      result.physicalId === currentResource.physicalId
-    ) {
-      recordCompletedSend(
-        engine,
-        stackName,
-        logicalId,
-        resourceType,
-        currentResource.physicalId,
-        result,
-        {
-          properties: removal.properties,
-          templateProperties: template?.Resources?.[logicalId]?.Properties,
-          route: updateDecision.provisionedBy,
-        }
-      );
-    }
     engine.unsettledMarks.delete(logicalId);
     engine.unsettledItemMarks.delete(logicalId);
     // Only the provider's own partial replacement goes here; the deliberate Retain survivor is

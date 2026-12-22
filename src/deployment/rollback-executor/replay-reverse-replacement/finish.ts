@@ -431,7 +431,7 @@ export async function finishReverseReplacement(
     }
     const keptRemedy =
       verifiable && superseded.heldForCredentialReaders !== undefined
-        ? heldCopyRemedy(superseded.heldForCredentialReaders.holders)
+        ? heldCopyRemedy(current)
         : keptRemedyPlain;
     logger.warn(
       mask(

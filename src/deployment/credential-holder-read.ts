@@ -73,19 +73,6 @@ function verbatimRead(
   return Object.hasOwn(reads, path[0]!) ? reads[path[0]!] : undefined;
 }
 
-/** Whether a verbatim live read can prove `holder` off a held copy. */
-export function provableByRead(holder: unknown): boolean {
-  const { path, resourceType, tainted, mayStillApply } = (holder ?? {}) as Record<string, unknown>;
-  return (
-    typeof resourceType === 'string' &&
-    Array.isArray(path) &&
-    path.every((segment) => typeof segment === 'string') &&
-    tainted !== true &&
-    mayStillApply !== true &&
-    verbatimRead(resourceType, path as string[]) !== undefined
-  );
-}
-
 async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const done = new AbortController();

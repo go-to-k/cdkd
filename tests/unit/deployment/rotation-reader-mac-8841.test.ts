@@ -550,7 +550,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       });
       expect(host.supersededResources?.[0]?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
       const kept = logs.lines.find((l) => l.includes('keeping its new resource'));
-      expect(kept).toContain('no longer reads the key');
+      expect(kept).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
       expect(kept).not.toContain('deletes it once nothing uses it');
     });
 
@@ -778,14 +778,16 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         entries
           ?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')
           ?.heldForCredentialReaders?.holders.map((h) => h.logicalId);
+      // Later is held by the resource its op wrote and by the one its record names now.
+      const all = ['Later', 'Later', 'Param'];
       // The first save already holds Later, whose revert had not run: a force quit there keeps it.
-      expect(holdersIn(firstRecorded[0])).toEqual(['Later', 'Param']);
-      expect(holdersIn(host.supersededResources)).toEqual(['Later', 'Param']);
+      expect(holdersIn(firstRecorded[0])).toEqual(all);
+      expect(holdersIn(host.supersededResources)).toEqual(all);
       // What a kill after the keep leaves in S3: the last save carries every holder.
-      expect(holdersIn(persisted.at(-1))).toEqual(['Later', 'Param']);
+      expect(holdersIn(persisted.at(-1))).toEqual(all);
       const kept = logs.lines.find((l) => l.includes('was not deleted: Later, Param'));
-      expect(kept).toContain('no longer reads the key');
-      expect(kept).toContain('delete the kept key in IAM');
+      expect(kept).toContain('IAM allows two access keys per user');
+      expect(kept).toContain('aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE');
       expect(kept).not.toContain('retries the delete');
     });
 
@@ -819,6 +821,58 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       ]);
     });
 
+    it('a completed reader whose only link to the key is its journaled read still holds it', async () => {
+      // Param's failed update did not land: only Later can hold the new key.
+      live['/app/k'] = OLD;
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      laterReader(ops, state);
+      ops[0]!.credentialReads = [
+        { producer: 'Key', attribute: 'SecretAccessKey', path: ['Value'], property: 'Value' },
+      ];
+      // Neither the record before the deploy nor the one a later attempt left names the key.
+      ops[0]!.previousState!.dependencies = [];
+      state['Later']!.dependencies = [];
+      const { host, firstRecorded } = snapshottingHost();
+      const result = await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      expect(result.failures).toBe(0);
+      expect(deletedNewKey()).toBe(false);
+      // The first save, before Later's step ran, already holds the copy for it.
+      const first = firstRecorded[0]?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(first?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toContain('Later');
+      const entry = host.supersededResources?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
+      expect(entry?.heldForCredentialReaders?.holders.map((h) => h.physicalId)).toContain(
+        '/app/later-failed-deploy'
+      );
+    });
+
+    it('an older journal: the record naming another resource going away keeps the copy for the op\'s own', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      laterReader(ops, state);
+      const { host } = snapshottingHost();
+      await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      const entry = host.supersededResources!.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')!;
+      expect(
+        entry.heldForCredentialReaders!.holders.filter((h) => h.logicalId === 'Later').map((h) => h.physicalId)
+      ).toEqual(['/app/later-failed-deploy', '/app/later-replaced']);
+      const { RESOURCE_NOT_FOUND } = await import('../../../src/types/resource/read-state.js');
+      // Every holder is gone but the parameter the op itself wrote.
+      const gone = new Set(['/app/k', '/app/later-replaced']);
+      const read = provider.readCurrentState.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.readCurrentState.mockImplementation((id: string, ...rest: unknown[]) =>
+        gone.has(id) ? Promise.resolve(RESOURCE_NOT_FOUND) : read(id, ...rest)
+      );
+      const toDelete = await carriedNotHeldByConsumers(engineRef!, STACK, [entry], state, host);
+      expect(toDelete).toEqual([]);
+    });
+
     it('a force quit right after the first save: the next deploy still keeps the copy for Later', async () => {
       const { ops, failed, state } = await journaled(['Param']);
       await oldKeyGone(ops);
@@ -828,7 +882,7 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         failedOperations: failed,
         ...segmentCleanupOptions(true, host),
       });
-      // Only the first save reached S3; Param then moved off the key, Later cannot be read.
+      // Only the first save reached S3; Param then moved off the key, which releases nothing.
       const restored = { supersededResources: structuredClone(firstRecorded[0]) };
       const entry = restored.supersededResources!.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')!;
       live['/app/k'] = OLD;
@@ -837,7 +891,11 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(toDelete).toEqual([]);
       expect(deletedNewKey()).toBe(false);
       const left = restored.supersededResources!.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE');
-      expect(left?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Later']);
+      expect(left?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual([
+        'Later',
+        'Later',
+        'Param',
+      ]);
     });
 
     /** A completed in-place update of a reader of the new key whose revert AWS refuses. */

@@ -241,7 +241,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        safeMsg`${asIsMessage(keepRemedy(held, verifiable))}`
+        safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
     );
     if (!verifiable) {
       survivorReason =

@@ -8,8 +8,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * covers: AWS::IAM::User, AWS::IAM::AccessKey, AWS::SecretsManager::Secret, AWS::Lambda::Function
  *
  * go-to-k/cdkd#8841: a secret and a function's environment variable hold an access key's
- * SecretAccessKey; the variable cannot be read back verbatim, so only the function's completed
- * update declaring its write proves it off a held key.
+ * SecretAccessKey, so a rollback that keeps the rotated key holds it for both.
  * CDKD_TEST_SERIAL rotates the key (a replacement). CDKD_TEST_TAG_REJECTED=true
  * gives both readers a tag value over the 256-character limit: each update applies the new key's
  * secret, then its tag write is rejected, so it fails after it landed. CDKD_TEST_SECRET_PLAIN=true

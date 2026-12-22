@@ -461,7 +461,7 @@ export async function provisionCreateUpdateNode(
     });
     engine.replacementRun.rotatedCredentialProducers.add(logicalId);
   }
-  // A reader completed after a rotation it reads: its positions let a kept copy prove it off later.
+  // A reader completed after a rotation it reads holds the new copy even once its record moves on.
   const rotated = engine.replacementRun.rotatedCredentialProducers;
   if (rotated.size > 0 && !rotated.has(logicalId)) {
     const reads = credentialReadsOf(template, logicalId, evaluation)?.filter((read) =>

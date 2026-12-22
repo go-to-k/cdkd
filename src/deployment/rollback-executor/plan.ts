@@ -14,6 +14,7 @@ import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
 import { nearestMemberDependencies, recordedDependencies } from '../deploy-engine/dependencies.js';
 import { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 import { computeImplicitDeleteEdges } from '../../analyzer/implicit-delete-deps.js';
+import { journaledCredentialReads } from '../credential-reads.js';
 
 export { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 
@@ -169,6 +170,20 @@ export function revertReferences(
   return refs;
 }
 
+/**
+ * `revertReferences` plus the producers whose credential `op` read in the failed deploy: a reader
+ * replaced since has a record that no longer names the copy it may still hold.
+ */
+export function readerReferences(
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>
+): ReadonlySet<string> {
+  const reads = journaledCredentialReads(op);
+  const refs = revertReferences(op, stateResources);
+  if (reads === undefined || reads.length === 0) return refs;
+  return new Set([...refs, ...reads.map((read) => read.producer)]);
+}
+
 export function partitionOps(operations: CompletedOperation[]): {
   createOps: CompletedOperation[];
   otherOps: CompletedOperation[];
@@ -264,7 +279,11 @@ export function orphanedReaderRefs(
       ? stateResources[op.logicalId]
       : undefined;
     const deps = Array.isArray(record?.dependencies) ? record.dependencies : [];
-    out.set(op.logicalId, new Set(deps.filter((id): id is string => typeof id === 'string')));
+    const reads = (journaledCredentialReads(op) ?? []).map((read) => read.producer);
+    out.set(
+      op.logicalId,
+      new Set([...deps.filter((id): id is string => typeof id === 'string'), ...reads])
+    );
   }
   return out;
 }
