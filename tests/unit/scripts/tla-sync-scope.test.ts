@@ -33,18 +33,7 @@ function globToRegExp(glob: string): RegExp {
 const LISTED = /(?<![\w./-])((?:src|docs|tests)\/[\w./-]+\.(?:ts(?![\w#])|md(?!\w)))/g;
 const CITATION = /(?<![\w./#-])([\w./-]+\.ts)?#([A-Za-z_$][\w$]*)/g;
 const MALFORMED_CITATION = /\.ts#(?![A-Za-z_$])|(?<![\w])#[A-Za-z_$][\w$]*\.+\w+|\.ts#[\w$]+\.+\w+/g;
-const LINE_CITATION = /\.(?:ts|md):\d|#\w+:\d|(?<=[\s(]):\d+|, (?!20\d\d-\d\d\b)\d{2,}-\d{2,}/g;
-
-// Still cited by line: convert a model when it is next edited, and drop it here.
-const LINE_CITED: ReadonlySet<string> = new Set([
-  'specs/tla/capture-baseline/CdkdCaptureBaseline.tla',
-  'specs/tla/cc-update-settle/CdkdCcUpdateSettle.tla',
-  'specs/tla/journal/CdkdJournal.tla',
-  'specs/tla/late-apply/CdkdLateApply.tla',
-  'specs/tla/observed-restore/CdkdObservedRestore.tla',
-  'specs/tla/sibling-recapture/CdkdSiblingRecapture.tla',
-]);
-const LINE_CITED_FILE = /(?<![\w./-])([\w./-]+\.ts):\d/g;
+const LINE_CITATION = /\.(?:ts|md):\d|#\w+:\d|(?<=[\s(]):\d+|, (?!20\d\d-\d\d\b)\d{2,}-\d{2,}(?!\d| s\b)/g;
 
 const identifiers = new Map<string, Set<string>>();
 function identifiersOf(path: string): Set<string> {
@@ -69,6 +58,7 @@ function badCitations(text: string, listed: readonly string[]): string[] {
   const unresolved = [...text.matchAll(CITATION)]
     .filter(([, file, symbol]) => {
       const files = listed.filter((p) => p.endsWith('.ts') && (!file || matches(p, file)));
+      if (file && files.length !== 1) return true;
       return !files.some((p) => identifiersOf(p).has(symbol!));
     })
     .map((m) => m[0]);
@@ -140,26 +130,17 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       expect(outside, 'listed files no tla-sync.include glob matches').toEqual([]);
     });
 
-    if (LINE_CITED.has(name)) {
-      it(`${name}: every line citation resolves to a listed file`, () => {
-        const cites = [...text.matchAll(LINE_CITED_FILE)].map((m) => m[1]!);
-        expect(cites, 'converted: drop it from LINE_CITED').not.toEqual([]);
-        expect(cites.filter((c) => !listed.some((p) => matches(p, c)))).toEqual([]);
-      });
-      continue;
-    }
-
     it(`${name}: every citation names a symbol of a listed file, never a line`, () => {
       expect(
         badCitations(text, listed),
-        'cite `file.ts#symbol`: an identifier in the code of a file the header lists'
+        'cite `file.ts#symbol`: an identifier in the code of the one listed file it matches'
       ).toEqual([]);
     });
   }
 
   it('sees both citation forms', () => {
     const all = tlaFiles(SPECS).flatMap((p) => [...readFileSync(p, 'utf8').matchAll(CITATION)]);
-    expect(all.filter((m) => m[1]).length).toBeGreaterThan(200);
+    expect(all.filter((m) => m[1]).length).toBeGreaterThan(400);
     expect(all.filter((m) => !m[1]).length).toBeGreaterThan(20);
   });
 
@@ -181,8 +162,14 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
     expect(badCitations(`(${cite})`, ['src/deployment/dag-executor.ts'])).not.toEqual([]);
   });
 
-  it('accepts a symbol, a repeated file, a date and a version', () => {
-    const text = '(dag-executor.ts#dispatch, #halted, 2026-12-18, #8750, `:2`)';
+  it('refuses a file name two listed files share', () => {
+    const files = ['kinesis', 'stepfunctions'].map((d) => `src/provisioning/providers/${d}/update.ts`);
+    expect(badCitations('update.ts#update', files)).toEqual(['update.ts#update']);
+    expect(badCitations('kinesis/update.ts#update', files)).toEqual([]);
+  });
+
+  it('accepts a symbol, a repeated file, a date, a version and a duration', () => {
+    const text = '(dag-executor.ts#dispatch, #halted, 2026-12-18, #8750, `:2`, 13-43 s)';
     expect(badCitations(text, ['src/deployment/dag-executor.ts'])).toEqual([]);
   });
 
