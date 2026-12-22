@@ -1,4 +1,5 @@
 import type { AssetRedirectMap } from '../../assets/asset-redirect.js';
+import type { UsedAssetLedger } from '../../assets/used-assets.js';
 import type { PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
 import type { DeploymentEventRecorder } from '../../types/deployment-events.js';
 import type { StackState } from '../../types/state.js';
@@ -39,6 +40,8 @@ export interface DeployEngineOptions {
   updatePolicy?: boolean;
 
   assetRedirect?: AssetRedirectMap;
+  /** The cdkd-asset-storage assets the run uses; a nested child ignores it. */
+  usedAssets?: UsedAssetLedger;
 
   terminationProtection?: boolean;
   /** Must be overwritten for each nested child, never inherited through the options spread. */
