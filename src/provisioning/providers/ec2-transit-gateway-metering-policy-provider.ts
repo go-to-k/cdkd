@@ -139,7 +139,11 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     return error instanceof Error ? markRedactedCause(wrapped) : wrapped;
   }
 
-  private refusal(logicalId: string, what: string, physicalId?: string): ProvisioningError {
+  private meteringPolicyRefusal(
+    logicalId: string,
+    what: string,
+    physicalId?: string
+  ): ProvisioningError {
     return markNonRetryable(
       new ProvisioningError(
         safeMsg`${what} for transit gateway metering policy ${logicalId}` +
@@ -159,7 +163,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
   ): { input: CreateTransitGatewayMeteringPolicyCommandInput; dropped?: string } {
     const gateway = readOptionalString(properties['TransitGatewayId']);
     if (gateway.kind !== 'usable') {
-      throw this.refusal(logicalId, 'TransitGatewayId must be a transit gateway id');
+      throw this.meteringPolicyRefusal(logicalId, 'TransitGatewayId must be a transit gateway id');
     }
     const input: CreateTransitGatewayMeteringPolicyCommandInput = {
       TransitGatewayId: gateway.value,
@@ -167,7 +171,7 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     const middleboxes = readIdList(properties['MiddleboxAttachmentIds']);
     const malformed = middleboxes.kind === 'malformed';
     if (malformed && context?.replayingState !== true) {
-      throw this.refusal(logicalId, 'MiddleboxAttachmentIds must be a list of ids');
+      throw this.meteringPolicyRefusal(logicalId, 'MiddleboxAttachmentIds must be a list of ids');
     }
     if (middleboxes.kind === 'usable' && middleboxes.ids.length > 0) {
       input.MiddleboxAttachmentIds = middleboxes.ids;
@@ -379,7 +383,11 @@ export class EC2TransitGatewayMeteringPolicyProvider implements ResourceProvider
     }
     const desired = readIdList(properties['MiddleboxAttachmentIds']);
     if (desired.kind === 'malformed') {
-      throw this.refusal(logicalId, 'MiddleboxAttachmentIds must be a list of ids', physicalId);
+      throw this.meteringPolicyRefusal(
+        logicalId,
+        'MiddleboxAttachmentIds must be a list of ids',
+        physicalId
+      );
     }
     try {
       const policy = await this.applyMiddleboxes(

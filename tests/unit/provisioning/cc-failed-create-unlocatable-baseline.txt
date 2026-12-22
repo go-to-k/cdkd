@@ -463,6 +463,7 @@ AWS::EC2::TransitGatewayAttachment
 AWS::EC2::TransitGatewayAttachmentNatConfiguration
 AWS::EC2::TransitGatewayConnect
 AWS::EC2::TransitGatewayConnectPeer
+AWS::EC2::TransitGatewayMeteringPolicy
 AWS::EC2::TransitGatewayMulticastDomain
 AWS::EC2::TransitGatewayNetworkFunctionAttachment
 AWS::EC2::TransitGatewayPeeringAttachment
