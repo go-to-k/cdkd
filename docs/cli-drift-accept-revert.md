@@ -185,18 +185,17 @@ What to do for each:
 
 ### Types that cannot be reverted in place
 
-These types report `update-not-supported` every time, because AWS has no
-update for them:
+AWS has no update for some types, so they report `update-not-supported` every
+time. The common ones are:
 
 - `AWS::Lambda::LayerVersion`
 - `AWS::Lambda::Permission` (see
   [A revert never replaces a resource](#a-revert-never-replaces-a-resource))
 - `AWS::Glue::SecurityConfiguration`
 
-Other types report it for a property that is fixed when the resource is
-created, such as the `Scheme` of an
-`AWS::ElasticLoadBalancingV2::LoadBalancer`, or that cdkd cannot change in
-place. The message names the property.
+Other types report it when the drifted property is fixed at creation, such as
+the `Scheme` of an `AWS::ElasticLoadBalancingV2::LoadBalancer`, or is one that
+cdkd cannot change in place.
 
 Cloud Control cannot update a type in place when a required property is both
 write-only and create-only, such as a DataZone project's `DomainIdentifier`.

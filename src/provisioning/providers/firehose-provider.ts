@@ -90,11 +90,11 @@ import {
   readResourceAbsence,
 } from './firehose/read-state.js';
 import {
-  canonicalizeDisabledExtendedS3Blocks,
   completeLegacyHttpEndpointBaseline,
+  asExtendedS3Baseline,
   moveLegacyS3DescriptionInBaseline,
 } from './firehose/describe-to-cfn.js';
-import { canonicalizeClearedMembers } from './firehose/revert-clears.js';
+import { withUnsetSpelledAsBaseline } from './firehose/revert-clears.js';
 import { withoutSnowflakeCredentials } from './firehose/snowflake.js';
 
 // Schema write-only blocks the SDK read reports whenever set are declared too
@@ -535,10 +535,16 @@ export class FirehoseProvider implements ResourceProvider {
   ): Record<string, unknown> {
     // go-to-k/cdkd#8458: a Snowflake credential is in no read, so it is on
     // neither side: never compared, printed, or recorded by `--accept`.
-    // go-to-k/cdkd#8845: a member a revert cleared reads back as `''` or `UTC`.
-    return canonicalizeClearedMembers(
-      canonicalizeDisabledExtendedS3Blocks(withoutSnowflakeCredentials(properties))
-    );
+    return withoutSnowflakeCredentials(properties);
+  }
+
+  /** go-to-k/cdkd#8845 / #7019: a cleared member or disabled block reads as unset. */
+  spellUnsetAsBaseline(
+    _resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown> {
+    return withUnsetSpelledAsBaseline(baseline, aws);
   }
 
   /**
@@ -546,7 +552,8 @@ export class FirehoseProvider implements ResourceProvider {
    * S3 configuration as `S3DestinationDescription`; it is moved to
    * `S3Configuration` ({@link moveLegacyS3DescriptionInBaseline}). An
    * HttpEndpoint baseline from then has none, and is completed from the
-   * readback ({@link completeLegacyHttpEndpointBaseline}).
+   * readback ({@link completeLegacyHttpEndpointBaseline}). A template baseline's
+   * legacy S3 block takes the readback's key ({@link asExtendedS3Baseline}).
    */
   canonicalizeDriftPair(
     _resourceType: string,
@@ -556,7 +563,7 @@ export class FirehoseProvider implements ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     return Promise.resolve({
       baseline: completeLegacyHttpEndpointBaseline(
-        moveLegacyS3DescriptionInBaseline(baseline),
+        asExtendedS3Baseline(moveLegacyS3DescriptionInBaseline(baseline), aws),
         aws,
         properties
       ),

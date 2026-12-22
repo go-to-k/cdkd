@@ -330,6 +330,11 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
                 ConnectionInput: stateResource.properties?.['ConnectionInput'],
               },
             }),
+            // go-to-k/cdkd#8845: the destination members the template declares,
+            // which a revert never clears (read for presence only).
+            ...(outcome.resourceType === 'AWS::KinesisFirehose::DeliveryStream' && {
+              revertTemplateProperties: stateResource.properties ?? {},
+            }),
             maskSecrets: createSecretMasker(secrets),
             expectedRegion: report.region,
             recordedAttributes: stateResource.attributes,

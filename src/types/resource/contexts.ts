@@ -247,7 +247,9 @@ export interface UpdateContext extends SecretMaskingContext {
    * which needs what the template declares, not the baseline standing in for
    * it (go-to-k/cdkd#8452). For an `AWS::Glue::Connection`: its
    * `ConnectionInput`, whose declared password keys a revert must not go
-   * without (go-to-k/cdkd#8490). Absent on every other caller.
+   * without (go-to-k/cdkd#8490). For an `AWS::KinesisFirehose::DeliveryStream`:
+   * all of it, whose declared members a revert never clears
+   * (go-to-k/cdkd#8845). Absent on every other caller.
    */
   revertTemplateProperties?: Readonly<Record<string, unknown>> | undefined;
 

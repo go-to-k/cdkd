@@ -177,17 +177,27 @@ describe('FirehoseProvider.update — the readback placeholders a drift revert s
   });
 });
 
-describe('FirehoseProvider.canonicalizeDriftProperties — a disabled ExtendedS3 block is the empty placeholder (#7019)', () => {
+describe('FirehoseProvider.spellUnsetAsBaseline — a disabled ExtendedS3 block is the empty placeholder (#7019)', () => {
   const provider = new FirehoseProvider();
-  const canonical = (dest: Record<string, unknown>): Record<string, unknown> =>
-    provider.canonicalizeDriftProperties(RESOURCE_TYPE, {
-      ExtendedS3DestinationConfiguration: dest,
-    })['ExtendedS3DestinationConfiguration'] as Record<string, unknown>;
+  const KEY = 'ExtendedS3DestinationConfiguration';
+  const spelled = (
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown> =>
+    provider.spellUnsetAsBaseline(RESOURCE_TYPE, { [KEY]: baseline }, { [KEY]: aws })[
+      KEY
+    ] as Record<string, unknown>;
+  const PLACEHOLDERS = {
+    BucketARN: BUCKET,
+    ProcessingConfiguration: {},
+    DataFormatConversionConfiguration: {},
+    DynamicPartitioningConfiguration: {},
+  };
 
   it('reads a block holding Enabled: false and only AWS fills as {}', () => {
     // Measured read-back after `UpdateDestination` disabled each block.
     expect(
-      canonical({
+      spelled(PLACEHOLDERS, {
         BucketARN: BUCKET,
         ProcessingConfiguration: { Enabled: false, Processors: [] },
         DataFormatConversionConfiguration: { Enabled: false },
@@ -196,12 +206,7 @@ describe('FirehoseProvider.canonicalizeDriftProperties — a disabled ExtendedS3
           RetryOptions: { DurationInSeconds: 300 },
         },
       })
-    ).toEqual({
-      BucketARN: BUCKET,
-      ProcessingConfiguration: {},
-      DataFormatConversionConfiguration: {},
-      DynamicPartitioningConfiguration: {},
-    });
+    ).toEqual(PLACEHOLDERS);
   });
 
   it('keeps an enabled block, a disabled block with real members, and a changed fill', () => {
@@ -213,16 +218,20 @@ describe('FirehoseProvider.canonicalizeDriftProperties — a disabled ExtendedS3
       },
       DynamicPartitioningConfiguration: { Enabled: false, RetryOptions: { DurationInSeconds: 60 } },
     };
-    expect(canonical(dest)).toEqual(dest);
-    expect(
-      canonical({ ProcessingConfiguration: { Enabled: false, Processors: PROCESSING.Processors } })
-    ).toEqual({ ProcessingConfiguration: { Enabled: false, Processors: PROCESSING.Processors } });
+    expect(spelled(PLACEHOLDERS, dest)).toEqual(dest);
+    const kept = { ProcessingConfiguration: { ...PROCESSING, Enabled: false } };
+    expect(spelled(PLACEHOLDERS, kept)).toMatchObject(kept);
   });
 
-  it('returns the bag by identity when nothing applies', () => {
-    const bag = { ExtendedS3DestinationConfiguration: { BucketARN: BUCKET } };
-    expect(provider.canonicalizeDriftProperties(RESOURCE_TYPE, bag)).toBe(bag);
+  it('keeps a disabled block whose baseline has it enabled', () => {
+    const live = { ProcessingConfiguration: { Enabled: false, Processors: [] } };
+    expect(spelled({ ProcessingConfiguration: PROCESSING }, live)).toEqual(live);
+  });
+
+  it('returns the readback by identity when nothing applies', () => {
+    const bag = { [KEY]: { BucketARN: BUCKET } };
+    expect(provider.spellUnsetAsBaseline(RESOURCE_TYPE, bag, bag)).toBe(bag);
     const other = { HttpEndpointDestinationConfiguration: { RoleARN: ROLE } };
-    expect(provider.canonicalizeDriftProperties(RESOURCE_TYPE, other)).toBe(other);
+    expect(provider.spellUnsetAsBaseline(RESOURCE_TYPE, bag, other)).toBe(other);
   });
 });

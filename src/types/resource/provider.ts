@@ -819,6 +819,23 @@ export interface ResourceProvider {
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }>;
 
   /**
+   * The readback with each member that is UNSET on both sides spelled as the
+   * baseline spells it (go-to-k/cdkd#8845): a service that cannot delete a
+   * member reads a cleared one back as a value (`''`, a default, a disabled
+   * block), not as absent. Decide from BOTH sides: a member the baseline sets
+   * must stay compared, since a template baseline is walked by its own members
+   * only and dropping one there hides the drift. Never rewrites the baseline.
+   * PURE, non-mutating, by identity when nothing applies. Applied last, after
+   * {@link canonicalizeDriftPair}, and again when `drift --revert` checks what
+   * AWS holds against what it sent.
+   */
+  spellUnsetAsBaseline?(
+    resourceType: string,
+    baseline: Record<string, unknown>,
+    aws: Record<string, unknown>
+  ): Record<string, unknown>;
+
+  /**
    * The top-level keys this provider's `readCurrentState` reports for
    * `resourceType` WHENEVER the property is set (go-to-k/cdkd#8234): a key the
    * read leaves out while unset, or always spells, and returns once set. The

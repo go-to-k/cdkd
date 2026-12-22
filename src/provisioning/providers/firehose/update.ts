@@ -227,7 +227,11 @@ export async function applyUpdate(
   // removed member as CloudFormation does (#1160).
   const properties =
     context?.desiredFromAwsReadback === true
-      ? withClearedMembersForRevert(requested, previousProperties)
+      ? withClearedMembersForRevert(
+          requested,
+          previousProperties,
+          context.revertTemplateProperties ?? {}
+        )
       : requested;
 
   // Like the destination checks below, refused before any mutating call.

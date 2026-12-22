@@ -137,50 +137,6 @@ export function mapExtendedS3DescriptionToCfn(
 }
 
 /**
- * go-to-k/cdkd#7019: the AWS-side members a DISABLED ExtendedS3 block reports
- * once the block has ever been written, which mean what the never-set block's
- * `{}` placeholder means (measured): `UpdateDestination` with
- * `ProcessingConfiguration: { Enabled: false }` reads back with
- * `Processors: []`, and `DynamicPartitioningConfiguration` gains
- * `RetryOptions.DurationInSeconds: 300`. AWS cannot delete a block, so without
- * this a stream whose processing was switched off out of band, or by
- * `drift --revert`, reports drift that no revert clears.
- */
-const DISABLED_BLOCK_FILLS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
-  ProcessingConfiguration: { Processors: [] },
-  DataFormatConversionConfiguration: {},
-  DynamicPartitioningConfiguration: { RetryOptions: { DurationInSeconds: 300 } },
-};
-
-/**
- * The drift comparison's view of `ExtendedS3DestinationConfiguration`, applied
- * to BOTH sides: a block holding `Enabled: false` and nothing but AWS's fills
- * ({@link DISABLED_BLOCK_FILLS}) is the `{}` placeholder. Any other member, a
- * schema configuration kept while disabled included, keeps the block as it is.
- * Returns the input by identity when nothing applies.
- */
-export function canonicalizeDisabledExtendedS3Blocks(
-  properties: Record<string, unknown>
-): Record<string, unknown> {
-  const dest = properties['ExtendedS3DestinationConfiguration'];
-  if (!isPlainRecord(dest)) return properties;
-  let out: Record<string, unknown> | undefined;
-  for (const [key, fills] of Object.entries(DISABLED_BLOCK_FILLS)) {
-    const block = dest[key];
-    if (!isPlainRecord(block) || block['Enabled'] !== false) continue;
-    const onlyFills = Object.entries(block).every(
-      ([member, value]) =>
-        member === 'Enabled' ||
-        (Object.hasOwn(fills, member) && JSON.stringify(value) === JSON.stringify(fills[member]))
-    );
-    if (!onlyFills) continue;
-    out ??= { ...dest };
-    out[key] = {};
-  }
-  return out ? { ...properties, ExtendedS3DestinationConfiguration: out } : properties;
-}
-
-/**
  * The CloudFormation destination keys whose readback goes through
  * {@link mapNonS3DestinationToCfn}.
  */
@@ -265,6 +221,31 @@ export function moveLegacyS3DescriptionInBaseline(
     out[key] = moved;
   }
   return out ?? baseline;
+}
+
+/**
+ * go-to-k/cdkd#8848: AWS describes every S3 stream with both shapes and the
+ * read reports the extended one, so a TEMPLATE baseline (no observed snapshot)
+ * declaring the legacy `S3DestinationConfiguration` holds a key no readback
+ * returns. Move it to the key the readback uses: every legacy member exists
+ * there under the same name. Applied to the drift BASELINE, so
+ * `drift --revert` sends it as that shape too. Returns the input by identity
+ * when nothing applies.
+ */
+export function asExtendedS3Baseline(
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): Record<string, unknown> {
+  const { S3DestinationConfiguration: legacy, ...rest } = baseline;
+  if (
+    !isPlainRecord(legacy) ||
+    baseline['ExtendedS3DestinationConfiguration'] !== undefined ||
+    aws['S3DestinationConfiguration'] !== undefined ||
+    !isPlainRecord(aws['ExtendedS3DestinationConfiguration'])
+  ) {
+    return baseline;
+  }
+  return { ...rest, ExtendedS3DestinationConfiguration: legacy };
 }
 
 /**

@@ -24,6 +24,8 @@ vi.mock('@aws-sdk/client-firehose', async () => {
   };
 });
 
+import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
+import { sentDiffPaths } from '../../../src/cli/commands/drift/revert-verify.js';
 import { FirehoseProvider } from '../../../src/provisioning/providers/firehose-provider.js';
 
 const TYPE = 'AWS::KinesisFirehose::DeliveryStream';
@@ -138,7 +140,11 @@ async function sentUpdate(
   destination: string,
   desired: Bag,
   live: Bag,
-  context: { desiredFromAwsReadback?: boolean; replayingState?: boolean }
+  context: {
+    desiredFromAwsReadback?: boolean;
+    replayingState?: boolean;
+    revertTemplateProperties?: Bag;
+  }
 ): Promise<Bag> {
   await new FirehoseProvider().update(
     'Fh',
@@ -157,8 +163,39 @@ async function sentUpdate(
   return inputs[0]![key] as Bag;
 }
 
-const canonical = (destination: string, bag: Bag): Bag =>
-  new FirehoseProvider().canonicalizeDriftProperties(TYPE, { [destination]: bag });
+/** The paths `cdkd drift` reports, through the command's own comparison. */
+async function driftPaths(
+  destination: string,
+  live: Bag,
+  record: { observed?: Bag; template?: Bag; rawObserved?: Bag }
+): Promise<string[]> {
+  const observed = record.rawObserved ?? (record.observed && { [destination]: record.observed });
+  const properties = { [destination]: record.template ?? {} };
+  const changes = await computeDriftChanges({
+    resource: {
+      resourceType: TYPE,
+      physicalId: 'my-stream',
+      properties,
+      ...(observed && { observedProperties: observed }),
+    },
+    logicalId: 'Fh',
+    provider: new FirehoseProvider(),
+    comparisonBaseline: observed ?? properties,
+    aws: { [destination]: live },
+    readContext: {},
+  } as unknown as Parameters<typeof computeDriftChanges>[0]);
+  return changes.map((change) => change.path);
+}
+
+const unapplied = (destination: string, sent: Bag, live: Bag): string[] =>
+  sentDiffPaths(
+    { [destination]: sent },
+    { [destination]: live },
+    [destination],
+    new FirehoseProvider(),
+    TYPE,
+    {}
+  );
 
 beforeEach(() => {
   mockSend.mockReset();
@@ -213,9 +250,12 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
     const live = setAt(desired, path, value);
     const sent = await sentUpdate(destination, desired, live, { desiredFromAwsReadback: true });
     const after = merge(live, sent);
-    expect(canonical(destination, after)).toEqual(canonical(destination, desired));
-    // The stream did hold drift before the revert.
-    expect(canonical(destination, live)).not.toEqual(canonical(destination, desired));
+    expect(await driftPaths(destination, live, { observed: desired })).toEqual([
+      `${destination}.${path}`,
+    ]);
+    expect(await driftPaths(destination, after, { observed: desired })).toEqual([]);
+    expect(unapplied(destination, desired, after)).toEqual([]);
+    expect(unapplied(destination, desired, live)).toEqual([`${destination}.${path}`]);
   });
 
   it.each(CASES)('a declared $destination $path is restored, not cleared', async (row) => {
@@ -254,21 +294,107 @@ describe('drift --revert clears a Firehose member set outside cdkd (#8845)', () 
       LogStreamName: '',
     });
     expect(sent['ProcessingConfiguration']).toEqual({ Enabled: false });
-    // Measured read-back of a disabled block on a Splunk destination.
-    expect(
-      canonical(destination, {
-        ...desired,
-        ProcessingConfiguration: { Enabled: false, Processors: [] },
-      })
-    ).toEqual({ [destination]: desired });
+    const after = merge(live, sent);
+    // Measured: AWS keeps the disabled block, with no processor left.
+    after['ProcessingConfiguration'] = { Enabled: false, Processors: [] };
+    expect(await driftPaths(destination, after, { observed: desired })).toEqual([]);
+    expect(unapplied(destination, desired, after)).toEqual([]);
   });
 
-  it('keeps reporting a member whose value is not the cleared one', () => {
+  it('never clears a member the template declares and an older baseline lacks', async () => {
     const destination = 'ExtendedS3DestinationConfiguration';
-    const bag = { ...baseline(destination), CustomTimeZone: 'Asia/Tokyo', Prefix: 'x/' };
-    expect(canonical(destination, bag)[destination]).toMatchObject({
-      CustomTimeZone: 'Asia/Tokyo',
-      Prefix: 'x/',
+    const desired = baseline(destination);
+    let live = desired;
+    for (const [member, value] of Object.entries(S3_MEMBERS)) live = setAt(live, member, value);
+    live = setAt(live, 'CloudWatchLoggingOptions', { Enabled: true, ...LOGGING_MEMBERS });
+    for (const key of [destination, 'S3DestinationConfiguration']) {
+      mockSend.mockClear();
+      const sent = await sentUpdate(destination, desired, live, {
+        desiredFromAwsReadback: true,
+        revertTemplateProperties: { [key]: live },
+      });
+      for (const member of Object.keys(S3_MEMBERS)) expect(sent).not.toHaveProperty(member);
+      expect(sent['CloudWatchLoggingOptions']).toEqual({ Enabled: false });
+    }
+  });
+});
+
+describe('a declared unset value stays compared (#8845)', () => {
+  // The value that means "unset", declared in the template.
+  const declaredValue = (path: string): string => (path.endsWith('CustomTimeZone') ? 'UTC' : '');
+
+  it.each(CASES)('$destination $path', async ({ destination, path, value }) => {
+    const template = setAt(baseline(destination), path, declaredValue(path));
+    const live = setAt(template, path, value);
+    // No observed baseline: only the template's own members are walked.
+    expect(await driftPaths(destination, live, { template })).toEqual([`${destination}.${path}`]);
+    expect(await driftPaths(destination, live, { template, observed: template })).toEqual([
+      `${destination}.${path}`,
+    ]);
+    expect(await driftPaths(destination, template, { template })).toEqual([]);
+    expect(await driftPaths(destination, baseline(destination), { template })).toEqual([]);
+  });
+
+  it.each(DESTINATIONS)('%s: processing declared off and turned on in AWS', async (destination) => {
+    const template = { ...baseline(destination), ProcessingConfiguration: { Enabled: false } };
+    const live = {
+      ...template,
+      ProcessingConfiguration: { Enabled: true, Processors: [{ Type: 'Lambda' }] },
+    };
+    expect(await driftPaths(destination, live, { template })).toEqual([
+      `${destination}.ProcessingConfiguration.Enabled`,
+    ]);
+    const off = { ...template, ProcessingConfiguration: { Enabled: false, Processors: [] } };
+    expect(await driftPaths(destination, off, { template })).toEqual([]);
+    expect(await driftPaths(destination, off, { observed: baseline(destination) })).toEqual([]);
+  });
+
+  it('reads a baseline from before go-to-k/cdkd#7734 without phantom drift', async () => {
+    const destination = 'SplunkDestinationConfiguration';
+    const live = setAt(baseline(destination), 'S3Configuration.Prefix', '');
+    const { S3Configuration, ...rest } = baseline(destination);
+    for (const s3 of [S3Configuration, { ...(S3Configuration as Bag), Prefix: '' }]) {
+      const rawObserved = { [destination]: { ...rest, S3DestinationDescription: s3 } };
+      expect(await driftPaths(destination, live, { rawObserved })).toEqual([]);
+    }
+  });
+});
+
+describe('a template declaring the legacy S3 shape, read back as ExtendedS3 (#8848)', () => {
+  const EXTENDED = 'ExtendedS3DestinationConfiguration';
+  const block = { ...S3_BLOCK, Prefix: 'a/' };
+  const properties = { S3DestinationConfiguration: block };
+
+  const legacyDrift = async (live: Bag): Promise<string[]> => {
+    const changes = await computeDriftChanges({
+      resource: { resourceType: TYPE, physicalId: 'my-stream', properties },
+      logicalId: 'Fh',
+      provider: new FirehoseProvider(),
+      comparisonBaseline: properties,
+      aws: { [EXTENDED]: live },
+      readContext: {},
+    } as unknown as Parameters<typeof computeDriftChanges>[0]);
+    return changes.map((change) => change.path);
+  };
+
+  it('is clean while unchanged, and names a changed member', async () => {
+    expect(await legacyDrift({ ...block, ProcessingConfiguration: {} })).toEqual([]);
+    expect(await legacyDrift({ ...block, Prefix: 'x/' })).toEqual([`${EXTENDED}.Prefix`]);
+  });
+
+  it('hands the revert the block under the key AWS reports, and only then', async () => {
+    const provider = new FirehoseProvider();
+    const aws = { [EXTENDED]: { ...block, Prefix: 'x/' } };
+    expect((await provider.canonicalizeDriftPair(TYPE, properties, aws)).baseline).toEqual({
+      [EXTENDED]: block,
     });
+    for (const [baselineBag, live] of [
+      [properties, { S3DestinationConfiguration: block }],
+      [properties, { HttpEndpointDestinationConfiguration: {} }],
+      [{ ...properties, [EXTENDED]: block }, aws],
+    ]) {
+      const pair = await provider.canonicalizeDriftPair(TYPE, baselineBag!, live!);
+      expect(pair.baseline).toBe(baselineBag);
+    }
   });
 });

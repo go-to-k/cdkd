@@ -267,7 +267,7 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   // against a baseline written in the legacy shape. After the per-side
   // pass, so it sees the same bags the comparator will. `runRevert`
   // applies it to its desired bag as well.
-  const pairCanonicalized = provider.canonicalizeDriftPair
+  const pairCompleted = provider.canonicalizeDriftPair
     ? await provider.canonicalizeDriftPair(
         resource.resourceType,
         canonicalized.baseline,
@@ -275,6 +275,17 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
         resource.properties ?? {}
       )
     : canonicalized;
+  // go-to-k/cdkd#8845: a member unset on both sides, in the baseline's spelling.
+  const pairCanonicalized = provider.spellUnsetAsBaseline
+    ? {
+        baseline: pairCompleted.baseline,
+        aws: provider.spellUnsetAsBaseline(
+          resource.resourceType,
+          pairCompleted.baseline,
+          pairCompleted.aws
+        ),
+      }
+    : pairCompleted;
   // go-to-k/cdkd#8619: a top-level key whose recorded BASELINE value the pair
   // rule rewrote holds what the provider derived from `properties` (Cognito's
   // pre-#7128 leftover factor, #7172), so the re-capture skip below
