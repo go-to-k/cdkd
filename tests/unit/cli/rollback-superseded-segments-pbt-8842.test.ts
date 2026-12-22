@@ -1,22 +1,3 @@
-/**
- * go-to-k/cdkd#8842 (recurrence of #6374), the class: after any rollback, an
- * entry of `supersededResources` names a copy that is still in AWS and that no
- * record holds. A stale one makes the next deploy delete whatever took that
- * name since, another stack's resource included.
- *
- * Generated: one to four stacked failed deploys, each giving up to three
- * resources another name (create-first, the old copy's delete deferred), one
- * an earlier copy had included, of a type whose id is its name or one AWS
- * mints. The first deploy may be the stack's first, creating them. Old copies
- * may be deleted by hand before the rollback, and AWS may refuse deletes and
- * creates for a while, which stops the command partway and re-runs it from the
- * record it SAVED. Every entry point
- * that saves such a list runs: `cdkd rollback`, a nested child's revert, and
- * the automatic rollback of the newest deploy. The oracle reads only the fake
- * AWS and the saved record.
- *
- * Property twin of `NoStaleSuperseded` in `specs/tla/superseded-entries`.
- */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 
@@ -76,23 +57,15 @@ import type { ResourceState, StackState, SupersededResourceRecord } from '../../
 const SEED = Number(process.env['CDKD_PBT_SEED'] ?? 8842);
 const NUM_RUNS = Number(process.env['CDKD_PBT_RUNS'] ?? 300);
 const REGION = 'us-east-1';
-/** Its id is its name. */
 const NAMED = 'AWS::SSM::Parameter';
-/** AWS mints its id. */
 const MINTED = 'AWS::SNS::Subscription';
 
 interface Plan {
-  /** Whether the first deploy creates the stack, and fails. */
   initial: boolean;
-  /** Per resource: its type and the name (by number) each deploy gives it. */
   resources: Array<{ minted: boolean; names: number[] }>;
-  /** Old copies deleted by hand before the rollback, by position. */
   goneByHand: number[];
-  /** How many deletes AWS refuses before it takes them again. */
   refusals: number;
-  /** Whether a refused delete ran all the same: only its answer was lost. */
   answersLost: boolean;
-  /** How many re-creates AWS refuses before it takes them again. */
   createRefusals: number;
 }
 
@@ -115,15 +88,12 @@ const anyPlan = fc.integer({ min: 1, max: 4 }).chain(planOf);
 
 interface World {
   live: Map<string, Record<string, unknown>>;
-  /** The ids AWS answered as gone, minus those created again since. */
   seenGone: Set<string>;
-  /** The ids whose delete ran but answered an error: still owed, as far as cdkd can tell. */
   lost: Set<string>;
   state: StackState;
   segments: Array<{ runId: string; initialDeploy: boolean; operations: CompletedOperation[] }>;
 }
 
-/** The failed deploys of `plan`, run against a fake AWS `holder.provider` serves. */
 function forward(plan: Plan): World {
   const live = new Map<string, Record<string, unknown>>();
   let minted = 0;
@@ -172,7 +142,6 @@ function forward(plan: Plan): World {
       const name = `r${i}-v${r.names[deploy]}`;
       const old = resources[logicalId];
       if (old?.properties['Name'] === name) return;
-      // A name an old copy still holds is free only once that copy is gone.
       if (!r.minted) live.delete(name);
       const next = record(typeOf(r), name);
       resources[logicalId] = next;
@@ -252,7 +221,6 @@ function forward(plan: Plan): World {
   };
 }
 
-/** The saved record names every live copy once, and no entry is stale. */
 function expectNoStaleEntry(world: World, saved: StackState): void {
   const held = Object.values(saved.resources).map((r) => r.physicalId);
   const entries = (saved.supersededResources ?? []).map((e) => e.state.physicalId);
@@ -317,7 +285,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             warmConnections: async () => undefined,
             saveState: async (_s: string, _r: string, body: StackState) => {
               saved = structuredClone(body);
-              // A run killed right after any save leaves no live copy untracked.
               const names = new Set([
                 ...Object.values(saved.resources).map((r) => r.physicalId),
                 ...(saved.supersededResources ?? []).map((e) => e.state.physicalId),
@@ -357,7 +324,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           await rollbackCommand('S', { statePrefix: 'cdkd', verbose: false, force: true } as never).catch(
             () => undefined
           );
-          // The user confirms the plan: a resource it skips is never deleted.
           const lines = info.mock.calls.map((c) => String(c[0]));
           expect(lines.some((l) => l.includes('Segment 1/')), 'the plan was printed').toBe(true);
           const onlySkipped = (id: string): boolean => {
@@ -368,8 +334,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             before.filter(([id, r]) => onlySkipped(id) && !world.live.has(r.physicalId)),
             'deleted though the plan said skip'
           ).toEqual([]);
-          // An op that stopped keeps its entries' copies live, so the
-          // invariant holds after a partial run too.
           const entries = saved.supersededResources ?? [];
           if (!deleted) {
             const gone = entries.filter((e) => world.seenGone.has(e.state.physicalId));
@@ -382,7 +346,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         }
         expect(journal.segments).toEqual([]);
         expect(untracked, 'live copies a save left out').toEqual([]);
-        // A deleted record tracks nothing, so nothing may be left in AWS.
         if (deleted) expect([...world.live.keys()], 'live under a deleted record').toEqual([]);
         expect(recordedNames(saved)).toEqual(originalNames(plan));
         expectNoStaleEntry(world, saved);
@@ -390,8 +353,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       {
         seed: SEED,
         numRuns: NUM_RUNS,
-        // Stopped once the newer segment popped: only its moves tell the
-        // re-run's plan that the first deploy's CREATE is still to delete.
         examples: [
           [
             {
@@ -403,9 +364,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
               createRefusals: 0,
             },
           ],
-          // A -> B -> A, B gone: the re-created B's rollback loses the answer
-          // of A's delete, and the older segment finds that A gone while its
-          // re-create is refused, on every run.
           [
             {
               initial: false,
@@ -424,9 +382,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
   it("a nested child's revert over several segments of one run", async () => {
     await fc.assert(
       fc.asyncProperty(anyPlan, async (plan) => {
-        // Segments of one run are replayed without the moves `cdkd rollback`
-        // keeps (#7746), so a middle copy of a minted id that has to be
-        // re-created is not this property's subject.
+        // Replay here lacks `cdkd rollback`'s kept moves, so re-creating a minted id's middle copy
+        // is out of scope.
         const moved =
           (plan.resources[0]?.names.length ?? 0) > 1 && plan.resources.some((r) => r.minted);
         const world = forward({
@@ -481,7 +438,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           ...(saved.supersededResources ?? []).map((e) => e.state.physicalId),
         ]);
         expect([...world.live.keys()].filter((id) => !tracked.has(id)), 'untracked').toEqual([]);
-        // A refused re-adopt fails the revert and keeps the journal.
         if (!reverted) return;
 
         expect(recordedNames(saved)).toEqual(originalNames(plan));
@@ -513,7 +469,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           userInterrupted: () => false,
         } as unknown as RollbackDeps;
         const result = await performRollback(deps, newest.operations, resources, 'S', current);
-        // A refused re-adopt keeps the journal; the re-run is the first property.
         if (result.failures > 0) return;
         const saved: StackState = {
           ...current,
@@ -524,8 +479,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             resources
           ).supersededResources ?? [],
         };
-        // Copies deleted by hand under an OLDER deploy's entry were never read
-        // by this rollback, so only what it undid is judged.
+        // Judge only what this rollback undid: it never reads hand-deleted copies under older
+        // deploys' entries.
         const undone = new Set(
           newest.operations.flatMap((op) => [op.physicalId, op.previousState?.physicalId])
         );
@@ -571,7 +526,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       physicalId: 'auth-2',
       properties: { RestApiId: 'api-2' },
     });
-    // A later attempt's copy, which no replay moved, is not this op's.
     expect(withRecreatedId(op, { A: record }, replayMovesOf(new Map()))).toBe(op);
   });
 
@@ -675,11 +629,9 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     } as StackState;
     const ids = (s: StackState): string[] => (s.supersededResources ?? []).map((e) => e.state.physicalId);
 
-    // X took the old copy `b` back; orphaning X must leave `b` alone for good.
     const orphaned = await rewriteResourceReferences(state, ['X'], {} as never, { force: true });
     expect(Object.keys(orphaned.state.resources)).toEqual(['R']);
     expect(ids(orphaned.state)).toEqual(['a']);
-    // An import that re-points X likewise.
     const imported = buildStackState(
       'S',
       REGION,
@@ -691,7 +643,6 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     );
     expect(imported.resources['X']?.physicalId).toBe('z');
     expect(ids(imported)).toEqual(['a']);
-    // `cdkd refactor` moving X to another stack likewise.
     expect(ids(removeMovedRecords(state, [{ from: 'X', to: 'Y' }]))).toEqual(['a']);
     expect(ids(state)).toEqual(['a', 'b']);
   });

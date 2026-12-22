@@ -1,32 +1,6 @@
 #!/usr/bin/env bash
-# verify.sh — `cdkd rollback` over two kept `--no-rollback` renames leaves no
-# old copy to delete in state (issue #8842).
-#
-#   1. baseline deploy: a queue, a topic, a rule and a subscription, suffix `a`;
-#   2. suffix `b`, then suffix `c`, each deployed `--no-rollback` with a queue
-#      AWS refuses: both old copies stay, listed in `supersededResources`;
-#   3. the first subscription is deleted by hand, then one `cdkd rollback`:
-#      the `a` copies are back, `b` and `c` are gone, the subscription is
-#      re-created under a new id, and `supersededResources` is empty;
-#   4. another owner (this script, through the AWS CLI) takes the `b` names and
-#      queues a message; `cdkd diff` lists nothing to delete, and a deploy with
-#      no change leaves the other owner's resources alone;
-#   5. destroy.
-#
-# Before the fix the `b` entries came back in the rollback's last save, and the
-# deploy of phase 4 deleted the other owner's queue, topic and rule.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -47,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 
 cd "$(dirname "$0")"
@@ -73,7 +46,6 @@ queue_url() { echo "https://sqs.${REGION}.amazonaws.com/${ACCT}/${PREFIX}-q-$1";
 topic_arn() { echo "arn:aws:sns:${REGION}:${ACCT}:${PREFIX}-t-$1"; }
 rule_name() { echo "${PREFIX}-r-$1"; }
 
-# By name: a copy a failed phase left may be in no state record.
 delete_named_copies() {
   local s
   for s in a b c; do
@@ -113,8 +85,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 cleanup
 CLEANED_UP=0
 
-# Runs a cdkd command with stdin closed (no terminal), capturing its exit code
-# into RC and its combined output into ${LOG}.
 run_cdkd() {
   RC=0
   node "${LOCAL_DIST}" "$@" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -135,7 +105,6 @@ expect_no_log() { # usage: expect_no_log <fixed string>
   if grep -qF -- "$1" "${LOG}"; then fail_log "output unexpectedly contains: $1"; fi
 }
 
-# The superseded entries' logical ids, sorted.
 superseded_logical_ids() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | node -e '
     let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => {

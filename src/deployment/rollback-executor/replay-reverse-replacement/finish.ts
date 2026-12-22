@@ -44,11 +44,6 @@ import { noteRetainedResource } from '../../../provisioning/providers/create-tok
 import { embeddedFailureText } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
 
-/**
- * `replayReverseReplacement` after the re-create: the rebuilt record, its
- * save, and the delete of the new resource (now, or deferred by the replay,
- * go-to-k/cdkd#5064) with the closing line and event.
- */
 export async function finishReverseReplacement(
   s: ReplayOpScope,
   r: ReverseReplacementScope,
@@ -80,58 +75,8 @@ export async function finishReverseReplacement(
     createProvider,
     inOriginalPrefix,
   } = r;
-  // Issue #1247 — rollback sibling of the deploy engine's #1238
-  // NAMED_REPLACEMENT_IDEMPOTENT_CREATE guard: a name-idempotent Create
-  // API does NOT collide when the NEW resource still holds the same
-  // user-supplied name — it silently returns the LIVE new resource's
-  // physicalId as the "re-created old" one. Since deletedNewFirst is
-  // false on this path, the delete-new step below would then delete the
-  // very resource this op just recorded in state. Skip the delete and
-  // ADOPT the live resource (warn + exit-2 warning) instead of
-  // hard-failing:
-  // - Rollback is a RECOVERY flow: failing the segment would block the
-  //   segment pop and strand the user in a replay loop that can never
-  //   succeed (every re-run re-classifies the op as reverse-replacement
-  //   and hits the same idempotent create), while adopting keeps the
-  //   resource alive and lets the rollback settle.
-  // - Re-applying the old properties via provider.update() is
-  //   deliberately NOT attempted: the op was classified
-  //   reverse-replacement precisely because the reverted property is
-  //   immutable in place, so that update would throw the very
-  //   immutable-property error this branch exists to avoid.
-  // - Auto-falling-back to delete-new-first + re-create (the collision
-  //   path above) is also NOT done: on a collision the Create THREW, so
-  //   deleting the name holder is the only way to finish the revert —
-  //   here the Create RETURNED the only live copy, and deleting it on
-  //   speculation risks total resource loss if the re-create then fails
-  //   (and, unlike deploy, rollback has no --replace-style opt-in to
-  //   accept that risk; the delete-first route, go-to-k/cdkd#4690, accepts
-  //   it only because the deploy itself ran delete-first, and it never
-  //   reaches this arm).
-  // State KEEPS the live new resource's record (go-to-k/cdkd#6731, the
-  // same-type arm, `keepLiveRecord`): the
-  // properties AWS holds are the failed deploy's, so the next `cdkd deploy`
-  // diffs the template against them and re-applies it. A record rebuilt from
-  // previousState claimed the old properties while AWS kept the new ones: the
-  // deploy then diffed no change, and drift, whose baseline the replay re-reads
-  // from AWS, reported none (an SNS subscription kept a filter the template
-  // no longer declared). When
-  // deletedNewFirst is true the same-id outcome is the EXPECTED result
-  // (re-acquiring the name after the new resource is gone) — exempt,
-  // mirroring the deploy-side guard's delete-first exemption.
-  //
-  // Issue #2668: across a Type change an equal id is a coincidence of two
-  // namespaces — the re-create was genuine, and skipping the delete-new
-  // step would leave the new type's resource alive and untracked. The
-  // custom-resource family is the exception (`equalIdNamesSameResource`
-  // has the reasoning): there the equal id IS the live resource, and the
-  // delete-new step would destroy what this op just restored.
-  // The predicate is symmetric in its two types; `createLayer` is the
-  // layer of THIS operation's create half, which on a replay is the
-  // re-create of the old resource.
-  // Issue #4037: the id the re-create returned spells the old name too
-  // (for a rewriting type, under the setting it ran with; for an ARN,
-  // inside it), so it joins the masker before any line below names it.
+  // A name-idempotent create returns the live NEW resource: never delete it, and don't update() it
+  // (the property is immutable). Keep its record.
   opMasker.addNamed({
     resourceType: oldType,
     properties: resolvedPrevProps,
@@ -142,23 +87,17 @@ export async function finishReverseReplacement(
     oldType,
     newType: op.resourceType,
     createLayer: createProvisionedBy,
-    // Issue #3892: what the re-create restored, against the record of
-    // the live new resource.
     oldProperties: prev.properties,
     newProperties: current.properties,
     physicalId: current.physicalId,
   });
   const adoptedLiveNewResource =
     equalIdIsSameResource && !deletedNewFirst && createResult.physicalId === current.physicalId;
-  // Not for the custom-resource family across a Type change: there the
-  // re-create really ran the old handler with the old properties
-  // (`equalIdNamesSameResource`), so the record rebuilt below is the true one.
+  // Custom resources across a Type change really ran the old handler, so the rebuilt record is the
+  // true one.
   const keepLiveRecord =
     adoptedLiveNewResource && oldType === op.resourceType && !isCustomResource(oldType);
   if (adoptedLiveNewResource) {
-    // Named only when plain, described otherwise: this line names
-    // `cdkd deploy`, and the physical id used to print through the bare
-    // denylist, where even a `;` ran when pasted (go-to-k/cdkd#4214).
     const liveShown = refusalPhysicalId(
       mask(String(displayPhysicalId(current.resourceType, current.physicalId)))
     );
@@ -180,10 +119,6 @@ export async function finishReverseReplacement(
             safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'))} to reconcile, or rename the resource to make the replacement ` +
             `reversible.`) +
         `${describedPhysicalIdPointer(liveShown)}` +
-        // `--stack-region` for the same reason the destroy hints carry
-        // it: without it `cdkd drift` resolves every region holding this
-        // name. Read-only, so no data loss — but it reports on records
-        // the message never named (go-to-k/cdkd#3499 review nits).
         `\nInspect it with: ${
           pasteableCommand('cdkd drift', [
             { value: stackName, hole: 'stack' },
@@ -194,38 +129,21 @@ export async function finishReverseReplacement(
     result.warnings++;
   }
 
-  // Rebuild the record from the previous state, but NEVER carry the
-  // OLD physical resource's attributes / observedProperties over — the
-  // re-created resource has fresh identifiers (ARNs etc.), and stale
-  // cached attributes would poison later Fn::GetAtt resolution and
-  // drift comparison. Mirrors the deploy engine's replacement path,
-  // which constructs the record fresh from the create result — including
-  // the provider's `effectiveProperties` (issue #1682), which replaces
-  // the previous record's `properties` when it reported one.
-  // go-to-k/cdkd#6146: the re-create sends what the replay resolved, not
-  // necessarily the value the deleted copy's `NoEcho` value MACs describe, so
-  // they are dropped: the next deploy finds no MAC and re-sends once.
+  // Never carry the deleted copy's attributes, observed data or NoEcho MACs into the record: they
+  // would poison GetAtt, drift and the next diff.
   const {
     observedProperties: _staleObserved,
-    // go-to-k/cdkd#7158: the positions name the dropped baseline only.
     observedMaskedLeaves: _staleMaskedLeaves,
     noEchoValueMacs: _staleMacs,
-    // go-to-k/cdkd#8171: the key list read after the deleted copy's own write.
     ccReadModelOmittedKeys: _staleReadModelKeys,
-    // go-to-k/cdkd#8224: the unset keys of the dropped baseline's read.
     ccUnsetKeysAtCapture: _staleUnsetKeys,
-    // go-to-k/cdkd#8456: the late-read paths of the dropped baseline\'s read.
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
-    // go-to-k/cdkd#8255: the other writers' keys that baseline's capture named.
     undeclaredWrittenKeys: _staleWrittenKeys,
-    observedCaptureMissed: _staleCaptureMissed, // #8569: the deleted copy's missed read
+    observedCaptureMissed: _staleCaptureMissed,
     ...prevRecord
   } = prev;
-  // go-to-k/cdkd#6731: the adopted resource is what AWS holds, so state keeps
-  // its record (as persisted, already redacted), never one rebuilt from the
-  // pre-deploy properties. Its template-level fields stay the pre-deploy
-  // record's, as the rolled-back template declares them: a destroy before the
-  // next deploy honours that DeletionPolicy, not the failed deploy's.
+  // Keep the live record (what AWS holds), but with the pre-deploy template fields such as
+  // DeletionPolicy.
   if (keepLiveRecord) {
     const {
       deletionPolicy: _failedDeletionPolicy,
@@ -246,23 +164,13 @@ export async function finishReverseReplacement(
       ...(prev.constructPath !== undefined && { constructPath: prev.constructPath }),
     };
   }
-  // Redact resolved secret plaintext back out (GHSA fix): the create
-  // result's `effectiveProperties` can echo the value we resolved for the
-  // re-CREATE, so scrub the rebuilt record before it is persisted.
-  //
-  // The create's `NoEcho` declaration becomes needles first
-  // (go-to-k/cdkd#4434), as the deploy engine's create registers it: the
-  // attributes below are the create's, so a custom resource answering
-  // `NoEcho: true` (or a nested stack's masked outputs) would otherwise land
-  // in the record in the clear.
+  // Register the create's NoEcho values as needles before redacting, or its attributes are
+  // persisted in the clear.
   const createDeclaredNoEcho = recordNoEchoAttributeValues(
     createResult,
     secrets,
     resolvedPrevProps
   );
-  // go-to-k/cdkd#5064 phase 2: the old resource comes back at its own name
-  // generation, and the record remembers the one the deleted copy reached, so
-  // the next replacement never asks for that name again.
   const restoredProperties = recordedPropertiesAfterReplayCreate(prevRecord, createResult);
   if (!keepLiveRecord)
     stateResources[op.logicalId] = redactRollbackRecord(
@@ -271,10 +179,6 @@ export async function finishReverseReplacement(
         physicalId: createResult.physicalId,
         attributes: createResult.attributes ?? {},
         properties: restoredProperties,
-        // go-to-k/cdkd#5572: the re-create is a NEW resource, so its evidence
-        // is rebuilt for the route it took, never carried from the deleted
-        // copy's record: a key today's SDK provider writes reached AWS this
-        // time, and a stale name would refuse the next unchanged deploy.
         acceptedCreateOnlyDrops: acceptedCreateOnlyDropsEvidence(
           restoredProperties,
           oldType,
@@ -284,19 +188,11 @@ export async function finishReverseReplacement(
       secrets,
       new Set([ctx.region, stackName]),
       prevRecord.properties,
-      // Read only as evidence of what was persisted, never copied in: a new
-      // attribute identical to a plaintext old one stays plaintext (#4801).
       prevRecord.attributes
     );
-  // go-to-k/cdkd#6824: a journal an older binary wrote may carry the send
-  // attestation; the re-create resolved its own versions, so none is kept.
   stateResources[op.logicalId] = withoutVersionAttestation(stateResources[op.logicalId]!);
-  // go-to-k/cdkd#7129: the re-created resource's drift baseline, read back as
-  // the deploy captures one after a CREATE; without it drift compared the
-  // template's spelling (a Route 53 `TTL: "300"`) with AWS's. Not for a
-  // re-create that returned the LIVE new resource: a baseline read from it
-  // would hide the properties the rollback did not re-apply (#6731), nor when
-  // the create declared `NoEcho` attributes (the persist arm masks those).
+  // No baseline read for an adopted live resource (it would hide unapplied properties) or when the
+  // create declared NoEcho attributes.
   if (!adoptedLiveNewResource && createDeclaredNoEcho === undefined) {
     stateResources[op.logicalId] = await withRefreshedObservedBaseline(
       stateResources[op.logicalId]!,
@@ -318,12 +214,6 @@ export async function finishReverseReplacement(
       }
     );
   }
-  // go-to-k/cdkd#4225: the re-create put the old resource's inline
-  // policies, as the deploy's replacement create does. A re-create that
-  // returned the live NEW resource is not counted: its record may not
-  // describe what is live. (No claim type reaches that arm: an
-  // `AWS::IAM::Policy` re-create of a rename has a new id, and a role,
-  // group or user create is not name-idempotent.)
   if (!adoptedLiveNewResource) {
     inlinePolicyWriters.record(
       op.logicalId,
@@ -333,9 +223,8 @@ export async function finishReverseReplacement(
       createProvisionedBy
     );
   }
-  // go-to-k/cdkd#5064: a delete deferred past this save leaves the new
-  // resource in no record until it runs, so it is reported as superseded
-  // first; a run killed in between leaves it for the next deploy to delete.
+  // Record the new resource as superseded before a deferred delete, so a killed run leaves it for
+  // the next deploy to delete.
   const retained =
     !deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current);
   if (retained) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
@@ -368,10 +257,6 @@ export async function finishReverseReplacement(
       finalSnapshotIdentifier: supersededFinalSnapshot,
     }),
   };
-  // Only what a later run can delete with the context this one has
-  // (`canRecordSuperseded`); a principal's delete reads no inline-policy
-  // claim, so a role qualifies. Anything else keeps the in-memory deferral.
-  // A delete sent right away is recorded too: it can fail, or the run be killed before it.
   const hooks = deferral ?? s.movedIdCleanups;
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
@@ -380,26 +265,10 @@ export async function finishReverseReplacement(
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await afterOp?.(op.logicalId);
 
-  // The delete of the new resource and the closing line and event. A
-  // renamed reversal run ahead of the ops reverting to the old name hands
-  // it to the replay instead, which runs it at this op's own slot, after
-  // those ops moved off the new resource (go-to-k/cdkd#5064).
-  /** Returns whether the new resource is gone (deleted, not kept). */
   const finish = async (): Promise<boolean> => {
-    // Survivor record for this arm's retain branch -- see the twin binding
-    // in `reverse-replacement-readopt` above for why the EVENT, not the
-    // warn, is what the user is left with.
     let survivorReason: string | undefined;
-    // go-to-k/cdkd#4628: the record's id may be unaddressable here.
     const survivorId = retainedSurvivorId(current, op);
     if (retained) {
-      // Issue #2598: the ordinary create-first path — the old resource is
-      // already re-created and state already points at it, so honouring
-      // `UpdateReplacePolicy: Retain` on the new copy costs nothing and
-      // completes the revert. This site's existing policy for a delete it
-      // does not perform is warn-and-count (see the `catch` below and the
-      // `adoptedLiveNewResource` arm above), and a retained copy is the
-      // same user-visible outcome: a live resource cdkd no longer tracks.
       const survivorMessages = retainedSurvivorMessages(
         op.logicalId,
         op.resourceType,
@@ -413,8 +282,6 @@ export async function finishReverseReplacement(
       logger.warn(survivorMessages.warn);
       survivorReason = survivorMessages.reason;
       result.warnings++;
-      // go-to-k/cdkd#4438: the retained copy still holds this stack's create
-      // token, so the stack's next create of the logical id must not send it.
       await noteRetainedResource(op.resourceType, op.logicalId);
     } else if (!deletedNewFirst && !adoptedLiveNewResource) {
       try {
@@ -424,13 +291,10 @@ export async function finishReverseReplacement(
           op.provisionedBy
         );
         const deleteNewAfterRecreateRoute = resolveNewDeleteRoute();
-        // go-to-k/cdkd#8038: the record in its schema's scalar types, a copy
-        // under the op's masker bags; the record stays as written.
         const newDeleteProps = await convertDeleteBag(op.resourceType, current.properties, [
           secrets,
           ctx.logOnlyNeedlesFor?.(op.logicalId),
         ]);
-        // go-to-k/cdkd#7532: retried as the deploy's delete is.
         const sendDeleteNewAfterRecreate = () =>
           withReplayDeletePrinting(s, () =>
             deleteNewAfterRecreateRoute.provider.delete(
@@ -440,17 +304,11 @@ export async function finishReverseReplacement(
               newDeleteProps,
               {
                 expectedRegion: ctx.region,
-                maskStackSecretNames: replayStackMask(s), // #6772: printing only
-                // go-to-k/cdkd#6770 / #6808: the new copy is the rolled-back
-                // run's, so the holders the records or journal name are its.
+                maskStackSecretNames: replayStackMask(s),
                 stackHoldersStillAttached: true,
                 ...(newCopyClaimed && { inlinePolicyClaimed: newCopyClaimed }),
                 ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
                 deletionPolicy: replacementDeletePolicy(current.updateReplacePolicy),
-                // go-to-k/cdkd#6655: never the deleted old resource's dead id. Reached
-                // for a delete-first op only when its delete-first route is blocked
-                // (`deleteFirstBlocker`); the record then names the new copy, whose id
-                // its create recorded, so the dead-id arm is a guard that cannot fire.
                 recordedAttributes: newCopyDeleteAttributes(
                   op.resourceType,
                   current.attributes,
@@ -458,12 +316,9 @@ export async function finishReverseReplacement(
                   op.previousState?.attributes
                 ),
                 recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                // go-to-k/cdkd#4043: where the record holds a NoEcho mask.
                 recordedNoEchoLeaves: current.noEchoLeaves,
-                // go-to-k/cdkd#6309: a custom resource's Delete payload types.
                 recordedTypedPayloadLeaves: current.typedPayloadLeaves,
-                recordedCustomResourceStackId: current.customResourceStackId, // #7400
-                // go-to-k/cdkd#2007: the op's mask, the failed deploy's bag included.
+                recordedCustomResourceStackId: current.customResourceStackId,
                 maskSecrets: mask,
               }
             )
@@ -474,11 +329,6 @@ export async function finishReverseReplacement(
           op.logicalId,
           s
         );
-        // Issue #1762: the old resource is already re-created and state
-        // already points at it, so the site's existing policy for a
-        // FAILED delete applies to a skip too — warn, count it, and tell
-        // the user the new resource is now untracked. Thrown into that
-        // same catch so the two outcomes cannot drift apart.
         throwIfDeleteSkipped(
           deleteNewAfterRecreate,
           op.logicalId,
@@ -487,39 +337,17 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
       } catch (deleteError) {
-        // Issue #2038: this arm runs AFTER `resolveReplayProps` resolved
-        // this op's secrets to plaintext, so the AWS message is masked with
-        // the op's masker like every other site on the path. The delete's
-        // own bag is the state record (redacted), but a provider is free to
-        // echo the properties it was re-created with, so masking here is
-        // not speculative; and the new resource's id is masked even when
-        // nothing was resolved, if its name is a secret reference (#4037).
         logger.warn(
           mask(
             `  Rollback: old ${safe(op.logicalId)} re-created, but deleting the new resource ` +
               `(${displaySafe(mask(String(displayPhysicalId(current.resourceType, current.physicalId))))}) failed: ` +
-              // go-to-k/cdkd#7635: cdkd's own constant clause.
               `${displaySafe(describeAwsFailure(deleteError).detail)}${protectionRefusalNote(deleteError, current.physicalId)}. ` +
               (recordSuperseded
                 ? `${supersededKeptRemedy({ error: deleteError, resourceType: current.resourceType, physicalId: current.physicalId })}.`
                 : `Delete it manually — it is no longer tracked in state.`)
           )
         );
-        // Same class as the `Retain` arm above, and the reason this
-        // binding is not named for `Retain` (security review): state
-        // already points at the re-created OLD resource, the new copy is
-        // alive, and cdkd no longer tracks it -- an orphan by outcome
-        // rather than by policy. Until this was set the event emitted with
-        // the binding still `undefined`, so `cdkd events` showed a clean
-        // SUCCEEDED naming nothing and the id died with the terminal.
-        //
-        // NOT masked here: the event site below runs the op's `mask`
-        // over this binding, exactly as it does for the `Retain` arms.
-        // Masking twice is a no-op but reads as though one of the two were
-        // load-bearing.
-        //
-        // go-to-k/cdkd#2319: the reason is persisted, so an AWS-authored
-        // failure is named by its class; the warn above carries AWS's text.
+        // This reason is persisted: name an AWS failure by its class, not its text.
         const survivorFailure = embeddedFailureText(deleteError).text;
         survivorReason =
           `The replacement's new ${op.resourceType} (${displayPhysicalId(current.resourceType, current.physicalId)}) could not be ` +
@@ -531,11 +359,6 @@ export async function finishReverseReplacement(
         result.warnings++;
       }
     }
-    // Issue #4037: the re-created id is the OLD name's spelling, which the
-    // literal mask misses when a rewriting provider derived it.
-    // go-to-k/cdkd#5868: an id that IS a credential (an AppSync ApiKey's key)
-    // is new here, so no bag holds it yet. The re-created resource is the OLD
-    // one, so its type is `oldType` (a Type change rolls back across types).
     const recreatedId = displaySafe(
       mask(String(displayPhysicalId(oldType, createResult.physicalId)))
     );
@@ -548,9 +371,6 @@ export async function finishReverseReplacement(
               `${recreatedId})`
       )
     );
-    // The SURVIVOR's layer, same reasoning as the readopt twin above --
-    // including why there is no `?? op.provisionedBy`: the unconditional
-    // spread below already covers a record that carries no layer.
     const survivorProvisionedBy = current.provisionedBy;
     ctx.recordEvent?.({
       eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
@@ -559,19 +379,11 @@ export async function finishReverseReplacement(
       logicalId: op.logicalId,
       resourceType: op.resourceType,
       ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-      // Gated on the retain branch for the same reason as the twin above:
-      // on every other path through this arm the new copy was DELETED, and
-      // naming it here would point a cleanup pass at a dead id. The layer
-      // is gated with them -- on those paths the event describes the OP,
-      // whose own layer is the right one to report.
       ...(survivorReason !== undefined && {
         ...(survivorId !== undefined && { physicalId: survivorId }),
         reason: mask(survivorReason),
         ...(survivorProvisionedBy && { provisionedBy: survivorProvisionedBy }),
       }),
-      // go-to-k/cdkd#3338: the replacement was NOT fully reversed, which the
-      // warn above is otherwise the only trace of. No `physicalId`: the live
-      // resource is the one state now records, so nothing is untracked.
       ...(adoptedLiveNewResource && {
         reason: mask(
           `The re-create returned the live new resource instead of re-creating the old one ` +
@@ -586,10 +398,6 @@ export async function finishReverseReplacement(
     });
     return survivorReason === undefined;
   };
-  /**
-   * The new resource stays: it is recorded as superseded, so the next deploy
-   * deletes it (`ReplayDeferral.keep`). A survivor event names it.
-   */
   const keptRemedy = recordSuperseded ? supersededKeptRemedy('not-sent') : UNVERIFIED_COPY_REMEDY;
   const keep = (reason: string): void => {
     logger.warn(
@@ -606,7 +414,6 @@ export async function finishReverseReplacement(
       operation: 'UPDATE',
       logicalId: op.logicalId,
       resourceType: op.resourceType,
-      // The survivor's layer, as `finish`'s survivor event names it.
       ...(current.provisionedBy && { provisionedBy: current.provisionedBy }),
       physicalId: current.physicalId,
       reason: mask(
@@ -630,10 +437,6 @@ export async function finishReverseReplacement(
       async () => {
         let gone = false;
         try {
-          // A record took the new resource's id while its delete waited (a
-          // reversal that re-created that id, or a name-idempotent create that
-          // returned it): cdkd never deletes an id a record names (this op's
-          // own row under its old type is the other copy, #8674).
           const holder = supersededHolderOf(superseded, stateResources);
           if (holder !== undefined) {
             logger.warn(
@@ -663,8 +466,6 @@ export async function finishReverseReplacement(
             maskedFailureText(
               `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
               finishError,
-              // go-to-k/cdkd#7635: no physical id, so no note: the new copy's
-              // delete failure is caught and reported inside finish().
               mask
             )
           );
@@ -679,18 +480,13 @@ export async function finishReverseReplacement(
             error: maskedRollbackEventError(finishError, mask),
           });
         }
-        // Gone, or held by a record: the entry goes, with a save. A delete that
-        // failed keeps it, so the next deploy retries it (#5111).
+        // A failed delete keeps the superseded entry so the next deploy retries it.
         if (gone) await settle();
       },
       canKeep ? keep : undefined
     );
     return;
   }
-  // go-to-k/cdkd#8469: a resource `--orphan` left at the failed deploy's
-  // configuration still uses the new resource, and no re-run reverts it: the
-  // new resource is kept and recorded as superseded, as the split reversal's
-  // deferred delete keeps it (`usedByFailedRevert`).
   const leftByOrphan =
     retained || deletedNewFirst || adoptedLiveNewResource || s.orphanLogicalIds.size === 0
       ? undefined
@@ -701,7 +497,7 @@ export async function finishReverseReplacement(
     canRecordSuperseded(current, {})
   ) {
     if (verifiable) leftByOrphan.recordSuperseded(superseded);
-    // Saved before anything else runs: a kill here leaves it recorded.
+    // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
     keep(
       safeMsg`${leftByOrphan.settledOrphaned!.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${leftByOrphan.settledOrphaned!.length === 1 ? 'uses' : 'use'} it`

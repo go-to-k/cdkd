@@ -36,7 +36,6 @@ function journaledOldTypes(op: OldTypeSources): {
   };
 }
 
-/** Refuse rather than guess the old type: a wrong one sends create and delete to the wrong service. */
 export function resolveReplacementOldType(
   op: OldTypeSources
 ): { ok: true; oldType: string } | { ok: false; reason: string } {
@@ -128,8 +127,8 @@ function recreatedNewCopy(
 }
 
 /**
- * The record's properties too: a delete addressed through its parent (`RestApiId`) must name the
- * re-created parent.
+ * Include the record's properties: a delete addressed through its parent (`RestApiId`) must name
+ * the re-created parent.
  */
 export function withRecreatedId(
   op: CompletedOperation,
@@ -145,8 +144,8 @@ export function withRecreatedId(
 }
 
 /**
- * A Type change can keep the physical id (e.g. log group and Lambda names), so it still counts as
- * a replacement.
+ * A Type change can keep the physical id (e.g. log group, Lambda names) and is still a
+ * replacement.
  */
 export function isReplacementOp(op: CompletedOperation): boolean {
   if (movedIdLeftForCleanup(op)) return false;
@@ -277,10 +276,6 @@ export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
-  /**
-   * Pass the replay's moves, so a record a newer segment's replay put back under a new id still
-   * reads as this op's copy.
-   */
   moves: ReplayMoves = NO_MOVES
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
@@ -315,8 +310,8 @@ export function classifyRollbackOp(
     ) {
       return 'skip-already-done';
     }
-    // skip-mismatch would pop the segment, the only record of a retained old resource; the readopt
-    // arm can refuse and keep it.
+    // Not skip-mismatch: popping would lose the only record of a retained old resource; the
+    // readopt arm can refuse and keep it.
     const retainedOld =
       op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     if (
@@ -346,8 +341,7 @@ export function classifyRollbackOp(
       }
       if (!recreatedNewCopy(op, current, moves)) return 'skip-mismatch';
     }
-    // `??`, not `||`: an explicit false from the engine must not fall back to the previous
-    // record's policy.
+    // `??`, not `||`: an explicit false must not fall back to the previous record's policy.
     if (!resolveReplacementOldType(op).ok) return 'refuse-replacement-routing';
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';

@@ -58,7 +58,6 @@ export function planRollback(
   journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set(),
-  /** The ids an earlier run moved (`restoredMoves`), read as the replay reads them. */
   moves?: ReplayMoves
 ): RollbackPlanItem[] {
   const operations =
