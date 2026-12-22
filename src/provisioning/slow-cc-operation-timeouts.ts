@@ -169,6 +169,8 @@ export function ccPollCapMs(
  */
 export function enterCcOperation(resourceType: string, operation: ResourceOperation): void {
   raiseDefaultDeadline(
+    operation,
+    resourceType,
     resolvedResourceTimeoutMs(resourceType) ?? ccOperationBudget(resourceType, operation).deadlineMs
   );
 }

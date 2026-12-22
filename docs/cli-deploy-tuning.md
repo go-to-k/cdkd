@@ -131,7 +131,7 @@ on how cdkd runs the operation:
 | Operation | Default limit |
 | --- | --- |
 | Through an SDK provider | 30 minutes |
-| Through [Cloud Control](supported-resources.md) | The time the type's schema gives the operation (`timeoutInMinutes`), 2 hours if it gives none; never less than 15 minutes or more than 2 hours. cdkd polls for that long, and the limit on the whole operation is 15 minutes longer. An update that may replace the resource gets the longest of its create, update and delete. |
+| Through [Cloud Control](supported-resources.md) | The time the type's schema gives the operation (`timeoutInMinutes`), 2 hours if it gives none; never less than 15 minutes or more than 2 hours. cdkd polls for that long, and the limit on the whole operation is 15 minutes longer. An update gets the longest of its create, update and delete. When it replaces the resource, the create and the delete each get their own time. |
 | A nested stack | None. Every resource in the nested stack has its own limit. |
 
 Any value you pass applies to all three, so `--resource-timeout 1h` also ends

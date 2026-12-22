@@ -1,19 +1,28 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ResourceOperation } from '../provisioning/slow-cc-operation-timeouts.js';
 import {
+  enclosingDeadlineRemainingMs,
   type ResourceDeadlineOptions,
   whileEnclosingDeadlinesPaused,
   withResourceDeadline,
 } from './resource-deadline.js';
 
-const raiseScope = new AsyncLocalStorage<(timeoutMs: number) => void>();
+const raiseScope = new AsyncLocalStorage<typeof raiseDefaultDeadline>();
 
 /**
- * Raise the enclosing row's DEFAULT deadline to `timeoutMs`, counted from the row's start. Called
+ * Give `operation` a whole `budgetMs` from now under the enclosing row's DEFAULT deadline. Called
  * where an operation enters a route with a longer default: the route is final only once the
- * properties are resolved. Never lowers a deadline, and never touches one the user set.
+ * properties are resolved, and a replacement runs a create and a delete in one row. Counts once
+ * per `operation`, so a retry extends nothing, but a CREATE counts again after a DELETE: a
+ * delete-first replacement creates only once the old name is free. Never lowers a deadline, and never touches one the
+ * user set.
  */
-export function raiseDefaultDeadline(timeoutMs: number): void {
-  raiseScope.getStore()?.(timeoutMs);
+export function raiseDefaultDeadline(
+  operation: ResourceOperation,
+  resourceType: string,
+  budgetMs: number
+): void {
+  raiseScope.getStore()?.(operation, resourceType, budgetMs);
 }
 
 /**
@@ -33,11 +42,18 @@ export async function withOptionalResourceDeadline<T>(
   const { warnAfterMs, onWarn, onTimeout, isDefault } = opts;
   let limitMs = opts.timeoutMs;
   if (limitMs !== undefined) {
-    const raise = (toMs: number): void => {
-      if (!isDefault || toMs <= limitMs!) return;
+    const entered = new Set<string>();
+    let deleting = false;
+    const raise: typeof raiseDefaultDeadline = (operation, resourceType, budgetMs) => {
+      deleting ||= operation === 'DELETE';
+      const phase = `${operation} ${resourceType} ${operation === 'CREATE' && deleting}`;
+      if (!isDefault || entered.has(phase)) return;
+      entered.add(phase);
+      const missingMs = budgetMs - enclosingDeadlineRemainingMs();
+      if (missingMs <= 0) return;
       // A pause re-arms the timers from `timeoutMs`, which reads the raised limit.
       void whileEnclosingDeadlinesPaused(async () => {
-        limitMs = toMs;
+        limitMs! += missingMs;
       });
     };
     return withResourceDeadline(() => raiseScope.run(raise, operation), {

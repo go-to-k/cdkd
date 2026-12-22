@@ -81,6 +81,7 @@ vi.mock('../../../src/deployment/cc-pending-requests.js', async (importOriginal)
   return { ...real, resolvePendingCloudControlRequests: vi.fn(real.resolvePendingCloudControlRequests) };
 });
 
+import { InterruptedWaitError } from '../../../src/provisioning/interrupt-watch.js';
 import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js';
 import { resolvePendingCloudControlRequests } from '../../../src/deployment/cc-pending-requests.js';
 
@@ -217,6 +218,22 @@ describe('runDestroyForStack: a journaled abandoned Cloud Control CREATE (#3252)
     expect(mockDeleteState).not.toHaveBeenCalled();
     expect(mockProviderDelete).not.toHaveBeenCalled();
     // The settle's lock is released even on the refusal.
+    expect(order).toEqual(['lock', 'release']);
+  });
+
+  it.each([
+    [false, 'cdkd destroy'],
+    [true, 'cdkd state destroy'],
+  ])('Ctrl-C during the check reports an interrupted destroy (state destroy: %s, #8869)', async (stateDestroy, command) => {
+    const interrupted = new InterruptedWaitError('The check');
+    resumeSpy.mockRejectedValue(interrupted);
+    const ctx = { ...makeCtx(), stateDestroy } as ReturnType<typeof makeCtx>;
+    const error = await runDestroyForStack('TestStack', state(), ctx).catch((e: unknown) => e);
+    expect(error).toMatchObject({ exitCode: 2, cause: interrupted });
+    expect(String(error)).toContain('Destroy interrupted by Ctrl-C. State preserved');
+    expect(String(error)).toContain(`'${command}'`);
+    expect(mockDeleteState).not.toHaveBeenCalled();
+    expect(mockProviderDelete).not.toHaveBeenCalled();
     expect(order).toEqual(['lock', 'release']);
   });
 

@@ -3,6 +3,7 @@ import { refusePendingMovesOut } from '../../../state/pending-moves.js';
 import { readRefactorMarker, refuseRefactorMarker } from '../../../state/refactor-marker.js';
 import * as readline from 'node:readline/promises';
 import { displaySafe, displayStackName } from '../../../utils/display-safe.js';
+import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { green } from '../../../utils/colors.js';
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
@@ -29,7 +30,8 @@ import {
   refuseMalformedResourcePropertiesForDestroy,
   refuseMalformedResourcesForDestroy,
 } from '../../../state/malformed-resources-bag.js';
-import { CdkdError } from '../../../utils/error-handler.js';
+import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
+import { CdkdError, PartialFailureError } from '../../../utils/error-handler.js';
 import {
   dropFailedCommands,
   journaledOrphanLines,
@@ -137,6 +139,13 @@ export async function refuseMalformedRecordAndLoadJournaledOrphans({
       });
       try {
         return await settle();
+      } catch (error) {
+        if (!isInterruptedWaitError(error)) throw error;
+        const command = ctx.stateDestroy === true ? 'cdkd state destroy' : 'cdkd destroy';
+        throw new PartialFailureError(
+          `Destroy interrupted by Ctrl-C. State preserved — re-run ${proseQuoted(cdkdRemedy(command))} to finish.`,
+          error as Error
+        );
       } finally {
         await held.release({
           failureMessage:

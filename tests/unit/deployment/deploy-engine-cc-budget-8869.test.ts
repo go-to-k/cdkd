@@ -459,8 +459,7 @@ describe('a route the deploy only learns inside the row, by the real registry (#
         await deploy(chain(TOPIC), flags, {}, { forceStatefulRecreation: true }, real())
       ).toBeUndefined();
       expect(vi.mocked(leaf.delete)).toHaveBeenCalledTimes(1);
-      expect(left['R0']).toBeGreaterThan(minutes - 1);
-      expect(left['R0']).toBeLessThanOrEqual(minutes);
+      expect(Math.round(left['R0']!)).toBe(minutes);
     } finally {
       MINUTES[TOPIC] = 47;
     }
@@ -469,13 +468,15 @@ describe('a route the deploy only learns inside the row, by the real registry (#
 
 describe('raiseDefaultDeadline (#8869)', () => {
   const run = async (
-    raises: number[],
+    raises: Array<[operation: 'CREATE' | 'DELETE', minutes: number, runs?: number]>,
     opts: { timeoutMs?: number; isDefault?: boolean; minutes: number }
   ): Promise<unknown> => {
     const done = withOptionalResourceDeadline(
       async () => {
-        for (const ms of raises) raiseDefaultDeadline(ms * MIN);
-        await new Promise((resolve) => setTimeout(resolve, opts.minutes * MIN));
+        for (const [operation, budget, runs = opts.minutes] of raises) {
+          raiseDefaultDeadline(operation, 'T', budget * MIN);
+          await new Promise((resolve) => setTimeout(resolve, runs * MIN));
+        }
         return 'ok';
       },
       {
@@ -490,20 +491,35 @@ describe('raiseDefaultDeadline (#8869)', () => {
   };
 
   it('ends the operation at the raised limit, and never lowers one', async () => {
-    expect(await run([120], { minutes: 100 })).toBe('ok');
-    expect(await run([120, 60], { minutes: 200 })).toBe('120 of 120');
-    expect(await run([10], { minutes: 200 })).toBe('30 of 30');
+    expect(await run([['CREATE', 120]], { minutes: 100 })).toBe('ok');
+    expect(await run([['CREATE', 120]], { minutes: 200 })).toBe('120 of 120');
+    expect(await run([['CREATE', 10]], { minutes: 200 })).toBe('30 of 30');
+  });
+
+  it('gives each operation of a replacement its own time, and a retry none', async () => {
+    expect(await run([['DELETE', 85], ['CREATE', 85]], { minutes: 70 })).toBe('ok');
+    expect(await run([['DELETE', 85], ['DELETE', 85]], { minutes: 70 })).toBe('85 of 85');
+    expect(await run([['DELETE', 85], ['CREATE', 85]], { minutes: 84 })).toBe('ok');
+    expect(await run([['DELETE', 60], ['CREATE', 85]], { minutes: 59 })).toBe('ok');
+  });
+
+  it('gives the create after the delete of a delete-first replacement its own time, once', async () => {
+    const refused: ['CREATE', number, number] = ['CREATE', 135, 1];
+    expect(await run([refused, ['DELETE', 135, 40], ['CREATE', 135, 130]], { minutes: 0 })).toBe('ok');
+    expect(
+      await run([refused, ['DELETE', 135, 40], ['CREATE', 135, 100], ['CREATE', 135, 100]], { minutes: 0 })
+    ).toBe('176 of 176');
   });
 
   it('leaves a value the user set', async () => {
-    expect(await run([120], { minutes: 200, isDefault: false })).toBe('30 of 30');
+    expect(await run([['CREATE', 120]], { minutes: 200, isDefault: false })).toBe('30 of 30');
   });
 
   it('reaches only its own row, not the nested stack around it', async () => {
     const inner = (): Promise<unknown> =>
       withOptionalResourceDeadline(
         async () => {
-          raiseDefaultDeadline(120 * MIN);
+          raiseDefaultDeadline('CREATE', 'T', 120 * MIN);
           await new Promise((resolve) => setTimeout(resolve, 100 * MIN));
         },
         { warnAfterMs: MIN, timeoutMs: 30 * MIN, isDefault: true, onTimeout: () => new Error('in') }
