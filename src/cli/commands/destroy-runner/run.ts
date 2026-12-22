@@ -36,9 +36,38 @@ import {
   announceOrphansAndConfirm,
 } from './preflight.js';
 import { destroyStackUnderLock } from './under-lock.js';
+import {
+  registerHeldCredentials,
+  withExplicitDestroy,
+} from '../../../deployment/held-credential-registry.js';
 import { withCustomResourceStack } from '../../../local/custom-resource-runtime-gate.js';
 
 export async function runDestroyForStack(
+  stackName: string,
+  state: StackState,
+  ctx: DestroyRunnerContext
+): Promise<DestroyRunnerResult> {
+  return withHeldKeyDestroyScope(stackName, state, ctx, () =>
+    destroyRegionScoped(stackName, state, ctx)
+  );
+}
+
+/**
+ * Registers the stack's kept keys; only an explicit destroy (`stackDestroy`, nested children
+ * included) may delete them. A parent deploy removing this child keeps them.
+ */
+export function withHeldKeyDestroyScope<T>(
+  stackName: string,
+  state: Pick<StackState, 'region' | 'supersededResources'>,
+  ctx: Pick<DestroyRunnerContext, 'stackDestroy' | 'baseRegion'>,
+  fn: () => T
+): T {
+  const region = state.region ?? ctx.baseRegion;
+  registerHeldCredentials(stackName, region, state.supersededResources);
+  return ctx.stackDestroy === true ? withExplicitDestroy(stackName, region, fn) : fn();
+}
+
+async function destroyRegionScoped(
   stackName: string,
   state: StackState,
   ctx: DestroyRunnerContext

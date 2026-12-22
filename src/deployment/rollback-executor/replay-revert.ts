@@ -180,6 +180,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
   );
   let survivorReason: string | undefined;
   const survivorId = retainedSurvivorId(current, op);
+  // Registers a retained new key a started reader may hold, so no user delete takes it.
+  if (rollbackRetainsNewResource(current)) s.readersOnNewCopy?.(true);
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
   const keepAsSuperseded =

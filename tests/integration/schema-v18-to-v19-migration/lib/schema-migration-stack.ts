@@ -12,7 +12,8 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
  * CDKD_TEST_SERIAL rotates the key (a replacement). CDKD_TEST_TAG_REJECTED=true
  * gives both readers a tag value over the 256-character limit: each update applies the new key's
  * secret, then its tag write is rejected, so it fails after it landed. CDKD_TEST_SECRET_PLAIN=true
- * makes both values literals, so neither reads the key. CDKD_TEST_USER2=true moves the key to a
+ * makes both values literals, so neither reads the key. CDKD_TEST_FN_TAG_REJECTED=true rejects
+ * only the function's tag, so the secret's update completes. CDKD_TEST_USER2=true moves the key to a
  * second user (a replacement). CDKD_TEST_USER_NAME names the users per run.
  */
 export class SchemaV18ToV19MigrationStack extends cdk.Stack {
@@ -64,8 +65,11 @@ export class SchemaV18ToV19MigrationStack extends cdk.Stack {
     });
     const cfnFn = fn.node.defaultChild as lambda.CfnFunction;
     cfnFn.overrideLogicalId('Fn');
-    if (process.env['CDKD_TEST_TAG_REJECTED'] === 'true') {
+    const rejected = process.env['CDKD_TEST_TAG_REJECTED'] === 'true';
+    if (rejected) {
       cfnSecret.addPropertyOverride('Tags', [{ Key: 'cdkd-8841', Value: 'x'.repeat(257) }]);
+    }
+    if (rejected || process.env['CDKD_TEST_FN_TAG_REJECTED'] === 'true') {
       cfnFn.addPropertyOverride('Tags', [{ Key: 'cdkd-8841', Value: 'x'.repeat(257) }]);
     }
   }

@@ -148,8 +148,8 @@ things are outside its reach:
   ([An access key's secret](state-management-secrets.md#an-access-key-s-secret)),
   so the rollback sends nothing, reports a failure, and keeps the new copy
   and the resources reading it as the deploy left them. A re-run refuses the same
-  way: finish the rotation with `cdkd deploy`, which then deletes the old
-  copy, or leave the resource as it is with `--orphan`.
+  way: leave the resource as it is with `--orphan`, then retire the kept key
+  with the steps below.
   The rollback never deletes the new copy of a rotated access key once any
   resource or Output reading its secret started an operation in the failed
   deploy: completed, failed or interrupted, whatever its revert does. AWS can
@@ -172,15 +172,19 @@ things are outside its reach:
      `aws iam delete-access-key --user-name <user> --access-key-id <id>`
      (the warning prints the command with both values filled in).
   3. Run `cdkd deploy`. It finds the key gone in IAM (two reads) and drops the
-     record, sending no delete, then deletes the IAM user it kept for the key
-     unless the template still declares it.
+     record, sending no delete. The IAM user it kept for the key is deleted
+     by the deploy after that, unless the template still declares it.
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
 
-  The kept key is not listed by `cdkd diff` as a pending delete, and a deploy
-  that keeps nothing makes no extra AWS call. `cdkd destroy` deletes the kept
-  key with the stack, as CloudFormation deletes every resource of a deleted
-  stack. A stack holding such a key writes state schema version 19, which an
+  No delete of a deploy or rollback reaches the kept key or its IAM user, by
+  any route: deleting such a user, or the key itself, is skipped with the same
+  warning and the record stays. That includes a parent stack's deploy that
+  removes the nested stack holding the key. The kept key is not listed by
+  `cdkd diff` as a pending delete, and a deploy that keeps nothing makes no
+  extra AWS call. Only `cdkd destroy` of the stack holding the key (its nested
+  stacks included) deletes it, as CloudFormation deletes every resource of a
+  deleted stack. A stack holding such a key writes state schema version 19, which an
   older cdkd refuses (`Upgrade cdkd`) until the key is gone.
 
 ### Resources with a `DeletionPolicy`

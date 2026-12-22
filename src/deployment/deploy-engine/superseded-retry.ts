@@ -21,6 +21,7 @@ import {
   supersededHolderOf,
 } from '../superseded-resources.js';
 import { secretNameBagFor, stackSecretNameMasker } from './masking.js';
+import { HELD_KEY_SKIP_REASON } from '../held-credential-registry.js';
 
 /**
  * Run after creates/updates/deletes so users of the old resource have moved off. MUTATES
@@ -136,6 +137,8 @@ export function carriedSupersededRetrier(
           );
           return;
         }
+        // The guard warned: a user owning a kept key stays recorded.
+        if (outcome.kind === 'notDeleted' && outcome.reason === HELD_KEY_SKIP_REASON) return;
         removeSuperseded(host, entry);
         changed = true;
         if (outcome.kind === 'gone') {

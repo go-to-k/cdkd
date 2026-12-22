@@ -46,6 +46,8 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { replayFollowedAmbiguousAttempt } from './ambiguous-create.js';
 import { createOnlyCredentialAttributesOf } from '../create-only-credential-attributes.js';
+import { heldKeyDeleteSkip } from '../held-key-delete-guard.js';
+import type { ResourceDeleteResult } from '../../types/resource.js';
 
 /**
  * The id form `CreateAccessKey` answers with: a long-term key's `AKIA` prefix
@@ -180,9 +182,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
    * legitimately created lands inside that window and matches the same
    * description. Deleting it destroys a live credential that is already in
    * cdkd state and may already be piped into a downstream Secrets Manager
-   * secret via `Fn::GetAtt`, and `readCurrentState` returns `undefined` for a
-   * deleted key, so `cdkd drift` reports UNKNOWN rather than drift and the
-   * loss is invisible. That is strictly worse than the untracked-but-alive
+   * secret via `Fn::GetAtt`. That is strictly worse than the untracked-but-alive
    * credential this whole mechanism exists to prevent.
    *
    * This lock removes that race rather than narrowing it: the baseline read,
@@ -490,9 +490,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
    * Anything that fails 2 or 3 is reported and LEFT ALONE. That is the safe
    * direction: an untracked key costs a quota slot and a manual cleanup, while
    * a wrongly deleted one destroys a live credential that cdkd state still
-   * advertises — and because `readCurrentState` returns `undefined` for a
-   * deleted key, `cdkd drift` would report UNKNOWN rather than drift, so the
-   * loss would not even be visible.
+   * advertises.
    *
    * It also runs after a SUCCESSFUL create whose `send` the SDK replayed
    * after an AMBIGUOUS attempt (issue #4687, `replayFollowedAmbiguousAttempt`):
@@ -747,7 +745,14 @@ export class IAMAccessKeyProvider implements ResourceProvider {
     resourceType: string,
     properties?: Record<string, unknown>,
     context?: DeleteContext
-  ): Promise<void> {
+  ): Promise<void | ResourceDeleteResult> {
+    const heldSkip = await heldKeyDeleteSkip(
+      () => this.iamClient,
+      resourceType,
+      physicalId,
+      (m) => this.logger.warn(m)
+    );
+    if (heldSkip !== undefined) return heldSkip;
     this.logger.debug(`Deleting IAM access key ${logicalId}: ${physicalId}`);
 
     try {

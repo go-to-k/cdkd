@@ -134,14 +134,17 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
     expect(host.supersededResources).toEqual([held]);
   });
 
-  it("an old copy of the key's IAM user is kept while the key is, and sent once the key is gone", async () => {
+  it("an old copy of the key's IAM user (any case) is kept while the key is, and the deploy after it drops", async () => {
     const held = entry();
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, oldUser('u'), oldUser('v')], {})).toEqual([
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [held, oldUser('U'), oldUser('v')], {})).toEqual([
       oldUser('v'),
     ]);
     keyGone = true;
     const user = oldUser('u');
-    expect(await carriedNotHeldByConsumers(engine(), 'S', [entry(), user], {})).toEqual([user]);
+    const host = { supersededResources: [entry(), user] };
+    // The run that drops the key keeps its user, which `cdkd diff` hid as held.
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host)).toEqual([]);
+    expect(await carriedNotHeldByConsumers(engine(), 'S', [...host.supersededResources], {}, host)).toEqual([user]);
   });
 
   it('a removed IAM user owning a kept key is held, by its name though no dependency names it', () => {

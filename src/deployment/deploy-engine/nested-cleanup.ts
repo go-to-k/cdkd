@@ -69,7 +69,9 @@ export async function runCleanupPhase(
     carried.length === 0
       ? []
       : await carriedNotHeldByConsumers(engine, stackName, carried, resources, host, dropped);
-  const keptRows = carried.filter((entry) => !sendable.includes(entry) && !dropped.has(entry));
+  const sent = sendable.length === carried.length ? undefined : new Set(sendable);
+  const keptRows =
+    sent === undefined ? [] : carried.filter((entry) => !sent.has(entry) && !dropped.has(entry));
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(keptRows, removals);
   }
@@ -145,7 +147,10 @@ export function holdRemovalsOfKeptRows(
     // Deleting an IAM user deletes every access key it owns.
     for (const userName of heldKeyUserNames([row])) {
       for (const removal of removals.removals) {
-        if (removal.resourceType === 'AWS::IAM::User' && removal.physicalId === userName) {
+        if (
+          removal.resourceType === 'AWS::IAM::User' &&
+          removal.physicalId?.toLowerCase() === userName
+        ) {
           uses.push(removal.logicalId);
         }
       }
@@ -166,7 +171,9 @@ function keepUsersOfHeldKeys(
   const owners = heldKeyUserNames(keptRows);
   if (deferred === undefined || owners.size === 0) return;
   for (const [logicalId, entry] of deferred) {
-    if (entry.resourceType !== 'AWS::IAM::User' || !owners.has(entry.physicalId)) continue;
+    if (entry.resourceType !== 'AWS::IAM::User' || !owners.has(entry.physicalId.toLowerCase())) {
+      continue;
+    }
     if (!engine.replacementRun.supersededEntries.has(logicalId)) continue;
     deferred.delete(logicalId);
     engine.logger.warn(

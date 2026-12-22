@@ -53,6 +53,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 STACK="CdkdSchemaV18ToV19Migration"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 # Per run: the teardown deletes this user's keys, so it must never name another run's user.
 USER_NAME="cdkd-schema-v18-v19-$(date +%s)-$$"
@@ -106,6 +107,7 @@ ASSERTIONS_RUN=0
 STATE_FILE=""
 DEPLOY_LOG=""
 JSON_OUT=""
+JOURNAL_FILE=""
 SECRET_ARN=""
 FN_NAME="${USER_NAME}-fn"
 ROLE_NAME="${USER_NAME}-fn-role"
@@ -172,7 +174,7 @@ cleanup() {
   if [ -n "${RELEASED_TMPDIR}" ] && [ -d "${RELEASED_TMPDIR}" ]; then
     rm -rf "${RELEASED_TMPDIR}"
   fi
-  rm -rf "${STATE_FILE:-}" "${DEPLOY_LOG:-}" "${JSON_OUT:-}"
+  rm -rf "${STATE_FILE:-}" "${DEPLOY_LOG:-}" "${JSON_OUT:-}" "${JOURNAL_FILE:-}"
   set -eu
 }
 
@@ -204,6 +206,7 @@ fi
 STATE_FILE="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
 JSON_OUT="$(mktemp)"
+JOURNAL_FILE="$(mktemp)"
 
 pass() {
   echo "    OK: $1"
@@ -340,7 +343,8 @@ assert_state_keyless() { # <label>: neither the secret's current value nor the o
 }
 
 deploy_env() { # reset every fixture toggle, then apply the arguments
-  unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN CDKD_TEST_USER2
+  unset CDKD_TEST_SERIAL CDKD_TEST_TAG_REJECTED CDKD_TEST_SECRET_PLAIN CDKD_TEST_USER2 \
+    CDKD_TEST_FN_TAG_REJECTED
   local kv
   for kv in "$@"; do export "${kv?}"; done
 }
@@ -491,6 +495,51 @@ assert_gone "user ${USER2_NAME} still exists after its kept key was deleted" \
   aws iam get-user --user-name "${USER2_NAME}"
 pass "the new user is deleted once its kept key is gone"
 
+echo "==> Phase 6c: --no-rollback, then cdkd rollback in a fresh process keeps the key"
+# The secret's update completes; the function's fails after it landed.
+deploy_env CDKD_TEST_SERIAL=5 CDKD_TEST_FN_TAG_REJECTED=true
+run_cdkd fail "local rotation (--no-rollback)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback
+aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" "${JOURNAL_FILE}" >/dev/null
+[ -s "${JOURNAL_FILE}" ] || fail "no rollback journal after the --no-rollback deploy"
+assert_eq "journal: the rotation marks its readers journaled" \
+  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .credentialReadersJournaled][0] // ""' "${JOURNAL_FILE}")" "true"
+assert_eq "journal: the completed secret update read the key" \
+  "$(jq -r '[.segments[].operations[] | select(.logicalId == "Secret") | .credentialReads[]? | .producer] | unique | join(",")' "${JOURNAL_FILE}")" "Key"
+assert_eq "journal: the failed function update read the key" \
+  "$(jq -r '[.segments[].failedOperations[]? | select(.logicalId == "Fn") | .credentialReads[]? | .producer] | unique | join(",")' "${JOURNAL_FILE}")" "Key"
+KEY_5="$(jq -r '[.segments[].operations[] | select(.logicalId == "Key") | .physicalId][0] // ""' "${JOURNAL_FILE}")"
+[ -n "${KEY_5}" ] && [ "${KEY_5}" != "${KEY_4}" ] || fail "the journal names no new key"
+pass "journal: the rotation names a new key"
+# The secret's revert cannot restore the discarded old secret: the rollback reports a failure.
+run_cdkd fail "local cdkd rollback" "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_line "local cdkd rollback: the plan keeps the new key" \
+  "KEEP the new key" "aws iam delete-access-key --user-name ${USER_NAME} --access-key-id ${KEY_5}"
+fetch_state "local cdkd rollback"
+assert_version "local cdkd rollback" "19"
+assert_eq "local cdkd rollback: the kept key is the new one" \
+  "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .state.physicalId][0] // ""')" "${KEY_5}"
+assert_eq "local cdkd rollback: the completed secret is a holder" \
+  "$(state_field '[.supersededResources[] | select(.heldForCredentialReaders != null) | .heldForCredentialReaders.holders[] | .logicalId] | sort | join(",")')" "Fn,Secret"
+assert_eq "local cdkd rollback: both keys are live" "$(user_keys)" "$(printf '%s\n' "${KEY_4}" "${KEY_5}" | sort | tr '\n' ' ' | sed 's/ $//')"
+# A third key is refused by IAM; the warning comes first, with the kept key's id.
+deploy_env CDKD_TEST_SERIAL=6
+run_cdkd fail "local rotation over the kept key" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local rotation over the kept key: the remedy command" \
+  "aws iam delete-access-key --user-name ${USER_NAME} --access-key-id ${KEY_5}" "${REMEDY_SENTINEL}"
+deploy_env CDKD_TEST_SERIAL=4 CDKD_TEST_SECRET_PLAIN=true
+run_cdkd ok "local deploy (readers off the kept key)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+aws iam delete-access-key --user-name "${USER_NAME}" --access-key-id "${KEY_5}"
+pass "the kept key ${KEY_5} is deleted in IAM"
+run_cdkd ok "local deploy (kept key deleted, again)" "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_line "local deploy (kept key deleted, again)" "${GONE_LINE}" "${GONE_SENTINEL}"
+fetch_state "local deploy (kept key deleted, again)"
+assert_eq "local deploy (kept key deleted, again): no held entry is left" "$(held_count)" "0"
+
 echo "==> Phase 7: hold a key again, then cdkd destroy deletes everything"
 deploy_env CDKD_TEST_SERIAL=3 CDKD_TEST_TAG_REJECTED=true
 run_cdkd fail "local rotation again (tag rejected)" "${LOCAL_DIST}" deploy "${STACK}" \
@@ -535,7 +584,7 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" \
 ASSERTIONS_RUN=$((ASSERTIONS_RUN + 1))
 
 # Exact count maintained by hand: update it when adding or removing an assertion.
-EXPECTED_ASSERTIONS=63
+EXPECTED_ASSERTIONS=81
 if [ "${ASSERTIONS_RUN:-0}" -ne "${EXPECTED_ASSERTIONS}" ]; then
   echo "FAIL: ${ASSERTIONS_RUN:-0} assertions executed, expected exactly ${EXPECTED_ASSERTIONS} — a block was skipped," >&2
   echo "      so this run proves less than it claims." >&2

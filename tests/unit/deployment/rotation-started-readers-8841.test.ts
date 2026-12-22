@@ -10,6 +10,10 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
 import { stateSchemaVersionFor } from '../../../src/types/state.js';
+import {
+  heldKeyRefusal,
+  resetHeldCredentialsForTests,
+} from '../../../src/deployment/held-credential-registry.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
@@ -47,6 +51,17 @@ vi.mock('../../../src/deployment/credential-reads.js', async (importOriginal) =>
       readScans.count++;
       return actual.credentialReadsOf(...args);
     },
+  };
+});
+const upFront = vi.hoisted(() => ({ refuses: true }));
+vi.mock('../../../src/deployment/rollback-executor/replay-scope.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/rollback-executor/replay-scope.js')>();
+  return {
+    ...actual,
+    refuseRemovingOrphanReadersCopy: (
+      ...args: Parameters<typeof actual.refuseRemovingOrphanReadersCopy>
+    ) => (upFront.refuses ? actual.refuseRemovingOrphanReadersCopy(...args) : undefined),
   };
 });
 
@@ -558,6 +573,56 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
     });
   });
 
+  describe('every kept key is registered, so no delete of this process takes it or its owner', () => {
+    beforeEach(() => resetHeldCredentialsForTests());
+
+    it('a deploy over a kept key, before any step', async () => {
+      await deploy(['Param'], { held: true, failPlan: true });
+      expect(heldKeyRefusal('AKIAHELDEXAMPLE')).toBeDefined();
+    });
+
+    it('a deploy with none registers nothing', async () => {
+      await deploy(['Param'], { failPlan: true });
+      expect(heldKeyRefusal('AKIAHELDEXAMPLE')).toBeUndefined();
+    });
+
+    it('a rollback registers the key it keeps as it records the hold', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await replay(ops, state, failed);
+      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+    });
+
+    it('with nowhere to record it, the key it keeps is still registered', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      expect(deletedNewKey()).toBe(false);
+      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+    });
+
+    it.each([
+      ['re-adopting the old key', false],
+      ['re-creating the old key', true],
+    ])('a new key UpdateReplacePolicy: Retain leaves in AWS is registered, %s', async (_l, gone) => {
+      const { ops, failed, state } = await journaled(['Param']);
+      if (gone) await oldKeyGone(ops);
+      state['Key']!.updateReplacePolicy = 'Retain';
+      upFront.refuses = false;
+      try {
+        await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+      } finally {
+        upFront.refuses = true;
+      }
+      expect(deletedNewKey()).toBe(false);
+      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeDefined();
+    });
+
+    it('a rollback that keeps nothing registers nothing', async () => {
+      const { ops, failed, state } = await journaled(['Cond']);
+      await replay(ops, state, failed);
+      expect(heldKeyRefusal('AKIANEWEXAMPLE')).toBeUndefined();
+    });
+  });
+
   describe('a deploy over a kept key', () => {
     it('warns from state before any other step, even when the deploy then fails', async () => {
       const err = await deploy(['Param'], { held: true, failPlan: true });
@@ -585,6 +650,25 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
       expect(deletedNewKey()).toBe(false);
     });
+
+    it.each([
+      ['one step', false],
+      ['two steps (re-created before a later reader)', true],
+    ])(
+      'with nowhere to record it and no up-front refusal, the finish step itself keeps it: %s',
+      async (_l, twoStep) => {
+        const { ops, failed, state } = await journaled(twoStep ? ['Cond'] : ['Param']);
+        await oldKeyGone(ops);
+        if (twoStep) laterReader(ops, state);
+        upFront.refuses = false;
+        try {
+          await replayRollback(ops, state, STACK, replayCtx(), { failedOperations: failed });
+        } finally {
+          upFront.refuses = true;
+        }
+        expect(deletedNewKey()).toBe(false);
+      }
+    );
 
     it('a late cdkd rollback, after the failed ops replayed, still keeps it', async () => {
       const { ops, failed, state } = await journaled(['Param']);

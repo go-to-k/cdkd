@@ -115,7 +115,9 @@ export function journaledCredentialReads(op: {
   for (const entry of field as unknown[]) {
     if (entry === null || typeof entry !== 'object') return undefined;
     const { producer, attribute } = entry as Record<string, unknown>;
-    if (typeof producer !== 'string' || typeof attribute !== 'string') return undefined;
+    // A logical id is alphanumeric; anything else names no producer cdkd can rule out.
+    if (typeof producer !== 'string' || !/^[A-Za-z0-9]+$/.test(producer)) return undefined;
+    if (typeof attribute !== 'string' || attribute === '') return undefined;
     reads.push({ producer, attribute });
   }
   return reads;

@@ -997,6 +997,7 @@
         "s3-lifecycle",
         "s3-retry-own-bucket",
         "schema-v14-to-v15-migration",
+        "schema-v18-to-v19-migration",
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "sns-sqs-event",

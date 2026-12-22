@@ -542,7 +542,7 @@ function notInvokedError(
   );
 }
 
-function pendingReplacementOpFor(
+export function pendingReplacementOpFor(
   engine: DeployRun['engine'],
   template: CloudFormationTemplate,
   logicalId: string,

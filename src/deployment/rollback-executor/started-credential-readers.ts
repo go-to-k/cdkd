@@ -25,10 +25,13 @@ function mayRead(
   op: CompletedOperation | FailedOperation,
   producer: string,
   absentMeansNone: boolean,
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  failed = false
 ): boolean {
   if (op.credentialReads === undefined) {
     if (absentMeansNone) return false;
+    // A failed update may have applied a template that newly reads it: its old record proves nothing.
+    if (failed) return true;
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
@@ -64,11 +67,12 @@ export function startedCredentialReaders(
   });
   for (const op of failed ?? []) {
     if (op.logicalId === target.logicalId) continue;
-    if (mayRead(op, target.logicalId, false, stateResources)) readers.add(op.logicalId);
+    if (mayRead(op, target.logicalId, false, stateResources, true)) readers.add(op.logicalId);
   }
   if (outputsPublished) {
     const outputs: unknown = target.newCredentialOutputReads;
-    if (outputs !== undefined && !Array.isArray(outputs)) readers.add('Outputs');
+    // Without the marker, an absent list is an older journal's: unknown.
+    if (outputs === undefined ? !journaled : !Array.isArray(outputs)) readers.add('Outputs');
     for (const name of Array.isArray(outputs) ? outputs : []) {
       readers.add(typeof name === 'string' ? `Outputs.${name}` : 'Outputs');
     }
@@ -85,6 +89,6 @@ export function readsRotation(
     (target) =>
       isCredentialRotation(target) &&
       target.logicalId !== op.logicalId &&
-      mayRead(op, target.logicalId, false, {})
+      mayRead(op, target.logicalId, false, {}, true)
   );
 }

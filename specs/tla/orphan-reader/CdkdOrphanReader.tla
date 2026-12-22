@@ -28,6 +28,8 @@
      src/deployment/deploy-engine/credential-held-superseded.ts
      src/deployment/held-copy-gone.ts
      src/deployment/rollback-executor/readopt-keep.ts
+     src/deployment/held-credential-registry.ts
+     src/provisioning/held-key-delete-guard.ts
 
    Code map:
      Revert(r)   a reader's step (replay-single.ts arms).  Not orphaned: its
@@ -84,6 +86,13 @@
                  `RemoveReader`) releases nothing.  Only the key deleted in
                  IAM (`DeleteInIam`) drops the entry, sending nothing
                  (`credentialHeldCopies`, held-copy-gone.ts).
+     RegistryGuard (go-to-k/cdkd#8841) any other delete of a deploy or
+                 rollback (a removal, replacement or nested child removal)
+                 of the IAM user owning the kept copy deletes the copy with
+                 it (`UserCascade`).  Every kept key is registered
+                 (held-credential-registry.ts) and the user's delete skips
+                 one it lists (held-key-delete-guard.ts); only an explicit
+                 destroy of the owning stack, outside this model, bypasses.
 
    `OrphanHolds = FALSE` is main before #8469 (the `O-prefix` witness);
    `OrphanFromStart = FALSE` counts an orphan only after its step ran (the
@@ -95,11 +104,12 @@
    FALSE`, which also holds a credential reader), `StartedKeeps =
    FALSE` main before #8841 (the `O-landed-prefix` witness), and `HoldCheck =
    FALSE` lets the next deploy delete a kept copy its readers still hold (the
-   `O-held-prefix` witness). *)
+   `O-held-prefix` witness), and `RegistryGuard = FALSE` lets a removal of the
+   owning user take the kept copy with it (the `O-user-prefix` witness). *)
 EXTENDS FiniteSets
 
 CONSTANTS OrphanHolds, OrphanFromStart, AllSegments, RefuseUnkeepable, RefuseUnrestorable,
-          StartedKeeps, HoldCheck
+          StartedKeeps, HoldCheck, RegistryGuard
 
 Readers == {"R1", "R2"}
 
@@ -201,6 +211,16 @@ RemoveReader(r) ==
   /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, copy,
                  rotation, fwdFailed, landed, held>>
 
+\* A deploy or rollback deletes the IAM user owning the kept copy: IAM deletes
+\* the user's keys with it.
+UserCascade ==
+  /\ rotation
+  /\ copy = "kept"
+  /\ ran = Readers
+  /\ copy' = IF RegistryGuard /\ held # {} THEN "kept" ELSE "deleted"
+  /\ UNCHANGED <<orphaned, revertFails, credential, newer, keepable, ran, failed, on,
+                 rotation, fwdFailed, landed, held>>
+
 \* The user deletes the kept key in IAM; no reader is moved.
 DeleteInIam ==
   /\ rotation
@@ -213,7 +233,7 @@ DeleteInIam ==
 Done == ran = Readers /\ copy # "live" /\ UNCHANGED vars
 
 Next == (\E r \in Readers : Revert(r) \/ MoveOff(r) \/ RemoveReader(r))
-          \/ Remove \/ NextDeploy \/ DeleteInIam \/ Done
+          \/ Remove \/ NextDeploy \/ UserCascade \/ DeleteInIam \/ Done
 
 Spec == Init /\ [][Next]_vars
 

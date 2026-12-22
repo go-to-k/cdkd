@@ -18,6 +18,8 @@ import {
 } from '../../../src/deployment/rollback-executor/started-credential-readers.js';
 import type { CompletedOperation, FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
+import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 
 const READ = { producer: 'Key', attribute: 'SecretAccessKey' };
 const KEY: CompletedOperation = {
@@ -109,13 +111,29 @@ describe('startedCredentialReaders (go-to-k/cdkd#8841)', () => {
     ).toEqual(['Fn', 'Swap', 'Upd']);
   });
 
-  it('an older failed op without the field started when a record names the key or none exists', () => {
+  it('a failed op without the field started, whatever its old record names', () => {
     expect(
       started(
         [KEY],
         [failedOp('Dep', { previousState: rec(['Key']) }), failedOp('New', { changeType: 'CREATE' }), failedOp('Unrelated', { previousState: rec(['X']) })]
       )
-    ).toEqual(['Dep', 'New']);
+    ).toEqual(['Dep', 'New', 'Unrelated']);
+  });
+
+  it('a malformed producer or attribute name counts as a read', () => {
+    for (const read of [
+      { producer: '', attribute: 'SecretAccessKey' },
+      { producer: 'Key.Other', attribute: 'SecretAccessKey' },
+      { producer: 'Other', attribute: '' },
+    ]) {
+      expect(started([KEY], [failedOp('Odd', { credentialReads: [read] as never })])).toEqual(['Odd']);
+    }
+  });
+
+  it("an older nested journal's Outputs, with no list, may read it; a marked one without a list did not", () => {
+    const { credentialReadersJournaled: _m, ...legacy } = KEY;
+    expect(started([legacy as CompletedOperation], [], {}, true, legacy as CompletedOperation)).toEqual(['Outputs']);
+    expect(started([KEY], [], {}, true, KEY)).toEqual([]);
   });
 
   it("a nested child's published Outputs reading it started; outside a nested revert they did not", () => {
@@ -214,5 +232,29 @@ describe('heldCopyRemedy (go-to-k/cdkd#8841)', () => {
     expect(heldCopyReaderNames([{ logicalId: 'A' }, null])).toBe('A, a reader cdkd could not name');
     expect(heldCopyReaderNames([])).toBe('a reader cdkd could not name');
     expect(heldCopyReaderNames('x')).toBe('a reader cdkd could not name');
+  });
+});
+
+describe('the cdkd rollback preview (go-to-k/cdkd#8841)', () => {
+  const state: Record<string, ResourceState> = {
+    Key: { physicalId: 'AKIANEWEXAMPLE', resourceType: 'AWS::IAM::AccessKey', properties: { UserName: 'u' } } as ResourceState,
+    Reader: rec(['Key']),
+  };
+  const label = (failed: FailedOperation[]): string => {
+    const [item] = planRollback([KEY], state, new Set(), undefined, { failed });
+    return actionLabel(item!, false);
+  };
+
+  it('says the new key is kept, with its delete command, when a reader started', () => {
+    expect(label([failedOp('Reader', { credentialReads: [READ] })])).toContain(
+      'KEEP the new key, which a resource this deploy started updating may hold — delete it once nothing uses it: ' +
+        'aws iam delete-access-key --user-name u --access-key-id AKIANEWEXAMPLE'
+    );
+  });
+
+  it('says the new key is deleted when no reader started', () => {
+    const shown = label([failedOp('Reader', { credentialReads: [] })]);
+    expect(shown).toContain('delete new');
+    expect(shown).not.toContain('KEEP');
   });
 });

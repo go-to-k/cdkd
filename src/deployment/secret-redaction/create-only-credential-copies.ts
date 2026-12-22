@@ -136,11 +136,6 @@ export function noteCreateOnlyCredentials(node: unknown): void {
   }
 }
 
-/** The create-only credentials `node`'s records hold in the clear. */
-export function plaintextCreateOnlyCredentialsIn(node: unknown): ReadonlySet<string> {
-  return mayHoldCreateOnlyCredential(node) ? plaintextCredentialsIn(node) : new Set();
-}
-
 export function holdsPlaintextCreateOnlyCredential(node: unknown): boolean {
   if (!mayHoldCreateOnlyCredential(node)) return false;
   const found = plaintextCredentialsIn(node);

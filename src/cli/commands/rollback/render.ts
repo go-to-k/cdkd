@@ -266,6 +266,16 @@ function earlyDeleteNote(op: RollbackPlanItem['op']): string {
 export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean): string {
   const { op, action, replacement } = item;
   const rep = replacement ? ' [replacement occurred, best-effort revert]' : '';
+  if (
+    item.keptNewKeyCommand !== undefined &&
+    (action === 'reverse-replacement' || action === 'reverse-replacement-readopt')
+  ) {
+    return (
+      `  - reverse-replace ${safe(op.logicalId)} (${replacementTypes(op)}) ` +
+      `[restore the old key; KEEP the new key, which a resource this deploy started updating ` +
+      `may hold — delete it once nothing uses it: ${item.keptNewKeyCommand}]`
+    );
+  }
   switch (action) {
     case 'delete':
       return `  - delete   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}`;

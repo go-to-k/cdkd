@@ -75,7 +75,8 @@ export async function credentialHeldCopies(
   );
   for (const entry of carried) {
     if (entry.state?.resourceType !== 'AWS::IAM::User') continue;
-    if (heldKeysOfUser([...kept], entry.state.physicalId).length > 0) unsent.add(entry);
+    // Also a key dropped this run: its user goes at the next deploy, which `cdkd diff` previews.
+    if (heldKeysOfUser(held, entry.state.physicalId).length > 0) unsent.add(entry);
   }
   return unsent;
 }
@@ -86,7 +87,8 @@ export function heldKeyUserNames(kept: Iterable<SupersededResourceRecord>): Set<
   for (const entry of kept) {
     if (!isHeld(entry) || entry.state?.resourceType !== 'AWS::IAM::AccessKey') continue;
     const userName = (entry.state.properties as Record<string, unknown> | undefined)?.['UserName'];
-    if (typeof userName === 'string' && userName !== '') names.add(userName);
+    // Lower-cased: IAM user names are case-insensitive.
+    if (typeof userName === 'string' && userName !== '') names.add(userName.toLowerCase());
   }
   return names;
 }

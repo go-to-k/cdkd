@@ -277,6 +277,8 @@ export async function finishReverseReplacement(
     let survivorReason: string | undefined;
     const survivorId = retainedSurvivorId(current, op);
     if (retained) {
+      // Registers a retained new key a started reader may hold, so no user delete takes it.
+      s.readersOnNewCopy?.(true);
       const survivorMessages = retainedSurvivorMessages(
         op.logicalId,
         op.resourceType,

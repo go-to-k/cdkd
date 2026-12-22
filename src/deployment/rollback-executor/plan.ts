@@ -1,6 +1,8 @@
 import type { ResourceState } from '../../types/state.js';
 import type { Logger } from '../../types/config.js';
-import { type CompletedOperation, type RollbackPlanItem } from './types.js';
+import { type CompletedOperation, type FailedOperation, type RollbackPlanItem } from './types.js';
+import { startedCredentialReaders } from './started-credential-readers.js';
+import { deleteKeptKeyCommand } from '../held-credential-registry.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import {
@@ -58,7 +60,8 @@ export function planRollback(
   journaled: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set(),
-  moves?: ReplayMoves
+  moves?: ReplayMoves,
+  readers: { failed?: readonly FailedOperation[] | undefined; outputsPublished?: boolean } = {}
 ): RollbackPlanItem[] {
   const operations =
     moves === undefined
@@ -73,7 +76,23 @@ export function planRollback(
   }
   return ordered.map((op) => {
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
+    const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
+    const keepsNewKey =
+      reverses &&
+      startedCredentialReaders(
+        op,
+        operations,
+        readers.failed,
+        stateResources,
+        readers.outputsPublished === true
+      ).length > 0;
     return {
+      ...(keepsNewKey && {
+        keptNewKeyCommand: deleteKeptKeyCommand({
+          physicalId: op.physicalId,
+          properties: stateResources[op.logicalId]?.properties,
+        }),
+      }),
       op,
       action,
       replacement: isReplacementOp(op),
@@ -81,9 +100,7 @@ export function planRollback(
         stateResources[op.logicalId],
         op.provisionedBy
       ),
-      retainsNewResource:
-        (action === 'reverse-replacement' || action === 'reverse-replacement-readopt') &&
-        rollbackRetainsNewResource(stateResources[op.logicalId]),
+      retainsNewResource: reverses && rollbackRetainsNewResource(stateResources[op.logicalId]),
     };
   });
 }

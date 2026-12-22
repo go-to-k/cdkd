@@ -50,6 +50,7 @@ import { isKnownTokenFreeState } from '../../state/token-free-state.js';
 import { executeDeployment } from './execute.js';
 import { refuseUnreadableLoadedState } from './deploy-flow/load-checks.js';
 import { warnHeldCredentialCopies } from './credential-held-superseded.js';
+import { registerHeldCredentials } from '../held-credential-registry.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
@@ -229,6 +230,7 @@ export async function doDeployWithPrefetch(
       refactorMarker,
     });
     warnHeldCredentialCopies(engine.logger, stackName, currentState);
+    registerHeldCredentials(stackName, engine.stackRegion, currentState.supersededResources);
     const migrationPending = currentStateData?.migrationPending ?? false;
 
     engine.logger.debug(

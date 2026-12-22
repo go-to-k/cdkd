@@ -55,7 +55,7 @@ export interface NewCopyReaders {
   readonly settled: readonly string[];
   readonly settledLost?: readonly string[] | undefined;
   readonly settledOrphaned?: readonly string[] | undefined;
-  /** Readers whose op started after a rotated credential's new copy existed: it is never deleted. */
+  /** Readers whose op started after a rotated credential's new copy existed: never deleted. */
   readonly settledStarted?: readonly string[] | undefined;
   /** Kept rotated keys owned by this IAM user: deleting it deletes them. */
   readonly settledHeldKeys?: readonly string[] | undefined;

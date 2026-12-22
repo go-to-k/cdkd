@@ -5,6 +5,7 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
 import { AwsClients } from '../../../utils/aws-clients.js';
 import { deleteStateAndReceiver } from './state-and-receiver.js';
+import { HELD_KEY_SKIP_REASON } from '../../../deployment/held-credential-registry.js';
 import { ledgerKeepsDestroyedRecord } from './ledger-only-creates.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { recordRetainedForReadoption } from '../../../deployment/retained-readoption.js';
@@ -437,6 +438,11 @@ export async function destroyStackUnderLock({
           outcome.kind === 'notDeleted'
             ? outcome.reason
             : maskSecretsInText(describeAwsFailure(outcome.error).detail, bag);
+        // Another stack's kept key: the guard warned, the record and state are kept.
+        if (outcome.kind === 'notDeleted' && outcome.reason === HELD_KEY_SKIP_REASON) {
+          result.skippedCount++;
+          return false;
+        }
         if (outcome.kind === 'notDeleted') {
           drop();
           result.skippedCount++;

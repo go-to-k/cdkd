@@ -1,4 +1,5 @@
-import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
+import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
+import { deleteKeptKeyCommand } from '../held-credential-registry.js';
 import { shownLogicalId } from './messages.js';
 import type {
   HeldCredentialHolder,
@@ -28,19 +29,7 @@ function userNameOf(key: { properties?: unknown }): unknown {
     : undefined;
 }
 
-/** The IAM command deleting the kept key; a value unsafe to paste becomes a hole. */
-export function deleteKeptKeyCommand(key: { physicalId: unknown; properties?: unknown }): string {
-  const userName = userNameOf(key);
-  const opts = { plainIdent: true };
-  return pasteableCommand('aws iam delete-access-key', [
-    typeof userName === 'string'
-      ? { flag: '--user-name', value: userName, hole: 'user-name', opts }
-      : { flag: '--user-name', hole: 'user-name' },
-    typeof key.physicalId === 'string'
-      ? { flag: '--access-key-id', value: key.physicalId, hole: 'access-key-id', opts }
-      : { flag: '--access-key-id', hole: 'access-key-id' },
-  ]).command;
-}
+export { deleteKeptKeyCommand } from '../held-credential-registry.js';
 
 /** The remedy for a kept rotated key; no trailing period. */
 export function heldCopyRemedy(
@@ -108,10 +97,12 @@ export function heldKeysOfUser<
   T extends { state: ResourceState; heldForCredentialReaders?: unknown },
 >(rows: readonly T[], userName: unknown): T[] {
   if (typeof userName !== 'string' || userName === '') return [];
-  return rows.filter(
-    (row) =>
-      row.heldForCredentialReaders !== undefined &&
-      row.state?.resourceType === 'AWS::IAM::AccessKey' &&
-      userNameOf(row.state) === userName
-  );
+  // IAM user names are case-insensitive.
+  const wanted = userName.toLowerCase();
+  return rows.filter((row) => {
+    if (row.heldForCredentialReaders === undefined) return false;
+    if (row.state?.resourceType !== 'AWS::IAM::AccessKey') return false;
+    const owner = userNameOf(row.state);
+    return typeof owner === 'string' && owner.toLowerCase() === wanted;
+  });
 }

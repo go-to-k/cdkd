@@ -437,8 +437,10 @@ secret must switch to the new one. A reader in another stack gets the new
 value only when both stacks deploy in one run (`cdkd deploy --all`).
 
 If a deploy that rotates the key fails, the rollback cannot give a reader the
-old secret back. It keeps the new key and its readers as they are, and says so;
-deploy again to finish the rotation.
+old secret back. It keeps the new key and its readers as they are, and says so.
+A redeploy cannot finish the rotation: it needs a third key, which IAM refuses.
+Retire the kept key as
+[Roll Back a Failed Deploy](rollback.md#what-a-rollback-cannot-bring-back) describes.
 
 CloudFormation keeps the secret inside the service and can serve these cases;
 cdkd keeps no copy. See
