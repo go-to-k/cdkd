@@ -26,8 +26,7 @@ describe('verbatimEchoDriftKeys', () => {
 
   it('names nothing for a type whose readback is not measured verbatim', () => {
     for (const type of [
-      'AWS::ECR::Repository',
-      'AWS::OpenSearchService::Domain',
+      'AWS::ApiGateway::RestApi',
       'AWS::IAM::User',
       'AWS::IAM::Group',
       'AWS::Lambda::Function',
