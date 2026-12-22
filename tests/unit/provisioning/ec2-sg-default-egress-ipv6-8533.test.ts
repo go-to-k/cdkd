@@ -209,6 +209,11 @@ const SHAPES: Record<string, Array<Record<string, unknown>> | undefined> = {
       IpProtocol: '-1',
     },
   ],
+  // aws-cdk-lib `allowAllOutbound: true` plus `addEgressRule(Peer.anyIpv6(), Port.tcp(443))`
+  cdkAllowAllNarrowIpv6: [
+    { CidrIp: '0.0.0.0/0', Description: 'Allow all outbound traffic by default', IpProtocol: '-1' },
+    { CidrIpv6: '::/0', Description: 'https', FromPort: 443, IpProtocol: 'tcp', ToPort: 443 },
+  ],
   exactIpv4Default: [{ IpProtocol: '-1', CidrIp: '0.0.0.0/0' }],
   exactIpv6Default: [{ IpProtocol: '-1', CidrIpv6: '::/0' }],
   httpsOnly: [{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }],
@@ -460,7 +465,7 @@ describe('a baseline an earlier cdkd captured holding the ::/0 default (go-to-k/
     return { paths: (outcomes[0]!.changes ?? []).map((c) => c.path), physicalId, properties };
   };
 
-  it.each(['cdkNoTraffic', 'httpsOnly'])(
+  it.each(['cdkNoTraffic', 'httpsOnly', 'cdkAllowAllNarrowIpv6'])(
     '%s: the ::/0 default in baseline and live is reported',
     async (shape) => {
       expect((await driftWithBaseline(shape, [IPV6_DEFAULT])).paths).toContain(
@@ -602,7 +607,7 @@ describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd
   };
   const egress = (b: Bag): string[] =>
     (b['SecurityGroupEgress'] as unknown[]).map((r) => JSON.stringify(r)).sort();
-  const cases = SHAPE_NAMES.flatMap((shape) =>
+  const cases = SHAPE_NAMES.filter((shape) => shape !== 'cdkAllowAllNarrowIpv6').flatMap((shape) =>
     (['sdk', 'cc'] as const).map((route) => ({ shape, route }))
   );
 
@@ -637,6 +642,31 @@ describe('an IPv6 block the VPC gains after the group was recorded (go-to-k/cdkd
       );
       const pair = await pairs[route](baseline, aws, properties);
       expect(egress(pair.baseline)).not.toEqual(egress(pair.aws));
+    }
+  );
+
+  it.each(['sdk', 'cc'] as const)(
+    'a template limiting IPv6 egress on %s: the rule AWS added is drift, and its revert removes it',
+    async (route) => {
+      const { id, properties, baseline, aws } = await recorded('cdkAllowAllNarrowIpv6');
+      expect(live(id)).toContain(render(IPV6_DEFAULT));
+      const pair = await pairs[route](baseline, aws, properties);
+      expect(pair.baseline).toEqual(baseline);
+      await provider.update('Sg', id, TYPE, pair.baseline, aws, {
+        desiredFromAwsReadback: true,
+      } as never);
+      expect(live(id)).toEqual(expected('cdkAllowAllNarrowIpv6', true));
+    }
+  );
+
+  it.each([{ IpProtocol: 'tcp', FromPort: 443, ToPort: 443, CidrIp: '10.0.0.0/8' }, '***'])(
+    'an egress declaration that is no list (%j) is not read as undeclared',
+    async (declared) => {
+      const { baseline, aws } = await recorded('undeclared');
+      const pair = await provider.canonicalizeDriftPair!(TYPE, baseline, aws, {
+        SecurityGroupEgress: declared,
+      });
+      expect(pair.baseline).toEqual(baseline);
     }
   );
 

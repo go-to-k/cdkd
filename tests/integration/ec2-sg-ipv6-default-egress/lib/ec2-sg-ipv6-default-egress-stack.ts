@@ -3,8 +3,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * Each group in `Vpc` must depend on the VPC's IPv6 block: a group whose IPv4 default is already revoked
- * gains no ::/0 rule later.
+ * Each group in `Vpc` must depend on the VPC's IPv6 block: a group whose IPv4 default is already
+ * revoked gains no ::/0 rule later.
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::VPCCidrBlock
  * covers: AWS::EC2::SecurityGroup

@@ -64,7 +64,25 @@ function isIpv6DefaultShaped(rule: unknown): boolean {
   );
 }
 
-/** Never for a group declaring all-traffic IPv4: AWS itself puts `::/0` beside that rule. */
+/**
+ * AWS puts `::/0` beside an all-traffic IPv4 rule by itself. A template naming any IPv6 range
+ * limits IPv6 egress, so there the rule stays reported.
+ */
+function leavesIpv6EgressToAws(declared: unknown): boolean {
+  if (declared === undefined || declared === null) return true;
+  if (!Array.isArray(declared)) return false;
+  if (declared.length === 0) return true;
+  return (
+    declared.some((rule) => isAllTraffic(rule, 'ipv4')) &&
+    !declared.some(
+      (rule) =>
+        rule !== null &&
+        typeof rule === 'object' &&
+        (rule as Record<string, unknown>)['CidrIpv6'] !== undefined
+    )
+  );
+}
+
 export function baselineHoldsLegacyIpv6DefaultEgress(
   properties: Record<string, unknown> | undefined,
   baseline: Record<string, unknown> | undefined
@@ -73,7 +91,8 @@ export function baselineHoldsLegacyIpv6DefaultEgress(
   const recorded = baseline?.['SecurityGroupEgress'];
   return (
     declaresEgressRules(declared) &&
-    !declared.some((rule) => isAllTraffic(rule, 'ipv6') || isAllTraffic(rule, 'ipv4')) &&
+    !leavesIpv6EgressToAws(declared) &&
+    !declared.some((rule) => isAllTraffic(rule, 'ipv6')) &&
     Array.isArray(recorded) &&
     recorded.some(isIpv6DefaultShaped)
   );
@@ -97,15 +116,16 @@ export function withAwsAddedIpv6Egress(
   aws: Record<string, unknown>,
   properties: Record<string, unknown> | undefined
 ): Record<string, unknown> {
-  const declared = properties?.['SecurityGroupEgress'];
   const recorded = baseline['SecurityGroupEgress'];
   const live = aws['SecurityGroupEgress'];
   if (!Array.isArray(recorded) || !Array.isArray(live)) return baseline;
-  const allowsIpv4Only = (rules: unknown[]): boolean =>
-    rules.some((rule) => isAllTraffic(rule, 'ipv4')) &&
-    !rules.some((rule) => isAllTraffic(rule, 'ipv6'));
-  if (!allowsIpv4Only(recorded)) return baseline;
-  if (declaresEgressRules(declared) && !allowsIpv4Only(declared)) return baseline;
+  if (
+    !leavesIpv6EgressToAws(properties?.['SecurityGroupEgress']) ||
+    !recorded.some((rule) => isAllTraffic(rule, 'ipv4')) ||
+    recorded.some((rule) => isAllTraffic(rule, 'ipv6'))
+  ) {
+    return baseline;
+  }
   const added: unknown = live.find(isIpv6DefaultShaped);
   return added === undefined
     ? baseline
