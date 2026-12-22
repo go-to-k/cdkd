@@ -50,6 +50,7 @@ import {
 import { changeChecks } from './allow-change.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
+import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -361,11 +362,14 @@ export async function computeStackDiff(
     (
       bag: RecordedSecretValues,
       printingSecrets?: RecordedSecretValues,
-      crossStackReads?: Map<string, CrossStackRead>
+      crossStackReads?: Map<string, CrossStackRead>,
+      redactedAttributeReads?: RedactedAttributeRead[]
     ) =>
     (value: unknown): Promise<unknown> =>
       intrinsicResolver.resolve(value, {
         recordedSecretValues: bag,
+        // go-to-k/cdkd#8832: the cross-stack refusal preview's bag.
+        ...(redactedAttributeReads && { redactedAttributeReads }),
         ...(printingSecrets && { printingSecrets }),
         // go-to-k/cdkd#4852: the diff's cross-stack reads, for the read-provenance arm.
         ...(crossStackReads && { crossStackReads }),
@@ -675,6 +679,11 @@ export async function computeStackDiff(
     scalarConversion,
     stackRegion: region,
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
+    knownConditions,
+    parameters: mergedParameters,
+    // A bag of its own: nothing this preview resolves is printed or persisted.
+    resolveForRedactedReads: (node, reads) =>
+      resolveRecordingInto(new Map(), undefined, undefined, reads)(node),
   })) {
     logger.warn(printing.mask(reason));
   }

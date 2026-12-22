@@ -8,7 +8,9 @@ import { diffLogMasker } from '../masking.js';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
+  recordUnsentCredentialUpdates,
   renderCreateOnlyCredentialReads,
+  renderCredentialIdentityReads,
   renderMaskedCrossStackReads,
 } from '../../create-only-credential-reads.js';
 import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
@@ -46,7 +48,7 @@ import {
   findCcUpdateRefusedMembers,
   renderCcUpdateRefusedMembers,
 } from '../../../provisioning/cc-update-refused-members.js';
-import { isPinnedToCcApi } from '../routing.js';
+import { isPinnedToCcApi, peekRoutingForLabel } from '../routing.js';
 import {
   isCertainReplacement,
   isPlainTemplateDiffRow,
@@ -139,19 +141,48 @@ export async function refuseUnsafePlan(
       targetFlag: '--replace-resource',
     });
   }
-  // go-to-k/cdkd#8832: a resource created or updated here that reads a
-  // create-only credential its producer's record holds only masked, before
-  // any provider call (the provision would refuse it mid-deploy).
-  const credentialReads = findCreateOnlyCredentialReads({
+  // go-to-k/cdkd#8832: a resource created, replaced or updated here that needs
+  // a create-only credential its producer's record holds only masked, or
+  // whose create-only property is built from one, before any provider call
+  // (the provision would refuse it mid-deploy). The `--recreate-via-*`
+  // targets count as replacements here, before their promotion below.
+  const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);
+  const credentialFindings = await findCreateOnlyCredentialReads({
     changes,
     resources: currentState.resources,
     template: effectiveTemplate,
-    recreateTargets: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+    recreateTargets,
+    conditions,
+    parameters: parameterValues,
+    routesToSdk: (logicalId) => {
+      const change = changes.get(logicalId);
+      return (
+        change !== undefined &&
+        peekRoutingForLabel(
+          engine.providerRegistry,
+          engine.options,
+          change,
+          currentState.resources[logicalId],
+          stackName,
+          logicalId
+        ) === 'sdk'
+      );
+    },
   });
-  if (credentialReads.length > 0) {
+  // The provision's backstop lets exactly these through, unsent.
+  recordUnsentCredentialUpdates(engine, stackName, credentialFindings.unsentUpdates);
+  if (credentialFindings.identity.length > 0) {
     throw markNonRetryable(
       new CdkdError(
-        renderCreateOnlyCredentialReads(credentialReads),
+        renderCredentialIdentityReads(credentialFindings.identity),
+        'CREATE_ONLY_CREDENTIAL_IDENTITY'
+      )
+    );
+  }
+  if (credentialFindings.unavailable.length > 0) {
+    throw markNonRetryable(
+      new CdkdError(
+        renderCreateOnlyCredentialReads(credentialFindings.unavailable),
         'CREATE_ONLY_CREDENTIAL_UNAVAILABLE'
       )
     );
@@ -161,6 +192,8 @@ export async function refuseUnsafePlan(
   const crossStackReads = await findMaskedCrossStackReads({
     changes,
     template: effectiveTemplate,
+    conditions,
+    recreateTargets,
     resolve: (node, reads) =>
       engine.resolver.resolve(node, {
         ...diffResolverContext,

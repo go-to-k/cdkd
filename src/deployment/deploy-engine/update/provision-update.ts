@@ -1,6 +1,8 @@
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
-import { recreateDirectionFor } from '../routing.js';
+import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
+import { unsentCredentialKeysOf } from '../../create-only-credential-reads.js';
+import { carriesSecretMask as mentionsMaskLeaf } from '../../secret-redaction/mask-only.js';
 import { refuseRedactedAttributeReads } from '../masking.js';
 import {
   findActionableSdkUnwired,
@@ -228,7 +230,39 @@ export async function provisionUpdate(
   // read resolves to the literal mask, so it passes the skip only where
   // the record holds the mask at that same position and nothing else
   // moved, which is exactly the case with nothing to send.
-  refuseRedactedAttributeReads(logicalId, resourceType, context);
+  // go-to-k/cdkd#8832: a reader UPDATE the plan allowed to leave a create-only
+  // credential unread passes only while each such property stays out of the
+  // provider's call: unchanged as written and by fingerprint, settled, fed no
+  // fresh value, no replacement, on the SDK provider (which skips it).
+  const unsentCredentialKeys = unsentCredentialKeysOf(engine, stackName, logicalId);
+  refuseRedactedAttributeReads(
+    logicalId,
+    resourceType,
+    context,
+    unsentCredentialKeys && {
+      keys: unsentCredentialKeys,
+      leavesUnsent: (key) =>
+        !typeChanged &&
+        lostChild === undefined &&
+        recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
+        currentResource.provisionedBy !== 'cc-api' &&
+        peekRoutingForLabel(
+          engine.providerRegistry,
+          engine.options,
+          change,
+          currentResource,
+          stackName,
+          logicalId
+        ) === 'sdk' &&
+        !(change.propertyChanges ?? []).some((pc) => pc.requiresReplacement) &&
+        !movedAsWritten(key) &&
+        !unsettledNames.has(key) &&
+        !pendingParameterLeaves.has(key) &&
+        otherFreshAt(key).length === 0 &&
+        currentProps[key] !== undefined &&
+        mentionsMaskLeaf(currentProps[key]),
+    }
+  );
 
   // go-to-k/cdkd#3211: a record with no usable physical id cannot be
   // ADDRESSED, and every arm below hands it to a provider (the in-place
