@@ -843,7 +843,8 @@ A separate child resource and a property of its parent can also describe one
 object (`AWS::SNS::Subscription` and the topic's `Subscription`). The child's
 delete runs after the parent's update, so it leaves an object a surviving
 parent declares; the parent's update leaves an object a surviving child record
-holds, which a rolled-back move needs. `src/provisioning/inline-parent-holders.ts`
+holds, which a rolled-back move needs. Such a delete answers `handedOver`, and a
+rollback then re-adopts the old child instead of re-creating it. `src/provisioning/inline-parent-holders.ts`
 has one rule per child type, and `inline-parent-pairs-8920.test.ts` requires a
 verdict for every pair in `SIBLING_WRITE_PAIRS` whose child writes the parent
 (issue [#8920](https://github.com/go-to-k/cdkd/issues/8920)).

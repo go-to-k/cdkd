@@ -92,6 +92,8 @@ export type ResourceDeleteResult =
       readonly outcome: 'deleted';
       /** Plain prose, never a physical id. */
       readonly leftInPlace?: string;
+      /** Nothing was sent: another record declares the same object, so it still exists. */
+      readonly handedOver?: true;
       readonly indeterminateGuards?: readonly IndeterminateGuard[];
     }
   | {

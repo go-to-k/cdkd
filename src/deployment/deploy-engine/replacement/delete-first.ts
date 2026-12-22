@@ -185,17 +185,19 @@ export async function replaceDeleteFirstAndRecreate(
       )
     );
   }
-  deps.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
-  run.oldDeletedBeforeCreate.add(logicalId);
-  await oldDeleteProvider.waitForNameReleased?.(
-    logicalId,
-    currentResource.physicalId,
-    oldResourceType,
-    {
-      isInterrupted: () => deps.userInterrupted(),
-      maskSecrets: (text) => maskSecretsInText(text, secrets),
-    }
-  );
+  const oldGone = run.noteOldDeleted(logicalId, deleteResult);
+  if (oldGone) {
+    deps.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
+    await oldDeleteProvider.waitForNameReleased?.(
+      logicalId,
+      currentResource.physicalId,
+      oldResourceType,
+      {
+        isInterrupted: () => deps.userInterrupted(),
+        maskSecrets: (text) => maskSecretsInText(text, secrets),
+      }
+    );
+  }
   deps.logger.info(safeMsg`  Re-creating ${logicalId}...`);
   try {
     // Async deletes free names late (SQS ~60s) and "already exists" is not a generic transient, so
@@ -231,6 +233,7 @@ export async function replaceDeleteFirstAndRecreate(
       }
     );
   } catch (recreateError) {
+    if (!oldGone) throw recreateError;
     const shownSecrets = unionOfSecretBags([
       secrets,
       printingSecretsFor(deps.secretsRun(), logicalId),

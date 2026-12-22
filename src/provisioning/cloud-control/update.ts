@@ -78,7 +78,8 @@ import { markTouchedKeysOnFailure } from './failed-update-marks.js';
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { stringifyJsonProperties, stripNullValues } from './shared.js';
-import { withoutWhatInlineChildHolds } from './inline-parent-hold.js';
+import { withDeclaredSubscription, withoutWhatInlineChildHolds } from './inline-parent-hold.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import { shiftAliasThroughCodeDeploy } from './codedeploy-alias-update.js';
 import { runUpdateSteps } from './update-steps.js';
@@ -119,42 +120,54 @@ export async function update(
   logicalId: string,
   physicalId: string,
   resourceType: string,
-  properties: Record<string, unknown>,
+  declared: Record<string, unknown>,
   recordedPrevious: Record<string, unknown>,
   recordedContext?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  await awaitRefusalEdgeTarget(logicalId, resourceType, properties);
+  await awaitRefusalEdgeTarget(logicalId, resourceType, declared);
   // Every line that can name the identifier, and the thrown error, must go through `idLog`.
   const mask = maskerOrIdentity(recordedContext?.maskSecrets);
   const idLog = new IdScrubLog(
     this.logger,
     mask,
-    holdsSecretDerivedLeaf(properties, mask) || holdsSecretDerivedLeaf(recordedPrevious, mask)
+    holdsSecretDerivedLeaf(declared, mask) || holdsSecretDerivedLeaf(recordedPrevious, mask)
   );
   idLog.addId(physicalId);
   return inIdLogScope(idLog, async () => {
-    const { previous: previousProperties, context } = await withoutWhatInlineChildHolds(
+    const checkRegion = (): Promise<void> =>
+      this.assertRecordedRegionAgainstClient(
+        'pre-update',
+        recordedContext?.expectedRegion,
+        resourceType,
+        logicalId,
+        physicalId
+      );
+    const {
+      properties,
+      previous: previousProperties,
+      context,
+    } = await withoutWhatInlineChildHolds(
       {
         resourceType,
         logicalId,
-        ec2: async () => {
-          await this.assertRecordedRegionAgainstClient(
-            'pre-update',
-            recordedContext?.expectedRegion,
-            resourceType,
-            logicalId,
-            physicalId
-          );
-          return this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
+        clients: {
+          ec2: async () => {
+            await checkRegion();
+            return this.ec2ClientInCcRegion(resourceType, logicalId, physicalId);
+          },
+          sns: async (use) => {
+            await checkRegion();
+            return withSnsClientInCcRegion(this, use);
+          },
         },
         logger: idLog,
       },
       physicalId,
-      properties,
+      declared,
       recordedPrevious,
       recordedContext
     );
-    return confirmedUpdate(
+    const result = await confirmedUpdate(
       this,
       {
         logicalId,
@@ -168,6 +181,7 @@ export async function update(
       (previous = previousProperties, id = physicalId) =>
         this.updateInIdLogScope(logicalId, id, resourceType, properties, previous, context, idLog)
     );
+    return properties === declared ? result : withDeclaredSubscription(result, declared);
   });
 }
 

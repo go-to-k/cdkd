@@ -29,7 +29,7 @@ import {
 } from './sns-subscription/attribute-plan.js';
 import { confirmTopicMembership } from './sns-subscription/topic-membership.js';
 import { readSubscriptionAbsence } from './sns-subscription/absence.js';
-import { leftToInlineTopic } from './sns-subscription/inline-topic-holder.js';
+import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import type {
@@ -468,18 +468,18 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
       return;
     }
-    if (
-      await leftToInlineTopic({
-        client: this.snsClient,
+    const handedOver = await childLeftToInlineParent(
+      {
+        resourceType,
         logicalId,
-        subscriptionArn: physicalId,
-        properties,
-        recreatedAs: context?.recreatedAs,
+        physicalId,
+        clients: { sns: (use) => use(this.snsClient), ec2: async () => getAwsClients().ec2 },
         logger: this.logger,
-      })
-    ) {
-      return;
-    }
+      },
+      properties,
+      context?.recreatedAs
+    );
+    if (handedOver !== undefined) return handedOver;
 
     try {
       await this.snsClient.send(

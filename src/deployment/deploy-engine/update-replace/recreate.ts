@@ -230,17 +230,18 @@ export async function recreateDestroyThenCreate(
         )
       );
     }
-    engine.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
-    engine.replacementRun.oldDeletedBeforeCreate.add(logicalId);
-    await oldDeleteProvider.waitForNameReleased?.(
-      logicalId,
-      currentResource.physicalId,
-      oldResourceType,
-      {
-        isInterrupted: () => engine.userInterrupted,
-        maskSecrets: createSecretMasker(updateSecrets),
-      }
-    );
+    if (engine.replacementRun.noteOldDeleted(logicalId, recreateDeleteResult)) {
+      engine.logger.info(safeMsg`  ${green('✓')} Old resource deleted`);
+      await oldDeleteProvider.waitForNameReleased?.(
+        logicalId,
+        currentResource.physicalId,
+        oldResourceType,
+        {
+          isInterrupted: () => engine.userInterrupted,
+          maskSecrets: createSecretMasker(updateSecrets),
+        }
+      );
+    }
   }
 
   engine.logger.info(safeMsg`  Creating new ${logicalId}...`);

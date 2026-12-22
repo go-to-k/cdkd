@@ -14,6 +14,10 @@ export interface InlineParentRule {
   /** The child property naming the parent; the first one set wins. */
   readonly parentRefs: readonly string[];
   readonly parentIds: (physicalId: string) => readonly string[];
+  /** The child properties `match` reads. */
+  readonly compared: readonly string[];
+  /** Child properties its physical id spells, for a record that has them redacted. */
+  readonly fromPhysicalId?: (physicalId: string) => Bag;
   /** `dropped`: the parent stopped declaring `member`, instead of declaring it. */
   readonly match: (child: Bag, member: unknown, dropped: boolean) => Match;
   /** What AWS allows once: a re-create of the child under the same key needs the old one gone. */
@@ -70,10 +74,15 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Subscription',
     parentRefs: ['TopicArn'],
     parentIds: wholeId,
+    compared: ['Protocol', 'Endpoint'],
+    fromPhysicalId: (arn) => {
+      const parts = arn.split(':');
+      return parts.length === 7 ? { TopicArn: parts.slice(0, 6).join(':') } : {};
+    },
     match: (child, member, dropped) =>
       matchAny(dropped ? [member] : member, (entry) => {
-        const protocol = matchValue(child['Protocol'], entry['Protocol']);
-        const endpoint = matchValue(child['Endpoint'], entry['Endpoint']);
+        const protocol = matchSlot(child['Protocol'], entry['Protocol'], dropped);
+        const endpoint = matchSlot(child['Endpoint'], entry['Endpoint'], dropped);
         if (protocol === 'other' || endpoint === 'other') return 'other';
         return protocol === 'same' && endpoint === 'same' ? 'same' : 'unreadable';
       }),
@@ -84,6 +93,7 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'InstanceId',
     parentRefs: ['AllocationId', 'EIP'],
     parentIds: (physicalId) => physicalId.split('|'),
+    compared: ['InstanceId'],
     match: matchAddress,
     occupies: ['AllocationId', 'EIP'],
   },
@@ -92,6 +102,7 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Ipv6CidrBlock',
     parentRefs: ['SubnetId'],
     parentIds: wholeId,
+    compared: ['Ipv6CidrBlock'],
     // A subnet has one block, so a declared one stands for a child that names none.
     match: (child, member, dropped) =>
       !dropped && !isUnset(member) && isUnset(child['Ipv6CidrBlock'])
@@ -105,6 +116,13 @@ export const INLINE_PARENT_RULES: Readonly<Record<string, InlineParentRule>> = {
     key: 'Volumes',
     parentRefs: ['InstanceId'],
     parentIds: wholeId,
+    compared: ['VolumeId'],
+    fromPhysicalId: (id) => {
+      const [volume, instance, ...more] = id.split('|');
+      return instance === undefined || more.length > 0
+        ? {}
+        : { VolumeId: volume, InstanceId: instance };
+    },
     match: (child, member, dropped) =>
       matchAny(dropped ? [member] : member, (entry) =>
         matchValue(child['VolumeId'], entry['VolumeId'])
@@ -117,25 +135,54 @@ function ruleOf(childType: string): InlineParentRule | undefined {
   return Object.hasOwn(INLINE_PARENT_RULES, childType) ? INLINE_PARENT_RULES[childType] : undefined;
 }
 
-function namesParent(rule: InlineParentRule, child: Bag, parentPhysicalId: unknown): boolean {
+function withPhysicalIdParts(rule: InlineParentRule, child: Bag, physicalId: string): Bag {
+  const parts = Object.entries(rule.fromPhysicalId?.(physicalId) ?? {}).filter(([key]) =>
+    isRedactedRecordedValue(child[key])
+  );
+  return parts.length === 0 ? child : { ...child, ...Object.fromEntries(parts) };
+}
+
+function matchParent(rule: InlineParentRule, child: Bag, parentPhysicalId: unknown): Match {
   const ref = rule.parentRefs.map((key) => child[key]).find((value) => !isUnset(value));
-  if (typeof ref !== 'string' || typeof parentPhysicalId !== 'string') return false;
-  return !isRedactedRecordedValue(ref) && rule.parentIds(parentPhysicalId).includes(ref);
+  if (typeof ref !== 'string' || typeof parentPhysicalId !== 'string') return 'other';
+  if (isRedactedRecordedValue(ref)) return 'unreadable';
+  return rule.parentIds(parentPhysicalId).includes(ref) ? 'same' : 'other';
+}
+
+function matchBoth(
+  rule: InlineParentRule,
+  child: Bag,
+  parentPhysicalId: unknown,
+  member: unknown,
+  dropped: boolean
+): Match {
+  const parent = matchParent(rule, child, parentPhysicalId);
+  if (parent === 'other') return 'other';
+  const object = rule.match(child, member, dropped);
+  return object === 'same' ? parent : object;
 }
 
 export type InlineParentHold =
   | { readonly kind: 'none' }
-  | { readonly kind: 'held' | 'unreadable'; readonly holder: string };
+  | { readonly kind: 'held'; readonly holder: string }
+  | {
+      readonly kind: 'unreadable';
+      readonly holder: string;
+      /** The child's own record is what does not tell, so its live object can. */
+      readonly liveChildTells: boolean;
+    };
 
 /** Whether a record that outlives this delete holds the child's object in its parent property. */
 export function inlineParentHold(
   childType: string,
   logicalId: string,
-  properties: Bag | undefined,
+  physicalId: string,
+  recorded: Bag | undefined,
   recreatedAs?: Bag
 ): InlineParentHold {
   const rule = ruleOf(childType);
-  if (rule === undefined || properties === undefined) return { kind: 'none' };
+  if (rule === undefined || recorded === undefined) return { kind: 'none' };
+  const properties = withPhysicalIdParts(rule, recorded, physicalId);
   if (
     recreatedAs !== undefined &&
     rule.occupies.every((key) => scalarText(recreatedAs[key]) === scalarText(properties[key]))
@@ -144,23 +191,36 @@ export function inlineParentHold(
   }
   let unreadable: string | undefined;
   for (const [holder, record] of otherSurvivingRecordsOfType(rule.parent, logicalId)) {
-    if (!namesParent(rule, properties, record.physicalId)) continue;
-    const verdict = rule.match(properties, record.properties?.[rule.key], false);
+    const verdict = matchBoth(
+      rule,
+      properties,
+      record.physicalId,
+      record.properties?.[rule.key],
+      false
+    );
     if (verdict === 'same') return { kind: 'held', holder };
     if (verdict === 'unreadable') unreadable ??= holder;
   }
-  return unreadable === undefined ? { kind: 'none' } : { kind: 'unreadable', holder: unreadable };
+  if (unreadable === undefined) return { kind: 'none' };
+  const liveChildTells =
+    [...rule.parentRefs, ...rule.compared].some((key) =>
+      isRedactedRecordedValue(properties[key])
+    ) ||
+    (childType === 'AWS::EC2::EIPAssociation' &&
+      (isUnset(properties['InstanceId']) || !isUnset(properties['NetworkInterfaceId'])));
+  return { kind: 'unreadable', holder: unreadable, liveChildTells };
 }
 
 /** Logs logical ids only: an endpoint can be a secret. */
 export function leftToInlineParent(
   childType: string,
   logicalId: string,
+  physicalId: string,
   properties: Bag | undefined,
   recreatedAs: Bag | undefined,
   logger: { info(message: string): void; warn(message: string): void }
 ): boolean {
-  const hold = inlineParentHold(childType, logicalId, properties, recreatedAs);
+  const hold = inlineParentHold(childType, logicalId, physicalId, properties, recreatedAs);
   if (hold.kind === 'none') return false;
   const { parent, key } = INLINE_PARENT_RULES[childType]!;
   if (hold.kind === 'held') {
@@ -183,35 +243,49 @@ export function recreatedAsContext(childType: string, properties: Bag): { recrea
 export interface InlineChildHold {
   readonly kind: 'held' | 'unreadable';
   readonly holder: string;
+  readonly physicalId: string;
+  readonly properties: Bag;
   /** The live association or interface ids that prove an unreadable child holds the object. */
   readonly evidence: readonly string[];
 }
 
 /**
- * The surviving child record that holds, or may hold, what a parent update drops: `member` is the
+ * The surviving child records that hold, or may hold, what a parent update drops: `member` is the
  * dropped value or list entry. A rolled-back move into the parent still has that record.
  */
+export function inlineChildHolds(
+  childType: string,
+  parentLogicalId: string,
+  parentPhysicalId: string,
+  member: unknown
+): InlineChildHold[] {
+  const rule = ruleOf(childType);
+  if (rule === undefined) return [];
+  const holds: InlineChildHold[] = [];
+  for (const [holder, record] of otherSurvivingRecordsOfType(childType, parentLogicalId)) {
+    const { physicalId } = record;
+    if (!isBag(record.properties)) continue;
+    const properties = withPhysicalIdParts(rule, record.properties, physicalId);
+    const verdict = matchBoth(rule, properties, parentPhysicalId, member, true);
+    if (verdict === 'other') continue;
+    const evidence = [physicalId, properties['NetworkInterfaceId']].filter(
+      (id): id is string => typeof id === 'string' && !isUnset(id)
+    );
+    const kind = verdict === 'same' ? 'held' : 'unreadable';
+    holds.push({ kind, holder, physicalId, properties, evidence });
+  }
+  return holds;
+}
+
+/** The one that surely holds it, or else one that may. */
 export function inlineChildHold(
   childType: string,
   parentLogicalId: string,
   parentPhysicalId: string,
   member: unknown
 ): InlineChildHold | undefined {
-  const rule = ruleOf(childType);
-  if (rule === undefined) return undefined;
-  let unreadable: InlineChildHold | undefined;
-  for (const [holder, record] of otherSurvivingRecordsOfType(childType, parentLogicalId)) {
-    const { properties, physicalId } = record;
-    if (!isBag(properties) || !namesParent(rule, properties, parentPhysicalId)) continue;
-    const verdict = rule.match(properties, member, true);
-    if (verdict === 'other') continue;
-    const evidence = [physicalId, properties['NetworkInterfaceId']].filter(
-      (id): id is string => typeof id === 'string' && !isUnset(id)
-    );
-    if (verdict === 'same') return { kind: 'held', holder, evidence };
-    unreadable ??= { kind: 'unreadable', holder, evidence };
-  }
-  return unreadable;
+  const holds = inlineChildHolds(childType, parentLogicalId, parentPhysicalId, member);
+  return holds.find((hold) => hold.kind === 'held') ?? holds[0];
 }
 
 /** `live` is what AWS answered for the parent; without it, only a readable match counts. */
