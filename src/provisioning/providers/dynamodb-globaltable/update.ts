@@ -64,6 +64,7 @@ import {
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { DEFAULT_BILLING_MODE } from './billing-removal.js';
+import { withoutReplicaCapacity } from './undeclared-billing.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -491,7 +492,10 @@ export async function updateInScope(
     });
     const p2 = await updatePhaseReplicas.call(this, {
       properties,
-      previousProperties,
+      previousProperties:
+        p0.oldBilling === 'PAY_PER_REQUEST' && p0.newBilling === 'PROVISIONED'
+          ? withoutReplicaCapacity(previousProperties, currentRegion)
+          : previousProperties,
       physicalId,
       logicalId,
       maskSecrets,

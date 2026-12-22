@@ -39,7 +39,13 @@ export function getDriftUnknownPaths(
   // An absent or empty bag means nothing was recorded, not that keys are absent: compare by
   // default.
   if (properties === undefined || Object.keys(properties).length === 0) return paths;
-  if (properties['BillingMode'] !== 'PROVISIONED') paths.push(TABLE_READ_PROVISIONED_KEY);
+  const mode = properties['BillingMode'];
+  // With no mode, a declared block is in effect: cdkd creates that table PROVISIONED.
+  if (
+    mode === undefined ? properties[TABLE_READ_PROVISIONED_KEY] == null : mode !== 'PROVISIONED'
+  ) {
+    paths.push(TABLE_READ_PROVISIONED_KEY);
+  }
   if (!coerceWarmThroughput(properties['WarmThroughput']).spec) paths.push('WarmThroughput');
   return paths;
 }

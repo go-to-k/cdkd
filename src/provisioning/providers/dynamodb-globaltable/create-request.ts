@@ -40,6 +40,7 @@ import {
 } from './gsi-diff.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 import { wrapReplicaSettingsError, type GlobalTableCreatePreflight } from './create-preflight.js';
+import { undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 
 export interface CreateRequestPlan {
@@ -70,11 +71,16 @@ export async function createRequestPlan(
     attributeDefinitions,
     billingMode,
     billingModeSubstituted,
-    billingModeAbsentOnReplay,
     stream,
     desiredReplicaTags,
   } = preflight;
   const currentRegion = (await this.dynamoDBClient.config.region()) ?? '';
+  if (context?.replayingState !== true) {
+    const refusal = undeclaredBillingCapacityRefusal(properties, currentRegion);
+    if (refusal !== undefined) {
+      throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, refusal);
+    }
+  }
   const replicas = (properties['Replicas'] as Array<Record<string, unknown>> | undefined) ?? [];
 
   const createParams: CreateTableCommandInput = {
@@ -108,8 +114,6 @@ export async function createRequestPlan(
     const recorded = { ...properties, BillingMode: billingMode };
     effectiveProperties =
       billingMode === 'PROVISIONED' ? recorded : stripProvisionedCapacityKeys(recorded);
-  } else if (billingModeAbsentOnReplay && billingMode !== 'PROVISIONED') {
-    effectiveProperties = stripProvisionedCapacityKeys(properties);
   }
 
   const hasNonLocalReplica = replicas.some((r) => r['Region'] !== currentRegion);

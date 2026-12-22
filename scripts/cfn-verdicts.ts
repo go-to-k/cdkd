@@ -974,11 +974,11 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
   {
     id: 'ddb-gt-undeclared-mode-capacity',
     file: 'src/provisioning/providers/dynamodb-globaltable/undeclared-billing.ts',
-    subject: 'AWS::DynamoDB::GlobalTable: no BillingMode and a missing write or read capacity, on create or when a declared PAY_PER_REQUEST is removed',
+    subject: 'AWS::DynamoDB::GlobalTable: no BillingMode and a missing write or read capacity (every index and replica included) or an on-demand ceiling, on create or when a declared PAY_PER_REQUEST is removed',
     kind: 'plan-time',
     measuredOn: '2026-12-22',
     evidence: '#8877',
-    remeasure: 'a CREATE with no BillingMode and no throughput settings; expect "You must specify write AutoScale settings". Then an UPDATE removing BillingMode: PAY_PER_REQUEST; expect "When switching billing mode to Provisioned"',
+    remeasure: 'a CREATE with no BillingMode and no throughput settings; expect "You must specify write AutoScale settings". Add full capacity and WriteOnDemandThroughputSettings; expect "cannot be specified for table when BillingMode is PROVISIONED". Then an UPDATE removing BillingMode: PAY_PER_REQUEST with capacity and no SeedCapacity; expect "When switching billing mode to Provisioned"',
   },
   {
     id: 'ddb-gt-undeclared-mode-on-demand-capacity',

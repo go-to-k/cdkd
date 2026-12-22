@@ -49,17 +49,6 @@ export function observedBillingMode(
 }
 
 /**
- * The mode of a re-create from a record that holds no usable one, with no reading to restore.
- * With no mode and no write capacity the table can only be an older cdkd's, which made it on
- * demand: a create refuses that template.
- */
-export function unobservedReplayBillingMode(
-  properties: Readonly<Record<string, unknown>>
-): BillingMode {
-  return declaresNoWriteSide(properties) ? 'PAY_PER_REQUEST' : DEFAULT_BILLING_MODE;
-}
-
-/**
  * `removedByTemplate`: the recorded mode a template no longer declares; undefined for a bag that is
  * not a template.
  */

@@ -9,7 +9,8 @@ import {
  * go-to-k/cdkd#7538: three `AWS::DynamoDB::GlobalTable` removals, each to the
  * CloudFormation A/B on the issue (us-east-1, + us-west-2 for replicas):
  *
- * - `BillingMode` removed: CloudFormation keeps the live mode, so no billing
+ * - `BillingMode: PROVISIONED` removed: CloudFormation keeps that mode (a removed
+ *   `PAY_PER_REQUEST` switches, go-to-k/cdkd#8877), so no billing
  *   `UpdateTable` goes out; a rollback revert restores the mode the failed
  *   deploy changed from the restored record's observed snapshot.
  * - `WriteProvisionedThroughputSettings` removed while the table stays

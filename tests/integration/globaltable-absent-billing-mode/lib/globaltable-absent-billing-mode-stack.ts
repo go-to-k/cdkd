@@ -13,10 +13,12 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
     const modes = (process.env.CDKD_TEST_UPDATE ?? '').split(',');
     const on = (mode: string): boolean => modes.includes(mode);
 
+    // Named from the stack and region, so a cleanup matches only this fixture's own tables.
+    const nameOf = (table: string): string => `${this.stackName}-${table}-${this.region}`;
     const table = (
       logicalId: string,
       tableName: string,
-      opts: { billingMode?: string; minCapacity?: number; tag?: string }
+      opts: { billingMode?: string; minCapacity?: number; seedCapacity?: number; tag?: string }
     ): void => {
       const cfn = new dynamodb.CfnGlobalTable(this, logicalId, {
         tableName,
@@ -28,6 +30,7 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
             writeCapacityAutoScalingSettings: {
               minCapacity: opts.minCapacity,
               maxCapacity: 6,
+              ...(opts.seedCapacity !== undefined && { seedCapacity: opts.seedCapacity }),
               targetTrackingScalingPolicyConfiguration: { targetValue: 70 },
             },
           },
@@ -45,17 +48,18 @@ export class GlobalTableAbsentBillingModeStack extends cdk.Stack {
       cfn.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     };
 
-    table('ScaledTable', 'CdkdGtAbsentModeScaled8877', {
+    table('ScaledTable', nameOf('Scaled'), {
       minCapacity: on('min5') ? 5 : on('min4') ? 4 : 3,
       tag: on('tag') ? 'b' : 'a',
       ...(on('declare') && { billingMode: 'PROVISIONED' }),
     });
     table(
       'OnDemandTable',
-      'CdkdGtAbsentModeOnDemand8877',
-      on('remove-mode') ? { minCapacity: 3 } : { billingMode: 'PAY_PER_REQUEST' }
+      nameOf('OnDemand'),
+      // CloudFormation refuses this switch without a seed.
+      on('remove-mode') ? { minCapacity: 3, seedCapacity: 4 } : { billingMode: 'PAY_PER_REQUEST' }
     );
     // allow-mode-gated-drop: this table is refused before CreateTable, so it never exists.
-    if (on('bare')) table('BareTable', 'CdkdGtAbsentModeBare8877', {});
+    if (on('bare')) table('BareTable', nameOf('Bare'), {});
   }
 }

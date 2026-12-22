@@ -19,7 +19,6 @@ export function withPendingRemovalReadds(
     unsettledRecordedValues?: Readonly<Record<string, unknown>> | undefined;
   };
 } {
-  if (route !== 'cc-api') return { unsettled, context: {} };
   const recordedValues = recordedUnsettledValues(
     record.properties,
     unsettled,
@@ -27,6 +26,7 @@ export function withPendingRemovalReadds(
   );
   const valuesContext =
     recordedValues === undefined ? {} : { unsettledRecordedValues: recordedValues };
+  if (route !== 'cc-api') return { unsettled, context: valuesContext };
   const recorded = record.properties ?? {};
   const readKeys = snapshotReadModelKeys(record);
   const shown = new Set(record.ccRemovalShownKeys ?? []);

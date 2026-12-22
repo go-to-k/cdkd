@@ -25,20 +25,33 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 STACK="CdkdGlobalTableAbsentBillingMode"
-SCALED="CdkdGtAbsentModeScaled8877"
-ONDEMAND="CdkdGtAbsentModeOnDemand8877"
-BARE="CdkdGtAbsentModeBare8877"
 REGION="${AWS_REGION:-us-east-1}"
+SCALED="${STACK}-Scaled-${REGION}"
+ONDEMAND="${STACK}-OnDemand-${REGION}"
+BARE="${STACK}-Bare-${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
+[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 LOG_DIR="$(mktemp -d)"
 
+# DynamoDB refuses to delete a table that is UPDATING, as an exit during a mode switch leaves it.
+delete_table() { # usage: delete_table <table>
+  local out
+  for _ in $(seq 1 40); do
+    out="$(aws dynamodb delete-table --table-name "$1" --region "${REGION}" 2>&1)" && return 0
+    grep -q ResourceNotFoundException <<<"${out}" && return 0
+    grep -q ResourceInUseException <<<"${out}" || break
+    sleep 15
+  done
+  echo "WARN: cleanup could not delete table $1 in ${REGION}; delete it by hand: ${out}" >&2
+}
 cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
-    aws dynamodb delete-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1 || true
+    delete_table "${t}"
     aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
       --resource-id "table/${t}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
       --region "${REGION}" >/dev/null 2>&1 || true
@@ -53,8 +66,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
-[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
@@ -138,6 +149,11 @@ CDKD_TEST_UPDATE=min4,tag node "${LOCAL_DIST}" deploy "${STACK}" \
   { tail -40 "${LOG_DIR}/phase4a.log" >&2; echo "FAIL: Phase 4a: the deploy failed" >&2; exit 1; }
 assert_log "Phase 4a" "${LOG_DIR}/phase4a.log" "so that capacity is not in effect"
 assert_capacity "Phase 4a" "${SCALED}" "PAY_PER_REQUEST 0 0"
+assert_target "Phase 4a" "${SCALED}" "None"
+SCALED_ARN="$(aws dynamodb describe-table --table-name "${SCALED}" --region "${REGION}" --query Table.TableArn --output text)"
+TAG="$(aws dynamodb list-tags-of-resource --resource-arn "${SCALED_ARN}" --region "${REGION}" \
+  --query "Tags[?Key=='cdkd-8877'].Value | [0]" --output text)"
+[ "${TAG}" = "b" ] || { echo "FAIL: Phase 4a: the tag reads '${TAG}', expected 'b'" >&2; exit 1; }
 echo "==> Phase 4b: a changed capacity is refused, as CloudFormation refuses it"
 if CDKD_TEST_UPDATE=min5,tag node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/phase4b.log" 2>&1; then
@@ -153,9 +169,12 @@ CDKD_TEST_UPDATE=min5,tag,declare node "${LOCAL_DIST}" deploy "${STACK}" --state
 assert_capacity "Phase 5" "${SCALED}" "PROVISIONED 7 5"
 assert_target "Phase 5" "${SCALED}" "5 6"
 
-echo "==> Phase 6: removing a declared PAY_PER_REQUEST switches to PROVISIONED, as CloudFormation does"
+echo "==> Phase 6: removing a declared PAY_PER_REQUEST switches to PROVISIONED at the seed, as CloudFormation does"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_DIR}" >/dev/null
+HAS_MODE="$(jq -c '.Resources.OnDemandTable.Properties | has("BillingMode")' "${SYNTH_DIR}/${STACK}.template.json")"
+[ "${HAS_MODE}" = "false" ] || { echo "FAIL: Phase 6 premise: OnDemandTable declares BillingMode (${HAS_MODE})" >&2; exit 1; }
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-assert_capacity "Phase 6" "${ONDEMAND}" "PROVISIONED 7 3"
+assert_capacity "Phase 6" "${ONDEMAND}" "PROVISIONED 7 4"
 assert_target "Phase 6" "${ONDEMAND}" "3 6"
 
 echo "==> Phase 7: destroy"

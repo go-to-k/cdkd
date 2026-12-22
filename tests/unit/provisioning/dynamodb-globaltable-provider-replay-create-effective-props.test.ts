@@ -625,7 +625,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
     expect('GlobalSecondaryIndexes' in replica).toBe(false);
   });
 
-  it('strips capacity on the ABSENT-BillingMode replay sibling WITHOUT inventing a mode', async () => {
+  it('keeps the record whole for an ABSENT BillingMode, so the next deploy sees no new capacity', async () => {
     const desired = {
       ...baseProps,
       Replicas: [
@@ -636,8 +636,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
 
     const result = await replayCreate(desired);
 
-    expect(result.effectiveProperties!['Replicas']).toEqual([{ Region: 'us-east-1' }]);
-    expect('BillingMode' in result.effectiveProperties!).toBe(false);
+    expect(result.effectiveProperties).toBeUndefined();
     expect(childLogger.warn).toHaveBeenCalledWith(
       expect.stringContaining('declares no BillingMode')
     );

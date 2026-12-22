@@ -41,6 +41,7 @@ import {
   staysProvisioned,
 } from './billing-removal.js';
 import { capacityRemovalRefusal } from './capacity-removal.js';
+import { recordedPreviousOf } from '../../cloud-control/unapplied-update.js';
 import {
   undeclaredBillingCapacityRefusal,
   undeclaredOnDemandCapacity,
@@ -137,14 +138,12 @@ export async function updatePhasePlan(
       physicalId
     );
   };
-  if (undeclaredMode === 'PROVISIONED' && liveModeForGuards !== 'PROVISIONED' && !statePath) {
-    const flipRefusal = undeclaredBillingCapacityRefusal(properties);
-    if (flipRefusal !== undefined) refuseTemplate(flipRefusal);
-  }
+  // Unsettled, the previous side is a reading, which reports no capacity on demand.
+  const recordedPrevious = recordedPreviousOf(previousProperties, context);
   const undeclaredCapacity =
     undeclaredMode === undefined
       ? undefined
-      : undeclaredOnDemandCapacity(properties, previousProperties, undeclaredMode);
+      : undeclaredOnDemandCapacity(properties, recordedPrevious, undeclaredMode);
   if (undeclaredCapacity !== undefined) {
     // cfn-verdict: ddb-gt-undeclared-mode-on-demand-capacity (dated in scripts/cfn-verdicts.ts, #8006)
     if (undeclaredCapacity.changed && !statePath) refuseTemplate(undeclaredCapacity.message);
@@ -157,6 +156,14 @@ export async function updatePhasePlan(
     ? undefined
     : capacityRemovalRefusal(guardProperties, previousProperties, liveModeForGuards, currentRegion);
   if (liveCapacityRemoval !== undefined) refuseTemplate(liveCapacityRemoval);
+  if (undeclaredMode === 'PROVISIONED' && !statePath) {
+    const refusal = undeclaredBillingCapacityRefusal(
+      properties,
+      currentRegion,
+      liveModeForGuards === 'PROVISIONED' ? recordedPrevious : undefined
+    );
+    if (refusal !== undefined) refuseTemplate(refusal);
+  }
   const literalWriteMoves =
     staysReplicated &&
     literalWriteSideMoves(guardProperties, previousProperties, currentRegion, describeResp.Table);
@@ -174,7 +181,7 @@ export async function updatePhasePlan(
       `literal WriteCapacityUnits, and DynamoDB refuses every replica update without ` +
       `auto-scaling`;
     if (statePath) {
-      warn(`${refusal}${refusal}. No capacity beyond what a billing flip carries was sent.`);
+      warn(`${refusal}. No capacity beyond what a billing flip carries was sent.`);
     } else {
       throw new ProvisioningError(
         maskSecrets(

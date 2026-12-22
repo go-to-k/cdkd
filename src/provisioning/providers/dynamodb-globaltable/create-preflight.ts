@@ -16,11 +16,7 @@ import {
   disassociationProtectionRefusal,
   replicaSettingsShapeRefusal,
 } from './replica-shape.js';
-import {
-  DEFAULT_BILLING_MODE,
-  observedBillingMode,
-  unobservedReplayBillingMode,
-} from './billing-removal.js';
+import { DEFAULT_BILLING_MODE, observedBillingMode } from './billing-removal.js';
 import { unusableGlobalSecondaryIndexes } from './gsi.js';
 import { undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
@@ -48,7 +44,6 @@ export interface GlobalTableCreatePreflight {
   attributeDefinitions: AttributeDefinition[];
   billingMode: string;
   billingModeSubstituted: boolean;
-  billingModeAbsentOnReplay: boolean;
   stream: { viewType: string; substituted: boolean } | undefined;
 }
 
@@ -98,15 +93,18 @@ export function createPreflight(
 
   let billingMode: string;
   let billingModeSubstituted = false;
-  let billingModeAbsentOnReplay = false;
   try {
     const billingReplayWarn = replayWarn(log, context).onUnusable;
     const observed = observedBillingMode(context?.restoredObservedProperties);
+    // A create refuses a template PROVISIONED cannot take, so such a record is an older cdkd's, and
+    // it created the table on demand.
+    const unobserved =
+      undeclaredBillingCapacityRefusal({ ...properties, BillingMode: undefined }) === undefined
+        ? DEFAULT_BILLING_MODE
+        : 'PAY_PER_REQUEST';
     billingMode = requireConfigString(
       properties['BillingMode'],
-      billingReplayWarn
-        ? (observed ?? unobservedReplayBillingMode(properties))
-        : DEFAULT_BILLING_MODE,
+      billingReplayWarn ? (observed ?? unobserved) : DEFAULT_BILLING_MODE,
       'AWS::DynamoDB::GlobalTable BillingMode',
       billingReplayWarn
         ? {
@@ -117,11 +115,7 @@ export function createPreflight(
           }
         : {}
     );
-    // A restored reading re-creates the recorded table, so its record stays whole.
     if (billingReplayWarn && properties['BillingMode'] === undefined && observed === undefined) {
-      // Strip the unsent capacity blocks, but do not record a `BillingMode` the state record
-      // lacks.
-      billingModeAbsentOnReplay = true;
       warn(
         `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no BillingMode and ` +
           `holds no reading of the table's mode, so this replay creates the table ` +
@@ -247,7 +241,6 @@ export function createPreflight(
     attributeDefinitions,
     billingMode,
     billingModeSubstituted,
-    billingModeAbsentOnReplay,
     stream,
   };
 }

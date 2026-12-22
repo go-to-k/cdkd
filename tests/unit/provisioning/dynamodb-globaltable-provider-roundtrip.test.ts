@@ -1257,8 +1257,8 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       // while create() defaulted to PAY_PER_REQUEST, so a redeploy of
       // a table with no explicit BillingMode in the template would
       // fire a phantom PROVISIONED -> PAY_PER_REQUEST flip every time.
-      // Both sides should now default to PAY_PER_REQUEST and skip the
-      // BillingMode UpdateTable when neither old nor new sets it.
+      // With no mode on either side the live mode is kept and no BillingMode
+      // UpdateTable goes out.
       mockSend.mockResolvedValueOnce({ Table: { TableStatus: 'ACTIVE' } }); // wait
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // DescribeTable for tag diff
       mockSend.mockResolvedValueOnce({ Table: { TableArn: TABLE_ARN } }); // final describe
@@ -1267,7 +1267,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
         'X',
         TABLE_NAME,
         RESOURCE_TYPE,
-        // No BillingMode on either side -> both default to PAY_PER_REQUEST.
+        // No BillingMode on either side -> the live mode.
         { Replicas: [{ Region: 'us-east-1' }] },
         { Replicas: [{ Region: 'us-east-1' }] }
       );
