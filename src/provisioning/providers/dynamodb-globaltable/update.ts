@@ -63,6 +63,7 @@ import {
 } from './gsi-diff.js';
 import { ttlEnableWithoutNameRefusal } from '../../dynamodb-ttl.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
+import { DEFAULT_BILLING_MODE } from './billing-removal.js';
 import { updatePhasePlan } from './update-plan.js';
 import { updatePhaseTable } from './update-table.js';
 import { updatePhaseReplicas } from './update-replicas.js';
@@ -340,7 +341,7 @@ export async function updateInScope(
       try {
         requireConfigString(
           properties['BillingMode'],
-          'PAY_PER_REQUEST',
+          DEFAULT_BILLING_MODE,
           'AWS::DynamoDB::GlobalTable BillingMode'
         );
       } catch (error) {

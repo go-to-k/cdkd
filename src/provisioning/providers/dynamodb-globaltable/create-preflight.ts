@@ -16,7 +16,13 @@ import {
   disassociationProtectionRefusal,
   replicaSettingsShapeRefusal,
 } from './replica-shape.js';
+import {
+  DEFAULT_BILLING_MODE,
+  observedBillingMode,
+  unobservedReplayBillingMode,
+} from './billing-removal.js';
 import { unusableGlobalSecondaryIndexes } from './gsi.js';
+import { undeclaredBillingCapacityRefusal } from './undeclared-billing.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
 
 export function wrapReplicaSettingsError(
@@ -95,9 +101,12 @@ export function createPreflight(
   let billingModeAbsentOnReplay = false;
   try {
     const billingReplayWarn = replayWarn(log, context).onUnusable;
+    const observed = observedBillingMode(context?.restoredObservedProperties);
     billingMode = requireConfigString(
       properties['BillingMode'],
-      'PAY_PER_REQUEST',
+      billingReplayWarn
+        ? (observed ?? unobservedReplayBillingMode(properties))
+        : DEFAULT_BILLING_MODE,
       'AWS::DynamoDB::GlobalTable BillingMode',
       billingReplayWarn
         ? {
@@ -108,14 +117,16 @@ export function createPreflight(
           }
         : {}
     );
-    if (billingReplayWarn && properties['BillingMode'] === undefined) {
+    // A restored reading re-creates the recorded table, so its record stays whole.
+    if (billingReplayWarn && properties['BillingMode'] === undefined && observed === undefined) {
       // Strip the unsent capacity blocks, but do not record a `BillingMode` the state record
       // lacks.
       billingModeAbsentOnReplay = true;
       warn(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no BillingMode, ` +
-          `so this replay creates the table PAY_PER_REQUEST. If it was PROVISIONED, set the ` +
-          `mode in the template and redeploy.`
+        `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no BillingMode and ` +
+          `holds no reading of the table's mode, so this replay creates the table ` +
+          `${billingMode}. If that is not the mode it had, set the mode in the template and ` +
+          `redeploy.`
       );
     }
   } catch (error) {
@@ -175,6 +186,13 @@ export function createPreflight(
         undefined,
         error instanceof Error ? error : undefined
       );
+    }
+  }
+
+  if (context?.replayingState !== true) {
+    const undeclaredRefusal = undeclaredBillingCapacityRefusal(properties);
+    if (undeclaredRefusal !== undefined) {
+      throw wrapReplicaSettingsError(log.mask, logicalId, resourceType, undeclaredRefusal);
     }
   }
 

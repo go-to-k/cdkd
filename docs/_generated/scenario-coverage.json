@@ -2078,6 +2078,11 @@
       "scenarios": []
     },
     {
+      "name": "globaltable-absent-billing-mode",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "globaltable-delete-protection-preflight",
       "annotated": false,
       "scenarios": []
@@ -5341,6 +5346,7 @@
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
     "global-cluster-and-force-options",
+    "globaltable-absent-billing-mode",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",
     "globaltable-keyschema-replace",

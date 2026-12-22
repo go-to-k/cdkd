@@ -104,6 +104,10 @@
             service's target group or Cloud Map service, :126-130, one kept
             by an earlier deploy, :118-123, and before the referent's delete,
             service-referent-detach.ts --).
+            One value is outside the model: a DynamoDB global table's
+            declared PAY_PER_REQUEST, whose removal sends the default
+            PROVISIONED (billing-removal.ts:78, #8877); a removed
+            PROVISIONED sends nothing.  A revert of either is the arms below.
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts:5,
@@ -169,7 +173,7 @@
             private-dns-restore.ts:20,
             appconfig-environment-restore.ts:23,
             apigateway/removal-restore.ts:141, pipes/removal-restore.ts:57,
-            service-removal-keep.ts:120, billing-removal.ts:51;
+            service-removal-keep.ts:120, billing-removal.ts:79;
             kms-restore.ts is
             reached only when the failed side declared P; S3 diffs two
             absents to no call);
@@ -196,7 +200,7 @@
             only declared fields: kept and named, :255); pipes/removal-restore.ts:58, :84, where the
             read-back's '' / {} placeholders restore none;
             service-removal-keep.ts:134-139, the same, where
-            readCurrentState emits `[]` for none; billing-removal.ts:54-56,
+            readCurrentState emits `[]` for none; billing-removal.ts:82-83,
             a DynamoDB global table's BillingMode); no usable snapshot: send
             nothing and warn
             (accelerate-restore.ts:18, retention-restore.ts:32,
@@ -208,7 +212,7 @@
             appconfig-environment-restore.ts:32,
             apigateway/removal-restore.ts:158-163, :241-250 and :194-199,
             rest-api-held-binary-types.ts:69-76, pipes/removal-restore.ts:89,
-            service-removal-keep.ts:142-147, billing-removal.ts:57).
+            service-removal-keep.ts:142-147, billing-removal.ts:84).
             AWS refusing a restored value (a log group, key or destination
             the restored deploy removed) resends without it and warns
             (stepfunctions/removal-restore.ts:215-222,

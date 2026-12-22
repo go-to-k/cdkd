@@ -35,11 +35,16 @@ import { warmThroughputDiagnostic, type ThroughputDiagnostic } from './throughpu
 import {
   billingModeForAbsentDesired,
   declaresNoWriteSide,
+  DEFAULT_BILLING_MODE,
   keepLiveWriteAutoScaling,
   liveBillingModeOf,
   staysProvisioned,
 } from './billing-removal.js';
 import { capacityRemovalRefusal } from './capacity-removal.js';
+import {
+  undeclaredBillingCapacityRefusal,
+  undeclaredOnDemandCapacity,
+} from './undeclared-billing.js';
 import { toSdkGlobalSecondaryIndexes } from './gsi.js';
 import {
   toSdkReplicaGlobalSecondaryIndexes,
@@ -100,28 +105,64 @@ export async function updatePhasePlan(
   // bags warn and skip, as a throw strands a revert.
   const declaredRegions = declaredCrossRegions(properties, currentRegion);
   const staysReplicated = liveHasCrossRegionReplica && declaredRegions.length > 0;
-  const literalWriteMoves =
-    staysReplicated &&
-    literalWriteSideMoves(properties, previousProperties, currentRegion, describeResp.Table);
   const statePath = context?.replayingState === true || context?.desiredFromAwsReadback === true;
   const liveModeForGuards = liveBillingModeOf(describeResp.Table);
-  const liveCapacityRemoval = statePath
-    ? undefined
-    : capacityRemovalRefusal(properties, previousProperties, liveModeForGuards, currentRegion);
-  if (liveCapacityRemoval !== undefined) {
+  // Unsettled, the previous side is a reading of AWS, not what a template declared.
+  const recordedMode = context?.unsettledProperties?.has('BillingMode')
+    ? context.unsettledRecordedValues?.['BillingMode']
+    : previousProperties['BillingMode'];
+  const undeclaredMode =
+    properties['BillingMode'] === undefined
+      ? billingModeForAbsentDesired(
+          previousProperties,
+          liveModeForGuards,
+          statePath ? undefined : recordedMode,
+          context?.replayingState === true
+            ? {
+                restoredObservedProperties: context.restoredObservedProperties,
+                warn,
+                logicalId,
+              }
+            : undefined
+        )
+      : undefined;
+  const refuseTemplate = (refusal: string): never => {
     throw new ProvisioningError(
       maskSecrets(
-        `AWS::DynamoDB::GlobalTable ${logicalId}: ${liveCapacityRemoval}. Nothing was applied ` +
+        `AWS::DynamoDB::GlobalTable ${logicalId}: ${refusal}. Nothing was applied ` +
           `to the table; fix the template value`
       ),
       resourceType,
       logicalId,
       physicalId
     );
+  };
+  if (undeclaredMode === 'PROVISIONED' && liveModeForGuards !== 'PROVISIONED' && !statePath) {
+    const flipRefusal = undeclaredBillingCapacityRefusal(properties);
+    if (flipRefusal !== undefined) refuseTemplate(flipRefusal);
   }
+  const undeclaredCapacity =
+    undeclaredMode === undefined
+      ? undefined
+      : undeclaredOnDemandCapacity(properties, previousProperties, undeclaredMode);
+  if (undeclaredCapacity !== undefined) {
+    // cfn-verdict: ddb-gt-undeclared-mode-on-demand-capacity (dated in scripts/cfn-verdicts.ts, #8006)
+    if (undeclaredCapacity.changed && !statePath) refuseTemplate(undeclaredCapacity.message);
+    warn(`AWS::DynamoDB::GlobalTable ${logicalId}: ${undeclaredCapacity.message}.`);
+  }
+  // The guards below ask about the mode this update leaves, not the live one.
+  const guardProperties =
+    undeclaredMode === undefined ? properties : { ...properties, BillingMode: undeclaredMode };
+  const liveCapacityRemoval = statePath
+    ? undefined
+    : capacityRemovalRefusal(guardProperties, previousProperties, liveModeForGuards, currentRegion);
+  if (liveCapacityRemoval !== undefined) refuseTemplate(liveCapacityRemoval);
+  const literalWriteMoves =
+    staysReplicated &&
+    literalWriteSideMoves(guardProperties, previousProperties, currentRegion, describeResp.Table);
   const addsRegionToLiteral =
     !statePath &&
-    staysProvisioned(properties, previousProperties, liveModeForGuards) &&
+    staysProvisioned(guardProperties, previousProperties, liveModeForGuards) &&
     !writeSideScaled(properties) &&
     declaredRegions.some(
       (region) => !describeResp.Table?.Replicas?.some((r) => r.RegionName === region)
@@ -212,8 +253,7 @@ export async function updatePhasePlan(
   const recordedOldBillingAbsent = recordedOldBilling === undefined;
   const recordedOldBillingUsable =
     typeof recordedOldBilling === 'string' && recordedOldBilling.trim() !== '';
-  // An absent BillingModeSummary means PROVISIONED, not the PAY_PER_REQUEST create default, which
-  // would mask a real flip on a PROVISIONED table.
+  // An absent BillingModeSummary means PROVISIONED.
   const rawLiveBillingMode = describeResp.Table?.BillingModeSummary?.BillingMode;
   const reportedBillingMode =
     rawLiveBillingMode === 'PROVISIONED' || rawLiveBillingMode === 'PAY_PER_REQUEST'
@@ -236,7 +276,7 @@ export async function updatePhasePlan(
         `update so a corrected template does not issue a same-mode UpdateTable.`
     );
   }
-  if (seedAbsentFromLive && oldBilling !== 'PAY_PER_REQUEST') {
+  if (seedAbsentFromLive && oldBilling !== properties['BillingMode']) {
     warn(
       `AWS::DynamoDB::GlobalTable ${logicalId}: the cdkd state record declares no ` +
         `BillingMode — using ${oldBilling} as the comparison baseline for this update ` +
@@ -249,12 +289,12 @@ export async function updatePhasePlan(
         `comparing equal to the create-path default.`
     );
   }
-  // An unusable desired BillingMode keeps the previous mode; defaulting to PAY_PER_REQUEST would
-  // silently flip a PROVISIONED table.
+  // An unusable desired BillingMode keeps the previous mode; taking the default would silently flip
+  // the table.
   let billingUnusable = false;
   const requestedBilling = requireConfigString(
     properties['BillingMode'],
-    'PAY_PER_REQUEST',
+    DEFAULT_BILLING_MODE,
     'AWS::DynamoDB::GlobalTable BillingMode',
     {
       onUnusable: (message) => {
@@ -267,21 +307,7 @@ export async function updatePhasePlan(
       },
     }
   );
-  const newBilling = !desiredDeclaresBillingMode
-    ? billingModeForAbsentDesired(
-        previousProperties,
-        liveBillingMode,
-        context?.replayingState === true
-          ? {
-              restoredObservedProperties: context.restoredObservedProperties,
-              warn,
-              logicalId,
-            }
-          : undefined
-      )
-    : billingUnusable
-      ? oldBilling
-      : requestedBilling;
+  const newBilling = undeclaredMode ?? (billingUnusable ? oldBilling : requestedBilling);
   const keepLiveWriteScaling =
     statePath &&
     oldBilling === 'PROVISIONED' &&

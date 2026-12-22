@@ -194,7 +194,13 @@ describe('DynamoDBGlobalTableProvider sibling effectiveProperties arms (issue #1
     );
 
     childLogger.warn.mockReset();
-    await provider.create('MyTable', RESOURCE_TYPE, absent);
+    await provider.create('MyTable', RESOURCE_TYPE, {
+      ...absent,
+      WriteProvisionedThroughputSettings: { WriteCapacityUnits: 5 },
+      Replicas: [
+        { Region: 'us-east-1', ReadProvisionedThroughputSettings: { ReadCapacityUnits: 5 } },
+      ],
+    });
     expect(childLogger.warn).not.toHaveBeenCalledWith(
       expect.stringContaining('declares no BillingMode')
     );
@@ -210,6 +216,7 @@ describe('DynamoDBGlobalTableProvider sibling effectiveProperties arms (issue #1
 
     const result = await provider.create('MyTable', RESOURCE_TYPE, desired, {
       replayingState: true,
+      restoredObservedProperties: { BillingMode: 'PAY_PER_REQUEST' },
     });
 
     expect(createInput()['ProvisionedThroughput']).toBeUndefined();

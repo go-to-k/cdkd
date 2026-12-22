@@ -152,18 +152,7 @@ describe('DynamoDBGlobalTableProvider malformed BillingMode (issue #1513)', () =
     activeTable();
     await expect(
       provider.create('MyTable', RESOURCE_TYPE, { ...baseProps, BillingMode: null })
-    ).rejects.toThrow(/Omit the field entirely to use the default \(PAY_PER_REQUEST\)/);
-  });
-
-  it('still defaults an ABSENT BillingMode to PAY_PER_REQUEST', async () => {
-    activeTable();
-
-    await provider.create('MyTable', RESOURCE_TYPE, { ...baseProps });
-
-    const createCall = mockSend.mock.calls.find(
-      (c) => c[0].constructor.name === 'CreateTableCommand'
-    );
-    expect(createCall?.[0].input.BillingMode).toBe('PAY_PER_REQUEST');
+    ).rejects.toThrow(/Omit the field entirely to use the default \(PROVISIONED\)/);
   });
 
   it('passes an explicit PROVISIONED through unchanged', async () => {

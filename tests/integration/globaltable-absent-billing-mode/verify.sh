@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
+  [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
+  local out
+  if out="$("$@" 2>&1)"; then
+    return 1
+  fi
+  if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+    echo "FAIL: gone-probe undetermined ($*): ${out}" >&2
+    exit 1
+  fi
+  return 0
+}
+assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-verb> [args...]
+  local desc="$1"
+  shift
+  if ! gone_probe "$@"; then
+    echo "FAIL: ${desc}" >&2
+    exit 1
+  fi
+}
+cd "$(dirname "$0")"
+
+STACK="CdkdGlobalTableAbsentBillingMode"
+SCALED="CdkdGtAbsentModeScaled8877"
+ONDEMAND="CdkdGtAbsentModeOnDemand8877"
+BARE="CdkdGtAbsentModeBare8877"
+REGION="${AWS_REGION:-us-east-1}"
+STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG_DIR="$(mktemp -d)"
+
+cleanup() {
+  echo "==> Cleanup"
+  set +eu
+  [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+  for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
+    aws dynamodb delete-table --table-name "${t}" --region "${REGION}" >/dev/null 2>&1 || true
+    aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+      --resource-id "table/${t}" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+      --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  if [ -n "${STATE_BUCKET:-}" ]; then
+    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+  fi
+  set -eu
+}
+trap cleanup EXIT
+trap '(exit 130); cleanup; exit 130' INT
+trap '(exit 143); cleanup; exit 143' TERM
+
+[ -z "${STATE_BUCKET:-}" ] && { echo "FAIL: STATE_BUCKET required" >&2; exit 1; }
+[ ! -f "${LOCAL_DIST}" ] && { echo "FAIL: build dist first" >&2; exit 1; }
+[ -d node_modules ] || npm install
+echo "==> Pre-run cleanup"; cleanup
+for t in "${SCALED}" "${ONDEMAND}" "${BARE}"; do
+  aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
+done
+
+# A PROVISIONED table may report no BillingModeSummary, so an absent one reads PROVISIONED.
+capacity_of() { # usage: capacity_of <table> -> "<mode> <read> <write>"
+  local out
+  out="$(aws dynamodb describe-table --table-name "$1" --region "${REGION}" \
+    --query '[Table.BillingModeSummary.BillingMode, Table.ProvisionedThroughput.ReadCapacityUnits, Table.ProvisionedThroughput.WriteCapacityUnits]' \
+    --output text)" || return 1
+  printf '%s' "${out}" | awk '{ m = ($1 == "None" ? "PROVISIONED" : $1); print m, $2, $3 }'
+}
+target_of() { # usage: target_of <table> -> "<min> <max>" of its write scalable target
+  local out
+  out="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+    --resource-ids "table/$1" --scalable-dimension dynamodb:table:WriteCapacityUnits \
+    --region "${REGION}" --query 'ScalableTargets[0].[MinCapacity, MaxCapacity]' --output text)" || return 1
+  printf '%s' "${out}" | tr -s '[:space:]' ' '
+}
+# Auto Scaling raises the live write capacity to a new minimum shortly after the call returns.
+assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <write>"
+  local got=""
+  for _ in $(seq 1 12); do
+    got="$(capacity_of "$2")" || { echo "FAIL: $1: describe-table $2 failed" >&2; exit 1; }
+    [ "${got}" = "$3" ] && { echo "    OK: $1: $2 reads '${got}'"; return 0; }
+    sleep 10
+  done
+  echo "FAIL: $1: $2 reads '${got}', expected '$3' (mode, read, write)" >&2
+  exit 1
+}
+assert_target() { # usage: assert_target <phase> <table> "<min> <max>"
+  local got
+  got="$(target_of "$2")" || { echo "FAIL: $1: describe-scalable-targets $2 failed" >&2; exit 1; }
+  [ "${got}" = "$3" ] || { echo "FAIL: $1: $2's write target reads '${got}', expected '$3'" >&2; exit 1; }
+}
+assert_log() { # usage: assert_log <phase> <log> <needle>
+  grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
+}
+
+echo "==> Phase 1: a template with no BillingMode deploys PROVISIONED with its capacity"
+SYNTH_DIR="${LOG_DIR}/synth"
+node "${LOCAL_DIST}" synth --region "${REGION}" --output "${SYNTH_DIR}" >/dev/null
+HAS_MODE="$(jq -c '.Resources.ScaledTable.Properties | has("BillingMode")' "${SYNTH_DIR}/${STACK}.template.json")"
+[ "${HAS_MODE}" = "false" ] || { echo "FAIL: Phase 1 premise: ScaledTable declares BillingMode (${HAS_MODE})" >&2; exit 1; }
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 1" "${SCALED}" "PROVISIONED 7 3"
+assert_target "Phase 1" "${SCALED}" "3 6"
+assert_capacity "Phase 1" "${ONDEMAND}" "PAY_PER_REQUEST 0 0"
+DRIFT_RC=0
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG_DIR}/drift.log" 2>&1 || DRIFT_RC=$?
+[ "${DRIFT_RC}" -eq 0 ] || { cat "${LOG_DIR}/drift.log" >&2; echo "FAIL: Phase 1: drift exited ${DRIFT_RC}, expected 0" >&2; exit 1; }
+
+echo "==> Phase 2: a changed MinCapacity is applied"
+CDKD_TEST_UPDATE=min4 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 2" "${SCALED}" "PROVISIONED 7 4"
+assert_target "Phase 2" "${SCALED}" "4 6"
+
+echo "==> Phase 3: a new table with no BillingMode and no capacity is refused"
+if CDKD_TEST_UPDATE=min4,bare node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/phase3.log" 2>&1; then
+  tail -40 "${LOG_DIR}/phase3.log" >&2
+  echo "FAIL: Phase 3: the deploy succeeded, expected a refusal" >&2
+  exit 1
+fi
+assert_log "Phase 3" "${LOG_DIR}/phase3.log" "no BillingMode is declared, which means PROVISIONED"
+assert_log "Phase 3" "${LOG_DIR}/phase3.log" "declare BillingMode: PAY_PER_REQUEST for an on-demand table"
+assert_gone "table ${BARE} exists after a refused create" aws dynamodb describe-table --table-name "${BARE}" --region "${REGION}"
+echo "    OK: Phase 3: refused before CreateTable"
+
+echo "==> Phase 4: put ${SCALED} on demand out of band, as an older cdkd created it"
+aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
+  --resource-id "table/${SCALED}" --scalable-dimension dynamodb:table:WriteCapacityUnits --region "${REGION}" >/dev/null
+aws dynamodb update-table --table-name "${SCALED}" --billing-mode PAY_PER_REQUEST --region "${REGION}" >/dev/null
+aws dynamodb wait table-exists --table-name "${SCALED}" --region "${REGION}"
+assert_capacity "Phase 4 premise" "${SCALED}" "PAY_PER_REQUEST 0 0"
+echo "==> Phase 4a: an unrelated change keeps the mode and says the capacity is not in effect"
+CDKD_TEST_UPDATE=min4,tag node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/phase4a.log" 2>&1 ||
+  { tail -40 "${LOG_DIR}/phase4a.log" >&2; echo "FAIL: Phase 4a: the deploy failed" >&2; exit 1; }
+assert_log "Phase 4a" "${LOG_DIR}/phase4a.log" "so that capacity is not in effect"
+assert_capacity "Phase 4a" "${SCALED}" "PAY_PER_REQUEST 0 0"
+echo "==> Phase 4b: a changed capacity is refused, as CloudFormation refuses it"
+if CDKD_TEST_UPDATE=min5,tag node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${LOG_DIR}/phase4b.log" 2>&1; then
+  tail -40 "${LOG_DIR}/phase4b.log" >&2
+  echo "FAIL: Phase 4b: the deploy succeeded, expected a refusal" >&2
+  exit 1
+fi
+assert_log "Phase 4b" "${LOG_DIR}/phase4b.log" "Declare BillingMode: PROVISIONED to switch it and apply the capacity"
+assert_capacity "Phase 4b" "${SCALED}" "PAY_PER_REQUEST 0 0"
+
+echo "==> Phase 5: declaring PROVISIONED switches it and applies the capacity"
+CDKD_TEST_UPDATE=min5,tag,declare node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 5" "${SCALED}" "PROVISIONED 7 5"
+assert_target "Phase 5" "${SCALED}" "5 6"
+
+echo "==> Phase 6: removing a declared PAY_PER_REQUEST switches to PROVISIONED, as CloudFormation does"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+assert_capacity "Phase 6" "${ONDEMAND}" "PROVISIONED 7 3"
+assert_target "Phase 6" "${ONDEMAND}" "3 6"
+
+echo "==> Phase 7: destroy"
+CDKD_TEST_UPDATE=min5,tag,declare,remove-mode node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+for t in "${SCALED}" "${ONDEMAND}"; do
+  aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
+  assert_gone "table ${t} remains" aws dynamodb describe-table --table-name "${t}" --region "${REGION}"
+  TARGETS_LEFT="$(aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
+    --resource-ids "table/${t}" --region "${REGION}" --query 'length(ScalableTargets)' --output text)"
+  [ "${TARGETS_LEFT}" = "0" ] || { echo "FAIL: ${t} still has ${TARGETS_LEFT} scalable target(s) after destroy" >&2; exit 1; }
+done
+assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+trap - EXIT INT TERM
+rm -rf "${LOG_DIR}"
+echo ""
+echo "[verify] PASS — a GlobalTable with no BillingMode is PROVISIONED"

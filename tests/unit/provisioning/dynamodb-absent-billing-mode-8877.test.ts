@@ -1,0 +1,406 @@
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import {
+  CreateTableCommand,
+  DescribeTableCommand,
+  UpdateTableCommand,
+} from '@aws-sdk/client-dynamodb';
+
+/**
+ * go-to-k/cdkd#8877: a template with no `BillingMode` is PROVISIONED, as
+ * CloudFormation makes it (measured in us-east-1 on 2026-12-22, table on the
+ * PR). An update where neither template declares a mode keeps the live one, so
+ * a table an older cdkd created on demand is never switched silently.
+ */
+
+const { mockSend, mockAutoScalingSend, warnSpy } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  mockAutoScalingSend: vi.fn(),
+  warnSpy: vi.fn(),
+}));
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    dynamoDB: { send: mockSend, config: { region: () => Promise.resolve('us-east-1') } },
+  }),
+}));
+
+vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-dynamodb')>();
+  return {
+    ...actual,
+    DynamoDBClient: vi.fn((cfg: { region?: string } | undefined) => ({
+      send: mockSend,
+      config: { region: () => Promise.resolve(cfg?.region ?? 'us-east-1') },
+    })),
+  };
+});
+
+vi.mock('@aws-sdk/client-application-auto-scaling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@aws-sdk/client-application-auto-scaling')>();
+  return {
+    ...actual,
+    ApplicationAutoScalingClient: vi.fn(() => ({ send: mockAutoScalingSend })),
+  };
+});
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const childLogger = {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: warnSpy,
+    error: vi.fn(),
+    child: vi.fn(function (this: unknown) {
+      return this;
+    }),
+  };
+  return {
+    getLogger: () => ({
+      child: () => childLogger,
+      debug: vi.fn(),
+      info: vi.fn(),
+      warn: warnSpy,
+      error: vi.fn(),
+    }),
+  };
+});
+
+import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
+import { replayingStateCreateContext } from '../../../src/deployment/rollback-executor/messages.js';
+import type { CreateContext, UpdateContext } from '../../../src/types/resource.js';
+
+type Rec = Record<string, unknown>;
+
+const GLOBAL = 'AWS::DynamoDB::GlobalTable';
+const TABLE = 'absent-mode-table';
+const TABLE_ARN = `arn:aws:dynamodb:us-east-1:0:table/${TABLE}`;
+const READ = 'ReadProvisionedThroughputSettings';
+const WRITE = 'WriteProvisionedThroughputSettings';
+const scaling = (min: number): Rec => ({
+  WriteCapacityAutoScalingSettings: {
+    MinCapacity: min,
+    MaxCapacity: 6,
+    TargetTrackingScalingPolicyConfiguration: { TargetValue: 70 },
+  },
+});
+const INDEX = {
+  IndexName: 'gsi',
+  KeySchema: [{ AttributeName: 'gpk', KeyType: 'HASH' }],
+  Projection: { ProjectionType: 'ALL' },
+};
+
+const bare = (extra: Rec = {}): Rec => ({
+  TableName: TABLE,
+  KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
+  AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
+  Replicas: [{ Region: 'us-east-1' }],
+  ...extra,
+});
+/** The issue's template: write auto-scaling, a replica read capacity and no mode. */
+const capacity = (min = 3, extra: Rec = {}): Rec =>
+  bare({
+    Replicas: [{ Region: 'us-east-1', [READ]: { ReadCapacityUnits: 7 } }],
+    [WRITE]: scaling(min),
+    ...extra,
+  });
+const without = (bag: Rec, key: string): Rec => {
+  const { [key]: _dropped, ...rest } = bag;
+  return rest;
+};
+
+/** `summary` undefined is how DynamoDB reports a table created PROVISIONED. */
+const liveTable = (summary: string | undefined): Rec => ({
+  TableName: TABLE,
+  TableStatus: 'ACTIVE',
+  TableArn: TABLE_ARN,
+  ProvisionedThroughput:
+    summary === 'PAY_PER_REQUEST'
+      ? { ReadCapacityUnits: 0, WriteCapacityUnits: 0 }
+      : { ReadCapacityUnits: 7, WriteCapacityUnits: 3 },
+  ...(summary !== undefined && { BillingModeSummary: { BillingMode: summary } }),
+});
+let live: Rec;
+
+const inputs = (command: typeof CreateTableCommand | typeof UpdateTableCommand): Rec[] =>
+  mockSend.mock.calls
+    .filter((c) => c[0] instanceof command)
+    .map((c) => (c[0] as { input: unknown }).input as Rec);
+const billingWrites = (): Rec[] =>
+  inputs(UpdateTableCommand).filter((i) => i['BillingMode'] !== undefined);
+const warned = (pattern: RegExp): boolean =>
+  warnSpy.mock.calls.some((c) => pattern.test(String(c[0])));
+
+beforeEach(() => {
+  mockSend.mockReset();
+  mockAutoScalingSend.mockReset();
+  warnSpy.mockReset();
+  live = liveTable(undefined);
+  mockSend.mockImplementation(async (command: unknown) => {
+    if (command instanceof UpdateTableCommand && command.input.ProvisionedThroughput) {
+      live = { ...live, ProvisionedThroughput: command.input.ProvisionedThroughput };
+    }
+    if (command instanceof DescribeTableCommand) return { Table: live };
+    if (command instanceof CreateTableCommand) return { TableDescription: live };
+    return {};
+  });
+  mockAutoScalingSend.mockImplementation(async (command: { input: Rec }) => {
+    // Auto Scaling raises the live capacity to a new minimum.
+    if (command.constructor.name === 'RegisterScalableTargetCommand') {
+      live = {
+        ...live,
+        ProvisionedThroughput: {
+          ...(live['ProvisionedThroughput'] as Rec),
+          WriteCapacityUnits: command.input['MinCapacity'],
+        },
+      };
+    }
+    return { ScalableTargets: [], ScalingPolicies: [] };
+  });
+});
+
+describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
+  let provider: DynamoDBGlobalTableProvider;
+  beforeEach(() => {
+    provider = new DynamoDBGlobalTableProvider();
+  });
+  const create = (properties: Rec, context?: CreateContext) =>
+    provider.create('T', GLOBAL, properties, context);
+  const update = (desired: Rec, previous: Rec, context?: UpdateContext) =>
+    provider.update('T', TABLE, GLOBAL, desired, previous, context);
+
+  describe('create', () => {
+    it('creates the table PROVISIONED with the declared capacity', async () => {
+      await create(capacity());
+
+      expect(inputs(CreateTableCommand)).toHaveLength(1);
+      expect(inputs(CreateTableCommand)[0]).toMatchObject({
+        BillingMode: 'PROVISIONED',
+        ProvisionedThroughput: { ReadCapacityUnits: 7, WriteCapacityUnits: 3 },
+      });
+      expect(
+        mockAutoScalingSend.mock.calls.some(
+          (c) => c[0].constructor.name === 'RegisterScalableTargetCommand'
+        )
+      ).toBe(true);
+    });
+
+    it.each<[string, Rec, RegExp]>([
+      [
+        'no throughput at all',
+        bare(),
+        /needs WriteProvisionedThroughputSettings\.WriteCapacityAutoScalingSettings, Replicas us-east-1 ReadProvisionedThroughputSettings/,
+      ],
+      [
+        'on-demand ceilings only',
+        bare({ WriteOnDemandThroughputSettings: { MaxWriteRequestUnits: 11 } }),
+        /needs WriteProvisionedThroughputSettings\./,
+      ],
+      ['no write capacity', without(capacity(), WRITE), /needs WriteProvisionedThroughputSettings\./],
+      [
+        'no read capacity',
+        capacity(3, { Replicas: [{ Region: 'us-east-1' }] }),
+        /needs Replicas us-east-1 ReadProvisionedThroughputSettings,/,
+      ],
+      [
+        'an index without capacity',
+        capacity(3, { GlobalSecondaryIndexes: [INDEX] }),
+        /needs GlobalSecondaryIndexes gsi WriteProvisionedThroughputSettings\.WriteCapacityAutoScalingSettings, Replicas us-east-1 GlobalSecondaryIndexes gsi ReadProvisionedThroughputSettings/,
+      ],
+    ])('refuses %s before any call, as CloudFormation does', async (_label, properties, names) => {
+      const refused = create(properties);
+      await expect(refused).rejects.toThrow(names);
+      await expect(refused).rejects.toThrow(/declare BillingMode: PAY_PER_REQUEST for an on-demand/);
+      expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('accepts an index whose write and replica read capacity are declared', async () => {
+      await create(
+        capacity(3, {
+          AttributeDefinitions: [
+            { AttributeName: 'pk', AttributeType: 'S' },
+            { AttributeName: 'gpk', AttributeType: 'S' },
+          ],
+          GlobalSecondaryIndexes: [{ ...INDEX, [WRITE]: scaling(4) }],
+          Replicas: [
+            {
+              Region: 'us-east-1',
+              [READ]: { ReadCapacityUnits: 7 },
+              GlobalSecondaryIndexes: [{ IndexName: 'gsi', [READ]: { ReadCapacityUnits: 5 } }],
+            },
+          ],
+        })
+      );
+      expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe('PROVISIONED');
+    });
+
+    it('leaves a declared mode alone', async () => {
+      await create(bare({ BillingMode: 'PAY_PER_REQUEST' }));
+      expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe('PAY_PER_REQUEST');
+      expect(inputs(CreateTableCommand)[0]?.['ProvisionedThroughput']).toBeUndefined();
+    });
+
+    it('refuses in the replacement pre-flight, before the old table is deleted', () => {
+      expect(() => provider.refuseCreate('T', GLOBAL, bare(), {})).toThrow(
+        /no BillingMode is declared, which means PROVISIONED/
+      );
+      expect(() => provider.refuseCreate('T', GLOBAL, capacity(), {})).not.toThrow();
+    });
+  });
+
+  describe('update where neither template declares a mode', () => {
+    it('keeps a table an older cdkd created on demand, and says the capacity is not in effect', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(3, { TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } }), capacity());
+
+      expect(billingWrites()).toEqual([]);
+      expect(warned(/declares provisioned capacity but no BillingMode, and the live table is PAY_PER_REQUEST/)).toBe(true);
+    });
+
+    it('refuses a changed capacity there, which would otherwise be dropped', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await expect(update(capacity(4), capacity(3))).rejects.toThrow(
+        /Declare BillingMode: PROVISIONED to switch it and apply the capacity/
+      );
+      expect(inputs(UpdateTableCommand)).toEqual([]);
+    });
+
+    it('refuses a capacity added to a table that declared none', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await expect(update(capacity(), bare())).rejects.toThrow(/that capacity is not in effect/);
+      expect(inputs(UpdateTableCommand)).toEqual([]);
+    });
+
+    it('is silent on an on-demand table that declares no capacity', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(bare({ Tags: [] }), bare());
+      expect(billingWrites()).toEqual([]);
+      expect(warned(/provisioned capacity|PROVISIONED/)).toBe(false);
+    });
+
+    it('keeps a PROVISIONED table and applies its changed capacity', async () => {
+      await update(capacity(4), capacity(3));
+      expect(billingWrites()).toEqual([]);
+      expect(
+        mockAutoScalingSend.mock.calls.some(
+          (c) =>
+            c[0].constructor.name === 'RegisterScalableTargetCommand' &&
+            c[0].input.MinCapacity === 4
+        )
+      ).toBe(true);
+    });
+
+    it.each<[string, UpdateContext]>([
+      ['a rollback replay', { replayingState: true }],
+      ['a drift revert', { desiredFromAwsReadback: true }],
+    ])('%s warns and does not refuse or switch the mode', async (_label, context) => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(4), capacity(3), context);
+      expect(billingWrites()).toEqual([]);
+      expect(warned(/that capacity is not in effect/)).toBe(true);
+    });
+  });
+
+  describe('update that adds or removes a declared mode', () => {
+    it('a declared PROVISIONED switches the old on-demand table and applies the capacity', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(3, { BillingMode: 'PROVISIONED' }), capacity());
+      expect(billingWrites()).toEqual([
+        expect.objectContaining({
+          BillingMode: 'PROVISIONED',
+          ProvisionedThroughput: { ReadCapacityUnits: 7, WriteCapacityUnits: 3 },
+        }),
+      ]);
+    });
+
+    it('a declared PAY_PER_REQUEST on the old on-demand table sends no billing write', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(bare({ BillingMode: 'PAY_PER_REQUEST' }), bare());
+      expect(billingWrites()).toEqual([]);
+    });
+
+    it('a removed PAY_PER_REQUEST switches to PROVISIONED, as CloudFormation does', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(), bare({ BillingMode: 'PAY_PER_REQUEST' }));
+      expect(billingWrites()).toEqual([
+        expect.objectContaining({
+          BillingMode: 'PROVISIONED',
+          ProvisionedThroughput: { ReadCapacityUnits: 7, WriteCapacityUnits: 3 },
+        }),
+      ]);
+    });
+
+    it('a removed PAY_PER_REQUEST with no capacity is refused before any write', async () => {
+      live = liveTable('PAY_PER_REQUEST');
+      await expect(update(bare(), bare({ BillingMode: 'PAY_PER_REQUEST' }))).rejects.toThrow(
+        /a PROVISIONED table needs WriteProvisionedThroughputSettings\./
+      );
+      expect(inputs(UpdateTableCommand)).toEqual([]);
+    });
+
+    // The previous side of an unsettled name is a reading of AWS; only the
+    // record says whether a template declared it.
+    it.each<[string, UpdateContext['unsettledRecordedValues'], string[]]>([
+      ['the record declared it: the unfinished switch is retried', { BillingMode: 'PAY_PER_REQUEST' }, ['PROVISIONED']],
+      ['the record declared none: the live mode stays', {}, []],
+    ])('unsettled mode, %s', async (_label, unsettledRecordedValues, modes) => {
+      live = liveTable('PAY_PER_REQUEST');
+      await update(capacity(), capacity(3, { BillingMode: 'PAY_PER_REQUEST' }), {
+        unsettledProperties: new Set(['BillingMode']),
+        unsettledRecordedValues,
+      });
+      expect(billingWrites().map((i) => i['BillingMode'])).toEqual(modes);
+    });
+  });
+
+  describe('rollback re-create from a record with no mode', () => {
+    it.each(['PAY_PER_REQUEST', 'PROVISIONED'])(
+      'restores the recorded reading %s and keeps the record whole',
+      async (mode) => {
+        const result = await create(
+          capacity(),
+          replayingStateCreateContext(new Map(), undefined, undefined, { BillingMode: mode })
+        );
+        expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe(mode);
+        expect(result.effectiveProperties).toBeUndefined();
+        expect(warned(/holds no reading/)).toBe(false);
+      }
+    );
+
+    it.each<[string, Rec, string]>([
+      ['write capacity is PROVISIONED', capacity(), 'PROVISIONED'],
+      ['no write capacity is PAY_PER_REQUEST', bare(), 'PAY_PER_REQUEST'],
+    ])('with no reading, %s, with a warning', async (_label, record, mode) => {
+      await create(record, replayingStateCreateContext(new Map()));
+      expect(inputs(CreateTableCommand)[0]?.['BillingMode']).toBe(mode);
+      expect(warned(new RegExp(`this replay creates the table ${mode}`))).toBe(true);
+    });
+  });
+});
+
+describe('AWS::DynamoDB::Table with no BillingMode', () => {
+  const TYPE = 'AWS::DynamoDB::Table';
+  const table = (extra: Rec = {}): Rec => ({ ...without(bare(), 'Replicas'), ...extra });
+  const throughput = { ReadCapacityUnits: 7, WriteCapacityUnits: 3 };
+
+  it('creates the table PROVISIONED with the declared throughput', async () => {
+    await new DynamoDBTableProvider().create('T', TYPE, table({ ProvisionedThroughput: throughput }));
+    expect(inputs(CreateTableCommand)[0]).toMatchObject({
+      BillingMode: 'PROVISIONED',
+      ProvisionedThroughput: throughput,
+    });
+  });
+
+  it('a removed PAY_PER_REQUEST switches to PROVISIONED', async () => {
+    live = liveTable('PAY_PER_REQUEST');
+    await new DynamoDBTableProvider().update(
+      'T',
+      TABLE,
+      TYPE,
+      table({ ProvisionedThroughput: throughput }),
+      table({ BillingMode: 'PAY_PER_REQUEST' })
+    );
+    expect(billingWrites()).toEqual([
+      expect.objectContaining({ BillingMode: 'PROVISIONED', ProvisionedThroughput: throughput }),
+    ]);
+  });
+});

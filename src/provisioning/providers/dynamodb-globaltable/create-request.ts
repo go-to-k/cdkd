@@ -105,11 +105,10 @@ export async function createRequestPlan(
   if (billingModeSubstituted) {
     // Strip unsent PROVISIONED capacity from the record, not on-demand ceilings; no canonicalize
     // twin, which would agree with a malformed template.
-    effectiveProperties = stripProvisionedCapacityKeys({
-      ...properties,
-      BillingMode: billingMode,
-    });
-  } else if (billingModeAbsentOnReplay) {
+    const recorded = { ...properties, BillingMode: billingMode };
+    effectiveProperties =
+      billingMode === 'PROVISIONED' ? recorded : stripProvisionedCapacityKeys(recorded);
+  } else if (billingModeAbsentOnReplay && billingMode !== 'PROVISIONED') {
     effectiveProperties = stripProvisionedCapacityKeys(properties);
   }
 

@@ -161,13 +161,6 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
       expect(result.effectiveProperties?.['BillingMode']).toBeUndefined();
     });
 
-    it('a removal from an on-demand table sends no billing change either', async () => {
-      live = liveTable('PAY_PER_REQUEST');
-      await update(base(), base({ BillingMode: 'PAY_PER_REQUEST' }));
-
-      expect(updateInputs().filter((i) => i['BillingMode'] !== undefined)).toEqual([]);
-    });
-
     it('a declared flip still goes out', async () => {
       await update(
         without(provisioned({ BillingMode: 'PAY_PER_REQUEST' }), 'WriteProvisionedThroughputSettings'),

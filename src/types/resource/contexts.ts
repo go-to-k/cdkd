@@ -128,6 +128,9 @@ export interface CreateContext extends SecretMaskingContext {
    */
   replayingState?: boolean;
 
+  /** The record's last reading of the resource this replay re-creates. */
+  restoredObservedProperties?: Readonly<Record<string, unknown>> | undefined;
+
   typedPayloadLeaves?: readonly (readonly (string | number)[])[] | undefined;
 
   customResourceStackId?: string | undefined;

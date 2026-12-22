@@ -735,6 +735,7 @@ describe('DynamoDBGlobalTableProvider round-trip', () => {
       await provider.create('X', RESOURCE_TYPE, {
         KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }],
         AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
+        BillingMode: 'PAY_PER_REQUEST',
         Replicas: [{ Region: 'us-east-1', DeletionProtectionEnabled: true }],
       });
       const createCall = mockSend.mock.calls

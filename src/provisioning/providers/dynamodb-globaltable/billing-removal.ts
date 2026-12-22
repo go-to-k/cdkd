@@ -2,11 +2,14 @@ import type { TableDescription } from '@aws-sdk/client-dynamodb';
 import { isRedactedRecordedValue } from '../../redacted-delete-address.js';
 
 /**
- * CloudFormation keeps the live mode when `BillingMode` is removed, and fails removing write
- * settings from a PROVISIONED table.
+ * An absent `BillingMode` is PROVISIONED to CloudFormation on create and when a declared one is
+ * removed; where neither template declares one, an update keeps the live mode. Removing write
+ * settings from a PROVISIONED table fails.
  */
 
 export type BillingMode = 'PROVISIONED' | 'PAY_PER_REQUEST';
+
+export const DEFAULT_BILLING_MODE: BillingMode = 'PROVISIONED';
 
 const TABLE_WRITE_KEY = 'WriteProvisionedThroughputSettings';
 
@@ -37,9 +40,33 @@ export function staysProvisioned(
   return live === 'PROVISIONED';
 }
 
+/** `observed` is a recorded pre-deploy reading; undefined when it holds no usable mode. */
+export function observedBillingMode(
+  observed: Readonly<Record<string, unknown>> | undefined
+): BillingMode | undefined {
+  const mode = observed?.['BillingMode'];
+  return isRedactedRecordedValue(mode) ? undefined : asBillingMode(mode);
+}
+
+/**
+ * The mode of a re-create from a record that holds no usable one, with no reading to restore.
+ * With no mode and no write capacity the table can only be an older cdkd's, which made it on
+ * demand: a create refuses that template.
+ */
+export function unobservedReplayBillingMode(
+  properties: Readonly<Record<string, unknown>>
+): BillingMode {
+  return declaresNoWriteSide(properties) ? 'PAY_PER_REQUEST' : DEFAULT_BILLING_MODE;
+}
+
+/**
+ * `removedByTemplate`: the recorded mode a template no longer declares; undefined for a bag that is
+ * not a template.
+ */
 export function billingModeForAbsentDesired(
   previousProperties: Readonly<Record<string, unknown>>,
   liveBillingMode: BillingMode,
+  removedByTemplate: unknown,
   replay:
     | {
         restoredObservedProperties: Readonly<Record<string, unknown>> | undefined;
@@ -48,11 +75,11 @@ export function billingModeForAbsentDesired(
       }
     | undefined
 ): BillingMode {
+  if (removedByTemplate === 'PAY_PER_REQUEST') return DEFAULT_BILLING_MODE;
   if (replay === undefined || previousProperties['BillingMode'] === undefined) {
     return liveBillingMode;
   }
-  const observed = replay.restoredObservedProperties?.['BillingMode'];
-  const restored = isRedactedRecordedValue(observed) ? undefined : asBillingMode(observed);
+  const restored = observedBillingMode(replay.restoredObservedProperties);
   if (restored !== undefined) return restored;
   replay.warn(
     `AWS::DynamoDB::GlobalTable ${replay.logicalId}: the restored template declares no ` +
