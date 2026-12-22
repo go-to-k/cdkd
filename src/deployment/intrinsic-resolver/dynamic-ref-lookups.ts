@@ -175,7 +175,11 @@ export async function resolveSecretsManagerReference(
 
 function isMissingAnswer(error: unknown): boolean {
   const name = (error as { name?: unknown } | null)?.name;
-  return name === 'ParameterNotFound' || name === 'ResourceNotFoundException';
+  return (
+    name === 'ParameterNotFound' ||
+    name === 'ParameterVersionNotFound' ||
+    name === 'ResourceNotFoundException'
+  );
 }
 
 function missingWhere(resolver: IntrinsicFunctionResolver): string {
@@ -252,7 +256,8 @@ export async function resolveSSMReference(
     // SSM answers with no message at all, so the name must be added here.
     throw markNonRetryable(
       new Error(
-        `Dynamic reference: SSM parameter ${quotedRender(loggedParameterName, "'")} is ` +
+        `Dynamic reference: SSM parameter ${quotedRender(loggedParameterName, "'")}` +
+          `${(error as Error).name === 'ParameterVersionNotFound' ? ', or the version the reference asks for,' : ''} is ` +
           `missing${missingWhere(resolver)}. Create it there, or fix the ` +
           `{{resolve:${service}:...}} reference.`,
         { cause: error }

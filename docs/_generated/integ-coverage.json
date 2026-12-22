@@ -14187,6 +14187,7 @@
         "shared-stackname-multi-region",
         "sns-subscription-update",
         "ssm-generated-name-grant",
+        "ssm-typed-parameter-not-found",
         "stack-id-uuid",
         "stale-attribute-heal",
         "state-bucket-kms",
@@ -14697,6 +14698,10 @@
           "l1"
         ],
         "ssm-generated-name-grant": [
+          "l2",
+          "literal"
+        ],
+        "ssm-typed-parameter-not-found": [
           "l2",
           "literal"
         ],

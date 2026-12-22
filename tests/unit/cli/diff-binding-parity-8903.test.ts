@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const warns = vi.hoisted(() => [] as string[]);
@@ -20,16 +22,21 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
 );
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-sts')>()),
-  STSClient: vi.fn(() => ({
-    send: vi.fn().mockResolvedValue({ Account: '123456789012', Arn: 'arn:aws:iam::123456789012:u' }),
-    destroy: vi.fn(),
-  })),
+  STSClient: class {
+    send = async () => ({ Account: '123456789012', Arn: 'arn:aws:iam::123456789012:u' });
+    destroy(): void {}
+  },
 }));
 
+import { templatesMayWriteSsm } from '../../../src/cli/commands/diff-recursive/run-written-ssm.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
-import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
+import { buildDiffTree, computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import type { ComputeStackDiffOptions } from '../../../src/cli/commands/diff-recursive/types.js';
+import {
+  conditionFingerprint,
+  conditionInputsFrom,
+} from '../../../src/deployment/condition-verdicts.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { BindingCheckId } from '../../../src/deployment/deploy-engine/deploy-flow/binding-checks.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
@@ -41,8 +48,8 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 
 /**
- * go-to-k/cdkd#8903: `cdkd diff` previews every refusal the deploy makes between
- * loading the state and its template pre-flight. Each case runs the real
+ * go-to-k/cdkd#8903: `cdkd diff` previews every refusal the deploy makes of a
+ * TEMPLATE between loading the state and its pre-flight, plus the graph's. Each case runs the real
  * `DeployEngine.deploy` and the real `computeStackDiff` over one template.
  */
 const topic = (properties: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
@@ -99,6 +106,12 @@ const REFUSED: Record<RefusalId, Record<string, unknown>[]> = {
       Rules: { R: { Assertions: [{ Assert: equals({ Ref: 'AWS::Region' }, 'eu-west-1') }] } },
       Resources: { T: topic() },
     },
+    {
+      Rules: {
+        R: { Assertions: [{ Assert: { 'Fn::Contains': [{ Ref: 'AWS::NotificationARNs' }, 'x'] } }] },
+      },
+      Resources: { T: topic() },
+    },
   ],
   'condition-select': [
     {
@@ -137,6 +150,17 @@ const ACCEPTED: Record<string, Record<string, unknown>> = {
     Rules: { R: { Assertions: [{ Assert: equals({ Ref: 'AWS::Region' }, 'us-east-1') }] } },
     Resources: { T: topic() },
   },
+  'an output a first deploy decides by its own stack id': {
+    Conditions: {
+      C: equals(
+        { 'Fn::Select': [2, { 'Fn::Split': ['/', { Ref: 'AWS::StackId' }] }] },
+        'cdkd'
+      ),
+      D: equals({ 'Fn::Sub': '${AWS::StackId}' }, 'arn'),
+    },
+    Resources: { T: topic() },
+    Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'ok'] } } },
+  },
   'a cycle a false condition prunes': {
     Conditions: { C: equals('a', 'b') },
     Resources: {
@@ -152,6 +176,7 @@ registerAllProviders(registry, providerClasses);
 const backend = {
   getState: async () => null,
   loadRollbackJournal: async () => null,
+  peekStackInstanceSibling: async () => null,
   saveState: vi.fn(),
 } as unknown as S3StateBackend;
 const emptyState = (): StackState => ({
@@ -200,6 +225,7 @@ const failWith = (name: string, message: string) =>
     $fault: 'client',
     $metadata: { httpStatusCode: 400 },
   });
+const REFUSES = /\b(?:refuse|assert|ensure|require)\w*\(|\bthrow\b/;
 let ssmFailure: () => Error;
 
 beforeEach(() => {
@@ -229,6 +255,7 @@ describe('cdkd diff blocks on what cdkd deploy refuses before its pre-flight (#8
     it(`accepts ${name} as the deploy does`, async () => {
       expect(await deployRefusal(as(template))).toBeUndefined();
       expect((await diff(as(template))).blocking).toEqual([]);
+      expect(warns).toEqual([]);
     });
   }
 
@@ -251,7 +278,24 @@ describe('cdkd diff blocks on what cdkd deploy refuses before its pre-flight (#8
       'utf8'
     );
     expect(source).toContain('of BINDING_CHECKS');
-    expect(source).not.toMatch(/\brefuse\w*\(|\bthrow\b/);
+    expect(source).not.toMatch(REFUSES);
+  });
+
+  // A refusal added here needs a preview: a `BINDING_CHECKS` or pre-flight entry, or a case above.
+  it.each([
+    ['deploy-flow/parameters.ts', undefined, undefined],
+    ['deploy-flow/validate.ts', undefined, undefined],
+    ['deploy-flow.ts', 'await resolveDeployParameters(', 'await adoptRollbackOrphans('],
+  ])('%s refuses nothing itself', (file, from, to) => {
+    const source = readFileSync(
+      new URL(`../../../src/deployment/deploy-engine/${file}`, import.meta.url),
+      'utf8'
+    );
+    const start = from === undefined ? 0 : source.indexOf(from);
+    const end = to === undefined ? source.length : source.indexOf(to);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(source.slice(start, end)).not.toMatch(REFUSES);
   });
 });
 
@@ -296,11 +340,197 @@ describe('cdkd diff does not block on what it cannot know (#8903)', () => {
     expect(blocking).toEqual([]);
   });
 
+  const UNSETTLED_P = { parameters: { P: 'on' }, parentUnresolvedParameters: new Set(['P']) };
+
+  it('judges the assertions beside one that reads an unsettled value', async () => {
+    const { blocking } = await diff(
+      as({
+        Parameters: { P: { Type: 'String' } },
+        Rules: {
+          R: { Assertions: [{ Assert: equals({ Ref: 'P' }, 'x') }, { Assert: equals('a', 'b') }] },
+          Gated: { RuleCondition: equals({ Ref: 'P' }, 'on'), Assertions: [{ Assert: equals('a', 'c') }] },
+        },
+        Resources: { T: topic() },
+      }),
+      UNSETTLED_P
+    );
+    expect(blocking).toEqual([expect.stringMatching(/^Rule R: assertion error: Assertion failed\. /)]);
+  });
+
+  const cycleOn = (condition?: string) => ({
+    A: topic({ DisplayName: { Ref: 'B' } }, condition ? { Condition: condition } : {}),
+    B: topic({ DisplayName: { Ref: 'A' } }, condition ? { Condition: condition } : {}),
+  });
+  const onP = { Parameters: { P: { Type: 'String' } }, Conditions: { C: equals({ Ref: 'P' }, 'on') } };
+
+  it('warns of a cycle only a value the parent settles later can close', async () => {
+    const { blocking } = await diff(as({ ...onP, Resources: cycleOn('C') }), UNSETTLED_P);
+    expect(blocking).toEqual([]);
+    expect(warns.join('\n')).toContain('Depending on a condition this diff could not settle: ');
+  });
+
+  it('blocks on a cycle beside a row on an unsettled condition', async () => {
+    const { blocking } = await diff(
+      as({ ...onP, Resources: { ...cycleOn(), T: topic({}, { Condition: 'C' }) } }),
+      UNSETTLED_P
+    );
+    expect(blocking).toHaveLength(1);
+  });
+
+  const selectPast = (list: unknown) => equals({ 'Fn::Select': [1, { 'Fn::Split': [',', list] }] }, 'x');
+
+  it('blocks on an out-of-bounds Select no unsettled value reaches, and only warns on one it does', async () => {
+    const template = (list: unknown) =>
+      as({ ...onP, Conditions: { ...onP.Conditions, S: selectPast(list) }, Resources: { T: topic() } });
+    expect((await diff(template('only'), UNSETTLED_P)).blocking).toHaveLength(1);
+    expect((await diff(template({ Ref: 'P' }), UNSETTLED_P)).blocking).toEqual([]);
+    expect(warns.join('\n')).toContain('`cdkd deploy` refuses this template.');
+  });
+
+  it('judges an output by the stack id a recorded stack keeps', async () => {
+    const template = as(ACCEPTED['an output a first deploy decides by its own stack id']!);
+    const result = await computeStackDiff(
+      { ...emptyState(), stackInstanceId: '11111111-1111-4111-8111-111111111111' },
+      template,
+      'us-east-1',
+      'S',
+      backend,
+      new DiffCalculator(),
+      { preflight: { registry } }
+    );
+    expect(result.blocking).toHaveLength(1);
+  });
+
+  it('does not judge an output by a verdict recorded from a secret', async () => {
+    const template = as({
+      ...onP,
+      Resources: { T: topic() },
+      Outputs: { O: { Value: { 'Fn::If': ['C', { Ref: 'AWS::NoValue' }, 'ok'] } } },
+    });
+    const parameters = { P: '{{resolve:secretsmanager:s}}' };
+    const fingerprinted = conditionFingerprint(
+      template,
+      'C',
+      conditionInputsFrom({ tokens: parameters, bound: {}, unavailable: new Set() })
+    )!;
+    const state = {
+      ...emptyState(),
+      conditionVerdicts: { C: { verdict: true, fingerprint: fingerprinted.fingerprint } },
+    } as unknown as StackState;
+    const result = await computeStackDiff(
+      state,
+      template,
+      'us-east-1',
+      'S',
+      backend,
+      new DiffCalculator(),
+      { preflight: { registry }, parameters }
+    );
+    expect(result.conditions?.['C'], 'premise: the recorded verdict is used').toBe(true);
+    expect(result.blocking).toEqual([]);
+  });
+
   it('blocks on a child value the parent does know', async () => {
     const { blocking } = await diff(child, {
       parameters: { P: 'bad' },
       parentUnresolvedParameters: new Set(),
     });
     expect(blocking).toHaveLength(3);
+  });
+});
+
+describe('an SSM parameter this run may write before the stack binds is no refusal (#8903)', () => {
+  const reader = as(REFUSED['parameter-binding'][0]!);
+  const parameter = (properties: Record<string, unknown>) => ({
+    Type: 'AWS::SSM::Parameter',
+    Properties: { Type: 'String', Value: 'v', ...properties },
+  });
+  const writers: Record<string, [Record<string, unknown>, boolean]> = {
+    'a parameter of that name': [parameter({ Name: '/gone' }), true],
+    'a computed name': [parameter({ Name: { 'Fn::Sub': '/${AWS::Region}' } }), true],
+    'a custom resource naming it': [
+      { Type: 'Custom::AWS', Properties: { Create: '{"action":"putParameter","Name":"/gone"}' } },
+      true,
+    ],
+    'another name': [parameter({ Name: '/other' }), false],
+    'a generated name': [parameter({}), false],
+  };
+
+  it.each(Object.entries(writers))('another stack holding %s', async (_name, [row, writes]) => {
+    const mayWriteSsm = templatesMayWriteSsm(() => [as({ Resources: { W: row } })]);
+    const { blocking } = await diff(reader, { mayWriteSsm });
+    expect(blocking).toHaveLength(writes ? 0 : 1);
+    expect(warns.some((w) => w.startsWith('Unless another stack'))).toBe(writes);
+  });
+
+  it.each(['/gone:3', 'arn:aws:ssm:us-east-1:123456789012:parameter/gone'])('finds %s by its name', (path) => {
+    const load = () => [as({ Resources: { W: parameter({ Name: '/gone' }) } })];
+    expect(templatesMayWriteSsm(load)(path)).toBe(true);
+  });
+
+  it('does not judge a rule by a value this run may change', async () => {
+    const template = as({
+      Parameters: { P: { Type: SSM, Default: '/here' } },
+      Rules: { R: { Assertions: [{ Assert: equals({ Ref: 'P' }, 'new') }] } },
+      Resources: { T: topic() },
+    });
+    expect((await diff(template)).blocking).toHaveLength(1);
+    expect((await diff(template, { mayWriteSsm: () => true })).blocking).toEqual([]);
+  });
+
+  describe('in a nested tree', () => {
+    let dir: string;
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'cdkd-8903-'));
+      return () => rmSync(dir, { recursive: true, force: true });
+    });
+    const row = (file: string) => ({
+      Type: 'AWS::CloudFormation::Stack',
+      Metadata: { 'aws:asset:path': file },
+      Properties: {},
+    });
+    const childBlocking = async (
+      resources: Record<string, unknown>,
+      templates: Record<string, unknown>
+    ) => {
+      for (const [name, template] of Object.entries(templates)) {
+        writeFileSync(join(dir, `${name}.json`), JSON.stringify(template));
+      }
+      const tree = await buildDiffTree({
+        stackName: 'S',
+        displayName: 'S',
+        region: 'us-east-1',
+        template: as({
+          Resources: {
+            ...resources,
+            ...Object.fromEntries(Object.keys(templates).map((n) => [n, row(`${n}.json`)])),
+          },
+        }),
+        nestedTemplates: Object.fromEntries(
+          Object.keys(templates).map((n) => [n, join(dir, `${n}.json`)])
+        ),
+        recursive: true,
+        stateBackend: backend,
+        diffCalculator: new DiffCalculator(),
+        isNestedChild: false,
+        preflight: { registry },
+      });
+      return tree.children.flatMap((child) => child.blocking);
+    };
+    const writer = { Resources: { W: parameter({ Name: '/gone' }) } };
+
+    it('blocks when nothing writes it', async () => {
+      expect(await childBlocking({}, { Reader: reader })).toHaveLength(1);
+    });
+    it('accepts one the parent writes', async () => {
+      expect(await childBlocking(writer.Resources, { Reader: reader })).toEqual([]);
+    });
+    it('accepts one a sibling writes', async () => {
+      expect(await childBlocking({}, { Reader: reader, Sibling: writer })).toEqual([]);
+    });
+    it('blocks when only the child itself writes it', async () => {
+      const own = { ...reader, Resources: { ...reader.Resources, ...writer.Resources } };
+      expect(await childBlocking({}, { Reader: own })).toHaveLength(1);
+    });
   });
 });

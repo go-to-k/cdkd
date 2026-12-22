@@ -28,3 +28,14 @@ export class SsmTypedParameterNotFoundStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'TopicArn', { value: topic.topicArn });
   }
 }
+
+/** covers: AWS::SSM::Parameter */
+export class SsmTypedParameterWriterStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+    new ssm.StringParameter(this, 'DisplayName', {
+      parameterName: PARAMETER_PATH,
+      stringValue: 'written-by-the-same-run',
+    });
+  }
+}

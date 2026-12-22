@@ -131,6 +131,7 @@ const DIFF_RECURSIVE_ORDER = [
   'load-state.ts',
   'printing.ts',
   'parameters-conditions.ts',
+  'run-written-ssm.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
   'outputs-failure.ts',

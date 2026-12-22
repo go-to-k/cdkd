@@ -17,8 +17,25 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { logger } from './logger.js';
 
-/** Pseudo parameters whose deploy value the diff may not know yet. */
-const UNSETTLED_PSEUDO_PARAMETERS: readonly string[] = ['AWS::StackId', 'AWS::NotificationARNs'];
+/** Leaves out a rule whose `RuleCondition` reads an unsettled value, and each such assertion. */
+function decidableRules(
+  template: CloudFormationTemplate,
+  unsettled: ReadonlySet<string>
+): Record<string, unknown> {
+  const readsUnsettled = (name: string, rule: unknown): boolean =>
+    [...parametersReadByRules({ ...template, Rules: { [name]: rule } })].some((ref) =>
+      unsettled.has(ref)
+    );
+  return Object.fromEntries(
+    Object.entries(template.Rules ?? {}).flatMap(([name, rule]) => {
+      if (!readsUnsettled(name, rule)) return [[name, rule]];
+      const { RuleCondition, Assertions } = (rule ?? {}) as Record<string, unknown>;
+      if (!Array.isArray(Assertions) || readsUnsettled(name, { RuleCondition })) return [];
+      const kept = Assertions.filter((assertion) => !readsUnsettled(name, assertion));
+      return [[name, { ...(rule as object), Assertions: kept }]];
+    })
+  );
+}
 
 /**
  * The refusals of the deploy's `BINDING_CHECKS`. Whatever reads a value this diff cannot know is
@@ -40,7 +57,6 @@ export async function previewBindingRefusals(args: {
   );
   recordAssumedConditions(conditions, conditionsAssumedFalse(bag));
 
-  const unsettledRefs = new Set([...unsettledParameters, ...UNSETTLED_PSEUDO_PARAMETERS]);
   const rawParameters = new Map(
     [...rawParameterValues(template, args.suppliedParameters)].filter(
       ([name]) => !unsettledParameters.has(name)
@@ -58,14 +74,7 @@ export async function previewBindingRefusals(args: {
         ),
       }),
       ...(template.Rules && {
-        Rules: Object.fromEntries(
-          Object.entries(template.Rules).filter(
-            ([name, rule]) =>
-              ![...parametersReadByRules({ ...template, Rules: { [name]: rule } })].some((ref) =>
-                unsettledRefs.has(ref)
-              )
-          )
-        ),
+        Rules: decidableRules(template, unsettledParameters),
       }),
     },
     conditions,

@@ -102,6 +102,7 @@ import {
   replaceResourcesForStack,
 } from './deploy/replace-resource-checks.js';
 import { withDependencyStacks } from './deploy/dependency-closure.js';
+import { nestedTemplatesUnder, templatesMayWriteSsm } from './diff-recursive/run-written-ssm.js';
 import { producerLookupOver } from '../../deployment/intrinsic-resolver/cdk-cross-account-ref.js';
 
 function treeNodes(node: DiffTreeNode): DiffTreeNode[] {
@@ -542,6 +543,14 @@ async function runDiff(
             }),
           },
           ...(assetRedirect && { assetRedirect }),
+          mayWriteSsm: templatesMayWriteSsm(() =>
+            targetStacks
+              .filter((stack) => stack !== stackInfo)
+              .flatMap((stack) => [
+                stack.template,
+                ...nestedTemplatesUnder(stack.nestedTemplates ?? {}),
+              ])
+          ),
           ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
           ...(options.cfnFallback === false && { cfnFallback: false }),
           ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),

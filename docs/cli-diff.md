@@ -131,7 +131,8 @@ deploy will treat that property.
   `— a failed deploy's rollback does not restore what AWS held for it beyond
   its recorded properties`.
 - `(known after deploy)`: the new value refers to a resource this deploy will
-  create, so the value does not exist yet.
+  create, so the value does not exist yet. A value this diff could not read,
+  such as a missing SSM parameter, prints the same way.
 - `[metadata only, no AWS API call]`: a `DeletionPolicy` or
   `UpdateReplacePolicy` changed. cdkd records it in state and does not call
   AWS.
@@ -388,7 +389,12 @@ In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under
 [cdkd diff: incomplete or malformed state](cli-diff-state-records.md#when-the-state-record-is-malformed).
 
-Seven cases are warnings and do not exit `3`:
+Eight cases are warnings and do not exit `3`:
+
+- An SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist,
+  and another stack of the run, or a nested stack or its parent, may write it
+  first: a resource there mentions its name, or declares an
+  `AWS::SSM::Parameter` with a computed name.
 
 - A `ServiceToken` that refers to a resource this deploy creates or replaces
   is not known until that resource exists. The diff warns, and the deploy
