@@ -412,13 +412,18 @@ export function namesRetainedTarget(
 const SG: readonly [string, RegExp] = ['AWS::EC2::SecurityGroup', /^sg-[a-f0-9]+$/];
 const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]+$/];
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
+const DOMAIN: readonly [string, RegExp] = ['AWS::SecurityAgent::TargetDomain', /^td-[a-f0-9-]+$/];
 const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
   ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::DMS::ReplicationInstance', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::EC2::ClientVpnEndpoint', new Map([['SecurityGroupIds', SG]])],
   ['AWS::ElastiCache::CacheCluster', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::Redshift::Cluster', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::SageMaker::Domain', new Map([['SubnetIds', SUBNET]])],
+  ['AWS::SecurityAgent::AgentSpace', new Map([['TargetDomainIds', DOMAIN]])],
   ['AWS::Transfer::Profile', new Map([['CertificateIds', CERT]])],
 ]);
 
@@ -438,7 +443,16 @@ function addRetainedId(
   }
   if (typeof value !== 'string') return;
   switch (`${resource.resourceType}.${key}`) {
+    case 'AWS::EC2::ClientVpnEndpoint.VpcId':
+      if (/^vpc-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::VPC', value));
+      break;
+    case 'AWS::Route53Resolver::ResolverRule.ResolverEndpointId':
+      if (/^rslvr-(?:in|out)-[a-z0-9]+$/.test(value)) {
+        result.add(typedId('AWS::Route53Resolver::ResolverEndpoint', value));
+      }
+      break;
     case 'AWS::EC2::VPNConnection.TransitGatewayId':
+    case 'AWS::NetworkFirewall::Firewall.TransitGatewayId':
       if (/^tgw-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::TransitGateway', value));
       break;
     case 'AWS::EC2::VPNConnection.VpnGatewayId':
@@ -478,10 +492,12 @@ function addRetainedId(
     case 'AWS::EC2::Instance.HostId':
       if (/^h-[a-f0-9]+$/.test(value)) result.add(typedId('AWS::EC2::Host', value));
       break;
+    case 'AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId':
     case 'AWS::KinesisVideo::Stream.KmsKeyId':
     case 'AWS::Logs::LogAnomalyDetector.KmsKeyId':
     case 'AWS::RDS::DBCluster.PerformanceInsightsKmsKeyId':
     case 'AWS::RDS::DBInstance.PerformanceInsightsKMSKeyId':
+    case 'AWS::Redshift::Cluster.KmsKeyId':
     case 'AWS::RedshiftServerless::Namespace.KmsKeyId':
     case 'AWS::SecretsManager::Secret.KmsKeyId':
       if (

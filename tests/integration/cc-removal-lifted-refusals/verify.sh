@@ -43,6 +43,8 @@ TOPIC_NAME="cdkd-clr-${CLR_SUFFIX}"
 OPT_OUT_NAME="cdkd-clr-${CLR_SUFFIX}"
 FLOW_NAME="cdkd-clr-flow-${CLR_SUFFIX}"
 ASSISTANT_NAME="cdkd-clr-${CLR_SUFFIX}"
+MEDIA_NAME="cdkd-clr-${CLR_SUFFIX}"
+SCHEMA_NAME="cdkd-clr-${CLR_SUFFIX}"
 RCS_ID=""
 
 flow_id_by_name() { # this run's flow id, empty when none
@@ -70,6 +72,11 @@ cleanup() {
     done
     aws qconnect delete-assistant --assistant-id "${a}" --region "${REGION}" >/dev/null 2>&1
   fi
+  aws mediapackagev2 delete-origin-endpoint --channel-group-name "${MEDIA_NAME}" --channel-name "${MEDIA_NAME}" --origin-endpoint-name "${MEDIA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws mediapackagev2 delete-channel --channel-group-name "${MEDIA_NAME}" --channel-name "${MEDIA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws mediapackagev2 delete-channel-group --channel-group-name "${MEDIA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws schemas delete-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
+  aws schemas delete-registry --registry-name "${SCHEMA_NAME}" --region "${REGION}" >/dev/null 2>&1
   local acct
   acct=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
   [ -n "${acct}" ] && aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${acct}:${TOPIC_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -136,6 +143,13 @@ read_guardrail() { # usage: read_guardrail <assistant id> <guardrail id> -> the 
   aws qconnect get-ai-guardrail --assistant-id "$1" --ai-guardrail-id "$2" --region "${REGION}" \
     --query aiGuardrail --output json
 }
+read_endpoint() { # -> this run's origin endpoint as JSON
+  aws mediapackagev2 get-origin-endpoint --channel-group-name "${MEDIA_NAME}" --channel-name "${MEDIA_NAME}" \
+    --origin-endpoint-name "${MEDIA_NAME}" --region "${REGION}" --output json
+}
+read_schema() { # -> this run's schema as JSON
+  aws schemas describe-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}" --output json
+}
 member() { jq -r "$1 | if . == null then \"null\" else tostring end" <<<"$2"; }
 # Never print an account id in a failure message.
 mask() { sed -E 's/[0-9]{12}/<ACCOUNT_ID>/g'; }
@@ -161,7 +175,15 @@ FLOW=$(read_flow "${FLOW_ID}")
 GUARD=$(read_guardrail "${ASSISTANT_ID}" "${GUARD_ID}")
 [ "$(member '.wordPolicyConfig.wordsConfig[0].text' "${GUARD}")" = "cdkdbadword" ] || { echo "FAIL: phase 1: guardrail word policy: $(got .wordPolicyConfig "${GUARD}")" >&2; exit 1; }
 [ "$(member '.topicPolicyConfig.topicsConfig[0].name' "${GUARD}")" = "t1" ] || { echo "FAIL: phase 1: guardrail topic policy: $(got .topicPolicyConfig "${GUARD}")" >&2; exit 1; }
-echo "    OK: Definition and both guardrail policies are live, all on cc-api"
+SCHEMA_PID=$(cc_record Schema)
+ENDPOINT_PID=$(cc_record Endpoint)
+SCHEMA=$(read_schema)
+[ "$(member .Description "${SCHEMA}")" = "cdkd integ schema" ] || { echo "FAIL: phase 1: schema description: $(got .Description "${SCHEMA}")" >&2; exit 1; }
+SCHEMA_V1=$(member .SchemaVersion "${SCHEMA}")
+ENDPOINT=$(read_endpoint)
+[ "$(member '.DashManifests[0].ManifestName' "${ENDPOINT}")" = "dash" ] || { echo "FAIL: phase 1: DASH manifest: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
+[ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: phase 1: HLS manifest: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
+echo "    OK: Definition, both guardrail policies, the schema and both manifests are live, all on cc-api"
 
 echo "==> Deploy (CDKD_TEST_UPDATE=true: the RCS agent's media triple, the role now propagated)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -190,6 +212,15 @@ FLOW=$(read_flow "${FLOW_ID}")
 GUARD=$(read_guardrail "${ASSISTANT_ID}" "${GUARD_ID}")
 [ "$(member .wordPolicyConfig "${GUARD}")" = "null" ] || { echo "FAIL: the guardrail kept WordPolicyConfig after its removal: $(got .wordPolicyConfig "${GUARD}")" >&2; exit 1; }
 [ "$(member '.topicPolicyConfig.topicsConfig[0].name' "${GUARD}")" = "t1" ] || { echo "FAIL: the guardrail lost TopicPolicyConfig: $(got .topicPolicyConfig "${GUARD}")" >&2; exit 1; }
+[ "$(cc_record Schema)" = "${SCHEMA_PID}" ] || { echo "FAIL: the schema was replaced or left cc-api" >&2; exit 1; }
+[ "$(cc_record Endpoint)" = "${ENDPOINT_PID}" ] || { echo "FAIL: the origin endpoint was replaced or left cc-api" >&2; exit 1; }
+SCHEMA=$(read_schema)
+[ "$(member .SchemaVersion "${SCHEMA}")" != "${SCHEMA_V1}" ] || { echo "FAIL: the schema still has version ${SCHEMA_V1} after its Content change" >&2; exit 1; }
+[ "$(member '.Content | fromjson | .info.version' "${SCHEMA}")" = "2.0.0" ] || { echo "FAIL: the schema does not hold the new Content" >&2; exit 1; }
+ENDPOINT=$(read_endpoint)
+[ "$(member '(.DashManifests // []) | length' "${ENDPOINT}")" = "0" ] || { echo "FAIL: the endpoint kept DashManifests after its removal: $(got .DashManifests "${ENDPOINT}")" >&2; exit 1; }
+[ "$(member '.HlsManifests[0].ManifestName' "${ENDPOINT}")" = "hls" ] || { echo "FAIL: the endpoint lost HlsManifests: $(got .HlsManifests "${ENDPOINT}")" >&2; exit 1; }
+echo "    OK: new schema version beside the Description removal, DASH gone and HLS kept — in place, on cc-api"
 echo "    OK: media triple cleared, flow on DefinitionString, word policy gone, topic policy kept — in place, on cc-api"
 
 echo "==> Destroy"
@@ -198,6 +229,9 @@ assert_gone "RCS agent ${RCS_ID} still exists after destroy" aws pinpoint-sms-vo
 assert_gone "opt-out list ${OPT_OUT_NAME} still exists after destroy" aws pinpoint-sms-voice-v2 describe-opt-out-lists --opt-out-list-names "${OPT_OUT_NAME}" --region "${REGION}"
 assert_gone "flow ${FLOW_ID} still exists after destroy" aws bedrock-agent get-flow --flow-identifier "${FLOW_ID}" --region "${REGION}"
 assert_gone "assistant ${ASSISTANT_ID} still exists after destroy" aws qconnect get-assistant --assistant-id "${ASSISTANT_ID}" --region "${REGION}"
+assert_gone "schema ${SCHEMA_NAME} still exists after destroy" aws schemas describe-schema --registry-name "${SCHEMA_NAME}" --schema-name "${SCHEMA_NAME}" --region "${REGION}"
+assert_gone "schema registry ${SCHEMA_NAME} still exists after destroy" aws schemas describe-registry --registry-name "${SCHEMA_NAME}" --region "${REGION}"
+assert_gone "channel group ${MEDIA_NAME} still exists after destroy" aws mediapackagev2 get-channel-group --channel-group-name "${MEDIA_NAME}" --region "${REGION}"
 assert_gone "bucket ${BUCKET_NAME} still exists after destroy" aws s3api head-bucket --bucket "${BUCKET_NAME}" --region "${REGION}"
 assert_gone "topic ${TOPIC_NAME} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 assert_gone "${SMS_ROLE} still exists after destroy" aws iam get-role --role-name "${SMS_ROLE}"

@@ -85,6 +85,8 @@ const NOT_KEY_MATERIAL = new Set([
   'AWS::RDS::DBInstance ManageMasterUserPassword',
   // The S3 object key of a trust store's CA certificate bundle.
   'AWS::ElasticLoadBalancingV2::TrustStore CaCertificatesBundleS3Key',
+  // The ARNs of the associated secrets, not their values.
+  'AWS::MSK::BatchScramSecret SecretArnList',
 ]);
 
 function makeLogger() {

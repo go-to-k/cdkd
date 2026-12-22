@@ -362,6 +362,9 @@ These resource types appear in integ fixtures but no SDK Provider is registered 
 - `AWS::MSK::ServerlessCluster`
 - `AWS::MediaLive::CloudWatchAlarmTemplate`
 - `AWS::MediaLive::CloudWatchAlarmTemplateGroup`
+- `AWS::MediaPackageV2::Channel`
+- `AWS::MediaPackageV2::ChannelGroup`
+- `AWS::MediaPackageV2::OriginEndpoint`
 - `AWS::MediaTailor::PlaybackConfiguration`
 - `AWS::MemoryDB::Cluster`
 - `AWS::MemoryDB::SubnetGroup`

@@ -175,6 +175,20 @@ describe('delete a retained reference before its target (#8260)', () => {
       ['AWS::ElastiCache::ReplicationGroup.SnapshottingClusterId', undefined],
       // Names a cluster, parameter group, snapshot or security group by SourceType.
       ['AWS::Redshift::EventSubscription.SourceIds', undefined],
+      // #8040 batch 14.
+      ['AWS::DMS::ReplicationInstance.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::EC2::ClientVpnEndpoint.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::EC2::ClientVpnEndpoint.VpcId', ['AWS::EC2::VPC', 'vpc-abcd1234', 'vpc-abcd1234']],
+      ['AWS::NetworkFirewall::Firewall.TransitGatewayId', ['AWS::EC2::TransitGateway', 'tgw-abcd1234', 'tgw-abcd1234']],
+      ['AWS::Redshift::Cluster.KmsKeyId', ['AWS::KMS::Key', kms, kms]],
+      ['AWS::Redshift::Cluster.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::Route53Resolver::ResolverRule.ResolverEndpointId', ['AWS::Route53Resolver::ResolverEndpoint', 'rslvr-out-abcd1234', 'rslvr-out-abcd1234']],
+      ['AWS::SecurityAgent::AgentSpace.TargetDomainIds', ['AWS::SecurityAgent::TargetDomain', 'td-0abcd123-0123-5678-9abc-0123456789ab', 'td-0abcd123-0123-5678-9abc-0123456789ab']],
+      // Zone names and a policy name, then a bare group id whose target records an ARN.
+      ['AWS::AutoScaling::AutoScalingGroup.AvailabilityZoneIds', undefined],
+      ['AWS::FSx::SnapmirrorRelationship.PolicyId', undefined],
+      ['AWS::Connect::SecurityProfile.AllowedAccessControlHierarchyGroupId', undefined],
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {

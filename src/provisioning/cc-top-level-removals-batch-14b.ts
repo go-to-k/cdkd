@@ -1,0 +1,303 @@
+/** cfn-verdict: cc-top-level-removal-refusals-batch-14b (dated in scripts/cfn-verdicts.ts) */
+import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
+
+export const CC_TOP_LEVEL_REMOVALS_BATCH_14B: ReadonlyArray<
+  readonly [string, Readonly<Record<string, CcRemovalMeasurement>>]
+> = [
+  ['AWS::IAM::WorkloadIdentityProvider', { Tags: RESET_14 }],
+  ['AWS::IAM::WorkloadIdentityTemplate', { AttestationPolicy: RESET_14, Tags: RESET_14 }],
+  ['AWS::IVS::IngestConfiguration', { StageArn: KEPT_14, Tags: RESET_14 }],
+  ['AWS::IVS::PlaybackKeyPair', { Tags: RESET_14 }],
+  ['AWS::IVS::RecordingConfiguration', { Tags: RESET_14 }],
+  ['AWS::IVS::StorageConfiguration', { Tags: RESET_14 }],
+  ['AWS::IVS::StreamKey', { Tags: RESET_14 }],
+  ['AWS::IVSChat::LoggingConfiguration', { Name: KEPT_14, Tags: RESET_14 }],
+  ['AWS::ImageBuilder::ContainerRecipe', { Tags: RESET_14 }],
+  [
+    'AWS::ImageBuilder::Image',
+    { ExecutionRole: KEPT_14, LoggingConfiguration: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::ImageBuilder::Workflow', { Tags: RESET_14 }],
+  [
+    'AWS::InspectorV2::CodeSecurityScanConfiguration',
+    {
+      Configuration: refused14(
+        'Inspector requires rule set categories on update',
+        'keep Configuration in the template'
+      ),
+      Tags: RESET_14,
+    },
+  ],
+  ['AWS::InspectorV2::Filter', { Description: KEPT_14, Tags: RESET_14 }],
+  ['AWS::IoT::OTAUpdate', { Tags: RESET_14 }],
+  [
+    'AWS::IoT::TopicRuleDestination',
+    {
+      Status: refused14(
+        'IoT requires Status on every destination update',
+        'keep Status in the template'
+      ),
+    },
+  ],
+  ['AWS::IoTCoreDeviceAdvisor::SuiteDefinition', { Tags: RESET_14 }],
+  ['AWS::IoTSecureTunneling::Tunnel', { Tags: RESET_14 }],
+  ['AWS::IoTWireless::FuotaTask', { Description: KEPT_14, Name: KEPT_14, Tags: RESET_14 }],
+  ['AWS::KafkaConnect::Connector', { Tags: RESET_14, WorkerConfiguration: RESET_14 }],
+  ['AWS::KafkaConnect::CustomPlugin', { Tags: RESET_14 }],
+  ['AWS::KafkaConnect::WorkerConfiguration', { Tags: RESET_14 }],
+  [
+    'AWS::KinesisFirehose::DeliveryStream',
+    { DeliveryStreamEncryptionConfigurationInput: RESET_14, Tags: RESET_14 },
+  ],
+  ['AWS::LakeFormation::Resource', { HybridAccessEnabled: RESET_14 }],
+  [
+    'AWS::LicenseManager::License',
+    {
+      LicenseMetadata: KEPT_14,
+      Status: refused14(
+        'License Manager requires Status on every license update',
+        'keep Status in the template'
+      ),
+      Tags: RESET_14,
+    },
+  ],
+  [
+    'AWS::LicenseManager::LicenseAssetGroup',
+    { Description: RESET_14, Properties: RESET_14, Tags: RESET_14 },
+  ],
+  ['AWS::LicenseManager::LicenseAssetRuleSet', { Description: KEPT_14, Tags: RESET_14 }],
+  ['AWS::Location::APIKey', { Description: KEPT_14, ExpireTime: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::MSK::BatchScramSecret',
+    {
+      SecretArnList: refused14(
+        'the MSK handler rejects an update without SecretArnList',
+        'keep SecretArnList in the template'
+      ),
+    },
+  ],
+  ['AWS::MSK::Channel', { Tags: RESET_14 }],
+  [
+    'AWS::MSK::Cluster',
+    {
+      ConfigurationInfo: KEPT_14,
+      EnhancedMonitoring: RESET_14,
+      LoggingInfo: RESET_14,
+      OpenMonitoring: RESET_14,
+      Rebalancing: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
+  ['AWS::MSK::Replicator', { LogDelivery: KEPT_14, Tags: RESET_14 }],
+  ['AWS::MSK::VpcConnection', { Tags: RESET_14 }],
+  [
+    'AWS::MWAAServerless::Workflow',
+    {
+      Code: RESET_14,
+      Description: RESET_14,
+      Environment: RESET_14,
+      LoggingConfiguration: RESET_14,
+      NetworkConfiguration: RESET_14,
+      Tags: RESET_14,
+      TriggerMode: RESET_14,
+    },
+  ],
+  [
+    'AWS::MediaConnect::FlowMediaStream',
+    {
+      Attributes: KEPT_14,
+      ClockRate: KEPT_14,
+      Description: KEPT_14,
+      Tags: RESET_14,
+      VideoFormat: KEPT_14,
+    },
+  ],
+  ['AWS::MediaConnect::FlowVpcInterface', { Tags: RESET_14 }],
+  [
+    'AWS::MemoryDB::MultiRegionCluster',
+    { Description: KEPT_14, NumShards: KEPT_14, Tags: RESET_14 },
+  ],
+  [
+    'AWS::NeptuneGraph::Graph',
+    { DeletionProtection: KEPT_14, PublicConnectivity: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::NeptuneGraph::GraphSnapshot', { Tags: RESET_14 }],
+  ['AWS::NetworkFirewall::ContainerAssociation', { Description: RESET_14, Tags: RESET_14 }],
+  ['AWS::NetworkFirewall::TLSInspectionConfiguration', { Description: RESET_14, Tags: RESET_14 }],
+  ['AWS::NetworkFlowMonitor::PerformanceMonitor', { Tags: RESET_14 }],
+  ['AWS::NetworkManager::ConnectAttachment', { Tags: RESET_14 }],
+  ['AWS::NetworkManager::ConnectPeer', { Tags: RESET_14 }],
+  [
+    'AWS::NetworkManager::DirectConnectGatewayAttachment',
+    { NatSystemRouteSupport: KEPT_14, Tags: RESET_14 },
+  ],
+  [
+    'AWS::NetworkManager::SiteToSiteVpnAttachment',
+    { NatSystemRouteSupport: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::NetworkManager::TransitGatewayPeering', { Tags: RESET_14 }],
+  ['AWS::NetworkManager::TransitGatewayRouteTableAttachment', { Tags: RESET_14 }],
+  ['AWS::NetworkManager::VpcAttachment', { Tags: RESET_14 }],
+  ['AWS::NetworkMonitor::Probe', { DestinationPort: KEPT_14, PacketSize: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::NetworkSecurityManager::Deployment',
+    {
+      AssociatedPolicyList: KEPT_14,
+      AssociatedScopeList: KEPT_14,
+      DeploymentDescription: KEPT_14,
+      Tags: RESET_14,
+    },
+  ],
+  [
+    'AWS::NetworkSecurityManager::Policy',
+    { AssociatedTemplateAndRuleList: KEPT_14, PolicyDescription: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::NetworkSecurityManager::Rule', { RuleDescription: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::NetworkSecurityManager::Scope',
+    { ScopeConfiguration: KEPT_14, ScopeDescription: KEPT_14, Tags: RESET_14 },
+  ],
+  [
+    'AWS::NetworkSecurityManager::Template',
+    { AssociatedRuleList: KEPT_14, Tags: RESET_14, TemplateDescription: KEPT_14 },
+  ],
+  ['AWS::Notifications::EventRule', { EventPattern: KEPT_14 }],
+  ['AWS::Notifications::NotificationConfiguration', { AggregationDuration: KEPT_14 }],
+  [
+    'AWS::PCS::ComputeNodeGroup',
+    {
+      InstanceHealthChecks: RESET_14,
+      NodeLifecycleActions: RESET_14,
+      PurchaseOption: refused14(
+        'without PurchaseOption the node group is On-Demand, which takes no SpotOptions',
+        'keep PurchaseOption in the template',
+        { onlyWhileDeclared: ['SpotOptions'] }
+      ),
+      SlurmConfiguration: RESET_14,
+      SshKeyName: RESET_14,
+    },
+  ],
+  ['AWS::PCS::Queue', { ComputeNodeGroupConfigurations: RESET_14, SlurmConfiguration: RESET_14 }],
+  ['AWS::PaymentCryptography::Alias', { KeyArn: RESET_14 }],
+  [
+    'AWS::PaymentCryptography::Key',
+    {
+      Enabled: refused14(
+        'the Payment Cryptography handler rejects an update without Enabled',
+        'keep Enabled in the template'
+      ),
+      Policy: RESET_14,
+      Tags: RESET_14,
+    },
+  ],
+  [
+    'AWS::Personalize::Campaign',
+    { CampaignConfig: KEPT_14, MinProvisionedTPS: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::Personalize::Dataset', { DatasetImportJob: KEPT_14 }],
+  ['AWS::Personalize::EventTracker', { Tags: RESET_14 }],
+  ['AWS::Personalize::Filter', { Tags: RESET_14 }],
+  ['AWS::Redshift::Integration', { IntegrationName: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::ResourceExplorer2::View',
+    { Filters: RESET_14, IncludedProperties: RESET_14, Tags: RESET_14 },
+  ],
+  ['AWS::Route53Profiles::Profile', { Tags: RESET_14 }],
+  ['AWS::Route53Profiles::ProfileAssociation', { Priority: RESET_14, Tags: RESET_14 }],
+  ['AWS::Route53Profiles::ProfileResourceAssociation', { ResourceProperties: KEPT_14 }],
+  ['AWS::S3Express::AccessPoint', { Policy: RESET_14, Scope: RESET_14, Tags: RESET_14 }],
+  [
+    'AWS::S3Express::DirectoryBucket',
+    {
+      BucketEncryption: RESET_14,
+      InventoryConfigurations: RESET_14,
+      LifecycleConfiguration: RESET_14,
+      MetricsConfigurations: RESET_14,
+      Tags: RESET_14,
+    },
+  ],
+  ['AWS::S3Files::AccessPoint', { Tags: RESET_14 }],
+  ['AWS::S3Files::FileSystem', { Tags: RESET_14 }],
+  [
+    'AWS::S3Files::MountTarget',
+    {
+      SecurityGroups: refused14(
+        'S3 Files requires SecurityGroups on every mount target update',
+        'keep SecurityGroups in the template'
+      ),
+    },
+  ],
+  [
+    'AWS::S3Tables::StorageLens',
+    { DataExport: RESET_14, Exclude: RESET_14, Include: RESET_14, Tags: RESET_14 },
+  ],
+  ['AWS::SCN::DataIntegrationFlow', { Tags: RESET_14 }],
+  ['AWS::SCN::Instance', { InstanceDescription: KEPT_14, InstanceName: KEPT_14 }],
+  [
+    'AWS::SCN::Namespace',
+    {
+      Description: refused14(
+        'Supply Chain rejects a namespace update without a description ("No update contents specified")',
+        'keep Description in the template'
+      ),
+      Tags: RESET_14,
+    },
+  ],
+  ['AWS::SMSVOICE::RegistrationAttachment', { Tags: RESET_14 }],
+  ['AWS::SSMQuickSetup::LifecycleAutomation', { Tags: RESET_14 }],
+  ['AWS::SageMaker::Cluster', { NodeRecovery: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::SageMaker::Extension',
+    { ConfigurationValues: KEPT_14, ExtensionVersion: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::SageMaker::InferenceComponent', { InferenceComponentName: KEPT_14, Tags: RESET_14 }],
+  [
+    'AWS::SageMaker::InferenceExperiment',
+    { DataStorageConfig: KEPT_14, Description: KEPT_14, ShadowModeConfig: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::SageMaker::InferenceRouter', { Tags: RESET_14 }],
+  [
+    'AWS::SecurityAgent::AgentSpace',
+    { AwsResources: RESET_14, Description: RESET_14, Tags: RESET_14, TargetDomainIds: KEPT_14 },
+  ],
+  [
+    'AWS::SecurityAgent::Pentest',
+    {
+      CleanUpStrategy: RESET_14,
+      CodeRemediationStrategy: RESET_14,
+      DisableManagedSkills: RESET_14,
+      ExcludeRiskTypes: RESET_14,
+      LogConfig: RESET_14,
+      MaxTaskHours: RESET_14,
+      NetworkTrafficConfig: RESET_14,
+      TestScope: KEPT_14,
+      Title: KEPT_14,
+      VpcConfig: RESET_14,
+    },
+  ],
+  ['AWS::SecurityAgent::PrivateConnection', { Tags: RESET_14 }],
+  [
+    'AWS::SecurityAgent::SecurityRequirementPack',
+    { Description: KEPT_14, SecurityRequirements: RESET_14, Status: KEPT_14, Tags: RESET_14 },
+  ],
+  ['AWS::SecurityAgent::TargetDomain', { Tags: RESET_14 }],
+  ['AWS::ServerlessRepo::Application', { HomePageUrl: KEPT_14, Labels: RESET_14 }],
+  [
+    'AWS::ServiceDiscovery::PrivateDnsNamespace',
+    { Description: RESET_14, Properties: RESET_14, Tags: RESET_14 },
+  ],
+  [
+    'AWS::ServiceDiscovery::PublicDnsNamespace',
+    { Description: RESET_14, Properties: RESET_14, Tags: RESET_14 },
+  ],
+  ['AWS::Textract::Adapter', { AutoUpdate: KEPT_14, Description: KEPT_14, Tags: RESET_14 }],
+  ['AWS::Transcribe::MedicalVocabulary', { Tags: RESET_14 }],
+  ['AWS::Translate::ParallelData', { Tags: RESET_14 }],
+  ['AWS::Translate::Terminology', { Description: RESET_14, Tags: RESET_14 }],
+  ['AWS::VerifiedPermissions::IdentitySource', { PrincipalEntityType: RESET_14 }],
+  ['AWS::VerifiedPermissions::Policy', { Name: KEPT_14 }],
+  ['AWS::WAFv2::LoggingConfiguration', { LoggingFilter: RESET_14, RedactedFields: RESET_14 }],
+  ['AWS::WellArchitected::Lens', { Tags: RESET_14 }],
+  ['AWS::WellArchitected::Profile', { Tags: RESET_14 }],
+];

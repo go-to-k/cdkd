@@ -193,6 +193,7 @@ These are mostly third-party CLI flags (`--query` for `aws` / `--region` for `aw
 - `--cfn-stack-name`
 - `--change-batch`
 - `--channel-arn`
+- `--channel-group-name`
 - `--channel-name`
 - `--cidr-block`
 - `--cli-binary-format`

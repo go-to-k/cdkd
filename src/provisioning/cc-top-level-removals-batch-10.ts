@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-10 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refusedViaCc14 } from './cc-top-level-removals-batch-14.js';
 import { refusedViaCc13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_11 } from './cc-top-level-removals-batch-11.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
@@ -254,7 +255,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   ],
   [
     'AWS::ApiGatewayV2::Authorizer',
-    { IdentityValidationExpression: KEPT_10, JwtConfiguration: KEPT_10 },
+    { IdentitySource: RESET_14, IdentityValidationExpression: KEPT_10, JwtConfiguration: KEPT_10 },
   ],
   ['AWS::ApiGatewayV2::VpcLink', { Tags: RESET_10 }],
   ['AWS::AppSync::ApiKey', { Description: KEPT_10, Expires: KEPT_10 }],
@@ -297,19 +298,40 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   ],
   [
     'AWS::EC2::Route',
-    Object.fromEntries(
-      (
-        [
-          'EgressOnlyInternetGatewayId',
-          'GatewayId',
-          'InstanceId',
-          'NatGatewayId',
-          'NetworkInterfaceId',
-          'TransitGatewayId',
-          'VpcPeeringConnectionId',
-        ] as const
-      ).map((property) => [property, routeTarget(property)])
-    ),
+    {
+      VpcEndpointId: refusedViaCc14(
+        'a route needs exactly one target, and CloudFormation fails the update that leaves none',
+        'keep VpcEndpointId in the template',
+        {
+          onlyWhileUndeclared: [
+            'CarrierGatewayId',
+            'CoreNetworkArn',
+            'EgressOnlyInternetGatewayId',
+            'GatewayId',
+            'InstanceId',
+            'LocalGatewayId',
+            'NatGatewayId',
+            'NetworkInterfaceId',
+            'OdbNetworkArn',
+            'TransitGatewayId',
+            'VpcPeeringConnectionId',
+          ],
+        }
+      ),
+      ...Object.fromEntries(
+        (
+          [
+            'EgressOnlyInternetGatewayId',
+            'GatewayId',
+            'InstanceId',
+            'NatGatewayId',
+            'NetworkInterfaceId',
+            'TransitGatewayId',
+            'VpcPeeringConnectionId',
+          ] as const
+        ).map((property) => [property, routeTarget(property)])
+      ),
+    },
   ],
   ['AWS::EC2::TrafficMirrorTarget', { Tags: RESET_10 }],
   ['AWS::EC2::TransitGatewayRouteTable', { Tags: RESET_10 }],
@@ -332,6 +354,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::ECS::Service',
     {
+      DeploymentController: KEPT_14,
       AvailabilityZoneRebalancing: KEPT_10,
       CapacityProviderStrategy: KEPT_10,
       DeploymentConfiguration: KEPT_10,
@@ -368,6 +391,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::ElasticLoadBalancingV2::Listener',
     {
+      MutualAuthentication: KEPT_14,
       AlpnPolicy: KEPT_10,
       Certificates: KEPT_10,
       ListenerAttributes: KEPT_10,
@@ -380,6 +404,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::ElasticLoadBalancingV2::LoadBalancer',
     {
+      Ipv4IpamPoolId: RESET_14,
       EnablePrefixForIpv6SourceNat: KEPT_10,
       EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic: KEPT_10,
       IpAddressType: RESET_10,
@@ -498,6 +523,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   [
     'AWS::Lambda::EventSourceMapping',
     {
+      Queues: refusedViaCc14(
+        'Lambda cannot update Queues on an event source mapping',
+        'keep Queues in the template'
+      ),
       BatchSize: RESET_10,
       BisectBatchOnFunctionError: RESET_10,
       DestinationConfig: RESET_10,
@@ -562,6 +591,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_10: ReadonlyArray<
   ],
   [
     'AWS::SecretsManager::Secret',
-    { Description: KEPT_10, KmsKeyId: KEPT_10, ReplicaRegions: RESET_10, Tags: RESET_10 },
+    {
+      Type: KEPT_14,
+      Description: KEPT_10,
+      KmsKeyId: KEPT_10,
+      ReplicaRegions: RESET_10,
+      Tags: RESET_10,
+    },
   ],
 ];

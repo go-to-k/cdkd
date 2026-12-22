@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-7 (dated in scripts/cfn-verdicts.ts) */
+import { KEPT_14, RESET_14, refused14 } from './cc-top-level-removals-batch-14.js';
 import { KEPT_13, RESET_13, kept8797, refused13 } from './cc-top-level-removals-batch-13.js';
 import { KEPT_12, RESET_12, refused12 } from './cc-top-level-removals-batch-12.js';
 import { KEPT_9, RESET_9 } from './cc-top-level-removals-batch-9.js';
@@ -25,6 +26,12 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::AmplifyUIBuilder::Component',
     {
+      CollectionProperties: RESET_14,
+      ComponentType: RESET_14,
+      Name: refused14(
+        'Amplify requires a component name on update ("Entity name cannot be empty")',
+        'keep Name in the template'
+      ),
       BindingProperties: RESET,
       Children: RESET,
       Overrides: RESET,
@@ -51,6 +58,8 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::AppIntegrations::Application',
     {
+      ApplicationType: KEPT_14,
+      IsService: KEPT_14,
       ApplicationConfig: KEPT,
       Description: KEPT,
       IframeConfig: KEPT,
@@ -154,7 +163,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
       Tags: RESET,
     },
   ],
-  ['AWS::CodeArtifact::PackageGroup', { ContactInfo: KEPT, Description: KEPT, Tags: RESET }],
+  [
+    'AWS::CodeArtifact::PackageGroup',
+    { OriginConfiguration: RESET_14, ContactInfo: KEPT, Description: KEPT, Tags: RESET },
+  ],
   ['AWS::Config::StoredQuery', { QueryDescription: KEPT, Tags: RESET }],
   [
     'AWS::CustomerProfiles::Domain',
@@ -170,6 +182,11 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::CustomerProfiles::ObjectType',
     {
+      Fields: refused14(
+        'the keys of an object type refer to its fields ("Missing fields")',
+        'keep Fields in the template',
+        { onlyWhileDeclared: ['Keys'], onlyWhileUndeclared: ['TemplateId'] }
+      ),
       EncryptionKey: RESET_13,
       Keys: refused13(
         'Customer Profiles rejects an object type update without Keys',
@@ -191,12 +208,15 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     'AWS::DataBrew::Dataset',
     { Format: KEPT, FormatOptions: KEPT, PathOptions: RESET, Tags: RESET },
   ],
-  ['AWS::DataBrew::Ruleset', { Description: RESET }],
+  ['AWS::DataBrew::Ruleset', { Tags: RESET_14, Description: RESET }],
   ['AWS::Deadline::Farm', { CostScaleFactor: KEPT, Description: KEPT, Tags: RESET }],
   ['AWS::Deadline::Limit', { Description: KEPT }],
   [
     'AWS::Deadline::Queue',
     {
+      JobAttachmentSettings: KEPT_14,
+      JobRunAsUser: KEPT_14,
+      RoleArn: KEPT_14,
       AllowedStorageProfileIds: RESET,
       DefaultBudgetAction: KEPT,
       Description: KEPT,
@@ -209,6 +229,17 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::EMRServerless::Application',
     {
+      AutoStartConfiguration: KEPT_14,
+      InitialCapacity: RESET_14,
+      InteractiveConfiguration: KEPT_14,
+      MaximumCapacity: KEPT_14,
+      MonitoringConfiguration: KEPT_14,
+      NetworkConfiguration: KEPT_14,
+      ReleaseLabel: refused14(
+        'CloudFormation requires ReleaseLabel on update',
+        'keep ReleaseLabel in the template'
+      ),
+      WorkerTypeSpecifications: KEPT_14,
       Architecture: KEPT,
       AutoStopConfiguration: KEPT,
       RuntimeConfiguration: KEPT,
@@ -286,6 +317,18 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::MediaPackageV2::OriginEndpoint',
     {
+      DashManifests: refused14(
+        'an origin endpoint needs at least one manifest ("NUM_MANIFESTS_LOW")',
+        'keep DashManifests, or declare another manifest in the same deploy',
+        { onlyWhileUndeclared: ['HlsManifests', 'LowLatencyHlsManifests', 'MssManifests'] }
+      ),
+      HlsManifests: RESET_14,
+      LowLatencyHlsManifests: RESET_14,
+      MssManifests: refused14(
+        'an origin endpoint needs at least one manifest ("NUM_MANIFESTS_LOW")',
+        'keep MssManifests, or declare another manifest in the same deploy',
+        { onlyWhileUndeclared: ['DashManifests', 'HlsManifests', 'LowLatencyHlsManifests'] }
+      ),
       ForceEndpointErrorConfiguration: RESET_12,
       Description: RESET,
       Segment: RESET,
@@ -326,7 +369,10 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
     },
   ],
   ['AWS::MemoryDB::ParameterGroup', { Tags: RESET }],
-  ['AWS::NetworkManager::Connection', { Description: RESET, Tags: RESET }],
+  [
+    'AWS::NetworkManager::Connection',
+    { ConnectedLinkId: RESET_14, LinkId: RESET_14, Description: RESET, Tags: RESET },
+  ],
   [
     'AWS::NetworkManager::Device',
     {
@@ -398,6 +444,7 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_7: ReadonlyArray<
   [
     'AWS::Wisdom::QuickResponse',
     {
+      GroupingConfiguration: RESET_14,
       Channels: KEPT_13,
       ContentType: KEPT,
       Description: RESET,
