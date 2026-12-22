@@ -4856,6 +4856,7 @@
           "l1"
         ],
         "drift-sg-sibling-rules": [
+          "l1",
           "literal"
         ],
         "export": [
@@ -15676,7 +15677,9 @@
     "AWS::S3::StorageLens",
     "AWS::S3Files::FileSystem",
     "AWS::S3Vectors::Index",
+    "AWS::SCN::Dataset",
     "AWS::SCN::Instance",
+    "AWS::SCN::Namespace",
     "AWS::SES::ConfigurationSet",
     "AWS::SES::EmailIdentity",
     "AWS::SMSVOICE::OptOutList",
@@ -15690,6 +15693,7 @@
     "AWS::SSM::ParameterStrategy",
     "AWS::SSM::PatchBaseline",
     "AWS::SageMaker::Domain",
+    "AWS::SageMaker::FeatureGroup",
     "AWS::SageMaker::ModelPackage",
     "AWS::SageMaker::ModelPackageGroup",
     "AWS::Scheduler::ScheduleGroup",

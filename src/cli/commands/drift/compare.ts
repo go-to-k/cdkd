@@ -1,3 +1,4 @@
+import { stripRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { Logger } from '../../../types/config.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -169,7 +170,19 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(writeOnlyPathsLookup && { writeOnlyPathsLookup }),
     ...(notComparedPolicyArns && { notComparedPolicyArns }),
   });
-  const changes = await withUnsettledRecordChanges({ resource, provider, aws, changes: compared });
+  const changes = await withUnsettledRecordChanges({
+    resource,
+    provider,
+    aws: stripRedactedSiblingMembers(
+      resource.resourceType,
+      resource.physicalId,
+      {},
+      aws,
+      resource.properties,
+      readContext
+    ).aws,
+    changes: compared,
+  });
   // Partition masks, then redact, before deciding clean/drifted: redaction masks AWS values and
   // can drop changes.
   const noEchoPartitioned = partitionNoEchoParameterChanges(changes, resource, baseline);

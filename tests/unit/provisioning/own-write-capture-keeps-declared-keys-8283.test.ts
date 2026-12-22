@@ -94,6 +94,8 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   'src/provisioning/providers/sns-subscription-provider.ts': ['AWS::SNS::Subscription'],
   'src/provisioning/providers/sns-topic-policy-provider.ts': ['AWS::SNS::TopicPolicy'],
   'src/provisioning/providers/sqs-queue-policy-provider.ts': ['AWS::SQS::QueuePolicy'],
+  // Takes members out of a key's list; the key itself stays.
+  'src/provisioning/sibling-owned-members/redacted-siblings.ts': ['AWS::EC2::SecurityGroup'],
 };
 
 /**

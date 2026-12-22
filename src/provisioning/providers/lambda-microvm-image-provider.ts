@@ -1,3 +1,4 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
 import {
   LambdaMicrovmsClient,
   CreateMicrovmImageCommand,
@@ -374,6 +375,16 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
 
     try {
       try {
+        await confirmRecordedIdentity({
+          label: 'Lambda MicroVM image',
+          permission: 'lambda:GetMicrovmImage',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+          read: () => this.client.send(new GetMicrovmImageCommand({ imageIdentifier: physicalId })),
+          identityOf: (live) => live.createdAt?.toISOString(),
+        });
         await this.client.send(new DeleteMicrovmImageCommand({ imageIdentifier: physicalId }));
       } catch (error) {
         if (error instanceof ResourceNotFoundException) {

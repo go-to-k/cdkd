@@ -35,4 +35,6 @@ export interface ReadCurrentStateContext {
   attributes?: Readonly<Record<string, unknown>>;
   provenance?: RecordedProvenanceFields;
   driftBaseline?: Readonly<Record<string, unknown>>;
+  /** The baseline an in-place update's own capture replaces. */
+  previousBaseline?: Readonly<Record<string, unknown>>;
 }

@@ -96,6 +96,8 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
   it('the drain exemption: the deploy engine still saves through the persist choke point', () => {
     expect(EXEMPTIONS.map((e) => `${e.file}#${e.fn}`)).toEqual([
       'src/provisioning/providers/apigateway/method-cfn-shape.ts#withCfnShapedMethodBaselines',
+      'src/deployment/sibling-redacted-baselines.ts#recordWithoutRedactedSiblingMembers',
+      'src/provisioning/providers/elbv2/oidc-secret.ts#withoutRecordOidcSecret',
       'src/provisioning/readback-key-aliases.ts#withSnapshotUnderDeclaredKeys',
       'src/deployment/deploy-engine/observed-capture.ts#drainObservedCaptures',
       'src/deployment/deploy-engine/observed-capture-expected.ts#installExpectedBaseline',

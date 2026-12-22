@@ -1,3 +1,4 @@
+import { confirmRecordedIdentity } from '../recorded-identity-read.js';
 import {
   LambdaWebClient,
   CreateWebFunctionEndpointCommand,
@@ -341,6 +342,22 @@ export class LambdaWebFunctionEndpointProvider implements ResourceProvider {
     }
     try {
       try {
+        await confirmRecordedIdentity({
+          label: 'Lambda web function endpoint',
+          permission: 'lambda:GetWebFunctionEndpoint',
+          resourceType,
+          logicalId,
+          physicalId,
+          context,
+          read: () =>
+            this.client.send(
+              new GetWebFunctionEndpointCommand({
+                functionName: parts.functionArn,
+                endpointName: parts.childId,
+              })
+            ),
+          identityOf: (live) => live.createdAt?.toISOString(),
+        });
         await this.client.send(
           new DeleteWebFunctionEndpointCommand({
             functionName: parts.functionArn,

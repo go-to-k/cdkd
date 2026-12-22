@@ -148,6 +148,22 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '`--accept` / `--revert` save it through their own masking (`maskMarkedNoEchoBaseline`)',
   },
   {
+    file: 'src/deployment/sibling-redacted-baselines.ts',
+    fn: 'recordWithoutRedactedSiblingMembers',
+    count: 1,
+    reason:
+      'the state write (go-to-k/cdkd#8931) takes members out of the bag already on the record and adds ' +
+      'none; what is left was judged at the site that wrote it',
+  },
+  {
+    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
+    fn: 'withoutRecordOidcSecret',
+    count: 1,
+    reason:
+      'a state load (go-to-k/cdkd#8399) takes one member, an OIDC client secret, out of the stored bag ' +
+      'and adds none',
+  },
+  {
     file: 'src/provisioning/readback-key-aliases.ts',
     fn: 'withSnapshotUnderDeclaredKeys',
     count: 1,
@@ -205,6 +221,20 @@ export interface BaselineWriter {
 }
 
 export const BASELINE_WRITERS: readonly BaselineWriter[] = [
+  {
+    file: 'src/deployment/sibling-redacted-baselines.ts',
+    fn: 'recordWithoutRedactedSiblingMembers',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a baseline loses the members another record may own as a redacted value, never gains one (#8931)',
+  },
+  {
+    file: 'src/provisioning/providers/elbv2/oidc-secret.ts',
+    fn: 'withoutRecordOidcSecret',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'a stored baseline loses the OIDC client secret an older capture kept (#8399)',
+  },
   {
     file: 'src/cli/commands/import/observed-capture.ts',
     fn: 'captureObservedForImportedResources',
