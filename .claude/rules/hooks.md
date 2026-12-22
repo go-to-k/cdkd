@@ -134,7 +134,7 @@ ONLY in a repo carrying `.markgate.yml` at its root.
 
 **Both clients run the same scripts.** `.claude/settings.json` (Claude Code)
 and `.codex/hooks.json` (Codex) register every hook alike, except the
-Claude-only `PreCompact` note (it names Claude's TodoWrite) and the Codex-only
+Claude-only `PreCompact` note (stdout steers its summary) and the Codex-only
 `rules-preload-gate`; `tests/unit/scripts/codex-parity.test.ts` holds both
 lists. Under Codex: there is no `CLAUDE_PROJECT_DIR`, so the command roots at
 `git rev-parse --show-toplevel`; the shell tool is `Bash` but every file edit

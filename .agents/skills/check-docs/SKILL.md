@@ -10,7 +10,7 @@ this repository.
 
 ## Steps
 
-1. **Identify what changed**: `git diff main...HEAD --name-only` (or
+1. **Identify what changed**: `git diff origin/main...HEAD --name-only` (or
    `git diff HEAD~5 --name-only` if on main).
 
 2. **Decide whether a deep review is needed (short-circuit)**. Most internal
@@ -85,7 +85,7 @@ this repository.
 
 ## When to run this
 
-Before committing, and again before opening the PR if anything changed since. It
+Once per PR, at the final sha, before opening it. It
 only needs re-running when one of `src/**`, `docs/**`, `README.md`, `AGENTS.md`
 or `.claude/rules/**` is edited. If issues remain unfixed, fix them and re-run —
 do not report the docs consistent.

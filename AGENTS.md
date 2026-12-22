@@ -96,10 +96,10 @@ review's sibling proves one (work-issues `implement.md` §5-b).
 
 ## Verifying and merging
 
-- **Run `/check` before every commit — it opens with a four-axis self-review —
-  `/check-docs` whenever the commit touches `src/**`, `docs/**`, `README.md`,
-  `AGENTS.md` or `.claude/rules/**`, and `/verify-pr` before opening a PR**
-  (each `.agents/skills/<name>/SKILL.md`). Not enforced;
+- **Run `/check` before every commit (it opens with a four-axis self-review).
+  Its full suite, and `/check-docs` when the PR touches `src/**`, `docs/**`,
+  `README.md`, `AGENTS.md` or `.claude/rules/**`, run once, at the final sha.
+  `/verify-pr` before opening a PR.** Not enforced;
   skipping them is how main goes red.
 - **Cost is not a tiebreaker for verification depth** on a `src/**` change:
   tokens, wall-clock or "probably fine" never justify the weaker one; unsure

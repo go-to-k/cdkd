@@ -6,18 +6,15 @@ argument-hint: "[PR-number]"
 
 # PR Readiness Verification
 
-**Under Codex**: `AskUserQuestion` is Codex's `request_user_input` tool where
-offered, else numbered options ending the turn, then wait for the answer.
-
 Heavy pre-merge check, before creating or merging a PR — NOT before every commit
 (that is `/check`). No hook or marker enforces it; the checklist still applies in
-full and is the recommended procedure before `gh pr create` / `gh pr merge`.
+full.
 
 Steps 6, 8 and 10-12 live in `references/*.md`, read at the step that uses them.
 
 ## Checklist
 
-Run each check and report pass/fail:
+Report pass/fail for each:
 
 0. **Worktree pre-flight**: `mise trust`, then `[ -d node_modules ] || vp install`.
    `mise trust` is unconditional — an untrusted `.mise.toml` makes every
@@ -37,7 +34,7 @@ Run each check and report pass/fail:
 2. **Tests**
    - `vp test run` — all unit tests pass (preferred over `vp run test`; `/check`
      step 4 has the rationale, and what to do when a hook refuses it). Report
-     the test count.
+     the test count. Reuse a full run already made at this sha.
    - Every scope / diff check in this skill uses `origin/main...HEAD`, never
      `main...HEAD` — the `integ-destroy` gate derives its scope from
      `origin/main`, so an unfetched local `main` makes this skill and the
@@ -51,8 +48,8 @@ Run each check and report pass/fail:
      the `tla-sync` review.
 
 3. **CI status**
-   - PR number: argument, else `gh pr view --json number -q .number`, else ask
-     via `AskUserQuestion`.
+   - PR number: argument, else `gh pr view --json number -q .number`. No PR yet:
+     report this step, 8 and 10-12 as pending; `/create-pr` step 8 runs them.
    - FIRST: `gh pr view <PR> --json mergeStateStatus,mergeable`. At
      `mergeable=CONFLICTING state=DIRTY` the CI workflow NEVER fires, however
      long you wait, and neither close+reopen nor a force-push of unchanged
@@ -131,13 +128,13 @@ Present results as a table:
 | build | pass/fail |
 | tests (N files, M tests) | pass/fail |
 | test coverage for changes | pass/fail |
-| CI | pass/fail |
+| CI | pass/fail/pending (no PR yet) |
 | working tree | clean/dirty |
 | docs consistency | pass/fail |
 | leftover resources | none/found |
 | integ-destroy marker (deletion-touching PRs only) | fresh/stale/n-a |
 | broad / local / schema-migration integ run (when in scope) | run/n-a |
-| code review (incl. shared-utility callers) | pass/issues found |
+| code review (incl. shared-utility callers) | pass/issues found/pending |
 | live-test changed behavior | pass/skipped/issues found |
 | retrospective + rule proposals | done/skipped |
 | residual review-nit sweep (fixed / TODO-issue / won't-do) | N items / 0 unhandled |
@@ -145,7 +142,7 @@ Present results as a table:
 | auto-close audit (no `Closes (#N)` in body) | clean / N traps fixed |
 | PR title + body freshness | up-to-date/stale (updated)/n-a (no PR yet) |
 
-If all pass, confirm "PR is ready to merge." If any fail, list the issues.
+If all pass, confirm "PR is ready to merge" (a pending row is not a pass). If any fail, list the issues.
 
 Read [../../rules/session-report.md](../../../.claude/rules/session-report.md) before
 writing the report — its `paths:` glob matches only `AGENTS.md`, which the

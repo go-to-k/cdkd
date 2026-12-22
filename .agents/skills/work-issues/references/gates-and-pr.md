@@ -9,15 +9,16 @@ tree lists none, #8149).
 
 ```
 /check           # typecheck, lint, build, tests
-/check-docs      # only if the lane touched README / AGENTS.md / docs/ / .claude/rules/**
+/check-docs      # if the lane touched src/ README AGENTS.md docs/ .claude/rules/
 # every ci.yml :check task, which rx's suite never runs (#8774); prints nothing:
 grep -oE 'vp run [a-z0-9:-]+:check' .github/workflows/ci.yml | sort -u | xargs -I{} bash -c '{} >/dev/null 2>&1 || echo "FAIL {}"'
 ```
 
 A touched `.claude/rules/**` or skill file ends no larger than
 `git show "$(git merge-base origin/main HEAD)":<file> | wc -c`; trim in the
-same PR, prose only: every `#NNNN` and `*.ts` path survives, so diff
-`grep -oE '#[0-9]+|[A-Za-z0-9_./-]+\.ts'` before and after (#8159).
+same PR: every rule and `*.ts` path survives (diff
+`grep -oE '[A-Za-z0-9_./-]+\.ts'`), at most one issue
+number per decision (Policy 3).
 
 - **Run the SKILL, not a hand-rolled command list** —
   step 1 adds `vp check --fix` and `vp run check`, where Prettier lives. A

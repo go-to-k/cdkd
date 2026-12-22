@@ -16,12 +16,12 @@ Run all quality checks and create a GitHub PR if everything passes.
      ```
      git worktree list --porcelain | awk '/^worktree /{wt=$2} /^branch refs\/heads\//{b=substr($0,index($0,"refs/heads/")+11); if (b!="main" && b!="master") print wt " on branch " b}'
      ```
-     The user almost certainly meant to run `/create-pr` from that worktree — every later `git` / `gh pr view` call defaults to cwd, so running from the parent worktree on `main` reports "no PR found for branch 'main'" while a feature branch with commits sits elsewhere. **Stop and ask** whether to proceed in the listed worktree (offer `cd <path>`) before falling through to "create a new branch".
-   - If on `main` and no other worktrees have non-main branches, ask the user for a branch name and create it: `git checkout -b <branch-name>`.
+     The user almost certainly meant that worktree, and every later `git` / `gh pr view` call defaults to cwd. **Stop and ask** whether to proceed in the listed worktree (offer `cd <path>`) before falling through to "create a new branch".
+   - If on `main` and no other worktrees have non-main branches, name the branch from the change and create it per AGENTS.md's worktree rule.
    - Branch naming convention: `feat/`, `fix/`, `refactor/`, `docs/`, `chore/` prefix.
    - Later steps assume cwd is that worktree; if the user defers the cd, abort rather than guess.
 
-2. **Run `/verify-pr`** — typecheck, lint, build, tests, CI, docs consistency, leftover resources. If any check fails, stop and report.
+2. **Run `/verify-pr`** — its PR-dependent steps stay pending until step 8. If any check fails, stop and report.
 
 3. **Ensure changes are committed and pushed**:
    - `git status` — commit any uncommitted changes that belong to this branch's work
@@ -29,16 +29,16 @@ Run all quality checks and create a GitHub PR if everything passes.
 
 4. **Check if PR already exists** for the current branch:
    - `gh pr view --json number,url -q '.url' 2>/dev/null`
-   - If a PR exists, update its title/body (see /verify-pr step 12), report the URL, and stop — skip steps 5–8
+   - If a PR exists, update its title/body (see /verify-pr step 12), and skip to step 8
 
 5. **Gather PR context**:
-   - `git log main...HEAD --oneline` — all commits in this branch
-   - `git diff main...HEAD --stat` — changed files summary
+   - `git log origin/main..HEAD --oneline` — all commits in this branch
+   - `git diff origin/main...HEAD --stat` — changed files summary
    - Determine base branch (default: `main`, overridable with `--base`)
 
 6. **Draft PR title and body**:
    - Title: concise, under 70 characters
-   - **Base the title and body on the actual diff (`git diff main...HEAD`), not just commit messages** — commit messages may reflect intermediate iterations that were later reverted
+   - **Base the title and body on the actual diff (`git diff origin/main...HEAD`), not just commit messages** — commit messages may reflect intermediate iterations that were later reverted
    - **Always write the PR title and body in English**
    - Body format:
      ```
@@ -59,7 +59,8 @@ Run all quality checks and create a GitHub PR if everything passes.
    )"
    ```
 
-8. **Report** the PR URL.
+8. **Run the `/verify-pr` steps that needed a PR**, on the pushed head: 3 (CI),
+   8 (code review), then 10-12. Report the PR URL and their results.
 
 ## Important
 

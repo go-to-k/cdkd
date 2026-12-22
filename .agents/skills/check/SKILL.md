@@ -57,14 +57,13 @@ Run these sequentially and report results.
    method stales `update-wrap-coverage.json`, and a `verify.sh` edit with no
    src change stales `cli-flag-coverage`.
 
-4. `vp test run` — the whole unit suite, only once `pgrep -fl vitest`
-   shows no other run: an uncapped run beside a peer's has hung the host, so
-   `vite.config.ts` caps a local run at half the CPUs (never fewer than 4).
-   Prefer this over `vp run test`: nothing sits between the caller and the
-   verdict. The suite takes minutes (225-715 s measured), past a shell tool's
-   default timeout: start the block below in the background (Claude Code:
-   `run_in_background`; Codex: an exec session you poll) and read the verdict
-   when it exits.
+4. **Before a commit that is not the PR's final sha**, run only the test files
+   covering the change, in `/work-issues` `gotchas.md`'s guarded form (20 at
+   most). At the final sha run `vp test run` — the whole unit suite, only once `pgrep -fl vitest`
+   shows no other run (two at once hung the host).
+   Prefer this over `vp run test` (no task runner in between). It takes minutes:
+   start the block below in the background (Claude Code: `run_in_background`;
+   Codex: an exec session you poll) and read the verdict when it exits.
 
    A user-level hook may refuse this suite on a maintainer's machine; follow
    its reason: put the remote call it names in place of `vp test run` in the

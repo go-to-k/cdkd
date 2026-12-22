@@ -227,12 +227,11 @@ a table's counts and verdicts come from its ROWS, not its headline
 (#6628); a
 completion still waiting on a reply you already sent crossed it: resend the
 reply (#6512).
-A subagent's Bash bypasses the PreToolUse hooks.
 
 **Guardrails every lane prompt must carry:**
 
-- **Name the §5-8 stage files and `/check` minus step 4, never your own
-  command list** — fix rounds too (#4561). **Forbid step 4, the FULL SUITE (a
+- **Name the §5-8 stage files and `/check` minus step 4's full suite, never your own
+  command list** — fix rounds too (#4561). **Forbid the FULL SUITE (a
   bare `tests` / `tests/unit` directory included), to the lane AND to every
   reviewer it dispatches — the lane copies the ban verbatim into each reviewer
   prompt; run it yourself, serially, and start ANY vitest of yours only while
