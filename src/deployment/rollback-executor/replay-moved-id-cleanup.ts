@@ -1,3 +1,4 @@
+import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import type { ResourceProvider, ResourceUpdateResult } from '../../types/resource.js';
 import type { ResourceState, StackState, SupersededResourceRecord } from '../../types/state.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -265,6 +266,7 @@ export async function runMovedIdCleanups(
               recordedNoEchoLeaves: sent.noEchoLeaves,
               recordedTypedPayloadLeaves: sent.typedPayloadLeaves,
               recordedCustomResourceStackId: sent.customResourceStackId,
+              ...owedDeleteContext(sent),
               maskSecrets: mask,
             })
         );
