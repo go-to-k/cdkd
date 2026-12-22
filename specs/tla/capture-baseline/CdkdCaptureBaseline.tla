@@ -43,7 +43,7 @@
                deploy after a missed or failed capture
      Update    the same install for the read after an in-place update, at
                the keys it left unchanged (UpdateOther)
-     Import    import/observed-capture.ts:200 a migrated row's deployed
+     Import    import/observed-capture.ts:212 a migrated row's deployed
                properties (and a plain row's kept keys, a kept record's
                earlier baseline) against the import's read
      Revert    replay-observed-refresh.ts:198 a rollback in-place revert's
