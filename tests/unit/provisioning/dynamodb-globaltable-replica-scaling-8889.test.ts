@@ -852,6 +852,24 @@ describe('a scaling target AWS would not remove (#8894)', () => {
     expect([...attempted.keys()].filter((path) => path.includes('ScalableTargets'))).toEqual([]);
   });
 
+  it('a refused removal is named at once, before a later step can time out', async () => {
+    twoRegions();
+    aws.targets.set(`${WEST} table Read`, '5-10');
+    refuse = (call) => (call === `DeregisterScalableTarget ${WEST} table Read` ? denied() : undefined);
+    const named = new Set<string>();
+    let before: string[] = [];
+    const answer = mockSend.getMockImplementation()!;
+    mockSend.mockImplementation(async (command: { input: Rec }, region: string) => {
+      if (command.constructor.name === 'UpdateTimeToLiveCommand') before = [...named];
+      return answer(command, region);
+    });
+    const ttl = { TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } };
+    await update({ ...template(fixed(9)), ...ttl }, template(scaled(5, 10)), {
+      markAttempted: (path) => void named.add(path),
+    });
+    expect(before).toEqual(['Replicas.ScalableTargets.us-west-2.Read']);
+  });
+
   it('a Delete of a replica names its targets before it is sent', async () => {
     twoRegions();
     const named = new Set<string>();

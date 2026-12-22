@@ -216,6 +216,9 @@ export function leaveUnsettled(key: string, path?: string, items: readonly strin
   left.names.add(key);
   if (path === undefined) return;
   left.items.set(path, new Set([...(left.items.get(path) ?? []), ...items]));
+  // Said at once too: past `--resource-timeout` the record is saved before this update ends.
+  markUnsettled(key);
+  markAttemptedItems(path, items);
 }
 
 /** This update tries `path` itself, so only what it leaves there stays recorded. */
