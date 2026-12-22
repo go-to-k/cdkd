@@ -1559,6 +1559,7 @@
     "AWS::ResilienceHub::App": [],
     "AWS::ResilienceHub::ResiliencyPolicy": [],
     "AWS::ResilienceHubV2::Policy": [],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [],
     "AWS::ResilienceHubV2::Service": [],
     "AWS::ResilienceHubV2::ServiceFunction": [],
     "AWS::ResilienceHubV2::System": [],

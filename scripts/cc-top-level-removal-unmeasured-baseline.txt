@@ -586,6 +586,7 @@ AWS::RefactorSpaces::Route Tags
 AWS::RefactorSpaces::Service Tags
 AWS::Rekognition::StreamProcessor Tags
 AWS::ResilienceHubV2::Policy SharingEnabled
+AWS::ResilienceHubV2::ScoringConfiguration Scope
 AWS::ResilienceHubV2::Service Assertions AssociatedSystems DependencyDiscovery Description DevOpsAgentConfiguration InputSources PermissionModel PolicyArn ReportConfiguration Tags
 AWS::ResilienceHubV2::ServiceFunction Description
 AWS::ResilienceHubV2::System SharingEnabled
