@@ -38,9 +38,7 @@ verify, clean up.
    others, or beside the rest run from a `--detach` sibling at the same sha,
    installed and built on its own (rows and marker in the PR tree). After a
    build beside a live run, re-scan per steps 6-7, record that fixture `FAIL`,
-   and re-run it. **Nor edit or commit in this tree while it runs**: bash reads
-   a `verify.sh` as it runs, and the marker and ledger row set at the end
-   record the tree then, not the `dist/` the run exercised (go-to-k/cdkd#8888).
+   and re-run it.
 
 2. **List available tests**: `ls tests/integration/` — never a hardcoded list.
 
