@@ -310,7 +310,7 @@ export function switchedOffReplacingMember(
   if (row?.switchedOff === undefined || typeof row.onlyWhenSet !== 'string') return undefined;
   const member = row.onlyWhenSet;
   // Both sides must be known: an unresolved intrinsic is judged again once the deploy resolves it,
-  // and CloudFormation keeps the domain when a kept block only drops the member.
+  // and a kept block that only drops the member is not measured to replace.
   return coerceCfnBoolean(memberOf(oldValue, member)) === true &&
     coerceCfnBoolean(memberOf(newValue, member)) === false
     ? [topLevelKey, member].join('.')

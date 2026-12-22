@@ -436,7 +436,8 @@ export const REPLACEMENT_EVIDENCE: ReadonlyMap<string, ReplacementEvidence> = ne
   ],
   ['AWS::Elasticsearch::Domain#AdvancedSecurityOptions', update('cfn-measured', 7083)],
   ['AWS::Elasticsearch::Domain#AdvancedSecurityOptions.Enabled', update('cfn-measured', 7083)],
-  // Measured for false to true only; true to false replaces (`switchedOff` in removal-arm.ts).
+  // The two encryption blocks: measured for false to true only; true to false replaces
+  // (`switchedOff` in removal-arm.ts).
   ['AWS::Elasticsearch::Domain#EncryptionAtRestOptions.Enabled', update('cfn-measured', 7083)],
   ['AWS::Elasticsearch::Domain#NodeToNodeEncryptionOptions', update('cfn-measured', 7083)],
   ['AWS::Elasticsearch::Domain#NodeToNodeEncryptionOptions.Enabled', update('cfn-measured', 7083)],

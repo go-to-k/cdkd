@@ -46,6 +46,9 @@ export interface PropertyChange {
 
   updatePolicyReplacement?: true;
 
+  /** requiresReplacement comes only from a flag switched off, so it stands on the new value. */
+  switchedOffReplacement?: true;
+
   replacementPropagated?: boolean;
 
   /**

@@ -23,6 +23,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
   };
 });
 
+import { isCertainReplacement } from '../../../src/analyzer/replacement-certainty.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { resolvedCreateOnlyMove } from '../../../src/analyzer/diff-calculator/resolved-create-only-move.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
@@ -197,6 +198,54 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
     };
     expect(await run('false')).toEqual({ asked: 1, replaced: true });
     expect(await run('true')).toEqual({ asked: 0, replaced: false });
+  });
+
+  it.each(RULES)('$type $block: an off read from a sibling this deploy updates waits for the deploy', async ({ type, block, member }) => {
+    const child = 'AWS::CloudFormation::Stack';
+    const run = async (value: unknown, stale: string) => {
+      const state: StackState = {
+        version: 1,
+        stackName: 'Off8881',
+        resources: {
+          Child: {
+            physicalId: 'c-1',
+            resourceType: child,
+            properties: { TemplateURL: 'old' },
+            attributes: { 'Outputs.Flag': stale },
+          },
+          R: { physicalId: 'p-1', resourceType: type, properties: { [block]: { [member]: true } }, attributes: {} },
+        },
+        outputs: {},
+        lastModified: 0,
+      };
+      const resolve = async (v: unknown): Promise<unknown> =>
+        JSON.parse(
+          JSON.stringify(v).replaceAll(
+            JSON.stringify({ 'Fn::GetAtt': ['Child', 'Outputs.Flag'] }),
+            JSON.stringify(stale)
+          )
+        );
+      const changes = await new DiffCalculator().calculateDiff(
+        state,
+        {
+          Resources: {
+            Child: { Type: child, Properties: { TemplateURL: 'new' } },
+            R: { Type: type, Properties: { [block]: { [member]: value, Note: { 'Fn::GetAtt': ['Child', 'Outputs.Flag'] } } } },
+          },
+        },
+        resolve
+      );
+      return changes.get('R')!.propertyChanges!.find((pc) => pc.path === block)!;
+    };
+    const read = { 'Fn::GetAtt': ['Child', 'Outputs.Flag'] };
+    const waiting = await run(read, 'false');
+    expect(waiting.newValueKnownAfterDeploy).toBe(true);
+    expect(waiting.requiresReplacement).toBe(false);
+    expect(isCertainReplacement(waiting)).toBe(false);
+    // The template states the off itself; only another member waits.
+    const stated = await run(false, 'x');
+    expect(stated.newValueKnownAfterDeploy).toBe(true);
+    expect(stated.requiresReplacement).toBe(true);
   });
 
   it.each(RULES)('$type $block: refused without --force-stateful-recreation, as its removal is', async ({ type, block, member }) => {

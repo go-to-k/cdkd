@@ -10,6 +10,7 @@ import { PROPERTY_SCALAR_TYPES } from '../src/provisioning/property-scalar-types
 import {
   loadSpecReplacementCandidates,
   readRegistryCreateOnlySnapshot,
+  type SpecReplacementCandidate,
 } from './spec-replacement-candidates.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,26 +30,30 @@ export interface ReplacementGapRow {
   readonly path: string;
 }
 
-type IsFlag = (type: string, path: readonly string[]) => boolean;
+/** Every flag at or below a path, so a source that names only a block still lists its flags. */
+type FlagsUnder = (type: string, path: readonly string[]) => string[][];
 
-/** Some registry paths carry the schema's own `properties` keyword as a segment. */
-const flagPath = (path: readonly string[]): string[] => path.filter((s) => s !== 'properties');
-
-export const isSchemaFlag: IsFlag = (type, path) => {
+export const schemaFlagsUnder: FlagsUnder = (type, path) => {
+  // Some registry paths carry the schema's own `properties` keyword as a segment.
+  const base = path.filter((segment) => segment !== 'properties');
   let node: unknown = JSON.parse(PROPERTY_SCALAR_TYPES.get(type) ?? '{}');
-  for (const segment of path) {
-    if (typeof node !== 'object' || node === null) return false;
+  for (const segment of base) {
+    if (typeof node !== 'object' || node === null) return [];
     node = (node as Record<string, unknown>)[segment === '*' ? '[]' : segment];
   }
-  return node === 'b';
+  const walk = (at: unknown, trail: string[]): string[][] => {
+    if (at === 'b') return [trail];
+    if (typeof at !== 'object' || at === null) return [];
+    return Object.entries(at).flatMap(([k, v]) => walk(v, [...trail, k === '[]' ? '*' : k]));
+  };
+  return walk(node, base);
 };
 
-/** Flags whose removal, while on, was measured to replace. */
-export function removalReplacingFlags(isFlag: IsFlag): Array<{ type: string; path: string[] }> {
-  return [...MEASURED_REMOVAL_REPLACEMENTS].flatMap(([key, row]) => {
+/** Properties whose removal was measured to replace. */
+export function removalReplacingPaths(): Array<{ type: string; path: string[] }> {
+  return [...MEASURED_REMOVAL_REPLACEMENTS.keys()].map((key) => {
     const [type, prop] = key.split('#') as [string, string];
-    const path = typeof row.onlyWhenSet === 'string' ? [prop, row.onlyWhenSet] : [prop];
-    return isFlag(type, path) ? [{ type, path }] : [];
+    return { type, path: [prop] };
   });
 }
 
@@ -67,10 +72,10 @@ export function readConditionalCreateOnlySnapshot(): PathsByType {
  */
 export function deriveReplacementGapRows(
   conditional: PathsByType,
-  specCandidates: Iterable<{ readonly type: string; readonly path: readonly string[] }>,
+  specCandidates: Iterable<Pick<SpecReplacementCandidate, 'type' | 'path' | 'flag'>>,
   createOnly: PathsByType,
-  isFlag: IsFlag = () => false,
-  removalFlags: Iterable<{ readonly type: string; readonly path: readonly string[] }> = []
+  flagsUnder: FlagsUnder = () => [],
+  removalPaths: Iterable<{ readonly type: string; readonly path: readonly string[] }> = []
 ): ReplacementGapRow[] {
   const rows = new Map<string, ReplacementGapRow>();
   const covered = (type: string, path: readonly string[]): boolean =>
@@ -83,20 +88,22 @@ export function deriveReplacementGapRows(
     rows.set(renderGapRow(row), row);
   };
   const addSwitchOff = (type: string, path: readonly string[]): void => {
-    if (isFlag(type, path)) add('switch-off', type, path);
+    for (const flag of flagsUnder(type, path)) add('switch-off', type, flag);
   };
   for (const [type, paths] of conditional) {
     for (const path of paths) {
       add('change', type, path);
       add('removal', type, path.slice(0, 1));
-      addSwitchOff(type, flagPath(path));
+      addSwitchOff(type, path);
     }
   }
-  for (const { type, path } of specCandidates) {
+  for (const { type, path, flag } of specCandidates) {
+    // The schema's type table lacks some paths the spec has.
+    if (flag) add('switch-off', type, path);
     add('removal', type, path.slice(0, 1));
     addSwitchOff(type, path);
   }
-  for (const { type, path } of removalFlags) addSwitchOff(type, path);
+  for (const { type, path } of removalPaths) addSwitchOff(type, path);
   return [...rows.keys()].sort().map((key) => rows.get(key)!);
 }
 
@@ -105,8 +112,8 @@ export function replacementGapRows(): ReplacementGapRow[] {
     readConditionalCreateOnlySnapshot(),
     loadSpecReplacementCandidates().candidates,
     readRegistryCreateOnlySnapshot(),
-    isSchemaFlag,
-    removalReplacingFlags(isSchemaFlag)
+    schemaFlagsUnder,
+    removalReplacingPaths()
   );
 }
 

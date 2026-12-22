@@ -115,8 +115,9 @@ export async function compareProperties(
         }
       }
 
+      let switchedOff: string | undefined;
       if (!requiresReplacement && !classified) {
-        const switchedOff = switchedOffReplacingMember(resourceType, key, oldValue, newValue);
+        switchedOff = switchedOffReplacingMember(resourceType, key, oldValue, newValue);
         if (switchedOff !== undefined) {
           requiresReplacement = true;
           this.logger.debug(
@@ -154,6 +155,7 @@ export async function compareProperties(
         oldValue,
         newValue,
         requiresReplacement,
+        ...(switchedOff !== undefined && { switchedOffReplacement: true as const }),
       });
 
       if (requiresReplacement) {

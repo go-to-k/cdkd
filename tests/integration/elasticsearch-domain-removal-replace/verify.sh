@@ -114,23 +114,30 @@ assert_diff_replaces() { # usage: assert_diff_replaces <yes|no> <property> <CDKD
     exit 1
   fi
 }
+assert_synthesized() { # usage: assert_synthesized <CDKD_TEST_UPDATE value> <property> <expected JSON>; reads the last synth
+  local actual
+  actual="$(jq -c --arg id "${LOGICAL_ID}" --arg p "$2" '.Resources[$id].Properties[$p]' "cdk.out/${STACK}.template.json")"
+  [ "${actual}" = "$3" ] || { echo "FAIL: '$1' synthesized $2 as ${actual}, expected $3" >&2; exit 1; }
+}
 
 echo "==> Step 1b (#8875, #8881): the diff shows each removal and each switch-off as a replacement (no AWS change)"
 for property in NodeToNodeEncryptionOptions EncryptionAtRestOptions; do
   assert_diff_replaces yes "${property}" "remove:${property}"
+  assert_synthesized "remove:${property}" "${property}" null
   assert_diff_replaces yes "${property}" "off:${property}"
+  assert_synthesized "off:${property}" "${property}" '{"Enabled":false}'
 done
 echo "    OK: both removals and both switch-offs preview as replacements"
 
 echo "==> Step 2 (#8875, #8881): each change is refused as a stateful replacement without the flag"
-for phase in remove:NodeToNodeEncryptionOptions off:NodeToNodeEncryptionOptions off:EncryptionAtRestOptions; do
+for phase in remove:NodeToNodeEncryptionOptions remove:EncryptionAtRestOptions off:NodeToNodeEncryptionOptions off:EncryptionAtRestOptions; do
   run_deploy "${phase}"
   if [ "${RC}" -eq 0 ]; then
     echo "FAIL: ${phase} deployed without --force-stateful-recreation (planned in place?)" >&2
     tail -40 "${DEPLOY_LOG}" >&2
     exit 1
   fi
-  if ! grep -qF "but it is a stateful resource" "${DEPLOY_LOG}"; then
+  if ! grep -qF "requires replacement (immutable property changed: ${phase#*:}) but it is a stateful resource" "${DEPLOY_LOG}"; then
     echo "FAIL: ${phase} was not refused as a stateful replacement (pre-fix: NotUpdatable in place)" >&2
     grep -iE "NotUpdatable|failed for|replacement" "${DEPLOY_LOG}" >&2 || true
     exit 1

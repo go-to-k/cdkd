@@ -1,5 +1,6 @@
 import type { ResourceChange } from '../../types/state.js';
 import type { ReplacementSiblings } from '../replacement-rules.js';
+import { switchedOffReplacingMember } from '../replacement-rules/removal-arm.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
 import { SECRET_MASK } from '../../deployment/secret-redaction.js';
 import { mentionsMask } from '../../deployment/secret-redaction/recorded-secrecy.js';
@@ -602,5 +603,15 @@ export function markNewValueKnownAfterDeploy(change: ResourceChange, path: strin
     }
     pc.newValueKnownAfterDeploy = true;
     pc.newValueTemplate = change.desiredProperties?.[path];
+    // An off read before the deploy may resolve to on, and a replacement deletes the data: unless
+    // the template states the off itself, the deploy judges the resolved value.
+    if (
+      pc.switchedOffReplacement === true &&
+      switchedOffReplacingMember(change.resourceType, path, pc.oldValue, pc.newValueTemplate) ===
+        undefined
+    ) {
+      pc.requiresReplacement = false;
+      delete pc.switchedOffReplacement;
+    }
   }
 }

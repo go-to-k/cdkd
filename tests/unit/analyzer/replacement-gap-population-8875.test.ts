@@ -73,6 +73,9 @@ function removalDecided({ type, path }: ReplacementGapRow): boolean {
   );
 }
 
+/** Measured in place from true to false on CloudFormation. */
+const SWITCH_OFF_IN_PLACE = new Set(['AWS::EC2::Instance#EbsOptimized']); // go-to-k/cdkd#7026
+
 /**
  * A verdict that always replaces, or was read from the handler's code, covers both directions. One
  * measured in place says nothing of true to false (go-to-k/cdkd#8881).
@@ -84,9 +87,9 @@ function switchOffDecided({ type, path }: ReplacementGapRow): boolean {
   const evidence = REPLACEMENT_EVIDENCE.get(`${type}#${path}`);
   return (
     registry.requiresReplacement(type, top, holding(true), holding(false)) ||
-    (members.length === 0 && registry.isClassified(type, top)) ||
     evidence?.verdict === 'replace' ||
     evidence?.kind === 'cfn-handler' ||
+    SWITCH_OFF_IN_PLACE.has(`${type}#${path}`) ||
     switchedOffReplacingMember(type, top, holding(true), holding(false)) === path
   );
 }
@@ -143,6 +146,15 @@ describe('replacement candidates with no verdict (go-to-k/cdkd#8875)', () => {
       expect(off(type, 'AdvancedSecurityOptions.Enabled')).toBe(false);
     }
     expect(rows.filter((r) => r.arm === 'switch-off').length).toBeGreaterThanOrEqual(15);
+    // Sources that name only the enclosing block: the spec or registry, then a removal row.
+    expect(
+      keys.has('switch-off AWS::EMRServerless::Application InteractiveConfiguration.StudioEnabled')
+    ).toBe(true);
+    expect(keys.has('switch-off AWS::OpenSearchService::Domain VPCOptions.EgressEnabled')).toBe(
+      true
+    );
+    // Only the spec types this one; the schema's type table has no such path.
+    expect(keys.has('switch-off AWS::CodeStar::GitHubRepository IsPrivate')).toBe(true);
     // A string or list is not a flag.
     expect(keys.has('switch-off AWS::Elasticsearch::Domain ElasticsearchVersion')).toBe(false);
   });
