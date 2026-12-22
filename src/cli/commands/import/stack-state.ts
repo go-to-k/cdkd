@@ -426,6 +426,29 @@ export function templateGetAttReads(template: unknown): Map<string, Set<string |
   return reads;
 }
 
+/** By identity, not logical id: a renamed resource still holds the secret. */
+export function priorRecordOf(
+  existingState: StackState | null | undefined,
+  logicalId: string,
+  row: { readonly physicalId?: string | undefined; readonly resourceType: string }
+): ResourceState | undefined {
+  const resources = existingState?.resources ?? {};
+  const same = (record: ResourceState | undefined): boolean =>
+    record?.physicalId === row.physicalId && record?.resourceType === row.resourceType;
+  const own = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+  return same(own) ? own : Object.values(resources).find(same);
+}
+
+/** The capture masks a removed secret AWS kept at these positions. */
+export function withPriorSecretPositions(
+  existingState: StackState | null | undefined,
+  logicalId: string,
+  resource: ResourceState
+): ResourceState {
+  const known = priorRecordOf(existingState, logicalId, resource);
+  return known ? withOffTemplateEchoesMasked(resource, {}, undefined, [known]) : resource;
+}
+
 /**
  * Compose a `StackState` from the per-resource import outcomes plus
  * dependency info recovered from the template.
@@ -603,21 +626,11 @@ export function buildStackState(
           observedBaselineRefusalReason: 'unverifiable-parameter' as const,
         }),
     };
-    // By identity, not logical id: a renamed resource still holds the secret.
-    const sameResource = (record: ResourceState | undefined): boolean =>
-      record?.physicalId === row.physicalId && record?.resourceType === row.resourceType;
-    const known = sameResource(prior)
-      ? prior
-      : Object.values(existingState?.resources ?? {}).find(sameResource);
-    if (known) {
-      // The capture masks a removed secret AWS kept at these positions.
-      resources[row.logicalId] = withOffTemplateEchoesMasked(
-        resources[row.logicalId]!,
-        {},
-        undefined,
-        [known]
-      );
-    }
+    resources[row.logicalId] = withPriorSecretPositions(
+      existingState,
+      row.logicalId,
+      resources[row.logicalId]!
+    );
   }
   if (namesParameter?.failedClosed !== undefined) {
     // The cause CLASS only: never a template value or an error's text.

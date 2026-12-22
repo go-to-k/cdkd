@@ -376,7 +376,8 @@ describe('a revert sends the block as the service updates it', () => {
 async function importCapture(
   resources: Record<string, ResourceState>,
   imported: string[],
-  read?: Record<string, unknown>
+  read?: Record<string, unknown>,
+  existing?: Record<string, ResourceState>
 ) {
   await captureObservedForImportedResources(
     {
@@ -396,7 +397,8 @@ async function importCapture(
     { debug: () => {}, info: () => {}, warn: () => {} } as never,
     new ObservedBaselineRefusals(new Set()),
     new Set(imported),
-    'reconcile-with-aws'
+    'reconcile-with-aws',
+    existing && ({ resources: existing } as never)
   );
 }
 
@@ -588,6 +590,47 @@ describe('a kept secret in a list AWS returns in another order', () => {
     });
     expect(resources.R.observedProperties).toBeDefined();
     expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+  });
+
+  const refOf = { Name: 'a', Comment: REFERENCE };
+  const held = { Name: 'a', Comment: OLD_SECRET };
+  it.each([
+    ['ahead of a kept scalar', { L: [REFERENCE, 'x'] }, { L: ['x'] }, { L: [OLD_SECRET, 'x'] }],
+    [
+      'ahead of a kept keyless item',
+      { L: [{ Comment: REFERENCE }, { Comment: 'p' }] },
+      { L: [{ Comment: 'p' }] },
+      { L: [{ Comment: OLD_SECRET }, { Comment: 'p' }] },
+    ],
+    [
+      'inside a dropped outer item',
+      { L: [{ Name: 'o1', C: [refOf] }, { Name: 'o2' }] },
+      { L: [{ Name: 'o2' }] },
+      { L: [{ Name: 'o2' }, { Name: 'o1', C: [held] }] },
+    ],
+  ])('of a dropped item %s, on import and every later capture', async (_n, before, next, read) => {
+    const existing = { R: record(before) };
+    for (const known of [existing, undefined]) {
+      const resources = {
+        R: withOffTemplateEchoesMasked(record(next), {}, new Set(), [existing.R]),
+      };
+      await importCapture(resources, ['R'], read, known);
+      expect(resources.R.observedProperties).toBeDefined();
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+      await importCapture(resources, [], read);
+      expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    }
+  });
+
+  it('keeps the public items readable when the import knows the earlier record', async () => {
+    const existing = { R: record({ Columns: [refOf, { Name: 'b' }] }) };
+    const resources = {
+      R: withOffTemplateEchoesMasked(record({ Columns: [{ Name: 'b' }] }), {}, new Set(), [existing.R]),
+    };
+    const read = { Columns: [{ Name: 'c', Comment: 'public' }, { Name: 'b' }, held] };
+    await importCapture(resources, ['R'], read, existing);
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    expect(JSON.stringify(resources)).toContain('public');
   });
 
   it('by state refresh-observed', async () => {

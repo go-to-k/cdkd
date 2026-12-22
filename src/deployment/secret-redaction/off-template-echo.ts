@@ -289,14 +289,18 @@ function isOffTemplate(
 ): boolean {
   let live = observed;
   let source = properties;
-  for (const segment of coordinate) {
+  for (const [depth, segment] of coordinate.entries()) {
     if (typeof segment === 'number') {
       if (!Array.isArray(live)) return false;
       if (!Array.isArray(source)) return isPlainObject(source);
       const pairing = listPairing(live, source, isSecretReference);
-      const recordedIndex =
-        pairing === undefined ? segment : source.findIndex((_, i) => pairing(i) === segment);
-      if (recordedIndex < 0 || recordedIndex >= source.length) return true;
+      if (pairing === undefined) {
+        const rest = coordinate.slice(depth + 1);
+        const leaf = valueAtCoordinate(live[segment], rest);
+        return leaf === undefined || !source.some((item) => valueAtCoordinate(item, rest) === leaf);
+      }
+      const recordedIndex = source.findIndex((_, i) => pairing(i) === segment);
+      if (recordedIndex < 0) return true;
       live = live[segment];
       source = source[recordedIndex];
       continue;
@@ -469,9 +473,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
   // needle may be gone.
   const previous = [
     ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.previous }) ?? []),
-    ...(input.prior ?? []).flatMap((prior) =>
-      leavesInOrderOf(bag, { ...prior, properties }, isSecretReference)
-    ),
+    ...(input.prior ?? []).flatMap((prior) => leavesInOrderOf(bag, prior, isSecretReference)),
   ];
   const holdsMaskAbove = (coordinate: NoEchoCoordinate): boolean =>
     coordinate.some((_, i) => isWhollyMask(valueAtCoordinate(masked, coordinate.slice(0, i + 1))));
@@ -517,6 +519,43 @@ function positionsWithoutReadback(
   return canonicalCoordinates(out);
 }
 
+/** As `readbackPathOf`, for a leaf `bag` does not show below its list item. */
+function lastItemPathOf(
+  bag: unknown,
+  ordered: unknown,
+  coordinate: NoEchoCoordinate,
+  isSecretReference: SecretReferenceTest
+): (string | number)[] | undefined {
+  const listed = coordinate.findLastIndex((segment) => typeof segment === 'number');
+  const item = readbackPathOf(bag, ordered, coordinate.slice(0, listed + 1), isSecretReference);
+  return item && [...item, ...coordinate.slice(listed + 1)];
+}
+
+/** Every place `coordinate` can mean, as its item may be one the template dropped at any level. */
+function possiblePathsOf(
+  live: unknown,
+  source: unknown,
+  coordinate: NoEchoCoordinate,
+  isSecretReference: SecretReferenceTest
+): (string | number)[][] {
+  const [segment, ...rest] = coordinate;
+  if (segment === undefined) return [[]];
+  const below = (at: string | number, node: unknown, from: unknown): (string | number)[][] =>
+    possiblePathsOf(node, from, rest, isSecretReference).map((path) => [at, ...path]);
+  if (typeof segment === 'string') {
+    if (!isPlainObject(live) || !Object.hasOwn(live, segment)) return [[...coordinate]];
+    return below(segment, live[segment], isPlainObject(source) ? source[segment] : undefined);
+  }
+  if (!Array.isArray(live)) return [];
+  const recorded: readonly unknown[] = Array.isArray(source) ? source : [];
+  const pairing = listPairing(live, recorded, isSecretReference);
+  const own = pairing?.(segment);
+  const declared = new Set(pairing && recorded.map((_, i) => pairing(i)));
+  return live.flatMap((item, i) =>
+    i === own ? below(i, item, recorded[segment]) : declared.has(i) ? [] : below(i, item, undefined)
+  );
+}
+
 /**
  * The record's masked positions in the list order of `bag`, its next snapshot. Kept without a
  * snapshot, a position is in template or in AWS order, or in an item the template dropped: each is
@@ -534,24 +573,11 @@ export function leavesInOrderOf(
   const snapshot = record.observedProperties;
   const ordered = snapshot ?? record.properties ?? {};
   return (observedMaskedLeavesOf(record) ?? []).flatMap((coordinate) => {
-    const kept = [...coordinate];
-    const listed = kept.findLastIndex((segment) => typeof segment === 'number');
-    if (listed < 0) return [kept];
-    const tail = kept.slice(listed + 1);
-    const item = readbackPathOf(bag, ordered, kept.slice(0, listed + 1), isSecretReference);
-    if (snapshot !== undefined) return [item === undefined ? kept : [...item, ...tail]];
-    const out = item === undefined ? [kept] : [kept, [...item, ...tail]];
-    const list = readbackPathOf(bag, ordered, kept.slice(0, listed), isSecretReference);
-    const live = list && valueAtCoordinate(bag, list);
-    const source = valueAtCoordinate(ordered, kept.slice(0, listed));
-    if (list === undefined || !Array.isArray(live) || !Array.isArray(source)) return out;
-    const pairing = listPairing(live, source, isSecretReference);
-    // The secret's item may be one the template dropped, whose identity nothing records.
-    const declared = new Set(pairing && source.map((_, i) => pairing(i)));
-    live.forEach((_, i) => {
-      if (!declared.has(i)) out.push([...list, i, ...tail]);
-    });
-    return out;
+    const item = readbackPathOf(bag, ordered, coordinate, isSecretReference);
+    if (snapshot === undefined) {
+      return [[...coordinate], ...possiblePathsOf(bag, ordered, coordinate, isSecretReference)];
+    }
+    return [item ?? lastItemPathOf(bag, ordered, coordinate, isSecretReference) ?? [...coordinate]];
   });
 }
 

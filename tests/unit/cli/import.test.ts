@@ -3036,7 +3036,15 @@ describe('cdkd import', () => {
                 state: {
                   version: 13,
                   stackName: 'P~Child',
-                  resources: { Held: heldCopy },
+                  resources: {
+                    Held: heldCopy,
+                    Bucket: {
+                      physicalId: 'b',
+                      resourceType: 'AWS::S3::Bucket',
+                      properties: { Dropped: '{{resolve:secretsmanager:db:SecretString:password}}' },
+                      attributes: {},
+                    },
+                  },
                   outputs: {},
                   stackInstanceId: OTHER_ID,
                   retiredNameGenerations,
@@ -3057,7 +3065,11 @@ describe('cdkd import', () => {
           expect.anything()
         );
         expect(saved('P~Child')?.stackInstanceId).toBe(OTHER_ID);
-        expect(saved('P~Child')).toMatchObject({ retiredNameGenerations, supersededResources });
+        expect(saved('P~Child')).toMatchObject({
+          retiredNameGenerations,
+          supersededResources,
+          resources: { Bucket: { observedMaskedLeaves: [['Dropped']] } },
+        });
 
         // A child with a LEGACY record stays legacy: no id is minted for it.
         const childRecord = (extra: Record<string, unknown>) => ({

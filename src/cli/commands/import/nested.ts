@@ -56,6 +56,7 @@ import {
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import {
   buildStackState,
+  withPriorSecretPositions,
   dropExcludedDependencies,
   rebuiltLogicalIdsFrom,
   recordImportOnRollbackJournal,
@@ -597,6 +598,9 @@ export async function importNestedStackChildrenRecursive(args: {
         null,
         false
       );
+      for (const [id, record] of Object.entries(childStackState.resources)) {
+        childStackState.resources[id] = withPriorSecretPositions(childPrior?.state, id, record);
+      }
       childStackState.parentStack = parentStackName;
       childStackState.parentLogicalId = childLogicalId;
       childStackState.parentRegion = parentRegion;
@@ -697,7 +701,8 @@ export async function importNestedStackChildrenRecursive(args: {
         // go-to-k/cdkd#8212: a nested child is imported only by a migration,
         // whose records take CloudFormation's deployed properties (#6840),
         // except the rows that kept the template's: those are reconciled.
-        new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id)))
+        new Set([...childRebuiltIds].filter((id) => !childDeployedSourcedIds.has(id))),
+        childPrior?.state
       );
 
       await recordImportOnRollbackJournal(
