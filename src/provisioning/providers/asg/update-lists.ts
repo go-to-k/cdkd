@@ -535,9 +535,7 @@ export async function applyTargetGroupArnsDiff(
   if (swap !== undefined) {
     // A target group moved to `TrafficSources` is attached again in this
     // swap, and AWS lists it under `TargetGroupARNs` too.
-    const movedTargetGroups = movedIn
-      .filter((e) => e.Type === 'elbv2' || (e.Type === undefined && isTargetGroupArn(e.Identifier)))
-      .map((e) => e.Identifier as string);
+    const movedTargetGroups = elbv2TrafficSourceIds(movedIn);
     await this.waitForTargetGroupArnsConvergence(
       physicalId,
       new Set([...nextArns, ...retainedArns, ...movedTargetGroups]),
@@ -727,8 +725,18 @@ export async function applyTrafficSourcesDiff(
   );
 }
 
-function isTargetGroupArn(identifier: string | undefined): boolean {
-  return identifier !== undefined && identifier.includes(':targetgroup/');
+/**
+ * The ELBv2 target groups among `TrafficSources` entries: AWS lists them under
+ * `TargetGroupARNs` too, so the target group convergence poll expects them.
+ */
+export function elbv2TrafficSourceIds(entries: readonly unknown[]): string[] {
+  return (entries as TrafficSourceEntry[])
+    .filter(
+      (e) =>
+        typeof e.Identifier === 'string' &&
+        (e.Type === 'elbv2' || (e.Type === undefined && e.Identifier.includes(':targetgroup/')))
+    )
+    .map((e) => e.Identifier as string);
 }
 
 export async function applyNotificationConfigurationsDiff(

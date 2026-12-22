@@ -248,8 +248,5 @@ NoPollAfterTimeout == pollSendsAfterTimeout = 0
 NoCleanupAbandoned == cleanup # "abandoned"
 
 \* A change made for the operation is never left without its restore.
-\* Deliberate exception (security over completion): an IAM inline policy
-\* respelling with no document to put back (IAM answered the old spelling
-\* absent before the delete) puts nothing past the deadline (iam-policy/respell.ts).
 NoChangeStranded == pair # "stranded"
 ==============================================================================

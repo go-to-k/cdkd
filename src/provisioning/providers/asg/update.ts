@@ -1,6 +1,10 @@
 import type { ASGProvider } from '../asg-provider.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
-import { trafficSourcesMovedIn } from './update-lists.js';
+import {
+  elbv2TrafficSourceIds,
+  trafficSourcesMovedIn,
+  type TrafficSourceEntry,
+} from './update-lists.js';
 import {
   UpdateAutoScalingGroupCommand,
   type AvailabilityZoneDistribution,
@@ -268,12 +272,14 @@ export async function update(
       lbsMovedIn,
       mask
     );
+    // Target groups attached as traffic sources stay listed under
+    // TargetGroupARNs until the TrafficSources step: the poll expects them.
     await this.applyTargetGroupArnsDiff(
       physicalId,
       nextTgs,
       prev.TargetGroupARNs as string[],
       mask,
-      retained.TargetGroupARNs,
+      [...retained.TargetGroupARNs, ...elbv2TrafficSourceIds(prev.TrafficSources)],
       tgsMovedIn
     );
     await this.applyMetricsCollectionDiff(
@@ -289,7 +295,21 @@ export async function update(
     await this.applyTrafficSourcesDiff(
       physicalId,
       next.TrafficSources,
-      [...prev.TrafficSources, ...lbsMovedIn, ...tgsMovedIn],
+      // A traffic source the template moves to LoadBalancerNames or
+      // TargetGroupARNs is attached there now: detaching it here would take
+      // off what the template declares.
+      [
+        ...(prev.TrafficSources as TrafficSourceEntry[]).filter(
+          (e) =>
+            e.Identifier === undefined ||
+            (next.TrafficSources as TrafficSourceEntry[]).some(
+              (n) => n.Identifier === e.Identifier
+            ) ||
+            !(nextLbs.includes(e.Identifier) || nextTgs.includes(e.Identifier))
+        ),
+        ...lbsMovedIn,
+        ...tgsMovedIn,
+      ],
       mask
     );
     await this.applyNotificationConfigurationsDiff(

@@ -201,6 +201,65 @@ describe('AWS::IAM::Policy case-only PolicyName rename (go-to-k/cdkd#6874)', () 
     expect(calls.at(-1)!.input['PolicyDocument']).toBe(live);
   });
 
+  it.each([
+    ['Users', 'User'],
+    ['Groups', 'Group'],
+  ])('reads the live document of a %s principal through its own Get call (T9-1)', async (key, kind) => {
+    const live = JSON.stringify({
+      Version: '2012-10-17',
+      Statement: [{ Effect: 'Deny', Action: 's3:DeleteObject', Resource: '*' }],
+    });
+    mockSend.mockImplementation(async (command: Cmd) => {
+      calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === `Get${kind}PolicyCommand`) {
+        return { PolicyDocument: encodeURIComponent(live) };
+      }
+      if (command.constructor.name === `Put${kind}PolicyCommand` && command.input['PolicyName'] === 'casepol') {
+        throw new Error('Throttling');
+      }
+      return {};
+    });
+    await expect(
+      new IAMPolicyProvider().update(
+        'P',
+        'CasePol',
+        TYPE,
+        { PolicyName: 'casepol', PolicyDocument: DOC_B, [key]: ['p1'] },
+        { PolicyName: 'CasePol', PolicyDocument: '***', [key]: ['p1'] }
+      )
+    ).rejects.toThrow(/Throttling/);
+    expect(ops()).toEqual([
+      `Get${kind}Policy p1 CasePol`,
+      `Delete${kind}Policy p1 CasePol`,
+      `Put${kind}Policy p1 casepol`,
+      `Put${kind}Policy p1 CasePol`,
+    ]);
+    expect(calls.at(-1)!.input['PolicyDocument']).toBe(live);
+  });
+
+  it("reads every principal's live document before any delete (X9-3)", async () => {
+    mockSend.mockImplementation(async (command: Cmd) => {
+      calls.push({ op: command.constructor.name.replace(/Command$/, ''), input: command.input });
+      if (command.constructor.name === 'GetRolePolicyCommand') {
+        if (command.input['RoleName'] === 'r2') {
+          throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        }
+        return { PolicyDocument: encodeURIComponent(JSON.stringify(DOC_A)) };
+      }
+      return {};
+    });
+    await expect(
+      new IAMPolicyProvider().update(
+        'P',
+        'CasePol',
+        TYPE,
+        { PolicyName: 'casepol', PolicyDocument: DOC_B, Roles: ['r1', 'r2'] },
+        { PolicyName: 'CasePol', PolicyDocument: '***', Roles: ['r1', 'r2'] }
+      )
+    ).rejects.toThrow(/Could not read inline policy/);
+    expect(ops()).toEqual(['GetRolePolicy r1 CasePol', 'GetRolePolicy r2 CasePol']);
+  });
+
   it('an old spelling already gone (NoSuchEntity) still gets the new one put', async () => {
     const { NoSuchEntityException } = await import('@aws-sdk/client-iam');
     mockSend.mockImplementation(async (command: Cmd) => {

@@ -1,4 +1,8 @@
-import { putRespelledInlinePolicy } from '../iam-policy/respell.js';
+import {
+  prepareRespell,
+  putRespelledInlinePolicy,
+  type PreparedRespell,
+} from '../iam-policy/respell.js';
 import type { IAMUserGroupProvider } from '../iam-user-group-provider.js';
 import {
   GetUserCommand,
@@ -470,24 +474,37 @@ export async function updateUserInlinePolicies(
   // case is the same policy, so its old spelling is deleted right before the
   // put of the new one, as CloudFormation does, and the new spelling is
   // listed (`putRespelledInlinePolicy`).
+  // go-to-k/cdkd#8837: every respelling's document to put back is found
+  // before any policy of this user changes (`prepareRespell`).
+  const prepared = new Map<string, PreparedRespell>();
+  for (const policyName of newMap.keys()) {
+    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
+    prepared.set(
+      policyName,
+      await prepareRespell({
+        oldNames: respelled,
+        newName: policyName,
+        oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
+        read: async (name) =>
+          (
+            await this.iamClient.send(
+              new GetUserPolicyCommand({ UserName: userName, PolicyName: name })
+            )
+          ).PolicyDocument,
+        v,
+      })
+    );
+  }
   for (const [policyName, policyDoc] of newMap) {
     throwIfDeadlineExpired();
     const policyDocument = typeof policyDoc === 'string' ? policyDoc : JSON.stringify(policyDoc);
-    const respelled = plan.respelled.filter((old) => sameInlinePolicyName(old, policyName));
     await putRespelledInlinePolicy({
       what: `IAM user ${userName} inline policy ${policyName} respell`,
-      oldNames: respelled,
       newName: policyName,
       newDocument: policyDocument,
-      oldDocument: respelled[0] === undefined ? undefined : oldMap.get(respelled[0]),
+      prepared: prepared.get(policyName)!,
       remove: (name) =>
         this.iamClient.send(new DeleteUserPolicyCommand({ UserName: userName, PolicyName: name })),
-      read: async (name) =>
-        (
-          await this.iamClient.send(
-            new GetUserPolicyCommand({ UserName: userName, PolicyName: name })
-          )
-        ).PolicyDocument,
       put: (name, document) =>
         this.iamClient.send(
           new PutUserPolicyCommand({

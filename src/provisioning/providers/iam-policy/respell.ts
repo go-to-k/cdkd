@@ -1,6 +1,5 @@
 import { NoSuchEntityException } from '@aws-sdk/client-iam';
 import {
-  ResourceDeadlineStoppedError,
   runSwap,
   swapDeadlinePassed,
   throwIfDeadlineExpired,
@@ -8,6 +7,49 @@ import {
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import { policyContentKey } from '../../policy-document-content.js';
+
+/** What a respelling deletes, and the document it puts back if it stops. */
+export interface PreparedRespell {
+  /** The old spellings to delete; empty when IAM holds none (a plain put). */
+  oldNames: readonly string[];
+  /** The document of `oldNames[0]` to put back; set whenever `oldNames` is not empty. */
+  restoreDocument?: string;
+}
+
+/**
+ * Before any delete (go-to-k/cdkd#8837): the document a respelling puts back
+ * if it stops. A recorded document is used only when it is what AWS held;
+ * for a `{{resolve:` reference, a mask kept in state or no record, the live
+ * document is read and held in memory only (never logged or recorded: it may
+ * hold resolved secrets). An absent policy is not the narrower end: it drops
+ * the old document's explicit `Deny`, so no delete goes out without a
+ * document to put back. IAM holding no such policy sends no delete; a read
+ * that fails, or a document that does not parse, refuses the respelling.
+ */
+export async function prepareRespell(opts: {
+  /** The old spellings this principal holds; empty for a plain put. */
+  oldNames: readonly string[];
+  newName: string;
+  /** The recorded document of `oldNames[0]`. */
+  oldDocument: unknown;
+  /** The live document of `policyName` as IAM returns it (URL-encoded). */
+  read: (policyName: string) => Promise<string | undefined>;
+  /** Masks a name for a message. */
+  v: (value: string) => string;
+}): Promise<PreparedRespell> {
+  const { oldNames, oldDocument } = opts;
+  const restoreName = oldNames[0];
+  if (restoreName === undefined) return { oldNames: [] };
+  if (oldDocument !== undefined && oldDocument !== null && !holdsSecretDerivedEntry(oldDocument)) {
+    return {
+      oldNames,
+      restoreDocument: typeof oldDocument === 'string' ? oldDocument : JSON.stringify(oldDocument),
+    };
+  }
+  throwIfDeadlineExpired();
+  const live = await readLiveDocument(opts.read, restoreName, opts.newName, opts.v);
+  return live === undefined ? { oldNames: [] } : { oldNames, restoreDocument: live };
+}
 
 /**
  * One inline policy put on one principal, whose name changes only in case
@@ -17,56 +59,35 @@ import { policyContentKey } from '../../policy-document-content.js';
  *
  * go-to-k/cdkd#8837: the principal holds no such policy between the delete
  * and the put, so the pair runs as one swap. Once a delete went out, the put
- * follows past the deadline, or the old spelling is put back with its
- * recorded document: when the put fails, on Ctrl-C before it, and when the
- * deadline passed by then and the new document grants something else (the
- * operation then stops where it began rather than granting what it failed to
- * finish). A recorded document is put back only when it is what AWS held;
- * for a `{{resolve:` reference, a mask kept in state or no record, the live
- * document is read before the delete and held in memory only (never logged
- * or recorded: it may hold resolved secrets). An absent policy is not the
- * narrower end: it drops the old document's explicit `Deny`. A read that
- * fails refuses the respelling before anything is deleted.
+ * follows past the deadline, or the old spelling is put back with the
+ * document {@link prepareRespell} found: when the put fails, on Ctrl-C before
+ * it, and when the deadline passed by then and the new document grants
+ * something else (the operation then stops where it began rather than
+ * granting what it failed to finish).
  */
 export async function putRespelledInlinePolicy(opts: {
   /** Names the swap in the interrupt error. */
   what: string;
-  /** The old spellings this principal holds; empty for a plain put. */
-  oldNames: readonly string[];
   newName: string;
   newDocument: string;
-  /** The recorded document of `oldNames[0]`. */
-  oldDocument: unknown;
+  /** From {@link prepareRespell}, run before this principal (or any) changed. */
+  prepared: PreparedRespell;
   remove: (policyName: string) => Promise<unknown>;
-  /** The live document of `policyName` as IAM returns it (URL-encoded). */
-  read: (policyName: string) => Promise<string | undefined>;
   put: (policyName: string, document: string) => Promise<unknown>;
   debug: (message: string) => void;
   warn: (message: string) => void;
   /** Masks a name for a log line. */
   v: (value: string) => string;
 }): Promise<void> {
-  const { oldNames, newName, newDocument, v } = opts;
+  const { newName, newDocument, v } = opts;
+  const { oldNames, restoreDocument } = opts.prepared;
   const restoreName = oldNames[0];
-  if (restoreName === undefined) {
+  if (restoreName === undefined || restoreDocument === undefined) {
     throwIfDeadlineExpired();
     await opts.put(newName, newDocument);
     return;
   }
-  const oldDocument = opts.oldDocument;
-  let restoreDocument =
-    oldDocument === undefined || oldDocument === null || holdsSecretDerivedEntry(oldDocument)
-      ? undefined
-      : typeof oldDocument === 'string'
-        ? oldDocument
-        : JSON.stringify(oldDocument);
-  if (restoreDocument === undefined) {
-    throwIfDeadlineExpired();
-    restoreDocument = await readLiveDocument(opts.read, restoreName, newName, v);
-  }
-  const differs =
-    restoreDocument !== undefined &&
-    policyContentKey(restoreDocument) !== policyContentKey(newDocument);
+  const differs = policyContentKey(restoreDocument) !== policyContentKey(newDocument);
   await runSwap({
     what: opts.what,
     first: async (accepted) => {
@@ -81,13 +102,7 @@ export async function putRespelledInlinePolicy(opts: {
       }
     },
     second: async () => {
-      // No document to put back: IAM answered that the old spelling was not
-      // held, yet a delete went out (a concurrent put). Past the deadline
-      // nothing is put and the stop is reported (recover warns).
-      if (restoreDocument === undefined && swapDeadlinePassed()) {
-        throw new ResourceDeadlineStoppedError();
-      }
-      if (restoreDocument !== undefined && differs && swapDeadlinePassed()) {
+      if (differs && swapDeadlinePassed()) {
         await opts.put(restoreName, restoreDocument);
         opts.warn(
           `The resource timeout passed while inline policy ${v(restoreName)} was respelled as ${v(newName)} with a new document; cdkd put the old spelling and document back`
@@ -98,17 +113,13 @@ export async function putRespelledInlinePolicy(opts: {
     },
     // One spelling is put back: IAM holds one policy for all of them.
     recover: async () => {
-      if (restoreDocument !== undefined) {
-        try {
-          await opts.put(restoreName, restoreDocument);
-          return;
-        } catch {
-          // warned below
-        }
+      try {
+        await opts.put(restoreName, restoreDocument);
+      } catch {
+        opts.warn(
+          `Could not put inline policy ${v(restoreName)} back after its respelling as ${v(newName)} did not finish; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
+        );
       }
-      opts.warn(
-        `Could not put inline policy ${v(restoreName)} back after its respelling as ${v(newName)} did not finish; it is absent until the next deploy or ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))}`
-      );
     },
   });
 }
@@ -116,7 +127,9 @@ export async function putRespelledInlinePolicy(opts: {
 /**
  * The live document of the old spelling, read before its delete because the
  * recorded one cannot be put back. `undefined` when IAM holds no such policy
- * (nothing to put back); any other failure refuses the respelling.
+ * (nothing to delete). Any other failure, and a document that is not a JSON
+ * policy, refuses the respelling. The refusal names the error class only and
+ * carries no cause: the SDK error may quote the account.
  */
 async function readLiveDocument(
   read: (policyName: string) => Promise<string | undefined>,
@@ -131,17 +144,37 @@ async function readLiveDocument(
     raw = await read(policyName);
   } catch (error) {
     if (error instanceof NoSuchEntityException) return undefined;
-    throw new Error(refusal(errorName(error)), { cause: error });
+    throw new Error(refusal(errorName(error)));
   }
   if (raw === undefined || raw === '') throw new Error(refusal('no document returned'));
+  let decoded: string;
   try {
-    return decodeURIComponent(raw);
+    decoded = decodeURIComponent(raw);
   } catch {
-    return raw;
+    throw new Error(refusal('the document returned is not URL-encoded'));
   }
+  if (!isPolicyDocument(decoded)) {
+    throw new Error(refusal('the document returned is not a JSON policy'));
+  }
+  return decoded;
+}
+
+function isPolicyDocument(text: string): boolean {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    return false;
+  }
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.prototype.hasOwnProperty.call(value, 'Statement')
+  );
 }
 
 function errorName(error: unknown): string {
   const name = (error as { name?: unknown } | null)?.name;
-  return typeof name === 'string' && name !== '' ? name : 'error';
+  return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9.]*$/.test(name) ? name : 'error';
 }

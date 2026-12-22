@@ -2222,7 +2222,8 @@ const ASG_ROLE = (name: string): string => `arn:aws:iam::${ACCOUNT}:role/${name}
  * them, with every Attach / Detach this run already sent applied. Update's
  * convergence poll (waitForTargetGroupArnsConvergence in asg-provider.ts)
  * reads them back until they match the desired set, so a fixed answer would
- * spin it for 30s.
+ * spin it for 30s. An `elbv2` traffic source is listed here too, as AWS does
+ * (measured for AttachTrafficSources, docs/design/6854-b-db-compute-normalization-rules.md).
  */
 function asgLiveTargetGroups(bag: Bag): string[] {
   const live = new Set(
@@ -2230,20 +2231,44 @@ function asgLiveTargetGroups(bag: Bag): string[] {
       ? (bag['TargetGroupARNs'] as unknown[]).filter((v): v is string => typeof v === 'string')
       : []
   );
+  if (Array.isArray(bag['TrafficSources'])) {
+    for (const source of bag['TrafficSources'] as unknown[]) {
+      const { Identifier, Type } = (source ?? {}) as { Identifier?: unknown; Type?: unknown };
+      if (Type === 'elbv2' && typeof Identifier === 'string') live.add(Identifier);
+    }
+  }
   for (const line of wire) {
     const entry = JSON.parse(line) as unknown[];
     const command = entry[0];
-    if (
-      command !== 'AttachLoadBalancerTargetGroupsCommand' &&
-      command !== 'DetachLoadBalancerTargetGroupsCommand'
-    ) {
-      continue;
-    }
     const params = new URLSearchParams(String(entry[entry.length - 1]));
-    for (const [key, value] of params) {
-      if (!key.startsWith('TargetGroupARNs.member.')) continue;
-      if (command === 'AttachLoadBalancerTargetGroupsCommand') live.add(value);
-      else live.delete(value);
+    if (
+      command === 'AttachLoadBalancerTargetGroupsCommand' ||
+      command === 'DetachLoadBalancerTargetGroupsCommand'
+    ) {
+      for (const [key, value] of params) {
+        if (!key.startsWith('TargetGroupARNs.member.')) continue;
+        if (command === 'AttachLoadBalancerTargetGroupsCommand') live.add(value);
+        else live.delete(value);
+      }
+    } else if (
+      command === 'AttachTrafficSourcesCommand' ||
+      command === 'DetachTrafficSourcesCommand'
+    ) {
+      // TrafficSources.member.N.Identifier / .Type
+      const members = new Map<string, { id?: string; type?: string }>();
+      for (const [key, value] of params) {
+        const m = /^TrafficSources\.member\.(\d+)\.(Identifier|Type)$/.exec(key);
+        if (m === null) continue;
+        const member = members.get(m[1]!) ?? {};
+        if (m[2] === 'Identifier') member.id = value;
+        else member.type = value;
+        members.set(m[1]!, member);
+      }
+      for (const { id, type } of members.values()) {
+        if (id === undefined || type !== 'elbv2') continue;
+        if (command === 'AttachTrafficSourcesCommand') live.add(id);
+        else live.delete(id);
+      }
     }
   }
   return [...live];

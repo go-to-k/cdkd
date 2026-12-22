@@ -380,8 +380,58 @@ describe('ASGProvider update — malformed lists are refused before any call (#3
       [{ Identifier: TG_A, Type: 'elbv2' }],
     ]);
     expect(sent(DetachTrafficSourcesCommand)).toHaveLength(0);
-    // The convergence poll expected the moved target group: one read, no warning.
-    expect(sent(DescribeAutoScalingGroupsCommand).length).toBeLessThanOrEqual(2);
+  });
+
+  // X8-3 / X9-4 (T9-3): the poll's expected set, read off the call so a wrong
+  // set fails on the assertion, not on the poll's 30 s cap.
+  const expectedSets = (): string[][] => {
+    const poll = vi.mocked(provider.waitForTargetGroupArnsConvergence);
+    return poll.mock.calls.map(([, expected]) => [...expected].sort());
+  };
+
+  it('expects a target group moved to TrafficSources in the convergence poll (X8-3)', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B], TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] },
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_A] }
+    );
+    expect(expectedSets()).toEqual([[TG_A, TG_B].sort()]);
+  });
+
+  it('expects a target group already attached as a traffic source in the convergence poll (X9-4)', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_B], TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] },
+      { AutoScalingGroupName: 'my-asg', TrafficSources: [{ Identifier: TG_A, Type: 'elbv2' }] }
+    );
+    expect(expectedSets()).toEqual([[TG_A, TG_B].sort()]);
+  });
+
+  it('never detaches a traffic source the template moves to TargetGroupARNs or LoadBalancerNames (X9-5)', async () => {
+    vi.spyOn(provider, 'waitForTargetGroupArnsConvergence').mockResolvedValue(undefined);
+    await provider.update(
+      'MyAsg',
+      'my-asg',
+      TYPE,
+      { AutoScalingGroupName: 'my-asg', TargetGroupARNs: [TG_A], LoadBalancerNames: ['clb-1'] },
+      {
+        AutoScalingGroupName: 'my-asg',
+        TrafficSources: [
+          { Identifier: TG_A, Type: 'elbv2' },
+          { Identifier: 'clb-1', Type: 'elb' },
+          { Identifier: TG_B, Type: 'elbv2' },
+        ],
+      }
+    );
+    expect(sent(DetachTrafficSourcesCommand).map((c) => c.input['TrafficSources'])).toEqual([
+      [{ Identifier: TG_B, Type: 'elbv2' }],
+    ]);
   });
 
   it("passes the update's masker to the load balancer and traffic source swaps (X8-4)", async () => {

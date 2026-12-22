@@ -97,7 +97,10 @@ import { IAMInstanceProfileProvider } from '../../../src/provisioning/providers/
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { ELBv2Provider } from '../../../src/provisioning/providers/elbv2-provider.js';
 import { GlueTriggerProvider } from '../../../src/provisioning/providers/glue-provider.js';
-import { putRespelledInlinePolicy } from '../../../src/provisioning/providers/iam-policy/respell.js';
+import {
+  prepareRespell,
+  putRespelledInlinePolicy,
+} from '../../../src/provisioning/providers/iam-policy/respell.js';
 import { KinesisStreamProvider } from '../../../src/provisioning/providers/kinesis-provider.js';
 import { RDSDBProxyTargetGroupProvider } from '../../../src/provisioning/providers/rds-dbproxy-targetgroup-provider.js';
 import {
@@ -206,22 +209,27 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
       read?: (n: string) => Promise<string | undefined>;
     } = {}
   ) =>
+    (async () =>
     putRespelledInlinePolicy({
       what: 'respell',
-      oldNames: ['readpolicy'],
       newName: 'ReadPolicy',
       newDocument: over.newDocument ?? NEW_DOC,
-      oldDocument: 'oldDocument' in over ? over.oldDocument : OLD_DOC,
+      prepared: await prepareRespell({
+        oldNames: ['readpolicy'],
+        newName: 'ReadPolicy',
+        oldDocument: 'oldDocument' in over ? over.oldDocument : OLD_DOC,
+        read:
+          over.read ??
+          (async (name) => {
+            calls.push(`read ${name}`);
+            return encodeURIComponent(LIVE_DENY);
+          }),
+        v: (value) => value,
+      }),
       remove: async (name) => {
         await later(5_000, () => undefined);
         calls.push(`remove ${name}`);
       },
-      read:
-        over.read ??
-        (async (name) => {
-          calls.push(`read ${name}`);
-          return encodeURIComponent(LIVE_DENY);
-        }),
       put:
         over.put ??
         (async (name, document) => {
@@ -232,7 +240,7 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
       debug: () => undefined,
       warn: (message) => calls.push(`warn ${message}`),
       v: (value) => value,
-    });
+    }))();
 
   it('puts the old spelling and document back when the new document grants something else', async () => {
     const calls: string[] = [];
@@ -281,7 +289,7 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
     expect(calls).toEqual([]);
   });
 
-  it('a live document IAM no longer holds deletes nothing to restore and puts the new one', async () => {
+  it('sends no delete when IAM holds no such policy, and puts the new one (X8-1)', async () => {
     const calls: string[] = [];
     const { NoSuchEntityException: Gone } = await import('@aws-sdk/client-iam');
     await unbounded(() =>
@@ -292,7 +300,71 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
         },
       })
     );
-    expect(calls).toEqual(['remove readpolicy', 'put ReadPolicy new']);
+    expect(calls).toEqual(['put ReadPolicy new']);
+  });
+
+  it('prepares no delete when IAM holds no such policy (X8-1)', async () => {
+    const { NoSuchEntityException: Gone } = await import('@aws-sdk/client-iam');
+    const prepared = await prepareRespell({
+      oldNames: ['readpolicy'],
+      newName: 'ReadPolicy',
+      oldDocument: undefined,
+      read: async () => {
+        throw new Gone({ $metadata: {}, message: 'gone' });
+      },
+      v: (value) => value,
+    });
+    expect(prepared).toEqual({ oldNames: [] });
+  });
+
+  it('sends no delete without a document to put back, whatever it is handed (X8-1)', async () => {
+    const calls: string[] = [];
+    await unbounded(() =>
+      putRespelledInlinePolicy({
+        what: 'respell',
+        newName: 'ReadPolicy',
+        newDocument: NEW_DOC,
+        prepared: { oldNames: ['readpolicy'] },
+        remove: async (name) => {
+          calls.push(`remove ${name}`);
+        },
+        put: async (name) => {
+          calls.push(`put ${name}`);
+        },
+        debug: () => undefined,
+        warn: () => undefined,
+        v: (value) => value,
+      })
+    );
+    expect(calls).toEqual(['put ReadPolicy']);
+  });
+
+  for (const [label, raw] of [
+    ['not URL-encoded', '%E0%A4%A'],
+    ['not JSON', encodeURIComponent('not json')],
+    ['without a Statement', encodeURIComponent('{"Version":"2012-10-17"}')],
+  ] as const) {
+    it(`refuses before the delete when the live document is ${label} (X9-2)`, async () => {
+      const calls: string[] = [];
+      const error = await unbounded(() => respell(calls, { oldDocument: undefined, read: async () => raw }));
+      expect(String(error)).toMatch(/Could not read inline policy readpolicy .*deleted nothing/);
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it('a refused read carries no SDK error text or cause (X9-1)', async () => {
+    const calls: string[] = [];
+    const error = (await unbounded(() =>
+      respell(calls, {
+        oldDocument: undefined,
+        read: async () => {
+          throw refusal('AccessDenied', 'arn:aws:iam::123456789012:role/x is not authorized');
+        },
+      })
+    )) as Error;
+    expect(error.message).toMatch(/\(AccessDenied\)/);
+    expect(error.message).not.toContain('123456789012');
+    expect(error.cause).toBeUndefined();
   });
 
   it('finishes the respelling when the document is unchanged', async () => {
@@ -329,15 +401,13 @@ describe('IAM inline policy respelling past the deadline (X6-6, X6-13)', () => {
     const { inner } = await underDeadline(1_000, () =>
       putRespelledInlinePolicy({
         what: 'respell',
-        oldNames: ['readpolicy'],
         newName: 'ReadPolicy',
         newDocument: NEW_DOC,
-        oldDocument: OLD_DOC,
+        prepared: { oldNames: ['readpolicy'], restoreDocument: JSON.stringify(OLD_DOC) },
         remove: async () => {
           await later(5_000, () => undefined);
           throw new NoSuchEntityException({ message: 'gone', $metadata: {} });
         },
-        read: async () => undefined,
         put: async (name) => {
           calls.push(`put ${name}`);
         },

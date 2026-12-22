@@ -204,6 +204,31 @@ describe.each(KINDS)('$kind inline Policies (go-to-k/cdkd#6874)', ({ prefix, run
     expect(calls).toEqual([`Get${prefix}Policy CasePol`]);
   });
 
+  it("reads every respelled policy's live document before any delete (X9-3)", async () => {
+    send.mockImplementation(async (command: Cmd) => {
+      const name = String(command.input['PolicyName']);
+      calls.push(`${command.constructor.name.replace(/Command$/, '')} ${name}`);
+      if (command.constructor.name.startsWith('Get')) {
+        if (name === 'OtherPol') throw Object.assign(new Error('denied'), { name: 'AccessDenied' });
+        return { PolicyDocument: encodeURIComponent(JSON.stringify(DOC_A)) };
+      }
+      return {};
+    });
+    await expect(
+      run(
+        [
+          { PolicyName: 'casepol', PolicyDocument: DOC_B },
+          { PolicyName: 'otherpol', PolicyDocument: DOC_B },
+        ],
+        [
+          { PolicyName: 'CasePol', PolicyDocument: '***' },
+          { PolicyName: 'OtherPol', PolicyDocument: '***' },
+        ]
+      )
+    ).rejects.toThrow(/Could not read inline policy/);
+    expect(calls).toEqual([`Get${prefix}Policy CasePol`, `Get${prefix}Policy OtherPol`]);
+  });
+
   it("another policy's failing put leaves a respelled policy that was not reached in place", async () => {
     send.mockImplementation(async (command: Cmd) => {
       const name = String(command.input['PolicyName']);

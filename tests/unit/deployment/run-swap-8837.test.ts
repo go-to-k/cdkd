@@ -155,6 +155,32 @@ describe('runSwap (#8837)', () => {
     expect(steps).toEqual([]);
   });
 
+  it('recovers an ordinary second half that failed after its own write was accepted (X8-2)', async () => {
+    const refusal = new Error('confirmation failed');
+    const { steps, spec } = swap({
+      first: async () => 'none',
+      second: async (_first, accepted) => {
+        accepted();
+        steps.push('second write');
+        throw refusal;
+      },
+    });
+    expect(await caught(runSwap(spec))).toBe(refusal);
+    expect(steps).toEqual(['second write', 'recover confirmation failed']);
+  });
+
+  it('leaves an ordinary second half that failed before any accepted write unrecovered', async () => {
+    const refusal = new Error('attach refused');
+    const { steps, spec } = swap({
+      first: async () => 'none',
+      second: async () => {
+        throw refusal;
+      },
+    });
+    expect(await caught(runSwap(spec))).toBe(refusal);
+    expect(steps).toEqual([]);
+  });
+
   it('lets a deadline opened inside the swap bound its own work', async () => {
     const seen: number[] = [];
     await runSwap({

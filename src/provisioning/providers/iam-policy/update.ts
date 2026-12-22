@@ -25,7 +25,7 @@ import {
 } from './principal-identity.js';
 import { deferIamPropagationSettle } from '../../iam-propagation-settle.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
-import { putRespelledInlinePolicy } from './respell.js';
+import { prepareRespell, putRespelledInlinePolicy, type PreparedRespell } from './respell.js';
 
 /**
  * Update an IAM inline policy
@@ -381,18 +381,33 @@ export async function update(
       (name) => name !== newPolicyName && name.toLowerCase() === newPolicyName.toLowerCase()
     );
     const recordedDocument = previousProperties['PolicyDocument'];
-    for (const { kind, desired, recorded, put, remove, read } of kinds) {
+    // go-to-k/cdkd#8837: every principal's document to put back is found
+    // before any principal changes (`prepareRespell`), so a refused read
+    // never leaves the rename done on some principals only.
+    const prepared = new Map<string, PreparedRespell>();
+    for (const { kind, desired, recorded, read } of kinds) {
       const held = new Set([...recorded].map((name) => name.toLowerCase()));
       for (const name of desired) {
-        const respell = held.has(name.toLowerCase()) ? respelled : [];
+        prepared.set(
+          injectiveKey(kind, name),
+          await prepareRespell({
+            oldNames: held.has(name.toLowerCase()) ? respelled : [],
+            newName: newPolicyName,
+            oldDocument: recordedDocument,
+            read: (policyName) => read(name, policyName),
+            v,
+          })
+        );
+      }
+    }
+    for (const { kind, desired, recorded, put, remove } of kinds) {
+      for (const name of desired) {
         await putRespelledInlinePolicy({
           what: `IAM policy ${logicalId} respell on ${kind} ${name}`,
-          oldNames: respell,
           newName: newPolicyName,
           newDocument: policyDoc,
-          oldDocument: recordedDocument,
+          prepared: prepared.get(injectiveKey(kind, name))!,
           remove: (policyName) => remove(name, policyName),
-          read: (policyName) => read(name, policyName),
           put: (policyName, document) => put(name, policyName, document),
           debug: (message) => log.debug(`${message} (${kind} ${v(name)})`),
           warn: (message) => log.warn(`${message} (${kind} ${v(name)})`),
