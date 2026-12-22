@@ -506,8 +506,10 @@ export async function updateInScope(
     ) {
       // The record's equal bounds hide that an on-demand table holds none, and AWS refuses a first
       // replica without them.
-      const live = new Set(p0.describeResp.Table?.GlobalSecondaryIndexes?.map((i) => i.IndexName));
-      for (const target of deployRegionWrites(properties, recorded, currentRegion, live)) {
+      const live = (p0.describeResp.Table?.GlobalSecondaryIndexes ?? []).flatMap(
+        (i) => i.IndexName ?? []
+      );
+      for (const target of deployRegionWrites(properties, currentRegion, live)) {
         await this.applyAutoScalingDiff(
           physicalId,
           target.dimension,
@@ -593,7 +595,9 @@ export async function updateInScope(
               context?.desiredFromAwsReadback === true
             ? 'resend'
             : 'changed';
-    const replicated = p0.liveHasCrossRegionReplica || p2.addedReplicaRegions.size > 0;
+    const replicated =
+      p0.liveHasCrossRegionReplica ||
+      [...p2.addedReplicaRegions].some((region) => region !== currentRegion);
     const leftUnsettled =
       (replicated || retry) && targetMode
         ? await settleRegionalTargets(this, targetMode, {

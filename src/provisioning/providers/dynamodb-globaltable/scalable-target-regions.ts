@@ -38,26 +38,41 @@ export function withoutReplicaReads(properties: Record<string, unknown>): Record
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
+/** The index phase leaves every index alone under an unusable list. */
+function usableIndexList(properties: Record<string, unknown>): boolean {
+  const declared = properties['GlobalSecondaryIndexes'];
+  return declared === undefined || Array.isArray(declared);
+}
+
 /**
  * The write targets AWS needs before it takes a table's first replica. An index this update removes
- * is still live then.
+ * is still live then; the table's bounds stand in until it goes.
  */
 export function deployRegionWrites(
   properties: Record<string, unknown>,
-  recorded: Record<string, unknown>,
   currentRegion: string,
-  liveIndexNames: ReadonlySet<unknown>
+  liveIndexNames: readonly string[]
 ): AutoScalingTargetSpec[] {
-  const desired = collectAutoScalingTargets(properties, currentRegion);
-  const named = new Set(desired.map((target) => target.indexName));
-  const removed = collectAutoScalingTargets(recorded, currentRegion).filter(
-    (target) => target.indexName !== undefined && !named.has(target.indexName)
+  const desired = collectAutoScalingTargets(properties, currentRegion).filter((target) =>
+    target.dimension.endsWith(WRITE_DIMENSION)
   );
-  return [...desired, ...removed].filter(
-    (target) =>
-      target.dimension.endsWith(WRITE_DIMENSION) &&
-      (target.indexName === undefined || liveIndexNames.has(target.indexName))
+  const table = desired.find((target) => target.indexName === undefined);
+  const declared = new Set(
+    records(properties['GlobalSecondaryIndexes']).map((index) => index['IndexName'])
   );
+  const removed = liveIndexNames.filter(
+    (indexName) => usableIndexList(properties) && !declared.has(indexName)
+  );
+  return [
+    ...desired.filter(
+      (target) => target.indexName === undefined || liveIndexNames.includes(target.indexName)
+    ),
+    ...(table === undefined ? [] : removed).map((indexName) => ({
+      ...table!,
+      dimension: 'dynamodb:index:WriteCapacityUnits' as const,
+      indexName,
+    })),
+  ];
 }
 
 /** Returns the property names whose bounds a region did not take. */
@@ -130,8 +145,7 @@ export async function settleRegionalTargets(
       indexName,
     })),
   ];
-  // The index phase leaves every index alone under an unusable list.
-  const indexesUsable = declared === undefined || Array.isArray(declared);
+  const indexesUsable = usableIndexList(properties);
   const removed = [...every('Read'), ...every('Write')].filter(
     ({ indexName }) => indexesUsable && indexName !== undefined && !kept.has(indexName)
   );
