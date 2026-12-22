@@ -272,10 +272,6 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
       {
         warnAfterMs: 1_000,
         timeoutMs: 3_000,
-        logicalId: 'T',
-        resourceType: TYPE,
-        region: 'us-east-1',
-        operation: 'DELETE',
         onTimeout: (elapsedMs: number) => new Error(`timed out after ${elapsedMs}`),
       }
     );
