@@ -229,9 +229,9 @@ dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tag
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean
 dynamodb-fix-forward-orphan	2026-12-15T14:44:38Z	PASS	171	verify.sh	us-east-1; fix-forward deleted the earlier failed CREATE and kept the re-used table name after rebase; destroy 3 deleted/0 errors, 0 orphans; dedicated state bucket removed
-dynamodb-globaltable	2026-12-22T12:05:54Z	PASS	2234	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
+dynamodb-globaltable	2026-12-22T15:32:13Z	PASS	2299	verify.sh	rc ok, orph clean; #8884 at 616ead35b; own bucket
 dynamodb-globaltable-implied-stream	2026-12-15T17:51:29Z	PASS	381	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
-dynamodb-globaltable-replica-settings	2026-12-22T14:12:07Z	PASS	4394	verify.sh	rc ok, orph clean
+dynamodb-globaltable-replica-settings	2026-12-22T18:00:28Z	PASS	4113	verify.sh	rc ok, orph clean; #8884 at 75f9828a4; own bucket
 dynamodb-globaltable-unsettled-index-insights	2026-12-15T17:46:18Z	PASS	100	verify.sh	us-east-1; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-globaltable-unsettled-replica-capacity	2026-12-15T17:54:44Z	PASS	582	verify.sh	us-east-1 + us-west-2; rc=0, destroy 0 errors, 0 orphans, dedicated bucket and versions absent
 dynamodb-gsi-update	2026-12-20T19:46:18Z	PASS	5596	verify.sh	rc ok, orph clean (PR #8767)
@@ -324,10 +324,11 @@ getatt-rds-docdb-attributes	2026-12-15T06:00:52Z	PASS	1227	verify.sh	915a62e9a a
 getatt-vpc-managed-policy	2026-11-29T15:53:17Z	PASS	83	verify.sh	rc ok, orph clean; #7208 full sweep
 getstackoutput-crossregion	2026-11-29T14:20:33Z	PASS	353	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 global-cluster-and-force-options	2026-12-22T14:05:10Z	PASS	1307	verify.sh	sha 0606e1969; rc ok, orph clean; needs WorkspacesInstances SLR (created for run, deleted after; first try rc=1 without it)
+globaltable-absent-billing-mode	2026-12-22T15:34:35Z	PASS	2240	verify.sh	rc ok, orph clean; us-east-1 + us-west-2; #8884 at 616ead35b; own bucket
 globaltable-delete-protection-preflight	2026-12-17T14:59:14Z	PASS	391	verify.sh	rc ok, orph clean; at f358e4d; own bucket
 globaltable-fix-forward-orphan	2026-11-29T11:35:14Z	PASS	172	verify.sh	rc ok, orph clean; #7208 full sweep
 globaltable-keyschema-replace	2026-12-03T18:42:01Z	PASS	105	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
-globaltable-stream-view-type	2026-12-17T14:59:14Z	PASS	1423	verify.sh	rc ok, orph clean; #8541 at f358e4d; own bucket
+globaltable-stream-view-type	2026-12-22T15:20:28Z	PASS	1393	verify.sh	rc ok, orph clean; #8884 at 616ead35b; own bucket
 globaltable-template-baseline-drift	2026-12-16T10:45:41Z	PASS	90	verify.sh	PR8433 head d52eb8b5b; rc ok, orph clean
 glue-securityconfig-replace	2026-12-03T13:10:28Z	PASS	60	verify.sh	rc ok, orph clean (#7640 b3)
 glue-update-hardening	2026-12-22T09:49:10Z	PASS	486	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
@@ -599,7 +600,7 @@ rollback-recreated-connection-readers	2026-12-22T04:00:14Z	PASS	159	verify.sh	#8
 rollback-regenerated-secret	2026-12-02T02:44:27Z	PASS	191	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-replacement-retain	2026-12-22T04:03:10Z	PASS	76	verify.sh	#8842 rollback superseded-entry fix; own bucket us-east-1; destroy 0 err, 0 orph
 rollback-replay-cc-generated-name	2026-12-02T02:44:27Z	PASS	186	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
-rollback-replay-effective-props	2026-11-29T10:50:44Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
+rollback-replay-effective-props	2026-12-22T15:26:47Z	PASS	351	verify.sh	rc ok, orph clean; #8884 at 616ead35b; own bucket
 rollback-same-id-recreate	2026-12-02T02:44:27Z	PASS	170	verify.sh	rc ok, orph clean, own bucket, us-east-1 (#7558 @81c01060a)
 rollback-skip-delete-first	2026-12-22T04:38:34Z	PASS	320	verify.sh	#8842; new copy kept by a refused cleanup (since #8744 a deadline cannot); own bucket us-east-1; destroy 0 err, 0 orph
 rollback-sqs-cooldown	2026-12-12T08:19:48Z	PASS	165	verify.sh	rc ok, destroy clean, orph clean, own state bucket
@@ -660,6 +661,7 @@ servicediscovery	2026-12-20T14:45:39Z	PASS	436	verify.sh	PR #8744 8071a934e us-e
 servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	rc ok, orph clean; #7208 full sweep
 servicediscovery-namespaces	2026-11-28T19:28:43Z	PASS	163	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
+ses-receipt-rule-head	2026-12-22T18:01:21Z	PASS	348	verify.sh	us-east-1, #8917; rc ok, orph clean
 sg-circular-dependency	2026-11-28T18:15:03Z	PASS	321	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-12-11T06:16:55Z	PASS	100	verify.sh	rc ok, orph clean (#8042 delete-bag scalars)

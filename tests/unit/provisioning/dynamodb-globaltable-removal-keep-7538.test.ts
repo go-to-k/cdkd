@@ -9,7 +9,8 @@ import {
  * go-to-k/cdkd#7538: three `AWS::DynamoDB::GlobalTable` removals, each to the
  * CloudFormation A/B on the issue (us-east-1, + us-west-2 for replicas):
  *
- * - `BillingMode` removed: CloudFormation keeps the live mode, so no billing
+ * - `BillingMode: PROVISIONED` removed: CloudFormation keeps that mode (a removed
+ *   `PAY_PER_REQUEST` switches, go-to-k/cdkd#8877), so no billing
  *   `UpdateTable` goes out; a rollback revert restores the mode the failed
  *   deploy changed from the restored record's observed snapshot.
  * - `WriteProvisionedThroughputSettings` removed while the table stays
@@ -159,13 +160,6 @@ describe('DynamoDBGlobalTableProvider removals (#7538)', () => {
       expect(autoScalingCalls('DeregisterScalableTargetCommand')).toEqual([]);
       expect(autoScalingCalls('DeleteScalingPolicyCommand')).toEqual([]);
       expect(result.effectiveProperties?.['BillingMode']).toBeUndefined();
-    });
-
-    it('a removal from an on-demand table sends no billing change either', async () => {
-      live = liveTable('PAY_PER_REQUEST');
-      await update(base(), base({ BillingMode: 'PAY_PER_REQUEST' }));
-
-      expect(updateInputs().filter((i) => i['BillingMode'] !== undefined)).toEqual([]);
     });
 
     it('a declared flip still goes out', async () => {

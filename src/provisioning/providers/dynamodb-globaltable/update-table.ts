@@ -348,6 +348,11 @@ export async function updatePhaseTable(
       }
     }
     markUnsettled('BillingMode', 'WriteProvisionedThroughputSettings', TABLE_READ_PROVISIONED_KEY);
+    // Replica reads and scalable targets go out after this switch. The retry of a failure in between
+    // finds the table PROVISIONED, so it must not take the recorded ones as applied.
+    if (newBilling === 'PROVISIONED') {
+      markUnsettled('Replicas');
+    }
     if (billingUpdate.GlobalSecondaryIndexUpdates !== undefined) {
       markUnsettled('GlobalSecondaryIndexes');
       for (const indexUpdate of billingUpdate.GlobalSecondaryIndexUpdates) {

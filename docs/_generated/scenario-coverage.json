@@ -2110,6 +2110,11 @@
       "scenarios": []
     },
     {
+      "name": "globaltable-absent-billing-mode",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "globaltable-delete-protection-preflight",
       "annotated": false,
       "scenarios": []
@@ -4009,6 +4014,11 @@
       "scenarios": []
     },
     {
+      "name": "ses-receipt-rule-head",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "sg-circular-dependency",
       "annotated": true,
       "scenarios": [
@@ -5384,6 +5394,7 @@
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
     "global-cluster-and-force-options",
+    "globaltable-absent-billing-mode",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",
     "globaltable-keyschema-replace",
@@ -5595,6 +5606,7 @@
     "servicecatalog-provisioned-product-tags",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
+    "ses-receipt-rule-head",
     "sg-ingress-secret-source",
     "sg-ingress-source-replacement",
     "sg-rule-description-update",
