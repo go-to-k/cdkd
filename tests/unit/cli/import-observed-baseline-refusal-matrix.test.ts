@@ -1,145 +1,3 @@
-/**
- * The INPUT-SPACE fence for `cdkd import`'s observed-baseline refusal
- * (issue [#2828](https://github.com/go-to-k/cdkd/issues/2828)).
- *
- * WHY THIS EXISTS RATHER THAN A THIRD CASE. `resolveImportedProperties`'
- * refusal verdict is a CLASSIFIER: it decides, per resource, whether the
- * persisted `properties` can position the observed-capture redaction. Two
- * review rounds each found a new INPUT CLASS it got wrong — not a new place the
- * logic was wrong:
- *
- *  - round 1: the resolve THREW, leaving a raw `Fn::Join` OBJECT where the
- *    readback has a STRING;
- *  - round 2: the resolve SUCCEEDED and an `Fn::If` under a condition
- *    `cdkd import` cannot bind selected the branch AWS did not take, so the
- *    reference was gone with nothing thrown.
- *
- * Hand-picked cases cannot fence a classifier whose defects live in shapes
- * nobody wrote down, and a third hand-picked case would have been the third
- * round of the same. So this file enumerates SHAPES along the axes that have
- * produced defects, and asserts the SAFETY PROPERTY end to end rather than the
- * verdict alone.
- *
- * It does NOT enumerate "the input space", and an earlier revision of this
- * paragraph claimed it did. Round 4 falsified that by finding a whole AXIS the
- * table had no row for — a reference sourced from OUTSIDE the property bag (a
- * parameter `Default`, a `Mappings` entry) — which is now rows of its own. Say
- * which axes are covered, not that coverage is complete.
- *
- * THE INVARIANT, per row, and it is deliberately independent of HOW the
- * classifier decides: either the resource is REFUSED, or replaying exactly what
- * `captureObservedForImportedResources` does — `redactSecretsForState(readback,
- * EMPTY, properties, STATE_SOURCED_BASELINE_RULES)` — produces a bag with no
- * plaintext in it. A shape nobody imagined therefore reds here even though no
- * one wrote its expected verdict down, which is the whole point.
- *
- * The per-row EXPECTED verdict is asserted too, and that pairing is load-bearing
- * in the other direction: the invariant alone is satisfied by refusing
- * everything, so without the expected column an over-refusal — which silently
- * costs every imported resource its drift baseline — would pass. Cap and floor.
- *
- * THE REAL RESOLVER, not a fake, for the reason
- * `import-resolver-error-masking.test.ts` gives at length: what is under test is
- * what the resolver DOES to these shapes, so a fake that produced the expected
- * shapes would be asserting the fixture.
- *
- * THE #2852 SHAPES NOW HAVE ROWS. Issue
- * [#2852](https://github.com/go-to-k/cdkd/issues/2852) made the position walk
- * FAIL CLOSED where it cannot certify, but only for a caller that DECLARES its
- * bag is a drift baseline (`STATE_SOURCED_BASELINE_RULES`); this capture passed
- * the plain readback constant until issue
- * [#2885](https://github.com/go-to-k/cdkd/issues/2885) swapped it, so every one
- * of those shapes persisted the decrypted value and a row for any of them would
- * have red the SAFETY invariant. The rows that arrived with the swap are
- * TRANSCRIBED from the fail-closed block of
- * `tests/unit/deployment/secret-redaction-uncertified-fail-closed.test.ts` --
- * the enumerated source #2885 names, rather than a fresh hand-pick -- ALL NINE
- * of its shape cases, in its order, plus two more. Each is driven through the
- * real capture here, which is the part transcription cannot assume: that suite
- * calls the module directly.
- *
- * THE TWO EXTRA ROWS are an array AWS REORDERED and an array whose LENGTH AWS
- * changed, and their provenance is `unkeyedArrayPairsByAnchors`' four
- * conditions rather than any issue body -- condition 1 is the index counts, and
- * a reorder is what the anchors stop corroborating. An earlier revision of this
- * line credited them to #2885's body, which names a reorder and does NOT name a
- * length change; the shapes are right and the attribution was not.
- *
- * The NINTH transcribed case (a RAW intrinsic source OBJECT against a STRING
- * readback, #2846) needs its own note, because it nearly went unrowed on the
- * reasoning that the four `closedByMask` rows below already cover it. They do
- * not: those are REFUSED by the classifier, and the shape is reachable on the
- * ADMITTED path too -- measured, an `Fn::Transform` wrapper resolves WITHOUT
- * throwing, so nothing refuses and the raw object survives into the persisted
- * bag. That is the row, and the near-miss is why the count above is stated as
- * "all nine" rather than left to a reader to check.
- *
- * THE #2850 SHAPES NOW HAVE ROWS TOO. Issue
- * [#2850](https://github.com/go-to-k/cdkd/issues/2850) measured two ways past
- * the opener-count arm on the success path — a downgraded `Fn::If` dropping
- * one reference while a parameter-sourced one is ADDED elsewhere (the totals
- * balance), and a reference sourced ENTIRELY outside the bag then dropped
- * (both counts zero, no warn) — plus a sibling discarder found while fixing
- * it: `resolveValue`'s dispatch order drops the sibling keys of a multi-key
- * intrinsic object. Every one of those rows red the SAFETY invariant against
- * the pre-fix tree (measured: 4 failed / 32 passed, each failure quoting the
- * persisted plaintext); they are refused by the DISCARD-EVENT walk
- * (`resolveDiscardsNonInertSubtree`), whose negative controls — an `Fn::If`
- * discarding pure literals, a multi-key intrinsic whose dropped sibling is a
- * literal — are rows here as well, because the walk's risk direction is
- * over-refusal.
- *
- * THE REVIEW ROUND THEN RE-ENUMERATED THE DISCARDERS and found the first cut
- * had missed two, each now a refusing row with its own negative control:
- * `resolveFindInMap`'s 4-argument `DefaultValue` is resolved LAZILY (a lookup
- * HIT discards it unresolved — the `resolveIf` pattern on a second
- * intrinsic), and a non-literal lookup KEY makes the un-taken mapping entries
- * discarded template content; `resolveSelect` consumes its INDEX raw, so an
- * intrinsic index discards the eagerly-decrypted list wholesale. The same
- * round bought the `{Ref: 'AWS::NoValue'}` carve-out row: the one intrinsic
- * whose discard cannot correspond to a value AWS holds, and without the
- * carve-out the walk refused the optional-property idiom — the over-refusal
- * direction's live case, not a hypothetical.
- *
- * WHAT IS STILL ABSENT, and it is recorded rather than left to read as
- * coverage. `plaintext can still be persisted by this capture` — by a secret
- * with no counterpart in the source at all
- * ([#2868](https://github.com/go-to-k/cdkd/issues/2868)). A row for it would
- * red the SAFETY invariant, exactly as the #2852 and #2850 rows did before
- * their fixes.
- *
- * A parameter bound to a placeholder `Default` while the DEPLOYED value was the
- * reference ([#2854](https://github.com/go-to-k/cdkd/issues/2854)) is NOT a row
- * here either, for a different reason: no discard occurs and the divergence is
- * in a VALUE this table's harness never supplies (the source stack's
- * `DescribeStacks` parameters). Its arm has its own suite,
- * `import-deployed-parameters.test.ts`, and stays open only where no
- * CloudFormation stack backs the import.
- *
- * #2868 IS WORTH STATING PRECISELY, because the note this paragraph replaced
- * listed "a readback key the source lacks" among the shapes #2852 closed and it
- * does NOT — measured through this file's own harness on 2026-09-11 under the
- * BASELINE constant, a readback of `{Detail: {pw: <plaintext>, Extra:
- * <a DIFFERENT plaintext>}}` against a source of `{Detail: {pw: <token>}}`
- * persists `Extra` in the clear, because the source has no leaf at that
- * position to refuse from and `refuseUncertifiedReadbackPositions`' own table
- * marks that row deliberately open. With the SAME plaintext at both keys the
- * derived needles of issue #2012 rewrite the extra key for free and the shape
- * reads as closed, which is why the measurement used two different secrets —
- * the same trap `SECRET_ID_2` below was introduced for.
- *
- * WHAT THIS TABLE DELIBERATELY DOES NOT ROW, because the MODULE suite already
- * fences it and an import-path duplicate would only re-test the module: the
- * remaining rows of `refuseUncertifiedReadbackPositions`' own doc table — a
- * MIXED leaf inside a PAIRED element, an unpaired element with every source
- * reference paired (needle-only), a `Date` kept by identity (#2869), and a
- * PUBLIC ssm MIXED leaf under an EMPTY map (over-redacts, #2036) — plus the
- * non-string arms of `refuseUncertifiedSubtree` this capture can now reach
- * (`Uint8Array` masked, `''` kept, the DAG / cycle memoisation). All are
- * covered in `tests/unit/deployment/`; none is a leak this capture is the only
- * route to.
- */
-
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
@@ -148,12 +6,8 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 const SECRET_ID = 'cdkd-2828-matrix';
 const PLAINTEXT = 'matrix-decrypted-value';
 /**
- * A SECOND secret with a DIFFERENT value. Load-bearing for the two-reference
- * row: with both leaves holding the same plaintext, the derived-needle pass
- * learns `plaintext -> token` from the surviving leaf and rewrites the dropped
- * one for free, so that row's refusal was measurably UNEARNED — its own premise
- * assertion caught it. Distinct values are what make the dropped leaf actually
- * leak, which is the shape the row exists to describe.
+ * Must differ from PLAINTEXT, or the derived-needle pass rewrites the dropped leaf and the
+ * two-reference row never leaks.
  */
 const SECRET_ID_2 = 'cdkd-2828-matrix-two';
 const PLAINTEXT_2 = 'matrix-second-decrypted-value';
@@ -212,68 +66,28 @@ const { getLogger } = await import('../../../src/utils/logger.js');
 
 const TOKEN = `{{resolve:secretsmanager:${SECRET_ID}:SecretString:pw::}}`;
 const TOKEN_2 = `{{resolve:secretsmanager:${SECRET_ID_2}:SecretString:pw::}}`;
-/** A token whose secret does NOT exist, so resolving it throws. */
 const MISSING_TOKEN = '{{resolve:secretsmanager:cdkd-2828-absent:SecretString:pw::}}';
 
 interface Row {
   readonly name: string;
-  /** Template `Properties` for the single resource under test. */
   readonly properties: Record<string, unknown>;
-  /** What AWS reports back for it — the DECRYPTED value, at the same path. */
   readonly readback: Record<string, unknown>;
-  /** Whether the classifier must REFUSE to capture a baseline for it. */
   readonly refused: boolean;
-  /** Why, in one line — this column is the reason the table reads as a spec. */
   readonly why: string;
   readonly template?: Partial<CloudFormationTemplate>;
   /**
-   * The exact bag the capture must persist for a NON-refused row. `not.toContain`
-   * alone is satisfied by a redactor that returns `{}`, and three shapes exist
-   * ONLY in this table, so the safety claim for them rested on an assertion that
-   * cannot tell a correct redaction from an empty one.
+   * Exact bag for a non-refused row: `not.toContain` alone also passes on a redactor that returns
+   * `{}`.
    */
   readonly expected?: Record<string, unknown>;
-  /**
-   * A refusal that is DELIBERATELY conservative: the row would not have leaked,
-   * and is refused anyway because the predicate is coarse. Exempt from the
-   * premise loop, and counted separately so the over-refusals stay visible and
-   * bounded rather than hiding among the earned ones.
-   */
+  /** Refused though it would not leak; exempt from the premise loop. */
   readonly overRefusal?: boolean;
   /**
-   * A refusal whose LEAK closes ONE LAYER DOWN. The classifier still refuses,
-   * and replaying the capture anyway now writes {@link SECRET_MASK} at the
-   * refused position instead of the plaintext, because issue #2885 put this
-   * capture on `STATE_SOURCED_BASELINE_RULES`.
-   *
-   * The premise loop proves the MASK for these rows rather than the plaintext,
-   * and that is not a weaker claim: the mask IS the evidence that the position
-   * walk could not certify the position, which is the hazard the refusal is
-   * about. Asserting the plaintext here would red for the fail-closed layer
-   * doing its job. Distinct from {@link overRefusal}, where the walk COULD have
-   * paired the position and nothing was ever at risk — measured apart, and the
-   * counts below keep them apart.
+   * Refused, but a replay writes SECRET_MASK rather than plaintext, so the premise loop expects
+   * the mask.
    */
   readonly closedByMask?: boolean;
-  /**
-   * The exact bag a {@link closedByMask} row's capture persists when it is
-   * replayed with the refusal NOT applied — the `expected` column for the
-   * premise loop, and required on every such row.
-   *
-   * Without it that loop asserted only `toContain(SECRET_MASK)` over a
-   * STRINGIFIED bag, which is position- and shape-blind: a walk that masked the
-   * WRONG leaf, masked every leaf, or reshaped the container would satisfy it.
-   * That is the same absence-vacuity these rows' `expected` column exists to
-   * close, one branch over, and it was found by review rather than by a probe —
-   * the mutation that motivated the assertion changed the mask LITERAL, which
-   * `toContain` does catch, so nothing pointed at the gap.
-   */
   readonly expectedOnReplay?: Record<string, unknown>;
-  /**
-   * The plaintext this row is about, when it is not the default one. A row
-   * carrying two different secrets has to name the one whose disclosure it
-   * describes, or the assertions test the wrong value and pass.
-   */
   readonly needle?: string;
 }
 
@@ -1120,23 +934,6 @@ const ROWS: readonly Row[] = [
     why: 'a throw carrying any opener refuses, whether or not this one could have paired',
   },
 
-  // ---------------------------------------------------------------------------
-  // THE #2852 SHAPES (issue #2885). Every row below is ADMITTED by the
-  // classifier — the resolve neither throws nor loses its marker, so the
-  // refusal above never fires — and is closed one layer down, by the
-  // fail-closed position walk this capture reaches since it moved to
-  // `STATE_SOURCED_BASELINE_RULES`. Each `expected` bag spells the mask at the
-  // exact positions the walk could not certify, which is the CONTENT half the
-  // header argues for: a `not.toContain` alone cannot tell a masked baseline
-  // from an empty one, and cannot tell either from a walk that quietly went
-  // back to writing the source.
-  //
-  // Transcribed from `secret-redaction-uncertified-fail-closed.test.ts`'s
-  // fail-closed block, in its order, and driven through the REAL capture rather
-  // than through `redactSecretsForState` directly — which is what these rows
-  // add over that suite, and the only thing that would notice the constant at
-  // the call site moving back.
-  // ---------------------------------------------------------------------------
   {
     name: 'ANCESTOR container RESHAPED object -> array',
     properties: { Detail: { pw: TOKEN } },
@@ -1271,8 +1068,6 @@ function templateFor(row: Row): CloudFormationTemplate {
 
 async function classify(row: Row): Promise<{ refused: boolean; persisted: Record<string, unknown> }> {
   const state = stateFor(row);
-  // `stateBackend` is only consulted for a cross-stack read, and no row holds
-  // one — the same cast, for the same reason, as the sibling masking suite.
   const refusedIds = await resolveImportedProperties(
     state,
     templateFor(row),
@@ -1283,33 +1078,11 @@ async function classify(row: Row): Promise<{ refused: boolean; persisted: Record
   return { refused: refusedIds.has('Res'), persisted: state.resources['Res']!.properties };
 }
 
-/**
- * Drives the REAL `captureObservedForImportedResources` rather than replaying
- * its `redactSecretsForState` call by hand: a hand-rolled replay keeps this
- * fence green when production's arguments change, which is the one regression
- * an input-space matrix must not miss.
- *
- * The provider double takes the FIVE arguments production passes
- * (`physicalId`, `logicalId`, `resourceType`, `properties`, `context`) and
- * records them. FOUR are asserted by the caller — `physicalId`,
- * `resourceType`, `logicalId` and `properties`. `context` is recorded and
- * deliberately NOT asserted: it is `buildReadCurrentStateContext`'s output,
- * whose own shape is fenced by that function's suite, and pinning it here
- * would couple this table to a sibling-map layout no row varies.
- *
- * An earlier revision of this paragraph said the call shape "is pinned too"
- * while only TWO of the five were read — the recorded-but-unread arguments
- * looked like coverage and were not. Say which are asserted.
- */
 async function captureVia(
   row: Row,
   persisted: Record<string, unknown>,
   refusedIds: ReadonlySet<string>
 ): Promise<{ observed: unknown; seen: readonly unknown[] }> {
-  // Every row in the matrix models a FRESHLY imported `Res`, so this run
-  // rebuilt its properties from the template — which is what makes the table
-  // about the RESOLVE's three arms rather than about the preserved-record gate
-  // (issue #2944). The preserved case has its own cases further down.
   const rebuiltIds: ReadonlySet<string> = new Set(['Res']);
   const seen: unknown[] = [];
   const state = stateFor(row);
@@ -1333,7 +1106,6 @@ async function captureVia(
     state,
     registry,
     getLogger(),
-    // The capture takes the refusals VALUE, not a bare id set (issue #3462).
     new ObservedBaselineRefusals(refusedIds),
     rebuiltIds,
     'reconcile-with-aws'
@@ -1343,26 +1115,16 @@ async function captureVia(
 
 describe('cdkd import: which resources may take an observedProperties baseline (issue #2828)', () => {
   it('the table covers every enumerated shape, and both verdicts occur in it', () => {
-    // A floor on the POOL, written as literals from this file rather than
-    // derived from the array: a table that quietly lost its refusing rows would
-    // otherwise satisfy every assertion below by having nothing to check.
+    // Literal counts on purpose: derived from ROWS, a table that lost its refusing rows would
+    // still pass.
     expect(ROWS).toHaveLength(65);
     expect(ROWS.filter((r) => r.refused)).toHaveLength(36);
     expect(ROWS.filter((r) => !r.refused)).toHaveLength(29);
-    // The deliberate over-refusals. This counts the rows' own LABEL, so it
-    // cannot catch production refusing more than it should — the widening
-    // fence is the ADMITTED rows above, which red when a refusal reaches
-    // them. What the label buys is premise-loop EXEMPTION: an overRefusal row
-    // skips the proves-it-really-leaked replay, so quietly silencing an
-    // unearned refusal has to flip this literal and show up in the diff.
     expect(ROWS.filter((r) => r.overRefusal)).toHaveLength(6);
     expect(
       ROWS.filter((r) => r.overRefusal && !r.refused),
       'an over-refusal that is not a refusal is a contradiction'
     ).toHaveLength(0);
-    // A floor PER CLASS, not just on the total: the premise loop proves a
-    // different property for each, so a row silently changing class would move
-    // which assertion guards it while every aggregate stayed put.
     expect(ROWS.filter((r) => r.closedByMask)).toHaveLength(4);
     expect(
       ROWS.filter((r) => r.closedByMask && !r.refused),
@@ -1372,8 +1134,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
       ROWS.filter((r) => r.closedByMask && r.overRefusal),
       'the two exemptions are disjoint: one says the walk COULD pair, the other that it could not'
     ).toHaveLength(0);
-    // `expectedOnReplay` belongs to the mask class and to nothing else — a row
-    // carrying one without the marker is asserted by no branch at all.
     expect(
       ROWS.filter((r) => r.expectedOnReplay !== undefined && !r.closedByMask),
       'expectedOnReplay is the closedByMask branch\'s expected column; on any other row nothing reads it'
@@ -1382,27 +1142,8 @@ describe('cdkd import: which resources may take an observedProperties baseline (
   });
 
   it('a bag too deep for the discard walk is REFUSED fail-closed, and the import survives (parent-review blocker)', async () => {
-    // The discard walk recurses SYNCHRONOUSLY. Its frames are the heaviest of
-    // the per-resource passes — measured through this very harness, it
-    // overflows at roughly a THIRD of the depth `JSON.stringify` handles and
-    // well below the resolver's own descent limit — so a window exists where
-    // the resolve completes, both opener counts compute normally, and the
-    // walk ALONE raises `RangeError`. Unwrapped, that error escaped
-    // `resolveImportedProperties` and aborted the import AFTER the AWS-side
-    // import had succeeded — the loss the function's own parameter-fallback
-    // comment forbids. The ARM-3 call site now catches it and REFUSES.
-    //
-    // No depth is hard-coded, because every limit here moves with the
-    // engine's stack size AND with the ambient call depth of the test worker
-    // (a fixed fraction of the stringify limit was measured landing on
-    // DIFFERENT arms in different workers). Instead this case BISECTS, through
-    // the real entry point, to the smallest depth the classifier refuses, and
-    // then asserts the refusal it measured there was NOT the resolver's (no
-    // ARM-1 warn): the walk has the lowest limit of the passes, so the first
-    // refusing depth is the fail-closed catch — and if an engine ever inverts
-    // the frame-weight ordering, the ARM-1 warn shows up at the boundary and
-    // this case fails LOUDLY rather than leaving the window silently
-    // untested.
+    // Depth is bisected, not hard-coded: recursion limits vary with engine stack size and worker
+    // call depth.
     const nest = (depth: number): unknown => {
       let value: unknown = 'leaf';
       for (let i = 0; i < depth; i++) value = { a: value };
@@ -1441,8 +1182,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
         ),
       };
     };
-    // A shallow plain bag is ADMITTED — the anchor that makes the search's
-    // "first refusing depth" a real boundary rather than refusal-everywhere.
     expect((await probe(64)).refused, 'a shallow plain bag must be admitted').toBe(false);
     let lo = 64;
     let hi = 128;
@@ -1465,23 +1204,14 @@ describe('cdkd import: which resources may take an observedProperties baseline (
         lo = mid;
       }
     }
-    // The import SURVIVED every probe (each await resolved instead of
-    // rejecting), and the minimal refusing depth was refused with the resolve
-    // COMPLETED — i.e. by ARM 3's fail-closed catch, not by ARM 1.
     expect(refusingProbe.refused).toBe(true);
     expect(
       refusingProbe.resolveThrew,
       'at the minimal refusing depth the resolve completed, so the refusal must be the ' +
         'walk-overflow catch — an ARM-1 warn here means the frame-weight ordering inverted'
     ).toBe(false);
-    // Exclude the CLOSER competitor too (parent review round 2): an ARM-2
-    // refusal via `countDynamicReferenceOpeners` returning undefined ALSO
-    // carries no ARM-1 warn. Stringify surviving the boundary depth here —
-    // with frames measured ~2x lighter than the walk's, against an ambient
-    // call-depth offset of a few hundred frames — leaves the walk catch as
-    // the only plausible refusing arm, and turns a frame-weight inversion
-    // (one reviewer measured a 4.3x intra-process JIT swing on the walk)
-    // into a loud failure instead of a green test that pins nothing.
+    // Proves the refusal is the discard walk's: an opener-count refusal (stringify overflow) also
+    // logs no resolve warn.
     expect(() => JSON.stringify(nest(hi))).not.toThrow();
   }, 60_000);
 
@@ -1489,8 +1219,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
     it(`SAFE: ${row.name}`, async () => {
       const { refused, persisted } = await classify(row);
 
-      // THE INVARIANT. Independent of how the verdict was reached, so a shape
-      // nobody enumerated still has to satisfy it.
       if (!refused) {
         const { observed: redacted, seen } = await captureVia(row, persisted, new Set());
         expect(seen, `${row.name}: the provider was not consulted`).toHaveLength(1);
@@ -1503,11 +1231,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
           (seen[0] as { logicalId: string }).logicalId,
           `${row.name}: production must pass the record's own logical id`
         ).toBe('Res');
-        // The bag the provider is READ WITH is the record's PERSISTED
-        // properties, not the row's template input — the same object the
-        // redaction below positions against. Pinning it is what stops a future
-        // edit reading AWS with one bag and positioning against another, which
-        // would make every certified position a coincidence.
         expect(
           (seen[0] as { properties: unknown }).properties,
           `${row.name}: production must read with the record's persisted properties`
@@ -1516,8 +1239,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
           JSON.stringify(redacted),
           `${row.name}: captured a baseline that still holds the plaintext (${row.why})`
         ).not.toContain(row.needle ?? PLAINTEXT);
-        // CONTENT, not just absence: `not.toContain` alone is satisfied by a
-        // redactor that returns `{}`, and several shapes exist only here.
         expect(
           row.expected,
           `${row.name}: a non-refused row must declare its expected bag. ` +
@@ -1527,28 +1248,11 @@ describe('cdkd import: which resources may take an observedProperties baseline (
         expect(redacted, `${row.name}: wrong bag persisted`).toEqual(row.expected);
       }
 
-      // THE EXPECTED VERDICT. Paired with the invariant so that refusing
-      // everything — which satisfies the invariant perfectly — cannot pass.
       expect(refused, `${row.name}: ${row.why}`).toBe(row.refused);
     });
   }
 
   it('the premise holds: every refused row was refused over something REAL', async () => {
-    // Without this the refusing half of the table is unfalsifiable — a row
-    // could be refused for a shape that was never dangerous, and the fence
-    // would read as protective while protecting nothing. So replay the capture
-    // for each refused row ANYWAY and require the hazard to show: that is what
-    // the refusal is buying, measured rather than assumed.
-    //
-    // TWO SHAPES OF PROOF since issue #2885, one per class, and a floor on
-    // each. Before the swap every earned refusal proved itself with a surviving
-    // PLAINTEXT. Four of them now prove it with a MASK instead: the classifier
-    // still refuses, and replaying anyway reaches the fail-closed position walk
-    // — so the plaintext assertion would red for the layer below doing its job,
-    // while the MASK is the same evidence (the position could not be certified)
-    // read off the layer that now records it. Losing that distinction is how
-    // this loop would go quietly vacuous, which is why each class carries its
-    // own count rather than one total.
     let provenByPlaintext = 0;
     let provenByMask = 0;
     for (const row of ROWS.filter((r) => r.refused && !r.overRefusal)) {
@@ -1567,9 +1271,6 @@ describe('cdkd import: which resources may take an observedProperties baseline (
           `${row.name}: refused, and capturing leaves NEITHER the plaintext nor a mask — ` +
             'nothing was at risk here, so the refusal is unearned and the row is an overRefusal'
         ).toContain(SECRET_MASK);
-        // CONTENT, exactly as the admitted rows get. `toContain` over a
-        // STRINGIFIED bag is position- and shape-blind: a walk that masked the
-        // wrong leaf, masked every leaf, or reshaped the container satisfies it.
         expect(
           row.expectedOnReplay,
           `${row.name}: a closedByMask row must declare the bag its replay persists. ` +
@@ -1590,28 +1291,10 @@ describe('cdkd import: which resources may take an observedProperties baseline (
   });
 });
 
-/**
- * Drives the capture with a state record the CALLER builds, rather than through
- * {@link captureVia}: the two inputs these cases vary are ones that helper
- * holds fixed — the refusal SET, and a marker the record ALREADY carries when
- * the capture starts.
- *
- * The provider double records which logical ids it was consulted FOR, which is
- * how the refusal is distinguished from a capture that merely produced nothing:
- * the marker is written BEFORE the early return, so a mark with no read is the
- * shape under test.
- */
 async function captureInto(
   resources: Record<string, ResourceState>,
   refusedIds: ReadonlySet<string>,
   readbacks: Record<string, Record<string, unknown> | undefined>,
-  /**
-   * The rows this run REBUILT from the template (issue #2944). Defaults to
-   * every id, which is what a whole-stack import produces; the cases about a
-   * record PRESERVED by a selective merge pass a narrower set, because that is
-   * the whole discriminator between "this run vouched for these properties"
-   * and "these are a previous run's downgraded output".
-   */
   rebuiltIds: ReadonlySet<string> = new Set(Object.keys(resources))
 ): Promise<{ resources: Record<string, ResourceState>; readFor: readonly string[] }> {
   const readFor: string[] = [];
@@ -1636,7 +1319,6 @@ async function captureInto(
     state,
     registry,
     getLogger(),
-    // The capture takes the refusals VALUE, not a bare id set (issue #3462).
     new ObservedBaselineRefusals(refusedIds),
     rebuiltIds,
     'reconcile-with-aws'
@@ -1644,23 +1326,6 @@ async function captureInto(
   return { resources: state.resources, readFor };
 }
 
-/**
- * The SETTER for schema v10's `observedBaselineRefused` (issue
- * [#2944](https://github.com/go-to-k/cdkd/issues/2944)).
- *
- * The table above fences WHICH resources this capture refuses. These cases
- * fence that the refusal is RECORDED on the state record, which is the only
- * thing that survives out of the `cdkd import` process — the set that drove the
- * skip (`unsafeObservedBaselineLogicalIds`) describes this run's resolution and
- * dies with it.
- *
- * This is the case the other four sites rest on, and that is why it is worth
- * its own block. Four later writers now SKIP a marked record (the deploy-start
- * auto-refresh, `cdkd state refresh-observed`, `cdkd drift --accept` and
- * `--revert`); every one of those skips is unreachable — passing while
- * protecting nothing — if this write never lands, and no test of those four can
- * see that, because each of them supplies the marker itself.
- */
 describe('cdkd import records its baseline refusal on the state record (issue #2944)', () => {
   it('MARKS a refused logical id, captures nothing for it, and still captures its sibling', async () => {
     const { resources, readFor } = await captureInto(
@@ -1668,11 +1333,6 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
         Refused: {
           physicalId: 'refused-phys',
           resourceType: 'AWS::SQS::Queue',
-          // What an import refusal can leave behind: a wrong-branch LITERAL
-          // where the deployed stack resolved a reference. It is an ordinary
-          // string, so no later walk can tell it from a value the user really
-          // deployed — which is the whole reason the verdict has to be
-          // persisted rather than re-derived.
           properties: { Password: 'dev-placeholder' },
         },
         Kept: {
@@ -1683,8 +1343,6 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
       },
       new Set(['Refused']),
       {
-        // The decrypted value AWS holds for the refused resource. Nothing may
-        // carry it into the record.
         Refused: { Password: PLAINTEXT },
         Kept: { BucketName: 'kept' },
       }
@@ -1692,40 +1350,16 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
 
     expect(resources['Refused']!.observedBaselineRefused).toBe(true);
     expect(resources['Refused']!.observedProperties).toBeUndefined();
-    // The provider was consulted for the SIBLING only: the mark is written
-    // before the early return, so this is a refusal rather than a read that
-    // happened to produce nothing.
     expect(readFor).toEqual(['Kept']);
-    // THE SIBLING IS MANDATORY. Without it, every assertion above is equally
-    // satisfied by a capture that walked no resource at all — including one
-    // that threw on the first entry.
     expect(resources['Kept']!.observedProperties).toEqual({ BucketName: 'kept' });
     expect(
       Object.hasOwn(resources['Kept']!, 'observedBaselineRefused'),
       'an admitted resource must not be marked'
     ).toBe(false);
-    // And by no route did the readback reach the refused record.
     expect(JSON.stringify(resources['Refused'])).not.toContain(PLAINTEXT);
   });
 
   it('CLEARS a marker the record ARRIVED with once BOTH gates pass, whatever the readback does', async () => {
-    // A selective `cdkd import` merge carries `existingState.resources` through
-    // `buildStackState` wholesale, so a re-imported resource can arrive already
-    // marked by an EARLIER run. Left standing, the marker would be a permanent
-    // brand rather than a refusal record, and the resource would lose every
-    // later refresh for the life of the record.
-    //
-    // The clear fires once BOTH gates pass — the record was rebuilt this run AND
-    // this run's resolve did not refuse it — because passing them IS the
-    // evidence the marker was waiting for. Gating it on the capture SUCCEEDING
-    // was the first spelling and a review round caught it: `NoReadback` below
-    // is a provider that returns nothing, and under that spelling its record
-    // kept the marker forever even though its `properties` are this run's
-    // trustworthy resolution, making the field a permanent brand.
-    //
-    // `StillRefused` is the sibling that keeps the clear from reading as
-    // unconditional: it is refused by THIS run, so it discriminates the clear
-    // from one hoisted above the refusal arm.
     const { resources, readFor } = await captureInto(
       {
         Cleared: {
@@ -1749,51 +1383,24 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
       new Set(['StillRefused']),
       {
         Cleared: { BucketName: 'cleared', Tags: [] },
-        // A provider whose read produced nothing. Its marker is still CLEARED:
-        // the properties this run rebuilt are what the marker distrusted, and
-        // they are now trustworthy regardless of whether a baseline landed.
         NoReadback: undefined,
         StillRefused: { TopicName: 't' },
       }
     );
 
-    // PRESENCE, not value: production uses `delete`, and a reader tests
-    // `=== true`, so a surviving `observedBaselineRefused: false` would read as
-    // cleared while still serialising into `state.json`. Assert it is GONE.
+    // Check absence, not value: a surviving `false` would still serialize into state.json.
     expect(Object.hasOwn(resources['Cleared']!, 'observedBaselineRefused')).toBe(false);
     expect(resources['Cleared']!.observedProperties).toEqual({
       BucketName: 'cleared',
       Tags: [],
     });
-    // CLEARED even though no baseline landed — the fix for the "permanent
-    // brand" defect. Its `properties` are this run's resolution either way, so
-    // the refusal has nothing left to protect.
     expect(Object.hasOwn(resources['NoReadback']!, 'observedBaselineRefused')).toBe(false);
     expect(resources['NoReadback']!.observedProperties).toBeUndefined();
     expect(resources['StillRefused']!.observedBaselineRefused).toBe(true);
-    // `StillRefused` was never read; the other two were. That is what makes the
-    // two exemptions above distinguishable from one another.
     expect(readFor).toEqual(['Cleared', 'NoReadback']);
   });
 
   it('does NOT capture or clear for a marked record this run did not REBUILD', async () => {
-    // The fifth refill writer: `cdkd import` itself, found by the adversarial
-    // review of the fix for the other four.
-    //
-    // A selective merge seeds `buildStackState` from `existingState.resources`
-    // and overwrites only the rows a `outcome === 'imported'` row re-imported.
-    // A PRESERVED record therefore keeps a PREVIOUS run's downgraded
-    // `properties` — the `dev-placeholder` literal a refused `Fn::If` left —
-    // along with the marker. Re-resolving that literal trips no refusal arm
-    // (no throw, openers 0 -> 0, nothing discarded), so this run's refusal SET
-    // does not contain it, and before the `rebuiltLogicalIds` gate the capture
-    // read AWS and positioned the decrypted value against that literal. The
-    // `delete` then laundered the marker, standing all four other writers down
-    // permanently.
-    //
-    // `Preserved` is marked and OUTSIDE the rebuilt set; `Rebuilt` is marked
-    // and INSIDE it. The pair is the discriminator: without it, "Preserved was
-    // not read" is equally satisfied by a capture that read nothing at all.
     const PLAINTEXT = 'THE-REAL-DECRYPTED-SECRET-2944';
     const { resources, readFor } = await captureInto(
       {
@@ -1815,42 +1422,22 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
         Preserved: { Value: PLAINTEXT },
         Rebuilt: { Value: 'rebuilt-live-value' },
       },
-      // Only `Rebuilt` was re-imported this run.
       new Set(['Rebuilt'])
     );
 
-    // The preserved record is untouched: no read was issued for it, so no
-    // readback could have been positioned against its stale literal...
     expect(readFor).toEqual(['Rebuilt']);
     expect(resources['Preserved']!.observedProperties).toBeUndefined();
-    // ...and its refusal still stands, so the other four writers keep honouring
-    // it. Presence, not value — a reader tests `=== true`.
     expect(resources['Preserved']!.observedBaselineRefused).toBe(true);
 
-    // The rebuilt record earns its clear, which is what keeps the marker a
-    // refusal record rather than a permanent brand.
     expect(resources['Rebuilt']!.observedProperties).toEqual({
       Value: 'rebuilt-live-value',
     });
     expect(Object.hasOwn(resources['Rebuilt']!, 'observedBaselineRefused')).toBe(false);
 
-    // The whole point, stated as the assertion that fails if any of the above
-    // regresses: the decrypted value never entered the record.
     expect(JSON.stringify(resources)).not.toContain(PLAINTEXT);
   });
 
   it('rebuiltLogicalIdsFrom admits ONLY a row buildStackState would overwrite', () => {
-    // The WIRING, which no case above reaches: both call sites derive their set
-    // from this one function, so the predicate IS the safety property. One that
-    // drifts wider — `rows.map(...)`, or admitting another outcome — calls a
-    // PRESERVED record rebuilt, which clears its refusal against a previous
-    // run's distrusted properties and re-opens the fifth-writer leak.
-    //
-    // The three conjuncts are `buildStackState`'s own: outcome, a physical id,
-    // and a template entry. The last two are unreachable today (every
-    // `outcome: 'imported'` site sets a physical id), which is exactly why they
-    // are spelled rather than argued — an unreachable conjunct nobody wrote is
-    // one a later change silently needs and does not have.
     const template = {
       Resources: {
         Imported: { Type: 'AWS::S3::Bucket', Properties: {} },
@@ -1873,14 +1460,12 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
         outcome: 'imported',
         physicalId: 'b2',
       },
-      // The selective-merge case this whole gate exists for.
       { logicalId: 'OutOfScope', resourceType: 'AWS::S3::Bucket', outcome: 'skipped-out-of-scope' },
       { logicalId: 'Failed', resourceType: 'AWS::S3::Bucket', outcome: 'failed', physicalId: 'b3' },
     ] as unknown as Parameters<typeof rebuiltLogicalIdsFrom>[0];
 
     const got = rebuiltLogicalIdsFrom(rows, template);
     expect([...got]).toEqual(['Imported']);
-    // Stated per excluded row, so a widening says WHICH conjunct it dropped.
     expect(got.has('NoPhysicalId')).toBe(false);
     expect(got.has('NotInTemplate')).toBe(false);
     expect(got.has('OutOfScope')).toBe(false);
@@ -1888,15 +1473,6 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
   });
 
   it('an UNMARKED record outside the rebuilt set is still captured normally', async () => {
-    // The other conjunct of `preservedRefusal`. Without this case, dropping
-    // `resource.observedBaselineRefused === true` from that predicate stays
-    // GREEN while silently skipping the baseline capture for EVERY record a
-    // selective merge preserved — a large, silent coverage regression whose
-    // only symptom is baselines that stop being written.
-    //
-    // `Preserved` here is unmarked and outside the rebuilt set: being outside
-    // that set is NOT on its own a reason to skip, because the set exists to
-    // qualify a REFUSAL, not to narrow the capture.
     const { resources, readFor } = await captureInto(
       {
         Preserved: {
@@ -1911,18 +1487,12 @@ describe('cdkd import records its baseline refusal on the state record (issue #2
     );
 
     expect(readFor).toEqual(['Preserved']);
-    // The read is installed; AWS's `Value` differs from the record, which has
-    // no earlier baseline, so the record's stays there for drift to report
-    // (go-to-k/cdkd#8661).
     expect(resources['Preserved']!.observedProperties).toEqual({ Value: 'ordinary', Tier: 'Standard' });
   });
 });
 
 describe('the preserved-refusal debug note names no payload beside cdkd import (go-to-k/cdkd#4226)', () => {
   it('describes a logical id or type that is not plain', async () => {
-    // The note names `cdkd import`, and pre-fix it printed the record's
-    // logical id and type raw, so a `;` in either ran when the line was
-    // pasted. Each payload family as the logical id, then as the type.
     const { PASTE_PAYLOADS, expectNoCommandBesideDisplay, spansThatRun, withPasteDir } =
       await import('../utils/paste-harness.js');
     for (const { value } of PASTE_PAYLOADS) {

@@ -1,72 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd IAM Role sibling-policy phantom-drift integ.
-#
-# Regression coverage for the phantom drift where `cdkd drift` reports a false
-# positive on an AWS::IAM::Role right after deploy:
-#   ~ FnServiceRole (AWS::IAM::Role)
-#     - Policies: [{"PolicyName":"FnServiceRoleDefaultPolicy...",...}]
-#     + Policies: []
-# CDK emits a construct's grants as a SEPARATE AWS::IAM::Policy (the
-# `Default Policy*`) attached to the role; AWS implements that via
-# `iam:PutRolePolicy`, so the inline policy shows up in `ListRolePolicies`.
-# The deploy-time observedProperties capture for the role passed NO sibling
-# context, so its `ListRolePolicies` read RACED the sibling's `PutRolePolicy`
-# and sometimes captured the Default Policy into observedProperties.Policies.
-# `cdkd drift`'s AWS-current side filters sibling-managed inline policies, so
-# the baseline-vs-current mismatch surfaced as phantom drift. The fix builds a
-# template-derived sibling context at capture time (deploy-order-independent)
-# so the same filter runs on both sides.
-#
-# Phases:
-#   1. Deploy a Lambda whose grant emits a service-role Default Policy + a
-#      standalone role with a declared inline policy AND an addToPolicy()
-#      Default Policy sibling.
-#   2. Run `cdkd drift` (twice) and assert NO drift on any AWS::IAM::Role.
-#   2s. Widen a two-role inline policy's copy on its SECOND role out of band:
-#       drift must report it and `--revert` restore it (go-to-k/cdkd#6616).
-#   2o. SharedPolicy's recorded drift baseline is the live document and the
-#       declared roles (go-to-k/cdkd#6609).
-#   2r. Delete SharedPolicy's copy on its FIRST role (the one the post-write
-#       capture reads) out of band: drift --json must report it, and
-#       --revert must put it back without re-creating anything
-#       (go-to-k/cdkd#6609).
-#   2b. Rename an inline policy in place (go-to-k/cdkd#4152).
-#   2c-rollback. The 2c hand-off with a failing queue after it: the rollback
-#       must leave every name with its FIRST owner (go-to-k/cdkd#4225), the
-#       name a rolled-back create took over included (go-to-k/cdkd#4408).
-#   2d. Respell the role's own inline policy only in case and back: it must
-#       survive each time, held under the new spelling with the new document,
-#       and drift stays clean (go-to-k/cdkd#6874); the standalone
-#       RenamedPolicy is respelled only in case the same way.
-#   2c. Hand inline policy names between resources on the role in ONE deploy
-#       (go-to-k/cdkd#4156): a swap of two policies' names, a delete beside a
-#       create of the same name, and a rename away from a name the role's own
-#       Policies takes. The receiving resource must keep each name. The swap
-#       and a rename-plus-create also run between resources with NO dependency
-#       on each other (go-to-k/cdkd#4227).
-#   2p. Re-create MixedRole out of band under its name without SharedPolicy's
-#       copy or SharedManaged's attachment: drift --revert must refuse to put
-#       or attach either on the stranger, changing nothing (go-to-k/cdkd#6734).
-#       The stranger is then deleted.
-#   3. Destroy + assert the function / queue / role are gone and the cdkd
-#      state file is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -87,11 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -101,18 +34,10 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FN_NAME="cdkd-iam-drift-clean-test-fn"
 QUEUE_NAME="cdkd-iam-drift-clean-test-queue"
 ROLE_NAME="cdkd-iam-drift-clean-test-role"
-# go-to-k/cdkd#4821: the role an AWS::IAM::Policy and an AWS::IAM::RolePolicy
-# swap inline policy names on.
 MIXED_ROLE_NAME="cdkd-iam-drift-clean-mixed-role"
-# Phase 2c-rollback's failing queue: AWS rejects it, so it never exists.
 FAILING_QUEUE_NAME="cdkd-iam-drift-clean-test-failing-queue"
-# Only Phase 2c-rollback's own deploy may inject the failing queue: an
-# inherited value would fail every later deploy too.
 unset CDKD_TEST_HANDOFF_FAIL
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -127,7 +52,6 @@ cleanup() {
   if [ -n "${QUEUE_URL}" ] && [ "${QUEUE_URL}" != "None" ]; then
     aws sqs delete-queue --queue-url "${QUEUE_URL}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
-  # Phase 2c-rollback's queue is rejected by AWS; swept in case it ever is not.
   FAILING_URL="$(aws sqs get-queue-url --queue-name "${FAILING_QUEUE_NAME}" --region "${REGION}" \
     --query 'QueueUrl' --output text 2>/dev/null)"
   if [ -n "${FAILING_URL}" ] && [ "${FAILING_URL}" != "None" ]; then
@@ -138,8 +62,6 @@ cleanup() {
     rm -f "${REVERT_DIR}"/revert-* 2>/dev/null
     rmdir "${REVERT_DIR}" 2>/dev/null
   fi
-  # The standalone role keeps its inline + sibling-managed policies; delete
-  # them before the role or DeleteRole 409s.
   for rn in "${ROLE_NAME}" "${MIXED_ROLE_NAME}"; do
     for arn in $(aws iam list-attached-role-policies --role-name "${rn}" --region "${REGION}" \
         --query 'AttachedPolicies[].PolicyArn' --output text 2>/dev/null); do
@@ -153,14 +75,12 @@ cleanup() {
     done
     aws iam delete-role --role-name "${rn}" --region "${REGION}" >/dev/null 2>&1 || true
   done
-  # go-to-k/cdkd#6734: Phase 2p's managed policy, detached above.
   SHARED_MANAGED_ARN="arn:aws:iam::$(aws sts get-caller-identity --query Account --output text 2>/dev/null):policy/cdkd-iam-drift-clean-shared-managed"
   for v in $(aws iam list-policy-versions --policy-arn "${SHARED_MANAGED_ARN}" \
       --query 'Versions[?!IsDefaultVersion].VersionId' --output text 2>/dev/null); do
     aws iam delete-policy-version --policy-arn "${SHARED_MANAGED_ARN}" --version-id "${v}" >/dev/null 2>&1 || true
   done
   aws iam delete-policy --policy-arn "${SHARED_MANAGED_ARN}" >/dev/null 2>&1 || true
-  # The function's auto-created log group survives a function delete.
   aws logs delete-log-group --log-group-name "/aws/lambda/${FN_NAME}" \
     --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${STATE_BUCKET:-}" ]; then
@@ -194,22 +114,16 @@ echo "==> Pre-run cleanup"
 cleanup
 REVERT_DIR="$(mktemp -d)"
 
-# --- Phase 1: deploy ---------------------------------------------------
 echo "==> Phase 1: deploy Lambda-with-grant + standalone role"
 env -u CDKD_TEST_RENAME -u CDKD_TEST_HANDOFF node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 echo "    deploy complete"
 
-# --- Phase 2: no phantom drift on any IAM Role -------------------------
-# The capture baseline must exclude the sibling-managed Default Policy, so the
-# role compares clean against the (also-filtered) AWS-current snapshot. Run
-# twice — the first immediately after deploy (tightest race window), the
-# second after a short settle — both must be clean.
 assert_no_role_drift() { # usage: assert_no_role_drift <label> [rename:true|false|handoff]
   local label="$1" rename="${2:-false}"
   local out
-  # The template the drift synth reads must be the one deployed: RENAME only
-  # after Phase 2b, HANDOFF only after Phase 2c.
+  # The drift synth's env must match the deployed template: RENAME after Phase 2b, HANDOFF after
+  # 2c.
   if [ "${rename}" = "handoff" ]; then
     out="$(CDKD_TEST_RENAME=true CDKD_TEST_HANDOFF=true node "${LOCAL_DIST}" drift "${STACK}" \
       --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)"
@@ -232,12 +146,6 @@ echo "==> Phase 2: assert no phantom drift on any AWS::IAM::Role"
 assert_no_role_drift "immediately after deploy"
 assert_no_role_drift "second pass"
 
-# --- Phase 2o: SharedPolicy's recorded baseline is the live value (go-to-k/cdkd#6609)
-# drift alone cannot see a stale baseline while the live document is the
-# declared one (the drift heal rule skips the key then), so this reads the
-# baseline itself. The post-write capture reads the FIRST role's copy: a
-# baseline captured before that write showed (no copy, or a replaced one)
-# fails here.
 state_json() { aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"; }
 assert_observed_member() { # usage: assert_observed_member <logical-id> <jq path into observedProperties> <live JSON, '' for none> <label>
   local recorded live
@@ -264,11 +172,6 @@ assert_observed_member "${SHARED_POLICY_LID}" '.PolicyDocument' "$(shared_docume
 assert_observed_member "${SHARED_POLICY_LID}" '.PolicyDocument' "$(shared_document "${MIXED_ROLE_NAME}")" "Phase 1 (second role's copy)"
 assert_observed_member "${SHARED_POLICY_LID}" '.Roles' "[\"${ROLE_NAME}\",\"${MIXED_ROLE_NAME}\"]" "Phase 1"
 
-# --- Phase 2s: an out-of-band edit of a shared policy's SECOND copy (go-to-k/cdkd#6616)
-# SharedPolicy is one inline policy on two roles, so each role holds its own
-# copy. Before the fix the policy's drift read fetched the FIRST role's copy
-# only, so a widened document on the second role read clean and `--revert`
-# left it in place.
 SHARED_ACTION="sqs:ListQueues"
 WIDENED_ACTION="sqs:*"
 shared_action() { # usage: shared_action <role> -> the copy's first statement's action
@@ -297,7 +200,6 @@ if ! wait_shared_action "${MIXED_ROLE_NAME}" "${WIDENED_ACTION}"; then
   echo "FAIL: premise: the out-of-band put on ${MIXED_ROLE_NAME} never read back (got: $(shared_action "${MIXED_ROLE_NAME}"))" >&2
   exit 1
 fi
-# The first role's copy is untouched: the edit is on the SECOND target only.
 if [ "$(shared_action "${ROLE_NAME}")" != "${SHARED_ACTION}" ]; then
   echo "FAIL: premise: ${ROLE_NAME}'s copy of ${SHARED_POLICY} changed too (got: $(shared_action "${ROLE_NAME}"))" >&2
   exit 1
@@ -338,7 +240,6 @@ SHARED_DRIFT="$(env -u CDKD_TEST_RENAME -u CDKD_TEST_HANDOFF node "${LOCAL_DIST}
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)"
 shared_rc=$?
 set -e
-# Only this resource: the fixture asserts no stack-wide drift-clean elsewhere.
 if grep -qF 'SharedPolicy' <<<"${SHARED_DRIFT}"; then
   printf '%s\n' "${SHARED_DRIFT}" | sed 's/^/    | /' >&2
   echo "FAIL: drift after --revert still reports SharedPolicy (rc=${shared_rc}) (go-to-k/cdkd#6616)" >&2
@@ -346,12 +247,6 @@ if grep -qF 'SharedPolicy' <<<"${SHARED_DRIFT}"; then
 fi
 echo "    drift clean after --revert"
 
-# --- Phase 2r: delete SharedPolicy's FIRST copy out of band, then --revert (go-to-k/cdkd#6609)
-# The first role is the target the post-write capture reads and settles. The
-# copy is deleted (the removal direction a stale "none" baseline would freeze
-# in): drift must report it on Roles, `--revert` must put it back on that role
-# by an update, never a delete + create (same RoleIds, same record physical
-# id), and a follow-up drift must be clean.
 echo "==> Phase 2r: delete SharedPolicy's copy on its first role out of band; drift --revert must restore it"
 role_id() { aws iam get-role --role-name "$1" --region "${REGION}" --query 'Role.RoleId' --output text; }
 record_physical_id() { state_json | jq -r --arg l "$1" '.resources[$l].physicalId // "<none>"'; }
@@ -434,8 +329,7 @@ REVERT_DRIFT="$(env -u CDKD_TEST_RENAME -u CDKD_TEST_HANDOFF node "${LOCAL_DIST}
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json 2>/dev/null)"
 revert_rc=$?
 set -e
-# Compared AND clean: absent from `drifted` alone also holds for a read that
-# threw (notCompared) or a resource reported deleted.
+# Require `clean`: absence from `drifted` also holds for notCompared or deleted resources.
 if ! jq -e --arg l "${SHARED_POLICY_LID}" '[.[].clean[] | select(.logicalId == $l)] | length == 1' <<<"${REVERT_DRIFT}" >/dev/null \
     || [ "${revert_rc}" -ne 0 ]; then
   printf '%s\n' "${REVERT_DRIFT}" | sed 's/^/    | /' >&2
@@ -444,10 +338,6 @@ if ! jq -e --arg l "${SHARED_POLICY_LID}" '[.[].clean[] | select(.logicalId == $
 fi
 echo "    drift clean on SharedPolicy after --revert"
 
-# --- Phase 2b: rename an inline policy in place (go-to-k/cdkd#4152) ------
-# The role stays listed across the rename. Before the fix the update put the
-# NEW name and removed the old one only from principals that LEFT the list, so
-# the role kept `...-renamed-old` too: a stale grant no record names.
 OLD_POLICY="cdkd-iam-drift-clean-renamed-old"
 NEW_POLICY="cdkd-iam-drift-clean-renamed-new"
 role_policies() { # -> the role's inline policy names, sorted, one line
@@ -458,7 +348,6 @@ has_policy() { # usage: has_policy <name> -> 0 when the role holds it
   case " $(role_policies) " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }
 echo "==> Phase 2b: rename RenamedPolicy in place; the role must hold only the new name"
-# Polled like the post-rename check: IAM reads are eventually consistent.
 premise_ok=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if has_policy "${OLD_POLICY}"; then
@@ -473,7 +362,6 @@ if [ "${premise_ok}" -ne 1 ]; then
 fi
 env -u CDKD_TEST_HANDOFF CDKD_TEST_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-# Polled: IAM reads are eventually consistent right after a write.
 renamed_ok=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if has_policy "${NEW_POLICY}" && ! has_policy "${OLD_POLICY}"; then
@@ -487,25 +375,14 @@ if [ "${renamed_ok}" -ne 1 ]; then
   exit 1
 fi
 echo "    the role holds ${NEW_POLICY} and no longer ${OLD_POLICY}"
-# The declared inline policy and the Default Policy sibling are untouched.
 if ! has_policy "DeclaredInline"; then
   echo "FAIL: the rename removed the role's declared DeclaredInline policy (got: $(role_policies))" >&2
   exit 1
 fi
 echo "    DeclaredInline kept"
-# The renamed policy is still a sibling the role's drift read filters out.
 assert_no_role_drift "after rename" true
 
-# --- Phase 2d: a case-only rename of the role's own inline policy (go-to-k/cdkd#6874)
-# IAM holds one inline policy per name ignoring case. cdkd used to put the new
-# spelling (replacing the document) and then delete the old one: the policy it
-# had just written. It now deletes the old spelling first, as CloudFormation
-# does, so the new spelling is held with the new document; the deploy back
-# (the rollback direction) does the same the other way.
 inline_action() { # usage: inline_action <exact-name> -> the first statement's action, or empty when absent
-  # Only NoSuchEntity reads as absent; any other probe failure is FAIL (as
-  # policy_action below). Inside a $( ) the exit ends only the substitution,
-  # and the empty action never satisfies a wanted one, so the phase fails.
   local out
   if out="$(aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name "$1" \
     --region "${REGION}" --query 'PolicyDocument.Statement[0].Action' --output text 2>&1)"; then
@@ -550,7 +427,6 @@ assert_no_renamed_policy_drift() { # usage: assert_no_renamed_policy_drift <labe
     exit 1
   fi
   rm -f "${err}"
-  # A drifted RenamedPolicy, or one reported deleted, fails.
   if ! hits="$(printf '%s' "${out}" | jq -c '[.[] | (.drifted // [])[] | select(.logicalId | test("^RenamedPolicy")) | .changes[].path] + [.[] | (.deleted // [])[] | select(.logicalId | test("^RenamedPolicy")) | "deleted"]')"; then
     echo "FAIL [6874]: could not parse cdkd drift --json ($1): ${out}" >&2
     exit 1
@@ -565,8 +441,6 @@ echo "==> Phase 2d: respell DeclaredInline only in case; the policy must survive
 env -u CDKD_TEST_HANDOFF CDKD_TEST_RENAME=true CDKD_TEST_CASE_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 case_rename_check declaredinline DeclaredInline sqs:ChangeMessageVisibility "after the case-only rename"
-# The standalone AWS::IAM::Policy renamed only in case too (go-to-k/cdkd#6874
-# follow-up): the role must hold the new spelling with the new document.
 case_rename_check cdkd-iam-drift-clean-RENAMED-new "${NEW_POLICY}" sqs:ListQueueTags "after the policy's case-only rename"
 assert_no_role_drift "after the case-only rename" true
 assert_no_renamed_policy_drift "after the case-only rename" true
@@ -577,13 +451,7 @@ case_rename_check "${NEW_POLICY}" cdkd-iam-drift-clean-RENAMED-new sqs:GetQueueU
 assert_no_role_drift "after renaming it back" true
 assert_no_renamed_policy_drift "after renaming it back"
 
-# --- Phase 2c: hand inline policy names over in one deploy (go-to-k/cdkd#4156)
-# Each name must end up held, with the RECEIVING resource's document (its own
-# action), so the check reads both the name and whose grant it carries.
 policy_action() { # usage: policy_action <policy-name> [role] -> its first statement's action, or empty when absent
-  # Only NoSuchEntity reads as absent; any other probe failure is FAIL. Inside
-  # a $( ) the exit ends only the substitution, so the caller then reads an
-  # empty action, which never satisfies a wanted one: the phase still fails.
   local out
   if out="$(aws iam get-role-policy --role-name "${2:-${ROLE_NAME}}" --policy-name "$1" \
     --region "${REGION}" --query 'PolicyDocument.Statement[0].Action' --output text 2>&1)"; then
@@ -596,7 +464,6 @@ policy_action() { # usage: policy_action <policy-name> [role] -> its first state
   echo "FAIL: get-role-policy $1 undetermined: ${out}" >&2
   exit 1
 }
-# name -> the action of the resource that must hold it after the hand-off.
 HANDOFF_WANT=(
   "cdkd-iam-drift-clean-swap-x=sqs:ListDeadLetterSourceQueues"
   "cdkd-iam-drift-clean-swap-y=sqs:ListQueueTags"
@@ -617,9 +484,6 @@ handoff_mismatch() { # -> prints every name whose holder is wrong; empty when al
     [ "${got}" = "${want}" ] || printf '%s (want %s, got %s) ' "${name}" "${want}" "${got:-<missing>}"
   done
 }
-# go-to-k/cdkd#4821: name -> the action that must hold it on MIXED_ROLE_NAME,
-# before the hand-off (the policy holds `mixed-x`, the RolePolicy `mixed-y`)
-# and after it (swapped).
 mixed_mismatch() { # usage: mixed_mismatch before|after -> every wrong holder; empty when all match
   local pair name want got pairs
   if [ "$1" = "after" ]; then
@@ -651,15 +515,6 @@ first_owner_mismatch() { # -> prints every name not held by its FIRST owner; emp
   done
 }
 
-# --- Phase 2c-rollback: the same hand-off, rolled back (go-to-k/cdkd#4225) ---
-# A failing queue depends on every hand-off resource, so the swap, the role's
-# update and the to-role rename all complete before the deploy fails. The
-# rollback then reverses them newest-first: SwapB before SwapA, ToRolePolicy
-# before the role. Before the fix SwapA's reversal removed `swap-y`, which
-# SwapB's had just put back, and the role's revert removed `to-role`, which
-# ToRolePolicy's had just put back. The deploy fails before HandoffOld's
-# delete, so the rollback deletes HandoffNew, which removes the name HandoffOld
-# still records; before go-to-k/cdkd#4408 the role was left without it.
 echo "==> Phase 2c-rollback: a failed hand-off deploy must roll every name back to its first owner"
 ROLLBACK_LOG="$(mktemp)"
 set +e
@@ -672,10 +527,6 @@ if [ "${fail_rc}" -eq 0 ]; then
   echo "FAIL: the hand-off deploy with the failing queue SUCCEEDED; it must fail and roll back" >&2
   exit 1
 fi
-# Non-vacuous only if the hand-off really ran and was reversed: a deploy that
-# failed before touching the role leaves every name with its first owner too.
-# `Rolling back` is the independent marker: present while a per-resource line
-# is missing means the wording drifted, not that the hand-off was skipped.
 if ! grep -q 'Rolling back [0-9]* completed operation' "${ROLLBACK_LOG}"; then
   echo "FAIL: the failed deploy did not roll back (no 'Rolling back N completed operation(s)' line)" >&2
   exit 1
@@ -686,8 +537,6 @@ for lid in SwapA SwapB ToRolePolicy UnorderedSwapA UnorderedSwapB UnorderedRenam
     exit 1
   fi
 done
-# go-to-k/cdkd#4821: reversed newest-first, the RolePolicy re-created its old
-# name while MixedPolicy still held it, which Cloud Control refuses.
 if grep -qE 'Rollback failed for Mixed(Policy|RolePolicy)' "${ROLLBACK_LOG}"; then
   echo "FAIL: the rollback failed to reverse the IAM::Policy <-> RolePolicy swap:" >&2
   grep -E 'Rollback failed for Mixed' "${ROLLBACK_LOG}" >&2
@@ -724,8 +573,6 @@ if [ "${rolled_back_ok}" -ne 1 ]; then
   echo "FAIL: after the rollback the role lost or mis-holds: $(first_owner_mismatch)(role holds: $(role_policies); mixed role: $(mixed_mismatch before)) — a rollback revert removed a name another revert had put back, or the RolePolicy's re-create was refused while the policy still held its name (go-to-k/cdkd#4821)" >&2
   exit 1
 fi
-# The renamed-to name must be gone: a strict gone-probe, since an empty
-# `policy_action` read can also mean a failed probe.
 assert_gone "cdkd-iam-drift-clean-to-role-moved is still on ${ROLE_NAME} after the rollback" \
   aws iam get-role-policy --role-name "${ROLE_NAME}" --policy-name cdkd-iam-drift-clean-to-role-moved --region "${REGION}"
 assert_gone "cdkd-iam-drift-clean-unordered-moved is still on ${ROLE_NAME} after the rollback" \
@@ -734,8 +581,6 @@ echo "    every name is back with its first owner"
 assert_no_role_drift "after the rolled-back hand-off" true
 
 echo "==> Phase 2c: hand inline policy names over between resources on the role in one deploy"
-# Premise: before the hand-off each name is held by its FIRST owner, so the
-# phase moves real grants (a swap of two absent names would pass vacuously).
 premise_ok=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if [ "$(policy_action cdkd-iam-drift-clean-swap-x)" = "sqs:ListQueueTags" ] &&
@@ -768,9 +613,6 @@ if [ "${handoff_ok}" -ne 1 ]; then
   exit 1
 fi
 echo "    every handed-off name is held by its new owner"
-# go-to-k/cdkd#4821: the IAM::Policy <-> RolePolicy swap keeps BOTH policies.
-# CloudFormation's cleanup-phase delete of the RolePolicy's old name removes
-# the IAM::Policy's new one there; cdkd must not.
 mixed_ok=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if [ -z "$(mixed_mismatch after)" ]; then
@@ -790,18 +632,7 @@ if ! has_policy "DeclaredInline" || ! has_policy "${NEW_POLICY}"; then
 fi
 assert_no_role_drift "after hand-off" handoff
 
-# --- Phase 2p: a same-named stranger under MixedRole's name, then --revert (go-to-k/cdkd#6734)
-# MixedRole is deleted and re-created out of band under its name, holding a
-# copy of every inline policy it held EXCEPT SharedPolicy's, and not attached
-# to SharedManaged: both are then drifted on Roles, the one change each revert
-# would make. Before the fix the revert sent its updates with no record of the
-# stack's other resources, saw the role as outside the stack and put
-# SharedPolicy on / attached SharedManaged to the stranger by name (a grant).
-# It must now read the role, refuse both with nothing put or attached (exit
-# 2), and leave both records, SharedPolicy's copy on the first role and every
-# id as they were. LAST before the destroy: the stranger is deleted
-# afterwards, so the destroy finds MixedRole gone (Phase 3's MixedRole check
-# then proves only that it stays gone).
+# Keep last before destroy: this replaces MixedRole with a stranger and then deletes it.
 echo "==> Phase 2p: re-create MixedRole out of band; drift --revert must not put SharedPolicy on the stranger"
 P2P_PREFIX="${REVERT_DIR}/revert-2p-policy-"
 MIXED_ROLE_ID_BEFORE_2P="$(role_id "${MIXED_ROLE_NAME}")"
@@ -833,8 +664,6 @@ for pn in ${MIXED_INLINE}; do
     --query 'PolicyDocument' --output json >"${P2P_PREFIX}${pn}.json"
   kept_2p=$((kept_2p + 1))
 done
-# MixedDeclared, MixedPolicy's and MixedRolePolicy's names; checked before
-# anything is deleted.
 if [ "${kept_2p}" -ne 3 ]; then
   echo "FAIL: premise: ${MIXED_ROLE_NAME} held ${kept_2p} inline policies besides ${SHARED_POLICY}, expected 3" >&2
   exit 1
@@ -851,8 +680,7 @@ for f in "${P2P_PREFIX}"*.json; do
   aws iam put-role-policy --role-name "${MIXED_ROLE_NAME}" --policy-name "${pn%.json}" \
     --policy-document "file://${f}" --region "${REGION}"
 done
-# Two reads in a row answering the new RoleId: a lagging read answering the
-# old one would let cdkd's own compare match and put (a false RED).
+# Require two reads of the new RoleId: a lagging old one would let cdkd's compare match and put.
 stranger_ready=false
 new_id_reads=0
 for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
@@ -885,8 +713,6 @@ drifted_2p="$(jq -c '[.[].drifted[].logicalId] | sort' <<<"${REVERT_DRIFT}")" ||
 }
 shared_paths="$(jq -c --arg l "${SHARED_POLICY_LID}" '[.[].drifted[] | select(.logicalId == $l) | .changes[].path]' <<<"${REVERT_DRIFT}")"
 managed_paths="$(jq -c --arg l "${SHARED_MANAGED_LID}" '[.[].drifted[] | select(.logicalId == $l) | .changes[].path]' <<<"${REVERT_DRIFT}")"
-# Not MixedRole / MixedPolicy / MixedRolePolicy: a drifted one would be
-# reverted onto the stranger too, by paths this phase does not prove.
 if ! jq -e 'any(.[]; startswith("Roles"))' <<<"${shared_paths}" >/dev/null \
     || ! jq -e 'any(.[]; startswith("Roles"))' <<<"${managed_paths}" >/dev/null \
     || jq -e 'any(.[]; startswith("Mixed"))' <<<"${drifted_2p}" >/dev/null \
@@ -913,7 +739,6 @@ for refusal in "Cannot attach IAM policy ${SHARED_POLICY_LID} to IAM role MixedR
     exit 1
   fi
 done
-# A put or attach would read back within seconds: look for a while, not once.
 for i in 1 2 3 4 5 6; do
   if ! gone_probe aws iam get-role-policy --role-name "${MIXED_ROLE_NAME}" --policy-name "${SHARED_POLICY}" --region "${REGION}"; then
     echo "FAIL: drift --revert put ${SHARED_POLICY} on the stranger holding ${MIXED_ROLE_NAME} (go-to-k/cdkd#6734)" >&2
@@ -935,8 +760,6 @@ if [ "$(shared_document "${ROLE_NAME}" | jq -cS .)" != "${TEMPLATE_DOCUMENT_2P}"
   exit 1
 fi
 echo "    --revert refused SharedPolicy and SharedManaged for the stranger; nothing put or attached, every id unchanged"
-# The stranger goes before the destroy, which then finds MixedRole gone (its
-# own delete would refuse a holder with another RoleId, go-to-k/cdkd#6679).
 for pn in $(aws iam list-role-policies --role-name "${MIXED_ROLE_NAME}" --region "${REGION}" \
     --query 'PolicyNames' --output text); do
   aws iam delete-role-policy --role-name "${MIXED_ROLE_NAME}" --policy-name "${pn}" --region "${REGION}"
@@ -955,7 +778,6 @@ if [ "${stranger_gone}" != true ]; then
   exit 1
 fi
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 CDKD_TEST_RENAME=true CDKD_TEST_HANDOFF=true node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -966,8 +788,6 @@ echo "    function deleted"
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}" --region "${REGION}"
 echo "    standalone role deleted"
 
-# Phase 2p deleted MixedRole (by then a stranger) out of band: this proves
-# only that it stays gone.
 assert_gone "role ${MIXED_ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${MIXED_ROLE_NAME}" --region "${REGION}"
 echo "    mixed-swap role deleted"
 

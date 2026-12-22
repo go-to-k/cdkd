@@ -1,49 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#7027, #7028 and #7029.
-#
-# `cdkd drift --revert` after an unrelated out-of-band change failed on an
-# AppSync GraphQL API without logging, a Glue job and a Glue trigger: the
-# read-back's placeholders for members AWS reports none of (`LogConfig: {}`,
-# `ExecutionClass: ''`, `NotifyDelayAfter: 0`, `EventBatchingCondition: {}`)
-# and the job's computed `MaxCapacity` were sent back, and AWS refused them.
-#
-# Phases:
-#   1. Deploy. Premise: the three records are SDK provisioned and their
-#      baselines hold the placeholders the revert sent back.
-#   2. `cdkd drift` exits 0.
-#   3. Out of band: rename the API, change the job's and the trigger's
-#      Description.
-#   4. `cdkd drift` exits 1 and names all three.
-#   5. `cdkd drift --revert -y` exits 0 and keeps all three (identity); the
-#      live name and descriptions are the template's again, and the job keeps
-#      its workers.
-#   6. `cdkd drift` exits 0.
-#   7. Out of band: set the job's ExecutionClass to FLEX, a member its
-#      baseline holds as a placeholder (AWS also lowers its Timeout to 120).
-#   8. `cdkd drift` exits 1; `cdkd drift --revert -y` exits 0; the job is no
-#      longer FLEX and its Timeout is 2880 again.
-#   9. `cdkd drift` exits 0.
-# (The API's logging is not in this arm: a LogConfig the template does not
-# declare is not compared, as in CloudFormation, so turning it on out of band
-# is not drift.)
-#  10. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
+# Setting a Glue job's ExecutionClass to FLEX also makes AWS lower its Timeout to 120.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -78,7 +36,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 DRIFT_LOG=""
 REVERT_DIR=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -124,7 +81,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Create after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -143,7 +100,6 @@ expect_drift_rc() { # usage: expect_drift_rc <want> <phase label>
     exit 1
   fi
 }
-# The logical id of the record whose constructPath is <path>.
 logical_id_at() { # usage: logical_id_at <constructPath>
   jq -r --arg p "$1" '[.resources | to_entries[] | select(.value.constructPath == $p) | .key] | if length == 1 then .[0] else empty end' \
     <<<"${STATE_JSON}"
@@ -175,7 +131,6 @@ for id in "${API_ID_LID}" "${JOB_LID}" "${TRIGGER_LID}"; do
     exit 1
   fi
 done
-# Premise: each baseline holds a placeholder the revert sent back.
 premise() { # usage: premise <logical id> <jq path under observedProperties> <want>
   local got
   got="$(jq -c --arg id "$1" ".resources[\$id].observedProperties$2" <<<"${STATE_JSON}")" || return 1
@@ -245,7 +200,6 @@ aws glue update-job --region "${REGION}" --job-name "${JOB}" --job-update "$(jq 
 echo "==> Phase 8: cdkd drift reports it, and --revert takes it back off"
 run_drift
 expect_drift_rc 1 "Phase 8 (drift)"
-# A `+ <path>` change line under each resource's block, and both blocks.
 if ! grep -qF "${JOB_LID} (AWS::Glue::Job)" "${DRIFT_LOG}"; then
   echo "FAIL: Phase 8: no drift block for ${JOB_LID} — the report wording drifted" >&2
   exit 1

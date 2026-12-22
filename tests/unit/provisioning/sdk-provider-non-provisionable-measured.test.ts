@@ -1,16 +1,6 @@
 /**
- * `SDK_PROVIDER_NON_PROVISIONABLE_TYPES` closes the Cloud Control route of a
- * registered type per TYPE, and its membership is a measurement that goes
- * stale when AWS gives a type handlers: six entries sat there for months after
- * AWS made them `FULLY_MUTABLE`, refusing templates Cloud Control could have
- * served. The provider-coverage audit records the measured side
- * (`tier1NonProvisionable`, refreshed daily from `ListTypes`), so this binds
- * the hand-written set to it in both directions. A refresh that finds AWS
- * gave a type handlers now fails here instead of leaving its route closed.
- *
- * A type kept on the SDK route although Cloud Control has handlers belongs in
- * `KEPT_DESPITE_CC_HANDLERS` (`unsupported-types.ts`), with the reason Cloud Control cannot
- * address cdkd's resource.
+ * A type kept on the SDK route despite Cloud Control handlers goes in `KEPT_DESPITE_CC_HANDLERS`,
+ * with the reason.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -26,11 +16,6 @@ import {
 await loadProviderClasses();
 
 
-/**
- * Providers whose `disableCcApiFallback` is NOT about missing handlers, by the
- * type they serve. Every other opt-out must serve only types AWS still reports
- * `NON_PROVISIONABLE`, or it closes a route Cloud Control could take.
- */
 const OPT_OUT_FOR_ANOTHER_REASON: ReadonlyMap<string, string> = new Map([
   ['AWS::CloudFormation::Stack', "Cloud Control's handler would call CloudFormation CreateStack"],
   ...KEPT_DESPITE_CC_HANDLERS,

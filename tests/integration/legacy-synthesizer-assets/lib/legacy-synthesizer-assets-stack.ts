@@ -7,21 +7,7 @@ import * as s3assets from 'aws-cdk-lib/aws-s3-assets';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * A stack synthesized with `LegacyStackSynthesizer` (set in `bin/app.ts`)
- * carrying a directory asset (Lambda code) and a file asset
- * (`s3assets.Asset`) whose `s3ObjectUrl` reaches the Lambda's environment
- * (issue #6421). The synthesizer writes no asset manifest: each asset is an
- * `aws:cdk:asset` metadata entry, and the template declares
- * `AssetParameters<hash>S3Bucket…` / `…S3VersionKey…` / `…ArtifactHash…`
- * parameters with no default, which the deploying tool must supply.
- *
- * `CDKD_TEST_UPDATE=true` switches both assets to their v2 sources, so the
- * update phase publishes new objects under new keys and the Lambda must run
- * the new code and read the new file.
- *
- * covers: AWS::Lambda::Function
- */
+/** covers: AWS::Lambda::Function */
 export class LegacySynthesizerAssetsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

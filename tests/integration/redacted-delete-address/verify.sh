@@ -1,42 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh — a resource whose delete ADDRESSES it through a recorded property
-# cdkd redacted (go-to-k/cdkd#3952).
-#
-# An AWS::ApiGatewayV2::Stage reads its ApiId from a NoEcho custom resource that
-# echoes the API's id, so the stage's recorded ApiId is the mask '***'. Before
-# #3952 the delete sent DeleteStage(apiId: '***'); AWS answered
-# NotFoundException, which the provider read as "already deleted", so the
-# record was DROPPED and the destroy exited 0 over a stage that was still live.
-#
-# PHASES. Deploy with the stage -> assert the PREMISE (the stage's recorded
-# ApiId is '***', the echo resource's own ApiId is the real id) -> destroy #1
-# (exits 2, the redacted-address skip reason, only the stage record kept; the
-# API's deletion removes the stage in AWS) -> the remedy the warning names
-# (`cdkd state orphan`) -> deploy fresh WITHOUT the stage -> destroy #2, CLEAN.
-#
-# DISCRIMINATOR. Pre-fix, destroy #1 exits 0 with the stage record dropped, so
-# the exit code, the reason row and the kept record all go red.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
-#
-# BSD-portable (macOS): no `grep -P`, no `date -d`, no GNU-only flags.
+# Keep BSD-portable (macOS): no `grep -P`, `date -d`, or GNU-only flags.
 
 set -euo pipefail
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -65,19 +32,15 @@ STACK="CdkdRedactedDeleteAddressExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# Must match `lib/redacted-delete-address-stack.ts`. The stage is found by its
-# resource type so this script does not repeat its construct id.
+# Must match lib/redacted-delete-address-stack.ts.
 STAGE_TYPE="AWS::ApiGatewayV2::Stage"
 ECHO_ID="ApiEcho"
 SECRET_MASK='***'
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# Lambda creates `/aws/lambda/<function>` on first invoke and nothing in the
-# stack owns it (#3885); the handler is named `<stack>-...`.
 . ../cr-log-groups.sh
 
-# Safe to run pre-run: every line targets something a phase re-creates.
 cleanup() {
   echo "==> Cleanup: dropping any leftover stack resources and state"
   set +eu
@@ -87,10 +50,8 @@ cleanup() {
       --region "${REGION}" \
       --yes
   fi
-  # Drop the state file ONLY when nothing live can be behind it: absent, empty,
-  # or holding just the stage record, which every delete skips and whose API
-  # the destroy already removed. Any other survivor, or an unreadable file, is
-  # KEPT with a warning so the next run's `state destroy` can still reach it.
+  # Drop the state file only when nothing live can be behind it; otherwise keep it so a later
+  # `state destroy` can reach it.
   if [ -n "${STATE_BUCKET:-}" ]; then
     drop_state=0
     if ( gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" ) 2>/dev/null; then
@@ -146,7 +107,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy WITH the echoed stage ----------------------------------
 echo "==> Phase 1: deploy the API, the NoEcho echo and the stage"
 CDKD_TEST_UPDATE=redacted-stage node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -172,14 +132,9 @@ if [ -z "${STAGE_ID}" ]; then
 fi
 echo "    OK: API ${API_ID}, stage record ${STAGE_ID}"
 
-# The stage really exists in AWS, under the REAL api id.
 aws apigatewayv2 get-stage --region "${REGION}" --api-id "${API_ID}" --stage-name echoed >/dev/null
 echo "    OK: stage 'echoed' is live on ${API_ID}"
 
-# --- Assertion: the PREMISE -------------------------------------------------
-# Without a redacted ApiId the skip phase below would test nothing. If cdkd
-# stops masking the stage's ApiId, that is a change to the redaction, not a
-# regression of #3952: update this fixture.
 STAGE_API_ID=$(printf '%s' "${STATE}" \
   | jq -r --arg id "${STAGE_ID}" '.resources[$id].properties.ApiId // "<absent>"')
 if [ "${STAGE_API_ID}" != "${SECRET_MASK}" ]; then
@@ -195,7 +150,6 @@ if [ "${ECHO_API_ID}" != "${API_ID}" ]; then
 fi
 echo "    OK: PREMISE — the stage's recorded ApiId is the mask; the echo's own is the real id"
 
-# --- Phase 2: destroy — the stage must be SKIPPED, by name ------------------
 echo "==> Phase 2: destroy (the stage's ApiId is redacted)"
 set +e
 DESTROY_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -215,8 +169,6 @@ if [ "${DESTROY_RC}" -ne 2 ]; then
   fi
   exit 1
 fi
-# Two INDEPENDENT markers: the summary from destroy.ts, the row from the skip
-# reason via destroy-runner.ts.
 SUMMARY_SEEN=0
 if grep -q 'Destroy skipped ' <<<"${DESTROY_TXT}"; then
   SUMMARY_SEEN=1
@@ -256,13 +208,10 @@ if [ "${KEPT}" != "${STAGE_ID}" ]; then
 fi
 echo "    OK: only the stage record is kept"
 
-# The API's own delete removed its stage, so AWS ends clean; only the record is
-# stale, which is what the warning's parent clause says.
 assert_gone "API ${API_ID} still exists after the skipping teardown" \
   aws apigatewayv2 get-api --region "${REGION}" --api-id "${API_ID}"
 echo "    OK: the API (and with it the stage) is gone"
 
-# --- Phase 3: the remedy the warning names ----------------------------------
 echo "==> Phase 3: drop the kept record with 'cdkd state orphan'"
 node "${LOCAL_DIST}" state orphan "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -272,7 +221,6 @@ assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after sta
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: the record is gone"
 
-# --- Phase 4: deploy fresh WITHOUT the stage ---------------------------------
 echo "==> Phase 4: deploy again without the echoed stage"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -293,7 +241,6 @@ if [ -z "${HANDLER2_NAME}" ]; then
 fi
 echo "    OK: fresh stack; API ${API2_ID}, handler ${HANDLER2_NAME}"
 
-# --- Phase 5: the CLEAN destroy ---------------------------------------------
 echo "==> Phase 5: clean destroy (this is the run the integ-destroy gate reads)"
 set +e
 DESTROY2_OUT=$(node "${LOCAL_DIST}" destroy "${STACK}" \

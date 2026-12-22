@@ -12,16 +12,6 @@ import {
   secretReference,
 } from './shared.ts';
 
-/**
- * Producer for the secret-bearing cross-stack arm (issue #2056).
- *
- * A Secrets Manager secret with a known JSON value, and an exported output
- * whose value is the `{{resolve:secretsmanager:...}}` reference to it. cdkd
- * resolves the output at deploy time and PERSISTS it REDACTED back to the
- * expression (#1899), so the consumer's `cdkd local invoke --from-state` reads
- * the TOKEN out of the exports index — the value that used to reach the
- * container verbatim.
- */
 export class LocalInvokeFromStateProducerStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -34,15 +24,12 @@ export class LocalInvokeFromStateProducerStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
-    // Issue #6307: the parameter the consumer's EchoBucketHandler reads through
-    // `valueForStringParameter`. Here, not in the consumer, so it exists before
-    // the consumer's deploy resolves it.
+    // Lives in the producer so it exists before the consumer's deploy resolves it.
     new ssm.StringParameter(this, 'FixtureParameter', {
       parameterName: SSM_PARAMETER_NAME,
       stringValue: integSsmParameterValue(),
     });
 
-    // Spelled by name, the same shape `cross-stack-secret-import` exports.
     new cdk.CfnOutput(this, 'SecretPasswordOutput', {
       value: secretReference(),
       exportName: EXPORT_NAME,

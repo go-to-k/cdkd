@@ -1,56 +1,6 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#4606, the IAM role arm: a fix-forward deploy deletes the role an
-# earlier failed CREATE left in AWS, once a live read
-# (`IAMRoleProvider.isSameResource`) proves it is not the role the new state
-# record holds, and its journaled identity (the `RoleId` its `CreateRole`
-# answered with, `IAMRoleProvider.resourceIdentity` on the live side) proves
-# the role under the name is still the one that CREATE made. A role whose name
-# was deleted and re-used in between is kept.
-#
-# Phases:
-#   1. Baseline deploy: `BaseRole`.
-#   2. The failed CREATE. A role is created that may create, tag and read a
-#      role and put an inline policy on it, but may not delete its inline
-#      policy, or delete it. A `--no-rollback` deploy run as that role with
-#      WITH_ORPHANS=true creates `OrphanA`'s and `OrphanC`'s roles, fails each
-#      on the `PutRolePolicy` AWS refuses (`MalformedPolicyDocument`; OrphanA
-#      after a successful one), and the provider's own cleanup
-#      (`DeleteRolePolicy` / `DeleteRole`) is refused too. Asserted: the deploy
-#      failed, both roles exist carrying the template's tag (it rode on
-#      `CreateRole`, go-to-k/cdkd#4971; the post-create `TagRole` it replaced
-#      was never reached), OrphanA with its valid inline policy, no state
-#      record holds them, and the rollback journal
-#      carries each as a proven orphan whose identity is the `RoleId` GetRole
-#      reports for it (the premise that the wiring calls do not change it).
-#   2b. The re-used name: `OrphanC`'s role is deleted and its name created
-#      again outside the stack, with a marker tag. Asserted: it reports another
-#      `RoleId` (the premise the identity rests on).
-#   3. The fix-forward: WITH_ORPHANS=true ORPHAN_FIX_FORWARD=true keeps every
-#      orphan logical id under other names (`-b`). Asserted: `OrphanA`'s
-#      earlier role is deleted (`deleting partially-created OrphanA`), the
-#      re-created `OrphanC` name is kept with its marker and `RoleId` and warned
-#      about as another role (exit 2, the warning's code: the NEGATIVE
-#      CONTROL), the journal is removed, and the state records hold the new
-#      roles. Before #4606 the deploy kept `OrphanA`'s role too.
-#   4. The re-created `OrphanC` role (this run's, no record's) is deleted by
-#      name, then `cdkd destroy`. Every role, the state file and the restricted
-#      role are gone, and the state prefix's object versions are swept.
-#
-# Cost: a few IAM roles (free). On any failure, cleanup destroys the stack,
-# deletes every role this run names and deletes the restricted role.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,10 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# IAM is eventually consistent: a DeleteRole can take a moment to read as
-# gone. Retry the gone-probe on a bounded schedule; a role that never
-# disappears still FAILs.
 assert_gone_eventually() { # usage: assert_gone_eventually "<desc>" aws iam get-role ...
   local desc="$1"; shift
   for _ in $(seq 1 30); do
@@ -86,8 +32,6 @@ assert_gone_eventually() { # usage: assert_gone_eventually "<desc>" aws iam get-
   echo "FAIL: ${desc} (still present after 30 probes over ~150s)" >&2
   exit 1
 }
-# The other direction: a role just created can take a moment to read back.
-# Retry while it reads as gone; one that never appears still FAILs.
 present_eventually() { # usage: present_eventually aws iam get-role ...  (0 = present)
   for _ in $(seq 1 12); do
     if ! gone_probe "$@"; then
@@ -106,10 +50,6 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/iam-role-fix-forward-orphan"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096): the state bucket is
-# versioned, and the journal and state records this run writes stay readable
-# as noncurrent versions. Sourced by absolute path, before the `cd` below, so
-# the first `cleanup` already has it.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -119,7 +59,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The names the stack derives (lib/iam-role-fix-forward-orphan-stack.ts).
 BASE_ROLE="cdkd-irffo-base"
 ROLE_A="cdkd-irffo-a"
 ROLE_A_B="cdkd-irffo-a-b"
@@ -132,17 +71,12 @@ LAMBDA_TRUST='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal"
 DENY_ROLE="${STACK}-no-delete"
 DENY_POLICY_NAME="create-without-delete"
 DENY_ROLE_CREATED=""
-# Set once the preconditions below pass: before that, the roles or the stack
-# may belong to a concurrent or earlier run, which a failure-path delete must
-# not tear down.
+# Arm only after the preconditions pass: before that, the roles or stack may be another run's.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The provider's identity token, the role's `RoleId`
-# (iam-role/shared.ts, `roleIdentityToken`). Fails the call on a read that
-# answers none.
 role_id() { # usage: role_id <role>
   local id
   id="$(aws iam get-role --role-name "$1" --query 'Role.RoleId' --output text)" || return 1
@@ -186,15 +120,11 @@ cleanup() {
   fi
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # The roles no state record holds (the orphans and the re-created name)
-    # first, by name; the destroy below then deletes what the records hold.
     for r in "${ALL_ROLES[@]}"; do
       delete_role_by_name "${r}"
     done
-    # From the fixture directory: a failure before the script's own `cd`
-    # would otherwise synthesize whatever app the caller's cwd holds.
+    # cd first: otherwise destroy synthesizes whatever app the caller's cwd holds.
     (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
-    # IAM is eventually consistent: a bounded wait before the WARN.
     for r in "${ALL_ROLES[@]}"; do
       for _ in $(seq 1 12); do
         if ( gone_probe aws iam get-role --role-name "${r}" ); then break; fi
@@ -206,16 +136,14 @@ cleanup() {
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # Noncurrent only: after a failure the live state.json may be the only record of what still
+  # exists.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the cleanup a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -227,8 +155,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record or role left by an earlier, interrupted run would be blamed on the
-# steps below.
 if HEAD_PRE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" 2>&1)"; then
   echo "[verify] FAIL: a state record for ${STACK} already exists at ${STATE_KEY} (left by an earlier run); destroy it first" >&2
   exit 1
@@ -248,29 +174,14 @@ BASE_ID="$(role_id "${BASE_ROLE}")" || { echo "[verify] FAIL: ${BASE_ROLE} reads
 
 echo "[verify] step 2: a role that may create and tag a role but not delete it"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this deploy calls: only read-only CloudFormation verbs and
-# sts:GetCallerIdentity (which takes no resource) are `*`; SSM is the CDK
-# bootstrap parameters, KMS only through S3 (the state bucket's encryption).
-# The S3 verbs on the state bucket are the state path's
-# (src/state/{s3-state-backend,lock-manager,s3-noncurrent-version-purge,
-# s3-replication-purge-gap}.ts, src/utils/aws-region-resolver.ts). On this
-# run's roles (`cdkd-irffo-*`) the role may CreateRole, TagRole (a tagged
-# CreateRole needs it, go-to-k/cdkd#4971) and PutRolePolicy, and read
-# (GetRole, ListRoleTags, ListRolePolicies, GetRolePolicy,
-# ListAttachedRolePolicies, ListInstanceProfilesForRole). The template's
-# refused inline policy fails each CREATE after IAM made the role;
-# DeleteRolePolicy and DeleteRole are denied, so the provider's own cleanup
-# cannot remove it. sts:AssumeRole is denied everywhere: CreateRole and
-# PutRolePolicy could otherwise mint a role trusting this session and assume
-# it. Nothing this session runs assumes a role (cdkd is run without
-# --role-arn).
+# Keep DeleteRole(Policy) denied so provider cleanup fails, and sts:AssumeRole denied so no minted
+# role can be assumed.
 DENY_POLICY="$(node -e 'const [bucket,stack,acct]=process.argv.slice(1);const roles=`arn:aws:iam::${acct}:role/cdkd-irffo-*`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["iam:CreateRole","iam:TagRole","iam:PutRolePolicy","iam:GetRole","iam:ListRoleTags","iam:ListRolePolicies","iam:GetRolePolicy","iam:ListAttachedRolePolicies","iam:ListInstanceProfilesForRole"],Resource:roles},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["iam:DeleteRolePolicy","iam:DeleteRole"],Resource:roles},{Effect:"Deny",Action:"sts:AssumeRole",Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}")"
 aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=iam-role-fix-forward-orphan >/dev/null
 DENY_ROLE_CREATED=1
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
   --policy-document "${DENY_POLICY}"
-# A new role is assumable only once IAM has propagated it.
 DENY_CREDS=""
 for _ in $(seq 1 24); do
   if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
@@ -285,13 +196,10 @@ if [ -z "${DENY_CREDS}" ]; then
   echo "[verify] FAIL: precondition -- could not assume ${DENY_ROLE} within 2 minutes" >&2
   exit 1
 fi
-# Process substitution, not a here-string: bash 3.2 backs a here-string with a
-# temp file, and these are live credentials.
+# Not a here-string: bash 3.2 backs one with a temp file, and these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Run a command as the role. A profile in the environment would win over the
-# key variables in the SDK's credential chain, so it is dropped. Exported
-# inside a subshell, so the keys never sit in a process's argv.
+# AWS_PROFILE would override the key variables; export in a subshell keeps the keys out of argv.
 as_deny_role() {
   (
     # CDKD_ROLE_ARN would make the deploy AssumeRole, which this role denies.
@@ -321,11 +229,7 @@ case "${DENY_ARN}" in
     exit 1
     ;;
 esac
-# The EXPLICIT deny must already bind: before the inline policy propagates,
-# the role is refused everything implicitly, and the deploy below would then
-# fail before any CREATE for the wrong reason. Probed on BaseRole, which
-# EXISTS. The probe cannot delete it: no statement allows DeleteRole, so it is
-# refused implicitly before the policy binds and explicitly after.
+# Wait for the EXPLICIT deny: before the policy propagates, everything is implicitly denied.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws iam delete-role --role-name "${BASE_ROLE}" 2>&1)"; then
@@ -340,8 +244,6 @@ if ! grep -qi 'explicit deny' <<<"${DENY_PROBE}"; then
   echo "[verify] FAIL: precondition -- ${DENY_ROLE}'s explicit deny on DeleteRole never bound within 2 minutes (last answer: ${DENY_PROBE:-<allowed>})" >&2
   exit 1
 fi
-# The Allow statements must bind too, or the deploy below fails for the wrong
-# reason.
 ALLOW_PROBE=""
 for _ in $(seq 1 24); do
   if ALLOW_PROBE="$(as_deny_role aws iam get-role --role-name "${BASE_ROLE}" \
@@ -363,8 +265,6 @@ as_deny_role env -u ORPHAN_FIX_FORWARD WITH_ORPHANS=true ${CLI} deploy "${STACK}
 INJECT_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/inject.log" || true
-# The role is not needed again, nor are its live credentials. Still flagged
-# until confirmed gone, so a failure here leaves cleanup to retry the delete.
 unset DENY_AK DENY_SK DENY_ST
 delete_deny_role
 for _ in $(seq 1 12); do
@@ -383,12 +283,6 @@ for r in "${ROLE_A}" "${ROLE_C}"; do
     exit 1
   fi
 done
-# The premise of the injection, from AWS's own answers: each CREATE failed on
-# a PutRolePolicy after CreateRole (OrphanA's after its valid one went
-# through: its inline policy is there), and each role carries the template's
-# tag although the CREATE failed: the tags rode on CreateRole
-# (go-to-k/cdkd#4971). Before that change a post-create TagRole, never reached
-# here, applied them, so the roles were untagged.
 for r in "${ROLE_A}" "${ROLE_C}"; do
   TAG="$(aws iam list-role-tags --role-name "${r}" \
     --query "Tags[?Key=='cdkd-integ'].Value | [0]" --output text)"
@@ -397,9 +291,6 @@ for r in "${ROLE_A}" "${ROLE_C}"; do
     exit 1
   fi
 done
-# go-to-k/cdkd#2319: the thrown message names AWS's refusal by its class
-# (`MalformedPolicyDocument[Exception]`); AWS's own text (`must be in ARN
-# format`) is shown only with --verbose.
 if ! grep -qE 'MalformedPolicyDocument(Exception)?\.' <<<"$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/inject.log" | tr '\n' ' ')"; then
   echo "[verify] FAIL: the step-2 deploy did not fail on the refused inline policy (its MalformedPolicyDocument class; output above)" >&2
   exit 1
@@ -409,7 +300,6 @@ if [ "${A_POLICIES}" != "${INLINE_POLICY}" ]; then
   echo "[verify] FAIL: role ${ROLE_A}'s inline policies read '${A_POLICIES}' after step 2 (expected ${INLINE_POLICY}: its CREATE must pass PutRolePolicy and its cleanup must be refused DeleteRolePolicy)" >&2
   exit 1
 fi
-# The deploy's own account: each CREATE's cleanup was refused.
 INJECT_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/inject.log" | tr '\n' ' ' | tr -s ' ')"
 for lid in OrphanA OrphanC; do
   if ! grep -qF "Failed to clean up partially-created IAM role ${lid}" <<<"${INJECT_FLAT}"; then
@@ -417,17 +307,11 @@ for lid in OrphanA OrphanC; do
     exit 1
   fi
 done
-# go-to-k/cdkd#2319: each refused cleanup line names the AWS failure by its
-# class plus the --verbose pointer, right after its head. AWS's text for the
-# explicit deny names this account, the deny role and `not authorized`; this
-# assertion's own FAIL prints only the line's head (to its first colon) and
-# its length.
 assert_cleanup_line_redacted() { # usage: assert_cleanup_line_redacted <cleanup head up to the logical id>
   local line rest head
   line="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/inject.log" | awk -v n="$1" 'index($0, n) { l = $0 } END { print l }')"
   head="${line%%:*}"
   [ "${head}" = "${line}" ] && head='<no colon in the line>'
-  # Past the head's `(<name or ARN>): `.
   rest="${line#*"$1"*"): "}"
   if [ -z "${line}" ] || [ "${rest}" = "${line}" ]; then
     echo "[verify] FAIL: no refused cleanup line '$1 (...): ...' in the step-2 output (#2319)" >&2
@@ -453,10 +337,6 @@ for lid in OrphanA OrphanC; do
   fi
 done
 JOURNAL_2="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)"
-# go-to-k/cdkd#4655 / #4606: the journal carries the identity the settle
-# compares before deleting a name-keyed orphan: the RoleId CreateRole answered
-# with, carried on the failure's mark. It must equal what GetRole reports now,
-# after the CREATE's wiring calls (PutRolePolicy for OrphanA).
 assert_journaled() { # usage: assert_journaled <logicalId> <role>
   local op want
   want="$(role_id "$2")" || { echo "[verify] FAIL: GetRole $2 answered no RoleId after step 2" >&2; exit 1; }
@@ -487,7 +367,6 @@ for _ in $(seq 1 12); do
     C_CREATED=1
     break
   fi
-  # Only the delete not having settled yet is retried.
   grep -q 'EntityAlreadyExists' "${LOG_DIR}/c-err" || { cat "${LOG_DIR}/c-err" >&2; exit 1; }
   sleep 5
 done
@@ -495,8 +374,6 @@ if [ -z "${C_CREATED}" ]; then
   echo "[verify] FAIL: could not re-create ${ROLE_C} within a minute of its delete" >&2
   exit 1
 fi
-# The premise the identity rests on: the re-created role reports ANOTHER
-# RoleId under the same name.
 C2_ID="$(role_id "${ROLE_C}")" || { echo "[verify] FAIL: GetRole ${ROLE_C} answered no RoleId after its re-create" >&2; exit 1; }
 if [ -z "${C2_ID}" ] || [ "${C2_ID}" = "${C_ID}" ]; then
   echo "[verify] FAIL: premise -- the re-created ${ROLE_C} reports RoleId '${C2_ID}', the deleted one '${C_ID}': an identity that does not change on re-create cannot tell the two apart (go-to-k/cdkd#4606's IAM role identity is then unsound)" >&2
@@ -511,9 +388,6 @@ env WITH_ORPHANS=true ORPHAN_FIX_FORWARD=true ${CLI} deploy "${STACK}" \
 FF_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/fix-forward.log" || true
-# 2: OrphanC's re-used name is left in place with a warning, which counts as
-# unaddressed (journaled-orphans.ts, `settleJournaledOrphansOnSuccess`). Any
-# other code is a failed deploy, or a settle that skipped the warning.
 if [ "${FF_RC}" -ne 2 ]; then
   echo "[verify] FAIL: the fix-forward deploy exited ${FF_RC} (expected 2: OrphanC's re-used name is warned about and kept -- output above)" >&2
   exit 1
@@ -528,18 +402,14 @@ for _ in $(seq 1 30); do
   sleep 5
 done
 if [ -z "${A_GONE}" ]; then
-  # A keep warning naming OrphanA, with no "another one" verdict for it, is
-  # the shape of an `unknown` verdict: the settle's GetRole of the record's
-  # just-created role (${ROLE_A_B}) may have missed it while IAM propagated.
   if grep -qF "OrphanA (AWS::IAM::Role), which a failed deploy" <<<"${FF_FLAT}"; then
     echo "[verify] WARN: OrphanA was kept with a keep warning (output above). If its line is not the 'another one' warning, isSameResource answered unknown, most likely because IAM's eventual consistency hid the just-created ${ROLE_A_B} from the settle's GetRole; re-run before reading this as a regression" >&2
   fi
   echo "FAIL: the earlier attempt's role ${ROLE_A} still exists after the fix-forward deploy (go-to-k/cdkd#4606) (still present after 30 probes over ~150s)" >&2
   exit 1
 fi
-# The NEGATIVE CONTROL: the re-used name is someone else's now: kept, untouched.
-# One read of the marker tag and RoleId could be a stale IAM answer for a role
-# the settle just deleted, so the same pair must read back twice, 5s apart.
+# IAM reads can be stale after a delete, so the marker tag and RoleId must read back twice, 5s
+# apart.
 C_STABLE=""
 C_TAG="<unread>"
 C3_ID="<unread>"
@@ -562,7 +432,6 @@ if [ "${C_STABLE}" != "2" ]; then
   echo "[verify] FAIL: the re-created ${ROLE_C} was not left untouched by the fix-forward (marker tag '${C_TAG}', expected '${C_MARKER}'; RoleId '${C3_ID}', expected ${C2_ID}; not read back twice in a row)" >&2
   exit 1
 fi
-# The kept entry was warned about, so the journal goes with it.
 assert_gone "the fix-forward kept the rollback journal (expected it removed: OrphanA deleted, OrphanC warned about)" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 for r in "${ROLE_A_B}" "${ROLE_C_B}" "${BASE_ROLE}"; do
@@ -588,14 +457,6 @@ assert_record() { # usage: assert_record <logicalId> <role>
 assert_record OrphanA "${ROLE_A_B}"
 assert_record OrphanC "${ROLE_C_B}"
 assert_record BaseRole "${BASE_ROLE}"
-# For OrphanA the assertions above decide on AWS's own answers, and the log
-# lines below only confirm the deploy's account. For OrphanC it is the other
-# way round: IAM reads can be stale, so the marker and RoleId reads above only
-# corroborate. What detects a wrong delete of OrphanC is the exit code (2), the
-# log lines below (no delete of OrphanC, its "another one" warning), and step
-# 4's plain `delete-role` of it, which fails the run if the role is gone.
-# The settle's keep warnings (journaled-orphans/success-rule.ts, `applySuccessRule`) open
-# with the logical id and type: none may name OrphanA.
 if ! grep -qF "deleting partially-created OrphanA" <<<"${FF_FLAT}"; then
   echo "[verify] FAIL: the fix-forward deploy did not delete the earlier attempt's OrphanA (output above)" >&2
   exit 1
@@ -604,8 +465,8 @@ if grep -qF "OrphanA (AWS::IAM::Role), which a failed deploy" <<<"${FF_FLAT}"; t
   echo "[verify] FAIL: the fix-forward deploy still warned about the earlier OrphanA instead of deleting it (output above)" >&2
   exit 1
 fi
-# Sentinel for the wording above: OrphanC's keep warning uses the same head,
-# so a reword that would blind the OrphanA check fails here first.
+# Sentinel: OrphanC's warning shares this head, so a reword that would blind the OrphanA check
+# fails here.
 if ! grep -qF 'OrphanC (AWS::IAM::Role), which a failed deploy' <<<"${FF_FLAT}"; then
   echo "[verify] FAIL: the settle's keep-warning head changed (no 'OrphanC (AWS::IAM::Role), which a failed deploy' in the output): update the OrphanA check above" >&2
   exit 1

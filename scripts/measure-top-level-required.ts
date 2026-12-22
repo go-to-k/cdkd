@@ -1,31 +1,6 @@
 /**
- * Measure, for every type of the registry snapshot that lists top-level
- * `required` properties, which of them CloudFormation refuses to see missing
- * (go-to-k/cdkd#8082), and write the result to
- * `tests/fixtures/cfn-top-level-required-measured.json`.
- *
- * Method (#7571's, run over the whole population): a CREATE change set of a
- * template declaring the type with `Properties: {}`. Early validation names
- * each missing required property in a `VALIDATION_ERROR` event
- * (`PROPERTY_VALIDATION`, `Required property [X] not found`) and the change
- * set FAILS; a type early validation does not check produces no event. The
- * change set is never executed, so nothing is created: the only AWS object is
- * one stack shell per worker in `REVIEW_IN_PROGRESS`, deleted at the end.
- *
- * Each type is measured ALONE, never batched: measured 2026-12-11, a template
- * holding several types reports at most 50 validation errors, and one type
- * whose early validation is not run (e.g. among AWS::APS::Scraper ..
- * AWS::AccessAnalyzer::Analyzer) turns the whole template's validation off,
- * so the change set of a 100-type batch was CREATE_COMPLETE with no event
- * even for `AWS::Lambda::Url`, which refuses alone.
- *
- * A type the region's CloudFormation does not recognise is refused at
- * CreateChangeSet ("Unrecognized resource types: [...]") and recorded as
- * `unrecognized`.
- *
- * Usage (network + AWS credentials, us-east-1, NOT part of gen:all-matrices):
- *   AWS_REGION=us-east-1 node --experimental-strip-types scripts/measure-top-level-required.ts
- * Then `vp run gen:top-level-required`.
+ * Measure each type alone: one type CloudFormation does not validate early turns validation off
+ * for the whole template.
  */
 import {
   CloudFormationClient,
@@ -44,18 +19,14 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT = resolve(repoRoot, 'tests/fixtures/cfn-registry-top-level-required.json');
 export const MEASURED_PATH = resolve(repoRoot, 'tests/fixtures/cfn-top-level-required-measured.json');
 const REGION = 'us-east-1';
-/** Parallel workers, each with its own stack shell. */
 const WORKERS = 6;
 const REQUIRED_MESSAGE = /^Required property \[([A-Za-z0-9_]+)\] not found$/;
 
-/** One type's measured outcome. */
 export type TopLevelRequiredMeasurement =
   | {
       /** The schema's list when measured; a refresh that changes it needs a re-measurement. */
       readonly required: readonly string[];
-      /** The properties CloudFormation named as missing, sorted. */
       readonly refused: readonly string[];
-      /** Any other early-validation message for the resource (none expected). */
       readonly other?: readonly string[];
     }
   | { readonly required: readonly string[]; readonly unrecognized: true };
@@ -68,7 +39,6 @@ export interface TopLevelRequiredMeasurements {
   readonly types: Readonly<Record<string, TopLevelRequiredMeasurement>>;
 }
 
-/** Fold one change set's VALIDATION_ERROR events into per-logical-id refusals. */
 export function foldEvents(
   events: readonly OperationEvent[]
 ): Map<string, { refused: Set<string>; other: Set<string> }> {
@@ -84,7 +54,6 @@ export function foldEvents(
   return out;
 }
 
-/** One measurement file per line per type, so a re-measurement diffs per type. */
 export function serializeMeasurements(m: TopLevelRequiredMeasurements): string {
   const lines = [
     '{',
@@ -206,7 +175,7 @@ async function main(): Promise<void> {
         if (++done % 100 === 0) process.stderr.write(`measured ${done}/${population.length}\n`);
       }
     } catch (err) {
-      queue.length = 0; // stop the other workers after their current type
+      queue.length = 0;
       throw err;
     } finally {
       await cfn.send(new DeleteStackCommand({ StackName: stackName })).catch((err: unknown) => {
@@ -214,8 +183,7 @@ async function main(): Promise<void> {
       });
     }
   };
-  // allSettled, so every worker's `finally` deletes its stack shell before a
-  // failure ends the run.
+  // allSettled, so every worker's `finally` deletes its stack shell before a failure ends the run.
   const settled = await Promise.allSettled(Array.from({ length: WORKERS }, (_, w) => worker(w)));
   const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed) throw failed.reason;

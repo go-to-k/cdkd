@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — issue #8541: `cdkd destroy` of a DynamoDB global table in
-# multi-Region strong consistency (MRSC). Such a table goes through Cloud
-# Control, whose delete handler removed the replicas one at a time; DynamoDB
-# refuses that ("Deletion of only one table replica is not supported for
-# global tables with MultiRegionConsistency set to STRONG"), so the destroy
-# failed and both tables stayed. CloudFormation's delete removes every other
-# replica and witness in ONE UpdateTable, then the table, and leaves no
-# scaling target in any region.
-#
-#   1. deploy: CdkdCcMrscThreeReplicas (us-east-1 / us-east-2 / us-west-2) and
-#      CdkdCcMrscWitness (us-east-1 / us-east-2 + a us-west-2 witness), both
-#      PROVISIONED with write and per-replica read auto-scaling; assert the
-#      mode, the replicas, the witness and the scaling targets in every region.
-#   2. destroy: must succeed; then no table, replica, witness or scaling target
-#      in any region, and no state.
-#
-# Before the fix, Phase 2's destroy fails with the error above.
-# Slow: each MRSC create and delete spans three regions (several minutes).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcMrscGlobalTableDestroyExample"
@@ -62,17 +33,14 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG_DIR="$(mktemp -d)"
 
-# The scaling targets DynamoDB registered for <table> in <region>, one per line.
 targets_of() { # usage: targets_of <table> <region>
   aws application-autoscaling describe-scalable-targets --service-namespace dynamodb \
     --resource-ids "table/$1" --region "$2" \
     --query 'ScalableTargets[].ScalableDimension' --output text | tr '\t' '\n' | sed '/^$/d'
 }
 
-# Out-of-band removal of every other replica and every witness of one MRSC
-# table, all read live, in ONE UpdateTable (a lone removal is refused),
-# waiting until neither is listed. Returns non-zero when the table cannot be
-# read (already gone).
+# DynamoDB refuses a lone removal on an MRSC table: drop every other replica and every witness in
+# ONE UpdateTable.
 drop_replicas() { # usage: drop_replicas <table>
   local t="$1" others witnesses left
   others="$(aws dynamodb describe-table --table-name "${t}" --region "${REGION}" \
@@ -99,8 +67,6 @@ drop_replicas() { # usage: drop_replicas <table>
   done
 }
 
-# Out-of-band teardown of one MRSC table: its replicas and witness, then the
-# table, then each region's scaling targets. Best-effort.
 force_delete_table() { # usage: force_delete_table <table>
   local t="$1" r dim
   drop_replicas "$1" || true
@@ -150,15 +116,11 @@ others="$(aws dynamodb describe-table --table-name "${THREE}" --region "${REGION
 witnesses="$(aws dynamodb describe-table --table-name "${WITNESS}" --region "${REGION}" \
   --query "length(Table.GlobalTableWitnesses[?RegionName=='us-west-2'])" --output text)"
 [ "${witnesses}" = "1" ] || { echo "FAIL: Phase 1: ${WITNESS} has no us-west-2 witness" >&2; exit 1; }
-# Every replica region holds the table's write and read targets: the destroy
-# has something to leave behind in each.
 for pair in "${THREE}:us-east-1" "${THREE}:us-east-2" "${THREE}:us-west-2" "${WITNESS}:us-east-1" "${WITNESS}:us-east-2"; do
   t="${pair%%:*}"; r="${pair#*:}"
   n="$(targets_of "${t}" "${r}" | wc -l | tr -d ' ')"
   [ "${n}" = "2" ] || { echo "FAIL: Phase 1: expected 2 scaling targets for ${t} in ${r}, got ${n}" >&2; exit 1; }
 done
-# The route under test: both records go through Cloud Control, so the
-# destroy exercises its hand-off to the SDK delete.
 routes="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
   | jq -r '[.resources.ThreeReplicas.provisionedBy, .resources.WitnessTable.provisionedBy] | join(",")')"
 [ "${routes}" = "cc-api,cc-api" ] || { echo "FAIL: Phase 1: routes are '${routes}', expected cc-api,cc-api" >&2; exit 1; }

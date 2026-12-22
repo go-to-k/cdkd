@@ -1,26 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-cloudfront --from-state real-AWS integ test
-# (go-to-k/cdkd#2600).
-#
-# Deploys an S3 bucket + a CloudFront distribution whose only origin is that
-# bucket, with NO BucketDeployment, so the cloud assembly holds nothing to
-# serve locally. One object is uploaded out of band. Then:
-#
-#   - NEGATIVE CONTROL: `cdkd local start-cloudfront` with no state source
-#     must answer 502 for the object (the origin stays unresolved). This is
-#     also what every cdkd before cdk-local 0.151.0 did under --from-state,
-#     when the flag was not refused outright.
-#   - THE ARM: with `--from-state`, the engine reads the bucket's physical
-#     name from cdkd's S3 state and serves the object from real S3. The body
-#     must be byte-identical to the uploaded file.
-#
-# No Docker: a distribution with only an S3 origin runs no Lambda container.
-#
-# Run via `/run-integ local-start-cloudfront-from-state` (recommended) or
-# directly:
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<accountId> \
-#       bash tests/integration/local-start-cloudfront-from-state/verify.sh
 
 set -euo pipefail
 
@@ -54,9 +32,6 @@ stop_server() {
 }
 
 empty_origin_bucket() {
-  # The object was uploaded out of band, so the bucket is not empty and its
-  # DESTROY removal would be refused. Empty it first; a failure here is
-  # reported, never swallowed, so the orchestrator's orphan sweep runs.
   if [[ -n "${ORIGIN_BUCKET}" ]]; then
     aws s3 rm "s3://${ORIGIN_BUCKET}" --recursive --region "${REGION}" >/dev/null
   fi
@@ -77,9 +52,8 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# boot <log-file> [extra flags...] — start the server in the background and
-# set URL once the banner appears. Called directly, never in `$(...)`, so
-# CDKD_PID stays in this shell for stop_server and the trap.
+# Call boot directly, never in `$(...)`, so CDKD_PID stays in this shell for stop_server and the
+# trap.
 URL=""
 boot() {
   local log="$1"
@@ -133,7 +107,6 @@ echo "==> [1/2] Negative control: no state source -> the unresolved origin answe
 boot "${WORK_DIR}/no-state.log"
 CODE="$(curl --silent --show-error --max-time 10 -o "${WORK_DIR}/no-state.body" -w '%{http_code}' "${URL}/${OBJECT_KEY}")" || true
 stop_server
-# A transport failure leaves curl's `-w` at 000, so the branch below prints the log.
 if [[ "${CODE}" != "502" ]]; then
   echo "FAIL: without a state source expected 502 for the unresolved S3 origin, got ${CODE}. Output:"
   cat "${WORK_DIR}/no-state.log"
@@ -168,9 +141,8 @@ ${CDKD} destroy "${STACK_NAME}" --region "${REGION}" --state-bucket "${STATE_BUC
 DEPLOYED=0
 
 echo "==> Verifying state is empty post-destroy"
-# Match ONLY `state.json`: the deployment-events store survives destroy by
-# design. `aws s3 ls` exits 1 both on no match (empty output) and on an
-# error (non-empty output); only the first means "no keys".
+# Only state.json: deployment events survive destroy. `aws s3 ls` exits 1 on no match (empty
+# output) and on errors.
 STATE_LISTING="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK_NAME}/" --recursive --region "${REGION}" 2>&1)" || {
   if [ -n "${STATE_LISTING}" ]; then
     echo "FAIL: could not list s3://${STATE_BUCKET}/cdkd/${STACK_NAME}/ to verify state deletion: ${STATE_LISTING}"

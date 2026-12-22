@@ -1,44 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd local start-alb --from-state behind an authenticate-cognito
-# action real-AWS integ test (go-to-k/cdkd#6458)
-#
-# The listener's AuthenticateCognitoConfig is the shape
-# `ListenerAction.authenticateCognito` emits: `UserPoolArn: Fn::GetAtt
-# <Pool>.Arn`, `UserPoolClientId: Ref <Client>`. start-alb used to drop the
-# guard and serve the route to anyone. cdk-local 0.168.8 resolves the config
-# from the state source; under --from-state that is cdkd's S3 state, where
-# the client is recorded as `<poolId>|<clientId>`, so the guard's audience is
-# right only when cdkd's provider hands over the bare client id.
-#
-# Flow:
-#   1. Deploy the stack (user pool, client, domain; the ALB and listener are
-#      condition-gated out of the deployment, see the stack file).
-#   2. Create a user and mint an ID token for the client.
-#   3. No state: start-alb boots, warns `UserPoolArn is an intrinsic`
-#      (sentinel: the same line says `JWKS pass-through`), and an anonymous
-#      request gets 401, not the fixed-response 200.
-#   4. --from-state: no intrinsic warning, no unresolved client id, no JWKS
-#      pass-through; valid token -> 200 "secret"; tampered token -> 401;
-#      no Authorization -> 401.
-#   5. Destroy; the user pool and state are gone.
-#
-#     AWS_REGION=us-east-1 STATE_BUCKET=cdkd-state-<accountId> \
-#       bash tests/integration/local-start-alb-cognito-from-state/verify.sh
-#
-# Requires Docker. Uses host port 18498.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -134,9 +96,7 @@ fail() {
   exit 1
 }
 
-# start_alb <logfile> [extra args...]: boots start-alb in the background and
-# waits until the front-door answers. Called directly, never inside $( ):
-# CDKD_PID must reach this shell so stop_server can reap the server.
+# Never call inside $( ): CDKD_PID must reach this shell so stop_server can reap the server.
 start_alb() {
   local logfile="$1"
   shift
@@ -163,7 +123,6 @@ start_alb() {
   fail "the front-door never answered on port ${LB_HOST_PORT}"
 }
 
-# http_code [header...]: GET /, prints the status code; body in BODY_FILE.
 http_code() {
   local -a hdrs=()
   local h
@@ -186,15 +145,13 @@ ${CDKD} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 
 
 POOL_ID="$(state_physical_id "${STACK}" "${STATE_BUCKET}" AWS::Cognito::UserPool)" || fail "no user pool id in state"
 CLIENT_RECORD="$(state_physical_id "${STACK}" "${STATE_BUCKET}" AWS::Cognito::UserPoolClient)" || fail "no client id in state"
-# cdkd records a user pool client's physical id as `<poolId>|<clientId>`. The
-# fixture is only meaningful while it does: assert the premise.
+# cdkd records a user pool client's physical id as `<poolId>|<clientId>`.
 case "${CLIENT_RECORD}" in
   *"|"*) ;;
   *) fail "client record ${CLIENT_RECORD} is not <poolId>|<clientId>; the fixture no longer exercises the Ref-value mapping" ;;
 esac
 CLIENT_ID="${CLIENT_RECORD##*|}"
 echo "    pool=${POOL_ID} client=${CLIENT_ID}"
-# The condition-gated ALB and listener must not be deployed.
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" \
   || fail "could not read the state record ${STATE_KEY}"
 if grep -q 'AWS::ElasticLoadBalancingV2::' <<<"${STATE_JSON}"; then
@@ -212,8 +169,8 @@ TOKEN="$(aws cognito-idp admin-initiate-auth --user-pool-id "${POOL_ID}" --clien
   --region "${REGION}" --query 'AuthenticationResult.IdToken' --output text)" \
   || fail "could not mint a token"
 case "${TOKEN}" in *.*.*) ;; *) fail "minted token is not a JWT" ;; esac
-# Tamper: replace the first character of the signature segment (the last
-# character only carries padding bits, so flipping it can leave the bytes intact).
+# Tamper the signature's first character: the last one carries padding bits, so flipping it may
+# leave the bytes intact.
 SIG="${TOKEN##*.}"
 if [ "${SIG:0:1}" = "A" ]; then REPL="B"; else REPL="A"; fi
 TOKEN_TAMPERED="${TOKEN%.*}.${REPL}${SIG:1}"
@@ -223,16 +180,11 @@ echo "==> Phase 3: start-alb WITHOUT state keeps the guard"
 start_alb "${OUT_FILE}"
 grep -q 'UserPoolArn is an intrinsic' "${OUT_FILE}" \
   || fail "no-state boot did not warn 'UserPoolArn is an intrinsic'"
-# Sentinel: an independent marker on the same line. Present while the parsed
-# marker is absent would mean the warning was reworded.
 grep -q 'JWKS pass-through' "${OUT_FILE}" || fail "warning lacks its 'JWKS pass-through' sentinel (reworded?)"
 CODE="$(http_code)" || CODE="curl-failed"
 [ "${CODE}" = "401" ] || fail "no state, no Authorization: expected 401, got ${CODE} (body: $(cat "${BODY_FILE}"))"
 if grep -q 'secret' "${BODY_FILE}"; then fail "no state, no Authorization: the fixed-response body was served"; fi
 echo "    no state, no Authorization -> 401"
-# The other polarity: without state the guard cannot verify a signature, so a
-# tampered token is admitted (JWKS pass-through). Phase 4 pins that the same
-# token is refused once state resolves the guard.
 CODE="$(http_code "Authorization: Bearer ${TOKEN_TAMPERED}")" || CODE="curl-failed"
 [ "${CODE}" = "200" ] || fail "no state, tampered token: expected 200 (pass-through), got ${CODE} (body: $(cat "${BODY_FILE}"))"
 grep -q 'secret' "${BODY_FILE}" || fail "no state, tampered token: the fixed-response body was not served"
@@ -257,8 +209,6 @@ for _ in $(seq 1 10); do
 done
 [ "${CODE}" = "200" ] || fail "valid token: expected 200, got ${CODE} (body: $(cat "${BODY_FILE}"))"
 grep -q '^secret$' "${BODY_FILE}" || fail "valid token: unexpected body $(cat "${BODY_FILE}")"
-# Pass-through would also answer 200: the guard must have verified the token
-# against the real pool, with the bare client id as its audience.
 if grep -q 'JWKS pass-through' "${OUT_FILE2}"; then
   fail "--from-state log mentions JWKS pass-through (the guard did not resolve to the real pool)"
 fi

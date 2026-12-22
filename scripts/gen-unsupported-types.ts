@@ -1,30 +1,6 @@
 /**
- * Codegen: ship the provider-coverage tier-3 set into the runtime.
- *
- * Reads docs/_generated/provider-coverage.json (the cached three-tier audit
- * produced by scripts/audit-provider-coverage.ts) and writes the tier-3 list
- * — AWS CloudFormation resource types AWS reports as
- * `ProvisioningType: NON_PROVISIONABLE` (Cloud Control API cannot
- * create/update/delete them), or whose Cloud Control handlers refuse every
- * request (`src/provisioning/cc-refused-types.ts`), for which cdkd has no SDK
- * provider — into
- * src/provisioning/unsupported-types.generated.ts.
- *
- * Why a generated TS module and not a runtime JSON read: package.json `files`
- * ships only `dist`, so docs/_generated/*.json is not in the npm package. A
- * generated .ts under src/ compiles into dist and is importable at runtime.
- *
- * The pre-flight check (ProviderRegistry.validateResourceTypes via
- * CloudControlProvider.isSupportedResourceType) consults this set to fail fast
- * with an actionable message instead of letting the optimistic Cloud Control
- * fallthrough reach a mid-deploy CreateResource failure.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-unsupported-types.ts   # write the module
- *
- * CI runs this task then `git diff --quiet` on the output (see ci.yml), so a
- * stale module (json regenerated but module not) fails the build — mirroring
- * the integ-coverage / scenario-coverage staleness guards.
+ * Generated as TS because package.json `files` ships only `dist`, so docs/_generated JSON is not
+ * in the npm package.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -41,28 +17,13 @@ interface CoverageCache {
 }
 
 /**
- * Tier-3 types that cdkd DOES support through registry-routed special cases,
- * not exact-match `registry.register()` calls — so the upstream tier
- * classification (which only knows about exact registrations) still reports
- * them as tier 3. Excluding them here keeps the runtime set free of dead
- * entries that pre-flight would never consult anyway.
- *
- * - AWS::CloudFormation::CustomResource: ProviderRegistry routes `Custom::*`
- *   AND `AWS::CloudFormation::CustomResource` to CustomResourceProvider via
- *   the isCustomResource() prefix/special-case check in
- *   src/provisioning/provider-registry.ts — BEFORE the NON_PROVISIONABLE set
- *   is ever consulted. (Exact-registered special cases like
- *   AWS::CloudFormation::WaitConditionHandle need no entry here: the audit
- *   already sees them in register-providers.ts.)
+ * ProviderRegistry routes these to a custom-resource provider before the NON_PROVISIONABLE set is
+ * consulted.
  */
 export const REGISTRY_ROUTED_EXCLUSIONS: ReadonlySet<string> = new Set([
   'AWS::CloudFormation::CustomResource',
 ]);
 
-/**
- * Dedupe, drop registry-routed special cases, and sort the raw tier-3 list
- * into the final NON_PROVISIONABLE set shipped to the runtime.
- */
 export function computeNonProvisionableTypes(rawTier3: readonly string[]): string[] {
   return [...new Set(rawTier3)]
     .filter((t) => !REGISTRY_ROUTED_EXCLUSIONS.has(t))
@@ -101,8 +62,6 @@ ${body}
 ]);
 `;
 
-  // Atomic write: a Ctrl-C between open and close would otherwise leave the
-  // generated module truncated/empty and break the next build's module load.
   const tmp = `${OUT_FILE}.tmp`;
   writeFileSync(tmp, content);
   renameSync(tmp, OUT_FILE);

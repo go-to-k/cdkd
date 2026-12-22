@@ -1,24 +1,3 @@
-/**
- * Codegen: the spec-replacement candidates (go-to-k/cdkd#7070) cdkd REPLACES.
- *
- * `scripts/spec-replacement-candidates.ts` derives every property the spec
- * calls a replacement, or the reference documents as "Updates are not
- * supported" (go-to-k/cdkd#8047), while the registry schema leaves it
- * mutable. Each has a
- * verdict in `REPLACEMENT_EVIDENCE` (`replace` / `update`), a line in the
- * unmeasured baseline, or a hand rule; `tests/unit/analyzer/replacement-evidence.test.ts`
- * fails on one with none. This script writes:
- *
- *  - `src/analyzer/replacement-rules/spec-replacement-properties.generated.ts`:
- *    the `replace` rows, which `getCreateOnlyPropertyPaths` unions with the
- *    schema's create-only paths. Nothing else reaches the deploy path.
- *  - `docs/_generated/spec-replacement-candidates.md`: every candidate with
- *    its verdict, the `maybe` rows included, for review.
- *
- * `--check` fails on a stale output. Offline: the spec is the pinned dev
- * dependency, and the registry and reference sides committed snapshots.
- */
-
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,13 +27,11 @@ type Label = 'replace' | 'update' | 'baseline' | 'hand rule' | 'unclassified';
 const RULES = resolve(repoRoot, 'src/analyzer/replacement-rules/rules.ts');
 const PLANNERS = resolve(repoRoot, 'src/analyzer/diff-calculator/provider-replacement.ts');
 
-/** The quoted PascalCase strings of `code`, comments stripped. */
 function quotedNames(code: string): string[] {
   const bare = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   return [...bare.matchAll(/'([A-Z][A-Za-z0-9]*)'/g)].map((m) => m[1]!);
 }
 
-/** Split `source` at each match of `opener` (capturing the type) into type -> names. */
 function namesByType(source: string, opener: RegExp): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const starts = [...source.matchAll(opener)];
@@ -67,12 +44,7 @@ function namesByType(source: string, opener: RegExp): Map<string, Set<string>> {
   return out;
 }
 
-/**
- * The properties a hand rule or a provider-replacement planner decides, read
- * from the source TEXT (this script cannot load modules with `.js` imports).
- * `replacement-evidence.test.ts` holds it equal to the loaded registry over
- * every candidate, so a parse that drifts fails there.
- */
+/** Parsed from source TEXT: this script cannot load modules with `.js` imports. */
 export function handDecidedProperties(): ReadonlyMap<string, ReadonlySet<string>> {
   const rules = namesByType(readFileSync(RULES, 'utf8'), /this\.rules\.set\('(AWS::[A-Za-z0-9]+::[A-Za-z0-9]+)'/g);
   const planners = namesByType(readFileSync(PLANNERS, 'utf8'), /^\s*'(AWS::[A-Za-z0-9]+::[A-Za-z0-9]+)',\s*$/gm);
@@ -88,27 +60,18 @@ let handDecided: ReadonlyMap<string, ReadonlySet<string>> | undefined;
 
 export function labelOf(candidate: SpecReplacementCandidate): Label {
   handDecided ??= handDecidedProperties();
-  // A hand rule wins at runtime, so its candidates stay out of the table even
-  // where an evidence row agrees (they would only duplicate the rule).
   if (handDecided.get(candidate.type)?.has(candidate.path[0]!)) return 'hand rule';
   const key = candidateKey(candidate.type, candidate.path);
   const verdict = REPLACEMENT_EVIDENCE.get(key)?.verdict;
   if (verdict === 'replace' || verdict === 'update') return verdict;
   if (UNMEASURED_SPEC_REPLACEMENT_CANDIDATES.has(key)) return 'baseline';
-  // go-to-k/cdkd#8047: a reference-only candidate not yet measured. Only such
-  // a candidate may sit here: a spec candidate is measured (above).
   if (candidate.spec === 'not-supported' && UNMEASURED_DOCS_NOT_SUPPORTED_CANDIDATES.has(key)) {
     return 'baseline';
   }
   return 'unclassified';
 }
 
-/**
- * One table row, broken where `vp fmt` breaks it (go-to-k/cdkd#7083): the
- * row at print width 100, then its paths, and always one path per line when
- * every path has two or more segments (Prettier's matrix rule). Otherwise a
- * formatter run reds the `--check` audit.
- */
+/** Must break lines exactly as `vp fmt` does, or a formatter run fails the `--check` audit. */
 export function renderRow(type: string, paths: readonly (readonly string[])[]): string[] {
   const each = paths.map((p) => `[${p.map((s) => `'${s}'`).join(', ')}]`);
   const flat = `  ['${type}', [${each.join(', ')}]],`;
@@ -117,8 +80,6 @@ export function renderRow(type: string, paths: readonly (readonly string[])[]): 
   if (!matrix && `    [${each.join(', ')}],`.length <= 100) {
     return ['  [', `    '${type}',`, `    [${each.join(', ')}],`, '  ],'];
   }
-  // A path too long for its own line breaks one segment per line, as
-  // `vp fmt` does (FSx `WindowsConfiguration.SelfManagedActiveDirectoryConfiguration.*`).
   const lines = paths.flatMap((p, i) =>
     `      ${each[i]},`.length <= 100
       ? [`      ${each[i]},`]
@@ -127,12 +88,9 @@ export function renderRow(type: string, paths: readonly (readonly string[])[]): 
   return ['  [', `    '${type}',`, '    [', ...lines, '    ],', '  ],'];
 }
 
-/** The `replace` rows as a `src/` module (formatted as `vp fmt` leaves it). */
 export function renderSrc(candidates: readonly SpecReplacementCandidate[]): string {
   const byType = new Map<string, string[][]>();
   for (const c of candidates) {
-    // An element row cannot be compared per element: never a table row (the
-    // problem list below reports it).
     if (labelOf(c) !== 'replace' || c.path.includes('*')) continue;
     byType.set(c.type, [...(byType.get(c.type) ?? []), [...c.path]]);
   }
@@ -157,16 +115,12 @@ export function renderSrc(candidates: readonly SpecReplacementCandidate[]): stri
     lines.push(...renderRow(type, paths));
   }
   lines.push(']);', '');
-  // go-to-k/cdkd#7100: the rows a CloudFormation execution measured, which
-  // alone may say "CloudFormation was measured replacing" in a refusal.
   const measuredRows = candidates.filter(
     (c) =>
       labelOf(c) === 'replace' &&
       !c.path.includes('*') &&
       REPLACEMENT_EVIDENCE.get(candidateKey(c.type, c.path))?.kind === 'cfn-measured'
   );
-  // go-to-k/cdkd#7126: a row whose measured replacement failed on the name it
-  // keeps cannot say the data is lost under CloudFormation too.
   const keptName = (c: SpecReplacementCandidate): string | undefined =>
     REPLACEMENT_EVIDENCE.get(candidateKey(c.type, c.path))?.cfnKeepsName;
   const measured = measuredRows
@@ -289,9 +243,8 @@ function main(): void {
     atomicWrite(OUT_MD, md);
   }
   if (problems.length > 0) {
-    // Write mode WARNS and exits 0, like the generators beside it in
-    // `gen:all-matrices`: the schema-refresh job runs that chain, and its PR
-    // must still open for the `--check` step and the evidence test to red.
+    // Write mode only warns: the schema-refresh job must still open its PR so `--check` and the
+    // evidence test can fail there.
     const verdict = check ? 'FAIL' : 'WARN';
     process.stderr.write(`spec-replacement-properties: ${verdict}\n  ${problems.join('\n  ')}\n`);
     if (check) process.exit(1);

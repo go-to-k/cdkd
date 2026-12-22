@@ -1,16 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -31,20 +21,13 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
-# ARNs and the state bucket's name carry the account ID: mask it in all
-# output. (perl unbuffered: sed block-buffers on a pipe.)
+# Mask account IDs (in ARNs and the bucket name) in all output; perl unbuffered because sed
+# block-buffers on a pipe.
 exec > >(perl -pe 'BEGIN { $| = 1 } s/\b\d{12}\b/<ACCOUNT_ID>/g')
 exec 2> >(perl -pe 'BEGIN { $| = 1 } s/\b\d{12}\b/<ACCOUNT_ID>/g' >&2)
 
-# go-to-k/cdkd#8801: a Storage Gateway file share's EncryptionType removal
-# beside a declared KMSKey is refused before any AWS call (CloudFormation
-# fails it; Cloud Control kept SSE-KMS and cdkd recorded SSE-S3), and a
-# KMSKey removal after KMSEncrypted left the template resets the share to
-# SSE-S3, as under CloudFormation (Cloud Control's read model still held
-# KMSEncrypted, so AWS refused the update).
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -55,9 +38,7 @@ STACK="CdkdSgwEncryptionRemoval-${CDKD_INTEG_RUN_ID}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 echo "==> Run ${STACK}"
 
-# The handlers' log groups are not stack resources.
 . ../cr-log-groups.sh
-# Sweep the state prefix's object versions on teardown.
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
@@ -65,47 +46,37 @@ PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# The gateway the Activation custom resource made, by its name (the stack's);
-# GatewayRemoval deletes it.
 gateway_arn() { # fails when the listing itself fails
   local listing
   listing="$(aws storagegateway list-gateways --region "${REGION}" --output json)" || return 1
   jq -r --arg n "${STACK}" '[.Gateways[] | select(.GatewayName == $n) | .GatewayARN] | first // empty' <<<"${listing}"
 }
-# Whether a gateway carries this run's tag (cdkd-integ-run=<stack>): a name
-# alone can be another gateway's. Fails when the tags cannot be read.
+# A gateway name alone can match another gateway, so check the run tag. Fails when tags cannot be
+# read.
 run_tagged() {
   local tags
   tags="$(aws storagegateway list-tags-for-resource --resource-arn "$1" --region "${REGION}" --output json)" || return 2
   jq -e --arg v "${STACK}" 'any(.Tags[]?; .Key == "cdkd-integ-run" and .Value == $v)' <<<"${tags}" >/dev/null
 }
 DESTROYED=0
-# Until when an Activation create may still be running: the first deploy
-# reaches Activation after the VPC and the appliance (minutes), then
-# ActivationFn runs up to 15 minutes; 30 minutes from the deploy's start
-# covers both. 0 before it.
+# Deadline for a possibly running Activation create: 30 min from deploy start (VPC, appliance,
+# 15-min ActivationFn). 0 before it.
 SWEEP_UNTIL=0
 cleanup() {
-  # Once: an INT/TERM trap's `exit` would fire the EXIT trap again.
+  # Clear traps first: an INT/TERM trap's `exit` would fire the EXIT trap again.
   trap - EXIT INT TERM
   set +eu
-  # Activation finished when the record holds its gateway ARN; until then it
-  # may still be running.
   local activated=0
   [ "${DESTROYED}" = 1 ] && activated=1
   state 2>/dev/null | jq -e '.resources.Activation.physicalId // "" | startswith("arn:")' >/dev/null 2>&1 &&
     activated=1
-  # The success path destroys (and sweeps state versions) itself.
   if [ "${DESTROYED}" != 1 ] &&
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}"
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" --region "${REGION}"
   fi
-  # A torn run can leave the activated gateway, which no stack resource names.
-  # Delete only a gateway carrying this run's tag; report any other. Retry a
-  # failed listing or delete. Stop once the gateway is deleted, or once a
-  # listing shows none and no Activation create can still be running (it
-  # finished, or ActivationFn's timeout has passed).
+  # No stack resource names the activated gateway. Delete only one with this run's tag; stop once
+  # deleted, or when none is listed and no Activation can still run.
   local tries=0 tagged
   while :; do
     tries=$((tries + 1))
@@ -131,8 +102,8 @@ cleanup() {
     fi
     sleep 20
   done
-  # Safe on a failed run: the CURRENT state.json a later `cdkd state destroy`
-  # may need survives.
+  # Noncurrent only: a later `cdkd state destroy` may need the current state.json after a failed
+  # run.
   s3_purge_prefix_versions "${STATE_BUCKET:-}" "${PREFIX}" noncurrent || true
   sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 }

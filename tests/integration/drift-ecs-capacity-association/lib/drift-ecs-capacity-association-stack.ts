@@ -3,23 +3,6 @@ import { Construct } from 'constructs';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 
 /**
- * Integ probe for go-to-k/cdkd#6610: the capacity providers an
- * `AWS::ECS::ClusterCapacityProviderAssociations` attaches to a cluster are
- * that resource's, not the cluster's. `DescribeClusters` reports them as the
- * cluster's `CapacityProviders` / `DefaultCapacityProviderStrategy`, so once
- * a cluster UPDATE re-captured its baseline with the association's providers,
- * a later change to the association read as cluster drift, and
- * `cdkd drift --revert` sent the stale list through
- * `PutClusterCapacityProviders`, detaching what the association attached.
- *
- * L1 constructs, so no VPC is created (the `ecs.Cluster` L2 makes one).
- * - Default: the cluster (tag `phase=1`) and an association attaching FARGATE.
- * - `CDKD_TEST_UPDATE=tag`: the cluster's tag changes, so the cluster is
- *   UPDATED while the association exists and its baseline records FARGATE.
- * - `spot`: the association also attaches FARGATE_SPOT; the cluster is
- *   unchanged.
- * - `noassoc`: the association is removed, and its delete detaches both.
- *
  * covers: AWS::ECS::Cluster
  * covers: AWS::ECS::ClusterCapacityProviderAssociations
  */

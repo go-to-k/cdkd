@@ -4,16 +4,12 @@ import { CrossRegionConcurrentStack } from '../lib/cross-region-concurrent-stack
 
 const app = new cdk.App();
 
-// Both regions come from `verify.sh`; the defaults keep a bare `cdk synth`
-// working for a manual inspection.
 const regionA = process.env['CDKD_IT_XRC_REGION_A'] ?? 'us-east-1';
 const regionB = process.env['CDKD_IT_XRC_REGION_B'] ?? 'us-west-2';
 const sourceParameterName = process.env['CDKD_IT_XRC_SOURCE_PARAM'] ?? '/cdkd-xrc/source';
 
-// The DECLARATION order decides which stack cdkd starts first (`matchStacks`
-// walks the assembly's order and ignores argv order), and the stack started
-// LAST is the one whose global switch used to win. `verify.sh` flips it between
-// its two concurrent deploys so each stack is on the losing side once.
+// Declaration order, not argv, sets start order; verify.sh flips it so each stack starts last
+// once.
 const stacks = [
   { id: 'CdkdCrossRegionConcurrentAExample', letter: 'a', region: regionA },
   { id: 'CdkdCrossRegionConcurrentBExample', letter: 'b', region: regionB },

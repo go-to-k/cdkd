@@ -8,21 +8,10 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as cw from 'aws-cdk-lib/aws-cloudwatch';
 
 /**
- * Immutable-Name replacement coverage across six resource types.
- *
- * Each resource's NAME is immutable in CloudFormation ("Update requires:
- * Replacement"). cdkd previously had no replacement rule for these types, so a
- * rename was attempted as an in-place update and silently diverged cdkd state
- * from AWS (the rename was dropped; for Events Rule / CloudWatch Alarm a second
- * resource was created and the old one orphaned). This fixture renames every
- * resource on UPDATE and asserts cdkd REPLACES (DELETE old + CREATE new).
- *
+ * removalPolicy DESTROY makes replacement delete the old resource; CDK's default may Retain it.
  *   covers: AWS::Kinesis::Stream, AWS::SecretsManager::Secret,
  *           AWS::StepFunctions::StateMachine, AWS::Events::Rule,
  *           AWS::SSM::Parameter, AWS::CloudWatch::Alarm
- *
- * removalPolicy DESTROY (-> UpdateReplacePolicy: Delete) where applicable so the
- * OLD resource is deleted on replacement instead of CDK's default Retain.
  */
 export class ReplacementImmutableNameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

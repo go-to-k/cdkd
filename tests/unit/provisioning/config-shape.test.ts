@@ -25,9 +25,6 @@ describe('readConfigString', () => {
   });
 
   describe('rule 2: a present-but-non-object container is refused', () => {
-    // The headline shape of issue #1471: a string container indexed to
-    // `undefined` and the `||` substituted the OPPOSITE of what the template
-    // declared.
     it('refuses a string', () => {
       expect(() => readConfigString('Enabled', 'Status', 'Suspended', PATH)).toThrow(
         /VersioningConfiguration must be an object \(got a string\)/
@@ -35,8 +32,6 @@ describe('readConfigString', () => {
     });
 
     it('refuses an array', () => {
-      // `typeof [] === 'object'`, so a container check that only tests typeof
-      // waves this through.
       expect(() => readConfigString([{ Status: 'Enabled' }], 'Status', 'Suspended', PATH)).toThrow(
         /must be an object \(got an array\)/
       );
@@ -56,7 +51,6 @@ describe('readConfigString', () => {
 
   describe('rule 3: an absent key defaults', () => {
     it('returns the fallback for an empty object', () => {
-      // `VersioningConfiguration: {}` legitimately means Suspended.
       expect(readConfigString({}, 'Status', 'Suspended', PATH)).toBe('Suspended');
     });
 
@@ -70,9 +64,6 @@ describe('readConfigString', () => {
   });
 
   describe('rule 4: a present-but-unusable key is refused', () => {
-    // Validating the container alone is not enough — each of these passes a
-    // `typeof container === 'object'` check and still falls through to the
-    // default.
     it('refuses null', () => {
       expect(() => readConfigString({ Status: null }, 'Status', 'Suspended', PATH)).toThrow(
         /VersioningConfiguration\.Status must be a non-empty string \(got null\)/
@@ -110,16 +101,12 @@ describe('readConfigString', () => {
     });
 
     it('does not trim the returned value', () => {
-      // The blank check is about detecting a useless value, not normalizing a
-      // real one — AWS is the authority on what a valid value looks like.
       expect(readConfigString({ Status: ' Enabled ' }, 'Status', 'Suspended', PATH)).toBe(
         ' Enabled '
       );
     });
 
     it('never leaks the offending value into the message', () => {
-      // Config blocks can carry user data, so the message reports the TYPE
-      // only. Asserted on a value distinctive enough to spot if it leaked.
       expect(() => readConfigString({ Status: 12345 }, 'Status', 'x', PATH)).toThrow(/got a number/);
       expect(() => readConfigString({ Status: 12345 }, 'Status', 'x', PATH)).not.toThrow(/12345/);
     });
@@ -127,9 +114,6 @@ describe('readConfigString', () => {
 });
 
 describe('requireConfigString', () => {
-  // The value-level form used at TOP-LEVEL call sites, so the
-  // `properties['X']` element-read stays visible at the
-  // call site (see the JSDoc for why that matters).
   const PATH = 'AWS::WAFv2::WebACL Scope';
 
   it('returns the fallback for an absent value', () => {
@@ -151,8 +135,6 @@ describe('requireConfigString', () => {
   });
 
   it('agrees with readConfigString on the field rules', () => {
-    // The container form delegates to this one, so a divergence here would be
-    // a real inconsistency between nested and top-level call sites.
     expect(() => readConfigString({ Scope: '' }, 'Scope', 'REGIONAL', 'AWS::WAFv2::WebACL')).toThrow(
       /AWS::WAFv2::WebACL\.Scope must be a non-empty string \(got a blank string\)/
     );
@@ -163,10 +145,6 @@ describe('requireConfigString', () => {
 });
 
 describe('a blank value is legitimate when the fallback is itself blank', () => {
-  // Rule 4 refuses a blank string because it silently takes the default. When
-  // the default IS blank there is no divergence to hide, and an empty value is
-  // a meaningful template input at exactly those sites — refusing it would
-  // make this guard a regression for correct templates.
   it('accepts an empty LogFilePrefix (S3 logging: "no prefix")', () => {
     expect(readConfigString({ LogFilePrefix: '' }, 'LogFilePrefix', '', 'AWS::S3::Bucket LoggingConfiguration')).toBe('');
   });
@@ -178,8 +156,6 @@ describe('a blank value is legitimate when the fallback is itself blank', () => 
   });
 
   it('still refuses a NON-string at a blank-fallback site', () => {
-    // The container/type guard is unaffected — only the blank-string rule is
-    // relaxed, and only where blank equals the default.
     expect(() => requireConfigString(42, '', 'AWS::S3::Bucket LoggingConfiguration.LogFilePrefix')).toThrow(
       /must be a non-empty string \(got a number\)/
     );
@@ -189,8 +165,6 @@ describe('a blank value is legitimate when the fallback is itself blank', () => 
   });
 
   it('keeps refusing a blank value where the fallback is NOT blank', () => {
-    // The versioning case must be unaffected: '' there really would flip to
-    // the opposite meaning (Suspended).
     expect(() => requireConfigString('', 'Suspended', 'AWS::S3::Bucket VersioningConfiguration.Status')).toThrow(
       /must be a non-empty string/
     );
@@ -198,9 +172,6 @@ describe('a blank value is legitimate when the fallback is itself blank', () => 
 });
 
 describe('coerceNumber (issue #1513)', () => {
-  // CloudFormation coerces scalars and cdkd does not, so an unquoted YAML
-  // `IpProtocol: -1` arrives as a NUMBER and deploys fine today. Refusing it
-  // would break a working template, so the numeric-looking sites coerce.
   const PATH = 'AWS::EC2::SecurityGroupIngress IpProtocol';
 
   it('stringifies a finite number', () => {
@@ -243,10 +214,6 @@ describe('coerceNumber (issue #1513)', () => {
 });
 
 describe('onUnusable (issue #1513)', () => {
-  // The UPDATE-path form. `rollback-executor.ts` replays a rollback by calling
-  // update() with a HISTORICAL cdkd state record as the desired bag, so a hard
-  // refusal there can leave a resource un-rollbackable with no template-side
-  // remedy — the state record cannot be fixed by editing the template.
   const PATH = 'AWS::IAM::AccessKey Status';
 
   it('warns and returns the fallback instead of throwing', () => {
@@ -262,13 +229,8 @@ describe('onUnusable (issue #1513)', () => {
     expect(message).toMatch(
       /AWS::IAM::AccessKey Status must be a non-empty string \(got an unresolved Ref intrinsic/
     );
-    // Issue #1735: the helper describes what IT returned, never an OUTCOME a
-    // caller's appended clause may override. "Ignoring it and using the
-    // default" claimed the latter and contradicted DynamoDBTableProvider's
-    // "the mode ... is kept".
     expect(message).toMatch(/This read falls back to the default \(Active\)/);
     expect(message).not.toMatch(/Ignoring it and using/);
-    // Wording must stay true on a replay CREATE too, not just an update.
     expect(message).toMatch(/REFUSED on a template-path create/);
   });
 
@@ -292,10 +254,6 @@ describe('onUnusable (issue #1513)', () => {
 });
 
 describe('readConfigString container downgrade under onUnusable (issue #1544)', () => {
-  // The nested-container form of the same replay downgrade: a malformed
-  // CONTAINER (`StreamSpecification: ''`) under onUnusable warns and behaves
-  // as `{}` — the key is then absent, so the fallback is returned, which is
-  // exactly what an empty block already means.
   const PATH = 'AWS::DynamoDB::GlobalTable StreamSpecification';
 
   it('warns and returns the fallback for a malformed container', () => {
@@ -364,19 +322,11 @@ describe('requireConfigArray', () => {
 describe('requireConfigObject (issue #1581)', () => {
   const CONTAINER_PATH = 'AWS::S3::Bucket LifecycleConfiguration.Rules[].Filter';
 
-  // Issue #3032, sibling-gate half. Every CONTAINER gate in this module had the
-  // hole, not just `requireConfigObject` -- and these three are the ones whose
-  // failure is a SUBSTITUTED default rather than an empty block, which is the
-  // #1471 headline. Measured before these cases existed: reverting any one of
-  // the three sibling gates left the ENTIRE provisioning suite green.
   describe('the SIBLING container gates refuse an intrinsic too', () => {
     const INTRINSIC = { 'Fn::If': ['C', { Status: 'Enabled' }, { Status: 'Suspended' }] };
     const VERSIONING = 'AWS::S3::Bucket VersioningConfiguration';
 
     it('readConfigString does not substitute the fallback for an intrinsic container', () => {
-      // The module header's own motivating case. Pre-fix this returned
-      // 'Suspended' -- versioning turned OFF on a live bucket, from a template
-      // that asked for nothing of the sort.
       expect(() => readConfigString(INTRINSIC, 'Status', 'Suspended', VERSIONING)).toThrow(
         /got an unresolved Fn::If intrinsic/
       );
@@ -408,18 +358,7 @@ describe('requireConfigObject (issue #1581)', () => {
     });
   });
 
-  // Issue #3032. The other guards in this module refuse an intrinsic by TYPE
-  // (it is not a string, not an array), so this was the only one with the
-  // hole: an intrinsic IS a plain object, so it passed the shape test, every
-  // member probe indexed to `undefined`, and the block read as EMPTY -- the
-  // silent DROP this module exists to refuse, reached through a value the
-  // shape test cannot see. Reach is the STATE-borne replay paths, where a
-  // record written by an older binary can still carry the raw intrinsic.
   describe('an unresolved intrinsic is NOT a usable container', () => {
-    // Each row carries its own EXPECTED string rather than deriving one: an
-    // earlier revision built the pattern with `key.replace('::', '::')`, a
-    // no-op wearing the shape of regex escaping, which would have silently
-    // produced a wrong pattern for any key carrying a metacharacter.
     it.each([
       ['Ref', { Ref: 'SomeParam' }, 'got an unresolved Ref intrinsic'],
       [
@@ -436,16 +375,8 @@ describe('requireConfigObject (issue #1581)', () => {
       ['Fn::RequestThrottled', 'a key carrying a RETRYABLE substring'],
       ['Fn::Bogus', 'a key no resolver defines'],
     ])('does NOT interpolate %s (%s)', (key) => {
-      // The SAFETY half of issue #3032's message bound, and it had no witness
-      // at all: forcing `NAMEABLE_INTRINSIC_KEYS.has(key)` to `true` left the
-      // whole suite green, so the mechanism could have been deleted silently.
-      //
-      // Why it matters: `cdkd import` writes the raw intrinsic shape into
-      // state when it cannot resolve one, so a record can carry ANY key, and
-      // this message reaches the SUBSTRING-matching classifiers in
-      // `retryable-errors.ts`. `RequestThrottled` is one of their literals, so
-      // interpolating that key verbatim would make a deterministic refusal
-      // read as transient and burn the whole backoff schedule.
+      // `RequestThrottled` is a `retryable-errors.ts` literal: echoing an unknown key would make
+      // this refusal look transient.
       const message = (() => {
         try {
           requireConfigObject({ [key]: 'x' }, CONTAINER_PATH);
@@ -467,8 +398,6 @@ describe('requireConfigObject (issue #1581)', () => {
     });
 
     it('names the cause instead of repeating the generic hint', () => {
-      // "(got an object) — check for an unresolved intrinsic" restates itself
-      // once the value IS a recognized intrinsic.
       const warn = vi.fn();
       requireConfigObject({ Ref: 'P' }, CONTAINER_PATH, { onUnusable: warn });
       const message = warn.mock.calls[0]![0] as string;
@@ -478,14 +407,8 @@ describe('requireConfigObject (issue #1581)', () => {
 
     it.each([
       ['a multi-key object that merely CONTAINS Ref', { Ref: 'P', Prefix: 'logs/' }],
-      // THE boundary row, and UNREACHABLE in practice -- a real intrinsic node
-      // is always single-key, so this asserts where the line sits rather than
-      // endorsing the value. Every key here is intrinsic-shaped, so it is the
-      // only shape that separates this predicate's `keys.length === 1` from
-      // `dynamodb-globaltable-provider.ts`'s deliberately broader
-      // `keys.every(...)` — which asks "is this block ENTIRELY intrinsic", a
-      // different question. Without it, widening this predicate to that
-      // spelling leaves the whole suite green (measured).
+      // The all-intrinsic-keys row is the only one that separates `keys.length === 1` from a
+      // broader `keys.every(...)` check.
       ['an object whose keys are ALL intrinsic-shaped', { Ref: 'A', 'Fn::If': ['C', 1, 2] }],
       ['a member legitimately named Refs', { Refs: 'P' }],
       ['a member named Fn', { Fn: 'P' }],
@@ -522,9 +445,6 @@ describe('requireConfigObject (issue #1581)', () => {
   });
 
   it('refuses null / undefined — the ABSENT case belongs to the caller', () => {
-    // Unlike `readConfigString`, which owns rule 1, this guard is reached only
-    // behind the caller's own `!= null` test, so an absent value arriving here
-    // is a caller bug rather than an omitted template block.
     expect(() => requireConfigObject(undefined, CONTAINER_PATH)).toThrow(/must be an object/);
     expect(() => requireConfigObject(null, CONTAINER_PATH)).toThrow(/must be an object/);
   });
@@ -541,14 +461,9 @@ describe('requireConfigObject (issue #1581)', () => {
 });
 
 describe('configStringRefusal (issue #1595)', () => {
-  // The SKIP-unit probe: asks the question `readConfigString` asks, without
-  // taking its warn-and-DEFAULT answer, so a caller whose correct replay
-  // downgrade is a SKIP can front the read without re-deriving the predicate.
   const P = 'AWS::S3::Bucket LifecycleConfiguration.Rules[]';
 
   it('is undefined for an ABSENT container and an ABSENT key', () => {
-    // Both legitimately mean "defaulted" — the probe must not manufacture a
-    // skip where the read would have succeeded.
     expect(configStringRefusal(undefined, 'Status', 'Enabled', P)).toBeUndefined();
     expect(configStringRefusal(null, 'Status', 'Enabled', P)).toBeUndefined();
     expect(configStringRefusal({}, 'Status', 'Enabled', P)).toBeUndefined();
@@ -561,8 +476,6 @@ describe('configStringRefusal (issue #1595)', () => {
   it('reports the CONTAINER refusal, with no action clause attached', () => {
     const refusal = configStringRefusal('logs/', 'Status', 'Enabled', P);
     expect(refusal).toMatch(/^AWS::S3::Bucket LifecycleConfiguration\.Rules\[\] must be an object/);
-    // The caller supplies its own clause; inheriting the helper's would claim
-    // a default this path never takes.
     expect(refusal).not.toMatch(/default/);
   });
 
@@ -577,17 +490,11 @@ describe('configStringRefusal (issue #1595)', () => {
   it('honors the SAME per-site relaxations as the read it fronts', () => {
     expect(configStringRefusal({ N: 1 }, 'N', 'x', P, { coerceNumber: true })).toBeUndefined();
     expect(configStringRefusal({ N: 1 }, 'N', 'x', P)).toBeDefined();
-    // A blank value with a blank default is a legitimate template input.
     expect(configStringRefusal({ Prefix: '' }, 'Prefix', '', P)).toBeUndefined();
     expect(configStringRefusal({ Prefix: '' }, 'Prefix', 'logs/', P)).toBeDefined();
   });
 
   it('agrees with readConfigString on EVERY value — the anti-drift fence', () => {
-    // This is the whole reason the probe delegates instead of hand-rolling a
-    // `typeof` twin. A guard that disagrees with the chain it fronts refuses
-    // where the read would have succeeded (or waves through where it would
-    // have thrown) on exactly the interesting values — the blank string, the
-    // explicit null, the coerced number.
     const values: unknown[] = [
       undefined,
       null,
@@ -602,10 +509,8 @@ describe('configStringRefusal (issue #1595)', () => {
       {},
       { nested: true },
     ];
-    // `JSON.stringify`, NOT `String`: `String([])` and `String('')` are both
-    // `''`, and `String(['Enabled'])` equals `String('Enabled')`, so a real
-    // divergence on those rows would print two identical strings and read as
-    // an assertion bug rather than as the predicate drift it is.
+    // `JSON.stringify`, not `String`: `String` prints `[]` and `''` (or `['Enabled']` and
+    // `'Enabled'`) identically.
     const label = (v: unknown) => (v === undefined ? 'undefined' : JSON.stringify(v));
     for (const fallback of ['Enabled', '']) {
       for (const options of [undefined, { coerceNumber: true }]) {
@@ -621,7 +526,6 @@ describe('configStringRefusal (issue #1595)', () => {
           expect(`${where} refused=${refused !== undefined}`).toBe(`${where} refused=${threw}`);
         }
       }
-      // ...and the CONTAINER half, which the loop above cannot reach.
       for (const container of [undefined, null, 'logs/', 42, [], {}]) {
         const refused = configStringRefusal(container, 'Status', fallback, P);
         let threw = false;
@@ -637,16 +541,6 @@ describe('configStringRefusal (issue #1595)', () => {
   });
 });
 
-/**
- * The BOOLEAN twin (issue #1751), which exists for the shape neither string
- * guard can see: a member read as `x ?? <default>`, where `??` treats a
- * DECLARED `null` as absent and substitutes the default.
- *
- * Rows mirror `configStringRefusal`'s, because the two must answer the same
- * SHAPE questions in the same order — container first, then field — or a
- * boolean guard and a string guard on sibling members of one block would word
- * the same fault differently.
- */
 describe('configBooleanRefusal', () => {
   const P = 'AWS::S3::Bucket InventoryConfigurations[]';
 
@@ -660,8 +554,6 @@ describe('configBooleanRefusal', () => {
       const refusal = configBooleanRefusal(container, 'Enabled', P);
       expect(refusal).toBeDefined();
       expect(refusal).toContain(`${P} must be an object`);
-      // The shared detail clause, so a boolean fault reads like its string
-      // sibling rather than like a second dialect.
       expect(refusal).toContain('check for an unresolved intrinsic');
     }
   });
@@ -672,8 +564,6 @@ describe('configBooleanRefusal', () => {
   });
 
   it('refuses a present-but-unusable value, naming the FIELD path', () => {
-    // `null` leads: it is the one shape `??` read as absent, which is the whole
-    // reason this guard exists.
     for (const value of [null, '', '   ', 'yes', 1, 0, [], {}]) {
       const refusal = configBooleanRefusal({ Enabled: value }, 'Enabled', P);
       expect(refusal).toBeDefined();
@@ -688,9 +578,6 @@ describe('configBooleanRefusal', () => {
   });
 
   it('shares its FIELD predicate with coerceCfnBoolean rather than restating it', () => {
-    // The guard-mismatch shape this module exists to stop: a hand-written
-    // `typeof value === 'boolean'` twin would disagree with the wire read on
-    // exactly the string spellings. Enumerated over every value both see.
     for (const value of [true, false, 'true', 'false', 'True', 'FALSE', null, '', 'yes', 1, [], {}]) {
       const refused = configBooleanRefusal({ Enabled: value }, 'Enabled', P) !== undefined;
       expect(`${JSON.stringify(value)} refused=${refused}`).toBe(
@@ -701,15 +588,6 @@ describe('configBooleanRefusal', () => {
 });
 
 describe('the onUnusable message COMPOSES with a caller clause (issue #1735)', () => {
-  // Every other assertion in this file uses a substring match, so none of them
-  // ever renders the JOINED string — which is why a live deploy was what
-  // surfaced both defects. These assert the composition itself.
-  //
-  // Callers append as `${message} <their sentence>`; the set GROWS, because
-  // `.claude/rules/providers.md` prescribes exactly such a per-site clause
-  // ("keep the PREVIOUS value" / "SKIP the block" / "SUPPRESS the diff").
-
-  /** Capture the message each guard hands its `onUnusable` callback. */
   const capture = (run: (onUnusable: (message: string) => void) => void): string => {
     const warn = vi.fn();
     run(warn);
@@ -744,42 +622,27 @@ describe('the onUnusable message COMPOSES with a caller clause (issue #1735)', (
 
   it.each(GUARDS)('%s ends its message with a sentence separator', (_name, run) => {
     const message = capture(run);
-    // Defect 1: without this, `${message} The mode this update...` runs two
-    // sentences together at exactly `...template-path create The mode...`.
     expect(message.endsWith('.')).toBe(true);
   });
 
   it.each(GUARDS)('%s composes with an appended clause without running together', (_name, run) => {
     const composed = `${capture(run)} The mode this update compared against (PAY_PER_REQUEST) is kept.`;
-    // The literal signature from the issue: a capitalized new sentence
-    // immediately after the un-terminated `...template-path create`.
     expect(composed).not.toMatch(/create [A-Z]/);
     expect(composed).toMatch(/create\. The mode/);
   });
 
   it('does not contradict the caller about which value reached AWS', () => {
-    // The reported composition, verbatim in shape: the helper used to assert
-    // "using the default (PROVISIONED)" while the caller asserts the compared
-    // mode "is kept" — both true of DIFFERENT things (what the helper RETURNED
-    // vs what the provider SENDS), but unreadable as one sentence.
     const composed =
       `AWS::DynamoDB::Table BravoTable: ` +
       `${capture(GUARDS[0]![1])} The mode this update compared against ` +
       `(PAY_PER_REQUEST) is kept for this update rather than flipped to the default.`;
 
-    // The helper speaks only about its own READ...
     expect(composed).toMatch(/This read falls back to the default \(PROVISIONED\)/);
-    // ...and never claims the default is what was USED / applied / sent, which
-    // is the caller's clause to make.
     expect(composed).not.toMatch(/Ignoring it and using the default/);
-    // The caller's answer survives intact and is the only outcome claim.
     expect(composed).toMatch(/\(PAY_PER_REQUEST\) is kept/);
   });
 
   it('leaves the THROW arm unterminated — nothing composes onto those', () => {
-    // Scoped deliberately: the period exists for the append seam, and a throw
-    // message is rendered on its own. Pinning this stops a future sweep from
-    // "consistently" punctuating messages that have no composition problem.
     expect(() => requireConfigString('', 'PROVISIONED', 'AWS::DynamoDB::Table BillingMode')).toThrow(
       /Omit the field entirely to use the default \(PROVISIONED\)$/
     );
@@ -799,26 +662,20 @@ describe('configIntegerRefusal (issue #3056)', () => {
     for (const container of ['32', 42, [], true, { Ref: 'Cfg' }]) {
       const refusal = configIntegerRefusal(container, 'PasswordLength', P, 1);
       expect(refusal).toContain(`${P} must be an object`);
-      // The shared detail clause, as the boolean sibling asserts; an intrinsic
-      // container names ITS shape instead (`an unresolved Ref intrinsic`).
       expect(refusal).toMatch(/check for an unresolved intrinsic|an unresolved Ref intrinsic/);
     }
   });
 
   it('refuses the NON-DECIMAL spellings Number() would coerce (CFn refuses them too)', () => {
-    // Padded strings included: CloudFormation's validator reports
-    // `" 12 "` as `found: String` (measured), so it is not an integer here
-    // either. A sign IS accepted there (`"+12"` passed validation).
+    // CloudFormation rejects a padded string such as `" 12 "` as an integer.
     for (const value of ['1e2', '0x10', '0b11', '0o7', '1_000', '32px', 'Infinity', ' 7 ', '\t8\n', '32 ']) {
       expect(coerceCfnInteger(value), JSON.stringify(value)).toBeUndefined();
       expect(configIntegerRefusal({ N: value }, 'N', P, 1), JSON.stringify(value)).toBeDefined();
     }
-    // `"007"` and `"+12"` both measured CREATE_COMPLETE on CloudFormation.
+    // CloudFormation accepts leading zeros and a sign ("007", "+12") as integers.
     for (const value of ['+5', '-0', '007']) {
       expect(coerceCfnInteger(value), value).toBeDefined();
     }
-    // One value, one verdict, whatever the spelling: the NUMBER branch is as
-    // strict as the string branch above 2^53.
     expect(coerceCfnInteger(2 ** 53 + 2)).toBeUndefined();
     expect(coerceCfnInteger(String(2 ** 53 + 2))).toBeUndefined();
   });
@@ -827,14 +684,11 @@ describe('configIntegerRefusal (issue #3056)', () => {
     expect(configIntegerRefusal({ N: 4096 }, 'N', P, 1, 4096)).toBeUndefined();
     expect(configIntegerRefusal({ N: 4097 }, 'N', P, 1, 4096)).toContain('must be an integer between 1 and 4096');
     expect(configIntegerRefusal({ N: '70000' }, 'N', P, 1, 4096)).toBeDefined();
-    // No max: the floor alone is worded.
     expect(configIntegerRefusal({ N: 70000 }, 'N', P, 1)).toBeUndefined();
     expect(configIntegerRefusal({ N: 0 }, 'N', P, 1)).toContain('must be an integer >= 1');
   });
 
   it('refuses a present-but-unusable value, naming the FIELD path and the floor', () => {
-    // `'abc'` leads: truthy, so `(x as number) || 32` kept it, and
-    // `new Uint8Array('abc')` minted an EMPTY password.
     for (const value of ['abc', null, '', '   ', 3.5, '3.5', -1, 0, true, [], {}, { Ref: 'Len' }, Infinity, NaN]) {
       const refusal = configIntegerRefusal({ PasswordLength: value }, 'PasswordLength', P, 1);
       expect(refusal, JSON.stringify(value)).toContain(`${P}.PasswordLength must be an integer >= 1`);
@@ -845,7 +699,6 @@ describe('configIntegerRefusal (issue #3056)', () => {
     for (const value of [1, 32, 4096, '1', '32', '+32']) {
       expect(configIntegerRefusal({ PasswordLength: value }, 'PasswordLength', P, 1)).toBeUndefined();
     }
-    // The floor is the caller's: zero is a value where a count of zero is legal.
     expect(configIntegerRefusal({ N: 0 }, 'N', P, 0)).toBeUndefined();
     expect(configIntegerRefusal({ N: 0 }, 'N', P, 1)).toBeDefined();
   });

@@ -5,23 +5,10 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
 /**
- * An Amazon Connect instance (SDK provider, go-to-k/cdkd#6912) with the
- * dependents a typical Connect stack hangs off it: an S3 chat-transcript
- * storage config, a contact flow and a Lambda integration association, all
- * referencing the instance by its ARN, plus an output of `ServiceRole`, which
- * exists only once the instance is ACTIVE.
- *
  * covers: AWS::Connect::Instance
  * covers: AWS::Connect::InstanceStorageConfig
  * covers: AWS::Connect::ContactFlow
  * covers: AWS::Connect::IntegrationAssociation
- *
- * The instance alias is part of a global URL (`<alias>.my.connect.aws`), so it
- * carries the account id to stay unique. CDKD_TEST_UPDATE=true turns on
- * contact-flow logs and early media and moves the transcript prefix, all
- * in-place updates. CDKD_TEST_ATTRS_REMOVED=true (with CDKD_TEST_UPDATE) then
- * drops those two `Attributes` members while the block stays: CloudFormation
- * turns a removed member off (go-to-k/cdkd#7901).
  */
 export class ConnectInstanceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -30,8 +17,8 @@ export class ConnectInstanceStack extends cdk.Stack {
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const attrsRemoved = process.env.CDKD_TEST_ATTRS_REMOVED === 'true';
 
-    // No autoDeleteObjects: nothing writes transcripts during the run, and the
-    // custom resource it adds would blur the Connect timings this fixture reports.
+    // No autoDeleteObjects: nothing writes transcripts, and its custom resource would skew the
+    // reported Connect timings.
     const bucket = new s3.Bucket(this, 'TranscriptBucket', {
       bucketName: `cdkd-connect-integ-${this.account}-${this.region}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -43,8 +30,6 @@ export class ConnectInstanceStack extends cdk.Stack {
       attributes: {
         inboundCalls: true,
         outboundCalls: true,
-        // Not CreateInstance members: applied by UpdateInstanceAttribute
-        // before the instance is ACTIVE.
         ...(attrsRemoved ? {} : { contactflowLogs: isUpdate, earlyMedia: isUpdate }),
       },
       tags: [{ key: 'cdkd-integ', value: isUpdate ? 'updated' : 'base' }],

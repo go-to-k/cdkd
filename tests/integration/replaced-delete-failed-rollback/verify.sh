@@ -1,84 +1,6 @@
 #!/usr/bin/env bash
-#
-# go-to-k/cdkd#2631: a replacement whose delete of the OLD resource cannot be
-# confirmed, followed by a failure later in the same deploy, journals that the
-# old resource may still exist (`oldResourceMaySurvive`), and the rollback
-# reads AWS for it before re-creating it.
-#
-# go-to-k/cdkd#6374 / #6445: a create-first replacement deletes the old
-# resource in the deploy's cleanup phase, which a failed deploy never reaches,
-# so the rollback re-adopts it whole. That holds for a record holding a NoEcho
-# value too (#6445): `Target`'s `Description` is the NoEcho parameter
-# `TargetNote`, and its old record is kept in state as superseded until the
-# delete runs. The same NoEcho value is why step 2b's `cdkd rollback`, once the
-# old policy is gone, refuses to re-create it: its baseline holds that value
-# only as the mask. Step 5 is the same deferral for an ordinary record (no
-# NoEcho value): a certificate the engine replaces on a `ValidationMethod`
-# change (go-to-k/cdkd#6515), whose old record is kept in state as superseded
-# until the cleanup phase.
-#
-# Phases:
-#   1. Baseline deploy: `Target` = managed policy `cdkd-rdfr-target-a`,
-#      attached to the role `Holder` (`cdkd-rdfr-holder`). Asserted: state's
-#      `Target` names `Description` in `noEchoLeaves` (the #6445 premise).
-#   2. A role is created that may create, read and delete this run's policies
-#      (`cdkd-rdfr-*`) and use the state bucket, but may NOT delete
-#      `cdkd-rdfr-target-a` nor create `cdkd-rdfr-breaker`. As that role:
-#      2a. `TARGET_SUFFIX=b BREAK=true` deploys with the automatic rollback:
-#          `Target` is replaced by `cdkd-rdfr-target-b`, the old policy's
-#          delete waits for the cleanup phase (#6445: the NoEcho record defers),
-#          and `Breaker`'s create is refused, failing the deploy. Asserted, AWS
-#          first: the old policy is still on `Holder` (an inline delete would
-#          have detached it before the deny refused it), the new one and
-#          `Breaker` are gone, the rollback re-adopted the old policy, state
-#          names it with no superseded entry, holds no NoEcho plaintext, and
-#          the journal keeps only the failed `Breaker`.
-#      2b. The same deploy with `--no-rollback`: the deploy fails, the old
-#          policy stays on `Holder`, and state names the new one and keeps the
-#          old one in `supersededResources` with its NoEcho position. Then the
-#          old policy is deleted by hand and `cdkd rollback` runs: it reads
-#          AWS, finds the old policy gone (#2631) and, since its baseline holds
-#          the NoEcho `Description` only as the mask, refuses to re-create it,
-#          sending nothing: the old policy stays gone, the new one stays on
-#          `Holder`, state still names it and the journal is kept.
-#   3. `cdkd destroy` (it sweeps the kept journal with the state): every
-#      policy, `Holder`, the state file, the journal and the role are gone.
-#   4. Baseline deploy with `Cert`, a DNS-validated ACM certificate
-#      (`CERT_MODE=dns`).
-#   5. As a role that may not delete that certificate nor create Breaker,
-#      `CERT_MODE=email BREAK=true` deploys with the automatic rollback. A
-#      `ValidationMethod` change is an ENGINE replacement (go-to-k/cdkd#6515):
-#      the new certificate is requested first and the old one's delete waits
-#      for the cleanup phase (go-to-k/cdkd#6374), which Breaker's refused
-#      create keeps the deploy from reaching. Asserted: the old certificate's
-#      delete was never sent (the role's deny would have refused it), the
-#      rollback re-adopted it and deleted the replacement, only the old
-#      certificate exists, and state names it with no superseded entry.
-#      The arm used to be go-to-k/cdkd#4911's (the ACM provider replacing the
-#      certificate inside its own `update()`); no CDK template edit reaches a
-#      provider-internal replacement that leaves its old copy whole any more,
-#      so that arm is unit-tested only.
-#   6. `cdkd destroy`: every policy and certificate, `Holder`, the state file,
-#      the journal and the role are gone, and the state prefix's object versions
-#      are swept.
-#
-# Cost: up to three IAM managed policies and one role of the stack, two ACM certificates left in
-# PENDING_VALIDATION on a synthetic `.example.test` domain under
-# `CDKD_NO_WAIT=true` (free, no DNS) and one role at a time. On any failure,
-# cleanup deletes the policies and this run's certificates by ARN, destroys
-# the stack and deletes the role.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -99,8 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# IAM is eventually consistent: retry the gone-probe on a bounded schedule.
 assert_gone_eventually() { # usage: assert_gone_eventually "<desc>" aws iam get-policy ...
   local desc="$1"; shift
   for _ in $(seq 1 30); do
@@ -130,8 +50,7 @@ REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/replaced-delete-failed-rollback"
 CLI="node ${REPO_ROOT}/dist/cli.js"
 
-# Shared S3 VERSION-sweep helpers (issue #2096). Sourced before the `cd`
-# below, so the first `cleanup` already has it.
+# Source before the `cd` below, so the first `cleanup` already has these helpers.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
@@ -141,23 +60,21 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
-# The names the stack derives (lib/replaced-delete-failed-rollback-stack.ts).
+# Must match the names in the fixture stack.
 POLICY_ARN_PREFIX="arn:aws:iam::${ACCOUNT_ID}:policy/"
 TARGET_A="${POLICY_ARN_PREFIX}cdkd-rdfr-target-a"
 TARGET_B="${POLICY_ARN_PREFIX}cdkd-rdfr-target-b"
 BREAKER="${POLICY_ARN_PREFIX}cdkd-rdfr-breaker"
 ALL_POLICIES=("${TARGET_A}" "${TARGET_B}" "${BREAKER}")
 HOLDER="cdkd-rdfr-holder"
-# The certificate's domain the stack derives from the stack name.
+# Must match the certificate domain the stack derives from its name.
 CERT_DOMAIN="cdkd-rdfr-$(printf '%s' "${STACK}" | tr '[:upper:]' '[:lower:]').example.test"
-# Every status, so a certificate in any state is counted.
 CERT_STATUSES=(PENDING_VALIDATION ISSUED INACTIVE EXPIRED VALIDATION_TIMED_OUT REVOKED FAILED)
 
 DENY_ROLE="${STACK}-no-delete"
 DENY_POLICY_NAME="refuse-old-delete"
 DENY_ROLE_CREATED=""
-# Set once the preconditions below pass: before that, the policies or the
-# stack may belong to a concurrent or earlier run.
+# Armed only after preconditions pass, so cleanup never deletes another run's policies or stack.
 CLEANUP_ARMED=""
 LOG_DIR="$(mktemp -d)"
 
@@ -171,7 +88,6 @@ delete_policy_by_arn() { ( # usage: delete_policy_by_arn <arn>  (best-effort; ve
   aws iam delete-policy --policy-arn "$1" >/dev/null 2>&1
   true
 ); }
-# This run's certificates (the domain is the stack's), one ARN per line.
 cert_arns() { # usage: cert_arns  (fails on a failed listing)
   local out
   out="$(aws acm list-certificates --certificate-statuses "${CERT_STATUSES[@]}" \
@@ -194,16 +110,12 @@ delete_holder_role() { ( # usage: delete_holder_role  (best-effort; detaches fir
   aws iam delete-role --role-name "${HOLDER}" >/dev/null 2>&1
   true
 ); }
-# The roles a managed policy is attached to, sorted, one per line.
 policy_roles() { # usage: policy_roles <arn>  (fails on a failed listing)
   local out
   out="$(aws iam list-entities-for-policy --policy-arn "$1" --entity-filter Role \
     --query 'PolicyRoles[].RoleName' --output text)" || return 1
   printf '%s\n' "${out}" | tr '\t' '\n' | grep -v '^None$' | grep -v '^$' | sort || true
 }
-# IAM attachments are eventually consistent: wait until the policy's roles
-# read exactly <expected> ('' for none). A failed listing FAILS the run rather
-# than reading as "no roles". Sets ROLES_SEEN to the last answer.
 roles_eventually() { # usage: roles_eventually <arn> <expected>  (0 = matched)
   ROLES_SEEN=""
   for _ in $(seq 1 12); do
@@ -237,9 +149,8 @@ cleanup() {
   fi
   if [ "${rc}" -ne 0 ] && [ -n "${CLEANUP_ARMED}" ]; then
     echo "[verify] FAIL (exit ${rc}) -- attempting cleanup"
-    # What no state record may hold (the untracked old policy before #2631,
-    # a new one a failed rollback left) first, by ARN; the destroy below then
-    # deletes what the records hold and the journal.
+    # Delete by ARN first: state may not record every policy; destroy then removes the rest and
+    # the journal.
     for a in "${ALL_POLICIES[@]}"; do
       ( set +eu; for r in $(aws iam list-entities-for-policy --policy-arn "${a}" --entity-filter Role --query 'PolicyRoles[].RoleName' --output text 2>/dev/null); do
           aws iam detach-role-policy --role-name "${r}" --policy-arn "${a}" >/dev/null 2>&1
@@ -265,16 +176,14 @@ cleanup() {
   elif [ "${rc}" -ne 0 ]; then
     echo "[verify] FAIL (exit ${rc}) before the preconditions passed -- nothing of this run to clean up"
   fi
-  # NONCURRENT only, per ../s3-versions.sh: on a failure a live state.json may
-  # be the only record of what is still standing. The success path sweeps all.
+  # NONCURRENT only: after a failure a live state.json may be the only record of what still
+  # stands.
   if [ -n "${CLEANUP_ARMED}" ]; then
     s3_purge_prefix_versions "${STATE_BUCKET:-}" "${STATE_PREFIX:-}" noncurrent
   fi
   exit "${rc}"
 }
 trap cleanup EXIT
-# Drop the EXIT trap first: the signal handler's own `exit` would otherwise
-# run the cleanup a second time.
 trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
 trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
@@ -286,8 +195,6 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# A record, journal or policy left by an earlier, interrupted run would be
-# blamed on the steps below.
 for key in "${STATE_KEY}" "${JOURNAL_KEY}"; do
   if HEAD_PRE="$(aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}" 2>&1)"; then
     echo "[verify] FAIL: ${key} already exists (left by an earlier run); destroy the stack, or delete what the journal records and then the journal, first" >&2
@@ -312,9 +219,8 @@ if [ -n "${PRE_CERTS}" ]; then
 fi
 CLEANUP_ARMED=1
 
-# Run a command as the role. A profile in the environment would win over the
-# key variables in the SDK's credential chain, so it is dropped. Exported
-# inside a subshell, so the keys never sit in a process's argv.
+# A profile would override the key variables in the SDK chain; export in a subshell keeps keys out
+# of argv.
 as_deny_role() {
   (
     # CDKD_ROLE_ARN would make the deploy AssumeRole, which this role denies.
@@ -323,20 +229,16 @@ as_deny_role() {
     exec "$@"
   )
 }
-# Create the role with the inline policy "$1", assume it, and confirm STS
-# answers as it. Sets DENY_AK / DENY_SK / DENY_ST.
 make_deny_role() { # usage: make_deny_role <policy-json>
   aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
     --tags Key=cdkd-integ,Value=replaced-delete-failed-rollback >/dev/null
   DENY_ROLE_CREATED=1
   aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
     --policy-document "$1"
-  # A new role is assumable only once IAM has propagated it.
   DENY_CREDS=""
   assume_err=""
   for _ in $(seq 1 24); do
-    # stderr (the error text only) goes to the log; stdout (the credentials)
-    # stays in the variable.
+    # Only stderr goes to the log; stdout holds credentials and must stay in the variable.
     if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
       --role-session-name cdkd-replaced-delete-failed-rollback \
       --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text 2>"${LOG_DIR}/assume-err")"; then
@@ -350,8 +252,7 @@ make_deny_role() { # usage: make_deny_role <policy-json>
     echo "[verify] FAIL: precondition -- could not assume ${DENY_ROLE} within 2 minutes (last answer: ${assume_err:-<none>})" >&2
     exit 1
   fi
-  # Process substitution, not a here-string: bash 3.2 backs a here-string with a
-  # temp file, and these are live credentials.
+  # Not a here-string: bash 3.2 backs it with a temp file, and these are live credentials.
   read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
   unset DENY_CREDS
   DENY_ARN=""
@@ -388,15 +289,11 @@ if [ "${STATE_1_ID}" != "${TARGET_A}" ]; then
   echo "[verify] FAIL: state's Target is '${STATE_1_ID}' after step 1 (expected ${TARGET_A})" >&2
   exit 1
 fi
-# The premise of step 2 (go-to-k/cdkd#6445): Target's record holds a NoEcho
-# value, and its replacement still defers the old policy's delete to the
-# cleanup phase.
 STATE_1_LEAVES="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '[.resources.Target.noEchoLeaves // [] | .[] | select(. == ["Description"])] | length')"
 if [ "${STATE_1_LEAVES}" != "1" ]; then
   echo "[verify] FAIL: precondition -- state's Target does not name Description in noEchoLeaves after step 1, so step 2 would not exercise the NoEcho record's deferral (go-to-k/cdkd#6445)" >&2
   exit 1
 fi
-# The premise of step 2: an inline delete of the old policy would strip it.
 if ! roles_eventually "${TARGET_A}" "${HOLDER}"; then
   echo "[verify] FAIL: ${TARGET_A} is not attached to exactly ${HOLDER} after step 1 (attached: '${ROLES_SEEN}')" >&2
   exit 1
@@ -404,24 +301,12 @@ fi
 
 echo "[verify] step 2: a role that may not delete ${TARGET_A} nor create ${BREAKER}"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this deploy and its rollback call: only read-only
-# CloudFormation verbs, iam:ListPolicies and sts:GetCallerIdentity (which take
-# no resource) are `*`; on `cdkd-rdfr-holder` it may attach and detach this
-# run's policies only (the new policy's create attaches, the old one's delete
-# detaches) and read the role (the attach confirms the role is the one cdkd
-# recorded, #6737); SSM is the CDK bootstrap parameters, KMS only through
-# S3 (the state bucket's encryption). The S3 verbs on the state bucket are the
-# state path's. On this run's policies (`cdkd-rdfr-*`) the role may create,
-# tag, read and delete (the rollback deletes `cdkd-rdfr-target-b`), but the
-# explicit denies refuse the delete of `cdkd-rdfr-target-a` (the replacement's
-# old policy) and the create of `cdkd-rdfr-breaker` (the failure after it). No
-# statement allows a credential, a PassRole or any other role or user write.
+# Keep least-privilege: no credential, PassRole or other role/user write; role read is needed to
+# confirm the attach.
 DENY_POLICY="$(node -e 'const [bucket,stack,acct]=process.argv.slice(1);const p=`arn:aws:iam::${acct}:policy/`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["iam:CreatePolicy","iam:TagPolicy","iam:GetPolicy","iam:GetPolicyVersion","iam:ListPolicyVersions","iam:ListPolicyTags","iam:ListEntitiesForPolicy","iam:DeletePolicy","iam:DeletePolicyVersion"],Resource:`${p}cdkd-rdfr-*`},{Effect:"Allow",Action:["iam:AttachRolePolicy","iam:DetachRolePolicy"],Resource:`arn:aws:iam::${acct}:role/cdkd-rdfr-holder`,Condition:{ArnLike:{"iam:PolicyARN":`${p}cdkd-rdfr-*`}}},{Effect:"Allow",Action:"iam:GetRole",Resource:`arn:aws:iam::${acct}:role/cdkd-rdfr-holder`},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","iam:ListPolicies","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["iam:DeletePolicy","iam:DeletePolicyVersion"],Resource:`${p}cdkd-rdfr-target-a`},{Effect:"Deny",Action:"iam:CreatePolicy",Resource:`${p}cdkd-rdfr-breaker`},{Effect:"Deny",Action:["iam:PassRole","sts:AssumeRole"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}")"
 make_deny_role "${DENY_POLICY}"
-# The EXPLICIT deny must already bind, so an inline delete of the old policy
-# (the regression step 2a guards against) is refused and leaves it in AWS,
-# detached, rather than deleting it. Probed on the old policy itself: refused implicitly before the policy binds, explicitly after,
-# and never deleted.
+# Wait for the EXPLICIT deny (implicit until the policy binds), so an inline delete cannot remove
+# the old policy.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws iam delete-policy --policy-arn "${TARGET_A}" 2>&1)"; then
@@ -436,8 +321,6 @@ if ! grep -qi 'explicit deny' <<<"${DENY_PROBE}"; then
   echo "[verify] FAIL: precondition -- ${DENY_ROLE}'s explicit deny on DeletePolicy never bound within 2 minutes (last answer: ${DENY_PROBE:-<allowed>})" >&2
   exit 1
 fi
-# The Allow statements must bind too, or the deploy below fails for the wrong
-# reason.
 ALLOW_PROBE=""
 for _ in $(seq 1 24); do
   if ALLOW_PROBE="$(as_deny_role aws iam get-policy --policy-arn "${TARGET_A}" \
@@ -464,15 +347,10 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 DEPLOY_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy.log" | tr '\n' ' ' | tr -s ' ')"
-# The premise: the deploy failed on the role's explicit deny of Breaker's
-# create. The CLI names the AWS failure by its class (AccessDenied).
 if ! grep -qF "Failed to create IAM managed policy Breaker: AccessDenied" <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: precondition -- the deploy did not fail on the role's explicit deny of Breaker's create (output above)" >&2
   exit 1
 fi
-# AWS first: the old policy was never sent its delete, so it is still on Holder
-# (an inline delete would have detached it before the role's deny refused it),
-# and the rollback deleted the new one.
 if ! present_eventually aws iam get-policy --policy-arn "${TARGET_A}"; then
   echo "[verify] FAIL: ${TARGET_A} is gone after step 2a (its delete must wait for the cleanup phase, which a failed deploy never reaches)" >&2
   exit 1
@@ -485,9 +363,6 @@ assert_gone_eventually "the replacement's new policy ${TARGET_B} still exists af
   aws iam get-policy --policy-arn "${TARGET_B}"
 assert_gone "${BREAKER} exists after step 2a (its create must be refused)" \
   aws iam get-policy --policy-arn "${BREAKER}"
-# go-to-k/cdkd#6445: the NoEcho record took the cleanup-phase route, and the
-# rollback re-adopted the old policy it found whole. Sentinel: the inline
-# route's own announcement names the regression outright.
 if grep -qF "Deleting old Target (${TARGET_A})..." <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: the deploy deleted the old Target (${TARGET_A}) inline, right after the create -- go-to-k/cdkd#6445: a record holding a NoEcho value must defer its delete (output above)" >&2
   exit 1
@@ -518,15 +393,10 @@ if [ "$(printf '%s' "${STATE_2}" | jq '.resources | has("Breaker")')" != "false"
   echo "[verify] FAIL: state records Breaker after the rollback" >&2
   exit 1
 fi
-# The NoEcho value never reached state.
 if grep -qF "RdfrNoEchoTargetNote7c1e" <<<"${STATE_2}"; then
   echo "[verify] FAIL: state holds Target's NoEcho Description in plaintext after step 2a" >&2
   exit 1
 fi
-# The clean rollback keeps a failed-only segment for the failed CREATE
-# (settleJournalAfterCleanRollback, src/deployment/deploy-engine/rollback/
-# settle.ts, kept for `cdkd rollback --revert-failed`): no completed operation
-# is left to replay, and the failed one is Breaker.
 JOURNAL_LEFT="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)" \
   || { echo "[verify] FAIL: could not read the journal ${JOURNAL_KEY} after the rollback" >&2; exit 1; }
 JOURNAL_SHAPE="$(printf '%s' "${JOURNAL_LEFT}" | jq -c '[([.segments[]?.operations[]?] | length), [.segments[]?.failedOperations[]?.logicalId]]')"
@@ -543,8 +413,7 @@ as_deny_role env -u CERT_MODE TARGET_SUFFIX=b BREAK=true ${CLI} deploy "${STACK}
 DEPLOY_RC=$?
 set -e
 sed 's/^/  /' "${LOG_DIR}/deploy-nr.log" || true
-# The role is not needed again, nor are its live credentials. Still flagged
-# until confirmed gone, so a failure here leaves cleanup to retry the delete.
+# The role stays flagged until confirmed gone, so cleanup can retry the delete.
 unset DENY_AK DENY_SK DENY_ST
 delete_deny_role
 for _ in $(seq 1 12); do
@@ -570,8 +439,6 @@ if ! present_eventually aws iam get-policy --policy-arn "${TARGET_B}"; then
   echo "[verify] FAIL: the replacement's new policy ${TARGET_B} is gone after the --no-rollback deploy" >&2
   exit 1
 fi
-# go-to-k/cdkd#6445 tier (a): the NoEcho record is kept in state until its
-# delete runs, so a later run can still send it.
 STATE_2B="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 if [ "$(printf '%s' "${STATE_2B}" | jq -r '.resources.Target.physicalId // "<absent>"')" != "${TARGET_B}" ]; then
   echo "[verify] FAIL: state's Target is not ${TARGET_B} after the --no-rollback deploy" >&2
@@ -582,7 +449,6 @@ if [ "${SUPERSEDED_2B}" != "[[\"${TARGET_A}\",1]]" ]; then
   echo "[verify] FAIL: state's supersededResources is '${SUPERSEDED_2B}' after the --no-rollback deploy (expected the old Target ${TARGET_A}, its NoEcho Description position kept) -- go-to-k/cdkd#6445" >&2
   exit 1
 fi
-# Positive: the superseded record holds the mask where the NoEcho value stood.
 if [ "$(printf '%s' "${STATE_2B}" | jq -r '[(.supersededResources // [])[] | select(.logicalId == "Target") | .state.properties.Description][0] // "<absent>"')" != "***" ]; then
   echo "[verify] FAIL: the superseded old Target's Description is not the '***' mask after step 2b" >&2
   exit 1
@@ -595,8 +461,6 @@ if ! grep -qF "Old Target (${TARGET_A}) was not deleted: the deploy failed first
   echo "[verify] FAIL: the --no-rollback deploy did not say the old Target stays in state for the next deploy (output above)" >&2
   exit 1
 fi
-# Step 2a's failed-only segment is already there, so the journal's presence
-# alone proves nothing: this deploy's own segment holds Target's replacement.
 NR_JOURNAL_TARGET="$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq -c '[.segments[-1].operations[]? | select(.logicalId == "Target") | .oldResourceMaySurvive]')" \
   || { echo "[verify] FAIL: could not read the journal ${JOURNAL_KEY} after the --no-rollback deploy" >&2; exit 1; }
 if [ "${NR_JOURNAL_TARGET}" != '["deferred"]' ]; then
@@ -608,10 +472,8 @@ echo "[verify] step 2b: delete ${TARGET_A} out of band, then cdkd rollback: it f
 delete_policy_by_arn "${TARGET_A}"
 assert_gone_eventually "${TARGET_A} still exists after its delete by hand" \
   aws iam get-policy --policy-arn "${TARGET_A}"
-# IAM is eventually consistent, and here a retry cannot fix a stale read: a
-# read still seeing the deleted policy re-adopts it (its delete was never
-# sent, and state lists it as superseded), consuming the journal. So the
-# rollback runs only once the policy has read gone on five consecutive probes.
+# A stale IAM read would re-adopt the deleted policy and consume the journal: require 5
+# consecutive gone probes.
 GONE_STREAK=0
 for _ in $(seq 1 40); do
   if gone_probe aws iam get-policy --policy-arn "${TARGET_A}"; then
@@ -636,8 +498,6 @@ if [ "${RB_RC}" -eq 0 ]; then
   echo "[verify] FAIL: cdkd rollback SUCCEEDED, but Target's baseline holds its NoEcho Description only as the mask, so re-creating the old policy must be refused (output above)" >&2
   exit 1
 fi
-# AWS and state first: the refusal sent nothing. A re-create would have put a
-# policy back under the old name.
 assert_gone "cdkd rollback re-created ${TARGET_A} although its baseline holds the NoEcho Description only as the mask" \
   aws iam get-policy --policy-arn "${TARGET_A}"
 if ! present_eventually aws iam get-policy --policy-arn "${TARGET_B}"; then
@@ -658,13 +518,11 @@ if gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_
   exit 1
 fi
 RB_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/rollback.log")"
-# go-to-k/cdkd#2631: the rollback read AWS for the old policy before acting.
 if ! grep -qF "Rollback: the old resource of Target (${TARGET_A}) is gone — re-creating it" <<<"${RB_PLAIN}"; then
   echo "[verify] FAIL: cdkd rollback did not report reading the old Target (${TARGET_A}) as gone before the re-create (output above)" >&2
   exit 1
 fi
-# Both phrases on ONE line; the second alone is the sentinel for a reworded
-# subject. Captured first: a `grep | grep -q` pipe can SIGPIPE under pipefail.
+# Capture first: a `grep | grep -q` pipe can SIGPIPE under pipefail.
 RB_REFUSAL="$(grep -F "Cannot re-create Target while reversing its replacement" <<<"${RB_PLAIN}" || true)"
 if ! grep -qF "holds a NoEcho value only as the redaction mask" <<<"${RB_REFUSAL}"; then
   if grep -qF "holds a NoEcho value only as the redaction mask" <<<"${RB_PLAIN}"; then
@@ -701,7 +559,6 @@ case "${CERT_OLD}" in
     exit 1
     ;;
 esac
-# ACM's list is eventually consistent after the request.
 STEP4_CERTS=""
 for _ in $(seq 1 12); do
   STEP4_CERTS="$(cert_arns)"
@@ -714,16 +571,10 @@ if [ "${STEP4_CERTS}" != "${CERT_OLD}" ]; then
 fi
 
 echo "[verify] step 5: a role that may not delete ${CERT_OLD} nor create ${BREAKER}"
-# As step 2's role, with ACM in place of the managed policies' replacement:
-# ACM's request and read verbs take no resource, so they are `*`; tagging and
-# deleting are limited to certificates tagged `cdkd-integ=rdfr` (the stack's
-# tag). The explicit denies refuse the delete of the old certificate and
-# Breaker's create.
 DENY_POLICY="$(node -e 'const [bucket,stack,acct,cert]=process.argv.slice(1);const p=`arn:aws:iam::${acct}:policy/`;process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["iam:CreatePolicy","iam:TagPolicy","iam:GetPolicy","iam:GetPolicyVersion","iam:ListPolicyVersions","iam:ListPolicyTags","iam:ListEntitiesForPolicy","iam:DeletePolicy","iam:DeletePolicyVersion"],Resource:`${p}cdkd-rdfr-*`},{Effect:"Allow",Action:["acm:RequestCertificate","acm:DescribeCertificate","acm:GetCertificate","acm:ListCertificates","acm:ListTagsForCertificate"],Resource:"*"},{Effect:"Allow",Action:"acm:AddTagsToCertificate",Resource:"*",Condition:{StringEquals:{"aws:RequestTag/cdkd-integ":"rdfr"}}},{Effect:"Allow",Action:"acm:DeleteCertificate",Resource:"*",Condition:{StringEquals:{"aws:ResourceTag/cdkd-integ":"rdfr"}}},{Effect:"Allow",Action:["ssm:GetParameter","ssm:GetParameters"],Resource:`arn:aws:ssm:*:${acct}:parameter/cdk-bootstrap/*`},{Effect:"Allow",Action:["kms:Decrypt","kms:GenerateDataKey"],Resource:`arn:aws:kms:*:${acct}:key/*`,Condition:{StringLike:{"kms:ViaService":"s3.*.amazonaws.com"}}},{Effect:"Allow",Action:["cloudformation:Describe*","cloudformation:List*","iam:ListPolicies","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:"acm:DeleteCertificate",Resource:cert},{Effect:"Deny",Action:"iam:CreatePolicy",Resource:`${p}cdkd-rdfr-breaker`},{Effect:"Deny",Action:["iam:PassRole","sts:AssumeRole"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}" "${ACCOUNT_ID}" "${CERT_OLD}")"
 make_deny_role "${DENY_POLICY}"
-# The explicit deny must bind first: the deferred delete is never sent, and a
-# regression that sent it before the cleanup phase must meet the refusal (a
-# named failure below) rather than delete the old certificate.
+# Wait for the EXPLICIT deny to bind, so neither this probe nor an early delete can remove the old
+# certificate.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws acm delete-certificate --certificate-arn "${CERT_OLD}" 2>&1)"; then
@@ -772,12 +623,6 @@ if [ "${DEPLOY_RC}" -eq 0 ]; then
   exit 1
 fi
 DEPLOY_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG_DIR}/deploy-cert.log" | tr '\n' ' ' | tr -s ' ')"
-# The premise: the ENGINE replaced the certificate on its ValidationMethod
-# (go-to-k/cdkd#6515) and deferred the old one's delete to the cleanup phase
-# (go-to-k/cdkd#6374). Sentinels: the ACM provider's own in-update replacement
-# ("Failed to delete old ACM certificate", the pre-#6515 route) and an inline
-# delete the role's deny refused ("Could not delete old Cert") each name a
-# route this step must not take.
 if ! grep -qF "Replacing Cert (AWS::CertificateManager::Certificate) - immutable properties changed: ValidationMethod" <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: precondition -- the deploy did not report the engine's ValidationMethod replacement of Cert (go-to-k/cdkd#6515; output above)" >&2
   exit 1
@@ -795,9 +640,6 @@ if ! grep -qF "Failed to create IAM managed policy Breaker" <<<"${DEPLOY_FLAT}";
   echo "[verify] FAIL: precondition -- the deploy did not fail on Breaker's create (output above)" >&2
   exit 1
 fi
-# The rollback read AWS, found the old certificate whole and re-adopted it,
-# deleting the replacement. A re-create would request a new copy of the old
-# certificate (a duplicate), leaving the old one untracked.
 if ! grep -qF "the old resource of Cert (${CERT_OLD}) was not deleted yet — re-adopting it" <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: the rollback did not report re-adopting the old certificate (${CERT_OLD}) whose delete was never sent (output above)" >&2
   exit 1
@@ -806,7 +648,6 @@ if grep -qF "Rollback failed for Cert" <<<"${DEPLOY_FLAT}"; then
   echo "[verify] FAIL: the rollback of Cert failed (output above)" >&2
   exit 1
 fi
-# ACM's list is eventually consistent after the replacement's delete.
 STEP5_CERTS=""
 for _ in $(seq 1 12); do
   STEP5_CERTS="$(cert_arns)"

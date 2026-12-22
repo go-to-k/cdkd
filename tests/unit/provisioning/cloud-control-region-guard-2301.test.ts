@@ -1,26 +1,3 @@
-/**
- * Issue #2301 items 1 and 2 -- `CloudControlProvider` acted on a state
- * record's `physicalId` without confirming the record's region, everywhere
- * except the per-type S3 bucket probe issue #2283 added.
- *
- * Two facts make that dangerous, and both are why these tests use
- * `AWS::SQS::Queue` -- a type with NO identity probe and no deletion-protection
- * entry -- rather than the bucket the #2283 suite drives:
- *
- *  - The guard was type-INDEPENDENT in its absence. `assertRegionMatch` ran
- *    only inside `delete()`'s `NotFound` catch arm, so every Cloud-Control
- *    routed type was exposed, not just S3.
- *  - A wrong-region call usually never REACHES that arm. A Cloud Control
- *    `Identifier` is normally a NAME, and the same name commonly exists in the
- *    client's region as well, so the call succeeds against the wrong resource
- *    instead of erroring.
- *
- * Every case here therefore asserts a DIRECTION as well as an outcome: the
- * refusing arm must issue no AWS call, and the permitting arm must actually
- * reach `DeleteResource` / `UpdateResource`. A guard that starts refusing
- * ordinary same-region work would break every destroy and every in-place
- * update, and a one-directional fence would never see it.
- */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 const mockCloudControlSend = vi.fn();
@@ -46,11 +23,6 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-// The UPDATE path consults the type's write-only properties before building
-// its patch (issue #809), which is a `cloudformation:DescribeType` round trip.
-// Stubbed to the empty set so these tests are about the region guard --
-// and note the guard runs BEFORE it, which is what the "no Cloud Control
-// traffic" assertions on the refusing arms actually pin.
 const mockWriteOnlyLookup = vi.fn(() => Promise.resolve(new Set<string>()));
 vi.mock('../../../src/provisioning/write-only-properties.js', () => ({
   getTopLevelWriteOnlyProperties: () => mockWriteOnlyLookup(),
@@ -79,7 +51,6 @@ vi.mock('../../../src/utils/logger.js', () => ({
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 
-/** No identity probe, no deletion-protection entry -- an ordinary CC type. */
 const QUEUE = 'AWS::SQS::Queue';
 const QUEUE_ID = 'https://sqs.us-east-1.amazonaws.com/123456789012/shared-name';
 
@@ -120,9 +91,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
       /Refusing to delete Queue \(AWS::SQS::Queue\): AWS client region us-east-1 does not match stack state region us-west-2/
     );
 
-    // The load-bearing half. Before this guard the delete was ISSUED and
-    // usually SUCCEEDED -- against whatever carried that identifier in
-    // us-east-1 -- so "it threw" is not the claim; "AWS was never asked" is.
     expect(ccCallNames()).toEqual([]);
   });
 
@@ -131,9 +99,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
 
     await provider.delete('Queue', QUEUE_ID, QUEUE, undefined, { expectedRegion: 'us-east-1' });
 
-    // Asserting the DELETE was actually called, not merely that the flow
-    // completed: a guard that refuses before the delete also produces a
-    // resolved promise if the refusal is swallowed anywhere upstream.
     expect(ccCallNames()).toContain('DeleteResourceCommand');
     expect(mockWarn).not.toHaveBeenCalled();
   });
@@ -145,17 +110,10 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
       .delete('Queue', QUEUE_ID, QUEUE, undefined, { expectedRegion: 'eu-west-1' })
       .catch((e: unknown) => e);
 
-    // Deterministic by construction: no retry budget can turn a state/client
-    // region disagreement into agreement, and spending one reads to the user
-    // as flaky AWS rather than as a refusal.
     expect(isMarkedNonRetryable(error as Error)).toBe(true);
   });
 
   it('refuses BEFORE the --remove-protection EC2 termination flip, not merely before the delete', async () => {
-    // Ordering, on a production route rather than an injected one: a
-    // protection flip aimed at the wrong instance is already damage, so the
-    // region check has to precede it. `AWS::EC2::Instance` under
-    // `removeProtection` is the real mutating pre-step in `delete()`.
     const provider = new CloudControlProvider();
 
     await expect(
@@ -170,8 +128,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
   });
 
   it('refuses BEFORE the S3 bucket identity probe of issue #2283', async () => {
-    // The two guards are ordered cheapest-and-most-general first: this one
-    // costs no API call, the #2283 probe costs a `GetBucketLocation`.
     const provider = new CloudControlProvider();
 
     await expect(
@@ -184,22 +140,13 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
     expect(ccCallNames()).toEqual([]);
   });
 
-  // The THREE-WAY table for an unknown region. Each row states which of
-  // refuse / proceed it takes and why, because the guard must not reject its
-  // OWN default -- the shapes its real callers legitimately produce.
   describe('unknown-region table', () => {
     it('recorded region ABSENT (pre-v2 state record): PROCEEDS, and does not even ask the client', async () => {
-      // `destroy-runner.ts` spreads `expectedRegion` only when
-      // `state.region !== undefined`, and a `version: 1` record predates the
-      // region-scoped key layout entirely. Refusing here would break every
-      // destroy of a legacy record.
       const provider = new CloudControlProvider();
 
       await provider.delete('Queue', QUEUE_ID, QUEUE);
 
       expect(ccCallNames()).toContain('DeleteResourceCommand');
-      // Zero cost on the commonest shape: with nothing to compare against
-      // there is no reason to resolve the client's region at all.
       expect(regionResolveCalls).toBe(0);
     });
 
@@ -222,12 +169,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
     });
 
     it('recorded region present, CLIENT region unresolvable: REFUSES', async () => {
-      // The asymmetry with `confirmDeleteTargetIdentity`, which proceeds when
-      // IT cannot determine a region: there the probe asks a remote service
-      // about a globally unique name and a least-privilege role would be
-      // stranded by a refusal. Here the caller positively recorded a region,
-      // and a client that cannot say where it points cannot be shown to point
-      // at it.
       clientRegion = undefined;
       const provider = new CloudControlProvider();
 
@@ -248,10 +189,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
     });
   });
 
-  // Spelling, not identity. `canonicalizeRegion` lowercases but does not trim,
-  // so both halves are needed and both are driven here: a `--region US-EAST-1`
-  // destroy and a padded state region are CORRECT inputs, and refusing them
-  // would be the over-tightening failure rather than a stricter guard.
   it('accepts a case-different recorded region (--region US-EAST-1)', async () => {
     const provider = new CloudControlProvider();
 
@@ -272,18 +209,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
   });
 
   it('a case-different client region on the NotFound arm is still idempotent success (issue #2301 review)', async () => {
-    // The two comparisons in `delete()` -- the pre-flight and the `NotFound`
-    // arm -- have to normalise IDENTICALLY, and until they shared one helper
-    // they did not: the arm compared RAW. This case is where the disagreement
-    // showed, and no existing test made the two halves meet: the suite's
-    // case-different test drives a SUCCEEDING delete, and its NotFound tests
-    // are all exact-equal lowercase.
-    //
-    // `US-EAST-1` is reachable from a profile's `region = US-EAST-1`, which
-    // `foldRegionOption` does NOT fold (it folds `--region` / `AWS_REGION` /
-    // `AWS_DEFAULT_REGION` only). Pre-fix: the delete passed the pre-flight,
-    // came back NotFound, and was then REFUSED by the raw comparison -- the
-    // guard contradicting itself 200 lines below itself.
     clientRegion = 'US-EAST-1';
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'DeleteResourceCommand') {
@@ -302,10 +227,6 @@ describe('CloudControlProvider.delete -- unconditional state-region pre-flight (
   });
 
   it('leaves the NotFound arm on its own wording, so the existing idempotent path is unchanged', async () => {
-    // Same region on both sides -- so the pre-flight passes -- and the delete
-    // then comes back NotFound. That arm still runs its own
-    // `assertRegionMatch` in its historical `not-found` phase, and treating
-    // the absence as success is still the right answer.
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'DeleteResourceCommand') {
         const error = new Error('Resource of type AWS::SQS::Queue was not found');
@@ -338,12 +259,8 @@ describe('CloudControlProvider.update -- state-region pre-flight (issue #2301 it
       /Refusing to update Queue \(AWS::SQS::Queue\): AWS client region us-east-1 does not match stack state region us-west-2/
     );
 
-    // Nothing reached AWS -- not the `UpdateResource`, and not the
-    // `DescribeType` behind the write-only-property lookup either. The second
-    // half needs its OWN observation: that lookup goes out on the
-    // CloudFormation client, which `ccCallNames()` cannot see, so asserting it
-    // through the Cloud Control mock would have been a claim with nothing
-    // behind it.
+    // The write-only lookup uses the CloudFormation client, which `ccCallNames()` cannot see, so
+    // it needs its own assertion.
     expect(ccCallNames()).toEqual([]);
     expect(mockWriteOnlyLookup).not.toHaveBeenCalled();
   });
@@ -370,9 +287,6 @@ describe('CloudControlProvider.update -- state-region pre-flight (issue #2301 it
   });
 
   it('PROCEEDS when the caller threads no context at all -- the pre-#2301 five-argument shape', async () => {
-    // Every provider that has not been threaded, and every caller that has no
-    // trustworthy region, keeps its previous behaviour. `update()` gained the
-    // sixth parameter here; it did not gain a requirement.
     const provider = new CloudControlProvider();
 
     await provider.update('Queue', QUEUE_ID, QUEUE, DESIRED, PREVIOUS);
@@ -386,8 +300,6 @@ describe('CloudControlProvider.update -- state-region pre-flight (issue #2301 it
 
     await provider.update('Queue', QUEUE_ID, QUEUE, DESIRED, PREVIOUS, { expectedRegion: '' });
     expect(ccCallNames()).toContain('UpdateResourceCommand');
-    // Same discriminator as the delete twin: with nothing to compare against,
-    // the client's region is never even resolved.
     expect(regionResolveCalls).toBe(0);
 
     mockCloudControlSend.mockClear();
@@ -410,10 +322,6 @@ describe('CloudControlProvider.update -- state-region pre-flight (issue #2301 it
   });
 
   it('keeps the guard ahead of the no-op short-circuit, so an identical bag is refused too', async () => {
-    // `update()` returns early when the generated patch is empty. That early
-    // return is BELOW the guard, deliberately: a caller pointed at the wrong
-    // region should hear about it rather than be told "no changes" about a
-    // resource it never looked at.
     const provider = new CloudControlProvider();
 
     await expect(

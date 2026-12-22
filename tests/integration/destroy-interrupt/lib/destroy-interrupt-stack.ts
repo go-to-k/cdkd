@@ -5,39 +5,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
-/**
- * Integration fixture for the graceful-SIGINT destroy path (issue #816)
- * and the Custom-Resource replay-after-partial-failure fail-fast (issue
- * #804).
- *
- * Resource set, chosen so a destroy takes several seconds (long enough for
- * a mid-destroy SIGINT to land during deletion) AND so it exercises the CR
- * + backing-Lambda teardown order the #804 fix depends on:
- *
- *  - VPC with TWO isolated subnets (no NAT / IGW; cheap + fast to create,
- *    but VPC + subnets + the SecurityGroup + the Lambda hyperplane ENI all
- *    have to delete in order, which is what makes the destroy span several
- *    seconds rather than completing instantly).
- *  - S3 Gateway VPC endpoint so the VPC-attached Lambda can PUT to the
- *    cfn-response pre-signed S3 URL without internet egress.
- *  - A VPC-attached Lambda (`HandlerFn`) backing a `cdk.CustomResource`
- *    (`CrProbe`). On a re-run after a first interrupted destroy, the
- *    backing Lambda may already be gone — replaying the CR delete used to
- *    stall 10 minutes waiting on `GetFunction` against the deleted
- *    function (the #804 bug). On a successful CR delete, incremental
- *    destroy persistence drops its record before its Lambda's level
- *    starts, so a re-run never meets that shape; if it did, the #804
- *    pre-check now answers fast with a skip (record kept, exit 2 — issue
- *    #2115), never a 10-minute stall.
- *  - A handful of `AWS::SSM::Parameter` resources — extra independent
- *    resources that pad the delete loop so a SIGINT reliably lands while
- *    deletion is in flight, and confirm partial-destroy state preservation
- *    (some may remain after the first interrupted run, all gone after the
- *    re-run).
- *
- * Everything uses `RemovalPolicy.DESTROY` semantics by default; the stack
- * is fully destroyable with no retained resources.
- */
+/** The VPC, VPC Lambda and SSM parameters make destroy slow enough for a mid-delete SIGINT to land. */
 export class DestroyInterruptStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -52,8 +20,7 @@ export class DestroyInterruptStack extends cdk.Stack {
           cidrMask: 24,
         },
       ],
-      // Gateway endpoint is free and gives the VPC-attached Lambda a path
-      // to S3 (cfn-response pre-signed URL target) with no IGW or NAT.
+      // The S3 gateway endpoint lets the VPC Lambda PUT the cfn-response URL without IGW or NAT.
       gatewayEndpoints: {
         S3: { service: ec2.GatewayVpcEndpointAwsService.S3 },
       },
@@ -74,9 +41,6 @@ export class DestroyInterruptStack extends cdk.Stack {
       ],
     });
 
-    // Minimal cfn-response Custom Resource handler. Uses urllib (stdlib)
-    // so no Lambda Layer / extra deps are needed. PUTs SUCCESS to the
-    // pre-signed S3 ResponseURL cdkd hands it.
     const handlerCode = `
 import json
 import urllib.request
@@ -113,10 +77,6 @@ def handler(event, context):
       timeout: cdk.Duration.seconds(30),
     });
 
-    // Custom Resource backed by the VPC-attached Lambda. A destroy re-run
-    // must NOT stall waiting on a gone backing function (issue #804); after
-    // a successful CR delete it never meets one, and one that did would now
-    // skip and exit 2 by design (issue #2115).
     new cdk.CustomResource(this, 'CrProbe', {
       serviceToken: handlerFn.functionArn,
       properties: {
@@ -124,10 +84,6 @@ def handler(event, context):
       },
     });
 
-    // Several independent SSM parameters pad the delete loop so a SIGINT
-    // reliably lands while deletion is in flight, and let us assert that a
-    // first interrupted destroy preserves (not deletes) state for the
-    // not-yet-deleted resources.
     for (let i = 0; i < 4; i++) {
       new ssm.StringParameter(this, `Param${i}`, {
         stringValue: `destroy-interrupt-value-${i}`,

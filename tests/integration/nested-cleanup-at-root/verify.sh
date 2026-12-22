@@ -1,49 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd nested-stack cleanup phase: a nested child's replaced
-# resources are deleted only after the whole stack tree's deploy succeeded
-# (issue #6398).
-#
-# A nested child ran its own cleanup pass when the CHILD finished, which is
-# still inside its parent's deploy. Here child A renames a schedule group and
-# child B (deployed after A, the group name reaching it as a parameter) moves
-# its schedule into the new group. A's own cleanup deleted the old group, and
-# with it every schedule still in it, before B moved: when the parent then
-# failed, its rollback came back to an old group whose schedule was gone.
-# CloudFormation runs every nested stack's cleanup at the end of the root
-# stack's update, and so does cdkd now.
-#
-# Phases:
-#   1. Deploy group cdkd-ncar-g1 (child A) holding schedule cdkd-ncar-schedule
-#      (child B). Record the schedule's CreationDate.
-#   2. Rename the group to cdkd-ncar-g2 WITHOUT --replace. Child A replaces
-#      the group and finishes; child B's schedule then refuses its GroupName
-#      change in place, so the parent fails and rolls back. Assert, data first:
-#      the ORIGINAL schedule (same CreationDate) still exists in g1, g1
-#      exists, g2 is gone; then that no nested cleanup ran. (With --replace the
-#      schedule is replaced delete-first, whose data loss is not this issue's;
-#      its rollback re-create is go-to-k/cdkd#6423.)
-#   3. Rename again with --replace (B's schedule is replaced). Assert it succeeds,
-#      the schedule lives in g2, g1 is gone, and the root ran A's cleanup only
-#      after B's schedule moved.
-#   4. Destroy + assert the groups, the schedule, the target queue and every
-#      cdkd state record (parent and children) are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -64,22 +22,17 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdNestedCleanupAtRootExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The children's records live at cdkd/<parent>~<child logical id>/<region>/.
 CHILD_PREFIX="cdkd/${STACK}~"
 G1="cdkd-ncar-g1"
 G2="cdkd-ncar-g2"
 SCHEDULE="cdkd-ncar-schedule"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -132,17 +85,14 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# The schedule's CreationDate in group $1: a re-created schedule has a new one.
 schedule_created_in() {
   aws scheduler get-schedule --name "${SCHEDULE}" --group-name "$1" --region "${REGION}" \
     --query 'CreationDate' --output text
 }
-# The key of child B's state record (its logical id carries a CDK hash).
 child_b_state_key() {
   aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${CHILD_PREFIX}ChildB" \
     --query "Contents[?ends_with(Key, '/${REGION}/state.json')].Key | [0]" --output text
 }
-# The queue URL child B's record holds for its schedule target.
 child_b_queue_url() {
   local key
   key="$(child_b_state_key)" || return 1
@@ -154,7 +104,6 @@ child_b_queue_url() {
     });'
 }
 
-# --- Phase 1: base ------------------------------------------------------
 echo "==> Phase 1: deploy group ${G1} (child A) and schedule ${SCHEDULE} (child B)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -165,7 +114,6 @@ if [ -z "${CREATED_P1}" ] || [ "${CREATED_P1}" = "None" ]; then
 fi
 echo "    schedule is in ${G1} (created ${CREATED_P1})"
 
-# --- Phase 2: rename + a failing parent resource -> fails, rolls back ----
 echo "==> Phase 2: rename the group without --replace (child B refuses, the parent rolls back)"
 P2_LOG="$(mktemp -t cdkd-ncar-p2.XXXXXX)"
 set +e
@@ -180,8 +128,6 @@ if [ "${P2_RC}" -eq 0 ]; then
   echo "FAIL: Phase 2 deploy succeeded, but child B's schedule should have refused its GroupName change" >&2
   exit 1
 fi
-# Sentinels: the run replaced the group in child A and then failed on child
-# B's schedule, after A had finished, or this phase tests nothing.
 if ! grep -qE 'Replacing Group[0-9A-F]+ \(AWS::Scheduler::ScheduleGroup\)' <<<"${P2_PLAIN}"; then
   echo "FAIL: Phase 2 never replaced the group; the deferred delete was not exercised" >&2
   exit 1
@@ -191,7 +137,6 @@ if ! grep -qF 'GroupName addresses the schedule' <<<"${P2_PLAIN}"; then
   exit 1
 fi
 
-# Data safety first: the ORIGINAL schedule survived, in the old group.
 if gone_probe aws scheduler get-schedule-group --name "${G1}" --region "${REGION}"; then
   echo "FAIL: group ${G1} is gone after the rollback" >&2
   exit 1
@@ -208,7 +153,6 @@ fi
 echo "    the original schedule survived in ${G1}"
 assert_gone "group ${G2} left behind by the rollback" aws scheduler get-schedule-group --name "${G2}" --region "${REGION}"
 echo "    ${G2} removed by the rollback"
-# Then the wording: no nested cleanup ran on the failed deploy.
 if grep -qF 'Deleting the replaced resources of nested stack' <<<"${P2_PLAIN}"; then
   echo "FAIL: a nested stack's cleanup ran although the root deploy failed" >&2
   exit 1
@@ -219,7 +163,6 @@ if ! grep -qF 'is deleted after the rest of the deploy succeeds' <<<"${P2_PLAIN}
 fi
 rm -f "${P2_LOG}"
 
-# --- Phase 3: rename, no failing resource --------------------------------
 echo "==> Phase 3: rename the group with --replace (succeeds)"
 P3_LOG="$(mktemp -t cdkd-ncar-p3.XXXXXX)"
 set +e
@@ -241,10 +184,7 @@ if [ -z "${CREATED_P3}" ] || [ "${CREATED_P3}" = "None" ]; then
 fi
 assert_gone "old group ${G1} still exists after the replacement" aws scheduler get-schedule-group --name "${G1}" --region "${REGION}"
 echo "    schedule moved to ${G2}; ${G1} deleted"
-# Ordering: the root ran the nested cleanup after child B's schedule moved.
-# Sentinel: both lines must be present, or the order check reads nothing.
 SCHEDULE_LINE="$(grep -nE 'Schedule[0-9A-F]+ \(AWS::Scheduler::Schedule\) (was )?replaced|replacing \(DELETE → CREATE\)' <<<"${P3_PLAIN}" | grep -F 'Schedule' | tail -n 1 | cut -d: -f1 || true)"
-# Child A's stack is `<parent>~ChildANestedStack...` (its logical id carries a CDK hash).
 CLEANUP_LINE="$(grep -nF "Deleting the replaced resources of nested stack ${STACK}~ChildA" <<<"${P3_PLAIN}" | head -n 1 | cut -d: -f1 || true)"
 if [ -z "${SCHEDULE_LINE}" ]; then
   echo "FAIL: Phase 3 never replaced child B's schedule" >&2
@@ -262,7 +202,6 @@ echo "    the old group was deleted at the root's cleanup, after the schedule mo
 QUEUE_URL="$(child_b_queue_url)"
 rm -f "${P3_LOG}"
 
-# --- Phase 4: destroy ----------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

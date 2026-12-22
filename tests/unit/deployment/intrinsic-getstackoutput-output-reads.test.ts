@@ -1,13 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Tests for `Fn::GetStackOutput` recording the resolution into the
- * `recordedOutputReads` bag (schema v8, issue #668). Sibling of the
- * cross-account RoleArn tests; both share a stub state backend but
- * this file is specifically about the consumer-side state.outputReads
- * pipeline.
- */
-
 vi.mock('../../../src/utils/logger.js', () => {
   const childLogger = {
     debug: vi.fn(),
@@ -29,12 +21,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
 });
 
-// Mock CloudFormation client (issue #1697 cross-stack fallback): a
-// cdkd-state MISS now falls back to DescribeStacks, so the failed-resolution
-// tests below would otherwise construct a REAL CloudFormationClient and
-// attempt a live network call from a unit test. Default: the stack does not
-// exist (the typed ValidationError miss), preserving each test's pre-#1697
-// outcome hermetically.
+// A state miss falls back to DescribeStacks; unmocked, this builds a real client and calls AWS.
 const cfnMockSend = vi.hoisted(() =>
   vi.fn(async () => {
     throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
@@ -48,24 +35,8 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   };
 });
 
-// Mock STS (issue #2081): the cross-account (RoleArn) test below routes through
-// `assumeCrossAccountRole` in `src/utils/role-arn.ts`, which builds its OWN
-// `new STSClient({})` — a client no `src/utils/aws-clients.js` mock can reach.
-// Without this the test issued a REAL `sts:AssumeRole` against whatever account
-// the runner is authenticated to.
-//
-// The call is mocked to FAIL, and that is what the test is written around: its
-// own comment says "the STS mock is absent so the cross-account resolution will
-// fail", and what it pins is that `recordedOutputReads` stays empty even on the
-// cross-account ATTEMPT. Making AssumeRole succeed would need a whole fake
-// ephemeral-bucket state backend behind it and would turn this into a different
-// test — the recording site is guarded by `if (!roleArn)`, so the failing attempt
-// exercises exactly the branch under test.
-//
-// The rejection carries the shape the SDK produces for a trust-policy denial
-// (`name` + `$metadata.httpStatusCode`), which is what `assumeCrossAccountRole`
-// re-wraps into its trust-policy hint and what any downstream error classifier
-// inspects.
+// `assumeCrossAccountRole` builds its own STSClient, out of reach of the aws-clients mock;
+// unmocked it calls AWS.
 const stsMockSend = vi.hoisted(() =>
   vi.fn(async () => {
     throw Object.assign(
@@ -170,20 +141,14 @@ describe('Fn::GetStackOutput records into context.recordedOutputReads (#668)', (
     expect(recorded).toHaveLength(1);
   });
 
-  // Issue #2209: `region` is the RAW resolver region when the template names no
-  // `Region`, and the folded template value when it does, so one producer
-  // reached both ways arrives in two spellings. Both orders, since the first
-  // spelling is the one the bag keeps.
   it.each([
     ['Region-less first', [undefined, 'us-east-1'], 'US-EAST-1'],
     ['named Region first', ['us-east-1', undefined], 'us-east-1'],
   ] as const)(
     'one producer read with and without a Region dedups across spellings (%s, #2209)',
     async (_label, regions, keptSpelling) => {
-      // Seeded under BOTH spellings on purpose. They are two S3 keys, and each
-      // read takes one: the Region-less read the RAW resolver region, the named
-      // one the folded value. With one key seeded, the other read misses and
-      // throws before it records anything, so the dedup is never reached.
+      // Seed both spellings: they are two S3 keys, and a missing one throws before the dedup is
+      // reached.
       const state = producerState('Producer', 'us-east-1', { BucketArn: 'arn' });
       const backend = mockBackend(
         new Map([
@@ -251,7 +216,7 @@ describe('Fn::GetStackOutput records into context.recordedOutputReads (#668)', (
       ])
     );
     const recorded: StateOutputReadEntry[] = [];
-    const resolver = new IntrinsicFunctionResolver('us-east-1'); // consumer is us-east-1
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
     await resolver.resolve(
       { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Arn', Region: 'us-west-2' } },
       buildContext({ stateBackend: backend, recordedOutputReads: recorded })
@@ -266,17 +231,15 @@ describe('Fn::GetStackOutput records into context.recordedOutputReads (#668)', (
       ])
     );
     const resolver = new IntrinsicFunctionResolver('us-east-1');
-    // No recordedOutputReads field on the context.
     const value = await resolver.resolve(
       { 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Arn' } },
       buildContext({ stateBackend: backend })
     );
     expect(value).toBe('a');
-    // No throw, no side effect — the absence of the bag is treated as opt-out.
   });
 
   it('a failed resolution does NOT push an entry (no entry on missing stack)', async () => {
-    const backend = mockBackend(new Map()); // empty — every read returns null
+    const backend = mockBackend(new Map());
     const recorded: StateOutputReadEntry[] = [];
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await expect(
@@ -289,25 +252,8 @@ describe('Fn::GetStackOutput records into context.recordedOutputReads (#668)', (
   });
 
   it('a cross-account (RoleArn) resolution does NOT push an entry — v8 scope-out for cross-account', async () => {
-    // The cross-account branch goes through a separate state backend
-    // (assume-role + ephemeral bucket). v8 intentionally does NOT
-    // record into recordedOutputReads on this path because a
-    // sourceAccountId field would be needed for unambiguous match
-    // keys, deferred to a future bump. This test pins the contract.
-    //
-    // The test stubs the cross-account state lookup by mocking the
-    // resolver's same-account backend lookup to throw if it ever
-    // gets called — that proves we took the cross-account branch
-    // (which then fails on the STS hop, but the assertion is about
-    // recording, not resolution success).
     const recorded: StateOutputReadEntry[] = [];
     const resolver = new IntrinsicFunctionResolver('us-east-1');
-    // No stateBackend means the same-account path can't run; the
-    // RoleArn arg routes through the cross-account branch which
-    // performs its own STS+S3 work. The STS mock is absent so the
-    // cross-account resolution will fail — but the assertion that
-    // matters is that `recorded` stays empty even on the
-    // cross-account *attempt*.
     await expect(
       resolver.resolve(
         {
@@ -320,17 +266,6 @@ describe('Fn::GetStackOutput records into context.recordedOutputReads (#668)', (
         buildContext({ recordedOutputReads: recorded })
       )
     ).rejects.toThrow(/AssumeRole into arn:aws:iam::111122223333:role\/cdkd-state-reader failed/);
-    // A BARE `rejects.toThrow()` here was satisfied by anything at all — including
-    // the fence's own refusal back when this file issued a real `sts:AssumeRole`,
-    // and including a `TypeError` from a future refactor. The STS mock above is
-    // what makes the matcher pinnable: with the call isolated, the rejection is
-    // deterministically `assumeCrossAccountRole`'s trust-policy wrapper from
-    // `src/utils/role-arn.ts`, so pin it. That is the same defect this whole
-    // change is about (issue #2081).
-    //
-    // Whether the cross-account branch succeeded or failed, the
-    // recording site is guarded by `if (!roleArn)` and must NOT
-    // have pushed.
     expect(recorded).toEqual([]);
   });
 

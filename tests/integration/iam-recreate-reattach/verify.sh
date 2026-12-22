@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a same-name IAM role and group re-create attach back what IAM
-# detached before deleting them (issue #4461).
-#
-# Phases: deploy a fixed-name role, group and user, a managed policy attached
-# to all three, an instance profile holding the role, a user in the group
-# (its `Groups`), a second one added by a `UserToGroupAddition`, and inline
-# policies on the group and the user -> premise: the template diffs to no
-# changes -> THE ARM: `--recreate-via-cc-api` the role, the group and the user;
-# premises: each keeps its name and gets a new id (it really was re-created)
-# -> every attachment is back, and the template diffs to no changes again ->
-# destroy + gone-probes.
-#
-# Before the fix the managed policy, the instance profile and the user diffed
-# NO_CHANGE (their references resolve to the same names), so the re-created
-# role ran without the Deny guardrail and outside its profile, and the group
-# without its policy and member, while state recorded all of them.
-#
-# go-to-k/cdkd#8667 arm (Phase 3a): the role and the group, now recorded
-# cc-api, re-created on the SDK provider (--recreate-via-sdk-provider; a
-# second --recreate-via-cc-api of a cc-api record is refused as a no-op).
-# Their delete-first is the old record's Cloud Control delete, whose
-# handler holds no iam:RemoveRoleFromInstanceProfile / iam:RemoveUserFromGroup:
-# it failed DeleteConflict on the stack's own profile and members, where the
-# SDK delete removes them first. Now that delete goes to the SDK provider.
-#
-# go-to-k/cdkd#7632 arm (Phase 3b): `--recreate-via-sdk-provider` of the
-# profile onto a role re-made out of band is refused BEFORE the old profile is
-# deleted (the create's role compare reads AWS, so it is awaited through
-# `refuseCreateAfterReads`); the old profile and its record stay.
-#
-# go-to-k/cdkd#6769 arm (Phase 1 / 1c): the UserToGroupAddition reads back, so
-# the stack drifts clean with exit 0 and no drift-unknown row; a user removed
-# from the group out of band is drift on its `Users` (exit 1); put back with
-# `drift --revert` (identities unchanged), drift is clean again.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 . ../revert-identity.sh
 REVERT_WORK=""
@@ -92,7 +47,6 @@ state_json() {
   printf '%s\n' "${json}"
 }
 
-# Each a strict capture: a probe failure aborts rather than reading as absent.
 role_policies() { aws iam list-attached-role-policies --role-name "${ROLE}" --query "length(AttachedPolicies[?PolicyName=='${MANAGED}'])" --output text; }
 group_policies() { aws iam list-attached-group-policies --group-name "${GROUP}" --query "length(AttachedPolicies[?PolicyName=='${MANAGED}'])" --output text; }
 profile_roles() { aws iam get-instance-profile --instance-profile-name "${PROFILE}" --query "length(InstanceProfile.Roles[?RoleName=='${ROLE}'])" --output text; }
@@ -114,11 +68,8 @@ assert_attached() { # usage: assert_attached <phase>
   done
 }
 
-# go-to-k/cdkd#6609: the baseline captured right after cdkd's own write must
-# hold the member the deploy just wrote. `cdkd drift` alone cannot see a stale
-# baseline while the live member is the declared one (the drift heal rule
-# skips the key then), so this reads the record itself: its observed member
-# must be exactly what AWS holds now, key order aside.
+# Read the record itself: `cdkd drift` cannot see a stale baseline while the live member equals
+# the declared one.
 assert_observed_member() { # usage: assert_observed_member <logical-id> <jq path into observedProperties> <live JSON> <label>
   local recorded live
   recorded=$(state_json | jq -cS --arg l "$1" \
@@ -148,7 +99,6 @@ assert_iam_baselines() { # usage: assert_iam_baselines <phase>
     --query 'sort(InstanceProfile.Roles[].RoleName)' --output json)" "$1"
   assert_observed_member Member '.Groups | sort' "$(aws iam list-groups-for-user --user-name "${USER_NAME}" \
     --query 'sort(Groups[].GroupName)' --output json)" "$1"
-  # go-to-k/cdkd#6769: the membership's baseline is the users AWS lists in the group.
   assert_observed_member Membership '.Users' "$(aws iam get-group --group-name "${GROUP}" \
     --query "Users[?UserName=='${ADDED}'].UserName" --output json)" "$1"
   assert_observed_member FixedRole .AssumeRolePolicyDocument "$(aws iam get-role --role-name "${ROLE}" \
@@ -159,7 +109,6 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # A sweep scoped to this fixture's fixed names only.
   local arn=""
   [ -n "${POLICY_ARN:-}" ] && arn="${POLICY_ARN}"
   aws iam remove-role-from-instance-profile --instance-profile-name "${PROFILE}" --role-name "${ROLE}" >/dev/null 2>&1
@@ -200,8 +149,6 @@ trap '(exit 143); cleanup; exit 143' TERM
 command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 [ -n "${ACCOUNT}" ] || { echo "FAIL: no account id" >&2; exit 1; }
-# Built, not listed: `list-policies` pages, and `--output text` applies a
-# `--query` per page.
 POLICY_ARN="arn:aws:iam::${ACCOUNT}:policy/${MANAGED}"
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
@@ -220,9 +167,6 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region
 assert_attached "phase 1"
 assert_iam_baselines "phase 1"
 
-# go-to-k/cdkd#6609: `cdkd drift --revert` acts on what the capture recorded,
-# so an out-of-band change of a member must report, revert to the template in
-# place (same physical id, no delete / create), and leave drift clean.
 revert_drift_json() { # usage: revert_drift_json [env args...] -- prints `cdkd drift --json`; exit 0..2 is a report
   local out rc=0
   out=$(env "$@" node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json) || rc=$?
@@ -244,9 +188,6 @@ assert_member_drifted() { # usage: assert_member_drifted <drift JSON> <type> <me
   }
   echo "    OK: cdkd drift reports the out-of-band $2 $3 after $4 (#6609)"
 }
-# Clean: exit 0 and every row compared. `Membership`
-# (AWS::IAM::UserToGroupAddition) reads back since go-to-k/cdkd#6769, so no
-# row is drift unknown; before, it was, and the run exited 2 (#6696).
 assert_drift_clean() { # usage: assert_drift_clean <label> [env args...]
   local rc=0 label="$1" out
   shift
@@ -267,7 +208,6 @@ assert_same() { # usage: assert_same <label> <before> <after>
   echo "    OK: $1 unchanged across the revert ($2)"
 }
 
-# go-to-k/cdkd#6769: the fresh deploy drifts clean with Membership compared.
 assert_drift_clean "the phase 1 deploy"
 
 echo "==> Phase 1b: a role removed from the instance profile out of band is reverted in place (#6609)"
@@ -276,8 +216,6 @@ PROFILE_PID_BEFORE="$(state_json | jq -r '.resources.Profile.physicalId')"
 aws iam remove-role-from-instance-profile --instance-profile-name "${PROFILE}" --role-name "${ROLE}"
 DRIFT_1B="$(revert_drift_json)" || exit 1
 assert_member_drifted "${DRIFT_1B}" AWS::IAM::InstanceProfile Roles "an out-of-band remove-role-from-instance-profile"
-# go-to-k/cdkd#6639: the helpers run right after the revert returns, before any
-# assertion on its result; the revert's rc is captured, not acted on, first.
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-1b-before" "${STACK}" Profile || exit 1
 REVERT_RC=0
 run_revert 2>&1 | tee "${REVERT_WORK}/revert-1b.log" || REVERT_RC=$?
@@ -294,8 +232,7 @@ R0=$(role_id); G0=$(group_id); U0=$(user_id)
 echo "    OK: role ${ROLE}, group ${GROUP} and user ${RUSER} with every attachment"
 
 echo "==> Phase 1c: a user removed from the group out of band is drift on the UserToGroupAddition (#6769)"
-# IAM reads lag its writes: wait until the user's own group list (what the
-# reader asks) shows the change, then a few seconds more, before each drift.
+# IAM reads lag writes: wait for the change to show, then a few seconds more, before each drift.
 wait_added_in_group() { # usage: wait_added_in_group <0|1>
   local i n
   for i in $(seq 1 12); do
@@ -319,10 +256,8 @@ if grep -qE '^ +\? ' <<<"${DRIFT_1C}"; then
   echo "FAIL: cdkd drift reported a drift-unknown row after the out-of-band removal (#6769)" >&2; exit 1
 fi
 echo "    OK: cdkd drift reports Membership's Users after the out-of-band removal"
-# `drift --revert` puts the user back IN PLACE (AddUserToGroup), keeping the
-# group and the user (go-to-k/cdkd#6638, #6769). Membership itself is not
-# snapshot: its probe needs every recorded user in the group, which is the
-# drift being reverted; it is re-checked after.
+# Membership is not snapshotted: its probe needs every recorded user in the group, which is the
+# drift being reverted.
 revert_identity_snapshot "${REVERT_WORK}/revert-ids-1c-before" "${STACK}" "${GROUP_ID}" Added || exit 1
 REVERT_RC=0
 run_revert 2>&1 | tee "${REVERT_WORK}/revert-1c.log" || REVERT_RC=$?
@@ -355,8 +290,6 @@ OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --
   exit 1
 }
 printf '%s\n' "${OUT}"
-# PREMISE: both really were deleted and re-created (a new unique id under the
-# same name), so IAM really detached everything from them.
 R1=$(role_id); G1=$(group_id)
 [ -n "${R1}" ] && [ "${R1}" != "${R0}" ] || { echo "FAIL: premise: the role was not re-created (RoleId ${R0} -> ${R1:-<none>})" >&2; exit 1; }
 [ -n "${G1}" ] && [ "${G1}" != "${G0}" ] || { echo "FAIL: premise: the group was not re-created (GroupId ${G0} -> ${G1:-<none>})" >&2; exit 1; }
@@ -367,7 +300,6 @@ for key in "${ROLE_ID}" "${GROUP_ID}" "${RUSER_ID}"; do
   [ "${LAYER}" = "cc-api" ] || { echo "FAIL: ${key} is recorded on ${LAYER} after the recreate, expected cc-api" >&2; exit 1; }
 done
 assert_attached "phase 3"
-# The records agree with AWS again: nothing left for a later deploy to do.
 set +e
 AFTER_OUT=$(node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)
 AFTER_RC=$?
@@ -378,11 +310,8 @@ set -e
   exit 1
 }
 echo "    OK: role, group and user re-created; every attachment is back"
-# go-to-k/cdkd#6609: the re-attach rewrote the attachments right after the
-# re-create, so their baselines must be the live values too.
 assert_iam_baselines "phase 3 (re-create and re-attach)"
 
-# --- Phase 3a: the same re-create with the role and the group on Cloud Control (go-to-k/cdkd#8667)
 echo "==> Phase 3a: recreate the cc-api role and group on the SDK provider; their Cloud Control delete removes their own holders first (#8667)"
 for key in "${ROLE_ID}" "${GROUP_ID}"; do
   LAYER=$(state_json | jq -r --arg k "${key}" '.resources[$k].provisionedBy')
@@ -404,15 +333,6 @@ for key in "${ROLE_ID}" "${GROUP_ID}"; do
 done
 echo "    OK: the cc-api role and group re-created; every attachment is back"
 
-# --- Phase 3b: a re-create refused after a read keeps the old profile (go-to-k/cdkd#7632)
-# `--recreate-via-sdk-provider` deletes the recorded profile, then calls the
-# SDK provider's create, which compares the profile's in-stack role with its
-# recorded RoleId (#6722) and refuses a stranger under the name. That compare
-# needs an AWS read, so before #7632 it ran only inside create(), after the
-# delete: the deploy refused and the profile was gone. Now the arm awaits the
-# provider's `refuseCreateAfterReads` before the delete. The seed puts the
-# profile on Cloud Control (the flag acts on a cc-api record) while its role
-# is still the stack's; the stranger is the role re-made out of band.
 echo "==> Phase 3b: a re-create refused after a read keeps the old profile (#7632)"
 PROFILE_LID=$(jq -r '.Resources | to_entries[] | select(.value.Type == "AWS::IAM::InstanceProfile") | .key' "${TEMPLATE}" | head -1)
 [ -n "${PROFILE_LID}" ] || { echo "FAIL: no instance profile logical id in ${TEMPLATE}" >&2; exit 1; }
@@ -424,14 +344,11 @@ SEED_OUT=$(node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET
 }
 [ "$(state_json | jq -r --arg k "${PROFILE_LID}" '.resources[$k].provisionedBy')" = "cc-api" ] ||
   { echo "FAIL: #7632 premise: ${PROFILE_LID} is not recorded on cc-api after the seed" >&2; exit 1; }
-# The compare reads the role only when its record carries a RoleId.
 RECORDED_ROLE_ID=$(state_json | jq -r --arg k "${ROLE_ID}" '.resources[$k].attributes.RoleId // ""')
 [ -n "${RECORDED_ROLE_ID}" ] ||
   { echo "FAIL: #7632 premise: ${ROLE_ID}'s record carries no RoleId, so no compare would run" >&2; exit 1; }
 IP_BEFORE=$(aws iam get-instance-profile --instance-profile-name "${PROFILE}" \
   --query InstanceProfile.InstanceProfileId --output text)
-# The stranger: the role deleted and re-created under its name out of band
-# (its only attachments are the profile and the managed policy).
 aws iam remove-role-from-instance-profile --instance-profile-name "${PROFILE}" --role-name "${ROLE}"
 aws iam detach-role-policy --role-name "${ROLE}" --policy-arn "${POLICY_ARN}"
 aws iam delete-role --role-name "${ROLE}"
@@ -440,7 +357,6 @@ aws iam create-role --role-name "${ROLE}" --assume-role-policy-document \
 STRANGER_ID=$(role_id)
 [ -n "${STRANGER_ID}" ] && [ "${STRANGER_ID}" != "${RECORDED_ROLE_ID}" ] ||
   { echo "FAIL: #7632 premise: the out-of-band role kept the recorded RoleId (${RECORDED_ROLE_ID})" >&2; exit 1; }
-# THE ARM.
 REFUSED_LOG="$(mktemp)"
 if node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --recreate-via-sdk-provider "${PROFILE_LID}" --yes >"${REFUSED_LOG}" 2>&1; then
@@ -451,7 +367,6 @@ fi
 grep -qF "IAM role ${ROLE_ID} (its RoleId differs)" "${REFUSED_LOG}" ||
   { tail -30 "${REFUSED_LOG}" >&2; echo "FAIL: #7632: the failed deploy does not name the stranger role's refusal" >&2; exit 1; }
 rm -f "${REFUSED_LOG}"
-# The discriminator: before #7632 the profile was deleted before the refusal.
 IP_AFTER=$(aws iam get-instance-profile --instance-profile-name "${PROFILE}" \
   --query InstanceProfile.InstanceProfileId --output text 2>&1) ||
   { echo "FAIL: #7632: the refused re-create deleted the old profile ${PROFILE}: ${IP_AFTER}" >&2; exit 1; }
@@ -460,8 +375,6 @@ IP_AFTER=$(aws iam get-instance-profile --instance-profile-name "${PROFILE}" \
 [ "$(state_json | jq -r --arg k "${PROFILE_LID}" '.resources[$k].physicalId + " " + .resources[$k].provisionedBy')" = "${PROFILE} cc-api" ] ||
   { echo "FAIL: #7632: the profile's record moved after the refused re-create" >&2; exit 1; }
 echo "    OK: the refused re-create kept ${PROFILE} (${IP_BEFORE}) and its record"
-# The stranger is not the stack's: removed out of band, so the destroy below
-# meets the role gone (its record's delete reads NotFound).
 aws iam delete-role --role-name "${ROLE}"
 
 echo "==> Phase 4: Destroy + gone-probes"

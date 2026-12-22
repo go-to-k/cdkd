@@ -1,17 +1,3 @@
-/**
- * refresh-unit-timings — rewrite `tests/unit-timings.json`, the per-file weights
- * `tests/balanced-sequencer.ts` splits `--shard` by.
- *
- * Input is the vitest JSON reports the CI `unit-tests` shards upload as
- * `unit-timings-<shard>` artifacts:
- *
- *   node scripts/refresh-unit-timings.ts            # latest successful CI run on main
- *   node scripts/refresh-unit-timings.ts <run-id>   # that run
- *   node scripts/refresh-unit-timings.ts <dir>      # reports already on disk
- *
- * The decision half ({@link timingsFromReports}) is pure and exported; the
- * `gh` half only downloads.
- */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -24,13 +10,6 @@ interface VitestJsonReport {
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const OUTPUT = join(REPO_ROOT, 'tests', 'unit-timings.json');
 
-/**
- * Per-file milliseconds keyed by the path relative to the checkout. The reports
- * carry absolute paths from whichever machine ran them, so the root is read off
- * the first file the checkout still has: the longest tail of its path that
- * `fileExists` (relative to the local checkout) confirms. A file outside that root is refused, not
- * re-keyed.
- */
 export function timingsFromReports(
   reports: readonly VitestJsonReport[],
   fileExists: (relativePath: string) => boolean
@@ -38,8 +17,6 @@ export function timingsFromReports(
   const results = reports.flatMap((r) => r.testResults);
   if (results.length === 0) throw new Error('no test results in the reports');
   const names = results.map((r) => r.name.split('\\').join('/'));
-  // The first file the checkout still has anchors the root: a file deleted
-  // since the run cannot.
   let root: string | undefined;
   for (const name of names) {
     const segments = name.split('/');
@@ -55,7 +32,6 @@ export function timingsFromReports(
   const timings: Record<string, number> = {};
   results.forEach((r, i) => {
     const ms = r.endTime - r.startTime;
-    // A file that never started (a run cancelled mid-shard) carries no time.
     if (Number.isFinite(ms)) timings[names[i]!.slice(root.length)] = Math.max(1, Math.round(ms));
   });
   return Object.fromEntries(Object.entries(timings).sort(([a], [b]) => (a < b ? -1 : 1)));

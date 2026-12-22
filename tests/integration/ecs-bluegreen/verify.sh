@@ -1,37 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd ECS blue/green LoadBalancers[].AdvancedConfiguration integ
-# (issue #1480, follow-up to the #1473 silent-drop fix).
-#
-# The #1473 fix forwards `LoadBalancers[].AdvancedConfiguration`
-# (AlternateTargetGroupArn / ProductionListenerRule / TestListenerRule /
-# RoleArn) onto CreateService / UpdateService, pinned by unit tests asserting
-# the exact SDK input. This fixture proves the block reaches REAL AWS: deploy
-# an ECS service wired for the built-in blue/green strategy (ALB + two target
-# groups + production/test listener rules + ECS infrastructure role), read the
-# service back via `describe-services`, and assert every AdvancedConfiguration
-# member landed. Then destroy and assert 0 orphans — the ALB / TG /
-# listener-rule teardown order is part of what this run exercises.
-#
-# Cost: desiredCount 0 — no task ever launches; the internal ALB idles for
-# the few minutes of the run.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdEcsBluegreenExample"
@@ -60,9 +30,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 CLUSTER_NAME="cdkd-ecs-bluegreen-test"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -72,11 +39,8 @@ cleanup() {
       node "${LOCAL_DIST}" state destroy "${STACK}" --region "${REGION}" \
         --state-bucket "${STATE_BUCKET:-}" --yes >/dev/null 2>&1
     fi
-    # Out-of-band sweep of the fixed-name ECS pieces so a crashed run cannot
-    # poison the next one even if state destroy failed. Deliberately does NOT
-    # remove state.json: when state destroy fails, that file is the only
-    # ledger of what leaked (VPC/ALB etc.), and the pre-run cleanup below
-    # retries it on the next invocation. Only the transient lock is dropped.
+    # Keep state.json: if state destroy fails, it is the only record of leaks and the next pre-run
+    # cleanup retries it.
     for SVC_ARN in $(aws ecs list-services --cluster "${CLUSTER_NAME}" --region "${REGION}" \
         --query 'serviceArns[]' --output text 2>/dev/null); do
       aws ecs delete-service --cluster "${CLUSTER_NAME}" --service "${SVC_ARN}" \
@@ -111,13 +75,10 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy ---------------------------------------------------
 echo "==> Phase 1: deploy ECS blue/green service (ALB + 2 TGs + rules + infra role)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# Read the deploy-time identities from cdkd state outputs so the assertions
-# compare against the EXACT resources this run created (never a name guess).
 state_output() { # $1 = output key -> value
   local out
   out="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | node -e "
@@ -142,7 +103,6 @@ if [ "${DEPLOYED_CLUSTER_NAME}" != "${CLUSTER_NAME}" ]; then
 fi
 echo "    service: ${SERVICE_NAME}"
 
-# --- The #1480 assertion: AdvancedConfiguration reached AWS -------------
 SVC_JSON="$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" \
   --region "${REGION}" --query 'services[0]' --output json)"
 read_svc() { # $1 = node -e JSON path expression over the service object
@@ -180,9 +140,6 @@ if [ "${ADV_ROLE}" != "${INFRA_ROLE_ARN}" ]; then
 fi
 echo "    OK: all four AdvancedConfiguration members reached AWS (alternate TG + prod/test rules + role)"
 
-# --- go-to-k/cdkd#7878: a JSON-string HookDetails reached AWS as the object --
-# The template spells it '{"mode":"strict","n":1}'; CloudFormation sends the
-# parsed object, and cdkd used to send the string verbatim.
 HOOK_DETAILS="$(printf '%s' "${SVC_JSON}" | node -e "
   let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     const h=JSON.parse(d).deploymentConfiguration?.lifecycleHooks?.[0]?.hookDetails;
@@ -193,7 +150,6 @@ if [ "${HOOK_DETAILS}" != 'object {"mode":"strict","n":1}' ]; then
   exit 1
 fi
 echo "    OK: #7878 the JSON-string HookDetails reached AWS as an object"
-# ...and drift compares the template's string against AWS's object by content.
 DRIFT_REPORT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || true
 HOOK_DRIFT="$(printf '%s' "${DRIFT_REPORT}" | jq -r --arg stack "${STACK}" '
   [.[] | select(.stack == $stack)] as $r |
@@ -208,11 +164,6 @@ if [ "${HOOK_DRIFT}" != "0" ]; then
 fi
 echo "    OK: #7878 cdkd drift does not report the HookDetails spelling as drift"
 
-# --- go-to-k/cdkd#7538: a removed LoadBalancers / ServiceRegistries is kept ---
-# CloudFormation keeps both attached when a template removes them (real A/B);
-# cdkd sent `[]` and detached. Detaching stays only where the referent leaves
-# the stack: in the same deploy (the update sends the list without it) or a
-# later one (the target group / Cloud Map delete detaches the service first).
 KEEP_SVC="$(state_output KeepSvcName7538)"
 KEEP_TG="$(state_output KeepTgArn7538)"
 KEEP_SD="$(state_output KeepSdId7538)"
@@ -235,7 +186,6 @@ expect_refs() { # $1 = service name, $2 = expected svc_refs, $3 = failure text
     exit 1
   fi
 }
-# Non-vacuity: phase 1 attached both services.
 expect_refs "${KEEP_SVC}" "${KEEP_TG} ${KEEP_SD}" "phase 1 KeepSvc7538 is not attached"
 expect_refs "${DETACH_SVC}" "${DETACH_TG} ${DETACH_SD}" "phase 1 DetachSvc7538 is not attached"
 
@@ -243,9 +193,6 @@ echo "==> Phase 1b (#7538): drop KeepSvc's references (referents stay) and Detac
 LOG_7538="$(mktemp)"
 CDKD_TEST_7538=keep node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG_7538}"
-# DetachSvc's detach must come from its own update (the referents leave in
-# this deploy), not from the target group / Cloud Map delete's later-deploy
-# fallback, which would hide a broken same-deploy path.
 if grep -qE 'DetachSvc7538[A-Za-z0-9]* \(AWS::ECS::Service\): detached' "${LOG_7538}"; then
   echo "FAIL: #7538 DetachSvc7538 was detached by the referent's delete, not by its own update in the same deploy" >&2
   exit 1
@@ -263,8 +210,7 @@ echo "==> Phase 1c (#7538): a later deploy removes KeepSvc's target group and Cl
 LOG_7538="$(mktemp)"
 CDKD_TEST_7538=later node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG_7538}"
-# Positive control for phase 1b's negative grep: the same pattern must match
-# the delete-time detach this phase takes.
+# Positive control: must use the same pattern as phase 1b's negative grep.
 if ! grep -qE 'KeepSvc7538[A-Za-z0-9]* \(AWS::ECS::Service\): detached' "${LOG_7538}"; then
   echo "FAIL: #7538 phase 1c printed no delete-time detach line for KeepSvc7538 (the phase 1b grep would be vacuous)" >&2
   exit 1
@@ -276,24 +222,16 @@ assert_gone "#7538 KeepSvc's target group still exists" aws elbv2 describe-targe
 assert_gone "#7538 KeepSvc's Cloud Map service still exists" aws servicediscovery get-service --id "${KEEP_SD}" --region "${REGION}"
 echo "    OK: the later deploy detached the kept references before deleting their referents"
 
-# --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# The service lingers DRAINING/INACTIVE briefly after deletion, and
-# `describe-clusters` does NOT error for a missing cluster (it reports it in
-# `failures[]` and yields an empty `clusters[]`), so a gone_probe cannot apply
-# here — a STRICT capture (no silence, no fallback; a throttle aborts loudly
-# under set -e) of the status is the correct probe: a deleted cluster reads
-# `None` (empty clusters[]) or `INACTIVE` (deletion settling).
+# describe-clusters does not error on a missing cluster: it reads None (empty clusters[]) or
+# INACTIVE.
 CLUSTER_STATUS="$(aws ecs describe-clusters --clusters "${CLUSTER_NAME}" --region "${REGION}" --query 'clusters[0].status' --output text)"
 if [ "${CLUSTER_STATUS}" != "None" ] && [ "${CLUSTER_STATUS}" != "INACTIVE" ]; then
   echo "FAIL: cluster status after destroy is '${CLUSTER_STATUS}', expected gone/INACTIVE" >&2
   exit 1
 fi
-# Target groups are NOT children of the ALB (they survive ALB deletion), so
-# BOTH get their own probe — a blue-TG-only leak is invisible to every other
-# assertion here.
 assert_gone "blue target group still exists after destroy" aws elbv2 describe-target-groups --target-group-arns "${BLUE_TG_ARN}" --region "${REGION}"
 assert_gone "green target group still exists after destroy" aws elbv2 describe-target-groups --target-group-arns "${GREEN_TG_ARN}" --region "${REGION}"
 assert_gone "production listener rule still exists after destroy" aws elbv2 describe-rules --rule-arns "${PROD_RULE_ARN}" --region "${REGION}"

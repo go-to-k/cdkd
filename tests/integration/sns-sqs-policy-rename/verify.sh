@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd SNS subscription / topic policy / queue policy rename integ
-# (go-to-k/cdkd#7371).
-#
-# A construct renamed gives its resource a new logical id, created before the
-# old one is deleted. `Subscribe` hands back the existing subscription, and a
-# queue / topic holds one policy, so both records name ONE AWS object: the
-# old id's delete (or a rollback's delete of the new id) used to unsubscribe
-# it and clear both policies while the deploy reported success.
-#
-# Phases:
-#   1. Deploy ids SubA / QPolA / TPolA; record the subscription ARN; publish
-#      and receive one message.
-#   2. CDKD_TEST_UPDATE=rename: ids SubB / QPolB / TPolB. The deploy deletes
-#      the A ids. Assert the same subscription ARN, both policies, and an end
-#      to end delivery survive (a pre-fix run leaves none of them).
-#   3. CDKD_TEST_UPDATE=back,fail: ids A again plus a queue whose create
-#      fails after them. The deploy must fail and roll the A creates back;
-#      assert the three objects (held by the B records) survive the rollback.
-#   4. --recreate-via-cc-api SubB: the subscription moves to the Cloud Control
-#      route (a new ARN). Assert SubB is recorded provisionedBy cc-api.
-#   5. Back to the A ids (go-to-k/cdkd#7394): SubA is created on the SDK route
-#      and `Subscribe` hands back SubB's ARN, so the Cloud Control delete of
-#      SubB runs beside an SDK record of the same ARN. Assert the
-#      subscription, both policies and delivery survive.
-#   6. Destroy; assert the topic, queue and state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -61,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -91,7 +51,6 @@ topic_policy() {
     --query 'Attributes.Policy' --output text
 }
 
-# The provisioning route recorded for a logical id (sdk / cc-api).
 record_route() { # usage: record_route <logicalId>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e '
@@ -99,7 +58,6 @@ const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
 console.log(s.resources[process.argv[1]]?.provisionedBy ?? "MISSING");' "$1"
 }
 
-# The logical ids of the subscription / policy records in cdkd state, sorted.
 state_ids() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | node -e '
@@ -117,7 +75,6 @@ assert_state_ids() { # usage: assert_state_ids <phase> <expected sorted ids>
   echo "    $1: state records ${got}"
 }
 
-# The three objects the B records hold, unchanged since phase 1.
 assert_shared_objects() { # usage: assert_shared_objects <phase>
   local subs
   subs="$(subscriptions)"
@@ -183,7 +140,6 @@ if [ ! -d node_modules ]; then npm install; fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: ids A ----------------------------------------------------
 echo "==> Phase 1: deploy SubA / QPolA / TPolA"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -199,7 +155,6 @@ assert_state_ids "phase 1" "QPolA SubA TPolA"
 assert_shared_objects "phase 1"
 assert_delivery "phase 1"
 
-# --- Phase 2: rename to ids B -------------------------------------------
 echo "==> Phase 2: rename to SubB / QPolB / TPolB (the A ids are deleted)"
 CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -207,7 +162,6 @@ assert_state_ids "phase 2" "QPolB SubB TPolB"
 assert_shared_objects "phase 2"
 assert_delivery "phase 2"
 
-# --- Phase 3: rename back + a failing create -> rollback -----------------
 echo "==> Phase 3: rename back to the A ids beside a failing queue (expect failure + rollback)"
 PHASE3_LOG="$(mktemp)"
 set +e
@@ -218,8 +172,6 @@ set -e
 if [ "${rc}" -eq 0 ]; then
   echo "FAIL: phase 3: the deploy with the failing queue succeeded" >&2; exit 1
 fi
-# The rollback must have deleted the A creates: a refusal before any create
-# would also fail the deploy and leave the objects alone.
 for id in SubA QPolA TPolA; do
   if ! grep -qE "Rollback: ${id} deleted successfully" "${PHASE3_LOG}"; then
     echo "FAIL: phase 3: the rollback did not delete the created ${id}" >&2; exit 1
@@ -231,7 +183,6 @@ assert_state_ids "phase 3" "QPolB SubB TPolB"
 assert_shared_objects "phase 3"
 assert_delivery "phase 3"
 
-# --- Phase 4: the B subscription onto Cloud Control ----------------------
 echo "==> Phase 4: recreate SubB through Cloud Control"
 CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --recreate-via-cc-api SubB --yes
@@ -255,7 +206,6 @@ fi
 assert_state_ids "phase 4" "QPolB SubB TPolB"
 assert_shared_objects "phase 4"
 
-# --- Phase 5: rename back, deleting the Cloud Control SubB ---------------
 echo "==> Phase 5: rename back to the A ids (the Cloud Control SubB is deleted beside SDK SubA)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -267,7 +217,6 @@ assert_state_ids "phase 5" "QPolA SubA TPolA"
 assert_shared_objects "phase 5"
 assert_delivery "phase 5"
 
-# --- Phase 6: destroy ---------------------------------------------------
 echo "==> Phase 6: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

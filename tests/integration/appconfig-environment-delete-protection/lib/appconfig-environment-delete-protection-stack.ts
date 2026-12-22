@@ -3,14 +3,6 @@ import { Construct } from 'constructs';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
 
 /**
- * go-to-k/cdkd#5875: `DeletionProtectionCheck` is a write-only property that
- * AppConfig takes on the `DeleteEnvironment` call itself, so the destroy has
- * to forward the template's value. The environment declares `BYPASS`;
- * `verify.sh` reads the configuration through `appconfigdata` right before the
- * destroy, then asserts that an `APPLY` delete is refused, which proves the
- * protection window is open whatever the account default is. No account-level
- * setting is touched.
- *
  * covers: AWS::AppConfig::Application
  * covers: AWS::AppConfig::Environment
  * covers: AWS::AppConfig::ConfigurationProfile

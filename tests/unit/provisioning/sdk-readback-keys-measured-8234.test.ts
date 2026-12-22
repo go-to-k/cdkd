@@ -1,9 +1,6 @@
 /**
- * go-to-k/cdkd#8234: each row MEASURED on real AWS (us-east-1, throwaway
- * resources, each provider's own `readCurrentState`): the key was absent from
- * the read of a resource created without it, and present once set out of band.
- * Its provider must declare it in `getDriftReadbackKeys`, so a capture lists it
- * and drift compares it.
+ * Add a row only once measured on real AWS: the key is absent from a read when unset and present
+ * once set out of band.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
@@ -26,7 +23,6 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::ApiGateway::RestApi', 'Description'],
   ['AWS::ApiGateway::RestApi', 'MinimumCompressionSize'],
   ['AWS::EC2::SecurityGroup', 'Tags'],
-  // go-to-k/cdkd#8283: the own-write capture no longer drops undeclared tags.
   ['AWS::IAM::User', 'Tags'],
   ['AWS::EC2::VPC', 'Tags'],
   ['AWS::EC2::Subnet', 'Tags'],
@@ -35,17 +31,14 @@ const MEASURED: ReadonlyArray<readonly [string, string]> = [
   ['AWS::EC2::RouteTable', 'Tags'],
   ['AWS::EC2::NetworkAcl', 'Tags'],
   ['AWS::EC2::EIP', 'Tags'],
-  // go-to-k/cdkd#8527: GetMicrovmImageVersion of a version built with and without each.
   ['AWS::Lambda::MicrovmImage', 'Description'],
   ['AWS::Lambda::MicrovmImage', 'AdditionalOsCapabilities'],
   ['AWS::Lambda::MicrovmImage', 'Hooks'],
   ['AWS::Lambda::MicrovmImage', 'EnvironmentVariables'],
   ['AWS::Lambda::MicrovmImage', 'KmsKeyIdentifier'],
-  // go-to-k/cdkd#8545: the PRIMARY deployment of a Fargate service created without each.
   ['AWS::ECS::Service', 'ServiceConnectConfiguration'],
   ['AWS::ECS::Service', 'VolumeConfigurations'],
   ['AWS::ECS::Service', 'VpcLatticeConfigurations'],
-  // go-to-k/cdkd#8545: untagged, each read none; tagged out of band, the tags.
   ['AWS::ECS::Service', 'Tags'],
   ['AWS::ECS::Cluster', 'Tags'],
   ['AWS::ECS::TaskDefinition', 'Tags'],
@@ -59,12 +52,8 @@ describe('measured omitted-while-unset keys are declared (#8234)', () => {
 });
 
 /**
- * Keys a provider read reports only SOMETIMES, kept out of the declarations
- * (each with its reason at the declaration site): declared, the capture would
- * list them while the read merely lagged or a sub-read failed, and drift would
- * report a resource nobody changed. A Firehose `S3DestinationConfiguration`
- * never: AWS describes every S3 stream with an `ExtendedS3DestinationDescription`
- * as well (measured, go-to-k/cdkd#8448), which the read reports instead.
+ * Read only sometimes, so declaring them reports false drift. S3 streams also get
+ * `ExtendedS3DestinationDescription`, which the read reports instead.
  */
 const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::SNS::Subscription', 'FilterPolicyScope'],
@@ -77,8 +66,7 @@ const MUST_NOT_DECLARE: ReadonlyArray<readonly [string, string]> = [
   ['AWS::DynamoDB::Table', 'PointInTimeRecoverySpecification'],
   ['AWS::EC2::SecurityGroupIngress', 'SourceSecurityGroupOwnerId'],
   ['AWS::KinesisFirehose::DeliveryStream', 'S3DestinationConfiguration'],
-  // go-to-k/cdkd#8527: AWS fills each in, and the read finds none of them on
-  // an image mid-build, so a capture then would list them unset.
+  // AWS fills these in, but a read of a mid-build image finds none of them.
   ['AWS::Lambda::MicrovmImage', 'BaseImageVersion'],
   ['AWS::Lambda::MicrovmImage', 'Logging'],
   ['AWS::Lambda::MicrovmImage', 'EgressNetworkConnectors'],

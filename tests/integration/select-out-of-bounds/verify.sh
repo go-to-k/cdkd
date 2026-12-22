@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd refuses an out-of-bounds Fn::Select (go-to-k/cdkd#6181).
-#
-# The stack's `Bad` SSM parameter takes its value from
-# Fn::Select [1, Fn::Split ["-", Ref AWS::StackName]] over a stack name with
-# no `-`: index 1 is past the end. CloudFormation refuses that template at
-# CreateStack ("Fn::Select cannot select nonexistent value"). Asserts:
-#   1. `cdkd deploy` exits non-zero and names the refusal (sentinel-checked);
-#   2. no parameter holds a `{{Fn::Select:...:OutOfBounds}}` value, and both
-#      the refused `Bad` and its sibling `Good` (rolled back) are gone;
-#   3. no state record keeps either resource.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdSelectOutOfBounds"
@@ -96,8 +75,6 @@ if [ "${rc}" = "0" ]; then
   sed 's/\x1b\[[0-9;]*m//g' "${LOG}" | tail -20 >&2
   exit 1
 fi
-# The parsed marker and an independent sentinel from the same refusal line:
-# the sentinel present without the marker means the wording drifted.
 if ! grep -qF "the index 1 is out of bounds (array length: 1)" "${LOG}"; then
   if grep -qF "CloudFormation refuses this template too" "${LOG}"; then
     echo "FAIL: the refusal's wording drifted (sentinel present, marker absent); update this fixture" >&2

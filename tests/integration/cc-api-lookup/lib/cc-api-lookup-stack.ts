@@ -4,16 +4,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
-/**
- * Cloud Control API context lookups (issue #6542).
- *
- * `ec2.PrefixList.fromLookup` and `iam.Role.fromLookup` resolve through the
- * `cc-api-provider` context provider, which must answer with an ARRAY (one
- * object per match, each carrying `Identifier`). The looked-up values are
- * written into two SSM parameters so the deploy proves they reached AWS.
- *
- * covers: AWS::SSM::Parameter
- */
+/** covers: AWS::SSM::Parameter */
 export class CcApiLookupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -25,7 +16,6 @@ export class CcApiLookupStack extends cdk.Stack {
       );
     }
 
-    // AWS-managed prefix list, present in every region.
     const prefixList = ec2.PrefixList.fromLookup(this, 'S3PrefixList', {
       prefixListName: `com.amazonaws.${this.region}.s3`,
     });

@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
-# A bare S3 bucket created in us-east-1 gets its drift baseline right after the
-# create, so `cdkd drift` reports versioning and a website enabled out of band
-# (go-to-k/cdkd#8569). A `--no-rollback` deploy that fails after creating a
-# bare bucket keeps it marked, so `cdkd drift` reports it as not compared
-# rather than clean (go-to-k/cdkd#8575). The fixed redeploy that refreshes the
-# missing baselines keeps a declared value AWS lost out of band reported, and
-# `drift --revert` restores it (go-to-k/cdkd#8661).
 set -euo pipefail
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -37,14 +20,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdDriftS3FreshBucketBaselineExample"
-# us-east-1 only (bin/app.ts): the create's pre-flight is sent there alone.
+# us-east-1 only: the create's pre-flight is sent there alone.
 REGION="us-east-1"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# go-to-k/cdkd#8575: the --no-rollback stack (a bucket, then a refused queue).
 STACK2="CdkdDriftS3NoRollbackBaseline"
 STATE_KEY2="cdkd/${STACK2}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -52,12 +33,10 @@ BUCKET=""
 BUCKET2=""
 QUEUE2=""
 CLEANED_UP=0
-# The queue URL STACK2's state records for KeptQueue, empty when none.
 recorded_queue() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY2}" - --region "${REGION}" --only-show-errors 2>/dev/null |
     jq -r '.resources.KeptQueue.physicalId // empty' 2>/dev/null
 }
-# The bucket name a stack's state records, empty when none.
 recorded_bucket() { # state key
   aws s3 cp "s3://${STATE_BUCKET}/$1" - --region "${REGION}" --only-show-errors 2>/dev/null |
     jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::S3::Bucket") | .value.physicalId' 2>/dev/null
@@ -76,7 +55,6 @@ cleanup() {
           --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
       done
     fi
-    # Each bucket by the name its record held (versioning on: delete versions too).
     for b in "${BUCKET}" "${BUCKET2}"; do
       case "${b}" in
         cdkddrifts3freshbucketbaselineexample-bucket* | cdkddrifts3norollbackbaseline-bucket*)
@@ -103,7 +81,6 @@ if [ ! -d node_modules ]; then pnpm install --ignore-workspace --prefer-offline;
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
-# cdkd drift --json for a stack (default STACK), its exit code in DRIFT_RC.
 DRIFT_RC=0
 DRIFT_STACK="${STACK}"
 drift_json() { # [stack]
@@ -130,7 +107,6 @@ case "${BUCKET}" in
   cdkddrifts3freshbucketbaselineexample-bucket*) ;;
   *) echo "FAIL: unexpected bucket name '${BUCKET}' (cleanup sweeps by this prefix)" >&2; exit 1 ;;
 esac
-# go-to-k/cdkd#8569: the capture right after the create recorded a baseline.
 jq -e --arg id "${BUCKET_ID}" '.resources[$id].observedProperties | type == "object"' <<<"${STATE}" >/dev/null ||
   { echo "FAIL: the freshly created bucket has no observedProperties (#8569)" >&2; exit 1; }
 jq -e --arg id "${BUCKET_ID}" '.resources[$id].observedCaptureMissed == null' <<<"${STATE}" >/dev/null ||
@@ -180,7 +156,6 @@ case "${BUCKET2}" in
   cdkddrifts3norollbackbaseline-bucket*) ;;
   *) echo "FAIL: unexpected bucket name '${BUCKET2}' (cleanup sweeps by this prefix)" >&2; exit 1 ;;
 esac
-# The failed deploy never drained its capture: the record carries the marker.
 jq -e --arg id "${BUCKET2_ID}" '.resources[$id].observedProperties == null and .resources[$id].observedCaptureMissed == true' \
   <<<"${STATE2}" >/dev/null ||
   { echo "FAIL: the failed deploy's bucket record is not marked observedCaptureMissed (#8575): $(jq -c --arg id "${BUCKET2_ID}" '.resources[$id]' <<<"${STATE2}")" >&2; exit 1; }
@@ -209,7 +184,6 @@ aws sqs set-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}" --attr
   { echo "FAIL: the out-of-band VisibilityTimeout did not land" >&2; exit 1; }
 CDKD_TEST_FIXED=true node "${LOCAL_DIST}" deploy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 STATE2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY2}" - --region "${REGION}" --only-show-errors)
-# The refresh ran: a baseline landed, holding the record's value, not AWS's.
 jq -e '.resources.KeptQueue.observedProperties | type == "object"' <<<"${STATE2}" >/dev/null ||
   { echo "FAIL: the fixed redeploy did not refresh KeptQueue's baseline: $(jq -c '.resources.KeptQueue' <<<"${STATE2}")" >&2; exit 1; }
 [ "$(jq -r '.resources.KeptQueue.observedProperties.VisibilityTimeout | tostring' <<<"${STATE2}")" = 60 ] ||
@@ -228,7 +202,7 @@ drift_json "${STACK2}"
 echo "    OK: drift --revert restored it, drift clean"
 CDKD_TEST_FIXED=true node "${LOCAL_DIST}" destroy "${STACK2}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force
 assert_gone "bucket ${BUCKET2} still exists" aws s3api head-bucket --bucket "${BUCKET2}" --region "${REGION}"
-# SQS takes up to 60 s to delete a queue; a read in that window still answers.
+# SQS takes up to 60 s to delete a queue; reads in that window still answer.
 QUEUE_GONE=0
 for _ in $(seq 1 18); do
   if gone_probe aws sqs get-queue-attributes --queue-url "${QUEUE2}" --region "${REGION}"; then

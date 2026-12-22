@@ -1,57 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd RDS DBCluster WithExpressConfiguration on the SDK route
-# (go-to-k/cdkd#5984).
-#
-# RDS creates the writer `<clusterId>-instance-1` itself. cdkd waits for it,
-# records its DbiResourceId under the `cdkd:ExpressWriterResourceId` attribute
-# of the cluster's state record, and deletes it before the cluster.
-#
-# Phases:
-#   1. deploy: the record is provisionedBy=sdk, the writer is `available`, the
-#      recorded writer resource id equals the live DbiResourceId, and the stack
-#      output endpoint equals the live cluster endpoint.
-#      go-to-k/cdkd#8475: the declared network mode, against express
-#      configuration's defaults (EnableVPCNetworking true,
-#      EnableInternetAccessGateway false: the default VPC), reads back from
-#      DescribeDBClusters.
-#   2. UPDATE (CDKD_TEST_UPDATE=true): BackupRetentionPeriod 1 -> 7 live, and the
-#      record still carries the same writer resource id. go-to-k/cdkd#8475: the
-#      same deploy moves the cluster out of its VPC onto an internet access
-#      gateway; the live cluster reports VPCNetworkingEnabled false /
-#      InternetAccessGatewayEnabled true and the record stays provisionedBy=sdk.
-#      After phases 1 and 2, `cdkd drift --json` must have compared the cluster
-#      and report no EnableVPCNetworking / EnableInternetAccessGateway change.
-#   2b. CDKD_TEST_NET=omit: the template stops declaring the flags; the live
-#      mode stays False/True and the record declares neither.
-#   2c. CDKD_TEST_NET=in-vpc + CDKD_TEST_FAIL=true: the move into the VPC is
-#      followed by a queue AWS refuses (DependsOn the cluster), so the deploy
-#      fails and cdkd rolls back; the live mode is False/True again (cdkd
-#      restores the observed pre-deploy mode, unlike CloudFormation, by
-#      maintainer decision), the record still declares neither flag and the
-#      state holds no FailingQueue.
-#   3. refusal: with an out-of-band instance in the cluster, `cdkd destroy`
-#      exits 2 with "besides the writer express configuration created" and
-#      deletes NOTHING (the writer is not `deleting`, the cluster and the state
-#      record remain). The instance is then deleted.
-#   4. destroy: rc 0; the writer, the cluster and the state file are gone and no
-#      manual cluster snapshot was left (RemovalPolicy.DESTROY = Delete).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -72,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -80,17 +29,12 @@ STACK="CdkdRdsExpressClusterExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Tagged onto the cluster, so cleanup finds this run's cluster even when no
-# state record names it (an aborted create).
 export CDKD_TEST_RUN_ID="rds-express-$(date +%s)-$$"
 DESTROY_LOG="${TMPDIR:-/tmp}/cdkd-5984-express-destroy.$$.log"
-# Resolved from the state record after phase 1.
 CLUSTER_ID=""
 WRITER_ID=""
 OOB_ID=""
 
-# Delete one instance by id and wait until it is gone; a subshell under
-# `set +eu` so a `set +eu` caller is never re-armed.
 delete_instance() { # usage: delete_instance <instance id>
   (
     set +eu
@@ -110,13 +54,11 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DESTROY_LOG}"
-  # The cluster a leftover state record names (the pre-run pass has no id yet).
   if [ -z "${CLUSTER_ID}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     CLUSTER_ID=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null |
       jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::RDS::DBCluster") | .value.physicalId // empty] | first // ""')
   fi
-  # The cluster this run created but never recorded, found by the run-id tag.
-  # The scope guard dominates the sweep: an empty run id would widen the filter.
+  # Keep the scope guard: an empty run id would widen the tag filter of this delete sweep.
   TAGGED_IDS=""
   case "${CDKD_TEST_RUN_ID:-}" in
     rds-express-?*)
@@ -129,8 +71,7 @@ cleanup() {
       ;;
   esac
   for CID in ${CLUSTER_ID} ${TAGGED_IDS}; do
-    # The out-of-band instance, the writer and the cluster, in that order: RDS
-    # refuses to delete a cluster that still has a member.
+    # Instances before the cluster: RDS refuses to delete a cluster that still has a member.
     delete_instance "${CID}-oob"
     delete_instance "${CID}-instance-1"
     aws rds delete-db-cluster --db-cluster-identifier "${CID}" --region "${REGION}" \
@@ -175,7 +116,6 @@ echo "==> Pre-run cleanup"
 cleanup
 CLEANED_UP=0
 
-# The ExpressCluster record, whole (JSON).
 cluster_record() {
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")" || return 1
@@ -192,7 +132,6 @@ cluster_field() { # usage: cluster_field <JMESPath under DBClusters[0]>
     --query "DBClusters[0].$1" --output text || return 1
 }
 
-# Wait until a probe reports not-found (gone_probe hard-fails on anything else).
 wait_gone() { # usage: wait_gone "<description>" aws <service> <read-verb> [args...]
   local desc="$1" i
   shift
@@ -226,7 +165,6 @@ assert_writer_recorded() { # usage: assert_writer_recorded <expected resource id
   echo "    OK ($2): record carries cdkd:ExpressWriterResourceId=${got}"
 }
 
-# go-to-k/cdkd#8475: the live network mode, and the record still on the SDK route.
 assert_network_mode() { # usage: assert_network_mode <vpc> <gateway> <phase label>
   local vpc gateway by
   vpc="$(cluster_field VPCNetworkingEnabled)" || { echo "FAIL ($3): could not read VPCNetworkingEnabled" >&2; exit 1; }
@@ -243,14 +181,9 @@ assert_network_mode() { # usage: assert_network_mode <vpc> <gateway> <phase labe
   echo "    OK ($3): VPCNetworkingEnabled=${vpc} InternetAccessGatewayEnabled=${gateway}, provisionedBy=sdk"
 }
 
-# go-to-k/cdkd#8475: `cdkd drift` reads the network flags back
-# (VPCNetworkingEnabled / InternetAccessGatewayEnabled under the CFn names) and
-# reports neither on the cluster. Reads only the ExpressCluster entry; the
-# sentinel requires that entry to have been COMPARED (clean or drifted), so a
-# report that skipped it cannot pass as "no network drift".
 assert_network_drift_clean() { # usage: assert_network_drift_clean <phase label>
   local report verdict drift_rc=0
-  # Exit 1 is drift (judged below from the report), so the status is kept, not fatal.
+  # Exit 1 means drift, judged from the report below, so it is not fatal.
   report="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --json)" || drift_rc=$?
   verdict="$(jq -r --arg stack "${STACK}" '
@@ -270,7 +203,6 @@ assert_network_drift_clean() { # usage: assert_network_drift_clean <phase label>
   echo "    OK ($1): cdkd drift compared ExpressCluster and reports no network-flag drift"
 }
 
-# --- Phase 1: deploy ----------------------------------------------------------
 echo "==> Phase 1: deploy the express cluster"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -308,7 +240,6 @@ echo "    OK (phase 1): output endpoint matches the live endpoint"
 assert_network_mode True False "phase 1"
 assert_network_drift_clean "phase 1"
 
-# --- Phase 2: UPDATE ----------------------------------------------------------
 echo "==> Phase 2: UPDATE (BackupRetentionPeriod 1 -> 7)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -328,11 +259,8 @@ if [ "${NOW_ID}" != "${CLUSTER_ID}" ]; then
   exit 1
 fi
 
-# --- Phase 2b/2c: rollback past a network move (go-to-k/cdkd#8475) ---------------
-# The record must declare neither flag before the failing deploy, so the
-# rollback replays a record with no network mode: cdkd then restores the
-# observed pre-deploy mode (VPC off, gateway on), deliberately unlike
-# CloudFormation, whose rollback leaves the moved mode (maintainer decision).
+# With neither flag recorded, cdkd's rollback restores the observed pre-deploy mode, deliberately
+# unlike CloudFormation.
 network_flags_in_record() { # prints the record's declared flags, '' when neither
   cluster_record | jq -r '[.properties.EnableVPCNetworking, .properties.EnableInternetAccessGateway] | map(select(. != null) | tostring) | join(",")' || return 1
 }
@@ -355,9 +283,8 @@ if [ "${RC}" = "0" ]; then
   cat "${DESTROY_LOG}" >&2
   exit 1
 fi
-# The queue's OWN refusal proves it was attempted, which DependsOn allows only
-# after the cluster's update (the move into the VPC, and its wait) succeeded;
-# a FailingQueue merely skipped after a failed cluster move would not carry it.
+# Require FailingQueue's own refusal: DependsOn means it is attempted only after the cluster's
+# move into the VPC succeeded.
 if ! grep -q 'FailingQueue' "${DESTROY_LOG}"; then
   echo "FAIL (phase 2c): the deploy failed without naming FailingQueue; the rollback arm did not run as designed" >&2
   cat "${DESTROY_LOG}" >&2
@@ -381,7 +308,6 @@ if jq -e '.resources | keys | any(startswith("FailingQueue"))' <<<"${STATE_2C}" 
 fi
 echo "    OK (phase 2c): the rollback restored VPC off / gateway on and the record is unchanged"
 
-# --- Phase 3: refusal with an extra instance -----------------------------------
 echo "==> Phase 3: destroy is refused while another instance is in the cluster"
 OOB_ID="${CLUSTER_ID}-oob"
 aws rds create-db-instance --db-instance-identifier "${OOB_ID}" \
@@ -422,7 +348,6 @@ wait_gone "out-of-band instance ${OOB_ID} still exists" \
   aws rds describe-db-instances --db-instance-identifier "${OOB_ID}" --region "${REGION}"
 OOB_ID=""
 
-# --- Phase 4: destroy ------------------------------------------------------------
 echo "==> Phase 4: destroy"
 RC=0
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" destroy "${STACK}" \

@@ -1,55 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that a custom resource adopted by
-# `cdkd import --migrate-from-cloudformation` keeps the request StackId its
-# handler wrote under (issue #7411), and so does one adopted by a PLAIN
-# `cdkd import` from the same-named, still-live CloudFormation stack (#7478).
-#
-# CDK's `Custom::S3BucketNotifications` on an IMPORTED bucket tags each
-# configuration it writes `<StackId>-<hash>` and, on Delete, removes only the
-# configurations under its own `<StackId>-` prefix. A migrated record without
-# `customResourceStackId` sent cdkd's legacy `stack/cdkd-<logicalId>/cdkd`
-# value instead, so `cdkd destroy` left the CloudFormation-era configuration on
-# the bucket.
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. Pre-flight: no CloudFormation stack, no cdkd state, no fixture buckets
-#      or queue.
-#   3. Create the two external buckets (U and D).
-#   4. `cdk deploy`: each bucket holds ONE queue configuration whose Id starts
-#      with the CloudFormation StackId (the premise).
-#   4b. Plain `cdkd import --yes` (no flags) while the CloudFormation stack is
-#      still live: both custom resources record `customResourceStackId` = the
-#      CloudFormation StackId (#7478). Then `cdkd state orphan` hands sole
-#      ownership back to CloudFormation (AWS untouched) for step 5. The
-#      update/destroy effect of the recorded value is steps 6-7's, which read
-#      the same field.
-#   5. `cdkd import --migrate-from-cloudformation --yes`: both custom resources
-#      record `customResourceStackId` = that StackId; the buckets are untouched.
-#   6. `cdkd deploy` with CDKD_TEST_UPDATE=true (bucket U's prefix v1/ -> v2/):
-#      bucket U holds exactly ONE configuration, the v2/ one, under the
-#      CloudFormation StackId prefix; bucket D is unchanged.
-#   7. `cdkd destroy --force`: NEITHER bucket holds a queue configuration
-#      (bucket D's is the one CloudFormation wrote, removed only when the
-#      Delete carries the CloudFormation StackId); gone-probes for the stack's
-#      own resources and the state file.
-#   8. Delete the external buckets.
-#
-# Steps 4b-7 collect their #7411 / #7478 assertions and fail after step 7, so a
-# run on pre-fix code still reaches (and reports) the destroy arm.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -70,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -78,15 +28,11 @@ export AWS_REGION="${REGION}"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/import-migrate-custom-resource-stackid"
 CLI="node ${REPO_ROOT}/dist/cli.js"
-# The notifications handler's Lambda log group (`sweep_stack_lambda_log_groups`):
-# Lambda creates it on first invoke and no stack owns it.
 . "${REPO_ROOT}/tests/integration/cr-log-groups.sh"
 
 STACK="CdkdImportMigrateCrStackIdExample"
-# CloudFormation cuts the stack name to 25 characters in the physical names it
-# generates, so the CFn-era handler's log group is
-# `/aws/lambda/CdkdImportMigrateCrStackI-<logicalId>-<hash>`, outside the
-# `${STACK}-` sweep.
+# CloudFormation cuts the stack name to 25 characters in generated names, so these log groups fall
+# outside the `${STACK}-` sweep.
 CFN_NAME_PREFIX="${STACK:0:25}"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
@@ -101,19 +47,10 @@ CR_D="DestroyedBucketNotifications740993BA"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-crsid.XXXXXX")"
 FAILS=()
-# 1 while step 4b's plain-import record and the live CloudFormation stack BOTH
-# own the stack's resources: cleanup must then drop the cdkd record WITHOUT
-# deleting anything, and let CloudFormation delete them (its custom-resource
-# Delete needs the handler cdkd destroy would remove first).
 PLAIN_IMPORT_LIVE=0
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack, so
-# one of the two owns the stack's resources at every point: destroy through
-# whichever holds them. The handler function and role carry CloudFormation-
-# generated names, recorded in ${WORK}/handler-names after step 4 so a run that
-# lost both records still sweeps them; the queue and buckets have fixed names.
 cleanup() {
   rc=$?
   set +eu
@@ -124,8 +61,8 @@ cleanup() {
     echo "[verify] cleanup: cdkd state orphan ${STACK} (CloudFormation still owns its resources)"
     ${CLI} state orphan "${STACK}" --stack-region "${REGION}" --state-bucket "${STATE_BUCKET:-}" --force 2>&1 || true
   fi
-  # Never cdkd destroy while CloudFormation still owns the resources too: it
-  # would delete the handler CloudFormation's own custom-resource Delete needs.
+  # Never cdkd destroy while CloudFormation also owns the resources: it deletes the handler
+  # CloudFormation's custom-resource Delete needs.
   if [ "${PLAIN_IMPORT_LIVE}" != "1" ] && [ -f "${REPO_ROOT}/dist/cli.js" ] && aws s3api head-object \
       --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: cdkd destroy ${STACK}"
@@ -180,8 +117,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# Prints `<count> <id>|<filter prefix>|<events> ...` for the bucket's queue
-# configurations, sorted; `0` when it holds none. A failed read fails the run.
 queue_configs() {
   local out
   out="$(aws s3api get-bucket-notification-configuration --bucket "$1" --region "${REGION}" --output json)" || return 1
@@ -198,9 +133,6 @@ print(" ".join([str(len(rows))] + sorted(rows)))
 ' "${out}"
 }
 
-# Asserts the bucket holds exactly ONE queue configuration whose Id starts with
-# "<want_stack_id>-" and whose prefix filter is <want_prefix> (empty: none).
-# Collects a failure in FAILS rather than exiting.
 expect_one_config() { # usage: expect_one_config <label> <bucket> <want_stack_id> <want_prefix>
   local label="$1" bucket="$2" want_id="$3" want_prefix="$4" got
   got="$(queue_configs "${bucket}")" || { FAILS+=("${label}: could not read ${bucket}'s notification configuration"); return 0; }
@@ -286,7 +218,6 @@ if [ "$(wc -l < "${WORK}/handler-names" | tr -d ' ')" != "2" ]; then
   echo "[verify] FAIL: expected one handler function and one role in ${STACK}"
   exit 1
 fi
-# The premise: CloudFormation tagged each configuration with its own StackId.
 expect_one_config "step 4 premise (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v1/"
 expect_one_config "step 4 premise (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
 if [ "${#FAILS[@]}" -gt 0 ]; then
@@ -295,8 +226,6 @@ if [ "${#FAILS[@]}" -gt 0 ]; then
 fi
 echo "[verify] step 4 ok: StackId=${CFN_STACK_ID}"
 
-# Appends a FAILS entry per custom resource whose record (read from the state
-# file $1) does not carry customResourceStackId = the CloudFormation StackId.
 expect_recorded_stack_id() { # usage: expect_recorded_stack_id <state-file> <label>
   local file="$1" label="$2" cr recorded
   for cr in "${CR_U}" "${CR_D}"; do
@@ -318,8 +247,6 @@ else:
   done
 }
 
-# Prints the import log's `Summary:` line, failing the run when it is missing
-# or the import did not adopt every resource.
 expect_full_import() { # usage: expect_full_import <log>
   local plain summary
   plain="$(sed 's/\x1b\[[0-9;]*m//g' "$1")"
@@ -343,13 +270,11 @@ PLAIN_IMPORT_LIVE=1
 expect_full_import "${WORK}/plain-import.log"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/plain-state.json" --region "${REGION}" >/dev/null
 expect_recorded_stack_id "${WORK}/plain-state.json" "step 4b: #7478"
-# Hand the resources back to CloudFormation alone; AWS is not touched.
 (cd "${TEST_DIR}" && ${CLI} state orphan "${STACK}" --stack-region "${REGION}" \
   --state-bucket "${STATE_BUCKET}" --force)
 assert_gone "cdkd state still present at s3://${STATE_BUCKET}/${STATE_KEY} after state orphan" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" --region "${REGION}"
 PLAIN_IMPORT_LIVE=0
-# The plain import must not have touched the buckets.
 expect_one_config "step 4b untouched (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v1/"
 expect_one_config "step 4b untouched (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
 
@@ -363,15 +288,12 @@ assert_gone "CloudFormation stack ${STACK} still exists after the migration" \
   aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}"
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK}/state.json" --region "${REGION}" >/dev/null
 expect_recorded_stack_id "${WORK}/state.json" "step 5: #7411"
-# The migration must not touch the buckets (Retain, then DeleteStack).
 expect_one_config "step 5 untouched (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v1/"
 expect_one_config "step 5 untouched (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
 
 echo "[verify] step 6: cdkd deploy with CDKD_TEST_UPDATE=true (bucket U prefix v2/)"
 (cd "${TEST_DIR}" && CDKD_TEST_UPDATE=true ${CLI} deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy.log"
-# The Update sends the recorded StackId, so the new configuration is tagged
-# with the CloudFormation one and replaces the v1/ one (no stale v1/ beside it).
 expect_one_config "step 6 update (U)" "${BUCKET_U}" "${CFN_STACK_ID}" "v2/"
 expect_one_config "step 6 unchanged (D)" "${BUCKET_D}" "${CFN_STACK_ID}" ""
 

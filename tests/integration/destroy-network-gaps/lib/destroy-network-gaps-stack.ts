@@ -3,15 +3,6 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * Delete-ordering shapes no other fixture covers (issue #7208): VPC network
- * attachments whose delete order is set by dependency edges the template only
- * implies. Two VPCs, isolated subnets only (no NAT, no instances).
- *
- *   VPC A (+ IPv6 block) <- EgressOnlyInternetGateway
- *   VPC A <-> VPC B                 VPCPeeringConnection
- *   VPC A subnets <- TransitGatewayAttachment -> TransitGateway
- *   VPC B <- VPCGatewayAttachment -> VPNGateway
- *
  * covers: AWS::EC2::VPC
  * covers: AWS::EC2::VPCCidrBlock
  * covers: AWS::EC2::EgressOnlyInternetGateway
@@ -56,7 +47,6 @@ export class DestroyNetworkGapsStack extends cdk.Stack {
       availabilityZone: azs[0],
     });
 
-    // Egress-only IGW on the IPv6-enabled VPC A.
     const eigw = new ec2.CfnEgressOnlyInternetGateway(this, 'Eigw', { vpcId: vpcA.ref });
     eigw.addDependency(ipv6);
 

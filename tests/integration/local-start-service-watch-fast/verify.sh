@@ -1,34 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd local start-service-watch-fast integ test
-# (Phase 4 of cdk-local#214 - bind-mount source fast path; cdk-local 0.69.0)
-#
-# Exercises `cdkd local start-service --watch`'s classifier dispatch against
-# real Docker. Deploys nothing.
-#
-# What it proves:
-#   1. Editing the asset's interpreted-language SOURCE (webapp/server.cjs)
-#      routes through the Phase 4 fast path: the classifier logs
-#      `verdict=soft-reload`, the runner emits the
-#      "Soft-reloaded replica r0 ... restart + TCP-ready probe complete;
-#      Cloud Map + front-door re-published." line, and the served
-#      response transitions from v1 to v2 WITHOUT a `docker build` or
-#      shadow boot.
-#   2. Editing the asset's Dockerfile routes through the rebuild fallback:
-#      the classifier logs `verdict=rebuild (Dockerfile edit (Dockerfile))`,
-#      the runner emits the Phase 1-3 "Rolling replica ... single-replica
-#      reload complete" line, and the served response transitions from
-#      v2 to v3 (proving the fallback still works).
-#   3. Clean teardown on SIGTERM (no leftover cdkd-local-* containers /
-#      networks).
-#   4. A copy of the assembly whose image asset points outside it is refused
-#      before any build (go-to-k/cdkd#3597).
-#
-# Run via `/run-integ local-start-service-watch-fast` (recommended) or
-# directly:
-#
-#     bash tests/integration/local-start-service-watch-fast/verify.sh
-#
-# Requires Docker.
 
 set -euo pipefail
 
@@ -63,8 +33,6 @@ term_server() {
 }
 
 restore_source() {
-  # Put the committed v1 source back so the working tree is unchanged
-  # whether the test passed, failed, or was interrupted mid-edit.
   if [[ -n "${SERVER_CJS_BACKUP:-}" && -f "${SERVER_CJS_BACKUP}" ]]; then
     cp "${SERVER_CJS_BACKUP}" "${SERVER_CJS}"
     rm -f "${SERVER_CJS_BACKUP}"
@@ -78,12 +46,7 @@ restore_source() {
 cleanup() {
   term_server
   restore_source
-  # Project convention: integ tests do NOT run in parallel (one /run-integ
-  # invocation at a time). The broad cdkd-local-* sweep is therefore safe
-  # AND robust — if cdkd's own SIGTERM-driven cleanup missed anything
-  # (e.g. process killed before teardown), the sweep catches it. If integ
-  # parallelism is ever introduced, narrow these filters to a per-run
-  # network suffix captured from the boot log.
+  # This broad cdkd-local-* sweep is safe only because integ tests never run in parallel.
   docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' \
     | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network ls --filter "name=cdkd-local-" --format '{{.ID}}' \
@@ -95,9 +58,8 @@ cleanup() {
     rm -rf "${TAMPER_DIR}"
   fi
 }
-# Install the trap BEFORE any mktemp/cp so a SIGINT in the pre-boot window
-# still triggers restore_source + cleanup. The trap body is null-safe for
-# the unset-backup case via the [[ -n ... ]] guards in restore_source / cleanup.
+# Install the trap before any mktemp/cp so an early SIGINT still restores the source and cleans
+# up.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -109,7 +71,6 @@ cp "${DOCKERFILE}" "${DOCKERFILE_BACKUP}"
 
 LOG_FILE="$(mktemp)"
 
-# Pre-test orphan sweep - a failed previous run can leak cdkd-local-* state.
 echo "==> Pre-test orphan sweep"
 docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' \
   | xargs -r docker rm -f >/dev/null 2>&1 || true
@@ -207,10 +168,6 @@ curl_until() {
 echo "==> Asserting the service serves v1 before any edit"
 curl_until "GET / (v1)" "${URL}" '^v1$' 60
 
-# -----------------------------------------------------------------------
-# PHASE 4 FAST PATH - source-only edit
-# -----------------------------------------------------------------------
-
 echo "==> Editing webapp/server.cjs (v1 -> v2) to trigger the fast path"
 cat >"${SERVER_CJS}" <<'EOF'
 // server.cjs - mutated to v2 by verify.sh (Phase 4 soft-reload path)
@@ -261,7 +218,6 @@ echo "    [soft-reload complete] OK"
 echo "==> Asserting the service now serves v2 (docker cp + docker restart; no rebuild)"
 curl_until "GET / (v2)" "${URL}" '^v2$' 60
 
-# The fast path MUST NOT have triggered the rebuild rolling primitive.
 REBUILD_VERDICTS_AFTER_V2="$(rebuild_verdict_count)"
 if [[ "${REBUILD_VERDICTS_AFTER_V2}" -ne 0 ]]; then
   echo "FAIL: expected 0 rebuild verdicts after the source-only edit, got ${REBUILD_VERDICTS_AFTER_V2}"
@@ -276,10 +232,6 @@ if [[ "${ROLLING_AFTER_V2}" -ne 0 ]]; then
 fi
 echo "    [fast path: no rebuild, no shadow boot] OK"
 
-# -----------------------------------------------------------------------
-# REBUILD FALLBACK - Dockerfile edit
-# -----------------------------------------------------------------------
-
 echo "==> Editing webapp/Dockerfile (bump base image revision) to force the rebuild path"
 cat >"${DOCKERFILE}" <<'EOF'
 FROM public.ecr.aws/docker/library/node:22-alpine
@@ -290,8 +242,6 @@ ENV PHASE4_DOCKERFILE_EDIT=1
 EXPOSE 8080
 CMD ["node", "/app/server.cjs"]
 EOF
-# We also need to bump server.cjs to v3 so the user-visible response
-# changes - otherwise we couldn't tell the rebuild apart from a noop.
 cat >"${SERVER_CJS}" <<'EOF'
 // server.cjs - mutated to v3 by verify.sh (Phase 4 rebuild fallback)
 const http = require('http');
@@ -346,10 +296,6 @@ echo "    [rolling primitive completed] OK"
 echo "==> Asserting the service now serves v3 (full rebuild + replica swap)"
 curl_until "GET / (v3)" "${URL}" '^v3$' 60
 
-# -----------------------------------------------------------------------
-# TEARDOWN
-# -----------------------------------------------------------------------
-
 echo "==> SIGTERM the emulator and assert no leftover containers / networks"
 term_server
 
@@ -367,10 +313,8 @@ if [[ "${LEAKED_NETS}" -ne 0 ]]; then
 fi
 echo "    [clean teardown] OK"
 
-# An image build context escaping the assembly is refused (go-to-k/cdkd#3597).
-# A copy of the assembly the run above synthesized, with the service's image
-# asset pointed at `../victim`: a sibling of the copy holding the fixture's own
-# webapp, so a build that FOLLOWED the escape would succeed and boot.
+# `../victim` holds the fixture's own webapp, so a build that followed the escape would succeed
+# and boot.
 echo "==> A Docker build context escaping the assembly is refused"
 TAMPER_DIR="$(mktemp -d)"
 cp -R cdk.out "${TAMPER_DIR}/cdk.out"

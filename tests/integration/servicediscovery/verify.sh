@@ -1,43 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS Cloud Map (ServiceDiscovery) property-coverage backfill
-# integ test (issue #609).
-#
-# Asserts that the #609 backfill of
-# AWS::ServiceDiscovery::Service.ServiceAttributes actually reaches AWS on
-# deploy: ServiceAttributes ({team: cdkd, tier: backend}) is applied via the
-# post-create UpdateServiceAttributes control-plane call and is readable back
-# via GetServiceAttributes. Then three removal phases that follow
-# CloudFormation's handler as AWS fixed it (go-to-k/cdkd#8559): a Description
-# or HealthCheckConfig removed on its own, beside an unchanged declared
-# Description, beside a DnsRecords-only change or beside a HealthCheckConfig
-# change is CLEARED; and a DnsConfig removed from a DNS service is REFUSED
-# before any call, as CloudFormation's update fails. A service declaring no Name is
-# created under a generated name that every redeploy keeps (go-to-k/cdkd#5348).
-# A DnsConfig.NamespaceId / RoutingPolicy change, which CloudFormation leaves
-# unapplied, is left unapplied too and named in a warning (go-to-k/cdkd#5373).
-# Then destroys and confirms a clean teardown. go-to-k/cdkd#8667 (Phase 4b /
-# 5): DrainNamespace, moved onto Cloud Control, holds a Cloud Map service from
-# outside the stack that is deleted 60 s into the destroy (past the destroy's
-# own retries), as ECS Service Connect's services drain after their ECS
-# service: the namespace's Cloud Control delete must be re-sent until it
-# drains, as the SDK delete is (before #8667 it failed on the first refusal).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -58,15 +22,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="ServiceDiscoveryStack"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# go-to-k/cdkd#5112: SecretHcRemovedService reads a secret, so every state object
-# version under the stack's prefix is swept (versioning keeps prior versions).
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
@@ -82,15 +43,11 @@ DESC_SECRET_NAME="cdkd-svcdisc-desc-secret"
 PUBLIC_NS_NAME="cdkd-svcdisc-hc.cdkd-integ-test.com"
 PINNED_NAME="cdkd-svcdisc-pinned-dns"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Phase 4's deploy log, left behind when a run fails before it is removed.
   [ -n "${P4_LOG_DIR:-}" ] && rm -rf "${P4_LOG_DIR}"
   [ -n "${P1_LOG:-}" ] && rm -f "${P1_LOG}"
   [ -n "${P2_LOG:-}" ] && rm -f "${P2_LOG}"
@@ -109,7 +66,6 @@ cleanup() {
   fi
   aws secretsmanager delete-secret --region "${REGION}" --secret-id "${DESC_SECRET_NAME}" \
     --force-delete-without-recovery >/dev/null 2>&1
-  # go-to-k/cdkd#8667: Phase 4b's service from outside the stack.
   [ -n "${DRAIN_SVC_ID:-}" ] && aws servicediscovery delete-service --id "${DRAIN_SVC_ID}" \
     --region "${REGION}" >/dev/null 2>&1
   set -eu
@@ -137,15 +93,10 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
-# go-to-k/cdkd#5348: NamelessService declares no Name. Before the fix the
-# provider refused its create, failing this deploy; name that refusal instead
-# of leaving only the deploy's exit code.
 P1_LOG="$(mktemp -t cdkd-svcdisc-p1.XXXXXX)"
 P1_RC=0
-# --verbose: the refusal check below reads AWS's own text, which cdkd prints
-# only with it (#5271).
+# --verbose: the refusal check below reads AWS's own error text, which cdkd prints only with it.
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -167,7 +118,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# --- Resolve the Cloud Map service id by name -------------------------
 SERVICE_ID=$(aws servicediscovery list-services --region "${REGION}" \
   --query "Services[?Name=='${SERVICE_NAME}'].Id | [0]" --output text)
 if [ -z "${SERVICE_ID}" ] || [ "${SERVICE_ID}" = "None" ]; then
@@ -176,7 +126,6 @@ if [ -z "${SERVICE_ID}" ] || [ "${SERVICE_ID}" = "None" ]; then
 fi
 echo "    resolved service id: ${SERVICE_ID}"
 
-# --- Assertion: ServiceAttributes reached AWS -------------------------
 ATTRS=$(aws servicediscovery get-service-attributes --service-id "${SERVICE_ID}" \
   --region "${REGION}")
 TEAM=$(echo "${ATTRS}" | jq -r '.ServiceAttributes.Attributes.team // empty')
@@ -193,18 +142,15 @@ if [ "${TIER}" != "backend" ]; then
 fi
 echo "    OK: ServiceAttributes {team: cdkd, tier: backend} reached AWS (ServiceAttributes backfill CLOSED)"
 
-# service_id <name> -> the Cloud Map service id, or "None".
 service_id() {
   aws servicediscovery list-services --region "${REGION}" \
     --query "Services[?Name=='$1'].Id | [0]" --output text
 }
-# service_field <id> <jmespath> -> one field of GetService, "None" when absent.
 service_field() {
   aws servicediscovery get-service --id "$1" --region "${REGION}" \
     --query "Service.$2" --output text
 }
 
-# require_id <name> -> the service id; FAILs when the name is not found.
 require_id() {
   local id
   id=$(service_id "$1")
@@ -214,7 +160,6 @@ require_id() {
   fi
   printf '%s' "${id}"
 }
-# deploy_phase <CDKD_TEST_REMOVAL value> -> runs the deploy; returns its rc.
 deploy_phase() {
   local phase="$1"
   shift
@@ -223,7 +168,6 @@ deploy_phase() {
     --region "${REGION}" \
     --yes "$@"
 }
-# expect_field <id> <jmespath> <expected> <failure message> [issue]
 expect_field() {
   local got
   got=$(service_field "$1" "$2")
@@ -232,8 +176,6 @@ expect_field() {
     exit 1
   fi
 }
-# expect_cleared <id> <jmespath> <failure message>: GetService omits the field
-# ("None" in text output); an empty string would print as "" -- both cleared.
 expect_cleared() {
   local got
   got=$(service_field "$1" "$2")
@@ -242,7 +184,6 @@ expect_cleared() {
     exit 1
   fi
 }
-# expect_same_id <name> <id>: the service was updated in place, not replaced.
 expect_same_id() {
   if [ "$(service_id "$1")" != "$2" ]; then
     echo "FAIL: $1 was replaced (must update in place)" >&2
@@ -265,21 +206,18 @@ expect_field "${HC_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
 expect_field "${REFUSED_ID}" "DnsConfig.DnsRecords[0].TTL" 90 "phase 1 baseline"
 expect_field "${HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
 expect_field "${SECRET_HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
-# go-to-k/cdkd#5112: AWS holds the RESOLVED secret, and state its reference.
 SECRET_DESC=$(service_field "${SECRET_HC_REMOVED_ID}" Description)
 if [ -z "${SECRET_DESC}" ] || [ "${SECRET_DESC}" = "None" ] || [[ "${SECRET_DESC}" == *"{{resolve:"* ]]; then
   echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): ${SECRET_HC_REMOVED_NAME} Description is not the resolved secret value" >&2
   exit 1
 fi
 P1_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
-# Anywhere in the record (properties, observedProperties, attributes), not
-# only the Description: a redaction regression fails here. Value withheld.
+# Search the whole record, not only Description, and never print the secret value.
 if grep -qF -- "${SECRET_DESC}" <<<"${P1_STATE}"; then
   echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state.json holds the resolved secret value (value withheld)" >&2
   exit 1
 fi
 RECORDED_DESC=$(printf '%s' "${P1_STATE}" | jq -r '.resources.SecretHcRemovedService.properties.Description // empty')
-# go-to-k/cdkd#5112: the NoEcho arm's premise -- AWS holds a value, state the mask.
 expect_field "${NOECHO_HC_REMOVED_ID}" HealthCheckConfig.FailureThreshold 3 "phase 1 baseline"
 NOECHO_RECORDED=$(printf '%s' "${P1_STATE}" | jq -r '.resources.NoEchoHcRemovedService.properties.Description // empty')
 if [ "${NOECHO_RECORDED}" != "***" ]; then
@@ -299,8 +237,6 @@ if [[ "${RECORDED_DESC}" != "{{resolve:secretsmanager:"* ]]; then
   echo "FAIL: phase 1 baseline (go-to-k/cdkd#5112): state does not record ${SECRET_HC_REMOVED_NAME}'s Description as its {{resolve:...}} reference, so phase 2 proves nothing" >&2
   exit 1
 fi
-# go-to-k/cdkd#5373 baseline: PinnedDnsService sits in the private namespace
-# with MULTIVALUE routing.
 PRIVATE_NS_ID=$(printf '%s' "${P1_STATE}" | jq -r '.outputs.NamespaceId // empty')
 if [ -z "${PRIVATE_NS_ID}" ]; then
   echo "FAIL: phase 1 baseline (go-to-k/cdkd#5373): no NamespaceId output in state" >&2
@@ -310,17 +246,12 @@ expect_field "${PINNED_ID}" NamespaceId "${PRIVATE_NS_ID}" "phase 1 baseline" go
 expect_field "${PINNED_ID}" DnsConfig.RoutingPolicy MULTIVALUE "phase 1 baseline" go-to-k/cdkd#5373
 echo "    OK: phase 1 baseline (Descriptions, TTL 90, HealthCheckConfig threshold 3 on AWS)"
 
-# --- Assertion: a nameless service gets a generated name (go-to-k/cdkd#5348) ---
-# cdkd generates `{stack}-{logicalId}-{suffix}`: one DNS label of at most 63
-# characters. A fresh stack always carries an instance id, so the 12-hex
-# suffix is required (a suffix-less legacy name here would be a regression).
 NAMELESS_NAME=$(printf '%s' "${P1_STATE}" | jq -r '.outputs.NamelessServiceName // empty')
 if ! grep -qE '^ServiceDiscoveryStack-NamelessService-[0-9a-f]{12}$' <<<"${NAMELESS_NAME}"; then
   echo "FAIL: the nameless Cloud Map service is named '${NAMELESS_NAME}', expected the generated ServiceDiscoveryStack-NamelessService-<12 hex> (go-to-k/cdkd#5348)" >&2
   exit 1
 fi
 NAMELESS_ID=$(require_id "${NAMELESS_NAME}")
-# expect_nameless <phase>: the redeploy kept the generated name and the service.
 expect_nameless() {
   local name
   name=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.NamelessServiceName // empty')
@@ -332,14 +263,7 @@ expect_nameless() {
 }
 echo "    OK: nameless Cloud Map service created as '${NAMELESS_NAME}' (go-to-k/cdkd#5348)"
 
-# The removal phases follow CloudFormation's handler as AWS fixed it on
-# 2026-12-10 (go-to-k/cdkd#8559, re-measured live): UpdateService replaces its
-# body, and any change to Description / HealthCheckConfig / DnsRecords, a
-# removal included, sends the declared model as it is.
-
-# --- Phase 2 (removed): removals CloudFormation clears (go-to-k/cdkd#8559) --
 echo "==> Phase 2: drop ${SERVICE_NAME}'s Description on its own; ${HC_REMOVED_NAME}'s HealthCheckConfig beside an unchanged Description; ${TTL_NAME}'s Description beside a TTL change"
-# Read by cleanup() too, which removes it on an early exit.
 P2_LOG="$(mktemp -t cdkd-svcdisc-p2.XXXXXX)"
 P2_RC=0
 deploy_phase removed 2>&1 | tee "${P2_LOG}" || P2_RC=$?
@@ -347,9 +271,6 @@ if [ "${P2_RC}" != "0" ]; then
   echo "FAIL: the phase 2 deploy failed (go-to-k/cdkd#8559)" >&2
   exit 1
 fi
-# go-to-k/cdkd#5373: PinnedDnsService's DnsConfig.NamespaceId and RoutingPolicy
-# changed. CloudFormation completes the update without applying either and
-# without replacing the service; cdkd must match that, and say so.
 P2_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${P2_LOG}" | tr '\n' ' ' | tr -s ' ')"
 if ! grep -qF "PinnedDnsService (AWS::ServiceDiscovery::Service): DnsConfig.NamespaceId and DnsConfig.RoutingPolicy changed, but Cloud Map cannot change them on an existing service" <<<"${P2_FLAT}"; then
   echo "FAIL: the phase 2 deploy did not warn that PinnedDnsService's DnsConfig.NamespaceId and RoutingPolicy changes were not applied (go-to-k/cdkd#5373)" >&2
@@ -381,8 +302,7 @@ expect_field "${TTL_ID}" "DnsConfig.DnsRecords[0].TTL" 150 \
 echo "    OK: removed Descriptions and HealthCheckConfig cleared; TTL 90 -> 150 applied (go-to-k/cdkd#8559)"
 expect_cleared "${SECRET_HC_REMOVED_ID}" HealthCheckConfig \
   "a HealthCheckConfig removed beside an unchanged secret-reference Description was not cleared"
-# Compared without printing: either side is the secret's plaintext. The sent
-# Description must be the resolved value, never the recorded reference.
+# Compare without printing: either side is the secret's plaintext.
 if [ "$(service_field "${SECRET_HC_REMOVED_ID}" Description)" != "${SECRET_DESC}" ]; then
   echo "FAIL: the unchanged secret-reference Description of ${SECRET_HC_REMOVED_NAME} moved (go-to-k/cdkd#5112); values withheld" >&2
   exit 1
@@ -398,7 +318,6 @@ echo "    OK: HealthCheckConfig cleared beside an unchanged NoEcho-parameter Des
 expect_nameless "phase 2"
 echo "    OK: the nameless service kept its generated name across phase 2 (go-to-k/cdkd#5348)"
 
-# --- Phase 3 (combined): a removal beside another change (go-to-k/cdkd#8559) --
 echo "==> Phase 3: drop ${HC_NAME}'s Description beside a HealthCheckConfig change"
 if ! deploy_phase combined; then
   echo "FAIL: the phase 3 deploy failed (go-to-k/cdkd#8559)" >&2
@@ -411,12 +330,7 @@ expect_cleared "${HC_ID}" Description \
 echo "    OK: Description cleared beside the HealthCheckConfig change (go-to-k/cdkd#8559)"
 expect_nameless "phase 3"
 
-# --- Phase 4 (refused): DnsConfig removed from a DNS service ---------
-# AWS refuses a DNS service without its DNS config and CloudFormation's update
-# fails (go-to-k/cdkd#8559, measured); the SDK provider refuses it before any
-# call.
 echo "==> Phase 4: drop ${REFUSED_NAME}'s DnsConfig beside an unchanged Description (expected refusal)"
-# Read by cleanup() too, which removes it on an early exit.
 P4_LOG_DIR="$(mktemp -d -t cdkd-svcdisc-p4.XXXXXX)"
 P4_LOG="${P4_LOG_DIR}/deploy.log"
 P4_RC=0
@@ -427,8 +341,6 @@ if [ "${P4_RC}" -eq 0 ]; then
   exit 1
 fi
 P4_FLAT="$(sed 's/\x1b\[[0-9;]*m//g' "${P4_LOG}" | tr '\n' ' ' | tr -s ' ')"
-# Sentinel: AWS's refusal class means the update reached AWS, which the
-# pre-call refusal exists to prevent.
 if grep -qF "Failed to update service discovery service RefusedService: InvalidInput" <<<"${P4_FLAT}"; then
   echo "FAIL: the DnsConfig-less update reached AWS and was refused there; cdkd must refuse it before any call (go-to-k/cdkd#8559)" >&2
   exit 1
@@ -447,7 +359,6 @@ echo "    OK: DnsConfig removal refused before any call, service unchanged (go-t
 expect_nameless "phase 4"
 echo "    OK: the nameless service kept its generated name through phases 3 and 4, the refused one included (go-to-k/cdkd#5348)"
 
-# --- Phase 4b: DrainNamespace onto Cloud Control, holding a draining service (#8667)
 echo "==> Phase 4b: move DrainNamespace onto Cloud Control and put a service from outside the stack in it (#8667)"
 deploy_phase combined --recreate-via-cc-api DrainNamespace --force-stateful-recreation
 DRAIN_REC=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources.DrainNamespace')
@@ -459,10 +370,9 @@ DRAIN_SVC_ID=$(aws servicediscovery create-service --name cdkd-drain-8667 --name
 case "${DRAIN_SVC_ID}" in srv-?*) ;; *) echo "FAIL: could not create the draining service (read '${DRAIN_SVC_ID}')" >&2; exit 1 ;; esac
 echo "    OK: DrainNamespace ${DRAIN_NS_ID} recorded cc-api, holding ${DRAIN_SVC_ID}"
 
-# --- Phase 5: destroy -------------------------------------------------
 echo "==> Phase 5: destroy"
-# The service from outside the stack drains 60 s in: past the destroy's own
-# 5 + 10 + 20 s retries, inside the namespace delete's drain retry.
+# 60 s must outlast the destroy's own 5+10+20 s retries but fall inside the namespace delete's
+# drain retry.
 ( sleep 60; aws servicediscovery delete-service --id "${DRAIN_SVC_ID}" --region "${REGION}" >/dev/null 2>&1 ) &
 DRAIN_PID=$!
 DESTROY_RC=0
@@ -472,8 +382,8 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
   --region "${REGION}" \
   --force --verbose >"${DRAIN_LOG}" 2>&1 || DESTROY_RC=$?
 wait "${DRAIN_PID}" || true
-# The drain retry must have run: a destroy reaching the namespace after the
-# service was already gone passes on pre-fix code too.
+# Require that the drain retry ran: a destroy reaching the namespace after the service is gone
+# proves nothing.
 DRAIN_RETRIED=0
 grep -E 'Retrying DrainNamespace in .*has associated services' "${DRAIN_LOG}" >/dev/null && DRAIN_RETRIED=1
 [ "${DESTROY_RC}" -eq 0 ] || tail -40 "${DRAIN_LOG}" >&2
@@ -492,8 +402,6 @@ fi
 [ "${DRAIN_RETRIED}" = 1 ] || { echo "FAIL: the destroy printed no drain retry of DrainNamespace, so the arm proves nothing (#8667)" >&2; exit 1; }
 echo "    OK: the Cloud Control namespace delete waited out the drain (#8667)"
 
-# Cloud Map service deletion is synchronous; re-query once in case the
-# list index lags briefly.
 for name in "${SERVICE_NAME}" "${TTL_NAME}" "${HC_NAME}" "${REFUSED_NAME}" "${HC_REMOVED_NAME}" "${SECRET_HC_REMOVED_NAME}" "${NOECHO_HC_REMOVED_NAME}" "${NAMELESS_NAME}" "${PINNED_NAME}"; do
   STILL=$(service_id "${name}")
   if [ -n "${STILL}" ] && [ "${STILL}" != "None" ]; then
@@ -506,8 +414,7 @@ for name in "${SERVICE_NAME}" "${TTL_NAME}" "${HC_NAME}" "${REFUSED_NAME}" "${HC
   fi
 done
 echo "    OK: every Cloud Map service is gone"
-# Force-deleted by cdkd; DescribeSecret can lag the delete briefly. Every probe
-# still goes through gone_probe, so a throttle or auth error hard-fails.
+# DescribeSecret can lag the delete briefly.
 SECRET_GONE=0
 for _ in $(seq 1 12); do
   if gone_probe aws secretsmanager describe-secret --secret-id "${DESC_SECRET_NAME}" --region "${REGION}"; then
@@ -528,8 +435,6 @@ if [ -n "${STILL_NS}" ] && [ "${STILL_NS}" != "None" ]; then
   exit 1
 fi
 echo "    OK: public namespace ${PUBLIC_NS_NAME} is gone"
-# Cloud Map deletes the namespace's Route 53 hosted zone with it; a leftover
-# zone is a billed orphan.
 STILL_ZONE=$(aws route53 list-hosted-zones-by-name --dns-name "${PUBLIC_NS_NAME}." \
   --max-items 1 --query "HostedZones[?Name=='${PUBLIC_NS_NAME}.'].Id | [0]" --output text)
 if [ -n "${STILL_ZONE}" ] && [ "${STILL_ZONE}" != "None" ]; then
@@ -543,8 +448,8 @@ echo "    OK: state file is gone"
 
 trap - EXIT INT TERM
 echo "==> Sweep every object version under the stack's state prefix (go-to-k/cdkd#5112)"
-# On the SUCCESS path, after the disarm: a sweep living only in `cleanup` never
-# runs here, and `noncurrent` would leave the delete marker behind.
+# Must purge `all` here: `cleanup` is disarmed on success, and `noncurrent` would leave the delete
+# marker behind.
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 

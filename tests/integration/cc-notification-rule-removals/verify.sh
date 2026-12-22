@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# Verify the two list-backed removal cases on a disabled notification rule (#8310).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,13 +21,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdCcNotificationRuleRemovalsExample"
 REGION="${AWS_REGION:-us-east-1}"
-# Independent invocations must never clean up one another after a failed deploy.
+# Names are per run: one invocation must never clean up another's resources.
 CDKD_TEST_RUN_ID="$(node -p "require('node:crypto').randomBytes(8).toString('hex')")"
 export CDKD_TEST_RUN_ID
 NAME="${STACK}-${CDKD_TEST_RUN_ID}"
@@ -83,8 +71,7 @@ cleanup() {
     return
   fi
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-prefix "${STATE_PREFIX}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
-  # A failed create may not have recorded the generated ARN. Check the name
-  # and the exact source ARN before deleting a rule from the filtered list.
+  # A failed create may not have recorded the ARN: match both name and source ARN before deleting.
   for arn in $(rules | jq -r '.NotificationRules[].Arn'); do
     if aws codestar-notifications describe-notification-rule --arn "${arn}" --region "${REGION}" --output json |
       jq -e --arg name "${NAME}" --arg src "${PROJECT}" '.Name == $name and .Resource == $src'; then
@@ -111,7 +98,7 @@ check_rule() {
       [.Targets[].TargetAddress] == [$topic]'
 }
 
-# Never sweep pre-existing resources when the initial check fails.
+# Check before arming the trap: never sweep pre-existing resources.
 assert_empty
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT

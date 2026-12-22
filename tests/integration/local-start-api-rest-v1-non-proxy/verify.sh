@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — local-start-api-rest-v1-non-proxy integ test (#457)
-#
-# Exercises `cdkd local start-api`'s REST v1 non-AWS_PROXY integration
-# support end-to-end against Docker + the AWS Lambda Node.js base image
-# (which bundles RIE).
-#
-# Routes covered:
-#   - GET /mock-200  -> MOCK integration with request-template-driven
-#                       statusCode + response-template VTL.
-#   - GET /mock-404  -> same, asserts 404 selection.
-#   - GET /http-proxy -> HTTP_PROXY to httpbin.org (tolerant of network
-#                       isolation — accepts 200 OR 502).
-#   - POST /aws-lambda -> AWS Lambda non-proxy integration with
-#                         request-side AND response-side VTL.
-#
-# Run via `/run-integ local-start-api-rest-v1-non-proxy` (recommended)
-# or directly:
-#
-#     bash tests/integration/local-start-api-rest-v1-non-proxy/verify.sh
-#
-# Requires Docker. No AWS deploy.
 
 set -euo pipefail
 
@@ -60,9 +39,6 @@ cleanup() {
       kill -KILL "${SERVER_PID}" 2>/dev/null || true
     fi
   fi
-  # Defense-in-depth: kill any cdkd-local-* container the server didn't
-  # clean up on its own (the existing local-start-api integ uses the
-  # same sweep).
   echo "==> Sweeping any orphan cdkd-local-* docker containers"
   docker ps --filter name=cdkd-local- -q | xargs -r docker rm -f >/dev/null 2>&1 || true
 
@@ -83,7 +59,6 @@ ${CDKD} local start-api \
   >"${LOG_FILE}" 2>&1 &
 SERVER_PID=$!
 
-# Wait for the listening banner.
 echo "==> Waiting for server to listen"
 for i in $(seq 1 60); do
   if grep -q "Server listening on http://${CONTAINER_HOST}:${PORT}" "${LOG_FILE}" 2>/dev/null; then
@@ -169,8 +144,6 @@ if [[ "${STATUS}" != "200" ]]; then
 fi
 BODY="$(cat /tmp/resp.body)"
 echo "    body=${BODY}"
-# Response template wraps the Lambda's `greeting` into {"data": <value>}.
-# Verifies request-side VTL extracted `name` AND response-side VTL ran.
 if ! grep -q 'Hello, Alice' <<<"${BODY}"; then
   echo "FAIL: /aws-lambda body does not show the round-tripped greeting; body was: ${BODY}"
   exit 1

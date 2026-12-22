@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd API Gateway GatewayResponse (4xx/5xx CORS headers) integ.
-#
-# Asserts the DEFAULT_4XX gateway response (CORS header + custom error
-# template) actually serves on a live 403, then re-deploys with a changed
-# header value + an added DEFAULT_5XX response — which rotates the CDK
-# Deployment logical-id hash, exercising the new-Deployment + Stage-repoint +
-# old-Deployment-delete dance. Confirmed-clean /hunt-bugs pattern; regression
-# guard.
-#
-# Phases:
-#   1. Deploy; curl an unknown path -> 403 must carry
-#      access-control-allow-origin: * and the custom error template body.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true; the served 403 header must flip
-#      to https://app.example.com (proves the Stage repointed to the NEW
-#      deployment), DEFAULT_5XX must exist, and the API id must be unchanged
-#      (no API replacement).
-#   3. Destroy + assert the API is gone and the cdkd state is removed.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -53,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdApigwGatewayResponseExample"
@@ -61,15 +29,9 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 API_NAME="cdkd-integ-gwresponse"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 api_id() {
-  # Strict: a probe error (throttle, creds) aborts the caller's `$(api_id)`
-  # capture under `set -e` with the AWS error on stderr, instead of silently
-  # reading as "no API" (issue #1120 capture-form sweep).
   aws apigateway get-rest-apis --region "${REGION}" \
     --query "items[?name=='${API_NAME}'].id | [0]" --output text
 }
@@ -114,15 +76,12 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# Curl the live 403 until the expected origin header serves (edge propagation
-# can lag a deployment by a few seconds). $1 = expected origin value.
 wait_403_origin() {
   local expected="$1" id origin
   id="$(api_id)"
   for _ in $(seq 1 12); do
-    # `|| true` keeps the loop alive when the header is ABSENT (fresh
-    # deployment before the gateway response propagates): without it, grep's
-    # exit 1 + pipefail would kill the script on iteration 1 under `set -e`.
+    # `|| true`: without it, an absent header makes grep and pipefail kill the script on the first
+    # iteration.
     origin="$(curl -si "https://${id}.execute-api.${REGION}.amazonaws.com/prod/nonexistent" 2>/dev/null \
       | tr -d '\r' | grep -i '^access-control-allow-origin:' | awk '{print $2}' || true)"
     if [ "${origin}" = "${expected}" ]; then
@@ -134,7 +93,6 @@ wait_403_origin() {
   return 1
 }
 
-# --- Phase 1: deploy baseline (DEFAULT_4XX with wildcard origin) --------
 echo "==> Phase 1: deploy REST API with DEFAULT_4XX gateway response"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -158,7 +116,6 @@ if ! grep -q '"ok":true' <<<"${OK_BODY}"; then
 fi
 echo "    DEFAULT_4XX serves CORS wildcard + custom template; GET / returns mock body"
 
-# --- Phase 2: change header value + add DEFAULT_5XX ---------------------
 echo "==> Phase 2: re-deploy with changed origin + added DEFAULT_5XX (Deployment rotation)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -169,7 +126,6 @@ if [ "${API_ID_P1}" != "${API_ID_P2}" ]; then
   exit 1
 fi
 
-# Served header must flip — proves the Stage repointed to the NEW deployment.
 wait_403_origin "https://app.example.com"
 echo "    served 403 origin flipped — Stage repointed to the new Deployment"
 
@@ -181,7 +137,6 @@ if [ "${FIVEXX}" != "1" ]; then
 fi
 echo "    DEFAULT_5XX gateway response added"
 
-# --- Phase 3: destroy ----------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

@@ -6,9 +6,6 @@ import type { Construct } from 'constructs';
 export class SubnetMapPublicIpRemovalStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
-    // go-to-k/cdkd#6342: `create` declares MapPublicIpOnLaunch true; the
-    // removal phase drops it (CloudFormation keeps the live true); `readd-false`
-    // declares false over a record that holds no value.
     const phase = process.env.CDKD_TEST_UPDATE ?? 'create';
     const removed = process.env.CDKD_TEST_REMOVAL === 'true';
     const vpc = new ec2.CfnVPC(this, 'Vpc', { cidrBlock: '10.63.0.0/16' });
@@ -16,7 +13,7 @@ export class SubnetMapPublicIpRemovalStack extends cdk.Stack {
       vpcId: vpc.ref,
       cidrBlock: '10.63.1.0/24',
       ...(!removed && { mapPublicIpOnLaunch: phase !== 'readd-false' }),
-      // A second, ordinary difference, so each phase is an update.
+      // The Phase tag is a second difference so each phase is an update.
       tags: [{ key: 'Phase', value: removed ? 'remove' : phase }],
     });
 

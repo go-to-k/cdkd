@@ -2,35 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
-/**
- * go-to-k/cdkd#4606, the IAM instance profile and managed policy arm: a
- * fix-forward deploy deletes the instance profile or managed policy a failed
- * CREATE left in AWS, and keeps one whose name was re-used.
- *
- * - The baseline holds `BaseRole` and `BaseGroup`.
- * - `WITH_ORPHANS=true` adds `ProfileA` and `ProfileC` (each holding
- *   `BaseRole`), `PolicyA` (attached to `BaseGroup` and `BaseRole`) and
- *   `PolicyC` (attached to `BaseRole`). verify.sh deploys that template as a
- *   role that may create an instance profile or managed policy and attach a
- *   policy to `BaseGroup`, but may neither add a role to a profile, attach a
- *   policy to a role, detach a policy, nor delete a profile or policy. So each
- *   CREATE makes the profile or policy, fails on the post-create
- *   `AddRoleToInstanceProfile` / `AttachRolePolicy`, and cannot clean up: the
- *   journal records each as a proven orphan with the `InstanceProfileId` /
- *   `PolicyId` its create answered with. `PolicyA`'s group attach succeeds
- *   before its role attach fails, and its cleanup detach is refused too: the
- *   fix-forward's delete must detach it before deleting.
- * - `ORPHAN_FIX_FORWARD=true` keeps every orphan logical id under another name
- *   (`-b`), so the fix-forward deploy creates four new resources. Before it,
- *   verify.sh deletes `ProfileC`'s profile and `PolicyC`'s policy and
- *   re-creates each name itself (made outside the stack, under another id):
- *   the fix-forward must delete `ProfileA`'s and `PolicyA`'s and keep those
- *   two.
- *
- * L1 resources with explicit names, using only properties the IAM SDK
- * providers handle, so every one stays on the SDK route (`provisionedBy:
- * sdk`), where `isSameResource` / `resourceIdentity` live.
- */
 export class IamProfilePolicyFixForwardOrphanStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

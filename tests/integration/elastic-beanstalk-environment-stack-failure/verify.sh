@@ -1,36 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Elastic Beanstalk environment whose own stack fails (issue #8173).
-#
-# Cloud Control reports an AWS::ElasticBeanstalk::Environment create successful
-# once Elastic Beanstalk calls the environment Ready, even when Elastic
-# Beanstalk's stack behind it (awseb-<EnvironmentId>-stack) ended CREATE_FAILED.
-# CloudFormation fails that create and terminates the environment.
-#
-# Phases:
-#   1. Deploy with an operations role lacking ec2:CreateTags: the deploy must
-#      FAIL naming the awseb stack and CREATE_FAILED, and the environment must
-#      be terminated (no live environment of that name).
-#   2. Deploy with CDKD_TEST_HEALTHY=true (the role gains
-#      AdministratorAccess-AWSElasticBeanstalk): the deploy succeeds, the
-#      environment is Ready on a CREATE_COMPLETE stack and serves "ok".
-#   3. Destroy, and assert the environment, roles, application and state are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -51,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdEbEnvStackFailureExample"
@@ -65,10 +35,8 @@ PROFILE="cdkd-eb8173-prof"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 P1_LOG="${TMPDIR:-/tmp}/cdkd-8173-p1.$$.log"
 P2_LOG="${TMPDIR:-/tmp}/cdkd-8173-p2.$$.log"
-# Elastic Beanstalk's own stacks this run saw (awseb-<EnvironmentId>-stack).
 EB_STACKS=""
 
-# Wait (up to 10 min) until Elastic Beanstalk's stack $1 is gone.
 wait_eb_stack_gone() {
   for _ in $(seq 1 60); do
     if gone_probe aws cloudformation describe-stacks --stack-name "$1" --region "${REGION}"; then return 0; fi
@@ -77,7 +45,6 @@ wait_eb_stack_gone() {
   return 1
 }
 
-# The environment's status, or "none" when Elastic Beanstalk lists no live one.
 env_status() {
   local s
   s=$(aws elasticbeanstalk describe-environments --environment-names "${ENV}" --region "${REGION}" --no-include-deleted \
@@ -86,7 +53,6 @@ env_status() {
   echo "${s}"
 }
 
-# Wait (up to 15 min) until no live environment of that name is left.
 wait_env_terminated() {
   local s
   for _ in $(seq 1 90); do
@@ -112,8 +78,7 @@ cleanup() {
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws elasticbeanstalk terminate-environment --environment-name "${ENV}" --force-terminate --region "${REGION}" >/dev/null 2>&1
   wait_env_terminated
-  # Only names this run read off cdkd's output or the environment, and only
-  # in Elastic Beanstalk's own awseb-e-<id>-stack shape.
+  # Deletion safety: only stack names this run saw, and only in the awseb-e-<id>-stack shape.
   for eb_stack in ${EB_STACKS}; do
     case "${eb_stack}" in
       awseb-e-?*-stack) aws cloudformation delete-stack --stack-name "${eb_stack}" --region "${REGION}" >/dev/null 2>&1 ;;
@@ -141,8 +106,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# The newest Node.js 22 platform on Amazon Linux 2023: AWS retires old platform
-# versions, so a pinned name would stop deploying.
+# AWS retires old platform versions, so a pinned solution stack name would stop deploying.
 CDKD_EB_SOLUTION_STACK=$(aws elasticbeanstalk list-available-solution-stacks --region "${REGION}" \
   --query "SolutionStacks[?contains(@, 'Amazon Linux 2023') && ends_with(@, 'running Node.js 22')] | [0]" --output text)
 case "${CDKD_EB_SOLUTION_STACK}" in

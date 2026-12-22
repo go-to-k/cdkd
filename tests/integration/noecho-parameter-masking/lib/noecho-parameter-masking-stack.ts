@@ -6,82 +6,8 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 /**
- * A `NoEcho: true` template PARAMETER consumed by resources (issue #1998).
- *
- * cdkd records such a value as a LOG-ONLY needle when a `Ref` or `Fn::Sub`
- * variable serves it: the provider's masker, the engine's error text and the
- * `deployments/*.jsonl` event mask it. Since state schema v11 (issue #4043)
- * what cdkd PERSISTS holds `***` where the value served a leaf, and an export
- * alias holding it is refused.
- * `verify.sh` generates the value per run and passes it in through
- * `CDKD_TEST_NOECHO_TOKEN`, which becomes the parameter's `Default` (cdkd
- * deploy takes no `--parameters`).
- *
- * - `NoEchoConsumer`: an SSM String parameter whose value embeds the token
- *   through `Fn::Sub`, so the resolver's `--verbose` `Resolved Fn::Sub:` line
- *   carries it; AWS holds it, and state.json holds `***` there (v11).
- * - `NoEchoStringConsumer` (go-to-k/cdkd#4824): the same, from a parameter
- *   declared `NoEcho: "true"` (the string form), so every NoEcho reader must
- *   accept that spelling too; its value is masked as the boolean form's is
- *   (go-to-k/cdkd#4831).
- * - `NoEchoWitnessTopic` (go-to-k/cdkd#4831): an SNS topic whose create-only
- *   `TopicName` reads `NoEchoWitnessName`, declared `NoEcho` only under
- *   `CDKD_TEST_NOECHO_WITNESS=true`; its `DisplayName` reads a boolean
- *   NoEcho parameter, so the record is marked before the flip.
- * - `NoEchoReject` (only under `CDKD_TEST_NOECHO_REJECT=true`): an SSM
- *   parameter whose `Tier` IS the token. `PutParameter` rejects it with a
- *   service-side `ValidationException` that quotes the value back
- *   (`Value '<token>' at 'tier' failed to satisfy constraint`, measured), so
- *   the deploy fails through the provider's own error masking, the engine's
- *   error masking and the recorded event, the three surfaces the fix covers.
- *   An `AllowedPattern` rejection was the first vehicle and does NOT quote the
- *   value (`Parameter value, cannot be validated against allowedPattern`).
- * - `NoEchoRenamed` (go-to-k/cdkd#4049): an SNS topic whose create-only
- *   `TopicName` is a literal, and under `CDKD_TEST_NOECHO_RENAME=true` embeds
- *   the token, so that redeploy prints the diff's `--verbose`
- *   `requires replacement (from <old> to <new>)` line over it.
- * - `NoEchoAliasProbe` (go-to-k/cdkd#4043): the output's `Export.Name` IS a
- *   second `NoEcho` parameter (`CDKD_TEST_NOECHO_ALIAS_TOKEN`), so every
- *   deploy refuses the alias: it reaches neither state nor the exports index,
- *   and the warning names it masked.
- * - `NoEchoLiteralAliasProbe`, `NoEchoEarlyAliasProbe` and
- *   `NoEchoLateEncodedProbe` (go-to-k/cdkd#4043, Phase B): a literal name
- *   spelling the value only a resource reads, and an earlier literal name
- *   spelling the `Fn::Base64` encoding a LATER name records. Every deploy
- *   refuses all three aliases.
- * - `NoEchoShortAliasProbe` (go-to-k/cdkd#4657): an `Fn::Join` name embedding
- *   a fourth `NoEcho` parameter whose value is 3 characters
- *   (`CDKD_TEST_NOECHO_SHORT_TOKEN`), under the containment floor: only the
- *   positional refusal (the name READS the parameter) refuses it.
- * - `NoEchoSplitConsumer` (go-to-k/cdkd#4049): an SSM String parameter whose
- *   value is the SECOND piece of an `Fn::Split` over a third `NoEcho`
- *   parameter holding two comma-separated pieces
- *   (`CDKD_TEST_NOECHO_SPLIT_TOKEN`), so the resolver's `Resolved Fn::Split`
- *   line carries both pieces. `NoEchoSplitAliasProbe` exports under the FIRST
- *   piece, so every deploy refuses that alias too.
- * - `SplitChild` (go-to-k/cdkd#4049): a nested stack whose
- *   `CommaDelimitedList` parameter `ListIn` is fed that same `NoEcho` STRING,
- *   so the child engine receives it split and trimmed, and prints both
- *   elements on its `Resolved Ref to parameter: ListIn` line unless the
- *   inherited needle is carried element by element. Its SSM parameter holds
- *   the first element.
- * - `NoEchoFailingQueue` (only under `CDKD_TEST_NOECHO_FAIL=true`,
- *   go-to-k/cdkd#4043 Phase C): an SQS queue SQS rejects, created after
- *   `NoEchoConsumer`, so a `--no-rollback` deploy that changes the value
- *   fails with the SSM update journaled for `cdkd rollback`.
- * - `NoEchoSnapshotGroup` (only under `CDKD_TEST_NOECHO_SNAPSHOT=true`,
- *   go-to-k/cdkd#3869): a one-node Redis replication group whose id is
- *   `rg-<token>` and whose `DeletionPolicy` is `Snapshot`. The redeploy that
- *   removes it takes a final snapshot named after the id's first 28
- *   characters, which end inside the token, so no literal needle matches the
- *   snapshot name: only the derived-name judge's snapshot-prefix arm masks it.
- *
  * covers: AWS::SSM::Parameter, AWS::SNS::Topic, AWS::CloudFormation::Stack,
  * AWS::ElastiCache::ReplicationGroup
- */
-/**
- * `SplitChild`: reads its list parameter's first element. A CDK-synthesized
- * nested parameter never says `NoEcho`, so only the parent's value knows it.
  */
 class SplitChild extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
@@ -98,6 +24,8 @@ class SplitChild extends cdk.NestedStack {
   }
 }
 
+// `cdkd deploy` takes no `--parameters`, so values arrive as Defaults. A `Tier` rejection quotes
+// the value; `AllowedPattern` does not.
 export class NoechoParameterMaskingStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -110,9 +38,8 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       default: process.env['CDKD_TEST_NOECHO_TOKEN'] ?? 'cdkd-noecho-unset-token',
     });
 
-    // go-to-k/cdkd#4824: `NoEcho` spelled as the STRING `"true"`, as a
-    // hand-written or included template spells it. CDK emits only the boolean,
-    // so the synthesized declaration is rewritten in place.
+    // CDK emits only boolean `NoEcho`, so the declaration is rewritten to the string `"true"` on
+    // purpose.
     const stringToken = new cdk.CfnParameter(this, 'NoEchoStringToken', {
       type: 'String',
       default: process.env['CDKD_TEST_NOECHO_STRING_TOKEN'] ?? 'cdkd-noecho-string-unset',
@@ -133,13 +60,11 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
     const consumer = new ssm.CfnParameter(this, 'NoEchoConsumer', {
       name: `cdkd-test-noecho-consumer-${account}`,
       type: 'String',
-      // `token-`, not `token=`: the resolver's `--verbose` line prints a value
-      // only when it is shell-inert and not an assignment word, so a `token=`
-      // frame would be DESCRIBED there and the arm could no longer see the
-      // mask (go-to-k/cdkd#4161).
+      // Keep `token-`, not `token=`: `--verbose` does not print assignment words, so the mask
+      // could not be checked.
       value: cdk.Fn.sub('token-${NoEchoToken}'),
-      // go-to-k/cdkd#4043 Phase C: a non-NoEcho sibling the failing mode also
-      // changes, so a rollback that restores it proves the revert's update ran.
+      // The failing mode also changes this non-NoEcho field, so a restoring rollback proves the
+      // revert's update ran.
       description:
         process.env['CDKD_TEST_NOECHO_FAIL'] === 'true'
           ? 'noecho-consumer-failing'
@@ -162,22 +87,20 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       value: 'alias-probe-value',
       exportName: aliasToken.valueAsString,
     });
-    // go-to-k/cdkd#4043 Phase B, the seed: a LITERAL name spelling the value
-    // only `NoEchoConsumer` (a resource) reads. No output reads `NoEchoToken`.
+    // Deliberately a literal name spelling the resource-only value; no output may read
+    // `NoEchoToken`.
     new cdk.CfnOutput(this, 'NoEchoLiteralAliasProbe', {
       value: 'literal-alias-probe-value',
       exportName: `literal-${process.env['CDKD_TEST_NOECHO_TOKEN'] ?? 'cdkd-noecho-unset-token'}`,
     });
-    // go-to-k/cdkd#4043 Phase B, declaration order: an EARLIER literal name
-    // spelling the Fn::Base64 encoding that only the LATER name's resolution
-    // records. The seed holds the value, never its encoding.
+    // Must be declared before NoEchoLateEncodedProbe: it spells the `Fn::Base64` encoding only
+    // that later name records.
     const aliasEncoding = Buffer.from(
       process.env['CDKD_TEST_NOECHO_ALIAS_TOKEN'] ?? 'CdkdNoEchoAliasUnset'
     ).toString('base64');
     new cdk.CfnOutput(this, 'NoEchoEarlyAliasProbe', {
       value: 'early-alias-probe-value',
-      // A `Lazy` so CDK's export-name charset check (it reads only a literal)
-      // lets the encoding's `=` / `+` / `/` through; it synthesizes as a literal.
+      // `Lazy` gets `=`, `+`, `/` past CDK's export-name check, which reads only literals.
       exportName: cdk.Lazy.string({ produce: () => `early-${aliasEncoding}` }),
     });
     new cdk.CfnOutput(this, 'NoEchoLateEncodedProbe', {
@@ -185,7 +108,8 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       exportName: cdk.Fn.base64(aliasToken.valueAsString),
     });
 
-    // go-to-k/cdkd#4657: a 3-character value embedded through an intrinsic.
+    // The value must stay 3 characters (under the containment floor) and be embedded through an
+    // intrinsic.
     const shortToken = new cdk.CfnParameter(this, 'NoEchoShortToken', {
       type: 'String',
       noEcho: true,
@@ -196,10 +120,8 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       exportName: cdk.Fn.join('-', ['short', shortToken.valueAsString, 'probe']),
     });
 
-    // go-to-k/cdkd#4831: a create-only name read from a parameter declared
-    // `NoEcho` only under CDKD_TEST_NOECHO_WITNESS=true, its value unchanged.
-    // `DisplayName` reads a boolean NoEcho parameter, so the record is MARKED
-    // before the flip and still stores the name in plaintext.
+    // `DisplayName` reads a boolean NoEcho parameter so the record is marked before the witness
+    // flips to NoEcho.
     const witnessName = new cdk.CfnParameter(this, 'NoEchoWitnessName', {
       type: 'String',
       noEcho: process.env['CDKD_TEST_NOECHO_WITNESS'] === 'true',
@@ -243,9 +165,8 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
     }
 
     if (process.env['CDKD_TEST_NOECHO_FAIL'] === 'true') {
-      // go-to-k/cdkd#4043 Phase C: fails AFTER NoEchoConsumer's update (it
-      // depends on it), so a `--no-rollback` deploy leaves that update in the
-      // journal for `cdkd rollback` to revert. SQS rejects the retention.
+      // Must fail after NoEchoConsumer's update so `--no-rollback` journals it; SQS rejects this
+      // retention value.
       const failing = new sqs.CfnQueue(this, 'NoEchoFailingQueue', {
         queueName: `cdkd-test-noecho-failing-${account}`,
         messageRetentionPeriod: 9999999,

@@ -4,49 +4,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as iam from 'aws-cdk-lib/aws-iam';
 
 /**
- * Integ fixture for the #651 follow-up — mixed-direction recreate in a
- * single deploy.
- *
- * Two Lambda Functions that migrate in OPPOSITE directions in the SAME
- * `cdkd deploy` call: `FwdProbe` SDK->CC (forward) and `BackProbe` CC->SDK
- * (reverse). Phase env `CDKD_INTEG_PHASE`, set by verify.sh:
- *
- *   - `0` (default): neither function has RuntimeManagementConfig. Plain
- *     deploy -> both `'sdk'`.
- *   - `1` (seed): BackProbe gains RuntimeManagementConfig, deployed with
- *     `--recreate-via-cc-api BackProbe` -> Fwd `'sdk'`, Back `'cc-api'`. This
- *     is the inverted baseline the arm starts from.
- *   - `2` (THE ARM): inverted — FwdProbe gains RuntimeManagementConfig +
- *     `--recreate-via-cc-api FwdProbe`; BackProbe loses it +
- *     `--recreate-via-sdk-provider BackProbe`. Result: Fwd `'sdk'` ->
- *     `'cc-api'`, Back `'cc-api'` -> `'sdk'`.
- *
- * HOW BackProbe's CC BASELINE IS SEEDED. With `--recreate-via-cc-api`, never
- * with the SDK-unwired auto-route. The auto-route needs a property the SDK
- * provider does NOT handle, and that is a moving premise: this fixture seeded
- * through `LoggingConfig`, then `RecursiveLoop`, then
- * `RuntimeManagementConfig`, and each was later wired into
- * `lambda-function-provider.ts`, after which BackProbe silently landed on
- * `'sdk'` and the run failed before reaching anything it tests, and
- * go-to-k/cdkd#5637 wired the type's last SDK-unwired properties.
- * The explicit flag depends on no coverage table, so a backfill cannot rot it.
- *
- * `RuntimeManagementConfig` (default `UpdateRuntimeOn: 'Auto'`; set
- * `'FunctionUpdate'` here) toggles with the phase as the AWS-side witness of
- * each recreate. It was also the property delta a recreate flag needed before
- * go-to-k/cdkd#2651 was fixed, when a flagged resource whose diff was
- * NO_CHANGE was never provisioned. Both layers handle the property today; it
- * is NOT a routing trigger.
- *
- * The single Phase 2 deploy mixes both flags so the deploy engine's
- * recreate-target processing handles both directions in one DAG run.
- * Each target's destroy uses the recorded provisionedBy (correct
- * provider for the old physical resource) and create uses the forced
- * direction hint (correct provider for the new physical resource).
- *
- * Distinct fixture (not extending recreate-via-cc-api / recreate-via-sdk-provider)
- * so each fixture stays single-purpose and the mixed-direction code
- * path has its own reproducible scenario in the integ matrix.
+ * Seed BackProbe onto Cloud Control with the flag, not an SDK-unwired property: the SDK provider
+ * may later wire that property.
  */
 export class RecreateMixedDirectionStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -61,15 +20,12 @@ export class RecreateMixedDirectionStack extends cdk.Stack {
       ],
     });
 
-    // Phase selector — see the phase table in the class comment.
     const rawPhase = process.env['CDKD_INTEG_PHASE'] ?? '0';
     if (!['0', '1', '2'].includes(rawPhase)) {
       throw new Error(`Unknown CDKD_INTEG_PHASE '${rawPhase}' (expected 0 | 1 | 2)`);
     }
     const phase = Number(rawPhase);
 
-    // RuntimeManagementConfig.UpdateRuntimeOn default is 'Auto'; 'FunctionUpdate'
-    // is the non-default we set so the property is observable on AWS.
     const runtimeManagementConfig = { updateRuntimeOn: 'FunctionUpdate' };
 
     const fwd = new lambda.CfnFunction(this, 'FwdProbe', {

@@ -1,57 +1,3 @@
-/**
- * Codegen + CI critic: is every read-only `Fn::GetAtt` attribute classified for
- * whether an IN-PLACE update moves it? (issue #7001)
- *
- * THE GAP THIS CLOSES
- * -------------------
- * An in-place update can move a read-only attribute another resource reads
- * through `Fn::GetAtt` / `Fn::Sub` (a DynamoDB stream's `StreamArn`, a launch
- * template's `LatestVersionNumber`). `cdkd diff` resolves the reader against
- * the RECORDED value, so the reader stays `NO_CHANGE` and keeps the stale value
- * after a successful deploy — unless the attribute is listed in the hand tables
- * of `src/analyzer/diff-calculator/shared.ts` (`IN_PLACE_UPDATE_DERIVED_ATTRS`,
- * `IN_PLACE_UPDATE_ATTRS_MOVED_BY`, `IN_PLACE_UPDATE_DERIVED_ATTR_PREFIXES`).
- * A type missing from them fails open. CloudFormation re-resolves every reader,
- * so it never has this gap.
- *
- * THE POPULATION
- * --------------
- * Every (type, attribute) pair of the pinned `@aws-cdk/aws-service-spec`
- * database (what CDK's L1 `attr*` getters are generated from) whose attribute
- * is not also a property of the type: an attribute naming a property is
- * already promoted by the in-place pass's arm 1. An SDK-provider type the
- * database does not carry yet falls back to its CFn schema fixture's
- * `readOnlyProperties`. Whether a property is create-only comes from the
- * live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`
- * (refreshed daily), not the spec's `causesReplacement`, which lags it
- * (go-to-k/cdkd#7007); the spec answers only for a type the snapshot lacks.
- *
- * CLASSIFICATION
- * --------------
- *   - SDK-provider types (registered in `src/provisioning/register-providers.ts`)
- *     are classified BY HAND in `scripts/in-place-attr-classification.ts`:
- *     `never`, `moved-by <properties>`, `any-update` or `prefix`. A moving
- *     verdict must match its shared.ts row; `in-place-attr-coverage.test.ts`
- *     holds that parity (this script cannot import `src/`).
- *   - Cloud-Control-only types are classified by RULE ({@link classifyByRule}).
- *     A rule claims `never moves in place`, or, for a MOVING rule
- *     ({@link MOVING_RULES}), `any in-place update may move it`: those pairs are
- *     written to OUT_SRC, which shared.ts merges into
- *     `IN_PLACE_UPDATE_DERIVED_ATTRS`. A pair no rule settles is
- *     in the committed baseline (`ccBaseline` in the generated JSON), which the
- *     writer only SHRINKS: it drops entries a rule now settles or the database
- *     no longer has, and never adds one. A Cloud Control pair no rule can
- *     settle RIGHTLY (a moving id) takes a hand verdict in the same file, which
- *     wins over the rules (`ccHand` in the report).
- *
- * `--check` FAILS on an unclassified SDK pair, a classification entry naming no
- * pair, a Cloud Control pair neither a rule nor the baseline settles, a stale
- * baseline entry, and stale generated files.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-in-place-attr-coverage.ts          # write
- *   node --experimental-strip-types scripts/gen-in-place-attr-coverage.ts --check  # critic
- */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +12,6 @@ const __filename = fileURLToPath(import.meta.url);
 const repoRoot = resolve(dirname(__filename), '..');
 export const OUT_JSON = resolve(repoRoot, 'docs/_generated/in-place-attr-coverage.json');
 export const OUT_MD = resolve(repoRoot, 'docs/_generated/in-place-attr-coverage.md');
-/** The MOVING rules' rows, merged into shared.ts `IN_PLACE_UPDATE_DERIVED_ATTRS`. */
 export const OUT_SRC = resolve(
   repoRoot,
   'src/analyzer/diff-calculator/in-place-cc-derived-attrs.generated.ts'
@@ -74,7 +19,6 @@ export const OUT_SRC = resolve(
 const REGISTER_PROVIDERS = resolve(repoRoot, 'src/provisioning/register-providers.ts');
 const FIXTURE_DIR = resolve(repoRoot, 'tests/fixtures/cfn-schemas');
 
-/** The CFn types passed to `registry.register(...)` (whitespace-tolerant). */
 export function parseRegisteredTypes(source: string): Set<string> {
   const out = new Set<string>();
   for (const m of source.matchAll(/registry\.register\(\s*['"](AWS::[A-Za-z0-9:]+)['"]/g)) {
@@ -83,24 +27,17 @@ export function parseRegisteredTypes(source: string): Set<string> {
   return out;
 }
 
-/** One spec resource reduced to what the classification reads. */
 export interface TypeInput {
   readonly type: string;
-  /** Attributes that are not also properties. */
   readonly attributes: readonly string[];
-  /** Top-level property name -> the spec's `causesReplacement` (`yes` / `maybe` / absent). */
   readonly properties: Readonly<Record<string, string | undefined>>;
-  /** The CFn schema's `primaryIdentifier` members (property or attribute names). */
   readonly primaryIdentifier?: readonly string[];
-  /** The spec's `arnTemplate` (the service's documented ARN format), if any. */
   readonly arnTemplate?: string;
 }
 
 /**
- * The top-level create-only property names per type, from the live-registry
- * snapshot (`tests/fixtures/cfn-registry-create-only-paths.json`, refreshed
- * daily; go-to-k/cdkd#7070). A nested create-only path leaves its top-level
- * property in place: its other members still update.
+ * A nested create-only path leaves its top-level property in place: its other members still
+ * update.
  */
 export function registryTopLevelCreateOnly(
   snapshot: ReadonlyMap<string, readonly (readonly string[])[]>
@@ -113,11 +50,8 @@ export function registryTopLevelCreateOnly(
 }
 
 /**
- * `registryCreateOnly` is the type's top-level create-only set from the live
- * registry snapshot. When given, it alone decides whether a property replaces
- * (`yes`, else in place): the pinned spec's `causesReplacement` lags the
- * registry (#7078 measured 21 settled pairs that differ). A type the snapshot
- * lacks (an `AWS::Serverless` type, a retired service) falls back to the spec.
+ * When given, registryCreateOnly alone decides replacement: the spec's causesReplacement lags the
+ * live registry.
  */
 export function typeInputFromSpec(
   resource: SpecResource,
@@ -152,7 +86,6 @@ export function typeInputFromSpec(
   };
 }
 
-/** A type the database lacks: its fixture's read-only properties. */
 function typeInputFromFixture(type: string): TypeInput | undefined {
   const path = resolve(FIXTURE_DIR, `${type.replaceAll('::', '-')}.json`);
   if (!existsSync(path)) return undefined;
@@ -165,19 +98,12 @@ function typeInputFromFixture(type: string): TypeInput | undefined {
   };
 }
 
-/** A spec type plus the top-level read-only properties its fixture adds. */
 function withFixtureAttributes(t: TypeInput): TypeInput {
   const extra = (typeInputFromFixture(t.type)?.attributes ?? []).filter(
     (a) => !a.includes('/') && !t.attributes.includes(a) && !Object.hasOwn(t.properties, a)
   );
   return extra.length === 0 ? t : { ...t, attributes: [...t.attributes, ...extra].sort() };
 }
-
-// ---------------------------------------------------------------------------
-// Cloud Control rules. Each claims "never moves in place", bar the MOVING
-// rules, which claim "any in-place update may move it" and are emitted as
-// shared.ts rows (`IN_PLACE_UPDATE_DERIVED_ATTRS`) through OUT_SRC.
-// ---------------------------------------------------------------------------
 
 export type RuleName =
   | 'no-in-place-update'
@@ -193,172 +119,61 @@ export type RuleName =
   | 'parent-fixed'
   | 'operational-status';
 
-/** Rules whose verdict is `any-update`; every other rule's is `never`. */
 export const MOVING_RULES: ReadonlySet<RuleName> = new Set([
   'update-timestamp',
   'update-marker',
   'operational-status',
 ]);
 
-/** Who or which request created the resource. */
 const CREATOR = /^(CreatedBy|Creator|CreatorRequestId)$/;
 /**
- * The account that owns the resource, by a name that says account. A bare
- * `OwnerId` is not settled: it can name another owner (a CodeStar sync
- * configuration's repository owner, which a `RepositoryLinkId` change moves).
+ * A bare OwnerId stays unsettled: it can name another owner (e.g. a repository owner), which an
+ * in-place change moves.
  */
 const OWNER_ACCOUNT = /^((Owner|Owning)(AccountId|Account)|AwsAccountId|ResourceOwner)$/;
 /**
- * Version attributes that describe something an update of the resource does
- * not write: a service-side catalog or software level (moved by the service,
- * never by the template), or a snapshot's source. They are not
- * `update-marker`s; each takes a hand verdict.
+ * Versions an update of the resource does not write (service-side levels, a snapshot's source):
+ * each takes a hand verdict.
  */
 export const NOT_UPDATE_MARKERS: ReadonlySet<string> = new Set([
   'AWS::ControlTower::LandingZone.LatestAvailableVersion',
   'AWS::ODB::CloudExadataInfrastructure.DbServerVersion',
   'AWS::ODB::CloudExadataInfrastructure.StorageServerVersion',
 ]);
-/** Who or where last wrote it, or a token every write replaces. */
 const LAST_WRITER = /^(LastModified(By|User|Region)|(Last)?UpdatedBy|ETag)$/;
 
 const CREATION_TIMESTAMP = /^(Create|Created|Creation)(At|Time|Date|Timestamp|DateTime|On)?$/;
 const UPDATE_TIMESTAMP = /Update|Modif/;
-/** An undotted last-update time: `UpdatedAt`, `LastModifiedTime`, `LastUpdated`. */
 const UPDATE_TIME =
   /^(Last)?(Update|Updated|Modified|Modification)(At|Time|Date|DateTime|Timestamp|TimeStamp|On|TimeSeconds)?$/;
 const VERSIONED = /Version|Revision/;
-/**
- * An operational status or state, or the message, reason or error that
- * explains it: `Status`, `ConnectionState`, `StatusReason`,
- * `EnablementStatusReason`, `StatusSummaries`, `FailureReason`,
- * `LastModificationErrors`, `Health`.
- */
 const OPERATIONAL_STATUS =
   /(Status|State|Statuses|States)(Message|Reason|Reasons|Detail|Details|Info|Code|Description|Summary|Summaries|SummaryByRegion)?$|^(Last)?(Modification)?(Error|Errors|Failure)(Message|Reason|Reasons|Details|Info|Code)?$|^(Health|Progress)$/;
-/** An identity-shaped name: what a service mints or the ARN it builds. */
 const IDENTITY_SHAPED = /(Arn|ARN|Id|ID|Identifier|Uuid|UUID)$/;
-/** ARN template placeholders filled by the stack's environment. */
 const PSEUDO_PLACEHOLDERS: ReadonlySet<string> = new Set(['Partition', 'Region', 'Account']);
 
-/**
- * Pairs held out of rules because the pinned spec marks a property as
- * create-only and the live registry allows it to change in place
- * (go-to-k/cdkd#7007).
- */
 export const RULE_HELD_OUT: ReadonlySet<string> = new Set([
-  // The live registry makes the ONTAP Protocol in place (the pinned spec
-  // called it create-only), and whether an SMB password change re-mints the
-  // managed secret is not documented: no rule may settle these.
+  // Live registry makes ONTAP Protocol in place; unknown if an SMB password change re-mints the
+  // secret, so no rule may settle these.
   'AWS::DataSync::LocationFSxONTAP.Protocol.SMB.ManagedSecretConfig',
   'AWS::DataSync::LocationFSxONTAP.Protocol.SMB.CmkSecretConfig.SecretArn',
 ]);
 
 /**
- * Cloud Control types whose in-place update registers a new revision that
- * the ARN carries, although no attribute or property name says so. Their
+ * Types whose in-place update registers a new revision carried in the ARN, though no name says so:
  * own identity is never rule-settled.
  */
 export const REVISIONED_ARN_TYPES: ReadonlySet<string> = new Set([
-  // `job-definition/<name>:<revision>`; an update registers the next revision.
   'AWS::Batch::JobDefinition',
 ]);
 const OWN_IDENTITY = /^(.*?)(Arn|ARN|Id|ID|Uuid|UUID)$/;
 
-/**
- * The rule settling `attribute` of `input` as never moving in place, or
- * `undefined` for a pair no rule settles (it goes to the baseline).
- *
- * - `no-in-place-update`: every property but `Tags` replaces the resource
- *   (`causesReplacement: yes`), so the only in-place update is a tag edit.
- *   An update timestamp is left out: a tag edit may stamp it. So is an
- *   operational status (`operational-status`).
- * - `creation-timestamp`: an undotted creation time. A dotted one is a member
- *   of a nested object an update can re-create (an MSK configuration's
- *   `LatestRevision.CreationTime`).
- * - `own-identity`: an undotted `Arn` / `Id` / `Uuid`, bare or prefixed by a
- *   tail of the type's own name (`AWS::ECS::Service` `ServiceArn`, a
- *   `GraphQLApi`'s `ApiId`), on a type with NO in-place-updatable property
- *   named `...Name` or `Path`: an ARN or id embeds the resource's name or path
- *   when it embeds anything mutable (a CodeCommit rename, an IAM user's path).
- *   Another resource's id or ARN (`VpcId`, `SnsTopicArn`) is not own identity,
- *   and neither is one of a VERSIONED type (a `Version...` attribute or an
- *   in-place `Version...` property): its ARN can carry the version an update
- *   mints (`AWS::GameLift::ContainerGroupDefinition` `.../<name>:<version>`).
- *   A type whose ARN carries a revision no attribute or property names is
- *   listed by hand in {@link REVISIONED_ARN_TYPES}. Nor is a type with an
- *   in-place parent or foreign reference (`...Arn` / `...Id` /
- *   `...Identifier`): its ARN may embed it (`AWS::Connect::User`
- *   `instance/<instance>/agent/<id>` under an in-place `InstanceArn`), so
- *   only `primary-identifier` and the ARN-template rules below may settle it.
- * - `primary-identifier`: an identity-shaped (`...Arn` / `...Id` /
- *   `...Identifier` / `...Uuid`) member of the CFn `primaryIdentifier`. The
- *   resource type handler contract: "The primaryIdentifier returned in every
- *   progress event must match the primaryIdentifier passed into the request"
- *   of an update. A member of another shape can be derived from writable
- *   input despite the contract (`AWS::EC2::VPCGatewayAttachment`
- *   `AttachmentType`, which an internet / VPN gateway swap moves). Neither is
- *   a `Version...` / `Revision...` member (an update can mint one), an ARN
- *   whose `arnTemplate` has a placeholder ENDING with an in-place property's
- *   name, nor an ARN with no template on a VERSIONED type with an in-place
- *   name or path (its ARN may carry the version), nor one on a type with an
- *   in-place parent or foreign reference (`...Arn` / `...Id` / `...Identifier`,
- *   a name not the resource's own, such as a hook's `TypeName`), which the
- *   ARN may embed. Otherwise a template-less ARN is settled: every rename probe of #7007 kept it (#7069's
- *   26 pairs; BCM Dashboard, CloudWatch MetricDataQueryDefinition, InspectorV2
- *   Filter and MediaLive EventBridgeRuleTemplate in part 5).
- * - No rule settles an own id or ARN of an `...Association` type with an
- *   in-place `...Id` property: re-pointing it replaces the
- *   association under a new id.
- * - `arn-template`: the type's own `Arn`, on an unversioned type (as for
- *   `own-identity`), whose documented `arnTemplate` is built only from the
- *   environment and from values fixed for the resource's life: a
- *   primary-identifier member or a create-only property, named as-is or as
- *   `<TypeName><Id|Name|Identifier>` for the bare member (`fleet/${FleetName}`
- *   over a create-only `Name`), or the own minted id (`${ResourceId}`,
- *   `${Id}`, `${<...TypeName>Id}`) when an id is a primary-identifier member.
- *   A placeholder naming anything else (another resource's id, a writable
- *   name) settles nothing.
- * - `creator`: who or which request created it (`CreatedBy`,
- *   `CreatorRequestId`): a creation fact, like the creation time.
- * - `owner-account`: the owning account (`OwnerAccountId`, `OwnerAccount`,
- *   `AwsAccountId`, ...) on a type with no in-place `...Account...` /
- *   `...Owner...` property: an update never moves a resource between
- *   accounts. A bare `Owner` or `OwnerId` may name another owner and is not
- *   settled.
- * - `identifier-arn-member`: an own id the type's fixed primary-identifier
- *   ARN embeds per its `arnTemplate` (`flow/${FlowId}` holds a Flow's `Id`).
- * - `update-marker` (MOVING): a version or revision (bar an `Initial...` one,
- *   a primary-identifier member, the number of a `...Version` resource,
- *   which is its identity, a `...Snapshot`'s source version, and the
- *   service-side versions in {@link NOT_UPDATE_MARKERS}), the last writer (`LastModifiedBy`, `UpdatedBy`,
- *   `LastModifiedRegion`) or an `ETag`: each update may restamp it.
- * - `parent-fixed` / `update-marker` for a dotted member of a settled parent
- *   attribute: the member is part of the parent's value, so it never moves
- *   when the parent never does, and may move whenever the parent may (a
- *   member update time is moving either way).
- * - `update-timestamp` (MOVING): an undotted last-update time. Whether a
- *   Cloud Control update, a tag edit included, stamps it is the handler's
- *   choice, so any in-place update may move it.
- * - `operational-status` (MOVING): a status or state, or the message, reason
- *   or error explaining it, dotted or not ({@link OPERATIONAL_STATUS}). An
- *   update handler returns once the resource is stable, but the stable value
- *   can differ from the one recorded at create: an in-place property sets it
- *   (a CloudTrail event data store's `IngestionEnabled: false` leaves
- *   `Status` `STOPPED_INGESTION`), or the service reports the update itself
- *   (`UPDATE_COMPLETE`). Proving neither per type takes its handler, so any
- *   in-place update may move it. A wrong `moving` costs only a speculative
- *   promotion, which the deploy skips when the value is unchanged. It holds
- *   on a type whose only in-place property is `Tags` too: no measurement
- *   shows a tag edit leaving every status alone.
- */
+/** An update timestamp or status is left out under no-in-place-update: a tag edit may change it. */
 export function classifyByRule(input: TypeInput, attribute: string): RuleName | undefined {
   if (RULE_HELD_OUT.has(`${input.type}.${attribute}`)) return undefined;
   const writable = Object.entries(input.properties).filter(
     ([name, replaces]) => name !== 'Tags' && replaces !== 'yes'
   );
-  // A status is left out like an update time: no measurement shows a tag
-  // edit leaving every status alone (go-to-k/cdkd#7007 part 5).
   if (
     writable.length === 0 &&
     !UPDATE_TIMESTAMP.test(attribute) &&
@@ -367,10 +182,8 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
     return 'no-in-place-update';
   }
   if (attribute.includes('.')) {
-    // A member is part of its parent attribute's value: it moves when the
-    // parent may, and never moves when the parent never does (bar a member
-    // update time, which a tag edit may stamp, and a member status, which an
-    // update may move whatever the parent is).
+    // A member moves only if its parent may, except update times and statuses, which may move
+    // regardless of the parent.
     const leaf = attribute.slice(attribute.lastIndexOf('.') + 1);
     if (OPERATIONAL_STATUS.test(leaf)) return 'operational-status';
     const parent = attribute.slice(0, attribute.indexOf('.'));
@@ -380,8 +193,8 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
     if (MOVING_RULES.has(parentRule) || UPDATE_TIME.test(leaf)) return 'update-marker';
     return 'parent-fixed';
   }
-  // After `no-in-place-update` on purpose: a tag-only type's update time is
-  // moving too, since a tag edit may stamp it.
+  // Must stay after no-in-place-update; a tag-only type's update time is still moving, since a tag
+  // edit may stamp it.
   if (UPDATE_TIME.test(attribute)) return 'update-timestamp';
   if (OPERATIONAL_STATUS.test(attribute)) return 'operational-status';
   if (CREATION_TIMESTAMP.test(attribute)) return 'creation-timestamp';
@@ -393,7 +206,6 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
     (VERSIONED.test(attribute) &&
       !attribute.startsWith('Initial') &&
       !typeName.endsWith('Version') &&
-      // A snapshot's versions are its source's, captured at creation.
       !typeName.endsWith('Snapshot') &&
       !NOT_UPDATE_MARKERS.has(`${input.type}.${attribute}`) &&
       !primaryIdentifier.includes(attribute))
@@ -409,38 +221,22 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
   const placeholders = [...(input.arnTemplate ?? '').matchAll(/\$\{([^}]*)\}/g)].map(
     (x) => x[1]!
   );
-  // A placeholder names an in-place property when it ends with one's name
-  // (`sampling-rule/${SamplingRuleName}` over an in-place `RuleName`).
   const templateNamesWritable = placeholders.some((ph) =>
     writable.some(([name]) => ph.endsWith(name))
   );
   const isArn = /(Arn|ARN)$/.test(attribute);
   const mutableName = writable.some(([name]) => name.endsWith('Name') || name === 'Path');
-  // An association whose target is in place is re-pointed by REPLACING the
-  // association, which mints a new id (EC2 `ReplaceRouteTableAssociation` /
-  // `ReplaceNetworkAclAssociation` return `NewAssociationId`): no own id or ARN
-  // of it is settled.
+  // Re-pointing an in-place association target REPLACES the association under a new id (EC2
+  // Replace*Association).
   const reassociable =
     typeName.endsWith('Association') && writable.some(([name]) => name.endsWith('Id'));
   if (reassociable) return undefined;
-  // A versioned id (`MessageTemplateVersionArn`) can be minted by the update
-  // itself; an ARN whose documented template names an in-place property
-  // (`segment/${SegmentName}`) contradicts the contract; and an ARN with no
-  // template, on a type with an in-place name, may embed it. None is settled.
   const versioned =
     REVISIONED_ARN_TYPES.has(input.type) ||
     input.attributes.some((a) => VERSIONED.test(a)) ||
     writable.some(([name]) => VERSIONED.test(name));
-  // A primary-identifier ARN with no template on a type with an in-place
-  // name is settled by the contract, as measured (#7069's renames, and the
-  // BCM Dashboard / CloudWatch MetricDataQueryDefinition / InspectorV2
-  // Filter renames of go-to-k/cdkd#7007 part 5), only when the in-place
-  // names are the resource's OWN (`Name`, `DisplayName`, `Path`,
-  // `<...TypeName>Name`) and no in-place property names a parent or another
-  // resource (`...Arn` / `...Id` / `...Identifier`, a `TypeName`): an ARN may
-  // embed those (`type-configuration/hook/<TypeName>/...`,
-  // `instance/<instance>/...`). A versioned type stays out too: its ARN may
-  // carry a version.
+  // ARNs may embed an in-place parent or foreign reference (...Arn/...Id/...Identifier, TypeName)
+  // or a version; settle only own names.
   const ownNameOnly = writable.every(([name]) => {
     if (IDENTITY_SHAPED.test(name)) return false;
     if (!name.endsWith('Name') && name !== 'Path') return true;
@@ -458,16 +254,11 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
   const prefix = m?.[1]!.toLowerCase();
   const own = prefix !== undefined && (prefix === '' || typeName.toLowerCase().endsWith(prefix));
   if (!own) return isPrimaryIdentifier ? 'primary-identifier' : undefined;
-  // An in-place parent or foreign reference (`InstanceArn`, `VpcId`,
-  // `RoleArn`) may be embedded in the own ARN (`instance/<instance>/agent/...`)
-  // or re-parent the resource under a new id, as for `primary-identifier`
-  // below: such a type's own identity is left to the primary-identifier
-  // contract and the documented ARN template.
+  // An in-place parent or foreign reference may be embedded in the own ARN or re-parent the
+  // resource under a new id.
   const foreignReference = writable.some(([name]) => IDENTITY_SHAPED.test(name));
   if (!versioned && !mutableName && !foreignReference) return 'own-identity';
   if (isPrimaryIdentifier) return 'primary-identifier';
-  // The type's own primary-identifier ARN is fixed (the contract above), and
-  // its documented template embeds this id: `flow/${FlowId}` holds `Id`.
   const fixedOwnArn =
     input.arnTemplate !== undefined &&
     !templateNamesWritable &&
@@ -487,9 +278,8 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
           typeName.toLowerCase().endsWith(attribute.slice(0, -s.length).toLowerCase())
       )
   );
-  // A versioned name reaches here only as an `Initial...` one, a
-  // primary-identifier member or a `...Version` type's number (the
-  // `update-marker` exclusions): kept out as a guard.
+  // Keep the VERSIONED guard: an `Initial...` name, a primary-identifier member or a `...Version`
+  // type's number can still reach here.
   if (!isArn && fixedOwnArn && embedded && !VERSIONED.test(attribute)) {
     return 'identifier-arn-member';
   }
@@ -498,10 +288,8 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
   }
   const fixed = (name: string): boolean =>
     primaryIdentifier.includes(name) || input.properties[name] === 'yes';
-  // The resource's own minted id, which the spec spells `${ResourceId}`,
-  // `${Id}` or `${<Type>Id}` (`eventbridge-rule-template:${EventBridgeRuleTemplateId}`,
-  // `task-definition/${WirelessGatewayTaskDefinitionId}`): fixed when an id is
-  // a primary-identifier member.
+  // The spec spells the own minted id ${ResourceId}, ${Id} or ${<Type>Id}; it is fixed when an id
+  // is a primaryIdentifier member.
   const pidOwnId = primaryIdentifier.some(
     (p) => /(Id|Identifier)$/.test(p) && !/Account/.test(p) && !VERSIONED.test(p)
   );
@@ -518,11 +306,6 @@ export function classifyByRule(input: TypeInput, attribute: string): RuleName | 
   return placeholders.every(placeholderFixed) ? 'arn-template' : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Hand classification lookup (SDK-provider types).
-// ---------------------------------------------------------------------------
-
-/** The classification key covering `attribute`: itself, else a `Family.*` key. */
 export function classificationKeyFor(
   byAttr: Readonly<Record<string, InPlaceAttrVerdict>>,
   attribute: string
@@ -535,10 +318,6 @@ export function classificationKeyFor(
   }
   return undefined;
 }
-
-// ---------------------------------------------------------------------------
-// The report.
-// ---------------------------------------------------------------------------
 
 export interface SdkRow {
   readonly type: string;
@@ -562,25 +341,15 @@ export interface Report {
     readonly ccBaseline: number;
   };
   readonly sdk: readonly SdkRow[];
-  /**
-   * Cloud Control pairs classified BY HAND (a verdict no rule can reach, such
-   * as a moving id), which take precedence over the rules.
-   */
   readonly ccHand: readonly SdkRow[];
-  /** Cloud Control pairs a MOVING rule settles (`any-update`): type -> attributes. */
   readonly ccMoving: Readonly<Record<string, readonly string[]>>;
-  /** Cloud Control pairs no rule settles, frozen: type -> attributes. */
   readonly ccBaseline: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface Findings {
-  /** SDK pairs with no hand verdict: `Type.Attr`. */
   readonly unclassifiedSdk: string[];
-  /** Hand classification keys covering no pair: `Type.Key`. */
   readonly staleClassification: string[];
-  /** Cloud Control pairs neither a rule nor the baseline settles. */
   readonly unclassifiedCc: string[];
-  /** Baseline entries no longer an unsettled Cloud Control pair. */
   readonly staleBaseline: string[];
 }
 
@@ -665,8 +434,8 @@ export function buildReport(input: BuildInput): { report: Report; findings: Find
         continue;
       }
       let rule = classifyByRule(t, attribute);
-      // A member's `parent-fixed` reads its parent's RULE; a parent the hand
-      // classification calls moving moves the member too, so nothing settles it.
+      // parent-fixed reads only the parent's RULE; a hand verdict calling the parent moving
+      // unsettles the member.
       if (rule === 'parent-fixed') {
         const parent = handRow(t.type, byAttr, attribute.slice(0, attribute.indexOf('.')));
         if (parent !== undefined && parent.verdict !== 'never') rule = undefined;
@@ -802,7 +571,6 @@ export function renderMarkdown(report: Report): string {
   return lines.join('\n');
 }
 
-/** The MOVING rules' rows as a `src/` module (formatted as `vp fmt` leaves it). */
 export function renderSrc(report: Report): string {
   const lines = [
     '/**',
@@ -864,8 +632,8 @@ export function loadInputs(): Omit<BuildInput, 'baseline' | 'classification'> {
     );
     if (t === undefined || seen.has(t.type)) continue;
     seen.add(t.type);
-    // #8389: a registered type's schema can gain an attribute before the
-    // pinned spec does (DocDB `PortAsString`); its fixture adds it here.
+    // A registered type's schema can gain an attribute before the pinned spec does; its fixture
+    // adds it.
     types.push(registered.has(t.type) ? withFixtureAttributes(t) : t);
   }
   for (const type of registered) {
@@ -939,9 +707,8 @@ function main(): void {
     }
   }
   if (problems.length > 0) {
-    // Write mode WARNS and exits 0, as the generators beside it in
-    // `gen:all-matrices` do: the schema-refresh workflow runs that chain under
-    // `set -e`, and its PR must still open for the `:check` step to red.
+    // Write mode must exit 0: the schema-refresh workflow runs the gen chain under set -e and its
+    // PR must still open.
     if (!process.argv.includes('--check')) {
       process.stderr.write(`in-place-attr-coverage: WARN\n${problems.join('\n')}\n`);
       return;

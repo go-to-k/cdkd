@@ -3,19 +3,8 @@ import * as elb from 'aws-cdk-lib/aws-elasticloadbalancing';
 import type { Construct } from 'constructs';
 
 /**
- * A Classic Load Balancer whose `HealthCheck` the removal phase drops
- * (go-to-k/cdkd#8079). The registry schema leaves `HealthCheck` mutable, and a
- * change applies in place, but CloudFormation REPLACES the load balancer when
- * the block is removed (new physical id, health check back to the default
- * TCP:80). cdkd's measured removal row plans the same replacement; before it,
- * the deploy failed (Cloud Control `NotUpdatable`, "no replacement rule").
- *
- * Unnamed, so the replacement can create before it deletes; found by its
- * `cdkd-integ` tag for cleanup.
- *
- * Phases (env per phase): CDKD_TEST_UPDATE=true changes the health check
- * target (in place); CDKD_TEST_REMOVAL=true drops the block (replacement).
- *
+ * CloudFormation replaces the LB when HealthCheck is removed; unnamed so the replacement can
+ * create before delete.
  * covers: AWS::ElasticLoadBalancing::LoadBalancer
  */
 export class ElbClassicHealthcheckRemovalStack extends cdk.Stack {

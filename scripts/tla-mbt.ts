@@ -1,46 +1,17 @@
-/**
- * Model-based testing: turn TLC's output into the fixed traces the MBT tests
- * replay on the real code (specs/tla/README.md, "Model-based testing").
- *
- *   node --experimental-strip-types scripts/tla-mbt.ts <model> <raw dir>
- *
- * `specs/tla/run.sh mbt <model>` fills `<raw dir>` and calls this; it writes
- * `tests/fixtures/tla-mbt/<model>.json` to stdout's caller. Two inputs:
- *
- * - `<config>.witness.out`: TLC's `-tool` output for a `-prefix` witness
- *   config, whose counterexample (BFS-shortest, one worker) becomes a
- *   regression trace the CURRENT code must pass.
- * - `<config>.graph.dot`: TLC's `-dump dot,actionlabels` state graph of a CI
- *   config. Every transition label, and every consecutive pair of labels, is
- *   a coverage target; for each, the shortest path from an initial state that
- *   ends in it is a candidate, and a greedy set cover keeps the fewest
- *   candidates that cover every target (ties broken by length, then by the
- *   trace's text), so the output depends on the state graph alone.
- *
- * TLC 1.7.4 (the pinned version) has no `-dumpTrace json`, so the TLA+ values
- * in both are parsed here into JSON: a record or a function over model values
- * becomes an object, a sequence (or a function over 1..n) an array, a set a
- * sorted array, a model value a string.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type TlaValue = number | string | boolean | TlaValue[] | { [key: string]: TlaValue };
 export type TlaState = Record<string, TlaValue>;
 export interface TraceStep {
-  /** The action that led to `state` (`Init` for the first). */
   action: string;
-  /** A finer label the model's labeller derives from the step (equal to `action` when it has none). */
   label: string;
   state: TlaState;
 }
 export interface Trace {
-  /** `witness`: a `-prefix` counterexample; `coverage`: a sampled CI behavior. */
   kind: 'witness' | 'coverage';
   config: string;
-  /** For a witness: the invariant the pre-fix model violates at its last state. */
   violates?: string;
-  /** For coverage: the targets this trace was chosen for. */
   covers?: string[];
   steps: TraceStep[];
 }
@@ -50,14 +21,12 @@ export interface TraceFile {
   targets: {
     labels: string[];
     pairs: string[];
-    /** Targets only behaviors the harness cannot take reach, with the rule(s). */
     unrealizable: Record<string, string>;
     rules: Record<string, string>;
   };
   traces: Trace[];
 }
 
-// ------------------------------------------------------------ TLA+ values
 export function parseValue(text: string): TlaValue {
   let i = 0;
   const ws = (): void => {
@@ -105,7 +74,6 @@ export function parseValue(text: string): TlaValue {
       return out;
     }
     if (eat('(')) {
-      // A function over model values: (a :> 1 @@ b :> 2).
       const out: Record<string, TlaValue> = {};
       do {
         const key = value();
@@ -140,7 +108,6 @@ export function parseValue(text: string): TlaValue {
   return v;
 }
 
-/** `/\ x = 1\n/\ y = <<...>>` (a TLC state) as an object. */
 export function parseState(text: string): TlaState {
   const out: TlaState = {};
   const parts = text.split(/^\/\\ /m).filter((p) => p.trim() !== '');
@@ -156,12 +123,6 @@ function cmp(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-// ------------------------------------------------------------- labellers
-/**
- * A finer label for a step than TLC's action name, where the action name
- * alone hides what the step did: the traits model has one `Step` action for
- * every op and outcome, and the journal's actions take a resource or an op.
- */
 type Labeller = (action: string, before: TlaState | undefined, after: TlaState) => string;
 
 const LABELLERS: Record<string, Labeller> = {
@@ -182,14 +143,10 @@ const LABELLERS: Record<string, Labeller> = {
   },
   journal: (action, before, after) => {
     if (before === undefined) return 'Init';
-    // RbAct sits under `\E i \in 1..Len(jr) : \E op \in jr[i].ops` in Next,
-    // which TLC 1.7.4 reports as the enclosing `Next`: the only such step.
+    // TLC 1.7.4 reports RbAct as the enclosing `Next`; it is the only step reported that way, so
+    // `Next` here always means RbAct.
     if (action === 'Next' || action === 'RbAct') {
-      // Acted (a delete or revert sent) or skipped (record moved on).
-      // Acted: the op is pending its save (`rbPend`), even when AWS already
-      // lost the resource; skipped: the op left `rbOps` with nothing sent.
       if (JSON.stringify(after['rbPend']) !== JSON.stringify(before['rbPend'])) return 'RbAct:acted';
-      // Skipped: the record holds no copy (already done) or another one (a mismatch).
       const op = listOf(before['rbOps']).find((o) => !listOf(after['rbOps']).some((x) => JSON.stringify(x) === JSON.stringify(o)));
       const r = String(mapOf(op)['r']);
       return mapOf(before['st'])[r] === 0 ? 'RbAct:absent' : 'RbAct:mismatch';
@@ -198,8 +155,6 @@ const LABELLERS: Record<string, Labeller> = {
       return after['nextPid'] === before['nextPid'] ? 'Create:handedBack' : 'Create:new';
     }
     if (action === 'Fail') {
-      // Two ops with an intent written and nothing created yet: both are in
-      // flight in the code, and both fail (the harness's `alsoFail`).
       const open = Object.keys(mapOf(before['mem'])).filter(
         (r) => mapOf(before['mem'])[r] === 0 && listOf(before['todo']).includes(r) && listOf(before['ledger']).includes(r)
       );
@@ -208,7 +163,6 @@ const LABELLERS: Record<string, Labeller> = {
     return action;
   },
   segments: (action, before) => (before === undefined ? 'Init' : action),
-  // The DAG model's save-chain tail (configs S10 / S10-prefix): outcomes from the state change.
   dag: (action, before, after) => {
     if (before === undefined) return 'Init';
     const set = (v: TlaValue | undefined): string => JSON.stringify(v);
@@ -236,11 +190,6 @@ const LABELLERS: Record<string, Labeller> = {
   },
 };
 
-/**
- * Whether the code has a dispatch or a save start to make in this turn: a
- * node ready under the concurrency (MC.tla's `Deps_chain`: b reads a; C = 2),
- * or a queued save with none in flight.
- */
 function sameTurnPending(st: TlaState): boolean {
   const node = mapOf(st['st']);
   const deps: Record<string, string[]> = { a: [], b: ['a'], c: [] };
@@ -257,22 +206,12 @@ function sameTurnPending(st: TlaState): boolean {
   return ready || save;
 }
 
-/** The node a dag step acted on: the one whose `field` changed. */
 export function dagNode(before: TlaState, after: TlaState, field: string): string {
   const b = mapOf(before[field]);
   const a = mapOf(after[field]);
   return Object.keys(a).find((n) => JSON.stringify(a[n]) !== JSON.stringify(b[n])) ?? '';
 }
 
-// --------------------------------------------------------------- filters
-/**
- * Model steps the replay cannot take, per model -- most a HARNESS limitation
- * the real code does not have, one the code's own fixed order (each reason
- * says which): a coverage trace is
- * drawn only from behaviors that avoid them, and a target only such behaviors
- * reach is listed as unrealizable with the rule's reason. A small automaton
- * (`auto`, a string) carries what a rule needs from earlier steps.
- */
 interface StepFilter {
   reasons: Record<string, string>;
   step: (
@@ -293,7 +232,6 @@ const FILTERS: Record<string, StepFilter> = {
       'destroy-tokens-last':
         "CODE ORDER: a destroy that settles a ledger-only create while a resource its record or journal names is still live: the code's destroy deletes those first, then settles ledger-only creates (ledger-only-creates.ts)",
     },
-    // `auto`: the ops of the running deploy that wrote an intent and have not created yet.
     step: (auto, label, before, after) => {
       const open = auto === '' ? [] : auto.split(',');
       if (label === 'LedgerPut') {
@@ -313,7 +251,6 @@ const FILTERS: Record<string, StepFilter> = {
   },
 };
 
-/** The dag filters, per coverage config: `Window` differs between them. */
 const SAME_TURN =
   "CODE ORDER: a dispatch or a save start the code makes in the turn that enabled it (the executor's dispatch loop and the save chain's `then` run with no I/O between), taken after another step (a signal, a create's return): DagExecutor.dispatch and saveStateAfterResource (A1)";
 function dagFilter(window: boolean): StepFilter {
@@ -329,7 +266,6 @@ function dagFilter(window: boolean): StepFilter {
           'call-completes-at-once':
             'MODEL CONFIG (S10, Window = FALSE): a create whose call returned completes in the same turn only when nothing between its record and completedOperations.push awaits I/O; the code does await there (create.ts:448 establishNoEchoEchoFidelity, :458 buildObservedCaptureSiblings), which the Window = TRUE sample (S10w) replays',
         },
-    // `auto`: the node whose create call just returned, until its next step.
     step: (auto, label, before, after) => {
       if (sameTurnPending(before) && !['Dispatch', 'SaveStart', 'Skip'].includes(label)) return { reject: 'same-turn' };
       if (auto !== '') {
@@ -343,13 +279,11 @@ function dagFilter(window: boolean): StepFilter {
   };
 }
 
-/** The filter of a coverage config (`dag/S10w`), else of its model. */
 function filterFor(model: string, config: string): StepFilter | undefined {
   if (model === 'dag') return dagFilter(config.endsWith('w'));
   return FILTERS[model];
 }
 
-/** The behaviors of `g` that `filter` admits (rules in `relax` admitted too), as a graph. */
 function filtered(g: Graph, filter: StepFilter | undefined, label: Labeller, relax: ReadonlySet<string>): Graph {
   if (filter === undefined) return g;
   const states: TlaState[] = [];
@@ -381,8 +315,6 @@ function filtered(g: Graph, filter: StepFilter | undefined, label: Labeller, rel
   return { states, inits, out };
 }
 
-// ------------------------------------------------------------ TLC -tool output
-/** The counterexample of one `-tool` run: its violated invariant and its steps. */
 export function parseToolTrace(out: string): { violates: string; steps: Array<{ action: string; state: TlaState }> } {
   const violated = /Invariant (\w+) is violated/.exec(out);
   if (!violated) throw new Error('no invariant violation in the TLC output');
@@ -397,12 +329,9 @@ export function parseToolTrace(out: string): { violates: string; steps: Array<{ 
   return { violates: violated[1]!, steps };
 }
 
-// ------------------------------------------------------------- the state graph
 interface Graph {
   states: TlaState[];
-  /** Initial state indexes. */
   inits: number[];
-  /** Per state, its outgoing edges, sorted by (action, target text). */
   out: Array<Array<{ to: number; action: string }>>;
 }
 
@@ -423,7 +352,7 @@ export function parseDot(dot: string): Graph {
     const edge = /^(-?\d+) -> (-?\d+) \[label="(\w+)"/.exec(line);
     if (edge) edges.push({ from: edge[1]!, to: edge[2]!, action: edge[3]! });
   }
-  // Renumber by state text: fingerprints differ from run to run.
+  // Renumber by state text: TLC fingerprints differ from run to run.
   const order = texts.map((t, k) => ({ t, k })).sort((a, b) => cmp(a.t, b.t));
   const renumber = new Map<number, number>(order.map(({ k }, n) => [k, n]));
   const states = order.map(({ t }) => parseState(t));
@@ -437,7 +366,6 @@ export function parseDot(dot: string): Graph {
   return { states, inits: [...new Set(initIds.map(idx))].sort((a, b) => a - b), out };
 }
 
-/** Shortest-path tree from the initial states (deterministic: by state index). */
 function bfs(g: Graph): { dist: number[]; parent: Array<{ from: number; action: string } | undefined> } {
   const dist = g.states.map(() => Infinity);
   const parent: Array<{ from: number; action: string } | undefined> = g.states.map(() => undefined);
@@ -474,13 +402,10 @@ function labelled(model: string, raw: Array<{ action: string; state: TlaState }>
   return raw.map((s, k) => ({ ...s, label: label(s.action, raw[k - 1]?.state, s.state) }));
 }
 
-/** Coverage traces over `g`: every label and every consecutive label pair. */
-/** The shortest behavior that ends in each target (label or label pair) of `g`. */
 function candidatesOf(model: string, g: Graph): Map<string, Array<{ state: number; action: string }>> {
   const label = LABELLERS[model]!;
   const { dist, parent } = bfs(g);
   const edgeLabel = (u: number, e: { to: number; action: string }): string => label(e.action, g.states[u], g.states[e.to]!);
-  // A candidate per target: the shortest path ending with it.
   const best = new Map<string, Array<{ state: number; action: string }>>();
   const offer = (target: string, path: Array<{ state: number; action: string }>): void => {
     const had = best.get(target);
@@ -499,7 +424,6 @@ function candidatesOf(model: string, g: Graph): Map<string, Array<{ state: numbe
     for (const a of into[v]!) {
       const pre = pathTo(parent, a.from);
       offer(`L:${a.lab}`, [...pre, { state: v, action: a.action }]);
-      // Pairs: the step into `a.from`, then this one.
       for (const b of into[a.from]!) {
         if (dist[b.from] === Infinity) continue;
         offer(`P:${b.lab} > ${a.lab}`, [...pathTo(parent, b.from), { state: a.from, action: b.action }, { state: v, action: a.action }]);
@@ -519,7 +443,6 @@ function coverage(
   const offered = candidatesOf(model, full);
   const g = filtered(full, filter, label, new Set());
   const best = candidatesOf(model, g);
-  // A target only a filtered-out behavior reaches: named with the rule(s) that admit it.
   const unrealizable: Record<string, string> = {};
   const missing = [...offered.keys()].filter((t) => !best.has(t)).sort();
   if (missing.length > 0 && filter !== undefined) {
@@ -568,7 +491,6 @@ function coverage(
   };
 }
 
-/** Stable, diff-friendly JSON: one line per trace step. */
 function serialize(file: TraceFile): string {
   const traces = file.traces.map((t) => {
     const { steps, ...head } = t;
@@ -581,7 +503,6 @@ function serialize(file: TraceFile): string {
   );
 }
 
-// ------------------------------------------------------------------- main
 function main(): void {
   const [model, raw] = process.argv.slice(2);
   if (!model || !raw || !(model in LABELLERS)) {
@@ -595,8 +516,6 @@ function main(): void {
   }
   const dots = files.filter((f) => f.endsWith('.graph.dot'));
   if (dots.length === 0) throw new Error(`no coverage graph in ${raw}`);
-  // One sample per coverage config; the targets are their union, and a target
-  // is unrealizable only when no config's admitted behaviors reach it.
   const labels = new Set<string>();
   const pairs = new Set<string>();
   const unrealizable: Record<string, string> = {};

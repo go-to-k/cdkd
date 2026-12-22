@@ -5,25 +5,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#6824: a Cloud Control update leaves an unchanged write-only
- * password passed as a `{{resolve:secretsmanager:...}}` reference out of the
- * patch only when the secret version this deploy resolved is the one the state
- * record attests was last sent.
- *
- * A CDK-generated secret (`username` + `password`, the shape the Redshift Data
- * API's `--secret-arn` logs in with) feeds a Redshift Serverless namespace's
- * `AdminUserPassword`, whose re-send makes `UpdateNamespace` re-set it
- * (go-to-k/cdkd#6788). A workgroup on the namespace lets `verify.sh` log in with
- * the secret's CURRENT value, so "the new password is in effect" is measured,
- * not inferred.
- *
- * Environment (each phase sets it inline):
- *   WOS_TAG   the namespace's `phase` tag value: a Tags-only change per phase.
- *   WOS_FAIL  'after': a queue AWS refuses, created after the namespace update
- *             (the rollback then reverts the namespace).
- *   WOS_DROP_ADMIN 'true': drops AdminUsername and AdminUserPassword together
- *             (phase 10, go-to-k/cdkd#8743).
- *
  * covers: AWS::RedshiftServerless::Namespace
  * covers: AWS::RedshiftServerless::Workgroup
  * covers: AWS::SecretsManager::Secret
@@ -50,8 +31,6 @@ export class CcWriteOnlySecretVersionStack extends cdk.Stack {
 
     const namespace = new redshiftserverless.CfnNamespace(this, 'Ns', {
       namespaceName: 'cdkd-wo-secret-ns',
-      // go-to-k/cdkd#8743: WOS_DROP_ADMIN=true removes both admin credential
-      // keys, which CloudFormation completes with the user name kept.
       ...(process.env.WOS_DROP_ADMIN !== 'true' && {
         adminUsername: 'cdkdadmin',
         adminUserPassword: secret.secretValueFromJson('password').unsafeUnwrap(),

@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a Cloud Control update that leaves a NESTED member unapplied while
-# a sibling member of the same property applies (go-to-k/cdkd#7504).
-#
-# The X-Ray handler applies a SamplingRule's ReservoirSize but cannot rename
-# it, so renaming the rule in the same update as a ReservoirSize change ends
-# SUCCESS with `SamplingRule.RuleName` still the old name (CloudFormation leaves
-# it too). Before the fix, the #7099 detector judged the whole `SamplingRule`
-# object, which matched neither side, so cdkd warned nothing and recorded the
-# new name: the record disagreed with AWS and no later deploy re-sent it.
-#
-# Phases:
-#   1. Deploy rule `cdkd-integ-unapplied-a`, ReservoirSize 2; read it back.
-#   2. CDKD_TEST_UPDATE=true: rename to `cdkd-integ-unapplied-b`, ReservoirSize
-#      1. Assert the deploy warns `[cc-silent-noop]` naming
-#      `SamplingRule.RuleName`, AWS holds the old name with ReservoirSize 1, and
-#      the state record says the same (old name, new size).
-#   3. `cdkd diff` in update mode still plans the rename (the record holds what
-#      AWS holds), and nothing else.
-#   4. Destroy; the rule and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../state-schema-version.sh
@@ -82,8 +48,6 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   rm -f "${DEPLOY_LOG}" "${DIFF_LOG}" "${STATE_JSON}"
-  # The rules are swept BY NAME first, so a `state destroy` that dies half way
-  # is never the only thing standing between a rule and a leak.
   aws xray delete-sampling-rule --region "${REGION}" --rule-name "${RULE_A}" >/dev/null 2>&1
   aws xray delete-sampling-rule --region "${REGION}" --rule-name "${RULE_B}" >/dev/null 2>&1
   if [ -f "${LOCAL_DIST}" ]; then
@@ -113,7 +77,6 @@ fi
 cleanup
 CLEANED_UP=0
 
-# `<RuleName> <ReservoirSize>` of every rule this fixture names, one per line.
 live_rules() {
   aws xray get-sampling-rules --region "${REGION}" \
     --query "SamplingRuleRecords[?SamplingRule.RuleName=='${RULE_A}' || SamplingRule.RuleName=='${RULE_B}'].[SamplingRule.RuleName,SamplingRule.ReservoirSize]" \
@@ -124,7 +87,6 @@ fetch_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${STATE_JSON}" --region "${REGION}" >/dev/null
 }
 
-# ---- Phase 1: deploy the baseline rule ----
 echo "==> Phase 1: deploy ${RULE_A} (ReservoirSize 2)"
 if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval never >"${DEPLOY_LOG}" 2>&1; then
@@ -151,7 +113,6 @@ if [ "${P1_VERSION}" != "${P1_EXPECTED_VERSION}" ]; then
 fi
 echo "    OK: ${RULE_A} live with ReservoirSize 2"
 
-# ---- Phase 2: rename + ReservoirSize change in one update ----
 echo "==> Phase 2: rename to ${RULE_B} with ReservoirSize 1 (go-to-k/cdkd#7504)"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --require-approval never >"${DEPLOY_LOG}" 2>&1; then
@@ -159,9 +120,6 @@ if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   echo "FAIL: Phase 2 deploy failed (a nested unapplied member is a warning outside drift --revert)" >&2
   exit 1
 fi
-# The parsed marker is the member path; the sentinel is the #7099 tag on the
-# same report, so a reworded report fails loudly instead of reading as "no
-# warning".
 if ! grep -qF 'SamplingRule.RuleName still holds its previous value' <<<"$(cat "${DEPLOY_LOG}")"; then
   if grep -qF '[cc-silent-noop] Rule (AWS::XRay::SamplingRule)' <<<"$(cat "${DEPLOY_LOG}")"; then
     cat "${DEPLOY_LOG}" >&2
@@ -185,7 +143,6 @@ if [ "${P2_RECORD}" != "${RULE_A} 1" ]; then
 fi
 echo "    OK: warned, AWS kept ${RULE_A} with ReservoirSize 1, and the record says the same"
 
-# ---- Phase 3: the next diff plans the rename again ----
 echo "==> Phase 3: cdkd diff re-plans the rename"
 if ! CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DIFF_LOG}" 2>&1; then
@@ -199,8 +156,8 @@ if ! grep -qF "\"RuleName\": \"${RULE_B}\"" <<<"$(cat "${DIFF_LOG}")" \
   echo "FAIL: Phase 3 diff does not plan the RuleName change to ${RULE_B} as the stack's only update (issue #7504)" >&2
   exit 1
 fi
-# Only the SamplingRule row's own lines: the diff's other output (synth
-# warnings) is not cdkd's verdict.
+# Search only the SamplingRule row's lines: other diff output, such as synth warnings, is not
+# cdkd's verdict.
 if grep -qF 'ReservoirSize' <<<"$(sed -n '/Rule (AWS::XRay::SamplingRule)/,/to create,/p' "${DIFF_LOG}")"; then
   cat "${DIFF_LOG}" >&2
   echo "FAIL: Phase 3 diff re-plans ReservoirSize, which applied (issue #7504)" >&2
@@ -208,7 +165,6 @@ if grep -qF 'ReservoirSize' <<<"$(sed -n '/Rule (AWS::XRay::SamplingRule)/,/to c
 fi
 echo "    OK: the rename is planned again, the applied ReservoirSize is not"
 
-# ---- Phase 4: destroy ----
 echo "==> Phase 4: destroy"
 if ! node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${DEPLOY_LOG}" 2>&1; then
@@ -216,8 +172,8 @@ if ! node "${LOCAL_DIST}" destroy "${STACK}" \
   echo "FAIL: destroy failed" >&2
   exit 1
 fi
-# X-Ray has no read-one-rule-by-name call; a delete answers
-# "Sampling rule does not exist" for an absent rule, and removes a leak.
+# X-Ray has no get-one-rule call; delete errors "Sampling rule does not exist" for an absent rule,
+# and also removes a leak.
 assert_gone "sampling rule ${RULE_A} still exists after destroy" \
   aws xray delete-sampling-rule --region "${REGION}" --rule-name "${RULE_A}"
 assert_gone "sampling rule ${RULE_B} exists after destroy" \

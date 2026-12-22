@@ -2,22 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 
-/**
- * Integ probe for go-to-k/cdkd#7453: a single-region `TableV2` with a global
- * secondary index and `contributorInsights: true` renders
- * `Replicas[].GlobalSecondaryIndexes[].ContributorInsightsSpecification`. A
- * failed update leaves `Replicas` unsettled; the next successful deploy must
- * settle it and the deploy after that must plan no change.
- *
- * covers: AWS::DynamoDB::GlobalTable
- *
- * `CDKD_TEST_UPDATE`:
- *   - unset:    baseline (tag `fixture`).
- *   - `badtag`: adds a tag DynamoDB's TagResource rejects (value of 300
- *               chars, the limit is 256), so the update fails after the
- *               table call and `Replicas` stays unsettled.
- *   - `fixed`:  baseline plus a valid extra tag `step=fixed`.
- */
+/** covers: AWS::DynamoDB::GlobalTable */
 export class DynamodbGlobalTableUnsettledIndexInsightsStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

@@ -1,7 +1,6 @@
 /**
- * Refused Cloud Control removals outside the measurement scope (#8310).
- * Each needs a prerequisite unavailable in the test environment. These are
- * neither CloudFormation verdicts nor entries in the pending baseline.
+ * Only for removals needing a prerequisite the test env lacks; these are not CloudFormation
+ * verdicts or pending-baseline entries.
  */
 export const CC_WRITE_ONLY_REMOVAL_EXCLUSIONS: Readonly<Record<string, string>> = {
   'AWS::BedrockAgentCore::GatewayTarget.PrivateEndpoint':

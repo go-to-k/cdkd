@@ -4,22 +4,8 @@ import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 
 /**
- * Fixture stack for `cdkd local start-alb --from-state` behind an
- * `authenticate-cognito` action whose config is the shape
- * `ListenerAction.authenticateCognito` emits (go-to-k/cdkd#6458):
- * `UserPoolArn: Fn::GetAtt <Pool>.Arn`, `UserPoolClientId: Ref <Client>`,
- * `UserPoolDomain: Ref <Domain>`. Only a state source can resolve them, and
- * cdkd records the client as `<poolId>|<clientId>`, so the guard's audience
- * is right only when the S3 state provider hands over the bare client id.
- *
- * The user pool, client and domain are deployed. The ALB and its listener are
- * NOT: a deployed ALB accepts an authenticate-* action only on an HTTPS
- * listener with a certificate, which this fixture cannot provision. They are
- * gated behind a condition that is always false, so cdkd skips them while the
- * synthesized template `cdkd local start-alb` reads still carries them. The
- * listener's terminal action is a fixed-response, so no container image is
- * needed.
- *
+ * The ALB and listener stay undeployed: a real ALB accepts authenticate-* only on an HTTPS
+ * listener with a certificate.
  * covers: AWS::Cognito::UserPool
  * covers: AWS::Cognito::UserPoolClient
  * covers: AWS::Cognito::UserPoolDomain
@@ -32,8 +18,8 @@ export class LocalStartAlbCognitoFromStateStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
     const client = pool.addClient('Client', { authFlows: { adminUserPassword: true } });
-    // A Cognito domain prefix is unique per region across accounts and may not
-    // contain "cognito", "aws" or "amazon".
+    // A Cognito domain prefix is unique per region across accounts and may not contain "cognito",
+    // "aws" or "amazon".
     const domain = pool.addDomain('Domain', {
       cognitoDomain: { domainPrefix: `cdkd-albauth-${this.account}` },
     });

@@ -4,25 +4,7 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * go-to-k/cdkd#7896: a template scalar in the wrong JSON type is sent in its
- * schema's type, as CloudFormation sends it, on both routes, and a value
- * CloudFormation refuses is refused before any AWS call. Each arm writes the
- * mistyped value with `addPropertyOverride`, past the L1's typing, as a
- * `CfnInclude` template or a hand-written one would carry it.
- *
- * `CDKD_TEST_SCALAR_ARMS` (comma list, monotonic across `verify.sh`'s phases):
- * - `sdk`: an `AWS::Events::Rule` (SDK provider, JSON protocol) whose string
- *   `Description` is the NUMBER 7896. Sent as written, EventBridge refuses it
- *   (`SerializationException: NUMBER_VALUE can not be converted to a String`).
- * - `cc`: an `AWS::Logs::MetricFilter` (Cloud Control) whose number
- *   `MetricTransformations[0].DefaultValue` is the STRING "0". Sent as written,
- *   Cloud Control refuses it (`Model validation failed ... expected type:
- *   Number, found: String`).
- * - `refuse`: an `AWS::SQS::Queue` whose integer `DelaySeconds` is "abc",
- *   which CloudFormation refuses: cdkd must refuse the deploy before any AWS
- *   call, naming the member and its expected type.
- */
+/** `addPropertyOverride` writes the mistyped values past the L1 typing on purpose. */
 export class SchemaScalarCoerceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

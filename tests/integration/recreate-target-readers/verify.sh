@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd --recreate-via-cc-api re-provisions the target's same-stack
-# readers (issue #4383).
-#
-# The target is an HTTP API (`ApiId` is AWS-assigned), read by two SSM
-# parameters: one through `Ref`, one through `Fn::GetAtt ApiId`. Phases:
-# deploy on the SDK route -> premise: the template diffs to no changes ->
-# recreate the API on Cloud Control from that UNCHANGED template -> the API
-# came back under a NEW id, the old one is gone, and BOTH parameters hold the
-# new id in AWS and in state -> destroy + gone-probes.
-#
-# Before the fix both parameters diffed NO_CHANGE (nothing in the template
-# moved), were never re-provisioned, and kept the deleted API's id.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -44,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdRecreateTargetReadersExample"
@@ -54,14 +31,8 @@ API_NAME="${STACK}-api"
 PARAM_REF="${STACK}-api-id-ref"
 PARAM_GETATT="${STACK}-api-id-getatt"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Resolved from the synth template below: CDK appends a hash to a construct id
-# only for L2s, but deriving it keeps the fixture honest either way, and
-# --recreate-via-cc-api's pre-flight rejects an id the template does not hold.
 API_LOGICAL_ID=""
 
-# The state record of one resource, matched by logical-id PREFIX. Hard-fails on
-# no match: a guessed key would make every assertion read `null` and pass
-# vacuously.
 record() { # usage: record <logical-id-prefix> <jq-expression-over-the-resource-object>
   local json key
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
@@ -72,8 +43,6 @@ record() { # usage: record <logical-id-prefix> <jq-expression-over-the-resource-
   printf '%s' "${json}" | jq -r --arg k "${key}" ".resources[\$k] | $2"
 }
 
-# The live value of an SSM parameter. A strict capture: a probe failure aborts
-# under set -e rather than reading as an empty value.
 param_value() { # usage: param_value <name>
   aws ssm get-parameter --name "$1" --region "${REGION}" \
     --query 'Parameter.Value' --output text
@@ -85,9 +54,6 @@ cleanup() {
   [ -x "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   aws ssm delete-parameter --name "${PARAM_REF}" --region "${REGION}" >/dev/null 2>&1 || true
   aws ssm delete-parameter --name "${PARAM_GETATT}" --region "${REGION}" >/dev/null 2>&1 || true
-  # Every HTTP API carrying this fixture's exact name, which includes an old
-  # one a failed recreate stranded. Scoped by the stack name: an empty name
-  # would match nothing in the query, but the guard refuses it outright.
   case "${API_NAME}" in
     CdkdRecreateTargetReaders?*)
       for api_id in $(aws apigatewayv2 get-apis --region "${REGION}" \
@@ -135,9 +101,6 @@ done
 echo "    OK: API ${A0} on the SDK route; both parameters hold its id"
 
 echo "==> Phase 2: premise -- the template diffs to no changes"
-# If it diffed to a change, the readers could be re-provisioned for that reason
-# and the arm below would pass on a binary without the fix. `--fail` exits 1 on
-# a change, 0 on none; anything else is a failed run that proves nothing.
 set +e
 PREMISE_OUT=$(node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail 2>&1)
 PREMISE_RC=$?
@@ -161,8 +124,6 @@ printf '%s\n' "${RECREATE_OUT}"
 A1=$(record "${API_LOGICAL_ID}" '.physicalId')
 LAYER1=$(record "${API_LOGICAL_ID}" '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: the API record says provisionedBy=${LAYER1} after the recreate, expected cc-api" >&2; exit 1; }
-# PREMISE of the arm: the recreate minted a NEW id. An unchanged id would make
-# every reader assertion below pass on a binary without the fix.
 [ -n "${A1}" ] && [ "${A1}" != "null" ] && [ "${A1}" != "${A0}" ] || {
   echo "FAIL: premise: the recreated API's id is '${A1}' (old ${A0}); an AWS-assigned id must change across a destroy + create, so nothing below would witness issue #4383" >&2
   exit 1
@@ -171,7 +132,6 @@ assert_gone "the old API ${A0} survived its recreate" \
   aws apigatewayv2 get-api --api-id "${A0}" --region "${REGION}"
 aws apigatewayv2 get-api --api-id "${A1}" --region "${REGION}" >/dev/null
 
-# The readers: in AWS, and in state.
 for p in "${PARAM_REF}" "${PARAM_GETATT}"; do
   v=$(param_value "${p}")
   [ "${v}" = "${A1}" ] || { echo "FAIL: ${p} still holds '${v}' in AWS after the API was recreated as ${A1} -- its same-stack reader was not re-provisioned (issue #4383)" >&2; exit 1; }

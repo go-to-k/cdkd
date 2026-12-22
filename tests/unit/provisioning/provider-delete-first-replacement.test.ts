@@ -3,38 +3,16 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript-v6';
 
-/**
- * go-to-k/cdkd#8001 — every provider `update()` that REPLACES the resource
- * (sets `wasReplaced` to anything but the literal `false`) declares which
- * order it replaced in. The rollback reverses a replacement create-first
- * unless the journal says the old resource was deleted first
- * (`oldDeletedBeforeCreate`, go-to-k/cdkd#4690), and only the provider
- * knows: an SNS subscription replaced delete-first and reversed create-first
- * collides on its topic + protocol + endpoint, and the rollback fails.
- *
- * Sites are found in the TypeScript AST (a property assignment, a shorthand
- * property, or an assignment to `.wasReplaced`), so a comment can neither
- * hide nor fake one. A file that starts replacing fails here until it is
- * classified; an object literal reporting a replacement carries
- * `oldDeletedBeforeCreate` exactly when its file is `delete-first-shared-key`.
- */
 type Order =
   /**
-   * Deletes the old resource, then creates a new one AWS identifies the same
-   * way: must report `oldDeletedBeforeCreate`, or the reversal collides.
+   * Deletes, then creates under the same AWS identity: must report oldDeletedBeforeCreate, or
+   * rollback collides.
    */
   | 'delete-first-shared-key'
-  /**
-   * Deletes the old resource, then creates a DIFFERENT one (another route,
-   * another rule): the create-first reversal cannot collide and never leaves
-   * the old one missing, so it must NOT report it.
-   */
+  /** Deletes, then creates a different identity: must NOT report oldDeletedBeforeCreate. */
   | 'delete-first-distinct'
-  /** Creates the new resource, then deletes the old one: the default reversal fits. */
   | 'create-first'
-  /** One atomic call swaps them (a Route 53 change batch): no window between. */
   | 'atomic'
-  /** Creates a new resource and deletes nothing (a legacy placeholder id, a replay re-authorize). */
   | 'no-delete'
   /** Leaves the old id for the engine's post-success cleanup (`oldPhysicalIdLeftForCleanup`). */
   | 'engine-cleanup';
@@ -67,7 +45,6 @@ function sourceFiles(dir: string): string[] {
 interface Site {
   file: string;
   line: number;
-  /** The object literal reporting the replacement, when it is one. */
   reportsDeleteFirst: boolean | undefined;
 }
 
@@ -113,7 +90,6 @@ const population = [...new Set(sites.map((s) => s.file))];
 
 describe('provider update() replacements declare their order (go-to-k/cdkd#8001)', () => {
   it('finds the population it claims to cover', () => {
-    // Literal floors: a walker that silently matches nothing must fail.
     expect(population.length).toBeGreaterThanOrEqual(10);
     expect(sites.length).toBeGreaterThanOrEqual(11);
   });

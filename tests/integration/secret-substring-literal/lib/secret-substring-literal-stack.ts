@@ -4,25 +4,9 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
- * Integ probe for issue #6303: state-persist secret redaction replaced every
- * occurrence of a resolved secret's plaintext, even inside an unrelated plain
- * template literal. With a generated secret whose username is `postgres`, the
- * literal `engine aurora-postgresql` was stored as
- * `engine aurora-{{resolve:secretsmanager:...:SecretString:username::}}ql`,
- * so the next `cdkd diff` reported a change (an Aurora cluster's `Engine`
- * read as a replacement).
- *
+ * Param.Description must stay a plain literal that contains the secret's username `postgres` as a
+ * substring.
  * covers: AWS::SecretsManager::Secret, AWS::SSM::Parameter
- *
- * `Param.Value` is filled from the secret (a real reference, stays a
- * `{{resolve:...}}` expression in state); `Param.Description` is a plain
- * literal that merely contains the username as a substring.
- *
- * go-to-k/cdkd#7844: `SplitParam` / `PieceParam` TRANSFORM the whole secret
- * string (`{"username":"postgres","password":"<generated>"}`) with
- * `Fn::Split` on `"`: the rejoined pieces, and one selected piece, hold the
- * generated password with no `{{resolve:...}}` token able to re-derive it,
- * so state must hold them only as the mask.
  */
 export class SecretSubstringLiteralStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

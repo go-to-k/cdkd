@@ -1,33 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh - cdkd deploy-first-force-quit integ (go-to-k/cdkd#7421).
-#
-# A stack's FIRST deploy used to write no state.json until it finished, so a
-# force-quit (two SIGINTs, as a cancelled CI job sends) mid-deploy left every
-# created resource in AWS with only rollback-journal.json, and `cdkd rollback`
-# answered "No state found". Now the first per-resource save creates state.json.
-#
-# From NO prior state: start a first deploy in the background, wait until
-# state.json exists and records Marker and Queue while the deploy is STILL
-# running (Gate's 90 s Create is in flight), send SIGINT twice, then
-# force-unlock and `cdkd rollback --force`: it must exit 0 and delete every
-# created resource and state.json.
-#
-# Required env vars:
-#   STATE_BUCKET - cdkd state bucket
-#   AWS_REGION   - defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../cr-log-groups.sh
@@ -65,16 +38,15 @@ AFTER_NAME="${STACK}-after"
 QUEUE_NAME="${STACK}-queue"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# Created AFTER the pre-run cleanup, which would otherwise delete it.
+# Created after the pre-run cleanup, which would otherwise delete it.
 LOG_DIR=""
 DEPLOY_PID=""
 
-# Epoch ms, for the log-event filter and the handler wait (BSD date has no %N).
+# Epoch ms; BSD date has no %N.
 now_ms() { echo $(($(date +%s) * 1000)); }
 
-# The last time Gate's Create started. Its handler sleeps 90 s and logs again
-# when it ends, which re-creates its log group after a sweep, so every sweep
-# waits that invocation out first.
+# Gate's handler logs after its 90 s sleep, re-creating a swept log group: wait it out before any
+# sweep.
 LAST_GATE_START_MS=0
 wait_out_gate_handler() {
   local wait_s
@@ -85,10 +57,6 @@ wait_out_gate_handler() {
   fi
 }
 
-# What a REGRESSED run leaves: a first deploy force-quit with no state.json
-# (the failure this fixture exists to catch) has nothing `destroy` can read,
-# so the resources it made are deleted by name. Best-effort, and scoped to
-# this stack's own names; the prefix guard refuses an empty or foreign scope.
 sweep_unrecorded_leftovers() {
   (
     set +eu
@@ -156,19 +124,15 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# --- readers ------------------------------------------------------------
-
 state_body() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
 }
 
-# The physical id of the first state record whose logical id starts with $1.
 state_physical_id() { # usage: state_physical_id <logical-id prefix> <type>
   state_body | jq -r --arg p "$1" --arg t "$2" \
     '[.resources | to_entries[] | select((.key | startswith($p)) and .value.resourceType == $t) | .value.physicalId] | first'
 }
 
-# True once state.json records Marker, Queue and the Gate handler's function.
 state_records_first_resources() {
   local body
   body="$(state_body)" || return 1
@@ -180,7 +144,6 @@ state_records_first_resources() {
   ' <<<"${body}" >/dev/null
 }
 
-# True once the handler logged the start of a Create since $1 (epoch ms).
 gate_create_started() { # usage: gate_create_started <since-ms>
   local n
   n="$(aws logs filter-log-events --log-group-name "/aws/lambda/${GATE_FN_NAME}" \
@@ -188,8 +151,6 @@ gate_create_started() { # usage: gate_create_started <since-ms>
     --query 'length(events)' --output text)" || return 1
   [ "${n}" != "0" ] && [ "${n}" != "None" ]
 }
-
-# --- preconditions --------------------------------------------------------
 
 if [ -z "${STATE_BUCKET:-}" ]; then
   echo "FAIL: STATE_BUCKET env var is required" >&2
@@ -213,7 +174,6 @@ assert_gone "state.json present before the first deploy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: no prior state"
 
-# --- Phase 1: a first deploy, force-quit mid-run ---------------------------
 echo "==> Phase 1: first deploy in the background"
 SINCE_MS="$(now_ms)"
 LOG="${LOG_DIR}/deploy.log"
@@ -221,7 +181,6 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --yes >"${LOG}" 2>&1 &
 DEPLOY_PID=$!
 
-# The Gate handler's function name is only known once state.json records it.
 GATE_FN_NAME=""
 waited=0
 while true; do
@@ -246,9 +205,6 @@ while true; do
   waited=$((waited + 2))
 done
 LAST_GATE_START_MS="$(now_ms)"
-# THE regression assertion: the deploy is still running (Gate's 90 s Create is
-# in flight) yet state.json exists. Before the fix a first deploy wrote no
-# state.json until it finished, so this could not hold.
 if ! kill -0 "${DEPLOY_PID}" 2>/dev/null; then
   echo "FAIL: state.json recorded Marker/Queue/GateHandler only after the first deploy had finished, so it could not be interrupted (a first deploy saving no per-resource state, go-to-k/cdkd#7421)" >&2
   exit 1
@@ -275,7 +231,6 @@ if ! grep -q "revert it with: cdkd rollback" "${LOG}"; then
   exit 1
 fi
 
-# --- state and journal after the force-quit --------------------------------
 if ! state_body | jq -e '
   [.resources | to_entries[]] as $r
   | ([$r[] | select(.key | startswith("Marker"))] | length) >= 1
@@ -295,7 +250,6 @@ if [ "${REASON}" != "interrupted" ] || [ "${INITIAL}" != "true" ]; then
 fi
 echo "    OK: state.json records Marker and Queue; the journal's newest segment is interrupted + initialDeploy"
 
-# --- Phase 2: force-unlock, then rollback ----------------------------------
 echo "==> Phase 2: force-unlock, then cdkd rollback --force"
 node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --stack-region "${REGION}" --yes

@@ -7,27 +7,7 @@ import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * Cloud Control in-place UPDATE of a resource whose write-only key holds a
- * create-only path the read handler cannot return (go-to-k/cdkd#4416). Cloud
- * Control refuses any patch bringing such a value in, unchanged or not, so the
- * write-only re-add (#809) must leave it out:
- *
- * - `AWS::Cognito::ManagedLoginBranding` `ClientId` is write-only AND
- *   create-only; the UPDATE changes only `Settings`.
- * - `AWS::Pipes::Pipe` `SourceParameters` is write-only and, for a Kinesis
- *   source, holds the create-only `KinesisStreamParameters.StartingPosition`;
- *   the UPDATE changes `Description` and the mutable `BatchSize` beside it.
- *   Cloud Control cannot express the `BatchSize` change at all, so the type
- *   now has an SDK provider (go-to-k/cdkd#4423) and verify.sh seeds the
- *   pipe's record to `provisionedBy: cc-api` before the UPDATE, the shape a
- *   pipe deployed by an earlier cdkd has.
- * - `AWS::CodePipeline::CustomActionType` `Settings` / `ConfigurationProperties`
- *   are create-only and hold write-only leaves; the UPDATE changes only `Tags`.
- *
- * The branding and the custom action have no SDK provider, so they route
- * through Cloud Control.
- */
+// covers: AWS::Pipes::Pipe
 export class CcWriteOnlyCreateOnlyStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -77,8 +57,7 @@ export class CcWriteOnlyCreateOnlyStack extends cdk.Stack {
       },
     });
 
-    // A deleted custom action version can never be created again, so each run
-    // takes its own (verify.sh exports it once, for both deploys).
+    // A deleted custom action version can never be created again, so each run takes its own.
     new codepipeline.CfnCustomActionType(this, 'Action', {
       category: 'Test',
       provider: 'CdkdWoCo',

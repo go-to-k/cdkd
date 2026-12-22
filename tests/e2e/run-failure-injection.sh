@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-#
-# cdkd Failure-Injection E2E Test
-#
-# Verifies the dispatcher's rollback path against real AWS by deploying the
-# `basic` stack with CDKD_TEST_FAIL=true. The stack adds an SQS Queue with an
-# out-of-range MessageRetentionPeriod that AWS rejects on CreateQueue. The good
-# resources (S3 bucket + SSM Document) succeed in parallel, then rollback must
-# delete them — verified by checking the state bucket and the AWS account.
-#
-# Usage:
-#   ./run-failure-injection.sh
-#   STATE_BUCKET=my-bucket AWS_REGION=us-east-1 ./run-failure-injection.sh
-#
-# Exits 0 on success (deploy failed AS EXPECTED + rollback cleaned up).
-# Exits 1 if anything else (deploy unexpectedly succeeded, rollback left
-# resources, etc.).
 
 set -uo pipefail
 
@@ -66,7 +50,6 @@ run_cdkd() {
 }
 
 cleanup_on_exit() {
-  # Best-effort cleanup so a failed assertion doesn't leak resources.
   echo ""
   info "Cleanup pass (best-effort destroy)..."
   run_cdkd destroy "${CDKD_ARGS[@]}" "${STACK_NAME}" --force >/dev/null 2>&1 || true
@@ -84,13 +67,9 @@ if [[ ! -d "${EXAMPLE_DIR}/node_modules" ]]; then
   (cd "${EXAMPLE_DIR}" && vp install --silent)
 fi
 
-# Make sure no leftover from a previous run.
 info "Pre-cleanup destroy (in case a prior run left state)..."
 run_cdkd destroy "${CDKD_ARGS[@]}" "${STACK_NAME}" --force >/dev/null 2>&1 || true
 
-# --------------------------------------------------------------------------
-# Step 1: Deploy with CDKD_TEST_FAIL=true — must FAIL.
-# --------------------------------------------------------------------------
 header "Step 1: Deploy with CDKD_TEST_FAIL=true (expect failure)"
 
 DEPLOY_LOG=$(mktemp)
@@ -119,13 +98,8 @@ if grep -q "FailingQueue" "${DEPLOY_LOG}"; then
 fi
 rm -f "${DEPLOY_LOG}"
 
-# --------------------------------------------------------------------------
-# Step 2: Verify state file is empty (rollback cleaned everything up).
-# --------------------------------------------------------------------------
 header "Step 2: Verify state has no live resources"
 
-# State may have been removed by destroy on rollback path; both empty-state and
-# state-with-zero-resources count as success.
 STATE_OBJ="s3://${STATE_BUCKET}/stacks/${STACK_NAME}/state.json"
 if aws s3 ls "${STATE_OBJ}" --region "${AWS_REGION}" >/dev/null 2>&1; then
   STATE_BODY=$(aws s3 cp "${STATE_OBJ}" - --region "${AWS_REGION}" 2>/dev/null)
@@ -147,9 +121,6 @@ else
   pass "State file does not exist (clean)"
 fi
 
-# --------------------------------------------------------------------------
-# Step 3: Verify AWS has no leftover S3 bucket / SSM Document.
-# --------------------------------------------------------------------------
 header "Step 3: Verify no leftover AWS resources"
 
 LEAK=0

@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- deleting an AWS::IAM::ManagedPolicy detaches only the principals
-# it declares, and refuses over one attached outside the stack (issue #7117).
-#
-# cdkd detached the policy from every principal ListEntitiesForPolicy returned,
-# so a role another stack or an operator attached it to silently lost its
-# permissions. CloudFormation detaches only the declared Roles / Users / Groups
-# and fails the delete with "Cannot delete a policy attached to entities"
-# (measured on a CloudFormation A/B stack, hunt r205112880).
-# Phases:
-#   1. deploy v1 (Declared with Roles: [Role], Removed with no principals,
-#      RoleSide attached through Role's ManagedPolicyArns); attach Declared and
-#      Removed to a role outside the stack;
-#   2. deploy `removed` (Removed and RoleSide dropped): the deploy exits 2 (a
-#      kept removal delete) naming the outside role; Removed still exists,
-#      still attached there, and its record is kept; RoleSide is deleted (the
-#      role's own update let go of it);
-#   3. detach Removed from the outside role and redeploy: Removed is deleted;
-#   4. destroy: refused over Declared's outside attachment, detaching nothing (Declared and its
-#      record kept, and Role, which it references, with it, as CloudFormation
-#      leaves them); detach it, destroy again: nothing of the stack left, the
-#      outside role untouched.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdIamManagedPolicyOutsidePrincipalExample"
@@ -67,7 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 OUTSIDE_ROLE="CdkdIamMpOutsidePrincipal-outside"
 unset CDKD_TEST_UPDATE
 
-# Local policies whose name starts with the stack name, one ARN per line.
 stack_policies() {
   aws iam list-policies --scope Local \
     --query "Policies[?starts_with(PolicyName, '${STACK}')].Arn" --output text | tr '\t' '\n' | awk 'NF'
@@ -114,7 +77,6 @@ echo "==> Pre-run cleanup"; cleanup
 state_field() { # usage: state_field <jq path>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r "$1"
 }
-# The outside role's attached policy ARNs, sorted, space-separated.
 outside_attached() {
   local out
   out="$(aws iam list-attached-role-policies --role-name "${OUTSIDE_ROLE}" \
@@ -153,9 +115,7 @@ node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region
 rc=${PIPESTATUS[0]}
 set -e
 [ "${rc}" != "0" ] || { echo "FAIL: phase 2: the deploy succeeded although Removed is attached outside the stack (go-to-k/cdkd#7117)" >&2; exit 1; }
-# A refused template-removal delete is kept, not rolled back (go-to-k/cdkd#6969): exit 2.
 [ "${rc}" = "2" ] || { echo "FAIL: phase 2: the deploy exited ${rc}, expected 2 (a kept removal delete)" >&2; exit 1; }
-# Sentinel: the refusal's own line, and the role it names on it.
 plain | grep -q "which the policy does not list in its Roles / Users / Groups" || {
   echo "FAIL: phase 2: the deploy failed without the #7117 refusal (if cdkd reworded it, update this check)" >&2; exit 1; }
 plain | grep "which the policy does not list in its Roles / Users / Groups" | grep -q "role ${OUTSIDE_ROLE}" || {
@@ -189,7 +149,6 @@ policy_exists "${DECLARED}" || { echo "FAIL: phase 4: Declared was deleted" >&2;
 [ "$(outside_attached)" = "${DECLARED}" ] || {
   echo "FAIL: phase 4: ${OUTSIDE_ROLE} no longer holds Declared: '$(outside_attached)'" >&2; exit 1; }
 [ "$(arn_of Declared)" = "${DECLARED}" ] || { echo "FAIL: phase 4: Declared's record was dropped" >&2; exit 1; }
-# The refusal detached nothing: the kept record's Roles: [Role] still matches AWS.
 ROLE_HELD="$(aws iam list-attached-role-policies --role-name "${ROLE_NAME}" \
   --query 'AttachedPolicies[].PolicyArn' --output text)" || { echo "FAIL: phase 4: could not read ${ROLE_NAME}" >&2; exit 1; }
 grep -qF "${DECLARED}" <<<"${ROLE_HELD}" || {

@@ -1,113 +1,19 @@
 /**
- * Mock-default fence for `tests/unit/**` (issue #6928).
- *
- * WHAT THIS CHECKS
- * ----------------
- * A mock behavior installed where `mockReset` would WIPE it before a test
- * runs. `vite.config.ts` sets `mockReset: true`, which calls
- * `vi.resetAllMocks()` before EVERY test attempt (vitest's `onBeforeTryTask`
- * -> `clearModuleMocks`), after `beforeAll` and before `beforeEach`. A default
- * set anywhere but a `beforeEach` or a test body is gone by then, and a wiped
- * default returns `undefined`, which absence assertions still accept — the
- * test goes silently vacuous instead of red. Every such site is refused; there
- * is no allow-list.
- *
- * THE CALL SHAPES (what `mockReset` wipes, read from `@vitest/spy`)
- * ---------------------------------------------------------------
- * `mockReset()` sets the implementation back to the one the mock was CREATED
- * with and drains the `*Once` queue. So the class is every setter that writes
- * either: `mockImplementation`, `mockReturnValue`, `mockResolvedValue`,
- * `mockRejectedValue`, `mockThrow`, `mockReturnThis`, and every `*Once`
- * variant ({@link SETTERS}). On any receiver: `vi.fn()...`, `vi.mocked(x)...`,
- * `vi.spyOn(o, k)...` (a spy resets to its pass-through) alike.
- *
- * NOT in the class: `vi.fn(impl)`. `fn()` creates the mock with
- * `resetToMockImplementation: true`, so `mockReset()` restores `impl` — that
- * spelling SURVIVES the reset and is the remedy, not the defect. Nor
- * `withImplementation` (scoped to its callback) or `mockName`.
- *
- * WHERE A SETTER IS SAFE (the only two places)
- * -------------------------------------------
- * Inside a function passed to `beforeEach`, or to `it` / `test` (any chain:
- * `.each(t)`, `.only`, `.skip`, `.concurrent`, ...). Everything else is
- * REFUSED, each with its reason:
- *   - module scope, and a `describe` / `suite` body (it runs at COLLECTION,
- *     so an indented call there is module scope — the hidden mass a column-0
- *     grep cannot see);
- *   - a `vi.mock` factory and a `vi.hoisted` callback (run at import);
- *   - a `beforeAll`, `afterAll`, `afterEach`, `aroundAll` or `aroundEach`
- *     callback, and an `onTestFinished` / `onTestFailed` one (reason
- *     `afterEach`): each runs where the next test's reset wipes what it set.
- * A `vi.doMock` factory, an IIFE and any other call's function argument
- * (`forEach`, `new Promise`) runs where it is passed, so it takes its CALLER's
- * context. A function passed to `vi.fn(...)` or to a setter runs when the mock
- * is CALLED (bound 2).
- *
- * NAMED HELPERS are resolved within the file. A function declaration or a
- * `const f = () => ...` defers its body; its context is its WORST in-file
- * reference's: refused (called at module scope, passed to `beforeAll`, called
- * from a refused helper), then unresolved, then safe (`beforeEach(setup)`, a
- * call from a test). A `typeof f` or a value reference is not a call.
- * Resolution is by NAME, so two same-named helpers in different scopes are
- * merged (fail-closed).
- *
- * ACROSS FILES, one hop: an imported helper (like
- * `tests/unit/provisioning/s3-create-client-forward.ts`'s `forwardedS3Client`)
- * is resolved at each importing call site — a static named or namespace import,
- * `const { f } = await import('./x.js')`, or `(await import('./x.js')).f()`.
- * Called from a refused context, every setter the helper reaches (through the
- * in-file helpers it calls too) is a refused site OF THE IMPORTING FILE, `via`
- * naming the helper. The helper's own file judges them by its own calls.
- *
- * WHAT THIS DOES NOT CATCH (bounded; 1-3 are counted as `unresolved`, 4 is not)
- * ----------------------------------------------------------------------------
- *  1. An exported helper called only from another module's helper (the hop is
- *     one deep), from a file outside `tests/unit`, via a bare specifier, a
- *     barrel re-export (`export { f } from './h.js'`) or a directory import;
- *     and an anonymous `export default function`.
- *  2. A function that is neither a named helper nor a call argument: an object
- *     or class METHOD, a property value, an array element (an `it.each` table
- *     row's callback), a returned closure, and an implementation passed TO
- *     `vi.fn` or a setter (it runs when the mock is called).
- *  3. A helper referenced only from such a function, or only in a cycle.
- *  4. A setter reached by an element access (`m['mockReturnValue']`), or a
- *     custom test function (`const myTest = test.extend(...)`; `myTest(...)` is
- *     read as an ordinary call, so its body inherits — fail-closed).
- * `unresolved` sites are reported in `--json` so the bound stays visible; they
- * are NOT gated, so a new one does not fail the run. Bound 2 is real: a setter
- * on a mock a `vi.mock` factory's closure builds (a client class as
- * `vi.fn().mockImplementation(...)`, a long-lived client's `send`) is wiped
- * by the reset too; suites went red that way when `mockReset: true` landed
- * (#6928). Spell it `vi.fn(impl)`.
- *
- * WHAT DEFENDS THIS CHECKER FROM ITSELF
- * -------------------------------------
- * A parse diagnostic in any scanned file fails the run (an unparsed file reads
- * exactly like a clean one), as does an empty scan. The unit suite
- * `tests/unit/scripts/module-scope-mock-defaults.test.ts` pins each shape above
- * on synthetic sources, floors the real tree's file and safe-site counts, and
- * fails if `vite.config.ts` stops setting `mockReset: true`.
- *
- * USAGE
- *   node --experimental-strip-types scripts/check-module-scope-mock-defaults.ts --check
- *   ... --json                    machine-readable report
- *   ... --root=<dir>              test seam: scan a scratch copy
+ * `mockReset: true` wipes mock setters before every test (after `beforeAll`); `vi.fn(impl)`
+ * survives the reset.
  */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-// `typescript-v6` is an npm alias of typescript@6 — TS7 ships the stable
-// compiler API only under `typescript/unstable/*`. Same import the sibling
-// critics use.
+// `typescript-v6` aliases typescript@6: TS7 ships the compiler API only under
+// `typescript/unstable/*`.
 import ts from 'typescript-v6';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
-/** The scanned tree, relative to the scan root (the repo, or a scratch copy). */
 export const SCAN_SUBDIR = 'tests/unit';
 
-/** Every setter whose effect `mockReset()` undoes (see the header). */
 export const SETTERS: ReadonlySet<string> = new Set([
   'mockImplementation',
   'mockImplementationOnce',
@@ -122,7 +28,6 @@ export const SETTERS: ReadonlySet<string> = new Set([
   'mockReturnThis',
 ]);
 
-/** Why a site is refused. */
 export type RefusalReason =
   | 'module-scope'
   | 'describe-body'
@@ -146,9 +51,7 @@ export interface Site {
   readonly line: number;
   readonly setter: string;
   readonly verdict: SiteVerdict;
-  /** Set when `verdict` is `refused`. */
   readonly reason?: RefusalReason;
-  /** The helper chain a refusal came through, outermost first. */
   readonly via?: readonly string[];
 }
 
@@ -156,7 +59,6 @@ const SAFE: Context = { kind: 'safe' };
 const UNRESOLVED: Context = { kind: 'unresolved' };
 const refused = (reason: RefusalReason): Context => ({ kind: 'refused', reason });
 
-/** `it.each(t)('x', fn)` -> `it`; `vi.mock` -> `vi`. The callee's root identifier. */
 function calleeRoot(expression: ts.Expression): ts.Identifier | undefined {
   let node: ts.Expression = expression;
   for (;;) {
@@ -168,24 +70,17 @@ function calleeRoot(expression: ts.Expression): ts.Identifier | undefined {
   }
 }
 
-/** The first member name after `vi`, for `vi.mock` / `vi.hoisted` / `vi.fn`. */
 function viMember(expression: ts.Expression): string | undefined {
   if (!ts.isPropertyAccessExpression(expression)) return undefined;
   if (!ts.isIdentifier(expression.expression) || expression.expression.text !== 'vi') return undefined;
   return expression.name.text;
 }
 
-/**
- * The context a function passed as an argument to `call` runs in, given the
- * context the call itself sits in.
- */
 function argumentContext(call: ts.CallExpression, outer: Context): Context {
   const member = viMember(call.expression);
   if (member === 'mock') return refused('vi.mock-factory');
   if (member === 'hoisted') return refused('vi.hoisted');
-  // `vi.fn(impl)`: the implementation runs when the mock is called.
   if (member === 'fn') return UNRESOLVED;
-  // An implementation handed TO a setter runs when the mock is called.
   if (ts.isPropertyAccessExpression(call.expression) && SETTERS.has(call.expression.name.text)) {
     return UNRESOLVED;
   }
@@ -201,13 +96,11 @@ function argumentContext(call: ts.CallExpression, outer: Context): Context {
     case 'aroundAll':
     case 'aroundEach':
       return refused(root);
-    // Registered inside a test, run after it: the next reset wipes them.
     case 'onTestFinished':
     case 'onTestFailed':
       return refused('afterEach');
     case 'describe':
     case 'suite':
-      // A describe body runs at collection: module scope when the describe is.
       return outer.kind === 'refused' && outer.reason === 'module-scope'
         ? refused('describe-body')
         : outer;
@@ -220,7 +113,6 @@ function isFunctionLike(node: ts.Node): node is ts.ArrowFunction | ts.FunctionEx
   return ts.isArrowFunction(node) || ts.isFunctionExpression(node);
 }
 
-/** Strip `( ... )`, `x as T`, `x satisfies T`, `x!`. */
 function unwrap(node: ts.Expression): ts.Expression {
   let current = node;
   while (
@@ -234,7 +126,6 @@ function unwrap(node: ts.Expression): ts.Expression {
   return current;
 }
 
-/** The specifier of `import('x')` / `await import('x')`, else undefined. */
 function dynamicImportSpecifier(node: ts.Expression): string | undefined {
   const bare = unwrap(node);
   const call = ts.isAwaitExpression(bare) ? unwrap(bare.expression) : bare;
@@ -254,16 +145,13 @@ interface Reference {
   readonly context: Context;
 }
 
-/** A call into another module: `f()` with `f` imported, or `(await import('x')).f()`. */
 interface RawExternalCall {
   readonly line: number;
   readonly context: Context;
-  /** Set for a member call on an import; otherwise `local` names the binding. */
   readonly target?: { readonly specifier: string; readonly name: string };
   readonly local?: string;
 }
 
-/** A call into another module, resolved to a refusal at the call site. */
 export interface ExternalCall {
   readonly line: number;
   readonly specifier: string;
@@ -272,7 +160,6 @@ export interface ExternalCall {
   readonly via: readonly string[];
 }
 
-/** Parse diagnostics; `parseDiagnostics` is internal but stable across TS 4-6. */
 function parseDiagnosticCount(source: ts.SourceFile): number {
   return ((source as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics ?? []).length;
 }
@@ -280,13 +167,7 @@ function parseDiagnosticCount(source: ts.SourceFile): number {
 export interface FileAnalysis {
   readonly sites: readonly Site[];
   readonly parseErrors: number;
-  /**
-   * Every setter site a named helper reaches (its own body plus the in-file
-   * helpers it calls), keyed by helper name: they run wherever an importing
-   * file calls it.
-   */
   readonly pendingByHelper: Readonly<Record<string, readonly { line: number; setter: string }[]>>;
-  /** Calls into other modules made from a refused context. */
   readonly refusedExternalCalls: readonly ExternalCall[];
 }
 
@@ -295,7 +176,6 @@ interface Resolution {
   readonly via: readonly string[];
 }
 
-/** refused > unresolved > safe: a helper is as bad as its worst caller. */
 const RANK: Record<Context['kind'], number> = { refused: 3, unresolved: 2, helper: 2, safe: 1 };
 
 export function analyzeSource(fileName: string, text: string): FileAnalysis {
@@ -304,7 +184,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
   const references: Reference[] = [];
   const externalCalls: RawExternalCall[] = [];
   const helpers = new Set<string>();
-  /** Local binding -> what it imports. `name: '*'` is a namespace. */
   const imports = new Map<string, { specifier: string; name: string }>();
   const lineOf = (node: ts.Node): number => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
 
@@ -321,15 +200,12 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
     }
   }
 
-  /** Walk a function's parameters and body in `context` (not the function node itself). */
   const visitBody = (fn: ts.Node, context: Context): void => {
     ts.forEachChild(fn, (child) => visit(child, context));
   };
   const visit = (node: ts.Node, context: Context): void => {
-    // A named helper defers its body: `function f() {}`, `const f = () => {}`.
     if (ts.isFunctionDeclaration(node)) {
       if (node.name === undefined) {
-        // `export default function () {}`: called from elsewhere, bound 1.
         visitBody(node, UNRESOLVED);
         return;
       }
@@ -344,7 +220,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
         visitBody(initializer, { kind: 'helper', name: node.name.text });
         return;
       }
-      // `const { f } = await import('x')` binds `f` like a static import.
       const specifier = dynamicImportSpecifier(initializer);
       if (specifier !== undefined && ts.isObjectBindingPattern(node.name)) {
         for (const element of node.name.elements) {
@@ -357,7 +232,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
         imports.set(node.name.text, { specifier, name: '*' });
       }
     }
-    // Methods, accessors, constructors, class bodies: bound 2.
     if (
       ts.isMethodDeclaration(node) ||
       ts.isGetAccessorDeclaration(node) ||
@@ -376,15 +250,12 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
       }
       const callee = unwrap(node.expression);
       if (ts.isIdentifier(callee)) {
-        // `f()`: a helper runs in its call site's context.
         references.push({ name: callee.text, context });
         externalCalls.push({ line: lineOf(node), context, local: callee.text });
       } else if (isFunctionLike(callee)) {
-        // `(() => { ... })()`: an IIFE runs right here.
         visitBody(callee, context);
       } else {
         if (ts.isPropertyAccessExpression(callee)) {
-          // `(await import('x')).f()` and `ns.f()` over an imported namespace.
           const specifier = dynamicImportSpecifier(callee.expression);
           const owner = unwrap(callee.expression);
           if (specifier !== undefined) {
@@ -400,13 +271,10 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
         if (isFunctionLike(bare)) {
           visitBody(bare, argumentContext(node, context));
         } else if (ts.isIdentifier(bare)) {
-          // `beforeEach(setup)`: the helper runs where a function argument would,
-          // an imported one included (`beforeAll(importedSetup)`).
           const argContext = argumentContext(node, context);
           references.push({ name: bare.text, context: argContext });
           externalCalls.push({ line: lineOf(bare), context: argContext, local: bare.text });
         } else if (ts.isPropertyAccessExpression(bare) && ts.isIdentifier(unwrap(bare.expression))) {
-          // `beforeAll(ns.setup)` over an imported namespace.
           const owner = unwrap(bare.expression) as ts.Identifier;
           externalCalls.push({
             line: lineOf(bare),
@@ -421,8 +289,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
       return;
     }
 
-    // Any other function expression (object property, array element, returned
-    // closure): bound 2.
     if (isFunctionLike(node)) {
       ts.forEachChild(node, (child) => visit(child, UNRESOLVED));
       return;
@@ -432,9 +298,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
   };
   visit(source, refused('module-scope'));
 
-  // Resolve each helper to its WORST reference's context (refused, then
-  // unresolved, then safe). A reference-less helper is unresolved here; an
-  // importing file resolves it (`pendingByHelper`).
   const resolved = new Map<string, Resolution>();
   const resolving = new Set<string>();
   const resolveHelper = (name: string): Resolution => {
@@ -478,9 +341,6 @@ export function analyzeSource(fileName: string, text: string): FileAnalysis {
     sites.push({ line: raw.line, setter: raw.setter, verdict: context.kind === 'safe' ? 'safe' : 'unresolved' });
   }
 
-  // What each helper reaches, transitively through in-file helper calls —
-  // regardless of how THIS file calls it, since an importer's call site is a
-  // context of its own.
   const directSites = new Map<string, { line: number; setter: string }[]>();
   for (const raw of rawSites) {
     if (raw.context.kind !== 'helper') continue;
@@ -546,7 +406,6 @@ export interface FileReport {
 export interface Report {
   readonly filesScanned: number;
   readonly parseErrors: readonly string[];
-  /** Refused sites per file, every file with at least one. Each one fails the check. */
   readonly offenders: readonly FileReport[];
   readonly totals: {
     readonly safe: number;
@@ -568,7 +427,6 @@ export function buildReport(scanRoot: string = REPO_ROOT): Report {
   let refusedTotal = 0;
   let unresolved = 0;
 
-  // Pass 1: every file on its own.
   const analyses = new Map<string, { file: string; analysis: FileAnalysis }>();
   for (const full of walkTypeScriptFiles(dir)) {
     const file = relative(scanRoot, full).split('\\').join('/');
@@ -576,9 +434,6 @@ export function buildReport(scanRoot: string = REPO_ROOT): Report {
     analyses.set(full, { file, analysis: analyzeSource(full, readFileSync(full, 'utf8')) });
   }
 
-  // Pass 2: a call from a refused context into a helper ANOTHER scanned file
-  // exports, whose setters nothing in that file calls, is refused at the CALL
-  // SITE (one hop; the remedy is either the call site or the helper).
   for (const [full, { file, analysis }] of analyses) {
     if (analysis.parseErrors > 0) parseErrors.push(file);
     const refusedSites: Site[] = analysis.sites.filter((s) => s.verdict === 'refused');
@@ -630,8 +485,6 @@ const TAG = '[module-scope-mock-defaults]';
 
 function main(): void {
   const args = process.argv.slice(2);
-  // Refuse what this command does not take, the removed `--update` and
-  // `--allow-list=` included: ignoring one would print a report and exit 0.
   const unknown = args.filter((a) => a !== '--check' && a !== '--json' && !a.startsWith('--root='));
   if (unknown.length > 0) {
     console.error(`${TAG} unknown argument(s): ${unknown.join(' ')} (takes --check, --json, --root=<dir>)`);

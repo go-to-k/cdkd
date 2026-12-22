@@ -10,23 +10,8 @@ import type { Construct } from 'constructs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
- * A deployed Lambda MicroVM image whose EnvironmentVariables are intrinsics of
- * other resources in the stack, for `cdkd local start-microvm --from-state`
- * (go-to-k/cdkd#5330): `BUCKET_NAME` is a `Ref` and `BUCKET_ARN` a
- * `Fn::GetAtt ... Arn` of an empty bucket, `PARAM_NAME` a `Ref` of an SSM
- * parameter. Only cdkd's state can fill them in locally.
- *
- * The code is an `s3assets.Asset` of `app/`, which is what the local command
- * builds: it finds the bundle in cdk.out by the `<hash>.zip` key at the end of
- * `CodeArtifact.Uri`. The DEPLOYED build reads that same key from a prefix of
- * the state bucket that verify.sh uploads to (MICROVM_ARTIFACT_URI), with the
- * build role reading only that prefix, as `lambda-microvm-image` does.
- *
- * The image declares no lifecycle hooks, so the cloud build snapshots once the
- * app listens on 8080 and the local run is ready on the first HTTP answer.
- *
- * Every name carries the run's `CDKD_MVMFS_RUN` token.
- *
+ * The local command and the deployed build find the code by the same `<hash>.zip` key in
+ * `CodeArtifact.Uri`.
  * covers: AWS::Lambda::MicrovmImage
  * covers: AWS::S3::Bucket
  * covers: AWS::SSM::Parameter
@@ -39,8 +24,7 @@ export class LocalStartMicrovmFromStateStack extends cdk.Stack {
     const run = process.env['CDKD_MVMFS_RUN'] ?? 'r0';
     const prefix = `cdkd-integ-mvmfs-${run}`;
     const stateBucket = process.env['STATE_BUCKET'] ?? 'REPLACE_ME';
-    // Under this stack's own state prefix, so verify.sh can sweep every version
-    // of it with the prefix-scoped s3-versions helper (the bucket is versioned).
+    // Must match ARTIFACT_PREFIX in verify.sh.
     const artifactPrefix = `cdkd/${this.stackName}/${this.region}/microvm-artifacts/${run}`;
 
     const code = new s3assets.Asset(this, 'Code', { path: path.join(here, '..', 'app') });
@@ -56,8 +40,6 @@ export class LocalStartMicrovmFromStateStack extends cdk.Stack {
       stringValue: `value-${run}`,
     });
 
-    // The role Lambda assumes during the image build to download the code
-    // artifact and write build logs (copied from lambda-microvm-image).
     const buildRole = new iam.Role(this, 'BuildRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
       description: 'cdkd integ: MicroVM image build role (local start-microvm --from-state)',
@@ -81,8 +63,6 @@ export class LocalStartMicrovmFromStateStack extends cdk.Stack {
       })
     );
 
-    // `CfnResource`, as in lambda-microvm-image, so the template shape does not
-    // depend on which aws-cdk-lib release ships the L1.
     new cdk.CfnResource(this, 'Image', {
       type: 'AWS::Lambda::MicrovmImage',
       properties: {

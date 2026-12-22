@@ -1,39 +1,6 @@
 #!/usr/bin/env bash
-#
-# Issue #3754: does the parent's AUTOMATIC rollback revert a nested child that
-# the failed deploy had already updated?
-#
-#   PHASE 1: deploy v1 (child queue VisibilityTimeout=30). Record the child
-#            queue URL from the child's state and the parent's Child row.
-#   PHASE 2: deploy CHILD_VT=45 + INJECT_FAIL=true WITHOUT --no-rollback. The
-#            child update completes (FailingQueue depends on the Child row),
-#            then FailingQueue's CreateQueue is rejected and the automatic
-#            rollback reverts the completed Child UPDATE through
-#            NestedStackProvider.update. Asserts: the deploy failed, the
-#            child update really ran, the rollback reached the Child row, and
-#            the LIVE child queue is back at VisibilityTimeout=30 with the
-#            child's state record agreeing.
-#   PHASE 2b: CHILD_VT=60 + INJECT_FAIL under --no-rollback leaves the child at
-#            60 with both journals; a synth-free `cdkd rollback` reverts the
-#            child to 30 from its journal and clears both journals.
-#   PHASE 2c: a successful deploy (CHILD_VT=45) leaves no child journal: the
-#            root's success sweeps it.
-#   PHASE 3: destroy clean; parent AND `<Parent>~Child` state prefixes gone,
-#            the child queue gone.
-#
-# BSD/macOS-portable. The script prints "[verify] PASS" only at the very end.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -54,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -118,9 +84,6 @@ if [ ! -d node_modules ]; then
   CI=true pnpm install --ignore-workspace
 fi
 
-# ---------------------------------------------------------------------------
-# PHASE 1
-# ---------------------------------------------------------------------------
 echo "[verify] step 2: deploy v1 (child VisibilityTimeout=30)"
 set +e
 CHILD_VT=30 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy1.log" 2>&1
@@ -148,9 +111,6 @@ if [ "${VT_1}" != "30" ]; then
 fi
 echo "[verify] step 2 ok: child queue ${CHILD_QUEUE_URL} VisibilityTimeout=30; Child TemplateURL=${URL_1}"
 
-# ---------------------------------------------------------------------------
-# PHASE 2
-# ---------------------------------------------------------------------------
 echo "[verify] step 3: deploy CHILD_VT=45 + INJECT_FAIL (automatic rollback expected)"
 set +e
 CHILD_VT=45 INJECT_FAIL=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --verbose \
@@ -162,12 +122,10 @@ if [ "${RC2}" -eq 0 ]; then
   echo "[verify] FAIL: the INJECT_FAIL deploy unexpectedly SUCCEEDED"
   exit 1
 fi
-# Premise 1: the child update RAN before the failure (else nothing to revert).
 if ! grep -q "Updating nested stack ${CHILD_STACK}" "${LOG_DIR}/deploy2.log"; then
   echo "[verify] FAIL: premise: the phase-2 deploy never updated the nested child"
   exit 1
 fi
-# Premise 2: the rollback reached the Child row.
 if ! grep -qE 'Rollback: Child restored' "${LOG_DIR}/deploy2.log"; then
   echo "[verify] FAIL: premise: the automatic rollback did not report restoring the Child row"
   exit 1
@@ -190,13 +148,9 @@ if [ "${VT_2}" != "30" ] || [ "${STATE_VT_2}" != "30" ]; then
   exit 1
 fi
 echo "[verify] step 3 ok: the automatic rollback reverted the nested child to VisibilityTimeout=30"
-# The clean rollback settled the child's pending segment, so its journal is gone.
 assert_gone "the child rollback journal survived a clean automatic rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_JOURNAL_KEY}"
 
-# ---------------------------------------------------------------------------
-# PHASE 2b: --no-rollback failure, then a synth-free `cdkd rollback`
-# ---------------------------------------------------------------------------
 echo "[verify] step 3b: deploy CHILD_VT=60 + INJECT_FAIL --no-rollback (child updated, nothing reverted)"
 set +e
 CHILD_VT=60 INJECT_FAIL=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --no-rollback \
@@ -243,9 +197,6 @@ for key in "${PARENT_JOURNAL_KEY}" "${CHILD_JOURNAL_KEY}"; do
 done
 echo "[verify] step 3c ok: cdkd rollback reverted the nested child to VisibilityTimeout=30 and cleared both journals"
 
-# ---------------------------------------------------------------------------
-# PHASE 2c: a successful deploy leaves no child journal behind
-# ---------------------------------------------------------------------------
 echo "[verify] step 3d: successful deploy CHILD_VT=45 (the root sweeps the child journal)"
 set +e
 CHILD_VT=45 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/deploy3.log" 2>&1
@@ -264,9 +215,6 @@ assert_gone "the child's pending journal survived the parent's successful deploy
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_JOURNAL_KEY}"
 echo "[verify] step 3d ok: no child journal after a successful deploy"
 
-# ---------------------------------------------------------------------------
-# PHASE 3
-# ---------------------------------------------------------------------------
 echo "[verify] step 4: destroy"
 set +e
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy.log" 2>&1

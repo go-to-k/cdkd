@@ -1,32 +1,7 @@
 #!/usr/bin/env bash
-#
-# cdkd E2E Test Script
-#
-# Runs a full deploy -> diff -> update -> destroy cycle for any integration example.
-# Exits immediately on any step failure and cleans up resources on interruption.
-#
-# Usage:
-#   ./run-e2e.sh [example-dir]
-#   STATE_BUCKET=my-bucket ./run-e2e.sh [example-dir]
-#
-# Arguments:
-#   example-dir  Path to an integration example (default: tests/integration/basic)
-#
-# Environment Variables:
-#   STATE_BUCKET  (optional) S3 bucket name for cdkd state storage
-#                 Auto-resolves to cdkd-state-{accountId} if not set
-#                 (legacy cdkd-state-{accountId}-{region} still falls through
-#                 with a deprecation warning)
-#   AWS_REGION    (optional) AWS region, default: us-east-1
-#   CDKD_PATH     (optional) Path to cdkd CLI entry point, default: ../../dist/cli.js
-#   CDKD_UPDATE_CONTEXT  (optional) Context args for UPDATE step, e.g. "-c env=staging -c flag=true"
-#
 
 set -euo pipefail
 
-# --------------------------------------------------------------------------
-# Colors and output helpers
-# --------------------------------------------------------------------------
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
@@ -39,9 +14,6 @@ fail() { echo -e "${RED}✗ $*${RESET}"; }
 info() { echo -e "${CYAN}→ $*${RESET}"; }
 header() { echo -e "\n${BOLD}========== $* ==========${RESET}\n"; }
 
-# --------------------------------------------------------------------------
-# Parameters
-# --------------------------------------------------------------------------
 STATE_BUCKET="${STATE_BUCKET:-}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 CDKD_PATH="${CDKD_PATH:-../../dist/cli.js}"
@@ -56,14 +28,9 @@ if [[ -z "${STATE_BUCKET}" ]]; then
   info "Using default state bucket: ${STATE_BUCKET}"
 fi
 
-# --------------------------------------------------------------------------
-# Resolve paths
-# --------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Accept optional example directory as first argument (default: basic)
 if [[ -n "${1:-}" ]]; then
-  # If absolute path, use as-is; otherwise resolve relative to script dir
   if [[ "${1}" = /* ]]; then
     EXAMPLE_DIR="${1}"
   else
@@ -73,7 +40,6 @@ else
   EXAMPLE_DIR="${SCRIPT_DIR}/../integration/basic"
 fi
 
-# Normalize path
 EXAMPLE_DIR="$(cd "${EXAMPLE_DIR}" 2>/dev/null && pwd)" || true
 EXAMPLE_NAME="$(basename "${EXAMPLE_DIR}")"
 
@@ -90,9 +56,6 @@ if [[ ! -f "${CDKD_BIN}" ]]; then
   exit 1
 fi
 
-# --------------------------------------------------------------------------
-# Common cdkd arguments
-# --------------------------------------------------------------------------
 APP_CMD="node bin/app.ts"
 CDKD_COMMON_ARGS=(
   --app "${APP_CMD}"
@@ -101,13 +64,9 @@ CDKD_COMMON_ARGS=(
 )
 
 run_cdkd() {
-  # Run cdkd from the example directory
   (cd "${EXAMPLE_DIR}" && node "${CDKD_BIN}" "$@")
 }
 
-# --------------------------------------------------------------------------
-# Timer helpers
-# --------------------------------------------------------------------------
 START_TIME="${EPOCHSECONDS:-$(date +%s)}"
 
 elapsed() {
@@ -118,9 +77,6 @@ elapsed() {
   printf '%dm%02ds' "${mins}" "${secs}"
 }
 
-# --------------------------------------------------------------------------
-# Cleanup trap – always attempt destroy on interruption
-# --------------------------------------------------------------------------
 CLEANUP_NEEDED=false
 
 cleanup() {
@@ -137,9 +93,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# --------------------------------------------------------------------------
-# Pre-flight: install dependencies if needed
-# --------------------------------------------------------------------------
 header "Pre-flight checks [${EXAMPLE_NAME}]"
 
 info "cdkd binary: ${CDKD_BIN}"
@@ -164,9 +117,6 @@ step_header() {
   header "Step ${STEP}/${TOTAL_STEPS}: $* [${EXAMPLE_NAME}]"
 }
 
-# --------------------------------------------------------------------------
-# Step 1: Initial deploy (CREATE)
-# --------------------------------------------------------------------------
 step_header "Deploy (CREATE)"
 
 info "Running: cdkd deploy"
@@ -175,9 +125,6 @@ CLEANUP_NEEDED=true
 run_cdkd deploy "${CDKD_COMMON_ARGS[@]}" --all --verbose
 pass "Initial deploy succeeded [$(elapsed)]"
 
-# --------------------------------------------------------------------------
-# Step 2: Diff after create (expect no changes)
-# --------------------------------------------------------------------------
 step_header "Diff after CREATE (expect no changes)"
 
 info "Running: cdkd diff"
@@ -191,10 +138,6 @@ else
   exit 1
 fi
 
-# --------------------------------------------------------------------------
-# Step 3: Update deploy
-# --------------------------------------------------------------------------
-# Build update args: use CDKD_UPDATE_CONTEXT if set, otherwise CDKD_TEST_UPDATE=true
 UPDATE_EXTRA_ARGS=()
 if [[ -n "${CDKD_UPDATE_CONTEXT:-}" ]]; then
   # shellcheck disable=SC2086
@@ -209,9 +152,6 @@ else
 fi
 pass "Update deploy succeeded [$(elapsed)]"
 
-# --------------------------------------------------------------------------
-# Step 4: Diff after update (expect no changes)
-# --------------------------------------------------------------------------
 step_header "Diff after UPDATE (expect no changes)"
 
 if [[ ${#UPDATE_EXTRA_ARGS[@]} -gt 0 ]]; then
@@ -230,9 +170,6 @@ else
   exit 1
 fi
 
-# --------------------------------------------------------------------------
-# Step 5: Destroy
-# --------------------------------------------------------------------------
 step_header "Destroy"
 
 info "Running: cdkd destroy --force"
@@ -241,9 +178,6 @@ pass "Destroy succeeded [$(elapsed)]"
 
 CLEANUP_NEEDED=false
 
-# --------------------------------------------------------------------------
-# Summary
-# --------------------------------------------------------------------------
 header "E2E Test Complete [${EXAMPLE_NAME}]"
 pass "All ${TOTAL_STEPS} steps passed successfully!"
 echo -e "${BOLD}Total time: $(elapsed)${RESET}"

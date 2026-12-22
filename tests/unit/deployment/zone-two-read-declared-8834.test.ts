@@ -1,19 +1,3 @@
-/**
- * go-to-k/cdkd#8834: the deploy's checks that compare two READS pass the
- * template's properties to the comparator, so #8711's zone fold keeps the
- * declared spelling on both sides. An `AWS::EC2::Volume` declaring its standby
- * by `AvailabilityZoneId` has an `--accept`ed baseline holding the id alone,
- * while a fresh read holds both spellings.
- *
- * Each side folds under the template its value was written under. Driven
- * through both entry points: the unapplied-key check after an in-place update
- * (`unappliedSentKeys`, the baseline's = previous template) and a rollback
- * revert's settle check over a restored snapshot (`unsettledAfterUpdate` with
- * `restoredObserved`; an SDK-route branch, pinned here at the function since
- * the Volume itself routes through Cloud Control). The
- * fence over every typed comparator caller is
- * `drift-declared-properties-callers-8834.test.ts`.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { unappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
 import { unsettledAfterUpdate } from '../../../src/deployment/unsettled-convergence.js';
@@ -39,7 +23,6 @@ describe("the deploy's unapplied-key check (#8834)", () => {
       physicalId: 'vol-0123',
       provisionedBy: 'cc-api',
       properties,
-      // What `cdkd drift --accept` persisted for an id-declared standby.
       observedProperties: byId('use1-az2'),
     }) as never;
   const provider = { readCurrentState: () => Promise.resolve({}) } as never;
@@ -60,9 +43,6 @@ describe("the deploy's unapplied-key check (#8834)", () => {
   });
 
   it("folds under the baseline's template across a name-to-id switch", async () => {
-    // The baseline was accepted under a template naming the zone; this update
-    // declares it by id. Folding the read under the NEW template would drop
-    // the name and read the unchanged zone as moved.
     const switched = (readback: Bag) =>
       unappliedSentKeys({
         provider,
@@ -84,7 +64,6 @@ describe("a rollback revert's settle check over a restored snapshot (#8834)", ()
       resourceType: TYPE,
       recordedProperties: {},
       names: new Set([KEY]),
-      // The restored record omits the standby; the forward template declared it by id.
       desired: { AvailabilityZone: 'us-east-1a', VolumeType: 'gp3', Size: 2 },
       restoredObserved,
       forwardProperties,
@@ -99,8 +78,6 @@ describe("a rollback revert's settle check over a restored snapshot (#8834)", ()
   });
 
   it('folds the restored snapshot under the restored template, not the forward one', async () => {
-    // The restored record omits the standby, so an `--accept` under it kept
-    // the zone NAME; the forward template spelled the same zone by id.
     const restoredName = byName('us-east-1a');
     const forwardSameZone = byId('use1-az1');
     await expect(settle(read('use1-az1', 'us-east-1a'), restoredName, forwardSameZone)).resolves.toEqual([]);

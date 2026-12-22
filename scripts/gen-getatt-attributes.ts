@@ -1,44 +1,6 @@
 /**
- * Codegen: the `Fn::GetAtt` attribute names that are ALSO writable properties,
- * per resource type (issue #3735).
- *
- * `CloudControlProvider.import()` masks every Cloud Control model key it cannot
- * certify as an attribute. The registry schema `DescribeType` returns certifies
- * only `readOnlyProperties`, but CloudFormation validates `Fn::GetAtt` against
- * the resource specification's `Attributes`, which also names some WRITABLE
- * properties (`AWS::EC2::Subnet` `VpcId`, `AWS::SQS::Queue` `QueueName`, ...).
- * The registry schema does not carry those, so this table supplies them.
- *
- * SOURCE: `@aws-cdk/aws-service-spec` (a pinned devDependency; the same
- * database CDK's L1 `attr*` getters are generated from). For each resource
- * type, an attribute is kept when its WHOLE name is also one of the type's
- * properties AND the two have the same value shape (see
- * `deriveWritableGetAttAttributes`). An attribute that is not a property is a
- * read-only one, which `DescribeType` already certifies, so leaving it out
- * keeps the table small.
- *
- * A DOTTED attribute (`AuthParameters.ConnectivityParameters...`) never
- * certifies its top-level container here. Certifying a key persists its whole
- * subtree in the clear, and such a container can hold credentials beside the
- * one leaf `Fn::GetAtt` reads (`AWS::Events::Connection` `AuthParameters`).
- * Those leaves are read-only pointers in the registry schema, which
- * `read-only-properties.ts` already reduces to their container, so the table
- * adds nothing for them (every one measured against us-east-1 at 0.1.182).
- *
- * {@link EXCLUDED} removes names whose value can hold a secret, and a kept name
- * that READS like one fails the run until {@link SECRET_NAME_ALLOWED} says why
- * it is not.
- *
- * The output is a generated `.ts` module under `src/` (not a runtime JSON read
- * of the spec): the spec stays a devDependency and the lookup is a property
- * access on a literal.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-getatt-attributes.ts          # write the module
- *   node --experimental-strip-types scripts/gen-getatt-attributes.ts --check  # fail if it is stale
- *
- * CI runs the writer through `gen:all-matrices` and fails on a non-empty
- * `git diff`, so a spec bump without a regeneration fails the build.
+ * Match whole names only: certifying a dotted attribute's container would persist sibling
+ * credentials in clear text.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -54,11 +16,8 @@ const SPEC_PACKAGE = '@aws-cdk/aws-service-spec';
 const PRINT_WIDTH = 100;
 
 /**
- * Writable attributes deliberately NOT certified, keyed `Type.Name`, with the
- * reason. Certifying persists the value in the clear, so a name whose value
- * can be a secret stays masked and an `Fn::GetAtt` of it is refused by name.
- * An entry that no longer names a writable attribute in the spec FAILS the
- * generator, so the list cannot go stale silently.
+ * Certifying persists the value in clear text, so an attribute that can hold a secret must stay
+ * excluded.
  */
 export const EXCLUDED: ReadonlyMap<string, string> = new Map([
   [
@@ -69,35 +28,13 @@ export const EXCLUDED: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/**
- * A kept name — or any member name inside its value's struct / array / map
- * shape, since certifying a key persists its whole subtree — matching this
- * reads like it may hold a secret. The generator
- * THROWS on one unless {@link SECRET_NAME_ALLOWED} carries it with a reason,
- * so a spec bump cannot certify a credential without a human deciding.
- */
 export const SECRET_NAME_PATTERN = /pass|secret|token|key|cred|value|private|auth|cert/i;
 
-/** One reviewed allow-list entry: exactly what was reviewed, and why. */
 export interface SecretNameReview {
-  /**
-   * The PATH of every name in the value whose last segment matches
-   * {@link SECRET_NAME_PATTERN} (the attribute itself and its members, see
-   * {@link ValueShape}), plus `<map>@path` / `<json>@path` for each free-form
-   * spot, sorted. The generator passes the entry only while the spec yields
-   * EXACTLY this set: a member added, removed or moved by a spec bump fails
-   * the run even though the table row itself does not change.
-   */
   matched: readonly string[];
   reason: string;
 }
 
-/**
- * Kept names whose value matched {@link SECRET_NAME_PATTERN} (or holds a
- * free-form map / json) but were checked to hold no secret, keyed
- * `Type.Name`. An entry no longer in the table, or whose matched set changed,
- * FAILS the generator.
- */
 export const SECRET_NAME_ALLOWED: ReadonlyMap<string, SecretNameReview> = new Map([
   [
     'AWS::CodeArtifact::Domain.EncryptionKey',
@@ -129,14 +66,12 @@ export const SECRET_NAME_ALLOWED: ReadonlyMap<string, SecretNameReview> = new Ma
   ],
 ]);
 
-/** The slice of one spec database resource entity this generator reads. */
 export interface SpecResource {
   cloudFormationType?: unknown;
   attributes?: unknown;
   properties?: unknown;
 }
 
-/** A spec `typeDefinition` entity: a named struct a `ref` type points at. */
 export interface SpecTypeDefinition {
   $id?: unknown;
   properties?: unknown;
@@ -145,10 +80,6 @@ export interface SpecTypeDefinition {
 export interface DeriveOptions {
   excluded?: ReadonlyMap<string, string>;
   secretNameAllowed?: ReadonlyMap<string, SecretNameReview>;
-  /**
-   * Struct definitions by `$id`, for the member-name walk. Required: an empty
-   * map is a deliberate "no structs" (synthetic tests), never a default.
-   */
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>;
 }
 
@@ -163,12 +94,6 @@ function fieldType(entries: unknown, name: string): unknown {
   return entry?.type;
 }
 
-/**
- * The spec type reduced to what decides the VALUE's shape: `type`, an array or
- * map `element`, a `reference`, and a union's member list. Validation-only
- * keys (`allowedValues`, ...) are dropped, so a string with allowed values
- * equals a plain string.
- */
 export function normalizeSpecType(type: unknown): unknown {
   if (type === null || typeof type !== 'object') return type;
   const t = type as { type?: unknown; element?: unknown; reference?: unknown; types?: unknown };
@@ -179,31 +104,13 @@ export function normalizeSpecType(type: unknown): unknown {
   return out;
 }
 
-/** What {@link describeValueShape} found inside one value type. */
 export interface ValueShape {
-  /**
-   * Every member reachable through structs, as a PATH from the attribute
-   * (`Workgroup.ConfigParameters[].ParameterKey`): `[]` steps into an array
-   * element, `{}` into a map value. A struct reached at two places is listed
-   * at both.
-   */
   members: string[];
-  /** `<map>@path` / `<json>@path`: free-form keys the name check cannot see. */
   opaque: string[];
-  /** `$ref` ids with no type definition: a walk that saw nothing. */
   unresolved: string[];
-  /**
-   * Each member path's spec `documentation`, where the struct gives one (a
-   * member reached at two places is listed at both).
-   */
   memberDocs?: Map<string, string>;
 }
 
-/**
- * Walk a value type: struct properties (through `ref`), recursively through
- * array / map elements and union members. `ancestors` stops a cycle without
- * hiding a struct that is merely reached twice.
- */
 export function describeValueShape(
   type: unknown,
   typeDefinitions: ReadonlyMap<string, SpecTypeDefinition>,
@@ -256,20 +163,8 @@ export function describeValueShape(
 }
 
 /**
- * Derive `type -> sorted writable GetAtt names` from the spec's resource
- * entities. Types with no such name are omitted.
- *
- * A name is kept only when the attribute's normalized type EQUALS the
- * property's: the import records the Cloud Control model value, which has the
- * PROPERTY's shape, while `Fn::GetAtt` returns the ATTRIBUTE's. Where they
- * differ (`AWS::MediaLive::Input` `Sources`: structs vs strings; `Port` as an
- * integer vs a string; a json-or-string `Policy` vs a string) certifying would
- * resolve the read to a value CloudFormation never returns, silently, where
- * the mask refuses it by name.
- *
- * Throws on a kept name matching {@link SECRET_NAME_PATTERN} without an
- * allow-list reason, and on an `excluded` / `secretNameAllowed` entry the spec
- * no longer exercises.
+ * Types must be equal: import records the property-shaped model value, but `Fn::GetAtt` returns
+ * the attribute's shape.
  */
 export function deriveWritableGetAttAttributes(
   resources: Iterable<SpecResource>,
@@ -278,24 +173,18 @@ export function deriveWritableGetAttAttributes(
   return deriveGetAttTables(resources, options).certified;
 }
 
-/** Both tables {@link deriveGetAttTables} derives. */
 export interface GetAttTables {
-  /** Writable attributes whose value has the property's shape (import and deploy). */
   certified: Map<string, string[]>;
   /**
-   * Writable attributes whose attribute and property shapes DIFFER. The
-   * import masks them (it cannot vouch that the model value is what
-   * `Fn::GetAtt` returns); the deploy keeps them, as it always has, since a
-   * template CloudFormation accepts reads them (`AWS::DocDB::DBCluster`
-   * `Port`, which CDK's `allowDefaultPortFrom` emits). Issue #2925.
+   * Import masks these; deploy must keep them, since templates CloudFormation accepts read them
+   * (DocDB cluster `Port`).
    */
   shapeMismatched: Map<string, string[]>;
 }
 
 /**
- * {@link deriveWritableGetAttAttributes}, plus the shape-mismatched names.
- * The secret-name guard covers BOTH tables: either one puts a value in
- * `state.json` in the clear.
+ * The secret-name guard must cover both tables: either one puts a value in `state.json` in clear
+ * text.
  */
 export function deriveGetAttTables(
   resources: Iterable<SpecResource>,
@@ -334,8 +223,6 @@ export function deriveGetAttTables(
         attribute
       );
       for (const ref of shape.unresolved) unresolved.push(`${key} ($ref ${ref})`);
-      // A free-form map / json value has keys no name check can see, so it
-      // needs the same human decision as a secret-looking name.
       const matched = [
         ...new Set([
           ...[attribute, ...shape.members].filter((path) =>
@@ -400,11 +287,6 @@ function quote(value: string): string {
   return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
-/**
- * Render the module. Each entry is emitted the way the repo formatter lays it
- * out (one line when it fits the print width, one name per line otherwise), so
- * `vp fmt` leaves the file unchanged and `--check` can compare bytes.
- */
 export function renderGetAttAttributesModule(
   table: ReadonlyMap<string, readonly string[]>,
   specVersion: string,
@@ -436,8 +318,7 @@ export function renderGetAttAttributesModule(
   };
   entries(table);
   lines.push('};', '');
-  // Emitted even when EMPTY: the runtime imports it, so a spec version with no
-  // mismatch must not delete the export.
+  // Emit even when empty: the runtime imports this export.
   {
     lines.push(
       '/**',
@@ -474,13 +355,9 @@ export function loadSpec(): {
     throw new Error(`${SPEC_PACKAGE} ${version}: db.json.gz has no schema.resource.entities`);
   }
   const resources = Object.values(entities);
-  // Fail closed on a database shape this generator does not model: an empty
-  // derivation would silently ship an empty table and re-open the defect.
   if (resources.length === 0) {
     throw new Error(`${SPEC_PACKAGE} ${version}: no resource entities`);
   }
-  // The member-name walk resolves `ref` types here; without them the secret
-  // guard would see only top-level names, so a missing table fails closed too.
   const definitionEntities = db.schema?.typeDefinition?.entities;
   if (!definitionEntities || typeof definitionEntities !== 'object') {
     throw new Error(`${SPEC_PACKAGE} ${version}: db.json.gz has no schema.typeDefinition.entities`);
@@ -504,8 +381,6 @@ function main(): void {
     try {
       committed = readFileSync(OUT_FILE, 'utf8');
     } catch (error) {
-      // A missing file is stale; anything else (permissions, EISDIR) is not
-      // a staleness verdict and must surface as itself.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     if (committed !== rendered) {

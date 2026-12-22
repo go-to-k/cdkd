@@ -1,37 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control API greenfield fallback integ test
-# (issue #614).
-#
-# Asserts that an HTTP API whose template uses an SDK-unwired property
-# (`Body`, an inline OpenAPI spec — an ARCHITECTURAL exclusion, see
-# issue #2473 and the rationale in lib/cc-api-fallback-stack.ts) is
-# auto-routed via Cloud Control API and that the spec's route reaches
-# AWS — the silent-drop bug is closed by default. Also asserts the
-# destroy path works through CC API. Step 0 reds self-diagnosingly if
-# the trigger is ever backfilled. Phase 1a (go-to-k/cdkd#5260) redeploys
-# in-place edits of Body; phase 1c (go-to-k/cdkd#5264) switches it to
-# BodyS3Location and edits that. Phase 1b (go-to-k/cdkd#2319) destroys the
-# stack as a role denied API Gateway's write verbs, so the Cloud Control
-# DELETE handler FAILs with a denial, and asserts the persisted
-# RESOURCE_FAILED message carries `<caller-principal>` and none of the
-# caller's identity. Phase 2 then destroys it as the caller.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -65,17 +34,10 @@ DENY_ROLE="${STACK}-no-apigw-write"
 DENY_POLICY_NAME="cc-delete-without-apigw-write"
 DENY_SESSION="cdkd-cc-deny-probe"
 DENY_ROLE_CREATED=""
-# go-to-k/cdkd#5264: the bucket phase 1c uploads definition objects to; its
-# name needs the account id, so it is set once that is read.
 DEFS_BUCKET=""
 DEFS_BUCKET_CREATED=""
-# Holds AWS text (the deny destroy's log, the events it wrote); removed on
-# every exit.
 LOG_DIR="$(mktemp -d)"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 delete_deny_role() { ( # usage: delete_deny_role
@@ -87,9 +49,6 @@ delete_deny_role() { ( # usage: delete_deny_role
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS probe"
-  # `set +u` so an early-exit (e.g. STATE_BUCKET unset) does not abort
-  # cleanup on the first `"${STATE_BUCKET}"` expansion — best-effort
-  # cleanup should run as much as it can with the env it has.
   set +eu
   if [ -n "${DEFS_BUCKET_CREATED}" ] && [ -n "${DEFS_BUCKET}" ]; then
     aws s3 rm "s3://${DEFS_BUCKET}" --recursive --region "${REGION}" >/dev/null 2>&1
@@ -124,7 +83,7 @@ cleanup() {
   fi
   set -eu
 }
-# The real exit only: the pre-run `cleanup` below must keep LOG_DIR.
+# The real exit only: the pre-run `cleanup` must keep LOG_DIR.
 on_exit() {
   cleanup
   rm -rf "${LOG_DIR}"
@@ -144,12 +103,6 @@ if [ ! -f "${LOCAL_DIST}" ]; then
   exit 1
 fi
 
-# --- Step 0: self-diagnosing trigger guard (issue #2473) --------------------
-# This fixture's premise is that `Body` is SDK-unwired for
-# AWS::ApiGatewayV2::Api. Every previous trigger died when the backfill
-# campaign wired it (LoggingConfig -> RecursiveLoop -> RuntimeManagementConfig),
-# each time as a mysterious permanent deploy-time red that cost a root-cause
-# session. This guard turns that death into a one-line red naming its own fix.
 echo "==> Step 0: trigger premise guard"
 if ! (cd "${PWD}/../../.." && node --input-type=module -e "
 const mod = await import('./src/provisioning/property-coverage.generated.ts');
@@ -186,9 +139,8 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# A per-run token: two concurrent runs in us-east-1 would otherwise share the
-# name (create-bucket succeeds there for the owner), and one run's cleanup
-# would delete the other's bucket.
+# Per-run token: concurrent runs would share the name (us-east-1 lets the owner re-create it) and
+# delete each other's bucket.
 DEFS_RUN_TOKEN="$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')"
 case "${DEFS_RUN_TOKEN}" in
   [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
@@ -198,9 +150,7 @@ case "${DEFS_RUN_TOKEN}" in
     ;;
 esac
 DEFS_BUCKET="cdkd-cc-api-fallback-defs-${ACCOUNT_ID}-${REGION}-${DEFS_RUN_TOKEN}"
-# The per-run name cannot collide, so a precondition on it would be vacuous.
-# Name any definition bucket an earlier run left instead (a WARN, not a FAIL:
-# it may be a concurrent run's live bucket).
+# WARN, not FAIL: a leftover-looking bucket may belong to a concurrent run.
 DEFS_LEFTOVERS="$(aws s3api list-buckets \
   --query "Buckets[?starts_with(Name, 'cdkd-cc-api-fallback-defs-${ACCOUNT_ID}-${REGION}-')].Name" \
   --output text)"
@@ -208,11 +158,9 @@ case "${DEFS_LEFTOVERS}" in
   '' | None) ;;
   *) echo "WARN: definition bucket(s) from another run of this fixture exist: ${DEFS_LEFTOVERS} -- delete them once no run is live" >&2 ;;
 esac
-# A role left by an earlier run would carry another run's policy.
 assert_gone "precondition: role ${DENY_ROLE} already exists (left by an earlier run); delete it first" \
   aws iam get-role --role-name "${DENY_ROLE}"
 
-# --- Phase 1: deploy --------------------------------------------------
 echo "==> Phase 1: deploy with the local binary"
 CC_HTTP_OPTIONS=1 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -225,10 +173,6 @@ if [ -z "${STATE}" ]; then
   exit 1
 fi
 
-# --- Assertion 1: state.provisionedBy on the HTTP API is 'cc-api' -----
-# Lookup by resourceType (CDK appends a hash to the logical id; the
-# bare `SdkUnwiredApi` key does not exist — it's e.g.
-# `SdkUnwiredApiXXXXXXXX`).
 PROVISIONED=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGatewayV2::Api") | .value.provisionedBy // ""] | first')
 API_ID=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGatewayV2::Api") | .value.physicalId // ""] | first')
 if [ "${PROVISIONED}" != "cc-api" ]; then
@@ -238,7 +182,6 @@ if [ "${PROVISIONED}" != "cc-api" ]; then
 fi
 echo "    OK: HTTP API resource provisionedBy == 'cc-api' (auto-route fired)"
 
-# --- Assertion 2: state.provisionedBy on the IAM Role is 'sdk' (heterogeneous) ---
 ROLE_PROVISIONED=$(echo "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::IAM::Role") | .value.provisionedBy // ""] | first')
 if [ "${ROLE_PROVISIONED}" != "sdk" ]; then
   echo "FAIL: IAM Role resource has provisionedBy='${ROLE_PROVISIONED}', expected 'sdk'" >&2
@@ -247,10 +190,6 @@ if [ "${ROLE_PROVISIONED}" != "sdk" ]; then
 fi
 echo "    OK: IAM Role resource provisionedBy == 'sdk' (heterogeneous routing in one stack)"
 
-# --- Assertion 3: the OpenAPI Body actually reached AWS -----------------------
-# The `GET /cdkd-2473-probe` route is declared ONLY inside `Body`, so its
-# presence on the live API proves the CC route imported the spec; the SDK
-# path would have silently dropped it, leaving an API with no routes.
 case "${API_ID}" in
   '' | null)
     echo "FAIL: no ApiGatewayV2::Api physicalId in state" >&2
@@ -271,20 +210,8 @@ if [ "${ROUTE_COUNT}" -lt 1 ]; then
 fi
 echo "    OK: route '${PROBE_ROUTE}' exists on AWS (silent-drop CLOSED by #614)"
 
-# --- Phase 1a: edit Body in place, twice (go-to-k/cdkd#5260) ---------------
-# Before #5260 every Body change failed: Cloud Control applies a patch to the
-# model it READ, which carries Name / ProtocolType / ..., and API Gateway
-# refuses those beside Body ("Redundant fields [...] provided when either Body
-# or BodyS3Location is not empty"). cdkd now sends the definition through
-# ReimportApi, and the rest of the change through Cloud Control.
-# `CC_BODY_EDIT=<n>` adds route `GET /cdkd-5260-edit-<n>` to the Body. From
-# edit 2 the template also declares `Description` and `Tags`, the changes
-# Cloud Control still applies, and the definition holds its own
-# `info.description`, which a reimport writes over the API's description:
-# - edit 1: Body only (ReimportApi alone);
-# - edit 2: Body + an added Description + added Tags (reimport, then CC);
-# - edit 3: Body + changed Tags, Description UNCHANGED, so only cdkd's
-#   re-send of the declared Description keeps it over the definition's.
+# Edit 3 leaves Description unchanged on purpose: only cdkd's re-send keeps it over the
+# definition's.
 route_count() { # usage: route_count <route key>; prints a validated count
   local n
   n="$(aws apigatewayv2 get-routes --api-id "${API_ID}" --region "${REGION}" \
@@ -303,7 +230,6 @@ api_field() { # usage: api_field <JMESPath>; prints the live API's value
     --query "$1" --output text)" || return 1
   printf '%s\n' "${v}"
 }
-# #8310: stop sending request options while keeping the inline definition.
 probe_deploy() {
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
@@ -383,8 +309,8 @@ for edit in 1 2 3; do
     echo "FAIL: Body edit ${edit} changed the API id from ${API_ID} to '${EDIT_API_ID}' -- an in-place edit must not replace the API (#5260)" >&2
     exit 1
   fi
-  # Assigned first: under `set -e` a failed read in an assignment stops the
-  # run, where inside `[ ]` it would compare an empty string and pass on.
+  # Assign first: under `set -e` a failed read stops here, but inside `[ ]` it would compare an
+  # empty string and pass.
   EDIT_ROUTES="$(route_count "GET /cdkd-5260-edit-${edit}")"
   PROBE_ROUTES="$(route_count "${PROBE_ROUTE}")"
   if [ "${EDIT_ROUTES}" -lt 1 ]; then
@@ -396,8 +322,6 @@ for edit in 1 2 3; do
     exit 1
   fi
   if [ "${edit}" -ge 2 ]; then
-    # The reimport REPLACES the definition: this edit's Body no longer holds
-    # the previous edit's route. A merge would keep it.
     PREV_ROUTES="$(route_count "GET /cdkd-5260-edit-$((edit - 1))")"
     if [ "${PREV_ROUTES}" -ne 0 ]; then
       echo "FAIL: route 'GET /cdkd-5260-edit-$((edit - 1))' survived Body edit ${edit}, whose definition dropped it -- the update merged instead of replacing the definition (#5260)" >&2
@@ -418,18 +342,11 @@ for edit in 1 2 3; do
 done
 echo "    OK: each edit replaced the definition, and the declared Description and Tags read back (#5260)"
 
-# --- Phase 1c: switch the definition to BodyS3Location, then edit it ---------
-# go-to-k/cdkd#5264. ReimportApi takes the definition's text only, so cdkd
-# reads the object BodyS3Location names (as the deploy identity, in the
-# bucket's region) and reimports that text; before #5264 it refused the change.
-# Redeploy 1 switches the inline Body to object v1; redeploy 2 points
-# BodyS3Location at object v2. Each object adds its own route.
 s3_definition() { # usage: s3_definition <n>; prints definition JSON with route /cdkd-5264-s3-<n>
   node -e 'const n=process.argv[1];const get={get:{responses:{"200":{description:"ok"}},"x-amazon-apigateway-integration":{type:"http_proxy",httpMethod:"GET",uri:"https://example.com",payloadFormatVersion:"1.0"}}};process.stdout.write(JSON.stringify({openapi:"3.0.1",info:{title:"cdkd-cc-api-fallback-probe",version:"1.0",description:"cdkd-5264-from-object"},paths:{"/cdkd-2473-probe":get,[`/cdkd-5264-s3-${n}`]:get}}))' "$1"
 }
 echo "==> Phase 1c: definition bucket ${DEFS_BUCKET}"
-# Flagged BEFORE the create: an interrupt between the two would otherwise
-# leave the bucket for the next run's precondition.
+# Flag before the create, so an interrupt between the two cannot leak the bucket.
 DEFS_BUCKET_CREATED=1
 if [ "${REGION}" = "us-east-1" ]; then
   aws s3api create-bucket --bucket "${DEFS_BUCKET}" --region "${REGION}" >/dev/null
@@ -466,7 +383,6 @@ for obj in 1 2; do
     echo "FAIL: route 'GET /cdkd-5264-s3-${obj}' is missing on API ${API_ID} -- object v${obj}'s definition never reached AWS (#5264)" >&2
     exit 1
   fi
-  # The previous definition (inline edit 3, then object v1) is replaced.
   if [ "${obj}" = 1 ]; then PREV_ROUTE="GET /cdkd-5260-edit-3"; else PREV_ROUTE="GET /cdkd-5264-s3-1"; fi
   PREV_ROUTES="$(route_count "${PREV_ROUTE}")"
   if [ "${PREV_ROUTES}" -ne 0 ]; then
@@ -480,11 +396,10 @@ for obj in 1 2; do
   fi
   echo "    OK: BodyS3Location redeploy ${obj} imported object v${obj} in place (same API id, its route live)"
 done
-# Emptied and deleted here, confirmed gone; `cleanup` retries on any failure.
 aws s3 rm "s3://${DEFS_BUCKET}" --recursive --region "${REGION}" >/dev/null
 aws s3api delete-bucket --bucket "${DEFS_BUCKET}" --region "${REGION}"
-# HeadBucket can flip back to 200 right after a 404, so the loop's own 404 is
-# the verdict: a second probe after it reads the stale answer (go-to-k/cdkd#6494).
+# HeadBucket can flip back to 200 right after a 404, so trust the loop's 404 and do not probe
+# again.
 for attempt in $(seq 1 12); do
   if gone_probe aws s3api head-bucket --bucket "${DEFS_BUCKET}" --region "${REGION}"; then break; fi
   if [ "${attempt}" = 12 ]; then
@@ -495,31 +410,13 @@ for attempt in $(seq 1 12); do
 done
 DEFS_BUCKET_CREATED=""
 
-# --- Phase 1b: a denied Cloud Control DELETE (go-to-k/cdkd#2319) ------------
-# The Cloud Control handler calls API Gateway with the CALLER's credentials, so
-# a caller denied API Gateway's write verbs makes the handler FAIL, and AWS
-# words that denial with the caller's principal: `User:
-# arn:aws:sts::<account>:assumed-role/<role>/<session> is not authorized ...`.
-# cdkd keeps the handler's StatusMessage in the persisted RESOURCE_FAILED
-# event (it is what a user fixes a template from) with the caller's identity
-# masked. The handler's exact wording is known only from a run, so a message
-# that quotes no principal at all FAILs as an unmet PREMISE, not a pass.
-# A DELETE, not an UPDATE: Cloud Control applies an UPDATE to the model it
-# READ, which carries `Name` / `ProtocolType` beside `Body`, and API Gateway
-# refuses that model ("Redundant fields ... when either Body or BodyS3Location
-# is not empty") before IAM is consulted. DeleteApi has no such validation.
+# Must be a DELETE: API Gateway rejects Cloud Control's UPDATE model (Name beside Body) before IAM
+# is consulted.
 echo "==> Phase 1b: destroy the stack as a role denied API Gateway writes (#2319)"
 TRUST="$(node -e 'process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Principal:{AWS:`arn:aws:iam::${process.argv[1]}:root`},Action:"sts:AssumeRole",Condition:{StringEquals:{"aws:userid":process.argv[2]}}}]}))' "${ACCOUNT_ID}" "${CALLER_USERID}")"
-# Scoped to what this destroy calls. The S3 verbs are the state path's
-# (state.json, lock.json, deployments/*.jsonl under this stack's prefix); the
-# `cloudformation:` verbs are Cloud Control's own (DeleteResource and its
-# status poll, GetResource). API Gateway's reads stay allowed so the handler
-# reaches DeleteApi; every write verb is denied. Nothing grants `iam:` writes,
-# so the stack's SDK-routed IAM Role survives this destroy too.
 DENY_POLICY="$(node -e 'const [bucket,stack]=process.argv.slice(1);process.stdout.write(JSON.stringify({Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["s3:ListBucket","s3:ListBucketVersions","s3:GetBucketLocation","s3:GetReplicationConfiguration"],Resource:`arn:aws:s3:::${bucket}`},{Effect:"Allow",Action:["s3:GetObject","s3:PutObject","s3:DeleteObject","s3:DeleteObjectVersion"],Resource:`arn:aws:s3:::${bucket}/cdkd/${stack}/*`},{Effect:"Allow",Action:["cloudformation:DeleteResource","cloudformation:GetResource","cloudformation:GetResourceRequestStatus","cloudformation:Describe*","cloudformation:List*","apigateway:GET","iam:GetRole","iam:ListRolePolicies","iam:ListAttachedRolePolicies","ssm:GetParameter","ssm:GetParameters","kms:Decrypt","kms:GenerateDataKey","sts:GetCallerIdentity"],Resource:"*"},{Effect:"Deny",Action:["apigateway:PUT","apigateway:PATCH","apigateway:POST","apigateway:DELETE"],Resource:"*"}]}))' "${STATE_BUCKET}" "${STACK}")"
-# Flagged BEFORE the create: an interrupt between the two would otherwise
-# leave the role for the next run's precondition; a delete of a role that
-# never existed is harmless.
+# Flag before the create, so an interrupt between the two cannot leak the role; deleting a missing
+# role is harmless.
 DENY_ROLE_CREATED=1
 DENY_ROLE_ID="$(aws iam create-role --role-name "${DENY_ROLE}" --assume-role-policy-document "${TRUST}" \
   --tags Key=cdkd-integ,Value=cc-api-fallback --query Role.RoleId --output text)"
@@ -532,7 +429,6 @@ case "${DENY_ROLE_ID}" in
 esac
 aws iam put-role-policy --role-name "${DENY_ROLE}" --policy-name "${DENY_POLICY_NAME}" \
   --policy-document "${DENY_POLICY}"
-# A new role is assumable only once IAM has propagated it.
 DENY_CREDS=""
 for _ in $(seq 1 24); do
   if DENY_CREDS="$(aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${DENY_ROLE}" \
@@ -547,13 +443,12 @@ if [ -z "${DENY_CREDS}" ]; then
   echo "FAIL: precondition -- could not assume ${DENY_ROLE} within 2 minutes" >&2
   exit 1
 fi
-# Process substitution, not a here-string: bash 3.2 backs a here-string with a
-# temp file, and these are live credentials.
+# Process substitution, not a here-string: bash 3.2 backs a here-string with a temp file, and
+# these are live credentials.
 read -r DENY_AK DENY_SK DENY_ST < <(printf '%s\n' "${DENY_CREDS}")
 unset DENY_CREDS
-# Run a command as the role. A profile in the environment would win over the
-# key variables in the SDK's credential chain, so it is dropped; the keys are
-# exported inside a subshell, never placed in a process's argv.
+# Drop the profile, which would win over the key variables; export in a subshell so keys never
+# appear in argv.
 as_deny_role() {
   (
     unset AWS_PROFILE AWS_DEFAULT_PROFILE
@@ -561,8 +456,7 @@ as_deny_role() {
     exec "$@"
   )
 }
-# The deny must bind before the destroy, or a pass would test nothing. The probe
-# is a no-op PATCH (the API's own name) that the deny refuses.
+# The deny must bind before the destroy, or a pass tests nothing; the probe is a no-op PATCH.
 DENY_PROBE=""
 for _ in $(seq 1 24); do
   if DENY_PROBE="$(as_deny_role aws apigatewayv2 update-api --api-id "${API_ID}" --name "${API_TITLE}" \
@@ -591,8 +485,6 @@ as_deny_role node "${LOCAL_DIST}" destroy "${STACK}" \
   --force > "${LOG_DIR}/deny-destroy.log" 2>&1
 DENY_RC=$?
 set -e
-# The role is not needed again. Still flagged until confirmed gone, so a
-# failure here leaves `cleanup` to retry the delete.
 delete_deny_role
 for _ in $(seq 1 12); do
   if gone_probe aws iam get-role --role-name "${DENY_ROLE}"; then break; fi
@@ -612,7 +504,7 @@ while IFS= read -r event_key || [ -n "${event_key}" ]; do
   aws s3 cp "s3://${STATE_BUCKET}/${event_key}" - --quiet \
     | jq -c 'select(.eventType == "RESOURCE_FAILED" and .resourceType == "AWS::ApiGatewayV2::Api")' >> "${FAILED_EVENTS}"
 done < <(comm -13 "${LOG_DIR}/event-keys-before" "${LOG_DIR}/event-keys-after")
-# The last MESSAGE, not the last line: a StatusMessage may hold a newline.
+# Take the last MESSAGE, not the last line: a StatusMessage may hold a newline.
 FAILED_MSG="$(jq -rs 'map(.error.message // empty) | last // empty' "${FAILED_EVENTS}")"
 if [ -z "${FAILED_MSG}" ]; then
   echo "FAIL: premise not met -- the deny destroy wrote no RESOURCE_FAILED event with an error message for the AWS::ApiGatewayV2::Api under s3://${STATE_BUCKET}/${EVENTS_PREFIX} (the #2319 checks below would pass for free)" >&2
@@ -625,8 +517,6 @@ case "${FAILED_MSG}" in
     exit 1
     ;;
 esac
-# Masks every identity spelling this phase can produce, for the one FAIL that
-# prints AWS text.
 scrub_identity() {
   sed -E \
     -e 's#arn:aws[a-z-]*:(sts|iam)::[^[:space:]"'"'"',)]*#<principal-arn>#g' \
@@ -635,9 +525,8 @@ scrub_identity() {
     -e "s/${DENY_SESSION}/<deny-session>/g" \
     -e 's/(AROA|AIDA|ASIA|AKIA)[A-Z0-9]{12,}/<unique-id>/g'
 }
-# A FAIL names only the needle class that matched: echoing the message would
-# print what it leaked.
-# `case`, not `printf | grep -q`: no pipe, so no SIGPIPE false negative.
+# Never echo the message here (it would print the leak). `case`, not `| grep -q`, avoids a SIGPIPE
+# false negative.
 leak_class() { # usage: leak_class <message>; prints the first needle class it holds
   case "$1" in
     *"${ACCOUNT_ID}"*) echo "this account's id" ;;
@@ -648,8 +537,6 @@ leak_class() { # usage: leak_class <message>; prints the first needle class it h
     *AROA*) echo "a role unique id (AROA...)" ;;
   esac
 }
-# EVERY RESOURCE_FAILED message for the API, not only the last: a retried
-# attempt writes its own event, and each one is persisted.
 FAILED_COUNT="$(jq -s 'length' "${FAILED_EVENTS}")"
 for i in $(seq 0 $((FAILED_COUNT - 1))); do
   each_msg="$(jq -rs --argjson i "${i}" '.[$i].error.message // empty' "${FAILED_EVENTS}")"
@@ -667,9 +554,6 @@ if [ -z "${HAS_MASK}" ]; then
   else
     echo "FAIL: premise not met: handler text quoted no principal (and says no 'not authorized'; the handler may not have reached the denied write)" >&2
   fi
-  # Only here, where the checks above found no identity: show the handler's
-  # real wording, and the destroy log's tail, so the next run can re-pin the
-  # arm. Scrubbed first anyway, belt and braces.
   echo "    persisted RESOURCE_FAILED message (scrubbed):" >&2
   printf '%s\n' "${FAILED_MSG}" | scrub_identity | sed 's/^/      /' >&2
   echo "    deny destroy log (--verbose), last 40 failure-related lines (scrubbed):" >&2
@@ -681,7 +565,6 @@ fi
 rm -f "${FAILED_EVENTS}"
 echo "    OK: the denied DELETE's RESOURCE_FAILED message keeps the handler text with <caller-principal> and no account id, role or session (#2319)"
 
-# --- Phase 2: destroy -----------------------------------------------------
 echo "==> Phase 2: destroy via CC delete path"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

@@ -1,34 +1,3 @@
-/**
- * Fence for issue #3588: no SDK client under `src/**` may be built from a
- * ZERO-ARGUMENT `awsClientDefaults()` alone.
- *
- * That shape carries the ambient environment (proxy, `--role-arn`, the stack
- * scope's region) but NOT an explicit `AwsClientConfig.credentials`, so a
- * library caller that installs `new AwsClients({ credentials })` has the
- * client sign with the default chain instead. The fix is
- * `ambientClientDefaults()` (src/utils/ambient-client-defaults.ts); this fence
- * is what keeps the NEXT provider from reintroducing the shape — it compiles,
- * every CLI run is correct, and only a library caller's identity is wrong.
- *
- * A site is exempt when its config literal carries its OWN unconditional
- * `credentials` property: that site chose its identity deliberately (the
- * cross-account `Fn::GetStackOutput` read, `expected-bucket-owner.ts`'s
- * per-credential probe). A `awsClientDefaults({ profile })` /
- * `{ ignoreAssumedRole }` call is out of scope: every such site is either
- * CLI-only (the profile-threaded asset-storage / asset-redirect / synthesizer
- * sites, which no library entry point constructs) or the `cdkd local` surface,
- * which opts out of the role on purpose. Anything else in the argument — `{}`,
- * `{ region }`, an unreadable expression — is the zero-arg shape spelled
- * differently and is flagged.
- *
- * BOUND: the allow-list is per FILE, so while a file sits on it a NEW
- * zero-arg site in that file is invisible; the stale check forces the entry
- * out once the file is routed.
- *
- * Construction detection reuses `scripts/check-aws-client-defaults.ts`'s
- * import-bound identifier resolution, which that suite reconciles against an
- * independent text scan.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,11 +15,6 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 
-/**
- * Files that still hold an `awsClientDefaults()`-only construction, each with
- * its reason. A STALE entry (the file is clean now) and a DEAD one (the file is
- * gone) both fail, so this list can only shrink.
- */
 const ALLOWED: Readonly<Record<string, string>> = {
   'src/cli/commands/deploy/prep.ts':
     'CLI-only: the command handler builds these clients, and no library entry point reaches it ' +
@@ -82,10 +46,6 @@ function calleeName(expression: ts.Expression): string | undefined {
     : undefined;
 }
 
-/**
- * Does the literal carry a DIRECT, unconditional `credentials` property? A
- * literal `credentials: undefined` is not one, nor is `credentials: c ? a : b`.
- */
 function hasOwnCredentials(literal: ts.ObjectLiteralExpression): boolean {
   return literal.properties.some(
     (property) =>
@@ -98,14 +58,6 @@ function hasOwnCredentials(literal: ts.ObjectLiteralExpression): boolean {
   );
 }
 
-/**
- * Does this `awsClientDefaults(...)` call leave the identity to the ambient
- * environment? Decided by the argument's CONTENT, not its arity:
- * `awsClientDefaults({})` and `awsClientDefaults({ region })` are the zero-arg
- * shape spelled differently. Only a literal naming `profile` or
- * `ignoreAssumedRole` is a site deciding its own identity; an argument this
- * cannot read is flagged, like the parent checker's `opaque`.
- */
 function selectsNoIdentity(call: ts.CallExpression): boolean {
   const argument = call.arguments[0];
   if (argument === undefined) return true;
@@ -118,11 +70,6 @@ function selectsNoIdentity(call: ts.CallExpression): boolean {
   );
 }
 
-/**
- * The call the literal OPENS with, following a first-position spread of a
- * same-file bag (`const opts = { ...awsClientDefaults(), region }`), since a
- * bag hides the shape from a site-only look.
- */
 function openingCall(
   literal: ts.ObjectLiteralExpression,
   source: ts.SourceFile,
@@ -283,24 +230,18 @@ describe('awsClientDefaults()-only client construction fence (#3588)', () => {
     });
 
     it('still sees the population — a collapsed parse must fail loudly', () => {
-      // Measured at #3588: 85 routed sites, 2 own-credentials sites. Round
-      // floors below that, so a walk that stops matching cannot pass vacuously.
       expect(scan.filter((site) => site.verdict === 'routed').length).toBeGreaterThanOrEqual(80);
       expect(scan.filter((site) => site.verdict === 'own-credentials').length).toBeGreaterThanOrEqual(
         2
       );
-      // Every allow-listed file is SEEN as holding the shape, which is what the
-      // stale check reads; asserting it here names the floor per entry.
       const bareFiles = new Set(
         scan.filter((site) => site.verdict === 'bare-defaults').map((site) => site.file)
       );
       for (const file of Object.keys(ALLOWED)) expect(bareFiles, file).toContain(file);
     });
 
-    // The two probes below swap ONE file's text. They reuse the tree walk above
-    // and reclassify only that file (go-to-k/cdkd#3607). Equivalent by
-    // construction — `scanSrc({ file, text })` yields the same sites for every
-    // other file, since `classifySites` reads nothing but its own (file, text).
+    // Reclassifying one file is valid only while `classifySites` reads nothing but its own (file,
+    // text).
     const withOverride = (file: string, text: string): Site[] => [
       ...scan.filter((site) => site.file !== file),
       ...classifySites(file, text),
@@ -327,13 +268,6 @@ describe('awsClientDefaults()-only client construction fence (#3588)', () => {
     });
 
     it('the one-file override agrees with a full re-walk of that override', () => {
-      // Pins that `withOverride` yields exactly what these probes computed before
-      // go-to-k/cdkd#3607 — a full `scanSrc` walk carrying the same override —
-      // so a later `scanSrc` that carries state ACROSS files, which the one-file
-      // shortcut cannot see, turns this red. It does NOT pin that `classifySites`
-      // reads only its arguments: both paths read the same files from disk, so a
-      // `classifySites` that read another file would agree here too. That half
-      // rests on its code, which takes (file, text) and touches nothing else.
       const file = 'src/utils/role-arn.ts';
       const original = readFileSync(join(repoRoot, file), 'utf8');
       const reverted = original.replace(
@@ -342,8 +276,6 @@ describe('awsClientDefaults()-only client construction fence (#3588)', () => {
       );
       expect(reverted, 'the anchor moved — re-point this probe').not.toBe(original);
       const key = (site: Site): string => `${site.file}:${site.line}:${site.verdict}`;
-      // The override must reach the result, or the comparison below is between
-      // two unmodified walks.
       expect(
         withOverride(file, reverted).filter(
           (site) => site.file === file && site.verdict === 'bare-defaults'

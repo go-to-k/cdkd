@@ -1,53 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd FIFO SQS queue as a Lambda event source integ.
-#
-# A `.fifo` queue (contentBasedDeduplication) wired to a Lambda via
-# SqsEventSource synthesizes an AWS::Lambda::EventSourceMapping against a FIFO
-# source. FIFO is barely covered by the integ suite. The consumer writes each
-# received body + MessageGroupId to DynamoDB so the functional check can confirm
-# the messages were actually delivered + processed.
-#
-# Phases:
-#   1. Deploy. send 3 messages across 2 MessageGroupIds, then poll the DynamoDB
-#      table until all 3 are recorded (proves the FIFO ESM fires end-to-end and
-#      preserves the group ids).
-#   1a. Wait for the event source mapping to settle to `Enabled`, then assert the
-#      observedProperties baseline recorded `Enabled: true` and `cdkd drift`
-#      reports the mapping clean (issue #5737: the baseline read while the
-#      mapping was still `Creating` recorded `Enabled: false`).
-#   1c. Write that old `Enabled: false` baseline into state (lock-free, ETag-
-#      guarded put, one field), then assert `cdkd drift` still reports the
-#      mapping clean and `cdkd drift --revert --yes` leaves it `Enabled`
-#      (issue #5749: a pre-#5737 baseline healed at read time, no --accept).
-#   1b. CDKD_TEST_REMOVAL=true redeploy DROPS contentBasedDeduplication,
-#      deduplicationScope, and fifoThroughputLimit from the queue and asserts
-#      ContentBasedDeduplication reads 'false' (reset, as CloudFormation does)
-#      while DeduplicationScope stays 'messageGroup' and FifoThroughputLimit
-#      stays 'perMessageGroupId' (CloudFormation KEEPS both on removal, issue
-#      #5004 A/B), all IN PLACE (issue #1237 updateable classification + the
-#      #1160 removal reset for ContentBasedDeduplication), with an
-#      unchanged CreatedTimestamp as the no-replacement guard (re issue
-#      #1238 same-name deletion hazard). SetQueueAttributes documents up to
-#      60s propagation, so the attribute read is a bounded retry loop.
-#   2. Destroy + assert the queue / function / table are gone, the ESM is gone,
-#      the cdkd state file is removed, and Lambda log groups are swept.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -68,11 +22,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 . ../revert-identity.sh
 REVERT_DIR=""
 
@@ -83,9 +35,6 @@ QUEUE_NAME="cdkd-fifo-sqs-source.fifo"
 FN_NAME="cdkd-fifo-sqs-consumer"
 TABLE_NAME="cdkd-fifo-sqs-seen"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 sweep_log_groups() {
@@ -104,7 +53,6 @@ queue_url() {
   fi
   if ! out="$(aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}" \
       --query 'QueueUrl' --output text 2>&1)"; then
-    # TOCTOU: the queue can vanish between gone_probe and this requery.
     grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}" \
       && { echo ""; return 0; } \
       || { echo "FAIL: get-queue-url requery undetermined: ${out}" >&2; exit 1; }
@@ -159,7 +107,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy + functional FIFO delivery -----------------------
 echo "==> Phase 1: deploy"
 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -170,10 +117,6 @@ aws sqs send-message --queue-url "${URL}" --message-body "msg-A1" --message-grou
 aws sqs send-message --queue-url "${URL}" --message-body "msg-A2" --message-group-id g1 --region "${REGION}" >/dev/null
 aws sqs send-message --queue-url "${URL}" --message-body "msg-B1" --message-group-id g2 --region "${REGION}" >/dev/null
 
-# SQS->Lambda ESM first-fire (esp. cold start) can take 5-20s, so space the
-# poll with a real wait (~90s budget). `sleep` is honored on CI/Linux; the
-# `|| true` keeps the loop from aborting under `set -e` in environments where
-# `sleep` is unavailable.
 COUNT=0
 for i in $(seq 1 18); do
   COUNT="$(aws dynamodb scan --table-name "${TABLE_NAME}" --select COUNT --region "${REGION}" \
@@ -187,7 +130,6 @@ if [ "${COUNT}" != "3" ]; then
   exit 1
 fi
 
-# Spot-check group-id preservation across BOTH groups: msg-A1 -> g1, msg-B1 -> g2.
 GROUP_A1="$(aws dynamodb get-item --table-name "${TABLE_NAME}" --region "${REGION}" \
   --key '{"id":{"S":"msg-A1"}}' --query 'Item.group.S' --output text)"
 GROUP_B1="$(aws dynamodb get-item --table-name "${TABLE_NAME}" --region "${REGION}" \
@@ -202,13 +144,8 @@ if [ "${GROUP_B1}" != "g2" ]; then
 fi
 echo "    all 3 FIFO messages processed; MessageGroupId preserved (msg-A1 -> g1, msg-B1 -> g2)"
 
-# --- Phase 1a: no phantom Enabled drift once the mapping settles (#5737) -----
-# The post-create observedProperties baseline is read while the mapping is
-# still `Creating`; cdkd used to read that as `Enabled: false`, so once the
-# mapping settled to `Enabled` every drift run reported `Enabled: false -> true`
-# and `drift --revert` DISABLED the consumer. Wait for the settled state first:
-# a drift run while it is still `Creating` reads the same wrong value on both
-# sides and passes vacuously.
+# Wait for the mapping to settle first: a drift read while `Creating` matches on both sides and
+# passes vacuously.
 echo "==> Phase 1a: wait for the event source mapping to settle, then assert no Enabled drift (#5737)"
 ESM_UUIDS="$(aws lambda list-event-source-mappings --function-name "${FN_NAME}" \
   --region "${REGION}" --query 'EventSourceMappings[].UUID' --output text)"
@@ -231,8 +168,6 @@ if [ "${ESM_STATE}" != "Enabled" ]; then
   exit 1
 fi
 
-# The baseline itself: the template never declares Enabled, so the recorded
-# observedProperties must read true (the pre-fix binary recorded false here).
 ESM_STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)"
 ESM_LIDS="$(printf '%s' "${ESM_STATE_JSON}" | jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::EventSourceMapping") | .key')"
 ESM_LID_COUNT="$(printf '%s\n' "${ESM_LIDS}" | wc -w | tr -d ' ')"
@@ -247,8 +182,6 @@ if [ "${ESM_OBSERVED_ENABLED}" != "true" ]; then
   exit 1
 fi
 
-# And the comparison drift makes from it, read for THIS resource only (the
-# stack's other resources are not this arm's subject).
 DRIFT_JSON_OUT=""
 DRIFT_RC=0
 DRIFT_JSON_OUT="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)" || DRIFT_RC=$?
@@ -260,12 +193,6 @@ if [ "${ESM_CLEAN}" != "1" ] || [ "${ESM_DRIFTED}" != "0" ]; then
 fi
 echo "    OK: mapping settled to Enabled; baseline Enabled=true; cdkd drift reports ${ESM_LID} clean (drift rc=${DRIFT_RC})"
 
-# --- Phase 1c: a pre-#5737 Enabled: false baseline heals in drift (#5749) -----
-# A mapping deployed by an older cdkd still holds observedProperties.Enabled:
-# false. Write that old baseline into state (guarded: no lock held, and the put
-# carries the read's ETag), then assert cdkd drift reports the mapping clean and
-# drift --revert leaves it Enabled (the pre-fix binary reported false -> true
-# and the revert DISABLED the consumer). Only that one field is rewritten.
 echo "==> Phase 1c: inject the pre-#5737 Enabled: false baseline, assert drift is clean and --revert keeps the mapping Enabled (#5749)"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"; then
@@ -282,7 +209,6 @@ if ! INJECT_ETAG="$(aws s3api get-object --bucket "${STATE_BUCKET}" --key "${STA
   exit 1
 fi
 jq --arg l "${ESM_LID}" '.resources[$l].observedProperties.Enabled = false' "${INJECT_IN}" >"${INJECT_OUT}"
-# Exactly one field changed, from true: with it deleted, the documents match.
 INJECT_SAME="$(jq -n --arg l "${ESM_LID}" --slurpfile a "${INJECT_IN}" --slurpfile b "${INJECT_OUT}" \
   '($a[0].resources[$l].observedProperties.Enabled == true)
    and (($a[0] | del(.resources[$l].observedProperties.Enabled)) == ($b[0] | del(.resources[$l].observedProperties.Enabled)))')"
@@ -298,7 +224,6 @@ if ! aws s3api put-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" \
   exit 1
 fi
 rm -rf "${INJECT_DIR}"
-# The write LANDED: read back from S3.
 INJECTED_ENABLED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg l "${ESM_LID}" '.resources[$l].observedProperties.Enabled | tostring')"
 if [ "${INJECTED_ENABLED}" != "false" ]; then
   echo "FAIL (#5749): after the injection ${ESM_LID} observedProperties.Enabled reads '${INJECTED_ENABLED}', expected 'false'" >&2
@@ -315,11 +240,8 @@ if [ "${HEAL_CLEAN}" != "1" ] || [ "${HEAL_DRIFTED}" != "0" ]; then
   exit 1
 fi
 
-# The destructive half: --revert must not send Enabled: false. Its rc is not
-# this arm's subject (another resource's revert may fail); the mapping's live
-# State is, read a few times so a Disabling transition cannot slip past.
-# drift has no per-resource filter, so this reverts the WHOLE stack: any other
-# resource drifted at this point is written back to its baseline before Phase 1b.
+# drift --revert has no per-resource filter: it reverts the WHOLE stack, including anything else
+# drifted before Phase 1b.
 REVERT_RC=0
 REVERT_DIR="$(mktemp -d)"
 revert_identity_snapshot "${REVERT_DIR}/revert-ids-1-before" "${STACK}" "${ESM_LID}" || exit 1
@@ -338,7 +260,6 @@ for i in 1 2 3; do
 done
 echo "    OK: drift reports ${ESM_LID} clean over the old baseline; drift --revert left it Enabled (drift rc=${HEAL_RC}, revert rc=${REVERT_RC})"
 
-# --- Phase 1b: in-place removal of FIFO attributes (issues #1237 / #1160) ----
 echo "==> Phase 1b: capture baseline queue attributes"
 BASE_CBD="$(aws sqs get-queue-attributes --queue-url "${URL}" \
   --attribute-names ContentBasedDeduplication --region "${REGION}" \
@@ -375,19 +296,12 @@ echo "==> Phase 1b: redeploy with contentBasedDeduplication + deduplicationScope
 CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# SetQueueAttributes documents up to 60s propagation for attribute reads, so
-# poll bounded (~70s budget) until ContentBasedDeduplication and
-# MaximumMessageSize read their reset values (false / 1048576, issue #8686).
-# DeduplicationScope / FifoThroughputLimit must read their BASELINE values
-# throughout (retained, issue #5004), so the loop does not wait on them.
-# The if/then/break form (not `[ ... ] && break`) keeps a failed test from
-# ever being the loop body's trailing && list.
+# SQS attribute reads can lag SetQueueAttributes by up to 60s.
 CBD_AFTER=""
 SCOPE_AFTER=""
 LIMIT_AFTER=""
 SIZE_AFTER=""
 for i in $(seq 1 8); do
-  # One API call per poll, one consistent snapshot for all four reads.
   ATTRS_JSON="$(aws sqs get-queue-attributes --queue-url "${URL}" \
     --attribute-names ContentBasedDeduplication DeduplicationScope FifoThroughputLimit MaximumMessageSize \
     --region "${REGION}" --query 'Attributes' --output json)"
@@ -399,7 +313,6 @@ for i in $(seq 1 8); do
   if [ "${CBD_AFTER}" = "false" ] && [ "${SIZE_AFTER}" = "1048576" ]; then
     break
   fi
-  # No sleep after the final poll — it would only delay the failure report.
   if [ "${i}" -lt 8 ]; then sleep 10; fi
 done
 if [ "${CBD_AFTER}" != "false" ]; then
@@ -419,8 +332,6 @@ if [ "${LIMIT_AFTER}" != "perMessageGroupId" ]; then
   exit 1
 fi
 
-# Replacement guard (re issue #1238): the SAME queue must survive the update —
-# a replacement would mint a new CreatedTimestamp (and lose queued messages).
 CREATED_AFTER="$(aws sqs get-queue-attributes --queue-url "${URL}" \
   --attribute-names CreatedTimestamp --region "${REGION}" \
   --query 'Attributes.CreatedTimestamp' --output text)"
@@ -430,7 +341,6 @@ if [ "${CREATED_AFTER}" != "${BASE_CREATED}" ]; then
 fi
 echo "    FIFO attrs removed in place (CBD reset to 'false'; scope 'messageGroup' and limit 'perMessageGroupId' retained; CreatedTimestamp unchanged)"
 
-# --- Phase 2: destroy --------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -440,10 +350,7 @@ assert_gone "function ${FN_NAME} still exists after destroy" aws lambda get-func
 assert_gone "queue ${QUEUE_NAME} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 echo "    OK: queue is gone"
 
-# DynamoDB DeleteTable is async — the table lingers in DELETING state (and
-# describe-table still succeeds) for a short window after the destroy
-# reports success, so poll bounded (~60s) instead of reading once (observed
-# flake 2026-07-27; same class as the ESM Deleting-state lag above).
+# DeleteTable is async: describe-table still succeeds while the table is DELETING, so poll.
 TABLE_GONE=""
 for i in $(seq 1 6); do
   if gone_probe aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"; then
@@ -458,10 +365,7 @@ if [ "${TABLE_GONE}" != "yes" ]; then
   exit 1
 fi
 echo "    OK: table is gone"
-# A just-deleted ESM lingers in `Deleting` state and still appears in
-# list-event-source-mappings for up to ~1 min after DeleteEventSourceMapping
-# returns, so poll bounded (~60s) instead of reading once — a single
-# immediate read flakes as a false leak (observed 2026-07-27).
+# A deleted ESM still lists as `Deleting` for up to ~1 min, so poll.
 LEFT_ESM="1"
 for i in $(seq 1 6); do
   LEFT_ESM="$(aws lambda list-event-source-mappings --region "${REGION}" \

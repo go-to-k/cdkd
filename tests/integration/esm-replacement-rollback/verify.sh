@@ -1,33 +1,6 @@
 #!/usr/bin/env bash
-#
-# Real-AWS check for go-to-k/cdkd#7011: a deploy replaces a Lambda
-# EventSourceMapping (its SQS queue is renamed) and then fails, so the
-# automatic rollback deletes the NEW mapping while it is still `Creating`.
-# Before the fix Lambda refused that delete with `ResourceInUseException`,
-# state kept the new mapping (on the queue the rollback deleted), the old
-# mapping fell out of state, and the next deploy collided with
-# `ResourceConflictException`.
-#
-# What this asserts:
-#   1. v1 deploys (queue q1 + function + mapping).
-#   2. v2 + failure: the deploy exits non-zero, the rollback prints no
-#      `Rollback failed`, the function has exactly ONE mapping that is not
-#      `Deleting`, on q1, and it is the one state records; the `Deleting` one
-#      goes; q2 is gone.
-#   3. v1 redeploys cleanly (no collision).
-#   4. destroy leaves no function, queue, mapping or state.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -48,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -77,15 +49,12 @@ read_state() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}"
 }
 
-# The consumer function's physical name, from state.
 function_name() {
   local st
   st="$(read_state)" || return 1
   jq -r '.resources | to_entries[] | select(.value.resourceType == "AWS::Lambda::Function") | .value.physicalId' <<<"${st}"
 }
 
-# Lambda deletes a mapping asynchronously (`Deleting`), so an accepted delete is
-# confirmed by polling, bounded.
 wait_mapping_gone() { # usage: wait_mapping_gone <uuid> <what deleted it>
   local i=0
   while ! gone_probe aws lambda get-event-source-mapping --uuid "$1" --region "${REGION}"; do
@@ -157,7 +126,6 @@ if [ "${RC}" -eq 0 ]; then
   echo "[verify] FAIL: the deploy with the failure injected exited 0"
   exit 1
 fi
-# Sentinel: the arm under test must have run (the mapping replacement was reversed).
 if ! grep -q 'Reversing replacement of .*AWS::Lambda::EventSourceMapping' "${LOG_DIR}/fail.log"; then
   echo "[verify] FAIL: the rollback did not reverse the mapping replacement — the fixture no longer reaches #7011's path"
   exit 1
@@ -167,9 +135,7 @@ if grep -q 'Rollback failed for' "${LOG_DIR}/fail.log"; then
   exit 1
 fi
 
-# The rolled-back new mapping's delete is ACCEPTED (Lambda deletes a mapping
-# asynchronously), so it can still be listed as `Deleting` here: count the
-# others, then wait for it to go.
+# Mapping deletion is asynchronous: the rolled-back one may still be listed as `Deleting`.
 ALL_MAPPINGS="$(aws lambda list-event-source-mappings --function-name "${FN}" --region "${REGION}" --query 'EventSourceMappings[].[UUID,EventSourceArn,State]' --output text)"
 echo "[verify]   mappings after rollback:"
 echo "${ALL_MAPPINGS}" | sed 's/^/    /'

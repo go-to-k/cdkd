@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd #651 follow-up: mixed-direction recreate
-#
-# In a single Phase 2 deploy, exercise BOTH directions:
-#   - FwdProbe: SDK -> CC (--recreate-via-cc-api)
-#   - BackProbe: CC -> SDK (--recreate-via-sdk-provider)
-#
-# Phase 0 deploys both plain (both on SDK).
-# Phase 1 seeds the inverted baseline (Fwd on SDK, Back on CC) with
-#   --recreate-via-cc-api BackProbe -- NOT with the SDK-unwired auto-route,
-#   whose premise (a property the SDK provider does not handle) rotted every
-#   time that property was wired. See lib/recreate-stack.ts.
-# Phase 2 inverts the template AND combines both flags in one deploy (THE ARM).
-# Phase 3 destroys clean.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -59,9 +31,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 FWD_FN_NAME="cdkd-recreate-mixed-direction-fwd"
 BACK_FN_NAME="cdkd-recreate-mixed-direction-back"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -76,13 +45,8 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # SCOPE GUARD (#2621). Safety, not style: an empty `STACK` makes the
-  # JMESPath prefix empty, and EVERY role name starts with the empty string —
-  # so the sweep below becomes an account-wide role delete, while the `set +eu`
-  # above has disabled the only thing that would have caught the empty value.
-  # `case` and not `exit`: this runs inside `cleanup`, not a subshell, so a
-  # refusal must skip the sweep and let the rest of the teardown run. The
-  # convention is in `docs/integ-fixture-conventions.md`.
+  # Safety guard: an empty STACK would match every IAM role in the account. Skip with `case`,
+  # never `exit`, so cleanup continues.
   case "${STACK}" in
     Cdkd?*)
       for role in $(aws iam list-roles --query "Roles[?starts_with(RoleName, \`${STACK}\`)].RoleName" --output text 2>/dev/null); do
@@ -120,7 +84,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 0: plain deploy — both on SDK --------------------------------
 echo "==> Phase 0: deploy ${STACK} (no flags, no RuntimeManagementConfig -> both on SDK)"
 CDKD_INTEG_PHASE=0 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -138,7 +101,6 @@ for probe in FwdProbe BackProbe; do
   echo "    OK: fresh ${probe} provisionedBy == 'sdk'"
 done
 
-# --- Phase 1: seed the inverted baseline — Fwd on SDK, Back on CC ------
 echo "==> Phase 1: seed (Back gains RuntimeManagementConfig + --recreate-via-cc-api BackProbe -> Back on CC; Fwd untouched on SDK)"
 CDKD_INTEG_PHASE=1 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -164,8 +126,6 @@ if [ "${BACK_PROVISIONED_1}" != "cc-api" ]; then
 fi
 echo "    OK: baseline BackProbe provisionedBy == 'cc-api'"
 
-# The record says cc-api; this says the Cloud Control create really
-# provisioned the function.
 BACK_RL_1=$(aws lambda get-runtime-management-config --function-name "${BACK_FN_NAME}" --region "${REGION}" --query 'UpdateRuntimeOn' --output text 2>/dev/null)
 if [ "${BACK_RL_1}" != "FunctionUpdate" ]; then
   echo "FAIL: baseline BackProbe RuntimeManagementConfig.UpdateRuntimeOn='${BACK_RL_1}', expected 'FunctionUpdate' (the CC recreate should have set it)" >&2
@@ -177,7 +137,6 @@ FWD_LAST_MOD_1=$(aws lambda get-function-configuration --function-name "${FWD_FN
 BACK_LAST_MOD_1=$(aws lambda get-function-configuration --function-name "${BACK_FN_NAME}" --region "${REGION}" --query 'LastModified' --output text 2>/dev/null)
 echo "    Baseline LastModified: Fwd=${FWD_LAST_MOD_1}  Back=${BACK_LAST_MOD_1}"
 
-# --- Phase 2: mixed-direction recreate in a SINGLE deploy --------------
 echo "==> Phase 2: mixed-direction recreate (Fwd SDK->CC AND Back CC->SDK in one deploy)"
 CDKD_INTEG_PHASE=2 node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -204,7 +163,6 @@ if [ "${BACK_PROVISIONED_2}" != "sdk" ]; then
 fi
 echo "    OK: BackProbe provisionedBy flipped 'cc-api' -> 'sdk'"
 
-# Both LastModified must change — the mixed deploy recreated both.
 FWD_LAST_MOD_2=$(aws lambda get-function-configuration --function-name "${FWD_FN_NAME}" --region "${REGION}" --query 'LastModified' --output text 2>/dev/null)
 BACK_LAST_MOD_2=$(aws lambda get-function-configuration --function-name "${BACK_FN_NAME}" --region "${REGION}" --query 'LastModified' --output text 2>/dev/null)
 
@@ -220,9 +178,6 @@ if [ "${BACK_LAST_MOD_2}" = "${BACK_LAST_MOD_1}" ]; then
 fi
 echo "    OK: BackProbe LastModified updated across recreate"
 
-# AWS-side RuntimeManagementConfig.UpdateRuntimeOn: Fwd now has FunctionUpdate
-# (CC route forwarded the new property); Back now back at the Auto default
-# (a fresh function whose template carries no RuntimeManagementConfig).
 FWD_RL_2=$(aws lambda get-runtime-management-config --function-name "${FWD_FN_NAME}" --region "${REGION}" --query 'UpdateRuntimeOn' --output text 2>/dev/null)
 BACK_RL_2=$(aws lambda get-runtime-management-config --function-name "${BACK_FN_NAME}" --region "${REGION}" --query 'UpdateRuntimeOn' --output text 2>/dev/null)
 
@@ -238,7 +193,6 @@ if [ "${BACK_RL_2}" = "FunctionUpdate" ]; then
 fi
 echo "    OK: BackProbe RuntimeManagementConfig.UpdateRuntimeOn is back at the default (fresh instance, property absent from the template)"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy via mixed delete path (FwdProbe via CC, BackProbe via SDK)"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \

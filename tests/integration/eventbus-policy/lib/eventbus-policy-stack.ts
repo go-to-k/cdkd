@@ -3,33 +3,6 @@ import { Construct } from 'constructs';
 import * as events from 'aws-cdk-lib/aws-events';
 
 /**
- * Integ probe for `AWS::Events::EventBusPolicy` — the resource-based policy
- * on a custom event bus (cross-account PutEvents grants). No SDK provider,
- * so this exercises the Cloud Control fallback for a policy-shaped resource.
- *
- * Phase 1 (no env): custom bus + a policy statement granting the own
- * account `events:PutEvents`.
- * Phase 2 (CDKD_TEST_UPDATE=true): the SAME statement gains a `Condition`
- * block — a pure key ADDITION inside a nested object. The deployed policy
- * must keep the full statement (Sid / Principal / Action / Resource) WITH
- * the added Condition, and `cdkd diff` must render the addition
- * symmetrically (`old: {}` / `new: {Condition: ...}` — issue #1608, where
- * the old side used to print the full statement and read as a removal of
- * everything else).
- *
- * Phase 3b (CDKD_TEST_UPDATE=true CDKD_TEST_BUS_POLICY_UPDATE=true): a second
- * bus declares its resource policy through the EventBus's own `Policy`
- * property (issue #5044: the SDK provider used to drop it). Its statement Sid
- * changes, and the whole document must be replaced, as CloudFormation
- * replaces it.
- *
- * Phase 3d (adding CDKD_TEST_BUS_POLICY_SID=true): the BusPolicy's
- * create-only `StatementId` changes while `cloudformation:DescribeType` is
- * unreachable (issue #8007). The type has no schema fixture, so only cdkd's
- * every-type create-only snapshot can classify it as a replacement.
- *
- * Destroy exercises the policy-before-bus deletion ordering.
- *
  * covers: AWS::Events::EventBus
  * covers: AWS::Events::EventBusPolicy
  * Found by the 2026-08-11 /hunt-bugs sweep (deploy/update/destroy were all
@@ -42,16 +15,13 @@ export class EventbusPolicyStack extends cdk.Stack {
 
     const update = process.env.CDKD_TEST_UPDATE === 'true';
 
-    // go-to-k/cdkd#6323: the bus itself changes in the same update as the
-    // BusPolicy statement, so its re-captured baseline holds the policy the
-    // sibling wrote BEFORE the Condition was added.
+    // The bus must change in the same update as the BusPolicy statement, so its re-captured
+    // baseline is stale.
     const bus = new events.EventBus(this, 'Bus', {
       eventBusName: 'cdkd-integ-buspolicy-bus',
       ...(update ? { description: 'cdkd integ bus, updated' } : {}),
     });
 
-    // go-to-k/cdkd#8007: `StatementId` is create-only, so Phase 3d's change of
-    // it is a replacement, which a failed schema lookup must still preview.
     const statementId =
       process.env.CDKD_TEST_BUS_POLICY_SID === 'true'
         ? 'cdkd-integ-buspolicy-stmt2'
@@ -75,7 +45,6 @@ export class EventbusPolicyStack extends cdk.Stack {
       },
     });
 
-    // Issue #5044: a bus whose policy is the EventBus `Policy` property.
     const policyBusName = 'cdkd-integ-buspolicy-prop-bus';
     const policySid =
       process.env.CDKD_TEST_BUS_POLICY_UPDATE === 'true'

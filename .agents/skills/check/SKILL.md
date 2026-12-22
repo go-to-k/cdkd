@@ -16,7 +16,8 @@ something a runner reports.
 
 1. **Implementation gaps** — the parallel change forgotten in a sibling command;
    a test or a doc not added.
-2. **Oddities** — dead code, leftover names, a half-applied refactor.
+2. **Oddities** — dead code, leftover names, a half-applied refactor, a comment
+   [code-comments.md](../../../.claude/rules/code-comments.md) would cut.
 3. **Polish opportunities** — small in-scope improvements; **default to
    including them** when they touch the same files and carry no
    behavior-break risk.

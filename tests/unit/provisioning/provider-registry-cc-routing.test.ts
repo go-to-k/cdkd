@@ -1,28 +1,12 @@
-/**
- * Routing decision matrix for {@link ProviderRegistry.getProviderFor}
- * (issue [#614](https://github.com/go-to-k/cdkd/issues/614) — Cloud
- * Control API greenfield fallback).
- *
- * Each test pins one row of the decision tree documented on the class
- * docstring. The tests use `PROPERTY_COVERAGE_BY_TYPE` to discover a
- * real Tier 1 type with one or more SDK-unwired entries so they stay
- * declarative against the generated map; if the project ever closes
- * every SDK-unwired gap, the helper throws so the test fails loudly
- * instead of silently no-opping.
- */
 import { describe, it, expect } from 'vite-plus/test';
 import { CFN_ENFORCED_TOP_LEVEL_TYPES } from '../../../src/provisioning/top-level-required.js';
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
-/**
- * Find a (type, property) tuple where the type has at least one SDK-unwired
- * entry. Throws when the generated map has none left.
- */
 function pickSdkUnwiredFixture(): { resourceType: string; property: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
-    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
+    // A bare stub bag would trip the top-level `required` pre-flight.
     if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     const first = cov.sdkUnwired.entries().next();
     if (!first.done) {
@@ -35,13 +19,8 @@ function pickSdkUnwiredFixture(): { resourceType: string; property: string } {
   );
 }
 
-/**
- * Find a (type, propA, propB) triple where the type has ≥ 2 SDK-unwired
- * entries. Used by tests that need per-property granularity.
- */
 function pickSdkUnwiredPair(): { resourceType: string; propA: string; propB: string } {
   for (const [resourceType, cov] of PROPERTY_COVERAGE_BY_TYPE) {
-    // A bare stub bag would trip the top-level `required` pre-flight (#7571).
     if (CFN_ENFORCED_TOP_LEVEL_TYPES.has(resourceType)) continue;
     if (cov.sdkUnwired.size >= 2) {
       const sorted = Array.from(cov.sdkUnwired.keys()).sort((x, y) => x.localeCompare(y));
@@ -54,10 +33,6 @@ function pickSdkUnwiredPair(): { resourceType: string; propA: string; propB: str
   );
 }
 
-/**
- * Build a tiny stub SDK provider exposing only what the registry
- * inspects (no AWS calls). Keeps each test free of unrelated mocking.
- */
 function stubSdkProvider(): ResourceProvider {
   return {
     create: () => Promise.resolve({ physicalId: 'phys' }),
@@ -85,12 +60,8 @@ describe('ProviderRegistry.getProviderFor', () => {
       resourceType: 'Custom::Foo',
       properties: { ServiceToken: 'arn:aws:lambda:::function:foo' },
     });
-    // Custom::* always routes to the dedicated custom-resource provider,
-    // but the state field records 'sdk' so v7+ writers always populate
-    // the layer label.
     expect(decision.provisionedBy).toBe('sdk');
     expect(decision.ccRouteReason).toBeUndefined();
-    // It is NOT the Cloud Control provider.
     expect(decision.provider).not.toBe(registry.getCloudControlProvider());
   });
 
@@ -105,18 +76,6 @@ describe('ProviderRegistry.getProviderFor', () => {
   });
 
   it('AUTO-ROUTES an existing provisionedBy: sdk resource whose template gained an SDK-unwired property', () => {
-    // The claim docs/cli-deploy-safety.md now makes, and the one it got
-    // BACKWARDS until go-to-k/cdkd#2744: the sticky rule applies only to a
-    // record already at 'cc-api', so an 'sdk' record falls through to the
-    // SDK-unwired check on EVERY deploy. Adding such a property to an
-    // already-deployed resource therefore re-routes it with no flag, and the
-    // user does not need `--recreate-via-cc-api` to get the property to AWS.
-    //
-    // `tests/integration/sdk-to-cc-autoroute/` observed the whole story on a
-    // live resource (the update lands in place, the property is readable back
-    // from AWS). This is the CI-visible half: that fixture runs against real
-    // AWS on a 14-day marker, so without this case a regression in the routing
-    // rule would sit on main until someone happened to run it.
     const registry = new ProviderRegistry();
     const fx = pickSdkUnwiredFixture();
     registry.register(fx.resourceType, stubSdkProvider());
@@ -124,26 +83,15 @@ describe('ProviderRegistry.getProviderFor', () => {
     const decision = registry.getProviderFor({
       resourceType: fx.resourceType,
       properties: { [fx.property]: 'x' },
-      // The state says SDK -- the resource already exists on the fast path.
       provisionedBy: 'sdk',
     });
 
     expect(decision.provisionedBy).toBe('cc-api');
     expect(decision.provider).toBe(registry.getCloudControlProvider());
-    // The reason is what the deploy prints and what `cdkd diff` annotates, so
-    // asserting only the layer would let the route go silent and still pass.
-    // The PROPERTY LIST, not just presence: `toBeDefined()` passes on an empty
-    // list, and that list is exactly what the integ greps for
-    // (`via CC API: ResourcePolicyDocument`).
     expect(decision.ccRouteReason?.properties).toEqual([fx.property]);
   });
 
   it('keeps an sdk-recorded resource on the SDK path when the drop is in the allow set', () => {
-    // The opt-out on this exact path. The existing allow-set case does not pass
-    // `provisionedBy`, so nothing pinned the combination a user actually hits:
-    // an already-deployed SDK resource whose new property they chose to accept
-    // as dropped. Without it, a regression that ignored the allow set once a
-    // record exists would be invisible.
     const registry = new ProviderRegistry();
     const fx = pickSdkUnwiredFixture();
     registry.register(fx.resourceType, stubSdkProvider());
@@ -157,24 +105,18 @@ describe('ProviderRegistry.getProviderFor', () => {
 
     expect(decision.provisionedBy).toBe('sdk');
     expect(decision.provider).not.toBe(registry.getCloudControlProvider());
-    // Its siblings assert this too: a regression that keeps the SDK provider
-    // but still emits a route reason would annotate `cdkd diff` with a Cloud
-    // Control route that never happens.
     expect(decision.ccRouteReason).toBeUndefined();
   });
 
   it('keeps an existing provisionedBy: cc-api resource on Cloud Control (sticky)', () => {
     const registry = new ProviderRegistry();
-    // Register an SDK provider for a Tier 1 type so the un-sticky path
-    // would normally hit the SDK provider. We then assert that the
-    // state-recorded layer overrides that.
     const fx = pickSdkUnwiredFixture();
     const sdk = stubSdkProvider();
     registry.register(fx.resourceType, sdk);
 
     const decision = registry.getProviderFor({
       resourceType: fx.resourceType,
-      properties: {}, // no SDK-unwired properties in the template
+      properties: {},
       provisionedBy: 'cc-api',
     });
     expect(decision.provisionedBy).toBe('cc-api');
@@ -182,11 +124,6 @@ describe('ProviderRegistry.getProviderFor', () => {
   });
 
   it('EXEMPTS AWS::Scheduler::Schedule from the sticky cc-api rule (issue #961 migration)', () => {
-    // Pre-#961 state records say provisionedBy: cc-api, but the CC routing is
-    // BROKEN for custom-group schedules (bare-Name identifier resolves against
-    // the default group). The exemption re-routes existing records to the SDK
-    // provider; physicalId (bare name) is identical on both paths, so the
-    // migration is churn-free and the record flips to 'sdk' on its next write.
     const registry = new ProviderRegistry();
     const sdk = stubSdkProvider();
     registry.register('AWS::Scheduler::Schedule', sdk);
@@ -206,7 +143,6 @@ describe('ProviderRegistry.getProviderFor', () => {
     const sdk = stubSdkProvider();
     registry.register(fx.resourceType, sdk);
 
-    // Pass an empty property bag — no SDK-unwired properties to trigger CC.
     const decision = registry.getProviderFor({
       resourceType: fx.resourceType,
       properties: {},
@@ -236,7 +172,6 @@ describe('ProviderRegistry.getProviderFor', () => {
     const registry = new ProviderRegistry();
     const sdk = stubSdkProvider();
     registry.register(pair.resourceType, sdk);
-    // Override only one of the two drops.
     registry.allowUnsupportedProperties([`${pair.resourceType}:${pair.propA}`]);
 
     const decision = registry.getProviderFor({
@@ -261,17 +196,12 @@ describe('ProviderRegistry.getProviderFor', () => {
       resourceType: fx.resourceType,
       properties: { [fx.property]: 'allowed' },
     });
-    // Every SDK-unwired property is in the allow set → SDK Provider
-    // path, the user has explicitly opted into leaving it unwritten.
     expect(decision.provisionedBy).toBe('sdk');
     expect(decision.provider).toBe(sdk);
   });
 
   it('routes a Tier 2 type (no SDK provider, CC-supported) via Cloud Control', () => {
     const registry = new ProviderRegistry();
-    // S3::Bucket has an SDK provider in the live registry, but this
-    // standalone registry has no providers registered — so the SDK path
-    // is skipped and the CC path is used.
     const decision = registry.getProviderFor({ resourceType: 'AWS::S3::Bucket' });
     expect(decision.provisionedBy).toBe('cc-api');
     expect(decision.provider).toBe(registry.getCloudControlProvider());
@@ -288,9 +218,8 @@ describe('ProviderRegistry.getProviderFor', () => {
 
   it('throws for a totally unsupported type with no SDK / CC / escape-hatch coverage', () => {
     const registry = new ProviderRegistry();
-    // `CloudControlProvider.isSupportedResourceType` accepts everything in
-    // the `AWS::` namespace optimistically, so we use a non-AWS::, non-Custom::
-    // namespace to exercise the final no-provider throw branch.
+    // Cloud Control optimistically accepts any AWS:: type, so reaching this throw needs a
+    // namespace that is neither AWS:: nor Custom::.
     expect(() =>
       registry.getProviderFor({ resourceType: 'ThirdParty::Made::Up' })
     ).toThrow(/No provider available/);
@@ -343,14 +272,6 @@ describe('ProviderRegistry.findAutoRouteHits', () => {
 });
 
 describe('CC auto-route viability guard (NON_PROVISIONABLE / disableCcApiFallback)', () => {
-  // AWS::FSx::FileSystem sets `disableCcApiFallback = true` (Cloud Control has
-  // NO handlers for the type — NON_PROVISIONABLE in the CFn registry) but, as
-  // of issue #1068, its SDK provider handles ALL four variant config blocks
-  // (Lustre / Windows / ONTAP / OpenZFS), so there are no SDK-unwired entries
-  // left to trip the guard — every variant template SDK-routes cleanly. The
-  // guard itself (a `disableCcApiFallback` provider whose template DOES carry
-  // an SDK-unwired property must fail pre-flight rather than CC-route) is
-  // exercised generically below via `pickSdkUnwiredFixture()`.
   const FSX = 'AWS::FSx::FileSystem';
 
   const fsxStub = (): ResourceProvider =>
@@ -392,8 +313,7 @@ describe('CC auto-route viability guard (NON_PROVISIONABLE / disableCcApiFallbac
         {
           logicalId: 'Zfs',
           resourceType: FSX,
-          // `DeploymentType` is required in the block; without it the nested
-          // required pre-flight (#1802) refuses, as CloudFormation does.
+          // DeploymentType is required in this block, or the nested required pre-flight refuses.
           properties: {
             FileSystemType: 'OPENZFS',
             OpenZFSConfiguration: { ThroughputCapacity: 64, DeploymentType: 'SINGLE_AZ_1' },

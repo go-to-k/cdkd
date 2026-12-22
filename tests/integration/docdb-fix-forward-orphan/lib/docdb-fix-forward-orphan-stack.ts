@@ -4,27 +4,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 
 /**
- * go-to-k/cdkd#4606, the DocumentDB arm: a fix-forward deploy deletes the DB
- * cluster and DB instance a failed CREATE left in AWS.
- *
- * - The baseline holds an isolated VPC, a DocDB subnet group and `BaseCluster`,
- *   a cluster with no instance. A DocDB instance must join a cluster, and the
- *   orphan cluster's own CREATE fails, so the orphan instance joins this one.
- * - `WITH_ORPHANS=true` adds `OrphanCluster` (a cluster with no instance) and
- *   `OrphanInstance` (an instance in `BaseCluster`). verify.sh deploys that
- *   template as a role that may create them but not describe them (nor delete
- *   a cluster), so each CREATE fails after AWS made the resource: the journal
- *   records both as proven orphans.
- * - `ORPHAN_FIX_FORWARD=true` keeps both logical ids under other identifiers
- *   (`-b`), so the fix-forward deploy creates two new resources and must
- *   delete the earlier two, proven different by their live resource ids.
- *
- * Every property set on the clusters and the instance is one the DocDB SDK
- * provider handles (DBCluster has no Cloud Control route; DBInstance gained
- * one, but only for properties the SDK provider does not handle), so all stay on the SDK
- * route, where `isSameResource` lives. The master password is a literal: no
- * instance is reachable (isolated subnets), and verify.sh sweeps the state
- * prefix's object versions, since the journal's `attemptedProperties` carry it.
+ * Use only SDK-provider-handled properties: `isSameResource` lives on the SDK route, not Cloud
+ * Control.
  */
 export class DocdbFixForwardOrphanStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -33,9 +14,7 @@ export class DocdbFixForwardOrphanStack extends cdk.Stack {
     cdk.Tags.of(this).add('cdkd:integ-fixture', 'docdb-fix-forward-orphan');
 
     const vpc = new ec2.Vpc(this, 'Vpc', {
-      // Three AZs: an instance class short of capacity in one AZ of a two-AZ
-      // subnet group fails the CREATE "no Availability Zones with sufficient
-      // capacity" (seen with RDS db.t4g.micro in rds-fix-forward-orphan).
+      // Three AZs: with two, an AZ short of instance capacity can fail the instance CREATE.
       maxAzs: 3,
       natGateways: 0,
       subnetConfiguration: [
@@ -80,8 +59,7 @@ export class DocdbFixForwardOrphanStack extends cdk.Stack {
     const instance = new docdb.CfnDBInstance(this, 'OrphanInstance', {
       dbInstanceIdentifier: `${prefix}-orphan-db${suffix}`,
       dbClusterIdentifier: baseCluster.ref,
-      // The smallest DocDB class: orderable in us-east-1a-d and 1f for every
-      // engine version (describe-orderable-db-instance-options), not in 1e.
+      // db.t3.medium is not orderable in us-east-1e.
       dbInstanceClass: 'db.t3.medium',
     });
     instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);

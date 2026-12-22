@@ -1,12 +1,6 @@
 import { describe, vi } from 'vite-plus/test';
 import { describeWireCases } from './sdk-wire-harness.js';
 
-// The client classes the nineteenth batch reaches (`sdk-wire-cases-19.ts`),
-// wrapped as in `sdk-wire-coverage.test.ts`. `RDSProvider` builds its own
-// clients (a 5xx-retry-free create client among them) rather than taking
-// `getAwsClients()`'s, plus an EC2 client for a removed DBCluster
-// `VpcSecurityGroupIds`, so both packages are mocked and every instance
-// captured.
 const { wrap } = vi.hoisted(() => ({
   wrap: async (orig: () => Promise<Record<string, unknown>>, className: string) =>
     (await import('./sdk-wire-harness.js')).wrapClientModule(await orig(), className),

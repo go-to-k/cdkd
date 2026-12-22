@@ -4,18 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { githubTree, githubBlob } from '../../../scripts/github-links.ts';
 
-/**
- * The generated coverage matrices link out of the published site, so their
- * links must be absolute GitHub URLs rather than `../` paths — about 2,600 of
- * them resolved to nothing on cdkd.dev until issue #2510.
- *
- * The host lives in one module so a rename cannot drift eight emitters apart.
- * That is only true while nothing re-hardcodes it, which is what the second
- * test here checks: the extraction is otherwise load-bearing by convention
- * alone, and `scripts/` is outside both the lint and the typecheck scope
- * (`vite.config.ts`'s `ignorePatterns`, `tsconfig.json`'s `include`), so
- * nothing else would notice.
- */
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 const GENERATORS = [
@@ -35,8 +23,6 @@ describe('github-links', () => {
   });
 
   it('no matrix generator hardcodes the GitHub host', () => {
-    // The helper module is deliberately not in this list — a scan that included
-    // it would be satisfied by its own definition.
     const offenders = GENERATORS.filter((f) =>
       readFileSync(join(repoRoot, f), 'utf8').includes('https://github.com/')
     );
@@ -45,8 +31,6 @@ describe('github-links', () => {
       'these generators hardcode the GitHub host; call githubTree / githubBlob so a rename moves one line, not eight'
     ).toEqual([]);
 
-    // Anti-vacuity: the list must still name files that exist and that really
-    // do emit links, or the check above passes over nothing.
     expect(GENERATORS.length).toBe(3);
     for (const f of GENERATORS) {
       expect(

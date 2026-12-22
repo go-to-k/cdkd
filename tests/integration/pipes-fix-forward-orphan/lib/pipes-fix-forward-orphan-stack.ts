@@ -5,29 +5,8 @@ import * as pipes from 'aws-cdk-lib/aws-pipes';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
- * go-to-k/cdkd#4606, the EventBridge Pipes arm: a fix-forward deploy deletes
- * the pipe a failed CREATE left in AWS, and keeps one whose name was re-used.
- *
- * - The baseline holds the source and target queues, the pipes' execution
- *   role and `BasePipe`.
- * - `WITH_ORPHANS=true` adds `OrphanA` and `OrphanC`. verify.sh deploys that
- *   template as a role that may create a pipe but may neither describe nor
- *   delete one. So each CREATE makes the pipe, fails its settle wait (the
- *   `DescribePipe` is refused) and cannot clean up: the journal records each
- *   as a proven orphan with the identity its mark carries from `CreatePipe`'s
- *   answer (`<pipeArn>@<creationTime epoch seconds>`).
- * - `ORPHAN_FIX_FORWARD=true` keeps both orphan logical ids under another name
- *   (`-b`), so the fix-forward deploy creates two new pipes. Before it,
- *   verify.sh deletes `OrphanC`'s pipe and re-creates the name itself (made
- *   outside the stack, at another creation time): the fix-forward must delete
- *   `OrphanA`'s and keep that one.
- *
- * Every pipe is `STOPPED`, so none polls the source queue (nothing is sent to
- * it either). L1 resources with explicit names, using only properties the
- * Pipes SDK provider handles, so every pipe stays on the SDK route
- * (`provisionedBy: sdk`), where `isSameResource` / `resourceIdentity` live.
- * The role's policy is inline (`Policies`), so it exists before any pipe
- * that names the role.
+ * Keep the role policy inline (exists before the pipes) and pipe properties SDK-handled (SDK
+ * route).
  */
 export class PipesFixForwardOrphanStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

@@ -4,22 +4,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * A standalone ingress rule whose source changes (go-to-k/cdkd#7071).
- *
- * The rule's physical id is `<GroupId>|<IpProtocol>|<FromPort>|<ToPort>`, with
- * no source, so the new rule of a source change has the old rule's id. cdkd
- * read that as "the create returned the existing rule" and refused the deploy,
- * leaving the new rule authorized and recorded nowhere, even after the
- * rollback. CloudFormation replaces the rule.
- *
- * Two groups: `Src` (its description changes, which replaces it) and `Dst`.
- * `Dst` holds two standalone rules, `InSg` (2049 from `Src`) and `InCidr` (443
- * from a TEST-NET CIDR, so nothing is opened to the internet).
- * `CDKD_TEST_UPDATE` picks the version: unset is v1; `v2` replaces `Src` and
- * moves `InCidr` to another CIDR; `fail` is `v2` plus a queue AWS refuses
- * (`MessageRetentionPeriod: 10`), created after `InCidr`, so the deploy rolls
- * back after both rules were replaced.
- *
+ * TEST-NET CIDRs open nothing to the internet. `fail` uses an invalid MessageRetentionPeriod on
+ * purpose to force a rollback.
  * covers: AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupIngress, AWS::EC2::VPC, AWS::SQS::Queue
  */
 export class SgIngressSourceReplacementStack extends cdk.Stack {

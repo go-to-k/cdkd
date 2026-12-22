@@ -1,48 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Cloud Control update patches beside read-back spellings,
-# declared read-only values and undeclared read-only members AWS holds
-# (go-to-k/cdkd#8046, go-to-k/cdkd#8048, go-to-k/cdkd#8073).
-#
-# Phases:
-#   1. Deploy: an EventBusPolicy in the Action / Principal / Condition form, an
-#      AppSync function whose code is an S3 asset, and a CloudFront function
-#      declaring the read-only FunctionMetadata.FunctionARN, and a Lightsail
-#      instance with an attached disk under Hardware.Disks. Assert each
-#      reached AWS and capture the AppSync function id, CloudFront ARN and
-#      Lightsail instance ARN.
-#   2. Re-deploy with CDKD_TEST_UPDATE=true: the policy's condition value
-#      changes (#8046), the AppSync code changes (#8046) and the CloudFront
-#      FunctionMetadata is removed (#8048), and the Lightsail disk element
-#      gains SizeInGb (#8073: the Hardware op must carry the live read-only
-#      CpuCount / RamSizeInGb). Before the fixes this deploy failed on each
-#      (#8073 only while the live read was throttled). Assert it exits 0, the
-#      condition and code reached AWS, and every resource was updated in place.
-#   2b. Change the AppSync function's code out of band, then
-#      `cdkd drift --revert` (#8659: the revert sent the read-back `Code`
-#      beside the grafted write-only `CodeS3Location` and was refused). Assert
-#      it exits 0 and the v2 code is back. Then change only the description
-#      out of band and revert again (the template's CodeS3Location is sent
-#      and the read-back Code removed); assert the declared description is
-#      back and the v2 code stays.
-#   3. Destroy + assert every resource and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -63,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcPatchReadBackPathsExample"
@@ -77,7 +36,6 @@ LS_INSTANCE="cdkd-integ-ccpatch-ls-i"
 LS_DISK="cdkd-integ-ccpatch-ls-d"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The AppSync API has no deterministic id: list by its exact name.
 api_ids_by_name() {
   aws appsync list-graphql-apis --region "${REGION}" \
     --query "graphqlApis[?name=='${API_NAME}'].apiId" --output text
@@ -91,7 +49,6 @@ cleanup() {
   fi
   aws events remove-permission --statement-id "${STATEMENT_ID}" --event-bus-name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws events delete-event-bus --name "${BUS_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-  # Scope guard: the listing filters on the exact API name, which cannot be empty.
   case "${API_NAME}" in
     cdkd-integ-ccpatch?*)
       for id in $(api_ids_by_name 2>/dev/null); do
@@ -107,8 +64,8 @@ cleanup() {
   if [ -n "${etag}" ] && [ "${etag}" != "None" ]; then
     aws cloudfront delete-function --name "${CF_FN_NAME}" --if-match "${etag}" >/dev/null 2>&1 || true
   fi
-  # The instance first: an attached disk cannot be deleted. Deletion is
-  # asynchronous, so the disk delete is retried while the detach settles.
+  # Instance first: an attached disk cannot be deleted. Detach is asynchronous, so retry the disk
+  # delete.
   aws lightsail delete-instance --instance-name "${LS_INSTANCE}" --force-delete-add-ons --region "${REGION}" >/dev/null 2>&1 || true
   local i out
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -162,7 +119,6 @@ cf_fn_arn() {
     --query FunctionSummary.FunctionMetadata.FunctionARN --output text
 }
 
-# --- Phase 1: deploy --------------------------------------------------------
 echo "==> Phase 1: deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"
@@ -193,7 +149,6 @@ case "${LS_P1}" in
   *) echo "FAIL: Phase 1 Lightsail instance ${LS_INSTANCE} lacks ${LS_DISK} attached at /dev/xvdf: '${LS_P1}'" >&2; exit 1 ;;
 esac
 
-# --- Phase 2: the updates Cloud Control used to refuse ----------------------
 echo "==> Phase 2: re-deploy (condition value, AppSync code, FunctionMetadata removed)"
 P2_LOG="$(mktemp)"
 P2_RC=0
@@ -216,19 +171,12 @@ CODE_P2="$(appsync_code "${API_ID}" "${FN_ID}")"
 grep -qF 'ccpatch-v2' <<<"${CODE_P2}" || { echo "FAIL: #8046: the AppSync function (id ${FN_ID}, in place) does not run the v2 code: ${CODE_P2}" >&2; exit 1; }
 CF_ARN_P2="$(cf_fn_arn)"
 [ "${CF_ARN_P2}" = "${CF_ARN_P1}" ] || { echo "FAIL: #8048: CloudFront function changed identity: '${CF_ARN_P1}' -> '${CF_ARN_P2}'" >&2; exit 1; }
-# CloudFormation's outcome for the SizeInGb member: the instance updated in
-# place, the disk still attached where it was.
 LS_P2="$(ls_instance)"
 [ "${LS_P2}" = "${LS_P1}" ] || { echo "FAIL: #8073: the Lightsail instance or its disk changed: '${LS_P1}' -> '${LS_P2}'" >&2; exit 1; }
 P2_PLAIN="$(sed $'s/\x1b\\[[0-9;]*m//g' "${P2_LOG}")"
 rm -f "${P2_LOG}"
 grep -qE 'LsInstance .*updated' <<<"${P2_PLAIN}" || { echo "FAIL: #8073: Phase 2 did not update LsInstance (the SizeInGb change never reached the Hardware op)" >&2; exit 1; }
 
-# --- Phase 2b: drift --revert of the AppSync code (#8659) -------------------
-# The revert's desired bag is the read-back baseline, which holds the inline
-# `Code`, with the template's write-only `CodeS3Location` grafted back. Before
-# #8659 both were sent and Cloud Control refused: "Cannot set both the Code and
-# the CodeS3Location.".
 echo "==> Phase 2b: change the AppSync code out of band, then drift --revert"
 aws appsync update-function --api-id "${API_ID}" --function-id "${FN_ID}" --name ccpatchfn \
   --data-source-name ccpatchnone --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
@@ -248,8 +196,6 @@ if ! grep -qF 'ccpatch-v2' <<<"${CODE_P2B}" || grep -qF 'ccpatch-oob' <<<"${CODE
   echo "FAIL: #8659: drift --revert did not restore the v2 code: ${CODE_P2B}" >&2
   exit 1
 fi
-# The other arm: a drift that leaves the code alone (a description), so the
-# revert sends the template's CodeS3Location and removes the read-back Code.
 aws appsync update-function --api-id "${API_ID}" --function-id "${FN_ID}" --name ccpatchfn \
   --data-source-name ccpatchnone --runtime name=APPSYNC_JS,runtimeVersion=1.0.0 \
   --code "${CODE_P2B}" --description cdkd-ccpatch-oob --region "${REGION}" >/dev/null
@@ -262,7 +208,6 @@ DESC_P2B="$(aws appsync get-function --api-id "${API_ID}" --function-id "${FN_ID
 [ "${DESC_P2B}" = "cdkd-ccpatch" ] || { echo "FAIL: #8659: drift --revert did not restore the declared description: '${DESC_P2B}'" >&2; exit 1; }
 grep -qF 'ccpatch-v2' <<<"$(appsync_code "${API_ID}" "${FN_ID}")" || { echo "FAIL: #8659: the description revert lost the v2 code" >&2; exit 1; }
 
-# --- Phase 3: destroy -------------------------------------------------------
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

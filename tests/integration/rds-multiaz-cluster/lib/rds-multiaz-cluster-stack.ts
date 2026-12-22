@@ -3,42 +3,21 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 
-/** The cluster's fixed identifier, which verify.sh's cleanup addresses. */
+/** Must match CLUSTER_ID in verify.sh, whose cleanup addresses the cluster by it. */
 export const CLUSTER_ID = 'cdkd-integ-multiaz-5639';
 
-/**
- * go-to-k/cdkd#5639: a Multi-AZ DB cluster (non-Aurora `postgres`), whose
- * `DBClusterInstanceClass`, `AllocatedStorage` and `Iops` were SDK-unwired
- * before #5639, so the cluster always went through Cloud Control.
- *
- * covers: AWS::RDS::DBCluster
- *
- * Phases (verify.sh):
- * - baseline: `db.c6gd.medium`, `io1` 100 GiB at 1000 IOPS.
- * - `CDKD_TEST_UPDATE=true`: `db.c6gd.large`, 120 GiB at 1200 IOPS, in place.
- * - `CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true`: the three properties are
- *   DROPPED, beside a changed `BackupRetentionPeriod` so the update still
- *   calls ModifyDBCluster; CloudFormation's handler sends nothing for a
- *   removed one, so the live values stay.
- *
- * L1 `CfnDBCluster`, so the template carries exactly these properties. The
- * master password is managed by RDS, which deletes its secret with the
- * cluster. `DeletionPolicy: Delete`, so the destroy takes no final snapshot.
- * Shape: 3 isolated subnets (a Multi-AZ DB cluster spans three zones), no NAT.
- */
+/** covers: AWS::RDS::DBCluster */
 export class RdsMultiAzClusterStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // verify.sh's cleanup sweeps the VPC by this tag when a run is
-    // interrupted before the state record names it.
+    // verify.sh cleanup sweeps the VPC by this tag when an interrupted run left no state record.
     cdk.Tags.of(this).add('cdkd-integ-fixture', 'rds-multiaz-cluster');
 
     const isUpdate = process.env.CDKD_TEST_UPDATE === 'true';
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
 
-    // Zones `db.c6gd.*` Multi-AZ DB clusters are orderable in (us-east-1e is
-    // not one).
+    // `db.c6gd.*` Multi-AZ DB clusters are not orderable in us-east-1e, so the zones are pinned.
     const region = process.env.CDK_DEFAULT_REGION ?? 'us-east-1';
     const vpc = new ec2.Vpc(this, 'MultiAzVpc', {
       availabilityZones: [`${region}a`, `${region}b`, `${region}c`],

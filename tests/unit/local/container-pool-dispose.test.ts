@@ -6,24 +6,6 @@ import {
 import type { ResolvedZipLambda } from '../../../src/local/lambda-resolver.js';
 import type { StackInfo } from '../../../src/synthesis/assembly-reader.js';
 
-/**
- * Coverage for the dispose-while-in-flight contract added in the PR
- * 8c review fix-back: `pool.dispose()` must AWAIT every in-flight
- * `inUse` handle's release before tearing down the underlying
- * container. Pre-fix, dispose() immediately read inUse and called
- * `removeContainer`, which:
- *
- *   1. Killed the request mid-`invokeRie` (502 leak).
- *   2. Caused the request's `release()` from its `finally` to run
- *      AFTER `entries.clear()` and corrupt the empty entries map.
- *
- * The fixes (drainResolvers + disposed flag in `release()`) are tested
- * here against a fake docker-runner so we don't need real Docker.
- */
-
-// Mock docker-runner BEFORE importing container-pool so the spies are
-// installed when the pool's module-load `import { runDetached, ...}`
-// runs.
 const mocks = vi.hoisted(() => {
   return {
     runDetached: vi.fn(async (_args: unknown): Promise<string> => {
@@ -80,24 +62,19 @@ describe('ContainerPool dispose() in-flight handling', () => {
     const specs = new Map([['L', fakeSpec('L')]]);
     const pool = createContainerPool(specs, { perLambdaConcurrency: 1, streamLogs: false });
 
-    // Fire one acquire — pool size 1, so this is the only handle.
     const handle = await pool.acquire('L');
     expect(mocks.runDetached).toHaveBeenCalledTimes(1);
     expect(mocks.removeContainer).not.toHaveBeenCalled();
 
-    // Kick off dispose(); it must not resolve until release() runs.
     let disposeResolved = false;
     const disposePromise = pool.dispose().then(() => {
       disposeResolved = true;
     });
 
-    // Microtask flush — dispose() should not have resolved yet.
     await new Promise((r) => setImmediate(r));
     expect(disposeResolved).toBe(false);
     expect(mocks.removeContainer).not.toHaveBeenCalled();
 
-    // Now release the handle. dispose() should now flow through
-    // teardown.
     pool.release(handle);
     await disposePromise;
     expect(disposeResolved).toBe(true);
@@ -110,15 +87,10 @@ describe('ContainerPool dispose() in-flight handling', () => {
 
     const handle = await pool.acquire('L');
 
-    // Kick off dispose() and wait one microtask so it has a chance to
-    // start waiting on the drainResolver.
+    // Lets dispose() start waiting before release().
     const disposePromise = pool.dispose();
     await new Promise((r) => setImmediate(r));
 
-    // Release the handle from the request's "finally" block. dispose()
-    // resolves and tears down. The entries map is then cleared. A
-    // hypothetical SECOND release() (defensive — shouldn't happen but
-    // could in a test bug) must NOT throw or corrupt anything.
     pool.release(handle);
     await disposePromise;
 
@@ -133,7 +105,6 @@ describe('ContainerPool dispose() in-flight handling', () => {
     pool.release(handle);
     await pool.dispose();
     expect(mocks.removeContainer).toHaveBeenCalledTimes(1);
-    // Second call should not re-tear-down.
     await pool.dispose();
     expect(mocks.removeContainer).toHaveBeenCalledTimes(1);
   });
@@ -143,7 +114,6 @@ describe('ContainerPool dispose() in-flight handling', () => {
     const pool = createContainerPool(specs, { perLambdaConcurrency: 1, streamLogs: false });
     const handle = await pool.acquire('L');
     pool.release(handle);
-    // Now warm only.
     await pool.dispose();
     expect(mocks.removeContainer).toHaveBeenCalledTimes(1);
   });

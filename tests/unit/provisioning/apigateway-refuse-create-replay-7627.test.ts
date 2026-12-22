@@ -1,14 +1,6 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { ApiGatewayProvider } from '../../../src/provisioning/providers/apigateway-provider.js';
 
-/**
- * go-to-k/cdkd#7627: an `AWS::ApiGateway::Method` whose id segment holds the
- * composite id's `|` is refused on a deploy, while a state replay (the
- * rollback's delete-first reversal) warns and goes on. `refuseCreate` must hand
- * its pre-flight the same replay sink `create()` does, or the reversal refuses
- * a record `create()` would restore. The wire fence's bags carry no `|`, so
- * this case pins it.
- */
 const PROPS: Record<string, unknown> = {
   RestApiId: 'api-1|x',
   ResourceId: 'res-1',

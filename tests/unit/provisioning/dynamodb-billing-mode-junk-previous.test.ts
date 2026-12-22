@@ -20,32 +20,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-// Mock `@aws-sdk/client-application-auto-scaling` (issue #2081) — note the
-// hyphen in `auto-scaling`, which does NOT match the `application-autoscaling`
-// service name in the endpoint host. `DynamoDBGlobalTableProvider`
-// builds its OWN `new ApplicationAutoScalingClient({ region })` for the
-// capacity-target reconciliation (`getLocalAutoScalingClient` /
-// `getRegionalAutoScalingClient` / `readAutoScalingSettings`), so the
-// `src/utils/aws-clients.js` mock above — which only supplies `dynamoDB` —
-// never reaches it. Any test whose template carries a
-// `*CapacityAutoScalingSettings` block therefore issued REAL
-// `application-autoscaling` calls against whatever account the runner is
-// authenticated to.
-//
-// The calls are mocked to SUCCEED, against a table with NOTHING registered
-// yet. That state is deliberately chosen to be observationally identical to the
-// pre-fence behaviour while dropping its noise: `readAutoScalingSettings`
-// returns `null` on an empty `ScalableTargets` list exactly as it does on a
-// thrown error, and `probeExistingAutoScalingTargets` re-asserts every target
-// either way — so nothing these tests assert on moves, but the provider no
-// longer takes the best-effort "Could not register auto-scaling target" WARN
-// branch that a failing client would push it down. The reconciliation is an
-// idempotent upsert, so an unregistered table is the ordinary shape for it.
-//
-// Responses are keyed on the command class and carry the fields the provider
-// actually reads (`ScalableTargets` / `ScalingPolicies` / `NextToken`); the
-// write verbs return their real ARN-bearing shapes even though nothing reads
-// them.
+// The provider builds its own Application Auto Scaling client, which the aws-clients mock misses;
+// unmocked, it calls real AWS.
 const autoScalingSend = vi.hoisted(() =>
   vi.fn(async (command: { constructor: { name: string } }) => {
     switch (command.constructor.name) {
@@ -102,26 +78,6 @@ import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers
 const TABLE_NAME = 'my-test-table-xxx';
 const TABLE_ARN = `arn:aws:dynamodb:us-east-1:0:table/${TABLE_NAME}`;
 
-/**
- * The recovery half of the malformed-BillingMode guard (issue #1552).
- *
- * The update-path guard added by #1545 / #1542 WARNS and suppresses the flip
- * rather than throwing — correct for replay safety, but the deploy then
- * SUCCEEDS, so the engine records the junk desired value as the new state.
- * That makes the warn path a producer of junk state, and recovery wedges:
- *
- *   1. state carries `BillingMode: null`, the table really runs PAY_PER_REQUEST
- *   2. the user fixes the template to `PAY_PER_REQUEST`
- *   3. the comparison sees `null !== 'PAY_PER_REQUEST'` — a "change" — and
- *      sends a same-mode `UpdateTable`
- *   4. DynamoDB rejects a same-mode flip with no capacity change riding along,
- *      so the deploy fails, state stays unchanged, and it repeats forever
- *
- * The fix seeds the comparison baseline from the table's ACTUAL billing mode
- * (already held by the `DescribeTable` each `update()` issues) whenever the
- * state-recorded previous is itself unusable. An ABSENT previous is NOT
- * unusable — seeding it would turn a no-op into a spurious change.
- */
 describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => {
   let provider: DynamoDBTableProvider;
 
@@ -137,7 +93,6 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
     AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }],
   };
 
-  /** A live table running `mode` (BillingModeSummary is what DescribeTable returns). */
   const liveTable = (mode?: string) =>
     mockSend.mockResolvedValue({
       Table: {
@@ -170,10 +125,6 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
         { ...baseProps, BillingMode: junk }
       );
 
-      // The wedge: pre-fix this sent `UpdateTable { TableName }` with no
-      // mutable field (the mode matched, so `billingMode` was dropped by the
-      // `if (billingOrThroughputChanged && billingMode)` gate) and AWS
-      // rejected it on every deploy.
       expect(updateTableInputs()).toEqual([]);
       expect(childLogger.warn).toHaveBeenCalledWith(
         expect.stringContaining('recorded previous BillingMode is unusable')
@@ -201,8 +152,6 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
   });
 
   it('treats a live table with NO BillingModeSummary as PROVISIONED', async () => {
-    // DescribeTable omits the summary for a table created without an explicit
-    // mode, which is PROVISIONED — the same default `readCurrentState` assumes.
     liveTable(undefined);
 
     await provider.update(
@@ -234,15 +183,6 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
   });
 
   it('resolves an ABSENT previous from the LIVE mode when the DESIRED side DECLARES one', async () => {
-    // The convergence fence for issue #1733. `AWS::DynamoDB::GlobalTable`
-    // ADOPTED this provider's long-standing gate — `properties['BillingMode']
-    // !== undefined ? liveBillingMode : <type default>` — rather than diverging
-    // from it, so the two providers must keep agreeing on this shape. The row
-    // above cannot pin it: its desired side declares no mode, so it passes
-    // whether or not the seed reaches this provider.
-    //
-    // Assert-only, deliberately: `dynamodb-table-provider.ts` belongs to
-    // another lane and is not edited by the change this file fences.
     liveTable('PROVISIONED');
 
     await provider.update(
@@ -258,11 +198,8 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
   });
 
   it('keeps the live mode when the DESIRED value is unusable and the previous is junk too', async () => {
-    // The live mode is PROVISIONED, deliberately NOT the create-path default:
-    // pre-fix the desired `null` fell back to the junk previous (`''`) and
-    // "nothing sent" was true for the WRONG reason (`'' === ''`), so an
-    // assertion on the calls alone passed either way. Asserting the #1552 warn
-    // AND the live mode pins that the baseline actually came from AWS.
+    // Live mode must differ from the PAY_PER_REQUEST create default, or the assertion can pass for
+    // the wrong reason.
     liveTable('PROVISIONED');
 
     await provider.update(
@@ -274,8 +211,6 @@ describe('DynamoDBTableProvider junk previous BillingMode (issue #1552)', () => 
       { replayingState: true }
     );
 
-    // Both sides junk: the baseline is AWS's mode and the desired falls back
-    // to it, so nothing is sent — the table is not re-priced.
     expect(updateTableInputs()).toEqual([]);
     expect(childLogger.warn).toHaveBeenCalledWith(
       expect.stringContaining('recorded previous BillingMode is unusable')
@@ -318,11 +253,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
       .filter((i) => i['BillingMode'] !== undefined);
 
   it('does not flip a live PROVISIONED table when state recorded a blank previous', async () => {
-    // The sharpest case for the GlobalTable provider: its `?? 'PAY_PER_REQUEST'`
-    // rescues `null` but NOT `''`, and its create-path default is on-demand —
-    // so a blank previous read as PAY_PER_REQUEST against a PROVISIONED
-    // template looked like a real PROVISIONED flip on a table already
-    // provisioned, and the reverse case silently re-priced one.
     liveTable('PROVISIONED');
 
     await provider.update(
@@ -360,16 +290,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
     expect(billingUpdateInputs()[0]).toMatchObject({ BillingMode: 'PAY_PER_REQUEST' });
   });
 
-  // ─── issue #1733: an ABSENT recorded previous consults AWS too ──────────
-  //
-  // The residual #1552 deliberately left open. An absent recorded previous
-  // resolved to the create-path default WITHOUT asking the table, so a record
-  // with no `BillingMode` — left by `cdkd import` of a PROVISIONED table, or by
-  // the update path's own DROP arm — made a corrected `PAY_PER_REQUEST`
-  // template compare EQUAL, issue no `UpdateTable`, and silently lose the flip.
-  // `readCurrentState` emits `BillingMode` only where AWS reports a
-  // `BillingModeSummary`, so `cdkd drift` could not report it either.
-
   const liveTableWithoutSummary = () =>
     mockSend.mockResolvedValue({
       Table: {
@@ -381,10 +301,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
     });
 
   it('APPLIES the flip a corrected template asks for over an ABSENT previous', async () => {
-    // The headline #1733 case. Pre-fix this asserted the OPPOSITE (no call),
-    // which is the bug: the live table is PROVISIONED, the template says
-    // PAY_PER_REQUEST, and cdkd compared it against its own create-path default
-    // instead of against AWS.
     liveTable('PROVISIONED');
 
     await provider.update(
@@ -397,9 +313,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
 
     expect(billingUpdateInputs()).toHaveLength(1);
     expect(billingUpdateInputs()[0]).toMatchObject({ BillingMode: 'PAY_PER_REQUEST' });
-    // Announced, and distinctly from the #1552 unusable-previous warning — the
-    // two describe different record shapes and an integ grep must be able to
-    // tell them apart.
     expect(childLogger.warn).toHaveBeenCalledWith(
       expect.stringMatching(
         /AWS::DynamoDB::GlobalTable MyTable: the cdkd state record declares no BillingMode — using PROVISIONED as the comparison baseline.*the mode DescribeTable reports/s
@@ -411,9 +324,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
   });
 
   it('issues NO UpdateTable when the ABSENT previous seeds a mode the template re-asserts', async () => {
-    // The other polarity of the same seed: reading live must not manufacture a
-    // change. Pre-fix this ALSO passed (default == live), so it is only a fence
-    // in company with the row above.
     liveTable('PAY_PER_REQUEST');
 
     await provider.update(
@@ -425,17 +335,12 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
     );
 
     expect(billingUpdateInputs()).toEqual([]);
-    // No announcement: the seeded baseline equals the pre-#1733 default, so
-    // nothing about this deploy changed.
     expect(childLogger.warn).not.toHaveBeenCalledWith(
       expect.stringContaining('declares no BillingMode')
     );
   });
 
   it('issues NO UpdateTable when the ABSENT previous seeds a live PROVISIONED mode the template keeps', async () => {
-    // The seed also REMOVES a spurious call: pre-fix the absent record read as
-    // PAY_PER_REQUEST, so a PROVISIONED template on an already-PROVISIONED
-    // table looked like a real flip and sent one.
     liveTable('PROVISIONED');
 
     await provider.update(
@@ -460,12 +365,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
   });
 
   it('seeds PROVISIONED when AWS reports NO BillingModeSummary, and APPLIES the flip', async () => {
-    // The population issue #1733's own step 1 names — a `cdkd import` of a
-    // PROVISIONED table — is EXACTLY the no-summary shape: DynamoDB omits the
-    // summary for a table created without an explicit mode, and `create()`
-    // always sends one, so only a non-cdkd table can lack it. Resolving that to
-    // this provider's create-path default (the first cut of the fix) left #1733
-    // inert on its own headline case.
     liveTableWithoutSummary();
 
     await provider.update(
@@ -478,20 +377,12 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
 
     expect(billingUpdateInputs()).toHaveLength(1);
     expect(billingUpdateInputs()[0]).toMatchObject({ BillingMode: 'PAY_PER_REQUEST' });
-    // The announcement says the mode was INFERRED, not reported — asserting
-    // "the table's actual billing mode" over an absent summary would overstate
-    // what cdkd knows.
     expect(childLogger.warn).toHaveBeenCalledWith(
       expect.stringMatching(/declares no BillingMode.*inferred: DescribeTable reports no/s)
     );
   });
 
   it('issues NO UpdateTable when the no-summary inference MATCHES the template', async () => {
-    // The other polarity of the same inference, and the one the create-path
-    // default got backwards: pre-fix a PROVISIONED template over an absent
-    // record read as PAY_PER_REQUEST -> PROVISIONED and flipped a table that
-    // was already provisioned — the #1552 same-mode call, re-opened from the
-    // other side.
     liveTableWithoutSummary();
 
     await provider.update(
@@ -516,11 +407,6 @@ describe('DynamoDBGlobalTableProvider junk previous BillingMode (issue #1552)', 
   });
 
   it('does NOT consult AWS when the DESIRED side declares no BillingMode either', async () => {
-    // The narrowing that keeps #1733 from re-pricing a table nobody asked
-    // about: a template that OMITS the property means "GlobalTable's own
-    // default", and seeding AWS's mode there would flip an IMPORTED
-    // PROVISIONED table to on-demand on its next deploy. Only a DECLARED
-    // desired mode is compared against the live one.
     liveTable('PROVISIONED');
 
     const previous: Record<string, unknown> = { ...baseProps };

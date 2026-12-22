@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 /**
- * `describeLocalAwsFailureForWarn` ends in `displaySafe` so a call site can put
- * its result beside a sanitized identifier without relying on cdk-local's own
- * flattening (go-to-k/cdkd#2300), and the mixed-render fence trusts it as a
- * sanitizer on that basis. cdk-local is stubbed here to return raw terminal
- * controls, which is the only way to see that last step: the real one already
- * strips them.
+ * cdk-local is stubbed to return raw controls because the real one already strips them, hiding
+ * cdkd's own sanitizing.
  */
 vi.mock('cdk-local/internal', () => ({
   describeAwsFailureForWarn: () => 'AccessDenied: a\u001b[2Kb\nc‮d',

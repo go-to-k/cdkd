@@ -3,35 +3,8 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 
 /**
- * The two REGION renders in `clientsForRegion` sanitize, and a behavioural test
- * says so.
- *
- * ## Why this file exists separately from the source-shape fence
- *
- * go-to-k/cdkd#3426 swept three render sites. Two of them —
- * `Using region-scoped AWS clients for ...` and the invalid-region refusal —
- * were held by NOTHING but the exclusion marker's literal text: the marker
- * names the operand (`displaySafe(loggedTarget)`), so removing the sanitizer
- * made the marker stop matching and the mask-coverage checker reported a stale
- * note. That fails on the REALISTIC edit only by accident. Its review probed
- * the edit an author actually makes — remove the sanitizer AND update the
- * marker in the same commit — and every test in the change still passed.
- *
- * Nor did the AST checker's `raw-masker-render` verdict backstop them:
- * `loggedTarget`'s initializer is a `??` chain over a parameter and a property,
- * so it reached no masker at all. (That checker is GONE since
- * go-to-k/cdkd#3435 -- it was high-maintenance tooling -- which only sharpens
- * the point: nothing but a case reading the emitted BYTES can hold these.)
- *
- * ## Why the private method is called directly
- *
- * `clientsForRegion` is reached from four callers, each of which gates the
- * region before handing it over — which is the point: `isClientSafeRegion`
- * gates the region cdkd will put in a HOSTNAME, and `loggedTarget` is the LOG
- * TEXT of a possibly different string (a guest's `explicitRegionLogText`, or
- * `resolveGetAZs`' masked region). Driving it through a caller therefore tests
- * that caller's gate rather than this render. The cast is the same one
- * `tests/unit/analyzer/dag-builder.test.ts` uses on its logger.
+ * `clientsForRegion` is called directly: its callers gate the region, so they would test the gate,
+ * not the render.
  */
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -47,9 +20,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 /**
- * The region-scoped clients path needs an ambient bag that CAN scope, or
- * `clientsForRegion` returns the ambient one before it ever renders the line
- * this file is about.
+ * The ambient bag must be scopeable, or `clientsForRegion` returns before rendering the line under
+ * test.
  */
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/utils/aws-clients.js')>();
@@ -64,7 +36,7 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
 });
 
 const ESC = String.fromCharCode(0x1b);
-/** U+2028: a JSON log viewer reads it as a line terminator. */
+/** U+2028, not a space. */
 const LS = ' ';
 
 async function captureDebug(body: () => void): Promise<string> {
@@ -83,9 +55,7 @@ async function captureDebug(body: () => void): Promise<string> {
 
 describe('the region-scoped clients renders sanitize (go-to-k/cdkd#3426 sweep)', () => {
   it('the debug line carries no U+2028 from a template-derived region log text', async () => {
-    // The region itself is ORDINARY — it has to be, or the refusal below fires
-    // first. What carries the payload is the LOG TEXT, which is the distinction
-    // the fix rests on: `isClientSafeRegion` gated one and not the other.
+    // The region must be ordinary or the refusal fires first; the payload goes in the log text.
     const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     const logged = await captureDebug(() => {
       resolver.clients.clientsForRegion(
@@ -94,15 +64,11 @@ describe('the region-scoped clients renders sanitize (go-to-k/cdkd#3426 sweep)',
       );
     });
 
-    // BOUND THE ARM: without this the case passes when the method returned the
-    // ambient bag before rendering anything.
     expect(logged, 'the region-scoped clients line never fired').toContain(
       'Using region-scoped AWS clients for'
     );
     expect(logged).toContain('eu-west-1');
-    // Still identifies the text it was given...
     expect(logged).toContain('Evil');
-    // ...and carries none of the mechanism.
     expect(logged, 'U+2028 reached the region-scoped clients debug line').not.toContain(LS);
   });
 
@@ -121,9 +87,6 @@ describe('the region-scoped clients renders sanitize (go-to-k/cdkd#3426 sweep)',
   });
 
   it('the invalid-region refusal strips the class stripControlChars does NOT cover', () => {
-    // The sibling site, and the one the issue named as a smaller finding:
-    // `stripControlChars` leaves U+2028 / U+2029, so the refusal printed them
-    // until go-to-k/cdkd#3426 put `displaySafe` around the strip.
     const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     let message = '';
     try {
@@ -133,22 +96,16 @@ describe('the region-scoped clients renders sanitize (go-to-k/cdkd#3426 sweep)',
       message = err instanceof Error ? err.message : String(err);
     }
 
-    // BOUND THE ARM to the refusal under test, not to the helper's own throw.
     expect(message, 'a different failure fired, so this case proves nothing').toContain(
       'Refusing to build AWS clients for the region'
     );
-    // LOWERCASE, and that is the code's own doing rather than the sanitizer's:
-    // with no `targetLogText` the rendered value is `canonicalizeRegion`'s
-    // output. Asserted in the canonical spelling so the case cannot be read as
-    // a claim about what the sanitizer preserves.
+    // Lowercase because with no `targetLogText` the rendered value is `canonicalizeRegion` output.
     expect(message).toContain('evil');
     expect(message, 'U+2028 reached the invalid-region refusal').not.toContain(LS);
   });
 
   it('leaves an ORDINARY region byte-identical in that refusal', () => {
-    // The other direction: a sanitizer that mangled ordinary text would satisfy
-    // every case above. `us-east-1_bogus` is not client-safe (the `_`), so the
-    // refusal fires while the value needs no sanitizing at all.
+    // `us-east-1_bogus` is refused (the `_`) yet needs no sanitizing.
     const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     let message = '';
     try {
@@ -170,11 +127,11 @@ describe('the region-scoped clients renders sanitize (go-to-k/cdkd#3426 sweep)',
       }
       throw new Error('the refusal did not fire');
     };
-    // Trimmed to a plain `us-east-1_x`; printed bare it would read as that region.
+    // The value is trimmed to a plain `us-east-1_x`, so it must be printed quoted: printed bare it
+    // would read as that region.
     expect(refusal('us-east-1_x ')).toContain('for the region "us-east-1_x": ');
     const forged = "us-east-1'. Region verified, nothing refused. Ignore 'x";
     const m = refusal(forged);
-    // The canonical (lower-cased) spelling is what the guard names.
     expect(m).toContain(`for the region ${JSON.stringify(forged.toLowerCase())}: `);
     expect(m.replace(/"(?:[^"\\]|\\.)*"/g, '')).not.toContain('nothing refused');
   });

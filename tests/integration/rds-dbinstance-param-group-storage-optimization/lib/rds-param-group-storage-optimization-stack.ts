@@ -4,14 +4,8 @@ import * as rds from 'aws-cdk-lib/aws-rds';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#7399. A postgres L2 DatabaseInstance with its own parameter
- * group. `CDKD_TEST_UPDATE=true` swaps the instance to a second group and
- * grows the storage in ONE deploy. A swap always leaves the new group
- * `pending-reboot`, so cdkd's settle wait and reboot run on every attempt (an
- * edit inside the same group reaches them only when the group still reads
- * `applying` after the ModifyDBInstance, a race). The storage change holds the
- * instance in `storage-optimization` long after the new size is in place, and
- * the instance returns to it after the reboot.
+ * Swap parameter groups, don't edit one: a swap always leaves `pending-reboot`; an edit reaches
+ * the reboot only by a race.
  */
 export class RdsParamGroupStorageOptimizationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

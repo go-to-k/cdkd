@@ -7,17 +7,7 @@ export const SOURCE_NAME = 'cdkd-integ-logs-delivery-src';
 export const DESTINATION_NAME = 'cdkd-integ-logs-delivery-dst';
 
 /**
- * An EventBridge bus's logs delivered to a CloudWatch Logs log group through
- * the three CloudWatch Logs delivery resources, each created through its SDK
- * provider.
- *
- * With `CDKD_TEST_UPDATE=true` every one of them changes in place: all three
- * gain a tag, the destination policy's statement id changes, and the delivery
- * narrows its `RecordFields`. (`FieldDelimiter` is not used: AWS refuses one
- * for a CloudWatch Logs destination, measured.) The log group's data
- * protection policy gains a second data identifier (go-to-k/cdkd#6609: the
- * baseline captured right after its `PutDataProtectionPolicy` is drift-clean).
- *
+ * AWS refuses a FieldDelimiter for a CloudWatch Logs delivery destination.
  * covers: AWS::Logs::DeliverySource
  * covers: AWS::Logs::DeliveryDestination
  * covers: AWS::Logs::Delivery

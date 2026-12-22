@@ -9,17 +9,9 @@ const VITE_CONFIG = join(REPO_ROOT, 'vite.config.ts');
 
 const source = (): string => readFileSync(VITE_CONFIG, 'utf8');
 
-/**
- * The Vite+ task definitions, keyed by task name.
- *
- * The parse is deliberately literal rather than an import of the config: the
- * config imports `vite-plus` and runs a `spawnSync` probe at module scope, and
- * the property this suite guards is a source-level one (`cache: false` appears
- * in the task's block) that survives being read as text.
- */
+/** Read as text, not imported: the config runs a `spawnSync` probe at module scope. */
 const TASKS_MAP_OPEN = '\n    tasks: {\n';
 
-/** The `run.tasks` map only, so a same-indentation block elsewhere is not read as a task. */
 function taskMapSource(text: string): string {
   const start = text.indexOf(TASKS_MAP_OPEN);
   if (start === -1) return '';
@@ -30,9 +22,6 @@ function taskMapSource(text: string): string {
 function taskBlocks(text: string): Map<string, string> {
   const map = taskMapSource(text);
   const blocks = new Map<string, string>();
-  // Only an opener whose brace ENDS the line has a block this reads; the
-  // count guards below are what make the other shapes a failure rather than a
-  // blind spot.
   const opener = /^ {6}(?:'([^']*)'|"([^"]*)"|([A-Za-z_$][\w$:-]*)): \{$/gm;
   for (let m = opener.exec(map); m !== null; m = opener.exec(map)) {
     const start = m.index + m[0].length;
@@ -43,7 +32,6 @@ function taskBlocks(text: string): Map<string, string> {
   return blocks;
 }
 
-/** Whole-line comments dropped, so prose discussing `cache: false` is not counted as code. */
 const stripComments = (text: string): string =>
   text
     .split('\n')
@@ -51,22 +39,13 @@ const stripComments = (text: string): string =>
     .join('\n');
 
 /**
- * `cache: false` as its own STATEMENT, not merely as text somewhere in the block.
- *
- * `/\bcache: false\b/` over the raw block passes on
- * `// cache: false was dropped on purpose` sitting above a `cache: true`, and on
- * `env: { FOO: 'cache: false' }`. This file's own config discusses `cache: false`
- * in comments, so that collision is not hypothetical.
+ * Match `cache: false` only as its own statement: comments and string values can contain the same
+ * text.
  */
 const declaresCacheFalse = (block: string): boolean =>
   /^\s*cache: false,?\s*(?:\/\/.*)?$/m.test(stripComments(block));
 
-/**
- * Tasks whose verdict is EVIDENCE — a type check, a lint, a format check, a test
- * run, a hook suite, or a chain of those. Written out as literals rather than
- * derived from the config, because a table driven off the set it validates is
- * blind to DELETIONS: remove an entry and there is no case left to fail.
- */
+/** Literals on purpose: a list derived from the config cannot detect a deleted task. */
 const CORRECTNESS_GATE_TASKS = [
   'check',
   'lint',
@@ -80,8 +59,6 @@ const CORRECTNESS_GATE_TASKS = [
 
 describe('vite.config.ts — a correctness gate must never replay a cached green', () => {
   it('the parse actually finds the task map', () => {
-    // Guards every assertion below from passing vacuously on a config whose
-    // formatting drifted out of the parser's shape.
     const blocks = taskBlocks(source());
     expect(blocks.has('build')).toBe(true);
     expect(blocks.has('lint')).toBe(true);
@@ -89,26 +66,8 @@ describe('vite.config.ts — a correctness gate must never replay a cached green
   });
 
   it('sees every task in the map, so none can hide from the sweep below', () => {
-    // The block reader only recognises an opener whose `{` ENDS the line. Three
-    // shapes evade it and would inherit caching invisibly, so each is counted
-    // rather than parsed:
-    //
-    //   'x': { command: 'vp test run' },     one line
-    //   'x': { ...sharedTask },              spread, no `command:` token
-    //   'x': makeTask('vp test run'),        helper call, no brace at all
-    //
-    // Measured, from a 46/46/46 baseline: the KEY count catches all three (a
-    // spread goes 47/46/46, a helper call 47/46/46, a single-line task
-    // 47/46/46). The `command:` count is not redundant -- it uniquely catches a
-    // key the opener regex misses that still declares a command, e.g. a shape
-    // the key pattern has not been widened for yet, which scores 46/47/46. Do
-    // not drop either believing the other covers it.
-    //
-    // A key is matched at the map's six-space depth; a task's own properties
-    // sit at eight, so nothing inside a block is counted. Bare, single- and
-    // double-quoted keys and a leading `_` are all accepted, because each is a
-    // legal property key and each was invisible while the pattern demanded
-    // `'?[A-Za-z]`.
+    // Keep both counts: keys catch one-line, spread and helper-call tasks; `command:` catches keys
+    // the opener regex misses.
     const map = stripComments(taskMapSource(source()));
     const keys = (map.match(/^ {6}(?:'[^']*'|"[^"]*"|[A-Za-z_$][\w$:-]*):/gm) ?? []).length;
     const commands = (map.match(/\bcommand:/g) ?? []).length;
@@ -131,27 +90,16 @@ describe('vite.config.ts — a correctness gate must never replay a cached green
   });
 
   it('does not read a same-indentation block outside the task map as a task', () => {
-    // The openers are matched at six spaces, which is the task-map depth but
-    // not unique to it: a `coverage: { thresholds: { ... } }` nested one level
-    // deeper in `test:` would present the same shape and be reported as a
-    // caching task. Slicing to `run.tasks` first is what prevents that.
     const map = taskMapSource(source());
     expect(map).not.toBe('');
     expect(map).toContain("command: 'vp test run'");
-    // Two markers from OUTSIDE `run.tasks`: the vitest config block (which is
-    // where a six-space `coverage: {` would appear) and the build config.
     expect(map).not.toContain('globals: true');
     expect(map).not.toContain('neverBundle');
   });
 
   it('the root run.cache.tasks switch is off, so a new task is safe by default', () => {
-    // The per-task flags are what this suite mostly guards, but they only help
-    // a task someone remembered to write them on. This switch is what makes the
-    // DEFAULT safe, and nothing else asserts it.
-    // Line-anchored for the same reason `declaresCacheFalse` is: `stripComments`
-    // drops WHOLE-line comments only, so an unanchored pattern passes on
-    // `tasks: true, // reverted from cache: { tasks: false } for speed`
-    // (measured).
+    // Line-anchored: stripComments drops only whole-line comments, so a trailing comment could
+    // satisfy the match.
     const config = stripComments(source());
     expect(
       /^\s*tasks: false,?\s*(?:\/\/.*)?$/m.test(config) && /cache: \{/.test(config),
@@ -171,17 +119,8 @@ describe('vite.config.ts — a correctness gate must never replay a cached green
   });
 
   it('no task caches at all', () => {
-    // The second direction, and the one the literal list cannot cover: a task
-    // added later inherits caching by default and nothing would notice.
-    //
-    // The sweep is a blanket rule rather than "tasks that run vitest or tsc",
-    // and that is deliberate. Classifying by COMMAND TEXT was the first cut and
-    // it was dead on arrival: a command is always a quoted literal, so a pattern
-    // anchored on whitespace-or-start before `tsc` matched neither `typecheck`
-    // nor `typecheck:test`, and an injected uncached `tsc` task went unflagged.
-    // Every task in this file either produces a verdict read as evidence or
-    // regenerates an artifact whose freshness is the point, so there is nothing
-    // left for a classifier to be wrong about.
+    // Blanket rule on purpose: classifying by command text misses quoted `tsc` commands, and no
+    // task here should cache.
     const offenders = [...taskBlocks(source())]
       .filter(([, block]) => !declaresCacheFalse(block))
       .map(([name]) => name);

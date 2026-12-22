@@ -1,35 +1,7 @@
 /**
- * Measured Cloud Control update-path table: the single, hand-maintained input of
- * `gen-cc-update-measurements.ts` (go-to-k/cdkd#6676).
- *
- * Cloud Control applies an update patch on top of its READ MODEL, and some
- * services' update APIs refuse a read-model value of a key the patch never
- * touched (DataSync `Schedule: {}`, ELBv2 `Values` + `PathPatternConfig`).
- * cdkd fixes such a type with a per-type helper (`CcUpdateFix`); this table
- * records which Cloud Control-routed types were measured and how.
- *
- * A type whose registry schema leaves nothing but Tags to update needs no row:
- * `cc-update-population.ts` derives that verdict (go-to-k/cdkd#8241). Any
- * other type needs a measurement unless the probe cannot reach the type: a
- * separate service subscription (#8286), or a type the probe region does not
- * offer yet (#8318). A measurement requires a real update of
- * ONE property served by the service's main update call, plus a
- * `drift --revert`, against real AWS. A `clean` row proves only that the probed
- * property's API accepted the read model — one probe cannot prove a type clean
- * (go-to-k/cdkd#6676 10:08Z calibration), so a type whose other update APIs
- * differ may still refuse.
- *
- * Results:
- *   - clean               — the probed update and the revert both succeeded.
- *   - refuses             — an update was refused over a read-model value; MUST
- *                           carry exactly one of `fix` (a registered helper) or
- *                           `exemption` (why none is needed).
- *   - no-mutable-property — nothing but Tags is updatable, or the schema has no
- *                           update handler (every change replaces), so nothing
- *                           to probe.
- *   - not-measured        — recorded but not yet probed.
- *   - excluded            — outside the measurement scope. The note names
- *                           the unavailable prerequisite. No probe is pending.
+ * To measure: update ONE property the main update call serves, then `drift --revert`; `clean` proves
+ * only that property. A `refuses` row carries exactly one of
+ * `fix` or `exemption`.
  */
 export type CcUpdateFix =
   | 'cc-read-back-empty-keys'
@@ -42,7 +14,6 @@ export type CcUpdateFix =
   | 'elbv2-listener-rule-patch'
   | 'rds-option-group-patch';
 
-/** Fix -> its module under `src/provisioning/`. */
 export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
   'cc-read-back-empty-keys': 'cc-read-back-empty-keys.ts',
   'cc-read-back-default-paths': 'cc-read-back-default-paths.ts',
@@ -57,22 +28,17 @@ export const CC_UPDATE_FIX_MODULES: Readonly<Record<CcUpdateFix, string>> = {
 
 export interface CcUpdateMeasurement {
   readonly type: string;
-  /** The property changed and the API that served it. */
   readonly probe: string;
   readonly result: 'clean' | 'refuses' | 'no-mutable-property' | 'not-measured' | 'excluded';
   readonly fix?: CcUpdateFix;
-  /** For a clean control probe, the refusing type that needs the shared fix. */
+  /** Set on a clean control probe: the refusing type that needs the shared fix. */
   readonly sharesFixWith?: string;
-  /** Why a `refuses` row needs no helper. */
   readonly exemption?: string;
   /**
-   * A `no-mutable-property` row whose schema has no update handler, so a
-   * property the schema leaves mutable still replaces (go-to-k/cdkd#8241: the
-   * registry captures hold no handlers, so the check cannot read this; it
-   * silences the schema cross-check, so a reviewer confirms the claim).
+   * `noUpdateHandler` silences the schema cross-check, so a reviewer must confirm the type has no
+   * update handler.
    */
   readonly noUpdateHandler?: true;
-  /** The issue the measurement or fix belongs to. */
   readonly issue: number;
   /** YYYY-MM-DD, empty when no measurement was possible. */
   readonly measured: string;
@@ -2211,10 +2177,6 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-12-06',
   },
   {
-    // PR #8389: LoggingConfiguration (added by the 2026-12-16 schema refresh)
-    // made the type mutable beyond Tags. A cc-api record (--recreate-via-cc-api,
-    // then --pin-cc-api) took a TargetPrefix change and a drift --revert of an
-    // out-of-band PutVectorBucketLogging.
     type: 'AWS::S3Vectors::VectorBucket',
     probe: 'LoggingConfiguration.TargetPrefix (PutVectorBucketLogging): drift --revert',
     result: 'clean',
@@ -2647,19 +2609,9 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
 ];
 
 /**
- * Population types (`cc-update-population.ts`) whose measurement was
- * attempted and blocked, each with the reason (go-to-k/cdkd#7213); the
- * never-attempted rest waits in `scripts/cc-update-unmeasured-baseline.txt`
- * (go-to-k/cdkd#8241). Frozen and SHRINK-ONLY: `--check` fails on an entry
- * that has a row, a schema-derived `no-mutable-property` verdict or left the
- * population, and when the length differs from
- * {@link CC_UPDATE_NOT_YET_MEASURED_CEILING}. Measure a type and move it to
- * the table, lowering the ceiling with it. Raising the ceiling is a visible
- * diff the code cannot refuse (there is no baseline to compare with), so a
- * reviewer refuses it: a type a newer `aws-cdk-lib` adds to the population is
+ * Shrink-only: reviewers refuse a raised ceiling; a type added by an `aws-cdk-lib` bump is
  * measured before the bump merges.
  */
 export const CC_UPDATE_NOT_YET_MEASURED: readonly string[] = [];
 
-/** The length {@link CC_UPDATE_NOT_YET_MEASURED} must have; it only goes down (review-enforced). */
 export const CC_UPDATE_NOT_YET_MEASURED_CEILING = 0;

@@ -3,7 +3,7 @@ import { Construct } from 'constructs';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as rds from 'aws-cdk-lib/aws-rds';
 
-/** The instance's fixed name, which verify.sh reads and sweeps by. */
+/** Fixed name that verify.sh reads and sweeps by; keep them in sync. */
 export const INSTANCE_ID = 'cdkd-rds-volumes-integ';
 
 type Volume = rds.CfnDBInstance.AdditionalStorageVolumeProperty;
@@ -14,14 +14,6 @@ const gp3 = (volumeName: string, allocatedStorage: string): Volume => ({
   allocatedStorage,
 });
 
-/**
- * Per `CDKD_TEST_VOLUMES` phase, the declared volumes (the CloudFormation A/B
- * on go-to-k/cdkd#5640 used these same steps):
- *   - unset / `initial`: rdsdbdata2 and rdsdbdata3, 20 GiB each;
- *   - `grown`: rdsdbdata2 grown to 25 GiB, rdsdbdata3 unchanged, rdsdbdata4 added;
- *   - `removed`: rdsdbdata3 dropped from the list;
- *   - `none`: the property removed.
- */
 const VOLUMES: Record<string, Volume[] | undefined> = {
   initial: [gp3('rdsdbdata2', '20'), gp3('rdsdbdata3', '20')],
   grown: [gp3('rdsdbdata2', '25'), gp3('rdsdbdata3', '20'), gp3('rdsdbdata4', '20')],
@@ -30,18 +22,9 @@ const VOLUMES: Record<string, Volume[] | undefined> = {
 };
 
 /**
- * go-to-k/cdkd#5640: `AdditionalStorageVolumes` on the SDK route for a
- * standalone DB instance.
- *
+ * SQL Server SE on db.m6i.large is the smallest that takes extra volumes. L1 on purpose: an
+ * SDK-unwired L2 default routes to Cloud Control.
  * covers: AWS::RDS::DBInstance
- *
- * SQL Server Standard Edition (license-included, db.m6i.large, gp3 20 GiB):
- * measured in us-east-1 on 2026-11-11, SQL Server Express offers additional
- * storage volumes on no class, and Oracle SE2 only on 4xlarge+ BYOL classes,
- * so this is the smallest engine and class that takes them.
- *
- * L1 (`CfnDBInstance`), so the template carries exactly these properties: an
- * L2 default still unwired would route the instance to Cloud Control.
  */
 export class RdsDbInstanceAdditionalStorageVolumesStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -80,18 +63,15 @@ export class RdsDbInstanceAdditionalStorageVolumesStack extends cdk.Stack {
       storageType: 'gp3',
       allocatedStorage: '20',
       masterUsername: 'cdkdadmin',
-      // No password literal: RDS manages the secret and deletes it with the
-      // instance.
       manageMasterUserPassword: true,
       dbSubnetGroupName: subnetGroup.subnetGroupName,
       vpcSecurityGroups: [securityGroup.securityGroupId],
       publiclyAccessible: false,
-      // No automated backups: none to take at create, none to delete after.
       backupRetentionPeriod: 0,
       ...(volumes !== undefined && { additionalStorageVolumes: volumes }),
     });
-    // The L1's absent DeletionPolicy is Snapshot, which would leave a final
-    // snapshot behind every run.
+    // An L1 with no DeletionPolicy defaults to Snapshot, which would leave a final snapshot every
+    // run.
     instance.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
   }
 }

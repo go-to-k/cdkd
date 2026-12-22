@@ -1,41 +1,4 @@
-/**
- * Measure, for every registry type, which undeclared properties and which
- * missing nested `required` members CloudFormation refuses (go-to-k/cdkd#8099),
- * and write:
- *
- * - `tests/fixtures/cfn-undeclared-measured.json`: per type, whether an
- *   undeclared TOP-level key was refused, and which CLOSED nested object paths
- *   refused an undeclared member (`undeclared-properties.ts`,
- *   `nested-undeclared-properties.ts`);
- * - `tests/fixtures/cfn-nested-required-measured.json`: per nested path with a
- *   `required` list, the members CloudFormation named as missing when the
- *   object was declared without them (`nested-required.ts`).
- *
- * Method (#8082's, `scripts/measure-top-level-required.ts`): CREATE change sets
- * that are never executed, so nothing is created; the only AWS object is one
- * stack shell per worker in `REVIEW_IN_PROGRESS`, deleted at the end. Early
- * validation reports each violation as a `VALIDATION_ERROR` event with its
- * JSON pointer (`ValidationPath`): `Unsupported property [X]` for an
- * undeclared member, `Required property [X] not found` for a missing one.
- *
- * Each change set holds ONE type (measured 2026-12-11: a type CloudFormation
- * does not validate early turns validation off for the whole template). The
- * type's template declares {@link PROBE_KEY} at the top level and, at each
- * measured nested path ("site"), an object with none of its required members
- * and, when the object is closed, {@link PROBE_KEY}. A change set reports at
- * most 50 validation errors, so a type's sites are split over several change
- * sets ({@link planChunks}), each predicting at most {@link CHUNK_BUDGET}
- * errors, and no site in a change set sits under another one (that would
- * declare a required member of the outer one). A change set that still
- * reports 50 is recorded `truncated`; what it did not name is not refused.
- *
- * Usage (network + AWS credentials, us-east-1, NOT part of gen:all-matrices):
- *   AWS_REGION=us-east-1 node --experimental-strip-types scripts/measure-undeclared-and-nested-required.ts
- * Completed types are appended to `<output>.partial.jsonl`, so an interrupted
- * run resumes. `MEASURE_TYPES=<type>,<type>` measures only those and prints
- * the rows without writing anything. Then `vp run gen:top-level-required && vp run gen:nested-required
- * && vp run gen:closed-object-members`.
- */
+/** One type per change set: a type without early validation turns it off for the whole template. */
 import {
   CloudFormationClient,
   CreateChangeSetCommand,
@@ -58,24 +21,15 @@ export const NESTED_REQUIRED_MEASURED_PATH = fixture('cfn-nested-required-measur
 const PARTIAL = fixture('cfn-undeclared-and-nested-required.partial.jsonl');
 const REGION = 'us-east-1';
 const BUNDLE_URL = `https://schema.cloudformation.${REGION}.amazonaws.com/CloudformationSchema.zip`;
-/** Parallel workers, each with its own stack shell. */
 const WORKERS = 6;
-/** A key no registry schema declares. */
 export const PROBE_KEY = 'CdkdUndeclaredProbe';
-/** Predicted validation errors per change set; CloudFormation stops at 50. */
 export const CHUNK_BUDGET = 40;
 const CFN_ERROR_CAP = 50;
 const REQUIRED_MESSAGE = /^Required property \[([^\]]+)\] not found$/;
 const UNSUPPORTED_MESSAGE = /^Unsupported property \[([^\]]+)\]$/;
-/**
- * The resource handler schema's early validation lists every violation in one
- * event: `Resource failed early property validation due to: [#/A/0: required
- * key [X] not found, #: extraneous key [Y] is not permitted, ...]`.
- */
 const AGGREGATED_MESSAGE = /^Resource failed early property validation due to: \[(.*)\]$/s;
 const AGGREGATED_ITEM =
   /^(#[^:\s]*): (?:required key \[([^\]]+)\] not found|extraneous key \[([^\]]+)\] is not permitted)$/;
-/** A JSON pointer below `Properties` as a dotted, array-transparent path. */
 const toPath = (pointer: string): string =>
   pointer
     .split('/')
@@ -84,17 +38,12 @@ const toPath = (pointer: string): string =>
 
 type SchemaNode = Record<string, unknown>;
 
-/** What one type's change sets measure. */
 export interface TypeSites {
-  /** Nested path -> the members its object requires. */
   readonly required: Readonly<Record<string, readonly string[]>>;
-  /** Closed nested object paths. */
   readonly closed: ReadonlySet<string>;
-  /** The type's top-level required list (predicted errors only). */
   readonly topRequired: readonly string[];
 }
 
-/** One change set: the sites it measures. */
 export type Chunk = readonly string[];
 
 const isNode = (v: unknown): v is SchemaNode => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -104,17 +53,13 @@ const prefixes = (path: string): string[] => {
   return segs.slice(0, -1).map((_, i) => segs.slice(0, i + 1).join('.'));
 };
 
-/** Errors a site predicts: its required members, plus the probe on a closed object. */
 function siteErrors(sites: TypeSites, site: string): number {
   return (sites.required[site]?.length ?? 0) + (sites.closed.has(site) ? 1 : 0);
 }
 
 /**
- * Split a type's sites over change sets: first fit, each change set predicting
- * at most {@link CHUNK_BUDGET} errors (the top-level probe and required list,
- * every site's own, and every enclosing object's required list, counted
- * whole), and no site under another site of the same change set. A site
- * predicting more than the budget alone gets a change set of its own.
+ * No site may sit under another in one change set: that would declare a required member of the
+ * outer one.
  */
 export function planChunks(sites: TypeSites): Chunk[] {
   const all = [...new Set([...Object.keys(sites.required), ...sites.closed])].sort();
@@ -144,7 +89,6 @@ export function planChunks(sites: TypeSites): Chunk[] {
   return chunks.length > 0 ? chunks.map((c) => c.sites) : [[]];
 }
 
-/** Follow `$ref`s to the definition a node names. */
 function deref(schema: SchemaNode, node: unknown, depth = 0): SchemaNode | undefined {
   if (!isNode(node) || depth > 32) return undefined;
   const ref = node['$ref'];
@@ -164,7 +108,6 @@ function isArrayNode(node: SchemaNode): boolean {
   return type === undefined && isNode(node['items']);
 }
 
-/** The schema node of member `name` of `node`, looking through combinator arms. */
 function memberOf(schema: SchemaNode, node: SchemaNode, name: string, depth = 0): unknown {
   if (depth > 8) return undefined;
   const props = node['properties'];
@@ -181,10 +124,6 @@ function memberOf(schema: SchemaNode, node: SchemaNode, name: string, depth = 0)
   return undefined;
 }
 
-/**
- * Per path prefix of `path`, how many arrays wrap the object there (`0` for a
- * plain object), or `undefined` when the schema does not reach the path.
- */
 export function arrayDepths(schema: SchemaNode, path: string): number[] | undefined {
   const depths: number[] = [];
   let node: SchemaNode | undefined = schema;
@@ -205,12 +144,6 @@ export function arrayDepths(schema: SchemaNode, path: string): number[] | undefi
   return depths;
 }
 
-/**
- * The `Properties` of one change set: {@link PROBE_KEY} at the top level,
- * each site an object with no member but the probe (closed sites only), the
- * enclosing objects holding nothing but the path to it. A site the schema does
- * not reach is left out and returned in `unbuilt` (unmeasured).
- */
 export function buildProperties(
   schema: SchemaNode,
   sites: TypeSites,
@@ -240,7 +173,6 @@ export function buildProperties(
   return { properties: root, unbuilt };
 }
 
-/** One change set's refusals, keyed by dotted array-transparent path (`''` = top level). */
 export interface Refusals {
   readonly unsupported: Map<string, Set<string>>;
   readonly required: Map<string, Set<string>>;
@@ -248,7 +180,6 @@ export interface Refusals {
   readonly count: number;
 }
 
-/** Fold a change set's `VALIDATION_ERROR` events for logical id `R`. */
 export function foldEvents(events: readonly OperationEvent[]): Refusals {
   const unsupported = new Map<string, Set<string>>();
   const required = new Map<string, Set<string>>();
@@ -263,7 +194,6 @@ export function foldEvents(events: readonly OperationEvent[]): Refusals {
     const reason = e.ValidationStatusReason ?? '';
     const pointer = e.ValidationPath ?? '';
     const prefix = '/Resources/R/Properties';
-    // A WARN-mode event does not fail the change set: no refusal.
     if (e.ValidationFailureMode === 'WARN') {
       other.add(`WARN ${e.ValidationName ?? '?'}: ${reason}`);
       continue;
@@ -274,7 +204,6 @@ export function foldEvents(events: readonly OperationEvent[]): Refusals {
     }
     const aggregated = AGGREGATED_MESSAGE.exec(reason);
     if (aggregated) {
-      // One event listing every violation as `#/<pointer>: <message>`.
       for (const item of aggregated[1]!.split(/, (?=#)/)) {
         const m = AGGREGATED_ITEM.exec(item);
         if (!m) {
@@ -294,7 +223,7 @@ export function foldEvents(events: readonly OperationEvent[]): Refusals {
     const unsupportedMatch = UNSUPPORTED_MESSAGE.exec(reason);
     const requiredMatch = REQUIRED_MESSAGE.exec(reason);
     if (unsupportedMatch) {
-      // The pointer names the object, or the member itself.
+      // The pointer names either the object or the member itself.
       if (segs[segs.length - 1] === unsupportedMatch[1]) segs.pop();
       add(unsupported, segs.join('.'), unsupportedMatch[1]!);
     } else if (requiredMatch) {
@@ -306,28 +235,17 @@ export function foldEvents(events: readonly OperationEvent[]): Refusals {
   return { unsupported, required, other, count };
 }
 
-/** One type's undeclared-property measurement. */
 export type UndeclaredMeasurement =
   | {
-      /** The top-level probe was refused. */
       readonly refused: boolean;
-      /** Closed nested object paths, split by whether the probe member was refused. */
       readonly nested?: { readonly refused: readonly string[]; readonly accepted: readonly string[] };
-      /**
-       * The first change set raised no validation event although it held an
-       * object to refuse: the rest were not sent, and are recorded unrefused.
-       */
       readonly notValidated?: true;
-      /** A change set reported CloudFormation's 50-error cap. */
       readonly truncated?: true;
-      /** Sites the schema walk could not build a template for (unmeasured). */
       readonly unbuilt?: readonly string[];
-      /** Any other validation message (reviewed in the population test). */
       readonly other?: readonly string[];
     }
   | { readonly unrecognized: true };
 
-/** One type's nested-required measurement. */
 export type NestedRequiredMeasurement =
   | {
       readonly paths: Readonly<
@@ -337,7 +255,6 @@ export type NestedRequiredMeasurement =
   | { readonly unrecognized: true }
   | { readonly unmodelled: true };
 
-/** Fold one type's change-set results into its two measurement rows. */
 export function measurementsOf(
   sites: TypeSites,
   results: ReadonlyArray<{ chunk: Chunk; refusals: Refusals; unbuilt: readonly string[] }>,
@@ -383,7 +300,6 @@ export function measurementsOf(
   };
 }
 
-/** One measurement file per line per type, so a re-measurement diffs per type. */
 export function serializeMeasurements(header: Record<string, unknown>, types: Record<string, unknown>): string {
   const lines = ['{'];
   for (const [k, v] of Object.entries(header)) lines.push(`  ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
@@ -399,9 +315,8 @@ export function serializeMeasurements(header: Record<string, unknown>, types: Re
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
- * `cfn.send` retried on a throttle or a dropped connection until it passes:
- * the account is shared with parallel runs, and neither is a result. The SDK's own retry
- * quota is shared by every worker and runs dry under a burst.
+ * Retries itself because the SDK's retry quota is shared by all workers and runs dry under a
+ * burst.
  */
 export async function send<T = unknown>(cfn: CloudFormationClient, command: object): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -410,7 +325,6 @@ export async function send<T = unknown>(cfn: CloudFormationClient, command: obje
     } catch (err) {
       const e = err as { name?: string; message?: string };
       const throttled = e.name === 'Throttling' || e.name === 'ThrottlingException' || /Rate exceeded/.test(e.message ?? '');
-      // A dropped connection (`socket hang up`, ECONNRESET) is no answer either.
       const transient = /socket hang up|ECONNRESET|ETIMEDOUT|EPIPE|TimeoutError/.test(`${e.name ?? ''} ${e.message ?? ''}`);
       if (!(throttled || transient) || attempt >= 30) throw err;
       await sleep(Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)) * (0.5 + Math.random()));
@@ -418,7 +332,6 @@ export async function send<T = unknown>(cfn: CloudFormationClient, command: obje
   }
 }
 
-/** Wait until a change set has left CREATE_PENDING / CREATE_IN_PROGRESS (or is gone), at most 5 minutes. */
 async function settledChangeSet(cfn: CloudFormationClient, stackName: string, name: string): Promise<void> {
   const deadline = Date.now() + 5 * 60_000;
   for (;;) {
@@ -440,7 +353,6 @@ async function settledChangeSet(cfn: CloudFormationClient, stackName: string, na
   }
 }
 
-/** Delete a change set; one a retried call already deleted is gone, as wanted. */
 async function deleteChangeSet(cfn: CloudFormationClient, stackName: string, name: string): Promise<void> {
   try {
     await send(cfn, new DeleteChangeSetCommand({ StackName: stackName, ChangeSetName: name }));
@@ -449,7 +361,6 @@ async function deleteChangeSet(cfn: CloudFormationClient, stackName: string, nam
   }
 }
 
-/** One change set; `unrecognized` when the region does not know the type. */
 export async function runChangeSet(
   cfn: CloudFormationClient,
   stackName: string,
@@ -471,9 +382,8 @@ export async function runChangeSet(
   } catch (err) {
     if (/Unrecognized resource types/.test((err as Error).message)) return 'unrecognized';
     if ((err as Error).name !== 'AlreadyExistsException') throw err;
-    // The name is taken: by this call's own retry after a dropped connection,
-    // or by an older run's change set left under a reused MEASURE_TAG, whose
-    // events would be another type's. Replace it either way.
+    // Name taken by our own retry or a stale MEASURE_TAG run (possibly another type's events):
+    // replace it.
     await settledChangeSet(cfn, stackName, name);
     await deleteChangeSet(cfn, stackName, name);
     await send(
@@ -550,11 +460,8 @@ async function main(): Promise<void> {
   }
   const cfn = new CloudFormationClient({ region: REGION, maxAttempts: 12 });
   const tag = process.env['MEASURE_TAG'] ?? String(Date.now());
-  // MEASURE_TYPES=a,b: measure only those, print the rows, write nothing.
   const only = process.env['MEASURE_TYPES']?.split(',').filter(Boolean);
   const types = only ?? population.filter((t) => undeclared[t] === undefined);
-  // One job per CHANGE SET, so a type with hundreds (QuickSight) spreads over
-  // every worker; a type's row is written once its last change set returns.
   interface TypeState {
     readonly sites: TypeSites;
     readonly results: Array<{ chunk: Chunk; refusals: Refusals; unbuilt: string[] }>;
@@ -563,7 +470,6 @@ async function main(): Promise<void> {
     left: number;
     unrecognized: boolean;
     notValidated: boolean;
-    /** A stop left change sets of this type unsent: never written as measured. */
     incomplete: boolean;
   }
   const state = new Map<string, TypeState>();
@@ -582,7 +488,7 @@ async function main(): Promise<void> {
   let done = 0;
   let stopped = false;
   const stop = (): void => {
-    stopped = true; // workers finish their change set, then delete their shells
+    stopped = true; // Let workers finish their change set, then delete their stack shells.
     queue.length = 0;
   };
   process.once('SIGINT', stop);
@@ -620,11 +526,8 @@ async function main(): Promise<void> {
             const refusals = foldEvents(events);
             st.results.push({ chunk: job.chunk, refusals, unbuilt });
             if (job.chunk === st.first) {
-              // A type's first change set named nothing at all although it held
-              // a nested object with something to refuse: its other change sets
-              // are not sent (Lex Bot, 133 change sets), and their objects are
-              // recorded unrefused. That fails open: a type whose first change
-              // set happens to name nothing is left unchecked, never refused.
+              // Skipping the rest records them unrefused, which fails open: the type is left
+              // unchecked, never wrongly refused.
               const built = job.chunk.filter((site) => !unbuilt.includes(site));
               if (refusals.count === 0 && built.some((site) => siteErrors(st.sites, site) > 0)) {
                 st.notValidated = true;

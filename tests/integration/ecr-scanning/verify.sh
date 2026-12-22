@@ -1,74 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd ECR ImageScanningConfiguration casing integ.
-#
-# Regression coverage for the bug where the ECR CFn property
-# `ImageScanningConfiguration: { ScanOnPush: true }` (PascalCase) was forwarded
-# to the AWS SDK verbatim (cast `as ImageScanningConfiguration`), but the SDK
-# input is camelCase (`{ scanOnPush }`) — so the unknown `ScanOnPush` key was
-# ignored and scanOnPush silently reset to false. `imageScanOnPush: true` never
-# reached AWS. (Same casing trap silently dropped a KMS repo's KmsKey.)
-#
-# ALSO covers issue #981: ECRProvider.update() applied Tags changes with
-# TagResourceCommand only (additive), so a tag removed from the template
-# survived on AWS. The fix untags removed keys via UntagResourceCommand.
-#
-# ALSO covers issue #1392: ImageTagMutabilityExclusionFilters was declared in
-# handledProperties but sent on NO API call — omitted from CreateRepository and
-# from update's PutImageTagMutability — so the exclusions silently vanished
-# while the property-coverage pre-flight passed on the false handled claim. The
-# member names diverge as well (CFn ImageTagMutabilityExclusionFilterType /
-# ...Value vs SDK filterType / filter). The update gate also fired on
-# ImageTagMutability alone, so a filters-ONLY edit never reached AWS.
-#
-# Phases:
-#   1. Deploy with imageScanOnPush=true + Tags env=dev, team=platform +
-#      IMMUTABLE_WITH_EXCLUSION with one exclusion filter (dev-*). Assert AWS
-#      reports scanOnPush=true, both tags, and the filter.
-#   2. Re-deploy (CDKD_TEST_UPDATE=true) with imageScanOnPush=false, env changed
-#      to prod, team REMOVED, and the exclusion filters changed to two DIFFERENT
-#      patterns with imageTagMutability UNCHANGED. Assert scanOnPush=false,
-#      env=prod, team untagged, exactly one user tag remains, and the new
-#      filters reached AWS (the filters-only update path).
-#   3. Issue #6631, the repository policy's drift arm (both phases declare one
-#      `CdkdIntegPull` statement):
-#      3a. the post-write capture recorded `RepositoryPolicyText` in the
-#          repository's observedProperties, and no `EmptyOnDelete`;
-#      3b. `cdkd drift` reports neither key on the untouched repository;
-#      3c. an action added to the policy out of band reports under
-#          `RepositoryPolicyText`;
-#      3d. `cdkd drift --revert` restores the declared actions in place (the
-#          state physicalId and the AWS ARN + createdAt unchanged, and the
-#          revert output names no replacement), and drift no longer reports
-#          the key;
-#      3e. with the repository's observedProperties stripped (the template-only
-#          baseline), drift reports neither key;
-#      3f. the policy deleted out of band reports under `RepositoryPolicyText`
-#          on that baseline.
-#   2k. go-to-k/cdkd#7538, on the second repository (KeepRepo): Phase 2 removes
-#      its ImageScanningConfiguration, ImageTagMutability and exclusion filters
-#      beside a tag change. CloudFormation keeps all three (measured A/B), so
-#      scanOnPush must stay true and the mode IMMUTABLE_WITH_EXCLUSION with its
-#      `keep-*` filter; the tag change proves the update ran.
-#   2r. Declare scanOnPush false and MUTABLE on KeepRepo beside a queue SQS
-#      refuses (created after the repository), so the deploy fails and rolls
-#      back; the rollback must put back scanOnPush true and the exclusion mode
-#      plus filter from the restored record's observed snapshot.
-#   4. Destroy + assert the repo is gone and the cdkd state file is removed.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -89,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
 . ../revert-identity.sh
@@ -99,9 +31,6 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 REPO="cdkdecrscanningexample-repo"
 KEEP_REPO="cdkdecrscanningexample-keep"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
@@ -143,29 +72,19 @@ tag_mutability() { # usage: tag_mutability [repository name, default REPO]
     --query 'repositories[0].imageTagMutability' --output text
 }
 
-# The exclusion filter PATTERNS, sorted and space-joined. AWS does not preserve
-# the submitted order of list-valued members on readback, so both sides of the
-# comparison are sorted (the null-list coalesce keeps an empty list from
-# aborting the script under set -e).
+# AWS does not preserve list order on readback, so sort before comparing.
 exclusion_filter_patterns() { # usage: exclusion_filter_patterns [repository name, default REPO]
   aws ecr describe-repositories --repository-names "${1:-${REPO}}" --region "${REGION}" \
     --query "join(' ', sort(repositories[0].imageTagMutabilityExclusionFilters[].filter || \`[]\`))" \
     --output text
 }
 
-# The filter types, sorted and space-joined (one entry per filter, no dedupe) —
-# proves the diverging member name (CFn ImageTagMutabilityExclusionFilterType ->
-# SDK filterType) reached AWS rather than arriving as an empty object.
 exclusion_filter_types() {
   aws ecr describe-repositories --repository-names "${REPO}" --region "${REGION}" \
     --query "join(' ', sort(repositories[0].imageTagMutabilityExclusionFilters[].filterType || \`[]\`))" \
     --output text
 }
 
-# Read a single tag's value via list-tags-for-resource. Emits the value or
-# 'NONE' when the key is absent (JMESPath `[?Key==...] | [0].Value` -> null ->
-# printed as literal "None" by --output text; we normalize to NONE for the
-# comparison).
 repo_arn() { # usage: repo_arn [repository name, default REPO]
   aws ecr describe-repositories --repository-names "${1:-${REPO}}" --region "${REGION}" \
     --query 'repositories[0].repositoryArn' --output text
@@ -175,16 +94,11 @@ tag_value() { # usage: tag_value <key> [repository name, default REPO]
   aws ecr list-tags-for-resource --resource-arn "$(repo_arn "${2:-${REPO}}")" --region "${REGION}" \
     --query "tags[?Key=='${key}'] | [0].Value" --output text
 }
-# Count of user tags (excludes AWS-managed aws:* tags, which ECR does not add
-# for a cdkd deploy). Guard the JMESPath length() against a null tags field so
-# an empty list does not abort the script under set -e.
 user_tag_count() {
   aws ecr list-tags-for-resource --resource-arn "$(repo_arn)" --region "${REGION}" \
     --query "length(tags[?!starts_with(Key, 'aws:')] || \`[]\`)" --output text
 }
 
-# The sorted, space-joined actions of the `CdkdIntegPull` statement in the
-# repository's live policy.
 policy_actions() {
   aws ecr get-repository-policy --repository-name "${REPO}" --region "${REGION}" \
     --query policyText --output text |
@@ -192,8 +106,6 @@ policy_actions() {
       | .Action | if type == "array" then .[] else . end] | sort | join(" ")'
 }
 
-# The repository's logical id, read from the state record (the one ECR
-# repository named REPO; KeepRepo is the other).
 repo_logical_id() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
     jq -r --arg repo "${REPO}" '[.resources | to_entries[]
@@ -201,8 +113,6 @@ repo_logical_id() {
       | if length == 1 then .[0] else error("expected one repository record, got \(length)") end'
 }
 
-# The repository's identity in cdkd state (physicalId) and on AWS (ARN plus
-# creation time, which a delete + re-create under the same name changes).
 state_physical_id() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r --arg lid "${REPO_LID}" '.resources[$lid].physicalId // empty'
 }
@@ -211,14 +121,12 @@ aws_repo_identity() {
     --query 'repositories[0].[repositoryArn, createdAt]' --output text
 }
 
-# True for "<ecr repository ARN><TAB><non-empty, non-None createdAt>".
 valid_identity() {
   local arn="${1%%$'\t'*}" created="${1#*$'\t'}"
   [[ "${arn}" == arn:aws*:ecr:*:repository/"${REPO}" ]] && [ "${created}" != "$1" ] &&
     [ -n "${created}" ] && [ "${created}" != "None" ]
 }
 
-# `cdkd drift --json` into a file; echoes the exit code.
 run_drift() { # usage: run_drift <json file>
   local rc
   set +e
@@ -229,14 +137,11 @@ run_drift() { # usage: run_drift <json file>
   echo "${rc}"
 }
 
-# The repository's drifted paths in a `drift --json` file, one per line.
 repo_drift_paths() { # usage: repo_drift_paths <json file>
   jq -r --arg lid "${REPO_LID}" \
     '[.[] | .drifted[]? | select(.logicalId == $lid) | .changes[]? | .path] | unique | .[]' "$1"
 }
 
-# FAIL unless drift exited 0 or 1 with a non-empty JSON array listing the
-# repository once under clean / drifted, never notCompared; prints the repository's drifted paths.
 read_repo_paths() { # usage: read_repo_paths <label> <json file> <rc>
   local paths
   if [ "$3" != "0" ] && [ "$3" != "1" ]; then
@@ -264,8 +169,6 @@ read_repo_paths() { # usage: read_repo_paths <label> <json file> <rc>
   printf '%s' "${paths}"
 }
 
-# FAIL when a path under RepositoryPolicyText or EmptyOnDelete is among the
-# repository's drifted paths. Other paths are this issue's out of scope: NOTE.
 assert_no_policy_keys() { # usage: assert_no_policy_keys <label> <paths>
   local hits others
   hits="$(grep -E '^(RepositoryPolicyText|EmptyOnDelete)(\.|$)' <<<"$2" || true)"
@@ -279,7 +182,6 @@ assert_no_policy_keys() { # usage: assert_no_policy_keys <label> <paths>
   fi
 }
 
-# FAIL unless a path under RepositoryPolicyText is reported, with exit 1.
 assert_policy_reported() { # usage: assert_policy_reported <label> <json file> <rc>
   local paths
   paths="$(read_repo_paths "$1" "$2" "$3")"
@@ -294,7 +196,6 @@ assert_policy_reported() { # usage: assert_policy_reported <label> <json file> <
   fi
 }
 
-# --- Phase 1: deploy with scanOnPush=true -----------------------------
 echo "==> Phase 1: deploy ECR repo with imageScanOnPush=true"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -304,7 +205,6 @@ echo "    scanOnPush (Phase 1): ${SOP1}"
 [ "${SOP1}" = "True" ] || { echo "FAIL: expected scanOnPush=true to reach AWS, got '${SOP1}'" >&2; exit 1; }
 echo "    scanOnPush=true reached AWS"
 
-# EncryptionConfiguration KMS path (the KmsKey was silently dropped pre-fix).
 ENC1="$(aws ecr describe-repositories --repository-names "${REPO}" --region "${REGION}" \
   --query 'repositories[0].encryptionConfiguration.encryptionType' --output text)"
 echo "    encryptionType (Phase 1): ${ENC1}"
@@ -317,7 +217,6 @@ case "${KMSKEY1}" in
 esac
 echo "    encryptionType=KMS + kmsKey reached AWS"
 
-# Tags on create: env=dev, team=platform.
 ENVTAG1="$(tag_value env)"
 TEAMTAG1="$(tag_value team)"
 echo "    tags (Phase 1): env=${ENVTAG1} team=${TEAMTAG1}"
@@ -325,8 +224,6 @@ echo "    tags (Phase 1): env=${ENVTAG1} team=${TEAMTAG1}"
 [ "${TEAMTAG1}" = "platform" ] || { echo "FAIL: expected team=platform on create, got '${TEAMTAG1}'" >&2; exit 1; }
 echo "    both tags reached AWS on create"
 
-# ImageTagMutabilityExclusionFilters on create (issue #1392). Pre-fix the
-# property never reached CreateRepository at all.
 MUT1="$(tag_mutability)"
 FILTERS1="$(exclusion_filter_patterns)"
 FTYPES1="$(exclusion_filter_types)"
@@ -336,7 +233,6 @@ echo "    mutability (Phase 1): ${MUT1} filters=[${FILTERS1}] types=[${FTYPES1}]
 [ "${FTYPES1}" = "WILDCARD" ] || { echo "FAIL: expected filterType WILDCARD on create, got '${FTYPES1}'" >&2; exit 1; }
 echo "    exclusion filters reached AWS on create"
 
-# KeepRepo baseline (go-to-k/cdkd#7538): the values Phase 2's removal must keep.
 KSOP1="$(scan_on_push "${KEEP_REPO}")"
 KMUT1="$(tag_mutability "${KEEP_REPO}")"
 KFILT1="$(exclusion_filter_patterns "${KEEP_REPO}")"
@@ -345,7 +241,6 @@ echo "    KeepRepo (Phase 1): scanOnPush=${KSOP1} mutability=${KMUT1} filters=[$
 [ "${KSOP1}" = "True" ] && [ "${KMUT1}" = "IMMUTABLE_WITH_EXCLUSION" ] && [ "${KFILT1}" = "keep-*" ] && [ "${KTAG1}" = "v1" ] ||
   { echo "FAIL: KeepRepo Phase 1 premise: expected scanOnPush=True, IMMUTABLE_WITH_EXCLUSION, filters [keep-*], keep=v1" >&2; exit 1; }
 
-# --- Phase 2: UPDATE scanOnPush=false ---------------------------------
 echo "==> Phase 2: re-deploy with imageScanOnPush=false (UPDATE)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -355,8 +250,6 @@ echo "    scanOnPush (Phase 2): ${SOP2}"
 [ "${SOP2}" = "False" ] || { echo "FAIL: expected scanOnPush=false after update, got '${SOP2}'" >&2; exit 1; }
 echo "    scanOnPush=false reached AWS"
 
-# Tags after update: env changed dev->prod, team REMOVED. Pre-fix (issue #981)
-# update() called TagResourceCommand only, so `team` survived on AWS.
 ENVTAG2="$(tag_value env)"
 TEAMTAG2="$(tag_value team)"
 UTC2="$(user_tag_count)"
@@ -366,23 +259,15 @@ echo "    tags (Phase 2): env=${ENVTAG2} team=${TEAMTAG2} user_tag_count=${UTC2}
 [ "${UTC2}" = "1" ] || { echo "FAIL: expected exactly 1 user tag after update (env only), got '${UTC2}'" >&2; exit 1; }
 echo "    removed tag untagged + changed tag updated on AWS"
 
-# Filters-ONLY update (issue #1392): imageTagMutability is identical across
-# both phases, so pre-fix the PutImageTagMutability call never fired and the
-# Phase 1 filter survived on AWS.
 MUT2="$(tag_mutability)"
 FILTERS2="$(exclusion_filter_patterns)"
 FTYPES2="$(exclusion_filter_types)"
 echo "    mutability (Phase 2): ${MUT2} filters=[${FILTERS2}] types=[${FTYPES2}]"
 [ "${MUT2}" = "IMMUTABLE_WITH_EXCLUSION" ] || { echo "FAIL: expected imageTagMutability to stay IMMUTABLE_WITH_EXCLUSION, got '${MUT2}'" >&2; exit 1; }
 [ "${FILTERS2}" = "hotfix-* release-v*" ] || { echo "FAIL: expected the changed exclusion filters 'hotfix-* release-v*' after a filters-only update, got '${FILTERS2}'" >&2; exit 1; }
-# One entry per filter (no dedupe), so both mapped entries must carry the type.
 [ "${FTYPES2}" = "WILDCARD WILDCARD" ] || { echo "FAIL: expected both filters to carry filterType WILDCARD after update, got '${FTYPES2}'" >&2; exit 1; }
 echo "    filters-only update reached AWS"
 
-# --- Phase 2k: KeepRepo's removed properties are kept (go-to-k/cdkd#7538) --
-# CloudFormation keeps a removed ImageScanningConfiguration and
-# ImageTagMutability (measured A/B); pre-fix cdkd sent scanOnPush false and
-# MUTABLE. The tag change proves this same update ran.
 KTAG2="$(tag_value keep "${KEEP_REPO}")"
 [ "${KTAG2}" = "v2" ] || { echo "FAIL: Phase 2k premise: KeepRepo's companion tag change did not apply (keep=${KTAG2}), so the update never ran" >&2; exit 1; }
 assert_keep_repo_kept() { # usage: assert_keep_repo_kept <label>
@@ -398,9 +283,6 @@ assert_keep_repo_kept() { # usage: assert_keep_repo_kept <label>
 assert_keep_repo_kept "Phase 2k"
 echo "    removed scan / mutability / filters kept, as CloudFormation does"
 
-# --- Phase 2r: a rollback puts back the kept values (go-to-k/cdkd#7538) ----
-# The state record no longer names them, so only its observed snapshot says
-# what AWS held before this failing deploy.
 echo "==> Phase 2r: declare scanOnPush false + MUTABLE on KeepRepo beside a queue SQS refuses (expect a rollback)"
 DEPLOY_2R_LOG="${WORK_DIR}/deploy2r.log"
 if CDKD_TEST_UPDATE=true CDKD_TEST_KEEP_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -409,8 +291,6 @@ if CDKD_TEST_UPDATE=true CDKD_TEST_KEEP_ROLLBACK=true node "${LOCAL_DIST}" deplo
   tail -30 "${DEPLOY_2R_LOG}" >&2
   exit 1
 fi
-# The forward update and the rollback both wrote each setting (the provider's
-# debug lines), the deploy failed on the queue, and it rolled back.
 for needle in "Updated image scanning configuration for ${KEEP_REPO}" "Updated image tag mutability for ${KEEP_REPO}"; do
   N="$(grep -cF "${needle}" "${DEPLOY_2R_LOG}" || true)"
   [ "${N}" -ge 2 ] ||
@@ -426,7 +306,6 @@ fi
 assert_keep_repo_kept "Phase 2r"
 echo "    rolled back to scanOnPush=True, IMMUTABLE_WITH_EXCLUSION + keep-*"
 
-# --- Phase 3: the repository policy's drift arm (issue #6631) ----------
 DECLARED_ACTIONS="ecr:BatchGetImage ecr:GetDownloadUrlForLayer"
 ACTIONS0="$(policy_actions)"
 [ "${ACTIONS0}" = "${DECLARED_ACTIONS}" ] || { echo "FAIL: Phase 3 premise: the live CdkdIntegPull actions are [${ACTIONS0}], expected [${DECLARED_ACTIONS}]" >&2; exit 1; }
@@ -518,7 +397,6 @@ RC3F="$(run_drift "${WORK_DIR}/drift3f.json")"
 assert_policy_reported "Phase 3f" "${WORK_DIR}/drift3f.json" "${RC3F}"
 echo "    the deleted policy reported"
 
-# --- Phase 4: destroy --------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

@@ -1,36 +1,3 @@
-/**
- * Provider coverage audit (closes go-to-k/cdkd#390).
- *
- * Enumerates every public AWS CloudFormation resource type and partitions
- * them into three tiers based on how cdkd would provision the type today:
- *
- *   Tier 1 — SDK Provider registered in `src/provisioning/register-providers.ts`.
- *            Direct synchronous API calls; preferred path.
- *   Tier 2 — No SDK Provider, but `ProvisioningType` is `FULLY_MUTABLE` or
- *            `IMMUTABLE`. cdkd would route this through Cloud Control API
- *            today — deployable, but slower and shape-divergent on reads.
- *   Tier 3 — `ProvisioningType` is `NON_PROVISIONABLE`, or Cloud Control
- *            refuses every request for the type (`CC_REFUSES_EVERY_REQUEST`,
- *            measured). CC API cannot create / update / delete this type at
- *            all; a dedicated SDK Provider would be required for cdkd to
- *            support it.
- *
- * Outputs (atomic write via `.tmp` + rename):
- *   docs/_generated/provider-coverage.json — machine-readable cache.
- *   docs/_generated/provider-coverage.md   — human-readable review.
- *
- * Usage:
- *   node scripts/audit-provider-coverage.ts          # offline: print summary from cache
- *   node scripts/audit-provider-coverage.ts --regenerate  # call AWS; rewrite cache
- *
- * Regeneration walks ~1500 public CFn types via `cloudformation:ListTypes`,
- * then issues a `cloudformation:DescribeType` per non-Tier-1 type. AWS
- * throttles `DescribeType` aggressively; budget 10-30 minutes for a cold
- * run at 3 concurrent calls with exponential backoff on
- * `ThrottlingException`. Cached output is the source of truth for offline
- * consumers (the default mode).
- */
-
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,41 +9,22 @@ import {
   type Visibility,
 } from '@aws-sdk/client-cloudformation';
 import pLimit from 'p-limit';
-// NOTE: Node 24 native TS strip resolves imports literally — it does NOT
-// rewrite `.js` to `.ts` the way TypeScript's `rewriteRelativeImportExtensions`
-// does at emit time. Importing un-built `src/**` via `.js` would fail with
-// `ERR_MODULE_NOT_FOUND` because the script runs directly via `node
-// scripts/audit-provider-coverage.ts`, not through a bundler. Using `.ts`
-// here keeps both the runtime and `tsconfig.test.json`'s type-check happy.
+// Node's type stripping does not rewrite `.js` to `.ts`, so `src/` imports here must use `.ts`.
 import { getAwsClients } from '../src/utils/aws-clients.ts';
 import { NEVER_PROVISIONED } from './cc-update-population.ts';
 import { CC_REFUSES_EVERY_REQUEST } from '../src/provisioning/cc-refused-types.ts';
 
 const SCHEMA_VERSION = 1;
 
-// Throttling defaults. AWS CFn DescribeType has a low per-account quota
-// (anecdotally a few TPS sustained); 3 concurrent calls + a fairly long
-// retry budget is calibrated against real runs that saw spurious Tier 3
-// classifications when the per-type retry tail was shorter. The total
-// per-call budget (~63s of sleep) is well below the per-resource
-// `--resource-timeout` philosophy applied elsewhere in the repo, and the
-// audit is offline-cached so the cost is amortised across many CI/PR
-// runs.
+// DescribeType has a low quota; a shorter retry tail produced spurious Tier 3 classifications.
 const DEFAULT_CONCURRENCY = 3;
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 16000, 16000, 16000] as const;
 
-/** Three-tier classification result for a single CFn resource type. */
 export type CoverageTier = 'tier1-sdk-provider' | 'tier2-cc-api-fallback' | 'tier3-unsupported';
 
-/** Machine-readable output shape. Bumped via SCHEMA_VERSION on breaking changes. */
 export interface CoverageReport {
   readonly schemaVersion: number;
   readonly generatedAt: string;
-  /**
-   * Types whose `DescribeType` never resolved. Kept OUT of every tier — a
-   * guess here becomes a committed pre-flight refusal — and non-empty is a
-   * regeneration failure, not a result.
-   */
   readonly undetermined?: readonly string[];
   readonly summary: {
     readonly tier1Count: number;
@@ -87,29 +35,11 @@ export interface CoverageReport {
   readonly tier1: readonly string[];
   readonly tier2: readonly string[];
   readonly tier3: readonly string[];
-  /**
-   * The Tier 1 types AWS reports `NON_PROVISIONABLE`: an SDK provider is
-   * registered, but Cloud Control has no handlers for them. The measured side
-   * of `SDK_PROVIDER_NON_PROVISIONABLE_TYPES`, which
-   * `sdk-provider-non-provisionable-measured.test.ts` binds to this list, so a
-   * refresh that finds AWS gave one of them handlers fails instead of keeping
-   * its Cloud Control route closed. Present only when the partition was given
-   * `knownProvisioningTypes` (every `--regenerate` run).
-   */
   readonly tier1NonProvisionable?: readonly string[];
 }
 
-/**
- * Static parse of `src/provisioning/register-providers.ts`.
- *
- * Returns the set of CFn resource type names passed to `registry.register(...)`
- * calls. Static parse is preferred over running `registerAllProviders()`,
- * which loads every provider module and its AWS SDK client — unnecessary and
- * brittle in this audit context.
- */
 export function parseRegisteredTypes(source: string): Set<string> {
   const result = new Set<string>();
-  // Match `registry.register('AWS::...', ...)` — both single and double quotes.
   const pattern = /registry\.register\(\s*['"](AWS::[A-Za-z0-9:]+)['"]/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(source)) !== null) {
@@ -121,15 +51,6 @@ export function parseRegisteredTypes(source: string): Set<string> {
   return result;
 }
 
-/**
- * Map a CFn `ProvisioningType` to the corresponding non-Tier-1 coverage tier.
- *
- * AWS returns one of `FULLY_MUTABLE` / `IMMUTABLE` / `NON_PROVISIONABLE`.
- * Anything cdkd would route through Cloud Control API is Tier 2;
- * `NON_PROVISIONABLE` (handlers list missing or sentinel value) is Tier 3.
- * Unknown values default to Tier 3 — safer to flag a type as needing a
- * dedicated provider than to silently classify it as deployable.
- */
 export function classifyProvisioningType(
   provisioningType: ProvisioningType | string | undefined
 ): CoverageTier {
@@ -139,7 +60,6 @@ export function classifyProvisioningType(
   return 'tier3-unsupported';
 }
 
-/** Public surface of a CloudFormation client used by this script. */
 export interface CfnClientLike {
   send(command: ListTypesCommand): Promise<{
     TypeSummaries?: Array<{ TypeName?: string }>;
@@ -150,20 +70,11 @@ export interface CfnClientLike {
   }>;
 }
 
-/**
- * Enumerate every PUBLIC AWS-owned CFn resource type.
- *
- * `Filters.Category = 'AWS_TYPES'` excludes third-party `Visibility=PUBLIC`
- * registry extensions — out of scope per the issue, and the long tail
- * would balloon the audit runtime past usefulness.
- */
 export async function* paginateListTypes(
   client: CfnClientLike,
   provisioningType?: ProvisioningType,
   /**
-   * Retry each page on throttling and transport errors, as `DescribeType`
-   * does (go-to-k/cdkd#5214 follow-up): back-to-back walks exceed the
-   * account's `ListTypes` rate, and the SDK's own three attempts do not
+   * Back-to-back walks exceed the ListTypes rate limit, and the SDK's own three attempts do not
    * outlast it.
    */
   retry: DescribeTypeRetryOptions = {}
@@ -192,11 +103,8 @@ export async function* paginateListTypes(
 }
 
 /**
- * Every listed type's `ProvisioningType`, from one `ListTypes` walk per value
- * (go-to-k/cdkd#5214): `ListTypes` filters on it, so the three walks classify
- * every type in ~25 calls instead of one `DescribeType` per type. The three
- * walks partition the unfiltered listing (measured), so the map's keys ARE
- * the universe the report covers.
+ * The per-ProvisioningType walks partition the unfiltered listing, so the map's keys are the full
+ * set of types the report covers.
  */
 export async function listProvisioningTypes(
   client: CfnClientLike,
@@ -211,11 +119,6 @@ export async function listProvisioningTypes(
   return byType;
 }
 
-/**
- * Match AWS SDK throttling errors. AWS returns one of two error names
- * for over-quota DescribeType calls — match both to keep the retry loop
- * future-proof if the SDK ever standardizes.
- */
 function isThrottlingError(err: unknown): boolean {
   if (err instanceof Error) {
     const name = err.name;
@@ -224,19 +127,6 @@ function isThrottlingError(err: unknown): boolean {
   return false;
 }
 
-/**
- * Transient TRANSPORT failures, which are retryable for the same reason a
- * throttle is: the answer would differ on a later attempt.
- *
- * Split from {@link isThrottlingError} rather than merged into it because the
- * two are asked different questions elsewhere, and because the name matters
- * here: a socket hang-up arrives as a plain `Error` whose NAME is `Error`, so
- * only the message identifies it. Measured 2026-09-04 (issue #2571): a single
- * `socket hang up` on `AWS::OpenSearchService::Domain` during a 1737-type walk
- * was classified `NON_PROVISIONABLE` and would have shipped into
- * `unsupported-types.generated.ts`, making cdkd REFUSE to deploy an OpenSearch
- * domain at pre-flight. A transient blip must not become a permanent refusal.
- */
 function isTransientTransportError(err: unknown): boolean {
   if (!(err instanceof Error)) {
     return false;
@@ -252,36 +142,17 @@ function isTransientTransportError(err: unknown): boolean {
   ) {
     return true;
   }
-  // The message arm exists for errors that carry NEITHER a useful name nor a
-  // `code` — a socket hang-up is the measured one. It is deliberately narrow:
-  // bare `network` / `timeout` substrings matched AWS's own PERMANENT text
-  // ("Type with name 'AWS::EC2::NetworkInterface' (RESOURCE) cannot be found",
-  // and the `not authorized ... type/resource/AWS-NetworkFirewall-Firewall`
-  // denial), which would burn the whole 63-second backoff on each of the 48
-  // audited types whose name contains `Network` before landing where they
-  // started. The `errno`-shaped tokens stay because they appear verbatim in
-  // Node's message when `code` is absent.
-  // The TOP frame only. A `cause` walk was drafted here and WITHDRAWN: it was
-  // added on a review nit rather than on a measured failure — the observed
-  // fault (issue [#2571]) is a bare `socket hang up` with no `cause` — and the
-  // draft recursed without a depth bound or a `visited` set, so it retried a
-  // permanent error wrapped two deep and threw `RangeError` on a two-element
-  // cycle, from inside `describeTypeWithRetry`'s catch, discarding a
-  // half-hour walk. If a wrapped shape ever shows up in a real audit log, add
-  // it with a depth argument and a case that pins the depth.
+  // A socket hang-up has no useful name or `code`. Keep the match narrow: bare `network`/`timeout`
+  // also match permanent AWS errors.
   return /socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/.test(
     err.message
   );
 }
 
-/** Retryable: the answer could differ on a later attempt. */
 export function isRetryableDescribeTypeError(err: unknown): boolean {
   return isThrottlingError(err) || isTransientTransportError(err);
 }
 
-/**
- * Sleep for `ms` milliseconds. Replaceable by tests to skip real delays.
- */
 export type Sleep = (ms: number) => Promise<void>;
 const defaultSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -290,11 +161,6 @@ export interface DescribeTypeRetryOptions {
   readonly sleep?: Sleep;
 }
 
-/**
- * `client.send(make())`, retried on a throttling or transport error with the
- * {@link DEFAULT_RETRY_DELAYS_MS} backoff, as {@link describeTypeWithRetry}
- * does. `make` builds a fresh command per attempt.
- */
 async function sendListTypesWithRetry(
   client: CfnClientLike,
   options: DescribeTypeRetryOptions,
@@ -312,17 +178,6 @@ async function sendListTypesWithRetry(
   }
 }
 
-/**
- * Wrap `DescribeType` with exponential backoff on the failures a later attempt
- * could answer differently — throttles AND transient transport errors (see
- * {@link isRetryableDescribeTypeError}).
- *
- * Returns the raw `ProvisioningType` string (or `undefined` if AWS responded
- * without one — treated as Tier 3 upstream). A failure that is not retryable,
- * or one whose retry budget is exhausted, propagates
- * to the caller, which records the type as undetermined rather than guessing a
- * tier for it.
- */
 export async function describeTypeWithRetry(
   client: CfnClientLike,
   typeName: string,
@@ -339,11 +194,6 @@ export async function describeTypeWithRetry(
       return resp.ProvisioningType;
     } catch (err) {
       if (isRetryableDescribeTypeError(err) && attempt < delays.length) {
-        // Guard above ensures delays[attempt] is defined for a non-empty
-        // number[]; the `?? 1000` fallback covers the `retryDelaysMs: []`
-        // case where attempt < 0 is impossible but TS still narrows
-        // delays[attempt] to `number | undefined` under
-        // noUncheckedIndexedAccess.
         const delayMs = delays[attempt] ?? 1000;
         await sleep(delayMs);
         attempt++;
@@ -358,40 +208,16 @@ export interface PartitionOptions {
   readonly concurrency?: number;
   readonly retryDelaysMs?: readonly number[];
   readonly sleep?: Sleep;
-  /**
-   * Optional progress reporter. Called after each DescribeType result
-   * (success or unrecoverable failure). Used by the CLI to render a
-   * compact progress line; tests can leave this unset.
-   */
   readonly onProgress?: (
     done: number,
     total: number,
     typeName: string,
-    /** `undefined` when the type could not be classified at all. */
     tier: CoverageTier | undefined
   ) => void;
-  /**
-   * Optional per-type error handler. The DEFAULT logs to stderr and returns
-   * `undefined`, which records the type under `undetermined` and keeps it out
-   * of every tier — a failed lookup is not evidence that a type is
-   * NON_PROVISIONABLE, and Tier 3 is codegen'd into a pre-flight refusal
-   * (issue [#2571]). Returning a tier from a custom handler still works;
-   * returning `undefined` records the type. Throws bubble up and abort the
-   * whole audit.
-   */
   readonly onError?: (typeName: string, err: unknown) => CoverageTier | undefined;
-  /**
-   * Provisioning types already known (from {@link listProvisioningTypes}); a
-   * type found here is classified without a `DescribeType` call.
-   */
   readonly knownProvisioningTypes?: ReadonlyMap<string, ProvisioningType | string>;
 }
 
-/**
- * Cross-check every CFn type against the registered SDK Provider set
- * and classify into the three tiers. Returns a finalised `CoverageReport`
- * with the type lists sorted alphabetically for diff-friendly output.
- */
 export async function partitionCoverage(
   client: CfnClientLike,
   registeredTypes: Set<string>,
@@ -400,14 +226,7 @@ export async function partitionCoverage(
 ): Promise<CoverageReport> {
   const concurrency = options.concurrency ?? DEFAULT_CONCURRENCY;
   const limit = pLimit(concurrency);
-  // An UNDETERMINED type is recorded, never guessed. The previous default
-  // classified any failure as Tier 3, and Tier 3 is not a neutral bucket: it
-  // is codegen'd into `src/provisioning/unsupported-types.generated.ts` and
-  // makes cdkd REFUSE the type at pre-flight. So a blip during the audit
-  // became a permanent, committed refusal — measured on a single `socket hang
-  // up` for `AWS::OpenSearchService::Domain` (issue #2571). Retrying transport
-  // errors (see `isRetryableDescribeTypeError`) removes most of them; this
-  // makes whatever survives LOUD instead of wrong.
+  // Never guess a tier for a failed lookup: Tier 3 is codegen'd into a pre-flight refusal.
   const undetermined: string[] = [];
   const onError =
     options.onError ??
@@ -417,15 +236,7 @@ export async function partitionCoverage(
       return undefined;
     });
 
-  // DEDUPED at the boundary, because `allTypes` is not a set and every
-  // consumer treats the tier lists as one. `paginateListTypes` yields whatever
-  // `ListTypes` returns, and AWS returned `AWS::Logs::LogStream` twice across
-  // pages (issue [#2571]: 1372 entries, 1371 distinct, with `tier2Count`
-  // reporting the inflated 1372). Left alone the duplicate costs a wasted
-  // `DescribeType`, publishes a tier count one too high, and reaches every
-  // downstream reader twice -- `scripts/audit-stateful-candidates.ts` had to
-  // dedupe at ITS boundary for exactly that reason. Fixing it here is what
-  // lets that consumer-side guard become redundant rather than load-bearing.
+  // ListTypes can return the same type twice across pages, so dedupe here.
   const tier1: string[] = [];
   const tier1NonProvisionable: string[] = [];
   const nonTier1: string[] = [];
@@ -435,8 +246,8 @@ export async function partitionCoverage(
       continue;
     }
     seen.add(typeName);
-    // A type cdkd never sends to any provider (`AWS::CDK::Metadata`) is in no tier: every
-    // reader of the tiers would otherwise take it as routed through Cloud Control.
+    // NEVER_PROVISIONED types belong to no tier, or readers would take them as routed through
+    // Cloud Control.
     if (NEVER_PROVISIONED.has(typeName)) continue;
     if (registeredTypes.has(typeName)) {
       tier1.push(typeName);
@@ -455,8 +266,6 @@ export async function partitionCoverage(
     nonTier1.map((typeName) =>
       limit(async () => {
         let tier: CoverageTier;
-        // Cloud Control refuses every request for it whatever `ProvisioningType`
-        // says (measured, `cc-refused-types.ts`): Tier 3, so pre-flight refuses it.
         if (CC_REFUSES_EVERY_REQUEST.has(typeName)) {
           tier3.push(typeName);
           done++;
@@ -474,11 +283,8 @@ export async function partitionCoverage(
         } catch (err) {
           const handled = onError(typeName, err);
           if (handled === undefined) {
-            // Undetermined: excluded from every tier rather than guessed into
-            // one, and recorded HERE rather than inside the default handler —
-            // a caller-supplied `onError` returning `undefined` would otherwise
-            // drop the type from every tier with nothing written down, and
-            // `regenerate`'s refusal would never fire for it.
+            // Recorded here, not in the default handler, so a custom `onError` returning
+            // `undefined` still records the type.
             undetermined.push(typeName);
             done++;
             options.onProgress?.(done, nonTier1.length, typeName, undefined);
@@ -520,11 +326,6 @@ export async function partitionCoverage(
   };
 }
 
-/**
- * Render a human-readable Markdown report. Intentionally simple — the
- * JSON file is the machine source-of-truth and tooling should read that;
- * this view is for at-a-glance review in PRs and on GitHub.
- */
 export function renderMarkdown(report: CoverageReport): string {
   const lines: string[] = [];
   lines.push('---');
@@ -599,28 +400,6 @@ export function renderMarkdown(report: CoverageReport): string {
   return lines.join('\n');
 }
 
-/**
- * Refuse to write a report carrying an undetermined type.
- *
- * The tier lists are consumed as FACTS — tier 3 is codegen'd into
- * `src/provisioning/unsupported-types.generated.ts`, where the pre-flight
- * REFUSES the type — so a partial walk must not become the committed answer.
- * The retry in {@link describeTypeWithRetry} already absorbs the transient
- * cases; what reaches here is either a permanent failure (a scoped IAM deny, a
- * region-restricted registry entry) or a run that should simply be repeated.
- *
- * Exported because it is the mechanism issue [#2571] exists for and
- * `regenerate` is unreachable without live AWS calls: extracting it is what
- * lets both polarities be pinned offline.
- *
- * Deliberately NO escape hatch. A `--allow-undetermined` flag was drafted and
- * withdrawn: `runCheck` refuses any committed report that lists one and runs
- * on every PR, so a report written through the hatch would leave `main`
- * permanently red — the flag could not reach green, and a switch whose only
- * outcome is a red build is worse than the refusal it bypasses. A type that is
- * PERMANENTLY unresolvable in an account needs a decision recorded in code, not
- * a flag on one operator's shell.
- */
 export function assertReportIsComplete(report: CoverageReport): void {
   const unresolved = report.undetermined ?? [];
   if (unresolved.length === 0) {
@@ -634,11 +413,6 @@ export function assertReportIsComplete(report: CoverageReport): void {
   );
 }
 
-/**
- * Atomic write: stage to `<path>.tmp`, fsync via rename. Prevents the
- * audit's output from being half-written if the process is killed
- * mid-write (the CFn API calls take long enough for ^C to be plausible).
- */
 export function atomicWriteFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.tmp`;
@@ -646,21 +420,15 @@ export function atomicWriteFile(path: string, content: string): void {
     writeFileSync(tmp, content);
     renameSync(tmp, path);
   } catch (err) {
-    // Best-effort cleanup of the partial .tmp so a half-written file
-    // doesn't sit next to the canonical path masquerading as something
-    // legitimate. Cleanup failure (e.g. file never created because
-    // writeFileSync failed on EACCES) is swallowed — the original error
-    // is what the caller needs to see.
     try {
       unlinkSync(tmp);
     } catch {
-      // ignore
+      // ignore: keep the original error
     }
     throw err;
   }
 }
 
-/** Read the cached report from `docs/_generated/provider-coverage.json`. */
 export function loadCachedReport(path: string): CoverageReport {
   const raw = readFileSync(path, 'utf8');
   const parsed = JSON.parse(raw) as CoverageReport;
@@ -673,11 +441,6 @@ export function loadCachedReport(path: string): CoverageReport {
   return parsed;
 }
 
-/**
- * Render a one-screen summary of a CoverageReport. Used by the default
- * (offline) CLI mode so users get an immediate view without scrolling
- * through hundreds of type names.
- */
 export function renderSummaryToStdout(report: CoverageReport): string {
   const lines: string[] = [];
   lines.push(`Generated: ${report.generatedAt}`);
@@ -699,13 +462,8 @@ async function regenerate(): Promise<void> {
   const registered = parseRegisteredTypes(source);
   console.error(`[audit] parsed ${registered.size} registered SDK Providers`);
 
-  // Route through the project's `getAwsClients()` factory rather than
-  // instantiating `new CloudFormationClient({})` directly, so the audit
-  // picks up the same region resolution / credential chain / future
-  // `--role-arn` env-var plumbing as the rest of cdkd. The `.destroy()`
-  // in the finally block releases the HTTP keep-alive sockets so a
-  // short-lived script exits promptly under Node 24 (the SDK's default
-  // Agent otherwise holds the event loop open for a few seconds).
+  // Use getAwsClients(), not a bare CloudFormationClient, to share cdkd's region and credential
+  // resolution; destroy() in finally lets the script exit promptly.
   const client = getAwsClients().cloudFormation;
   try {
     console.error('[audit] listing public AWS CFn resource types by provisioning type...');
@@ -738,7 +496,6 @@ async function regenerate(): Promise<void> {
 export interface CliIO {
   readonly log: (msg: string) => void;
   readonly error: (msg: string) => void;
-  /** Set when a check fails. The script's main process honours this via `process.exitCode`. */
   setExitCode(code: number): void;
 }
 
@@ -767,14 +524,6 @@ export function summarizeCachedReport(
   io.log(renderSummaryToStdout(report));
 }
 
-/**
- * Cross-check the cached Tier 1 set against `register-providers.ts`.
- *
- * Fails (exit 1) when a contributor added a new provider without
- * regenerating the audit, or vice versa — the cached JSON would be
- * stale and the user-facing tier list would diverge from reality.
- * Offline by design: no AWS calls needed.
- */
 export function checkCachedAgainstSource(
   cachedTier1: readonly string[],
   registeredFromSource: Set<string>
@@ -793,10 +542,6 @@ export function checkCachedAgainstSource(
   return { ok: missingFromCache.length === 0 && extraInCache.length === 0, missingFromCache, extraInCache };
 }
 
-/**
- * The {@link CC_REFUSES_EVERY_REQUEST} types the report lists in Tier 2.
- * Exported for unit testing.
- */
 export function misTieredCcRefusedTypes(
   report: Pick<CoverageReport, 'tier2'>,
   refused: Iterable<string> = CC_REFUSES_EVERY_REQUEST.keys()
@@ -821,14 +566,6 @@ export function runCheck(
     io.setExitCode(1);
     return;
   }
-  // An UNDETERMINED type in the committed report is a CI failure in its own
-  // right. `assertReportIsComplete` should have stopped it being written, so
-  // reaching here means the report was hand-edited or produced by an older
-  // build — and the tier lists are read as FACTS downstream, with tier 3
-  // codegen'd into a pre-flight refusal. Checked BEFORE the tier-1 drift
-  // compare because an unclassifiable type makes every other verdict in the
-  // report provisional; both are reported, so a run does not have to be
-  // repeated to see the second one.
   const unresolved = report.undetermined ?? [];
   if (unresolved.length > 0) {
     io.error(
@@ -839,14 +576,7 @@ export function runCheck(
     }
     io.error('[audit] re-run `vp run audit:coverage:regenerate`');
     io.setExitCode(1);
-    // fall through: a tier-1 drift found in the same run is reported too
   }
-  // The committed MARKDOWN must be what `renderMarkdown` produces from the
-  // committed JSON. Nothing checked that before, and the gap bit immediately:
-  // this PR corrected a false sentence in `renderMarkdown` ("or DescribeType
-  // failed") and shipped the artifact still carrying it, because editing the
-  // generator does not touch its output. `renderMarkdown` is pure over the
-  // JSON, so the check is offline and exact.
   let markdown: string | undefined;
   try {
     markdown = readFileSync(markdownPath, 'utf8');
@@ -864,9 +594,6 @@ export function runCheck(
     io.error('[audit] re-run `vp run audit:coverage:regenerate`, or re-render offline');
     io.setExitCode(1);
   }
-  // A type Cloud Control refuses outright (`cc-refused-types.ts`) is never Tier 2:
-  // an older or hand-edited report that tiers it 2 would ship it to Cloud
-  // Control and fail the deploy mid-way.
   const misTiered = misTieredCcRefusedTypes(report);
   if (misTiered.length > 0) {
     io.error('[audit] Cloud Control refuses every request for these types, yet the report tiers them 2:');
@@ -896,10 +623,6 @@ export function runCheck(
     io.error('[audit] cached Tier 1 contains types NOT in register-providers.ts:');
     for (const t of result.extraInCache) io.error(`  - ${t}`);
   }
-  // The regeneration remedy is for a tier-1 DRIFT only. A markdown mismatch is
-  // fixable offline and an undetermined type needs a re-run for a different
-  // reason; both arms above say so themselves, and printing this underneath
-  // told the operator to spend 10-30 minutes and AWS credentials on neither.
   if (!result.ok) {
     io.error('[audit] regenerate the audit to resolve:');
     io.error('         node scripts/audit-provider-coverage.ts --regenerate');
@@ -907,14 +630,6 @@ export function runCheck(
   io.setExitCode(1);
 }
 
-/**
- * Parse CLI args into a discriminated mode. Mutually-exclusive flags
- * (`--regenerate` + `--check`) are rejected at parse time rather than
- * silently picking one — pre-PR-#401-follow-up the precedence was
- * undocumented and `--check` was simply swallowed when both were set.
- *
- * Exported for unit testing.
- */
 export type CliMode =
   | { kind: 'help' }
   | { kind: 'summary' }
@@ -975,11 +690,6 @@ async function main(): Promise<void> {
   }
 }
 
-/**
- * Detect whether this module is the CLI entry point (vs imported from
- * a test). Exported for unit testing so the CLI dispatch can be
- * exercised without spawning a subprocess.
- */
 export function isMainModule(argv1: string | undefined, scriptPath: string): boolean {
   if (!argv1) return false;
   return resolve(argv1) === scriptPath;

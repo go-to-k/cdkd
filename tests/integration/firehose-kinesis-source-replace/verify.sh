@@ -1,34 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — a Firehose delivery stream whose Kinesis source stream is
-# replaced must be replaced onto the new stream (go-to-k/cdkd#8603).
-#
-# Phases:
-#   1. Deploy baseline; the delivery stream reads stream A.
-#   2. `cdkd diff` with CDKD_TEST_UPDATE=true (stream renamed, so replaced):
-#      the delivery stream's KinesisStreamSourceConfiguration is a possible
-#      replacement, and `--fail-on destructive` exits 1.
-#   3. Deploy CDKD_TEST_UPDATE=true: the delivery stream is replaced through
-#      KinesisStreamSourceConfiguration (pre-fix it was "updated" in place and
-#      kept reading stream A while state recorded stream B); the live stream
-#      reads B, state agrees, the old delivery stream is gone, drift is clean.
-#   4. Destroy; the delivery stream, both streams and the state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -49,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # The bucket's autoDeleteObjects handler leaves its Lambda log group behind.
@@ -63,7 +35,6 @@ STREAM_B="cdkd-integ-fh-source-b"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The delivery stream names cdkd generated, from every state record kept here.
 DELIVERY_STREAMS_SEEN=""
 
 state_fh() { # the recorded delivery stream: "<physicalId> <KinesisStreamARN>"
@@ -130,7 +101,6 @@ cleanup
 wait_gone "stream ${STREAM_A} left by an earlier run" aws kinesis describe-stream-summary --stream-name "${STREAM_A}" --region "${REGION}"
 wait_gone "stream ${STREAM_B} left by an earlier run" aws kinesis describe-stream-summary --stream-name "${STREAM_B}" --region "${REGION}"
 
-# --- Phase 1: deploy baseline (stream A) --------------------------------
 echo "==> Phase 1: deploy baseline (the delivery stream reads ${STREAM_A})"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -147,12 +117,10 @@ case "${LIVE_A}" in */"${STREAM_A}") ;; *)
 esac
 echo "    delivery stream ${FH_A} reads ${STREAM_A}"
 
-# --- Phase 2: diff previews the delivery stream as a possible replacement -
 echo "==> Phase 2: diff with the stream renamed"
 P2_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')"
 P2_ROW="$(grep -E '^ +- KinesisStreamSourceConfiguration:' <<<"${P2_PLAIN}" || true)"
-# Sentinel: the propagation marker proves the row is the one under test.
 if ! grep -qF '[replacement propagated]' <<<"${P2_ROW}"; then
   printf '%s\n' "${P2_PLAIN}" | sed 's/^/  /'
   echo "FAIL: #8603: no propagated KinesisStreamSourceConfiguration row in the diff (output above)" >&2
@@ -174,9 +142,7 @@ if [ "${P2_RC}" -ne 1 ]; then
 fi
 echo "    diff previews the source as a possible replacement; --fail-on destructive exits 1"
 
-# --- Phase 3: deploy the rename ----------------------------------------
 echo "==> Phase 3: deploy the stream rename"
-# The stream is stateful (DESTROY), so its replacement needs the opt-in.
 P3_PLAIN="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g')" || {
   printf '%s\n' "${P3_PLAIN:-}" | sed 's/^/  /'
@@ -208,7 +174,6 @@ wait_gone "the old delivery stream ${FH_A} survived the replacement" \
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    delivery stream replaced (${FH_A} -> ${FH_B}), reads ${STREAM_B}, state agrees, drift clean"
 
-# --- Phase 4: destroy ----------------------------------------------------
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 

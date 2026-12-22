@@ -1,30 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd --recreate-via-cc-api replacement order for a CloudWatch
-# Logs delivery source and destination an AWS::Logs::Delivery uses (issue 6589).
-#
-# Phases: deploy on the SDK route -> recreate the source under its SAME name
-# (`blocked`): the delete comes first, CloudWatch Logs refuses it while the
-# delivery uses the source, and the deploy fails naming the delivery, with
-# nothing changed -> recreate all three with new names for the source and the
-# destination (`renamed`): each is created first, the old ones are deleted
-# after the delivery moved, and the deploy succeeds -> destroy.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -45,9 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
-# assert_gone, plus the not-found error AWS answers for that type: the shared
-# signature alone would also accept another not-found.
 assert_gone_as() { # usage: assert_gone_as "<leak description>" <ErrorCode> aws <service> <read-verb> [args...]
   local desc="$1" code="$2" out
   shift 2
@@ -61,8 +35,6 @@ STACK="CdkdRecreateRenamedLogsDelivery"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
-# The names the stack declares (lib/recreate-renamed-logs-delivery-stack.ts),
-# by generation.
 SOURCE_PREFIX="cdkd-rrld-src-"
 DESTINATION_PREFIX="cdkd-rrld-dst-"
 BUS_PREFIX="cdkd-rrld-bus-"
@@ -74,8 +46,6 @@ load_state() {
   [ -n "${STATE_JSON}" ] || { echo "FAIL: state.json unreadable at ${STATE_KEY}" >&2; exit 1; }
 }
 
-# The state record for one resource, read from the last load_state. A missing
-# record would make every assertion below read `null` and pass vacuously.
 record() { # usage: record <logicalId> <jq-expression-over-the-resource-object>
   printf '%s' "${STATE_JSON}" | jq -e --arg k "$1" '.resources[$k]' >/dev/null || {
     echo "FAIL: no state resource $1" >&2
@@ -94,7 +64,6 @@ get_delivery() { # usage: get_delivery <id> <--query expression>
   aws logs get-delivery --id "$1" --region "${REGION}" --query "delivery.$2" --output text
 }
 
-# Each record's layer, and the names / the delivery's link, read from AWS.
 assert_generation() { # usage: assert_generation <phase-label> <1|2> <sdk|cc-api>
   local id pid got
   for id in RecreateDeliverySource RecreateDeliveryDestination RecreateDelivery; do
@@ -118,12 +87,10 @@ assert_generation() { # usage: assert_generation <phase-label> <1|2> <sdk|cc-api
     { echo "FAIL: $1: delivery ${pid} writes to '${got}', not the generation-$2 destination" >&2; exit 1; }
 }
 
-# Best-effort removal of everything the stack names, for a run that failed
-# before its destroy. A missing resource is the normal answer.
 delete_leftovers() { (
   set +eu
-  # Deliveries first: CloudWatch Logs refuses to delete a source or a
-  # destination a delivery still uses.
+  # Deliveries first: CloudWatch Logs refuses to delete a source or destination a delivery still
+  # uses.
   for id in $(aws logs describe-deliveries --region "${REGION}" \
     --query "deliveries[?starts_with(deliverySourceName, '${SOURCE_PREFIX}')].id" --output text 2>/dev/null); do
     [ "${id}" = "None" ] || aws logs delete-delivery --id "${id}" --region "${REGION}" >/dev/null 2>&1
@@ -143,7 +110,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -175,8 +141,6 @@ DELIVERY_1=$(record RecreateDelivery '.physicalId')
 echo "    OK: source, destination and delivery ${DELIVERY_1} created on the SDK route"
 
 echo "==> Phase 2: recreate the source under its SAME name while the delivery uses it"
-# The source keeps its name, so the recreate deletes it first; CloudWatch Logs
-# refuses (ConflictException) and the deploy must fail, naming the delivery.
 set +e
 BLOCKED_OUT=$(env CDKD_TEST_PHASE=blocked \
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -185,7 +149,6 @@ BLOCKED_RC=${PIPESTATUS[0]}
 set -e
 BLOCKED_PLAIN=$(sed $'s/\033\\[[0-9;]*m//g' <<<"${BLOCKED_OUT}")
 [ "${BLOCKED_RC}" -ne 0 ] || { echo "FAIL: phase 2: the same-name recreate succeeded; CloudWatch Logs no longer refuses the delete, so this phase proves nothing" >&2; exit 1; }
-# Each needle is the one this phase is about; a reworded message must fail here.
 for needle in \
   "Failed to destroy old resource RecreateDeliverySource (${SOURCE_PREFIX}1) during --recreate-via-cc-api" \
   "RecreateDeliverySource's replacement is not known to take a new name" \

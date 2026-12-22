@@ -8,16 +8,8 @@ import { Construct } from 'constructs';
 export const PFX = 'cdkd-refactor-command';
 
 /**
- * Generation "a" (default) and generation "b" (`CDKD_TEST_UPDATE=true`) differ
- * ONLY in construct ids, so every renamed resource has a new logical id and
- * unchanged properties -- the case `cdkd refactor` keeps.
- *
- * - The table (explicit name, holds a data item) moves under a renamed parent.
- * - The queue (cdkd-generated name) is renamed.
- * - The two topics are identical, so the detection cannot pair them on its
- *   own: verify.sh names them with `--override-file`.
- * - The SSM parameter keeps its construct id and references all three, so it
- *   must show no change once the renames are applied.
+ * Generations must differ ONLY in construct ids; the two topics are identical on purpose (paired
+ * via --override-file).
  */
 export class RefactorCommandStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

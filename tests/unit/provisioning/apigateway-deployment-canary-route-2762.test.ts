@@ -1,15 +1,3 @@
-/**
- * `AWS::ApiGateway::Deployment.DeploymentCanarySettings` routing
- * (issue [#2762](https://github.com/go-to-k/cdkd/issues/2762)).
- *
- * API Gateway refuses a `CreateDeployment` that carries `canarySettings`
- * without a stage name, on the Cloud Control route and the SDK route alike
- * (measured in us-east-1, request 2571bd53-7f09-4cbd-9c38-0bff4edf32ec:
- * "Non null and non empty stageName must be provided for canary deployment").
- * `StageName` is not handled by the SDK provider, so every canary Deployment
- * AWS accepts routes through Cloud Control. The property is therefore declared
- * `unhandledByDesign` instead of wired.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({

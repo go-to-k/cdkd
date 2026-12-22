@@ -1,80 +1,3 @@
-/**
- * Codegen + CI critic: does every provider call that STARTS an asynchronous AWS
- * change wait for it as CloudFormation does? (issue
- * [#7132](https://github.com/go-to-k/cdkd/issues/7132))
- *
- * THE GAP THIS CLOSES
- * -------------------
- * A provider that sends a call which only starts a change (`StartSchemaCreation`,
- * an enable toggle, a create that answers in a transitional state) and returns
- * as if it were applied records the drift baseline before the change lands and
- * never reads the failure AWS reports later. Three `severity:high` findings
- * were each found one type at a time: #5737 (Lambda `CreateEventSourceMapping`,
- * `State: Creating`), #6778 (DynamoDB `UpdateContributorInsights`, `ENABLING`)
- * and #7127 (AppSync `StartSchemaCreation`, `PROCESSING`).
- *
- * THE POPULATION
- * --------------
- * Every `new <X>Command(` under `src/provisioning/providers/**` whose `<X>Command`
- * is imported from an `@aws-sdk/client-*` package, and whose operation is
- * asynchronous BY THE SDK MODEL (read from the installed
- * `node_modules/@aws-sdk/client-<svc>/dist-types` with the TypeScript compiler
- * API, never executed):
- *
- *   - `start-operation`: the operation name starts with `Start`;
- *   - `transitional-enum`: the command's output shape, at the top level or up
- *     to {@link WALK_DEPTH} structures below it (a member typed as a structure,
- *     or an array of one),
- *     has a member typed as an SDK string enum with a transitional value
- *     ({@link isTransitionalValue}: `*ING`, `PROCESSING`, anything containing
- *     `IN_PROGRESS` (`CREATE_IN_PROGRESS`) or starting or ending with
- *     `PENDING`, compared case- and separator-insensitively);
- *   - `state-string`: the same walk finds a member named `State` / `Status` /
- *     `*State` / `*Status` typed plain `string`. The SDK models some status
- *     members without an enum (Lambda's `EventSourceMappingConfiguration.State`,
- *     #5737), which the enum rule cannot see.
- *
- * Read operations (`Describe*`, `Get*`, `List*`, ...: {@link READ_PREFIXES}) are
- * left out: they start nothing; they are what a wait SENDS.
- *
- * BOUND: only `src/provisioning/providers/**` is read, so an asynchronous send
- * from a shared helper outside it (the final-snapshot `CreateSnapshot` /
- * `CreateClusterSnapshot` calls, Cloud Control) is not in the population. The
- * test names those sites (`OUT_OF_SCOPE_SEND_SITES`).
- *
- * BOUND: the walk is {@link WALK_DEPTH} structures deep, so a deeper status is
- * missed, and an operation whose output carries no status at all (a
- * `Modify*` answering `{}` while the change applies) is invisible to all three
- * rules. A waiter-only signal (the service ships `waitUntil*` for the
- * resource) is not used: it names a DESCRIBE operation, not the write.
- *
- * BOUND: the per-site check ({@link checkSendSites}) holds that the FUNCTION
- * holding each send (or one function it calls, or a direct caller) calls a
- * helper, not that the call runs after THIS send on every path. A generic
- * name another operation of the same function also calls (`waitForSettled`)
- * keeps passing if this operation's wait is deleted.
- *
- * CLASSIFICATION
- * --------------
- * By hand, in `src/provisioning/async-operation-waits.ts`, one row per
- * `<client>:<Operation>` (`appsync:StartSchemaCreation`): `waits` (the
- * helpers each sending provider unit calls, and the terminal failure statuses
- * it fails on), `no-wait-by-design` (the reason and its evidence) or
- * `unmeasured` (needs a CloudFormation A/B; #7132 measured every such row,
- * none remains, and the test refuses a new one).
- *
- * `--check` (CI) FAILS on a population row with no classification, on a
- * classification naming an operation no provider sends any more (or one the
- * rules no longer flag), on a `waits` row whose helpers a sending provider unit
- * no longer calls, on a SEND SITE of a `waits` operation that reaches none of
- * the row's helpers and is not in {@link SEND_SITE_EXEMPTIONS} (a second send
- * of an operation the unit already waits for elsewhere, added without a wait),
- * and on stale generated files. A provider UNIT is the
- * `<name>-provider.ts` file plus its `<name>/` companion directory.
- *
- *   node --experimental-strip-types scripts/gen-async-operation-waits.ts          # regenerate
- *   node --experimental-strip-types scripts/gen-async-operation-waits.ts --check  # critic
- */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,10 +18,8 @@ export const PROVIDERS_DIR = resolve(repoRoot, 'src/provisioning/providers');
 export const OUT_JSON = resolve(repoRoot, 'docs/_generated/async-operation-waits.json');
 export const OUT_MD = resolve(repoRoot, 'docs/_generated/async-operation-waits.md');
 
-/** Why the SDK model calls an operation asynchronous. */
 export type AsyncSignal = 'start-operation' | 'transitional-enum' | 'state-string';
 
-/** Operation-name prefixes that only read; they start no change. */
 export const READ_PREFIXES = [
   'Describe',
   'Get',
@@ -112,15 +33,8 @@ export const READ_PREFIXES = [
 ] as const;
 
 /**
- * Values ending in `ING` that name no transition, compared after
- * {@link isTransitionalValue}'s normalization. Each was measured against the
- * population (#7132): it was the ONLY transitional-looking value flagging an
- * operation whose output it merely describes — a storage class (FSx
- * `INTELLIGENT_TIERING`, SSM `Intelligent-Tiering`), a throughput mode (EFS
- * `bursting`), a load balancer scheme (`internet-facing`), a steady state
- * (Pipes' requested `RUNNING`) or a replica's protection setting (EFS
- * `REPLICATING`). `WARNING` / `THROTTLING` are pre-emptive: a severity and an
- * error code. Any value ending in `STRING` (`SINGLE_STRING`) is a data type.
+ * `RUNNING` is a requested steady state and `REPLICATING` a protection setting, not transitions;
+ * the rest are modes, classes, a severity and an error code.
  */
 const NON_TRANSITIONAL_ING = new Set([
   'WARNING',
@@ -132,7 +46,6 @@ const NON_TRANSITIONAL_ING = new Set([
   'REPLICATING',
 ]);
 
-/** Whether an enum value names an in-progress state. */
 export function isTransitionalValue(value: string): boolean {
   const v = value.toUpperCase().replace(/[^A-Z]/g, '');
   if (v.includes('INPROGRESS') || v.startsWith('PENDING') || v.endsWith('PENDING')) return true;
@@ -142,31 +55,24 @@ export function isTransitionalValue(value: string): boolean {
 
 const STATE_MEMBER = /^(?:.*State|.*Status|state|status)$/;
 
-/** One finding of the model walk, e.g. `status: SchemaStatus (PROCESSING)`. */
 export interface AsyncEvidence {
   readonly signal: AsyncSignal;
   readonly detail: string;
 }
 
-/** One `new <X>Command(` site. */
 export interface SendSite {
   readonly client: string;
   readonly operation: string;
-  /** Repo-relative path of the sending file. */
   readonly file: string;
-  /** Repo-relative path of the provider unit's root file. */
   readonly unit: string;
 }
 
 export interface PopulationRow {
-  /** `<client>:<Operation>`, e.g. `appsync:StartSchemaCreation`. */
   readonly key: string;
   readonly client: string;
   readonly operation: string;
   readonly evidence: readonly AsyncEvidence[];
-  /** Sorted, de-duplicated sending files. */
   readonly files: readonly string[];
-  /** Sorted, de-duplicated provider units. */
   readonly units: readonly string[];
 }
 
@@ -183,11 +89,6 @@ function walkTs(dir: string, out: string[] = []): string[] {
   return out.sort();
 }
 
-/**
- * The provider unit a file belongs to: `providers/<name>/**` belongs to
- * `providers/<name>-provider.ts` when that file exists; any other file is its
- * own unit.
- */
 export function unitOf(file: string): string {
   const r = relative(PROVIDERS_DIR, file).split(sep);
   if (r.length > 1) {
@@ -197,7 +98,6 @@ export function unitOf(file: string): string {
   return file;
 }
 
-/** Every file of a provider unit (the root plus its companion directory). */
 export function unitFiles(unit: string): string[] {
   const m = /^(.+)-provider\.ts$/.exec(basename(unit));
   const files = [unit];
@@ -211,7 +111,6 @@ export function unitFiles(unit: string): string[] {
 const parse = (file: string): ts.SourceFile =>
   ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
 
-/** Every `new <X>Command(` in one file whose class comes from an SDK client. */
 export function collectSendSites(file: string): SendSite[] {
   return sendNodes(parse(file)).map(({ client, operation }) => ({
     client,
@@ -221,7 +120,6 @@ export function collectSendSites(file: string): SendSite[] {
   }));
 }
 
-/** {@link collectSendSites}, keeping each `new` expression. */
 function sendNodes(sf: ts.SourceFile): { client: string; operation: string; node: ts.Node }[] {
   const imported = new Map<string, { client: string; name: string }>();
   for (const stmt of sf.statements) {
@@ -248,11 +146,8 @@ function sendNodes(sf: ts.SourceFile): { client: string; operation: string; node
   return sites;
 }
 
-/** The parts of one SDK client's model the walk reads. */
 export interface SdkModel {
-  /** enum name -> its string values. */
   readonly enums: ReadonlyMap<string, readonly string[]>;
-  /** interface name -> member name -> unwrapped type node. */
   readonly interfaces: ReadonlyMap<string, ReadonlyMap<string, ts.TypeNode | undefined>>;
 }
 
@@ -286,7 +181,6 @@ function collectInterfaces(
 
 const modelCache = new Map<string, SdkModel>();
 
-/** Read `@aws-sdk/client-<client>`'s model typings. */
 export function loadSdkModel(client: string): SdkModel {
   const cached = modelCache.get(client);
   if (cached) return cached;
@@ -299,7 +193,6 @@ export function loadSdkModel(client: string): SdkModel {
     const sf = parse(join(modelsDir, f));
     collectInterfaces(sf, interfaces);
     for (const stmt of sf.statements) {
-      // `export declare const X: { readonly A: "a"; ... }`
       if (ts.isVariableStatement(stmt)) {
         for (const d of stmt.declarationList.declarations) {
           if (!ts.isIdentifier(d.name) || !d.type || !ts.isTypeLiteralNode(d.type)) continue;
@@ -311,7 +204,6 @@ export function loadSdkModel(client: string): SdkModel {
           if (values.length > 0) enums.set(d.name.text, values);
         }
       }
-      // `export type X = "a" | "b"` (older generator output)
       if (ts.isTypeAliasDeclaration(stmt) && ts.isUnionTypeNode(stmt.type)) {
         const values = stmt.type.types.flatMap((t) =>
           ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal) ? [t.literal.text] : []
@@ -325,7 +217,6 @@ export function loadSdkModel(client: string): SdkModel {
   return model;
 }
 
-/** The members of `<Operation>CommandOutput`, flattened over its base interfaces. */
 export function outputMembers(
   client: string,
   operation: string,
@@ -362,7 +253,6 @@ const refName = (node: ts.TypeNode | undefined): string | undefined =>
     ? node.typeName.text
     : undefined;
 
-/** The structure an output member points to: `X`, `X[]` or `Array<X>`. */
 const structureName = (node: ts.TypeNode | undefined): string | undefined => {
   if (!node) return undefined;
   if (ts.isArrayTypeNode(node)) return refName(node.elementType);
@@ -372,14 +262,11 @@ const structureName = (node: ts.TypeNode | undefined): string | undefined => {
 };
 
 /**
- * How many structures below the output the walk descends. Two reaches a
- * status held in a list of structures that each carry a state structure
- * (ELBv2 `LoadBalancers[].State.Code`, EC2 `Instances[].State.Name`); one
- * missed 20 operations (#7132 review). A deeper walk is unmeasured.
+ * Depth 2 reaches a state struct inside a list (ELBv2 `State.Code`, EC2 `State.Name`); depth 1
+ * misses many operations.
  */
 export const WALK_DEPTH = 2;
 
-/** Every signal the model walk finds for one operation's output. */
 export function asyncEvidence(client: string, operation: string): AsyncEvidence[] {
   const evidence: AsyncEvidence[] = [];
   if (operation.startsWith('Start')) evidence.push({ signal: 'start-operation', detail: operation });
@@ -416,16 +303,10 @@ export function asyncEvidence(client: string, operation: string): AsyncEvidence[
   return evidence;
 }
 
-/** Every send site under the providers directory. */
 export function collectAllSendSites(): SendSite[] {
   return walkTs(PROVIDERS_DIR).flatMap(collectSendSites);
 }
 
-/**
- * Every asynchronous send under `src/provisioning/**` OUTSIDE `providers/`,
- * as `<file> <client>:<Operation>`. Not classified: the test names them
- * (`OUT_OF_SCOPE_SEND_SITES`) so a new one is a decision, not an accident.
- */
 export function collectOutOfScopeAsyncSends(): string[] {
   const root = resolve(repoRoot, 'src/provisioning');
   const files = walkTs(root).filter((f) => !f.startsWith(PROVIDERS_DIR + sep));
@@ -441,7 +322,6 @@ export function collectOutOfScopeAsyncSends(): string[] {
 const isRead = (operation: string): boolean =>
   READ_PREFIXES.some((p) => operation.startsWith(p) && /^[A-Z]/.test(operation.slice(p.length)));
 
-/** The population: every sent, non-read operation with at least one signal. */
 export function buildPopulation(sites: readonly SendSite[] = collectAllSendSites()): PopulationRow[] {
   const byKey = new Map<string, SendSite[]>();
   for (const s of sites) {
@@ -466,7 +346,6 @@ export function buildPopulation(sites: readonly SendSite[] = collectAllSendSites
   return rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
-/** The name of the function-like member or declaration a node sits in. */
 const enclosingName = (node: ts.Node): string | undefined => {
   for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
     if (
@@ -486,21 +365,14 @@ const isFunctionLike = (n: ts.Node): boolean =>
   ts.isFunctionExpression(n) ||
   ts.isArrowFunction(n);
 
-/** The innermost function-like node holding `node`. */
 const enclosingFunction = (node: ts.Node): ts.Node | undefined => {
   for (let n: ts.Node | undefined = node.parent; n; n = n.parent) if (isFunctionLike(n)) return n;
   return undefined;
 };
 
-/** Whether a node constructs `new <name>(...)` (by its local import name). */
 const constructs = (node: ts.Node, name: string): boolean =>
   ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name;
 
-/**
- * Whether a function of the unit that sends `new <operation>Command(` also
- * constructs `new <pollCommand>(` (an inline poll loop, e.g. RDS proxy
- * `create()` polling `DescribeDBProxiesCommand`), in the SAME function body.
- */
 export function unitPollsInline(unit: string, operation: string, pollCommand: string): boolean {
   return unitFiles(resolve(repoRoot, unit)).some((file) => {
     const sends = new Set<ts.Node>();
@@ -517,17 +389,13 @@ export function unitPollsInline(unit: string, operation: string, pollCommand: st
 }
 
 /**
- * Whether any file of the unit CALLS `helper`: `helper(...)`, `this.helper(...)`,
- * `x.helper(...)`, or `helper.call(...)` / `.apply(...)`. A declaration, an
- * import, a reference passed without a call and a self-delegation (a member
- * named `helper` whose body calls `helper.call(this, ...)`) do not count: each
- * survives deleting every real wait (#7132 review).
+ * Declarations, imports, uncalled references and self-delegations don't count: each survives
+ * deleting every real wait.
  */
 export function unitCalls(unit: string, helper: string): boolean {
   return unitFiles(resolve(repoRoot, unit)).some((file) => unitCallsInFile(file, helper));
 }
 
-/** {@link unitCalls} for one file (repo-relative or absolute). */
 export function unitCallsInFile(file: string, helper: string): boolean {
   {
     let found = false;
@@ -561,14 +429,6 @@ const FAILED_CREATE = 'the failed-create cleanup delete does not wait (the row n
 const FLIP_SITE =
   'a DeletionProtection flip around a delete does not wait after the call (the row note)';
 
-/**
- * Send sites of a `waits` operation that reach none of the row's helpers
- * ({@link checkSendSites}), as `<client>:<Operation> <file> <function>` (the
- * outermost named function holding the send) -> why the site does not wait
- * there. Each names exactly ONE site: a second send in the same function, or an
- * exempted site that now reaches a helper, fails the check. Measured on the
- * tree at the #7132 per-site check; keep it minimal.
- */
 export const SEND_SITE_EXEMPTIONS: Readonly<Record<string, string>> = {
   [`bedrock-agentcore-control:DeleteAgentRuntime ${P}agentcore-runtime/wait.ts retireFailedRuntimeCreate`]:
     FAILED_CREATE,
@@ -605,7 +465,6 @@ export const SEND_SITE_EXEMPTIONS: Readonly<Record<string, string>> = {
 const isFunctionValue = (e: ts.Expression | undefined): boolean =>
   e !== undefined && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
 
-/** The name of a named function: a declaration, a method, or a function-valued field or variable. */
 const functionName = (n: ts.Node): string | undefined => {
   if ((ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n)) && n.name && ts.isIdentifier(n.name)) {
     return n.name.text;
@@ -620,22 +479,14 @@ const functionName = (n: ts.Node): string | undefined => {
   return undefined;
 };
 
-/** One named function of a provider unit. */
 interface UnitFunction {
   readonly name: string;
   readonly node: ts.Node;
-  /** The repo-relative file declaring it. */
   readonly file: string;
-  /** Not nested in another named function: a class member or a module-level function. */
   readonly outer: boolean;
-  /** Every callee name in the body, as {@link unitCallsInFile} reads one, plus `new:<X>`. */
   readonly calls: ReadonlySet<string>;
-  /** Callees this analysis resolves to a unit function: `f(`, `this.f(`, `f.call(` / `.apply(`. */
   readonly refs: ReadonlySet<string>;
-  /**
-   * Every entry of {@link calls} in the body, with the END offset of its call
-   * (`wait(send())` ends after `send()` does), and whether it is a {@link refs} one.
-   */
+  /** Offsets are the call's END: in `wait(send())` the wait ends after the send. */
   readonly sites: readonly { readonly name: string; readonly end: number; readonly ref: boolean }[];
 }
 
@@ -678,31 +529,14 @@ function unitFunctions(sf: ts.SourceFile, file: string): UnitFunction[] {
 }
 
 export interface SendSiteFindings {
-  /** Send sites of a `waits` operation the check read. */
   readonly checked: number;
-  /** Sites reaching none of the row's helpers, with no exemption. */
   readonly uncovered: readonly string[];
-  /** Exemptions naming no uncovered site, or more than one. */
   readonly staleExemptions: readonly string[];
 }
 
 /**
- * Per SEND SITE of a `waits` operation: does the send reach one of the row's
- * helpers? A site is covered when a named function holding it
- *   - is itself one of the helpers (the send is the helper's own), or
- *   - calls a helper, directly or through ONE unit function it calls
- *     (`create` -> `this.settledStatus` -> `waitForRuntimeReady`); or
- * when a unit function calling the outermost one (a `send*` wrapper's caller)
- * is a helper, or calls one AFTER that call ends (source order: a wait the
- * caller makes before the send does not cover it), directly or through one
- * unit function. A callee name resolves to the caller's own file's function
- * of that name when its file declares one, else to every unit file's. Deeper
- * reach was measured to cover failed-create cleanup deletes that do not wait
- * (#7132), so it stops there. A helper named `<X>Command` counts as the
- * function constructing `new <X>(`.
- *
- * BOUND: coverage is per FUNCTION, not per path: a function that waits after
- * one send covers a second send of the same operation in it.
+ * Stop at one intermediate unit function: deeper reach counts failed-create cleanup deletes that
+ * don't wait as covered.
  */
 export function checkSendSites(
   population: readonly PopulationRow[],
@@ -733,8 +567,6 @@ export function checkSendSites(
       for (const f of fns) {
         if (f.outer) outerByName.set(f.name, [...(outerByName.get(f.name) ?? []), f]);
       }
-      // A name resolves within the caller's own file when that file declares
-      // it; only otherwise to every unit file declaring it (an import).
       const resolveFrom = (name: string, file: string): UnitFunction[] => {
         const all = outerByName.get(name) ?? [];
         const local = all.filter((g) => g.file === file);
@@ -744,8 +576,6 @@ export function checkSendSites(
         resolveFrom(r, f.file).some((g) => !skip.has(g) && [...g.calls].some(isHelper));
       const reaches = (f: UnitFunction, skip: ReadonlySet<UnitFunction>): boolean =>
         [...f.calls].some(isHelper) || [...f.refs].some((r) => waitsVia(r, f, skip));
-      // The caller arm: `c` calls `outer` and THEN reaches a helper, so a wait
-      // `c` makes before the send does not cover it.
       const reachesAfterCall = (c: UnitFunction, outer: UnitFunction, skip: ReadonlySet<UnitFunction>): boolean => {
         if (!resolveFrom(outer.name, c.file).includes(outer)) return false;
         const call = Math.min(...c.sites.filter((x) => x.ref && x.name === outer.name).map((x) => x.end));
@@ -795,7 +625,6 @@ export interface Findings {
   readonly unclassified: readonly string[];
   readonly stale: readonly string[];
   readonly missingHelper: readonly string[];
-  /** Send sites reaching no helper of their `waits` row, and exemptions that name no such site. */
   readonly uncoveredSites: readonly string[];
 }
 
@@ -815,8 +644,6 @@ export function checkClassification(
     if (verdict?.verdict !== 'waits') continue;
     const named = new Set<string>();
     for (const unit of row.units) {
-      // A helper named `<X>Command` is an INLINE poll: the describe command
-      // must be constructed in the same function as the send.
       const hits = verdict.helpers.filter((h) =>
         h.endsWith('Command') ? unitPollsInline(unit, row.operation, h) : unitCalls(unit, h)
       );
@@ -943,8 +770,6 @@ function main(): void {
     }
   }
   if (problems.length > 0) {
-    // Write mode WARNS and exits 0, like the generators beside it in
-    // `gen:all-matrices`; `--check` is the CI failure.
     process.stderr.write(`async-operation-waits: ${check ? 'FAIL' : 'WARN'}\n${problems.join('\n')}\n`);
     if (check) process.exit(1);
     return;

@@ -1,98 +1,6 @@
-/**
- * Codegen + CI critic: does `cdkd diff` show a REPLACEMENT for every property
- * change an SDK provider's `update()` handles by replacing the resource?
- * (issue #6656)
- *
- * THE GAP THIS CLOSES
- * -------------------
- * Some providers meet a property change inside `update()` by creating a new
- * resource (and deleting the old one), and report it with `wasReplaced` / a
- * new physical id. The deploy then REPLACES the resource, while `cdkd diff`,
- * `--require-approval` and `diff --fail-on` (one classification) read the
- * change as an UPDATE unless the replacement rules or the CFn schema's
- * `createOnlyProperties` say otherwise. A user approving the diff approves a
- * replacement they were never shown (#6509 SNS subscription, #6513 ACM
- * `ValidationMethod`, found one at a time).
- *
- * WHAT A REPLACE BRANCH IS (offline, TypeScript AST)
- * --------------------------------------------------
- * From `update()`, transitively through the code it reaches (`this.x` class
- * and resolvable base-class members, `this:` companion functions — called as
- * `this.x()` or `x.call(this, ...)` — and module / relative-import functions),
- * narrowed per resource type as `gen-update-path-coverage.ts` narrows
- * (`resourceType` comparisons and `switch`es), a SITE is either:
- *   - was-replaced — an object literal member `wasReplaced: <expr>` whose value
- *                    is not the literal `false` (a computed value is itself a
- *                    guard of the site);
- *   - own-create   — a call of the provider's own create path: `this.create()`
- *                    or a member / companion that `create()` returns the
- *                    result of (transitively). A replacement that keeps
- *                    reporting `wasReplaced: false` (a Lambda permission's
- *                    remove + add) is still one.
- * A replacement the provider builds without either — a `Create*Command` sent
- * for the primary resource with no own-create call and no `wasReplaced` — is
- * out of reach. A returned physical id that differs from the recorded one is
- * NOT a signal: on the update paths that return one without either signal it
- * is an in-place change (an inline policy rename, a policy's target list, an
- * id re-spelled from the update response), as CloudFormation also updates.
- * The custom resource provider is outside the universe (no schema type): its
- * handler decides a replacement at run time, which no diff can preview.
- *
- * WHICH PROPERTY CHANGES LEAD INTO IT (the triggers)
- * --------------------------------------------------
- * The GUARDS of a site are the conditions it sits under on the path from
- * `update()`: an enclosing `if` / `?:` / `&&` / `||` / `??` / loop / `switch`
- * (not a resource-type test), and every earlier `if` in an enclosing block
- * whose then-arm always ends in `return` / `throw` (an early exit), in the
- * function holding the site and at each call site leading to it. A guard's
- * READS are grown through its data flow: a `const` / `let` local to its
- * initialiser and every assignment of it, a `for (const k of LIST)` binding to
- * `LIST`, a destructured `{ A }` to `A`, a module-level declaration to its
- * initialiser, and a resolvable called function to its whole body. A read is
- * `<expr>.Name`, `<expr>['Name']` or the string `'Name'`. Parameters are not
- * followed: the property BAG itself names no property. A site's triggers are
- * the reads that are writable top-level properties of the type in its
- * committed CFn schema.
- *
- * A site whose guards read no property (it replaces on any change, or only on
- * a path no template change reaches) cannot be derived and needs a
- * {@link BRANCH_DISPOSITIONS} entry; a derived read that does not lead into
- * the branch (it is read only to EXEMPT a case) needs a
- * {@link NOT_A_TRIGGER} entry.
- *
- * CLASSIFICATION (per site x trigger)
- * -----------------------------------
- *   - replacement — the diff replaces for any change of it:
- *                   `replacementProperties`, or create-only in the committed
- *                   CFn schema while the rules neither mark it updateable nor
- *                   give it a predicate (`DiffCalculator`'s fallback order);
- *   - conditional — a `conditionalReplacements` predicate decides; its unit
- *                   tests pin that it answers for the provider's branch;
- *   - exempt      — a {@link NOT_A_TRIGGER} entry with its reason;
- *   - gap         — the diff shows an UPDATE for a change the deploy performs
- *                   as a replacement. BLOCKS CI.
- *
- * `--check` fails on a gap, on a site with no derived trigger and no
- * disposition, on a stale disposition / exemption, on a `this.x()` the walk
- * cannot resolve, and on a generated file that is not what this script writes.
- *
- * BOUNDS
- * ------
- * Top-level properties only, as the replacement rules are. A trigger read
- * only inside a callee's body is attributed to every guard that calls it (an
- * over-approximation, settled by NOT_A_TRIGGER). Positions, not values: a
- * guard's reads are property names, not which change of them replaces.
- *
- * Writes `docs/_generated/provider-replace-branches.{json,md}`.
- *
- * Usage:
- *   node --experimental-strip-types scripts/gen-provider-replace-branches.ts          # write the table
- *   node --experimental-strip-types scripts/gen-provider-replace-branches.ts --check  # fail on a gap or stale file
- */
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// `typescript-v6` is an npm alias of typescript@6 (see gen-property-coverage.ts).
 import ts from 'typescript-v6';
 import { parseProviderSource } from './gen-property-coverage.ts';
 import {
@@ -120,24 +28,10 @@ export const OUT_MD = resolve(repoRoot, 'docs/_generated/provider-replace-branch
 export type Signal = 'was-replaced' | 'own-create';
 
 export interface BranchDisposition {
-  /**
-   * - `every-property` — the branch runs for any change that reaches
-   *   `update()`, so every writable property of the type is a trigger;
-   * - `no-template-trigger` — no property change of a template deploy
-   *   reaches it (a rollback replay over an unchanged bag, a refusal-guarded
-   *   revert path); it carries no trigger;
-   * - `handler-decided` — the replacement is decided at run time by code cdkd
-   *   does not hold (a custom resource handler returning a new
-   *   `PhysicalResourceId`), which CloudFormation cannot preview either.
-   */
   readonly kind: 'every-property' | 'no-template-trigger' | 'handler-decided';
   readonly rationale: string;
 }
 
-/**
- * Site key (see {@link siteKey}) -> why its triggers are not derived. Every
- * entry must still name a site: `--check` refuses a stale one.
- */
 export const BRANCH_DISPOSITIONS: ReadonlyMap<string, BranchDisposition> = new Map<
   string,
   BranchDisposition
@@ -186,27 +80,11 @@ export const BRANCH_DISPOSITIONS: ReadonlyMap<string, BranchDisposition> = new M
 ]);
 
 export interface TriggerExemption {
-  /**
-   * - `not-a-trigger` — the guard reads it, but no change of it leads into the
-   *   branch on a template deploy;
-   * - `cfn-update` — the branch replaces for it, CloudFormation's own diff
-   *   shows an update for the same change, and the replacement is not visible
-   *   as one to the user (checked with `@aws-cdk/cloudformation-diff`).
-   */
   readonly kind: 'not-a-trigger' | 'cfn-update';
-  /**
-   * `<file>:<function>` of the sites it answers for. A replace site the type
-   * gains elsewhere is classified on its own, never exempted by this entry.
-   */
   readonly at: string;
   readonly rationale: string;
 }
 
-/**
- * `AWS::X::Y#Prop` -> why a property a site's guards read is not a change the
- * diff must show as a replacement. Every entry must still name a derived
- * read: `--check` refuses a stale one.
- */
 export const NOT_A_TRIGGER: ReadonlyMap<string, TriggerExemption> = new Map<string, TriggerExemption>([
   [
     'AWS::EC2::SecurityGroupIngress#Description',
@@ -274,10 +152,6 @@ export const NOT_A_TRIGGER: ReadonlyMap<string, TriggerExemption> = new Map<stri
 
 export const triggerKey = (resourceType: string, prop: string): string => `${resourceType}#${prop}`;
 
-// ---------------------------------------------------------------------------
-// The walk.
-// ---------------------------------------------------------------------------
-
 interface Guard {
   readonly expr: ts.Node;
   readonly file: string;
@@ -302,10 +176,6 @@ export interface WalkResult {
   readonly hasUpdate: boolean;
   readonly sites: readonly RawSite[];
   readonly unresolved: ReadonlySet<string>;
-  /**
-   * A callee parameter -> the argument expressions the walked calls bind to
-   * it, so a guard reading a parameter reads what the callers passed.
-   */
   readonly bindings: ParamBindings;
 }
 
@@ -329,11 +199,6 @@ const unwrap = (e: ts.Expression): ts.Expression => {
   return x;
 };
 
-/**
- * How `stmt` leaves the enclosing function on every path: `'throw'` when every
- * path throws, `'return'` when every path leaves and at least one returns,
- * `null` when some path falls through.
- */
 function exitKind(stmt: ts.Statement | undefined): 'return' | 'throw' | null {
   if (!stmt) return null;
   if (ts.isReturnStatement(stmt)) return 'return';
@@ -354,7 +219,6 @@ function exitKind(stmt: ts.Statement | undefined): 'return' | 'throw' | null {
 
 const alwaysExits = (stmt: ts.Statement | undefined): boolean => exitKind(stmt) !== null;
 
-/** The name of the function or method `node` sits in, for the site key. */
 function enclosingFunctionName(node: ts.Node): string {
   for (let p: ts.Node | undefined = node.parent; p; p = p.parent) {
     if ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name && ts.isIdentifier(p.name)) {
@@ -372,11 +236,6 @@ function enclosingFunctionName(node: ts.Node): string {
   return '(module)';
 }
 
-/**
- * `this.m(...)` -> `{ name: 'm', viaCall: false }`; `m.call(this, ...)` ->
- * `{ name: 'm', viaCall: true }` (a `this:` companion function, which a class
- * member of the same name delegates to); otherwise null.
- */
 function ownCall(call: ts.CallExpression): { name: string; viaCall: boolean } | null {
   const callee = unwrap(call.expression);
   if (ts.isPropertyAccessExpression(callee) && callee.expression.kind === ts.SyntaxKind.ThisKeyword) {
@@ -395,7 +254,6 @@ function ownCall(call: ts.CallExpression): { name: string; viaCall: boolean } | 
 
 type OwnResolver = (name: string, viaCall: boolean) => { node: ts.Node; file: string } | null;
 
-/** A `this.x` member (else companion); for `x.call(this)` the companion first. */
 function ownResolver(
   members: ReadonlyMap<string, { node: ts.Node; file: string }>,
   companions: ReadonlyMap<string, { file: string; fn: ts.FunctionDeclaration }>
@@ -408,7 +266,6 @@ function ownResolver(
   };
 }
 
-/** The body a member / companion / module function declaration runs. */
 function bodyOf(node: ts.Node): ts.Node | undefined {
   if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) return node.body;
   if (ts.isVariableDeclaration(node)) {
@@ -429,7 +286,6 @@ export function walkReplaceBranches(input: WalkInput, resourceType: string): Wal
 
   const resolveOwn = ownResolver(members, companions);
 
-  // ---- the create path: create() and what it returns the result of ----
   const createEntries = new Set<string>(['create']);
   const createQueue: string[] = ['create'];
   while (createQueue.length > 0) {
@@ -455,13 +311,14 @@ export function walkReplaceBranches(input: WalkInput, resourceType: string): Wal
 
   const sites: RawSite[] = [];
   const bindings = new Map<ts.ParameterDeclaration, Guard[]>();
-  /** Bind `args` (in `f`) to the parameters of the function whose body is `body`. */
+  /**
+   * `x.call(this, a)` hands `this` to a `this:` parameter; a plain call of a `this:` function
+   * skips it.
+   */
   const bindArgs = (body: ts.Node, args: readonly ts.Expression[], f: string, viaCall: boolean): void => {
     const fn = ts.isFunctionLike(body) ? body : body.parent;
     if (!fn || !ts.isFunctionLike(fn)) return;
     const params = fn.parameters;
-    // `x.call(this, a)` hands `this` to a `this:` parameter; a plain call of a
-    // `this:` function skips it.
     const offset = viaCall ? (isThisParam(params[0]) ? 0 : -1) : isThisParam(params[0]) ? 1 : 0;
     args.forEach((arg, i) => {
       const param = params[i + offset];
@@ -499,13 +356,11 @@ export function walkReplaceBranches(input: WalkInput, resourceType: string): Wal
       if (ts.isIfStatement(st)) {
         const reach = branchReach(st.expression, resourceType);
         if (reach) {
-          // `if (resourceType === 'AWS::X') return ...` ends X's walk here.
           if (reach.then && !reach.else && alwaysExits(st.thenStatement)) return;
           continue;
         }
-        // An early `return` guards what follows. An arm that only THROWS is a
-        // refusal: what it reads can keep a change out of the branch, never
-        // lead one into it.
+        // A throw-only arm is a refusal: its reads can keep a change out of the branch, never lead
+        // one in.
         if (exitKind(st.thenStatement) === 'return' && !st.elseStatement) {
           g = [...g, { expr: st.expression, file: f }];
         }
@@ -654,11 +509,6 @@ export function walkReplaceBranches(input: WalkInput, resourceType: string): Wal
   return { hasUpdate: true, sites, unresolved, bindings };
 }
 
-// ---------------------------------------------------------------------------
-// A guard's reads, grown through its data flow.
-// ---------------------------------------------------------------------------
-
-/** Every name `<expr>.Name`, `<expr>['Name']`, `'Name'` a guard's data flow reads. */
 export function guardReads(
   guards: readonly Guard[],
   index: ModuleIndex,
@@ -668,14 +518,12 @@ export function guardReads(
   const out = new Set<string>();
   const seen = new Set<ts.Node>();
 
-  /** Where `id` is declared, walking out through the functions holding it. */
   const localSources = (id: ts.Identifier): { found: boolean; sources: ts.Node[]; bound?: readonly Guard[] } => {
     const name = id.text;
     for (let p: ts.Node | undefined = id.parent; p; p = p.parent) {
       if (!ts.isFunctionLike(p) && !ts.isSourceFile(p)) continue;
       if (ts.isSourceFile(p)) return { found: false, sources: [] };
       for (const param of p.parameters) {
-        // A parameter reads what the walked callers passed for it.
         if (bindingHas(param.name, name)) return { found: true, sources: [], bound: bindings.get(param) ?? [] };
       }
       const sources: ts.Node[] = [];
@@ -689,8 +537,6 @@ export function guardReads(
             const loop = n.parent?.parent;
             if (loop && (ts.isForOfStatement(loop) || ts.isForInStatement(loop))) sources.push(loop.expression);
           } else {
-            // Destructured: the key it is bound from is a read, and so is
-            // what the value is computed from.
             for (const key of bindingKeys(n.name, name)) out.add(key);
             if (n.initializer) sources.push(n.initializer);
           }
@@ -737,7 +583,6 @@ export function guardReads(
     }
     if (ts.isIdentifier(n)) {
       const p = n.parent;
-      // A name, not a reference.
       if (p && (ts.isPropertyAssignment(p) || ts.isPropertyAccessExpression(p)) && p.name === n) return;
       if (p && (ts.isVariableDeclaration(p) || ts.isParameter(p) || ts.isBindingElement(p)) && p.name === n) return;
       const local = localSources(n);
@@ -769,7 +614,6 @@ function bindingHas(name: ts.BindingName, wanted: string): boolean {
   return name.elements.some((el) => !ts.isOmittedExpression(el) && bindingHas(el.name, wanted));
 }
 
-/** For `{ A: x, B }` bound to `wanted`, the key(s) it reads from the object. */
 function bindingKeys(name: ts.BindingName, wanted: string): string[] {
   if (ts.isIdentifier(name)) return [];
   const out: string[] = [];
@@ -786,18 +630,12 @@ function bindingKeys(name: ts.BindingName, wanted: string): string[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Classification.
-// ---------------------------------------------------------------------------
-
 export type Verdict = 'replacement' | 'conditional' | 'provider-marked' | 'exempt' | 'gap';
 
 export interface TriggerRow {
   readonly property: string;
   readonly verdict: Verdict;
-  /** For `replacement`: `rule` (replacementProperties) or `create-only` (schema). */
   readonly via?: 'rule' | 'create-only';
-  /** For `exempt`: the {@link TriggerExemption} kind. */
   readonly exemption?: TriggerExemption['kind'];
   readonly rationale?: string;
 }
@@ -822,13 +660,6 @@ export interface SchemaFacts {
   readonly createOnly: ReadonlySet<string>;
 }
 
-/**
- * What `cdkd diff` decides for a change of `prop`, in `DiffCalculator`'s
- * order. `providerMarked` is the type's `PROVIDER_REPLACEMENT_PLANNERS`
- * property list (`src/analyzer/diff-calculator/provider-replacement.ts`): the
- * diff marks such a change a replacement the provider performs, whatever the
- * rules say, unless the engine replaces it anyway.
- */
 export function diffVerdict(
   prop: string,
   rules: RuleSets | undefined,
@@ -851,11 +682,6 @@ export function diffVerdict(
   return { verdict: engine };
 }
 
-/**
- * `PROVIDER_REPLACEMENT_PLANNERS`' type -> property list, read from its
- * source. A table this cannot read REFUSES: a missed entry would only add
- * gaps, but a misread list would hide them.
- */
 export function parseProviderMarks(source: string): Map<string, Set<string>> {
   const sf = ts.createSourceFile('provider-replacement.ts', source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.TS);
   const fail = (what: string): never => {
@@ -895,10 +721,6 @@ export function parseProviderMarks(source: string): Map<string, Set<string>> {
   return out;
 }
 
-/**
- * `<Type> <file>:<function> <signal>#<n>` — `n` counts the type's sites of
- * that signal in that function, in walk order (1-based).
- */
 export const siteKey = (resourceType: string, file: string, fn: string, signal: Signal, n: number): string =>
   `${resourceType} ${file}:${fn} ${signal}#${n}`;
 
@@ -907,18 +729,15 @@ export interface ClassifyInput {
   readonly companions: readonly string[];
   readonly index: ModuleIndex;
   readonly rules: ReadonlyMap<string, RuleSets>;
-  /** {@link parseProviderMarks}' answer. */
   readonly providerMarks?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly schema: (resourceType: string) => SchemaFacts | null;
   readonly dispositions?: ReadonlyMap<string, BranchDisposition>;
   readonly notATrigger?: ReadonlyMap<string, TriggerExemption>;
-  /** Repo-relative name for a file (rows carry it). */
   readonly display?: (file: string) => string;
 }
 
 export interface ClassifyOutput {
   readonly sites: SiteRow[];
-  /** `Class (Type): this.x()` the walk could not resolve. BLOCKS CI. */
   readonly unresolved: string[];
 }
 
@@ -967,7 +786,6 @@ export function classifyFile(input: ClassifyInput): ClassifyOutput {
         const writable = [...facts.properties].filter((p) => !facts.readOnly.has(p)).sort();
         const counters = new Map<string, number>();
         const seenNodes = new Map<ts.Node, number>();
-        // A site reached by two call paths is one site: merge its guards.
         const merged: { raw: RawSite; guards: Guard[] }[] = [];
         for (const raw of walk.sites) {
           const at = seenNodes.get(raw.node);
@@ -996,17 +814,12 @@ export function classifyFile(input: ClassifyInput): ClassifyOutput {
             const v = diffVerdict(p, typeRules, facts, input.providerMarks?.get(resourceType));
             const entry = notATrigger.get(triggerKey(resourceType, p));
             const exempt = entry?.at === `${relFile}:${raw.fn}` ? entry : undefined;
-            // An exemption answers only for a read the diff would show as an
-            // update; over a replacement it changes nothing.
             if (exempt !== undefined && v.verdict === 'update' && disposition?.kind !== 'every-property') {
               return { property: p, verdict: 'exempt', exemption: exempt.kind, rationale: exempt.rationale };
             }
             if (v.verdict === 'update') return { property: p, verdict: 'gap' };
             return v.via ? { property: p, verdict: v.verdict, via: v.via } : { property: p, verdict: v.verdict };
           });
-          // A disposition saying no template change reaches the site holds
-          // only while its guards read no property: a site that gains a
-          // derived trigger (or a new site taking its key) is re-examined.
           const status: SiteStatus = triggers.some((t) => t.verdict === 'gap')
             ? 'gap'
             : disposition !== undefined && disposition.kind !== 'every-property' && derived.length > 0
@@ -1051,8 +864,8 @@ export interface ReplaceBranchReport {
 }
 
 export function buildReport(sites: readonly SiteRow[]): ReplaceBranchReport {
-  // Code-unit order, not localeCompare: the committed table must not depend on
-  // the runner's locale, or `--check` reads it as stale.
+  // Code-unit order, not localeCompare: a locale-dependent committed table would make `--check`
+  // read it as stale.
   const sorted = [...sites].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   const all = sorted.flatMap((s) => s.triggers);
   const count = (v: Verdict): number => all.filter((t) => t.verdict === v).length;
@@ -1073,27 +886,20 @@ export function buildReport(sites: readonly SiteRow[]): ReplaceBranchReport {
   };
 }
 
-/** `Type#Prop (site key)` for every trigger the diff classifies as an update. BLOCKS CI. */
 export function findGaps(report: ReplaceBranchReport): string[] {
   return report.sites.flatMap((s) =>
     s.triggers.filter((t) => t.verdict === 'gap').map((t) => `${triggerKey(s.resourceType, t.property)} (${s.key})`)
   );
 }
 
-/** Sites with no derived trigger and no disposition. BLOCKS CI. */
 export function findUnderived(report: ReplaceBranchReport): string[] {
   return report.sites.filter((s) => s.status === 'underived').map((s) => s.key);
 }
 
-/**
- * Sites recorded as reached by no template change (or decided at run time)
- * whose guards now read a property. BLOCKS CI.
- */
 export function findDispositionConflicts(report: ReplaceBranchReport): string[] {
   return report.sites.filter((s) => s.status === 'disposition-conflict').map((s) => s.key);
 }
 
-/** Disposition / exemption keys that no longer name a site / an exempt trigger row. */
 export function findStaleEntries(
   report: ReplaceBranchReport,
   dispositions: ReadonlyMap<string, BranchDisposition> = BRANCH_DISPOSITIONS,
@@ -1135,7 +941,6 @@ export interface LoadedReport {
   readonly unresolved: string[];
 }
 
-/** The table as `gen:provider-replace-branches` builds it from the real tree. */
 export function loadReport(host: SourceHost = diskHost): LoadedReport {
   const index = new ModuleIndex(host);
   const rules = parseReplacementRules(readFileSync(RULES_FILE, 'utf8'));

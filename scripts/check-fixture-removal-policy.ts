@@ -1,37 +1,12 @@
 /**
- * Classifier for the integ-fixture "stateful L2 needs an explicit
- * removalPolicy" convention (issue #1326).
- *
- * Stateful CDK L2 constructs default to `RemovalPolicy.RETAIN`, which emits
- * `DeletionPolicy: Retain` into the synthesized template. Both CloudFormation
- * and cdkd honor it, so a fixture that omits the policy leaks the resource on
- * EVERY deploy/destroy cycle -- silently, because the destroy still reports
- * success. The originating incident: the `sqs-cloudwatch` fixture's Kinesis
- * `Stream` had no `removalPolicy`, and every benchmark variant synthing that
- * stack in us-west-2 leaked a billed PROVISIONED stream for a month (14
- * streams found by the 2026-07-31 /cleanup sweep; fixed in PR #1327).
- *
- * The lint requires each instantiation of a construct in STATEFUL_CONSTRUCTS
- * to do ONE of:
- *   - pass an explicit `removalPolicy` in its props object (any value --
- *     intentional RETAIN is fine, it just has to be a decision, not a default);
- *   - call `<target>.applyRemovalPolicy(...)` on the assigned variable /
- *     property elsewhere in the same file;
- *   - carry an `allow-default-removal-policy: <reason>` comment on the
- *     statement, for fixtures that intentionally exercise the default.
- *
- * L1 (`Cfn*`) constructs are out of scope: their template default is
- * `Delete`, so omitting the policy does not leak.
- *
- * This module is separate from the test so the classifier can be table-tested
- * against synthetic source shapes rather than only against today's tree.
+ * Stateful L2s default to RETAIN and leak on destroy; L1 (`Cfn*`) defaults to Delete, so it is out
+ * of scope.
  */
 
-// `typescript-v6` is an npm alias of typescript@6: TypeScript 7's package no
-// longer exports the stable compiler API from its root (see package.json).
+// `typescript-v6` aliases typescript@6: TS7 no longer exports the stable compiler API from its
+// root.
 import ts from 'typescript-v6';
 
-/** module suffix (after `aws-cdk-lib/`) -> stateful L2 construct class names. */
 export const STATEFUL_CONSTRUCTS: Record<string, readonly string[]> = {
   'aws-kinesis': ['Stream'],
   'aws-dynamodb': ['Table', 'TableV2'],
@@ -47,33 +22,20 @@ export const STATEFUL_CONSTRUCTS: Record<string, readonly string[]> = {
 };
 
 export const ALLOW_COMMENT = 'allow-default-removal-policy:';
-/** The comment must carry a non-empty rationale after the marker. */
 const ALLOW_COMMENT_RE = /allow-default-removal-policy:\s*\S/;
 
 export interface ConstructHit {
-  /** e.g. `aws-kinesis.Stream` */
   construct: string;
-  /** 1-based line of the `new` expression */
   line: number;
   compliant: boolean;
   via: 'removalPolicy-prop' | 'applyRemovalPolicy' | 'allow-comment' | null;
 }
 
-/** How a hit's constructor reference was written -- used for coverage floors. */
 export interface ScanStats {
   hits: ConstructHit[];
-  /** count of hits reached via `ns.Ctor` (namespace import) */
   viaNamespace: number;
-  /** count of hits reached via bare `Ctor` (named import) */
   viaNamed: number;
-  /** count of hits reached via `cdk.aws_x.Ctor` / `aws_x.Ctor` (barrel) */
   viaBarrel: number;
-  /**
-   * count of hits whose props argument was an identifier resolved to a
-   * same-file variable (e.g. `new TableV2(this, 'T', tableProps)`) rather
-   * than an inline object literal. The dynamodb-globaltable fixture uses this
-   * shape; the first cut of this classifier flagged it as a false positive.
-   */
   propsViaVariable: number;
 }
 
@@ -82,11 +44,10 @@ const CDK_LIB = 'aws-cdk-lib';
 export function scanFixtureSource(fileName: string, source: string): ScanStats {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true);
 
-  // Import bindings ------------------------------------------------------
-  const nsAliases = new Map<string, string>(); // local ns -> module suffix
+  const nsAliases = new Map<string, string>();
   const namedCtors = new Map<string, { module: string; name: string }>();
-  const barrelNs = new Set<string>(); // `import * as cdk from 'aws-cdk-lib'`
-  const barrelNamed = new Map<string, string>(); // local -> module suffix (aws_s3 etc.)
+  const barrelNs = new Set<string>();
+  const barrelNamed = new Map<string, string>();
 
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
@@ -124,7 +85,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     }
   }
 
-  // Constructor-reference resolution ------------------------------------
   type Resolved = { construct: string; shape: 'namespace' | 'named' | 'barrel' };
   const resolveCtor = (expr: ts.Expression): Resolved | null => {
     if (ts.isIdentifier(expr)) {
@@ -142,7 +102,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
       }
       return null;
     }
-    // `cdk.aws_s3.Bucket`
     if (
       ts.isPropertyAccessExpression(qualifier) &&
       ts.isIdentifier(qualifier.expression) &&
@@ -157,7 +116,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     return null;
   };
 
-  // Compliance helpers ---------------------------------------------------
   const objectHasRemovalPolicy = (obj: ts.ObjectLiteralExpression): boolean =>
     obj.properties.some(
       (p) =>
@@ -166,7 +124,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
         p.name.text === 'removalPolicy',
     );
 
-  /** Resolve `const tableProps = { ... }` for a props-identifier argument. */
   const resolvePropsVariable = (name: string): ts.ObjectLiteralExpression | null => {
     let found: ts.ObjectLiteralExpression | null = null;
     const walk = (node: ts.Node): void => {
@@ -200,7 +157,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     return { ok: false, viaVariable: false };
   };
 
-  /** LHS text (`fileSystem`, `this.bucket`, ...) the new-expression is assigned to. */
   const assignmentTarget = (node: ts.NewExpression): string | null => {
     const parent = node.parent;
     if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
@@ -216,9 +172,7 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     return null;
   };
 
-  // AST-collected `<lhs>.applyRemovalPolicy(...)` call targets. Resolving via
-  // the AST (rather than a raw-source regex) means a commented-out or
-  // string-embedded call can never credit compliance.
+  // Collected from the AST, not by regex, so a commented-out or string-embedded call never counts.
   const applyTargets = new Set<string>();
   const collectApplyCalls = (node: ts.Node): void => {
     if (
@@ -235,9 +189,8 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
   const callsApplyRemovalPolicy = (target: string): boolean => applyTargets.has(target);
 
   const hasAllowComment = (node: ts.NewExpression): boolean => {
-    // Leading comments attach to the enclosing STATEMENT (or class-property
-    // declaration), not the new-expr. Stop at a class body too so a comment
-    // above the whole class can never credit every initializer inside it.
+    // Comments attach to the enclosing statement; stop at a class body so a class-level comment
+    // never credits its initializers.
     let stmt: ts.Node = node;
     while (
       stmt.parent &&
@@ -249,8 +202,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     }
     const ranges = ts.getLeadingCommentRanges(source, stmt.getFullStart()) ?? [];
     if (ranges.some((r) => ALLOW_COMMENT_RE.test(source.slice(r.pos, r.end)))) return true;
-    // Trailing comment on the first or last line of the (possibly multi-line)
-    // instantiation, e.g. `}); // allow-default-removal-policy: ...`.
     for (const pos of [node.getStart(sf), node.getEnd()]) {
       const lineStart = source.lastIndexOf('\n', pos) + 1;
       const lineEnd = source.indexOf('\n', pos);
@@ -260,7 +211,6 @@ export function scanFixtureSource(fileName: string, source: string): ScanStats {
     return false;
   };
 
-  // Walk ------------------------------------------------------------------
   const stats: ScanStats = {
     hits: [],
     viaNamespace: 0,

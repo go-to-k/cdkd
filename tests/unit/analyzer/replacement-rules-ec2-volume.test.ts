@@ -5,22 +5,6 @@ import {
   isStatefulRecreateTargetForReplace,
 } from '../../../src/provisioning/stateful-types.js';
 
-/**
- * Regression coverage for issue #1356.
- *
- * The CFn registry schema for `AWS::EC2::Volume` declares NO
- * `createOnlyProperties` (live-verified 2026-08-03: `describe-type` returns
- * `createOnlyProperties: null`), so the `create-only-properties.ts` schema
- * fallback classified nothing and an immutable-property change was attempted
- * as an in-place UPDATE. AWS rejected the deploy ("Volume properties other
- * than AutoEnableIO, type, size, and IOPS cannot be updated") where
- * CloudFormation REPLACES the volume.
- *
- * The hand-authored registry rule is what closes the gap — and because a
- * volume replacement destroys the filesystem, the type also joins
- * `STATEFUL_TYPES` so the deploy engine's property-driven replacement guard
- * demands `--force-stateful-recreation`.
- */
 const VOLUME = 'AWS::EC2::Volume';
 
 describe('ReplacementRulesRegistry — AWS::EC2::Volume immutable properties (#1356)', () => {
@@ -49,9 +33,6 @@ describe('ReplacementRulesRegistry — AWS::EC2::Volume immutable properties (#1
   });
 
   it('classifies both the immutable and the mutable set explicitly', () => {
-    // `isClassified` gates the CFn-schema fallback in DiffCalculator. Pinning
-    // it here is what guarantees the (empty) schema fallback can never
-    // override the deliberate in-place classification above.
     for (const prop of [
       'AvailabilityZone',
       'AvailabilityZoneId',
@@ -71,10 +52,6 @@ describe('ReplacementRulesRegistry — AWS::EC2::Volume immutable properties (#1
   });
 
   it('leaves the uncertain properties unclassified so the schema fallback still applies', () => {
-    // Deliberately NOT guessed at — a wrong "replacement" classification here
-    // would DELETE a data-bearing volume. Leaving them unclassified keeps
-    // today's graceful degradation and lets the DescribeType fallback pick
-    // them up if AWS ever populates `createOnlyProperties`.
     for (const prop of ['MultiAttachEnabled', 'SourceVolumeId', 'VolumeInitializationRate']) {
       expect(registry.isClassified(VOLUME, prop)).toBe(false);
     }

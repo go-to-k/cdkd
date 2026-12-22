@@ -5,21 +5,8 @@ import { Platform } from 'aws-cdk-lib/aws-ecr-assets';
 import type { Construct } from 'constructs';
 
 /**
- * `AWS::Lambda::Function` `AcceleratorConfig` on the SDK route (issue #6352).
- *
  *   covers: AWS::Lambda::Function
  *   covers: AWS::Lambda::CapacityProvider
- *
- * GPU memory applies to a container-image function on a GPU Lambda Managed
- * Instances capacity provider (x86_64, GPU instance types only, in a VPC).
- * aws-cdk-lib's `CfnFunction` does not model the property yet, hence the
- * override. The image is a one-file Python handler: nothing here needs a model
- * or a GPU workload, only the configuration AWS reports back.
- *
- * - default: `AcceleratorMemorySize` 12.
- * - `CDKD_TEST_UPDATE=true`: 6, an in-place change.
- * - `CDKD_TEST_REMOVAL=true`: no AcceleratorConfig, which update() refuses
- *   before any call (no UpdateFunctionConfiguration value removes it).
  */
 export class LambdaAcceleratorConfigStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -28,10 +15,7 @@ export class LambdaAcceleratorConfigStack extends cdk.Stack {
     const updating = process.env['CDKD_TEST_UPDATE'] === 'true';
     const removal = process.env['CDKD_TEST_REMOVAL'] === 'true';
 
-    // The smallest GPU footprint: one isolated subnet and 4-vCPU GPU types
-    // (16 GB T4 / 24 GB A10G / 24 GB L4), so one instance fits an 8-vCPU G
-    // quota. Lambda Managed Instances accepted a single subnet and these
-    // xlarge types (measured in us-east-1, 2026-11-21).
+    // Keep one subnet and 4-vCPU GPU types, so one instance fits an 8-vCPU G quota.
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 1,
       natGateways: 0,
@@ -39,7 +23,7 @@ export class LambdaAcceleratorConfigStack extends cdk.Stack {
     });
     const sg = new ec2.SecurityGroup(this, 'LmiSg', { vpc });
 
-    // Named, so verify.sh's cleanup can delete it without reading state.
+    // Named so verify.sh's cleanup can delete it without reading state.
     const provider = new lambda.CapacityProvider(this, 'GpuProvider', {
       capacityProviderName: `${this.stackName}-gpu`,
       subnets: vpc.isolatedSubnets,

@@ -5,9 +5,8 @@ const mockSend = vi.fn();
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
-    // The lookup before a create (go-to-k/cdkd#4403): STS answers a marker
-    // account, and only a read of THAT account's ARN is answered "not
-    // found", so the name is free and every other call reaches `mockSend`.
+    // STS answers a marker account, and only that account's topic read is "not found", so the
+    // pre-create lookup sees the name as free.
     sns: {
       send: (command: { constructor: { name: string }; input?: { TopicArn?: string } }) =>
         command.constructor.name === 'GetTopicAttributesCommand' &&
@@ -55,20 +54,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('Class 1 — standard topic (FifoTopic=false) does not send FIFO-only attrs to AWS on round-trip', async () => {
-    // Mechanical guard for Class 1 placeholder regression on type-
-    // discriminator-dependent fields. See docs/provider-rules.md#readcurrentstate-for-drift-detection
-    //  "Read-update round-trip test".
-    //
-    // SNS FifoThroughputScope is FIFO-only. On a STANDARD topic
-    // readCurrentState must NOT emit it as a placeholder (or, if it
-    // does, the round-trip update() must not push it). Either way the
-    // SetTopicAttributes call for FifoThroughputScope must NEVER
-    // happen on a standard topic — AWS rejects with
-    // "FifoThroughputScope is only valid on FIFO topics".
-
-    // Build observed snapshot directly (matches what readCurrentState
-    // would produce for a standard topic — readCurrentState is
-    // exercised by its own dedicated test file).
     const observed = {
       TopicName: 'standard-topic',
       DisplayName: '',
@@ -77,18 +62,10 @@ describe('SNSTopicProvider read-update round-trip', () => {
       TracingConfig: '',
       SignatureVersion: '',
       Tags: [] as Array<{ Key: string; Value: string }>,
-      // FifoTopic absent on standard topic. FifoThroughputScope
-      // intentionally NOT in the snapshot — the Class 1 guard kicks in
-      // at readCurrentState (not emitted on standard topic).
     };
 
-    // Round-trip
     await provider.update('L', STANDARD_TOPIC_ARN, 'AWS::SNS::Topic', observed, observed);
 
-    // Assert: no SetTopicAttributes call ever set FifoThroughputScope
-    // (or any other FIFO-only attribute). All attrs in the snapshot
-    // are equal between new and old, so the diff-based update should
-    // produce zero SetTopicAttributes calls.
     const setAttrCalls = mockSend.mock.calls.filter(
       (c) => c[0] instanceof SetTopicAttributesCommand
     );
@@ -99,11 +76,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('round-trip on no-drift snapshot is a logical no-op (zero SetTopicAttributes calls)', async () => {
-    // Stronger assertion for diff-based providers: state == AWS
-    // implies update() must make no AWS-side mutations. PR #161
-    // verified this by switching drift --revert to "AWS-current base
-    // + drifted overlay" — but the round-trip test is the structural
-    // guard for the next time someone changes update()'s diff logic.
     const observed = {
       TopicName: 'standard-topic',
       DisplayName: 'my-display',
@@ -123,16 +95,8 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('create() normalizes lowercase Protocol (CDK template emits "lambda") to PascalCase attribute prefix', async () => {
-    // Regression guard for the lowercase-Protocol bug. CDK templates
-    // emit `Protocol: 'lambda'` (and `'sqs'` / `'http'` / ...). The
-    // pre-fix code did naive `${protocol}SuccessFeedbackRoleArn`
-    // concatenation and produced `lambdaSuccessFeedbackRoleArn` which
-    // AWS rejects. After the fix every per-protocol attribute name
-    // must be PascalCase-prefixed (`LambdaSuccessFeedbackRoleArn`).
     mockSend
-      // CreateTopic
       .mockResolvedValueOnce({ TopicArn: STANDARD_TOPIC_ARN })
-      // The three SetTopicAttributes calls for Lambda success/sample/failure
       .mockResolvedValue({});
 
     const provider = new SNSTopicProvider();
@@ -152,13 +116,11 @@ describe('SNSTopicProvider read-update round-trip', () => {
       .filter((c) => c[0] instanceof SetTopicAttributesCommand)
       .map((c) => (c[0] as SetTopicAttributesCommand).input.AttributeName);
 
-    // Critical: every attribute name MUST be PascalCase-prefixed.
     expect(setAttrCalls).toEqual([
       'LambdaSuccessFeedbackRoleArn',
       'LambdaSuccessFeedbackSampleRate',
       'LambdaFailureFeedbackRoleArn',
     ]);
-    // None of the lowercase forms are sent.
     expect(setAttrCalls).not.toContain('lambdaSuccessFeedbackRoleArn');
   });
 
@@ -169,11 +131,7 @@ describe('SNSTopicProvider read-update round-trip', () => {
     await provider.create('L', 'AWS::SNS::Topic', {
       TopicName: 'standard-topic',
       DeliveryStatusLogging: [
-        // SQS / HTTP are full uppercase; firehose / application are PascalCase.
         { Protocol: 'sqs', SuccessFeedbackRoleArn: 'arn:aws:iam::1:role/sqs' },
-        // The canonical CDK L2 / CFn-schema spelling of the HTTP family
-        // (issue #1529). It maps to the `HTTP` prefix — the only
-        // HTTP-family prefix AWS accepts.
         { Protocol: 'http/s', FailureFeedbackRoleArn: 'arn:aws:iam::1:role/https' },
         { Protocol: 'firehose', SuccessFeedbackRoleArn: 'arn:aws:iam::1:role/firehose' },
         { Protocol: 'application', FailureFeedbackRoleArn: 'arn:aws:iam::1:role/app' },
@@ -193,12 +151,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('create() sends every HTTP-family spelling to the HTTP prefix, never the nonexistent HTTPS one (issue #1529)', async () => {
-    // Live-verified 2026-08-11: a CFn template carrying `Protocol: http/s`
-    // produces HTTPSuccessFeedbackRoleArn on the live topic, and
-    // SetTopicAttributes rejects HTTPSSuccessFeedbackRoleArn outright with
-    // `InvalidParameter: Invalid parameter: AttributeName`. Before this fix
-    // `http/s` THREW at create time and `https` emitted the rejected
-    // HTTPS* names, so the whole HTTP family was unusable.
     for (const spelling of ['http/s', 'HTTP/S', 'http', 'https', 'HTTPS']) {
       mockSend.mockReset();
       mockSend.mockResolvedValueOnce({ TopicArn: STANDARD_TOPIC_ARN }).mockResolvedValue({});
@@ -225,11 +177,8 @@ describe('SNSTopicProvider read-update round-trip', () => {
         'HTTPSuccessFeedbackSampleRate',
         'HTTPFailureFeedbackRoleArn',
       ]);
-      // The three names AWS rejects must never be emitted, for any
-      // spelling. They are listed exactly rather than matched by a
-      // `startsWith('HTTPS')` prefix test, because `HTTPSuccessFeedbackRoleArn`
-      // (HTTP + SuccessFeedbackRoleArn) also starts with those five
-      // characters — that collision is precisely what made this bug subtle.
+      // Listed exactly: a startsWith('HTTPS') check would also match the valid
+      // HTTPSuccessFeedbackRoleArn.
       for (const rejected of [
         'HTTPSSuccessFeedbackRoleArn',
         'HTTPSSuccessFeedbackSampleRate',
@@ -241,8 +190,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('create() rejects unknown DeliveryStatusLogging Protocol with a clear error', async () => {
-    // A CreateTopic would succeed, so the rejection can only surface from
-    // the per-protocol normalization, not from a missing ARN.
     mockSend.mockResolvedValue({ TopicArn: STANDARD_TOPIC_ARN });
 
     const provider = new SNSTopicProvider();
@@ -251,7 +198,7 @@ describe('SNSTopicProvider read-update round-trip', () => {
         TopicName: 'standard-topic',
         DeliveryStatusLogging: [
           {
-            Protocol: 'kinesis', // not a supported SNS DSL protocol
+            Protocol: 'kinesis',
             SuccessFeedbackRoleArn: 'arn:aws:iam::1:role/x',
           },
         ],
@@ -266,8 +213,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
       })
     ).rejects.toThrow(/kinesis/);
 
-    // Refused by the pre-flight before CreateTopic (go-to-k/cdkd#7627), so
-    // neither CreateTopic nor any per-protocol Set call ever fired.
     const createCalls = mockSend.mock.calls.filter((c) => c[0] instanceof CreateTopicCommand);
     expect(createCalls).toHaveLength(0);
     const setAttrCalls = mockSend.mock.calls.filter(
@@ -277,9 +222,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('update() normalizes lowercase Protocol on a DeliveryStatusLogging diff', async () => {
-    // Regression guard for the same bug on the update path. update()
-    // is reached on a DSL diff; the diff fires when the new value
-    // differs from the previous, so we deliberately differ them.
     mockSend.mockResolvedValue({});
 
     const provider = new SNSTopicProvider();
@@ -296,7 +238,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
           },
         ],
       },
-      // Previous state with a different DSL — forces the diff branch.
       { TopicName: 'standard-topic' }
     );
 
@@ -309,9 +250,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 
   it('FIFO topic round-trip emits FIFO-only attrs without AWS rejection', async () => {
-    // The complement of the standard-topic test: a FIFO topic
-    // legitimately has FifoThroughputScope, and round-tripping should
-    // NOT produce a rejection-shape input.
     const observed = {
       TopicName: 'fifo-topic.fifo',
       FifoTopic: true,
@@ -326,7 +264,6 @@ describe('SNSTopicProvider read-update round-trip', () => {
 
     await provider.update('L', FIFO_TOPIC_ARN, 'AWS::SNS::Topic', observed, observed);
 
-    // No drift → no SetTopicAttributes calls.
     const setAttrCalls = mockSend.mock.calls.filter(
       (c) => c[0] instanceof SetTopicAttributesCommand
     );
@@ -334,19 +271,12 @@ describe('SNSTopicProvider read-update round-trip', () => {
   });
 });
 
-// Auto-mode import resolves a topic from an explicit `--resource` override
-// (an ARN, verified via GetTopicAttributes) or from the template's
-// `Properties.TopicName`, matched against each topic's ARN tail via a
-// paginated ListTopics walk. The `aws:cdk:path` tag match that used to ride
-// the same walk is gone (issue #1134): AWS rejects `aws:`-prefixed tag writes,
-// so that tag never exists on a real resource and the walk could not match.
 describe('SNSTopicProvider import (name-based lookup)', () => {
   const TOPIC_ARN = 'arn:aws:sns:us-east-1:123456789012:my-topic';
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // Drop once-queued responses leaked by earlier tests - clearAllMocks()
-    // clears calls but NOT unconsumed mockResolvedValueOnce entries.
+    // clearAllMocks() does not drop unconsumed mockResolvedValueOnce entries.
     mockSend.mockReset();
   });
 
@@ -370,7 +300,6 @@ describe('SNSTopicProvider import (name-based lookup)', () => {
     const provider = new SNSTopicProvider();
     const result = await provider.import(importInput({ knownPhysicalId: TOPIC_ARN }));
 
-    // Issue #3627: the same map `create()` records.
     expect(result).toStrictEqual({
       physicalId: TOPIC_ARN,
       attributes: { TopicArn: TOPIC_ARN, TopicName: 'my-topic' },
@@ -392,12 +321,10 @@ describe('SNSTopicProvider import (name-based lookup)', () => {
       importInput({ properties: { TopicName: 'my-topic' } })
     );
 
-    // Issue #3627: the same map `create()` records.
     expect(result).toStrictEqual({
       physicalId: TOPIC_ARN,
       attributes: { TopicArn: TOPIC_ARN, TopicName: 'my-topic' },
     });
-    // ListTopics only — no per-candidate tag read.
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockSend.mock.calls[0][0].constructor.name).toBe('ListTopicsCommand');
   });
@@ -415,7 +342,6 @@ describe('SNSTopicProvider import (name-based lookup)', () => {
       importInput({ properties: { TopicName: 'my-topic' } })
     );
 
-    // Issue #3627: the same map `create()` records.
     expect(result).toStrictEqual({
       physicalId: TOPIC_ARN,
       attributes: { TopicArn: TOPIC_ARN, TopicName: 'my-topic' },

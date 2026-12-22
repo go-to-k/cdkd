@@ -6,39 +6,8 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
- * Fixture for issue #4403: a create API that answers success with a resource
- * already holding the name must not have that resource deleted by the
- * provider's partial-create cleanup when a later step of the same create
- * fails.
- *
  * covers: AWS::ElasticLoadBalancingV2::TargetGroup, AWS::ElasticLoadBalancingV2::LoadBalancer,
  * AWS::SNS::Topic, AWS::Events::Rule, AWS::EC2::VPC, AWS::EC2::Subnet
- *
- * Every mode deploys a VPC and one subnet (no internet gateway): `lbvpc`
- * deploys only those, and verify.sh runs it FIRST, so the stack has a record --
- * and its stack instance id (go-to-k/cdkd#5064) -- for the whole run, and the
- * generated names of the other modes are known before their creates. On top of
- * it `MODE` (set per phase by verify.sh) picks ONE resource, each with NO
- * explicit name, so cdkd sends its generated `CdkdPcHandback-<logicalId>-<suffix>`.
- * A generated name is never looked up by the deploy's own name probe
- * (#4180 asks only for an explicit name), so an out-of-band resource under it
- * reaches the create. Each declares a wiring step AWS rejects, so the create
- * fails AFTER the main call:
- *
- *   - `tg`: a `lambda` target group (CreateTargetGroup hands back an existing
- *     one of identical settings) with an attribute key AWS does not
- *     recognize, so ModifyTargetGroupAttributes fails.
- *   - `topic`: a topic (CreateTopic hands back an existing one) with a
- *     DataProtectionPolicy missing its required members, so
- *     SetTopicAttributes fails.
- *   - `rule`: a scheduled rule (PutRule overwrites an existing one) with a
- *     target Id past the 64-character limit, so PutTargets fails.
- *   - `lbvpc` / `lb`: the load balancer needs a subnet the out-of-band holder
- *     can share, so it takes two phases. `lbvpc` deploys only a VPC and one
- *     subnet (no internet gateway); `lb` adds an internal network load
- *     balancer in it (CreateLoadBalancer hands back an existing one of
- *     identical settings) with an attribute key AWS does not recognize, so
- *     ModifyLoadBalancerAttributes fails after the `active` wait.
  */
 export class PartialCreateHandbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

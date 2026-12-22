@@ -1,18 +1,5 @@
 #!/usr/bin/env node
-/**
- * Mark the named logical ids `provisionedBy: 'cc-api'` in the stack's state
- * record, so `cdkd drift` reads and reverts them through Cloud Control, as
- * for a principal deployed with `--recreate-via-cc-api` (the routing sticks
- * to the record). go-to-k/cdkd#6627: a Cloud Control read is not filtered by
- * sibling ownership, so this drives the revert-bag path the SDK readers never
- * reach.
- *
- * Fails LOUDLY when a named id is missing or not an IAM principal: a silent
- * no-op would leave the phase that follows on the SDK route.
- *
- * Usage: route-cc-api.ts <logicalId>...
- * Writes `state.json` directly (no lock): the fixture is the only writer.
- */
+/** Writes `state.json` without a lock: the fixture must be the only writer. */
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 
 const REGION = process.env['AWS_REGION'] ?? 'us-east-1';

@@ -9,13 +9,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * Twenty resources whose SDK create would take over an existing resource of
- * the same generated name, so a NEW first deploy looks every name up before
- * its creates (go-to-k/cdkd#4705, check C): 4 queues, 4 topics, 4 log groups,
- * 3 EventBridge rules, 2 alarms, 2 target groups and 1 ECS cluster -- seven
- * lookups, one per type, all started before the first create. No name is
- * declared, so every name is generated from the per-run stack name.
- *
  * covers: AWS::SQS::Queue
  * covers: AWS::SNS::Topic
  * covers: AWS::Logs::LogGroup
@@ -52,12 +45,6 @@ export class AdoptingMixStack extends cdk.Stack {
 }
 
 /**
- * Many CloudWatch resources in one stack: PERF_ALARMS alarms (default 200),
- * PERF_LOG_GROUPS log groups (default 50), 3 queues and 3 topics. A NEW first
- * deploy looks the alarm names up 100 per DescribeAlarms call and the log
- * groups 50 per DescribeLogGroups call, all in parallel before the first create
- * (go-to-k/cdkd#4705, check C).
- *
  * covers: AWS::CloudWatch::Alarm
  * covers: AWS::Logs::LogGroup
  * covers: AWS::SQS::Queue

@@ -1,42 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#8533.
-#
-# In a VPC with an IPv6 block AWS gives every new security group a `::/0`
-# all-traffic egress rule beside the IPv4 one. A group whose template declares
-# SecurityGroupEgress must hold exactly the declared rules, as CloudFormation's
-# does (measured us-east-1); one declaring none keeps both defaults.
-#
-# Phases:
-#   1. Deploy Open (allowAllOutbound: true), Closed (allowAllOutbound: false),
-#      Plain and Late (no egress declared), each created after the VPC's IPv6
-#      block. Open and Closed hold exactly their declared rule (no `::/0`),
-#      Plain and Late hold both defaults, and `cdkd drift` exits 0.
-#   2. CDKD_TEST_UPDATE=declare: Late declares one egress rule. The update
-#      replaces both defaults with it; drift exits 0.
-#   3. CDKD_TEST_UPDATE=declare,dual: adds Dual (allowAllIpv6Outbound: true),
-#      whose declared `::/0` rule duplicates the default. It holds exactly its
-#      two declared rules; drift exits 0.
-#   go-to-k/cdkd#8631: Empty declares `[]` (both defaults kept; phase 3 gives it
-#      a rule, which replaces both), Emptied goes omitted -> `[]` in phase 2
-#      (defaults kept) and Cleared a rule -> `[]` (no egress left).
-#   4. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -57,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdEc2SgIpv6DefaultEgressExample"
@@ -67,7 +31,6 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 unset CDKD_TEST_UPDATE
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
@@ -116,7 +79,6 @@ deploy() { # usage: deploy <phase>
     return 1
   }
 }
-# The group a logical id prefix names in state (an L2 id carries CDK's hash).
 group_of() { # usage: group_of <phase> <logical id prefix>
   local lid id
   lid="$(state_field "[.resources | to_entries[] | select(.value.resourceType == \"AWS::EC2::SecurityGroup\" and (.key | startswith(\"$2\"))) | .key] | if length == 1 then .[0] else \"\" end")"
@@ -126,14 +88,12 @@ group_of() { # usage: group_of <phase> <logical id prefix>
   id="$(state_field ".resources[\"${lid}\"].physicalId // \"\"")"
   case "${id}" in sg-?*) printf '%s' "${id}" ;; *) echo "FAIL: $1: ${lid} recorded '${id}', not a group id" >&2; return 1 ;; esac
 }
-# A group's live egress, one sorted line per rule: protocol|from|to|cidr|description.
 egress_of() { # usage: egress_of <group id>
   aws ec2 describe-security-group-rules --region "${REGION}" --filters "Name=group-id,Values=$1" --output json |
     jq -r '.SecurityGroupRules[] | select(.IsEgress) |
       "\(.IpProtocol)|\(.FromPort)|\(.ToPort)|\(.CidrIpv4 // .CidrIpv6 // .ReferencedGroupInfo.GroupId // .PrefixListId)|\(.Description // "")"' |
     sort
 }
-# THE ARM: <group>'s live egress is exactly <want> (newline-separated, sorted).
 expect_egress() { # usage: expect_egress <phase> <name> <group id> <want>
   local got want
   want="$(printf '%s\n' "$4" | sort)"
@@ -184,7 +144,6 @@ LATE="$(group_of "phase 1" Late)"
 EMPTY="$(group_of "phase 1" Empty)"
 EMPTIED="$(group_of "phase 1" Emptied)"
 CLEARED="$(group_of "phase 1" Cleared)"
-# Premise: AWS gave groups in this VPC the ::/0 default (Plain declares none).
 expect_egress "phase 1" Plain "${PLAIN}" "${V4_DEFAULT}
 ${V6_DEFAULT}"
 expect_egress "phase 1" Late "${LATE}" "${V4_DEFAULT}

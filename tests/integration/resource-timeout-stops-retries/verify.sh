@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- `--resource-timeout` stops the retries of the delete it timed
-# out (issue #8836).
-#
-# A security group delete AWS refuses with DependencyViolation (another group
-# references it) is retryable, so cdkd's retry loops re-sent it. Before the fix
-# the per-resource timeout fired and was reported, but the engine's retry loop,
-# the destroy runner's loop and the provider's own loop kept starting new
-# attempts behind it: under a 1-minute timeout the run lasted ~16 minutes.
-# Phases:
-#   1. deploy v1: a VPC (one isolated subnet), the security group `Group` and
-#      a topic; an out-of-band group in the VPC references `Group` (premise:
-#      a direct DeleteSecurityGroup of `Group` is refused DependencyViolation);
-#   2. deploy v2 (`Group` removed) under `--resource-timeout
-#      AWS::EC2::SecurityGroup=1m`: it fails, reports the timeout, and ENDS
-#      within BOUND_SECONDS (THE DEPLOY ARM); `Group` is still in AWS and state;
-#   3. `cdkd destroy` under the same timeout: it fails and ends within
-#      BOUND_SECONDS (THE DESTROY ARM); `Group` is still in AWS and state;
-#   4. the out-of-band group is deleted; one destroy exits 0 and nothing of
-#      this fixture is left.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdResourceTimeoutStopsRetriesExample"
@@ -63,21 +29,17 @@ REGION="${AWS_REGION:-us-east-1}"
 FIXTURE_TAG="resource-timeout-stops-retries"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# 60 s timeout + the one DeleteSecurityGroup in flight when it fires + the
-# command's own work (each phase measured ~70 s). Before the fix: ~16 minutes;
-# the security group provider's own loop alone, unfixed, runs ~225 s, so the
-# bound sits below that.
+# Keep below ~225 s, the run time of the security group provider's retry loop alone when the
+# timeout does not stop it.
 BOUND_SECONDS=150
 TIMEOUT_FLAGS=(--resource-warn-after 'AWS::EC2::SecurityGroup=20s' --resource-timeout 'AWS::EC2::SecurityGroup=1m')
 unset CDKD_TEST_UPDATE
 
-# This fixture's VPCs, by tag (one normally; a crashed earlier run may leave more).
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
     --filters "Name=tag:cdkd-integ,Values=${FIXTURE_TAG}" \
     --query 'Vpcs[].VpcId' --output text | tr '\t' '\n' | awk 'NF'
 }
-# This fixture's out-of-band security groups, by tag.
 fixture_oob_groups() { # usage: fixture_oob_groups -- ids, one per line, or a hard failure
   aws ec2 describe-security-groups --region "${REGION}" \
     --filters "Name=tag:cdkd-integ-oob,Values=${FIXTURE_TAG}" \
@@ -135,8 +97,6 @@ state_field() { # usage: state_field <jq path>
 LOG="$(mktemp)"
 CLEANUP_FILES="${LOG}"
 
-# Runs one timed-out command and asserts it failed, reported the timeout, and
-# ended within BOUND_SECONDS; `Group` stays in AWS and in state.
 expect_bounded_failure() { # usage: expect_bounded_failure <phase> <command...>
   local phase="$1" started rc elapsed clean
   shift
@@ -149,10 +109,8 @@ expect_bounded_failure() { # usage: expect_bounded_failure <phase> <command...>
   echo "    ${phase}: exited ${rc} after ${elapsed}s"
   [ "${rc}" != "0" ] || { echo "FAIL: ${phase}: exited 0 while ${GROUP_ID} is still referenced" >&2; exit 1; }
   clean="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG}")"
-  # Sentinel: the timeout is what ended the delete, not some other failure.
   grep -q 'timed out after 1m' <<<"${clean}" || {
     echo "FAIL: ${phase}: no 'timed out after 1m' line; the timeout never fired (wording drift?)" >&2; exit 1; }
-  # THE ARM: before #8836 the retry loops kept the run going ~16 minutes.
   [ "${elapsed}" -le "${BOUND_SECONDS}" ] || {
     echo "FAIL: ${phase}: ran ${elapsed}s, more than ${BOUND_SECONDS}s, after a 1m --resource-timeout (go-to-k/cdkd#8836: retries kept starting after the timeout)" >&2
     exit 1
@@ -178,7 +136,6 @@ OOB_ID="$(aws ec2 create-security-group --region "${REGION}" --vpc-id "${VPC_ID}
 case "${OOB_ID}" in sg-?*) ;; *) echo "FAIL: phase 1 premise: no out-of-band group was created ('${OOB_ID}')" >&2; exit 1 ;; esac
 aws ec2 authorize-security-group-ingress --region "${REGION}" --group-id "${OOB_ID}" \
   --ip-permissions "IpProtocol=tcp,FromPort=443,ToPort=443,UserIdGroupPairs=[{GroupId=${GROUP_ID}}]" >/dev/null
-# Premise: AWS refuses a direct delete of Group with DependencyViolation.
 PROBE="$(aws ec2 delete-security-group --region "${REGION}" --group-id "${GROUP_ID}" 2>&1 >/dev/null || true)"
 grep -q 'DependencyViolation' <<<"${PROBE}" || {
   echo "FAIL: phase 1 premise: deleting ${GROUP_ID} was not refused DependencyViolation: ${PROBE}" >&2; exit 1; }

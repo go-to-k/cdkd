@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — local-run-task multi-container integ test
-#
-# Fully local. Two busybox containers mount /shared and run in dependency
-# order. A host volume without a source path gives each an anonymous volume.
-#
-#     bash tests/integration/local-run-task-multi-container/verify.sh
 
 set -euo pipefail
 
@@ -20,8 +14,8 @@ cleanup() {
   echo "==> Cleanup: stopping any leftover containers"
   cleanup_fixture_task
   if [[ -n "${RUN_DIR}" ]]; then
-    # Failed publication can leave exited containers off the task network.
-    # Remove only the IDs and volumes the shim captured for this invocation.
+    # Remove only the container IDs and volumes the shim captured; exited containers can be off
+    # the task network.
     for file in "${RUN_DIR}"/*.volume; do
       [[ -f "${file}" ]] || continue
       id=${file##*/}
@@ -59,12 +53,10 @@ fi
 echo "==> Synthesizing fixture CDK app"
 ${CDKD} synth >/dev/null
 
-# Capture the run output so we can assert on the `[app]`-prefixed line.
 RUN_DIR=$(mktemp -d -t cdkd-multi-task-XXXXXX)
 OUT_FILE="${RUN_DIR}/task.log"
-# The synchronous run removes its containers before returning. Record the
-# anonymous volumes while each /shared mount can still be inspected so we
-# can clean up only this fixture's volumes, even on a failed assertion.
+# The run removes its containers before returning, so the shim records anonymous volumes while
+# /shared can still be inspected.
 cat > "${RUN_DIR}/docker-shim" <<'SHIM'
 #!/usr/bin/env bash
 set -eu
@@ -106,8 +98,6 @@ assert_mounts_removed() {
 }
 
 echo "==> Running multi-container task"
-# Run synchronously so `cdkd local run-task` waits for the essential
-# container to exit; logs land on stdout with [container-name] prefix.
 CDK_DOCKER="${RUN_DIR}/docker-shim" CDKD_VERIFY_VOLUMES="${RUN_DIR}" \
   ${CDKD} local run-task CdkdLocalRunTaskMultiFixture/AppTask --cluster "${TASK_CLUSTER}" --no-pull --container-host 127.0.0.1 \
   > "${OUT_FILE}" 2>&1
@@ -123,10 +113,7 @@ fi
 
 echo ""
 
-# This fixture runs synchronously, so CDKD tears the containers down itself --
-# the assertion therefore checks cdkd's own teardown, not the script's. `-a` is
-# load-bearing: these containers print and exit, so a running-only check passes
-# while an orphan remains (the leak that survived every run of the sibling).
+# `-a` is required: these containers print and exit, so a running-only check misses an orphan.
 LEFTOVER_CONTAINERS=$(docker ps -a --filter "name=cdkd-local-" --format '{{.ID}}' | wc -l | tr -d ' ')
 if [[ "${LEFTOVER_CONTAINERS}" -ne 0 ]]; then
   echo "FAIL: ${LEFTOVER_CONTAINERS} container(s) still present after cleanup"
@@ -154,9 +141,6 @@ named=$(docker volume ls --filter "label=io.cdkd.task-id=${FIXTURE_TASK_ID}" --f
 stop_fixture_task
 assert_mounts_removed
 
-# Fail creation of the task registry only after both containers started.
-# Keep Docker's original configuration and inherited context, and run the
-# existing assembly with synthetic credentials in a private home.
 verify_failed_handoff() {
   local mode="$1" home="${RUN_DIR}/$1" docker_config="${DOCKER_CONFIG:-${HOME}/.docker}"
   local task_id other containers networks volumes credentials

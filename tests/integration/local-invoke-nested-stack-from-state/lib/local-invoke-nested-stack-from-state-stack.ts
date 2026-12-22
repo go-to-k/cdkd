@@ -6,16 +6,11 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 
-/**
- * Run this fixture's Lambdas and the Fargate task at the HOST's CPU
- * architecture, so nothing runs under emulation on an arm64 dev host (see
- * tests/integration/local-start-api/lib/local-start-api-stack.ts).
- */
+/** Use the host CPU architecture so nothing runs emulated on arm64. */
 const IS_ARM = process.arch === 'arm64';
 const HOST_ARCHITECTURE = IS_ARM ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64;
 const HOST_CPU_ARCHITECTURE = IS_ARM ? ecs.CpuArchitecture.ARM64 : ecs.CpuArchitecture.X86_64;
 
-/** Echoes the env vars the container saw; an API Gateway event gets a 200 with them as the JSON body. */
 const HANDLER_CODE = `
 exports.handler = async (event) => {
   const env = {
@@ -44,19 +39,6 @@ function fn(scope: Construct, id: string, environment: Record<string, string>): 
 }
 
 /**
- * Fixture for `cdkd local invoke | start-api | run-task --from-state` against
- * resources inside CDK NestedStacks.
- *
- *   Stack (parent)  : sqs.Queue PQ, Lambda OuterFn (QUEUE_URL = parent queue)
- *   Stack/Inner     : s3.Bucket B, Lambda InnerFn (BUCKET / QUEUE_URL / QUEUE_ARN),
- *                     LambdaRestApi on InnerFn, Fargate task definition Task
- *   Stack/Inner/Deeper : Lambda DeepFn (PARENT_BUCKET, ROOT_QUEUE) -- two hops
- *
- * The parent's queue and the nested bucket reach the nested templates as
- * nested-template PARAMETERS that CDK fills from the parent, so resolving them
- * under --from-state needs the parent's cdkd state (the nested stack's own
- * record is `<Parent>~<NestedLogicalId>`).
- *
  * covers: AWS::CloudFormation::Stack
  * covers: AWS::SQS::Queue
  * covers: AWS::S3::Bucket
@@ -82,7 +64,8 @@ export class LocalInvokeNestedStackFromStateStack extends cdk.Stack {
       QUEUE_ARN: q.queueArn,
     });
 
-    // cloudWatchRole: false -- CDK's default creates a Retain-policy role + account setting that destroy leaves behind.
+    // cloudWatchRole: false, as CDK's default creates a Retain role and account setting that
+    // destroy leaves behind.
     new apigw.LambdaRestApi(inner, 'Api', { handler: innerFn, cloudWatchRole: false });
 
     const task = new ecs.FargateTaskDefinition(inner, 'Task', {

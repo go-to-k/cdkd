@@ -3,20 +3,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import type { Construct } from 'constructs';
 
 /**
- * A standalone ingress rule whose source is a secret reference
- * (go-to-k/cdkd#7084).
- *
- * The rule's `CidrIp` is `{{resolve:secretsmanager:<name>}}`, so cdkd records
- * it masked and cannot compare the old source with the new one. Moving the
- * rule to another secret replaces it: the create-first create authorizes the
- * new rule under the old physical id and the deploy refuses it as a
- * name-idempotent create. The rule's AWS-minted `sgr-` id proves it was a new
- * rule, so cdkd deletes it again before refusing instead of leaving it open
- * and untracked. `--replace` then completes the move.
- *
- * `CDKD_7084_SECRET` names the secret (verify.sh creates both, outside the
- * stack, so no secret value is in the template).
- *
+ * verify.sh creates the secrets outside the stack so no secret value is in the template.
  * covers: AWS::EC2::SecurityGroup, AWS::EC2::SecurityGroupIngress, AWS::EC2::VPC
  */
 export class SgIngressSecretSourceStack extends cdk.Stack {

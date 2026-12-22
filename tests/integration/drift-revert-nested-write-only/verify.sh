@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6499.
-#
-# An AWS::Events::Connection (Cloud Control routed) keeps its API key at the
-# write-only AuthParameters/ApiKeyAuthParameters/ApiKeyValue, nested under the
-# readable AuthParameters. `cdkd drift --revert` sent the readback's
-# AuthParameters, which lacks the key, and Cloud Control refused the model:
-#   #/AuthParameters/ApiKeyAuthParameters: required key [ApiKeyValue] not found
-# so no revert of a connection could succeed, whatever drifted.
-#
-# Two connections: PlainConn's key is a literal; SecretConn's key is a
-# {{resolve:secretsmanager:...}} dynamic reference, which the revert must
-# resolve, never send as text.
-#
-# Phases:
-#   1. Deploy. Premise: both connections are Cloud Control provisioned and
-#      their baselines hold no ApiKeyValue.
-#   2. `cdkd drift` exits 0.
-#   3. Change both descriptions OUT OF BAND.
-#   4. `cdkd drift` exits 1 and names both.
-#   5. `cdkd drift --revert -y` exits 0; both descriptions are back, and the
-#      key each connection stores is the template's value (the resolved
-#      secret for SecretConn, not the {{resolve:...}} text).
-#   6. `cdkd drift` exits 0 again.
-#   7. Change PlainConn's ApiKeyName (inside the container) out of band;
-#      `--revert` puts it back with the key intact.
-#   8. `--accept` an out-of-band ApiKeyName, change it again, `--revert`: the
-#      ACCEPTED name comes back (only the key comes from the template), key
-#      intact, drift clean.
-#   9. Destroy + gone-probes + the state bucket's object versions swept (the
-#      template carries an unsafePlainText key).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -83,7 +38,6 @@ SECRET_ID="SecretConnConnection8E194AA8"
 DRIFT_LOG=""
 REVERT_DIR=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -129,7 +83,7 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Create after the pre-run cleanup, which removes it.
 REVERT_DIR="$(mktemp -d)"
 
 run_drift() { # usage: run_drift [extra drift flags...] -> sets DRIFT_RC; output in DRIFT_LOG
@@ -174,7 +128,7 @@ expect_stored_key() { # usage: expect_stored_key <connection name> <want> <phase
     echo "FAIL: $3: get-secret-value failed" >&2
     return 1
   fi
-  # The values are this fixture's own test literals; compared, never printed.
+  # Compare the API key values, never print them.
   if [ "$(jq -r '.api_key_value // empty' <<<"${stored}")" != "$2" ]; then
     echo "FAIL: $3: connection $1 does not store the template's API key" >&2
     exit 1
@@ -212,8 +166,6 @@ if [ -z "${PLAIN_NAME}" ] || [ -z "${SECRET_NAME}" ] || [ -z "${KEY_SECRET_ARN}"
   echo "FAIL: Phase 1: the state lacks a connection or key secret record" >&2
   exit 1
 fi
-# Premise: Cloud Control provisioned, and the baseline (the read) holds no
-# ApiKeyValue. Without both this run proves nothing.
 for id in "${PLAIN_ID}" "${SECRET_ID}"; do
   if [ "$(jq -r --arg id "${id}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
     echo "FAIL: premise: ${id} is not Cloud Control provisioned" >&2
@@ -295,7 +247,7 @@ echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "connection ${PLAIN_NAME} leaked" aws events describe-connection --name "${PLAIN_NAME}"
 assert_gone "connection ${SECRET_NAME} leaked" aws events describe-connection --name "${SECRET_NAME}"
-# ForceDeleteWithoutRecovery is asynchronous: poll the strict gone-probe.
+# ForceDeleteWithoutRecovery is asynchronous.
 SECRET_GONE=0
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
   if gone_probe aws secretsmanager describe-secret --secret-id "${KEY_SECRET_ARN}"; then

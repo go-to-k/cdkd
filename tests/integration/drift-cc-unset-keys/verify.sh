@@ -1,21 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd drift` reports a property set out
-# of band that was UNSET when a Cloud Control model was captured
-# (go-to-k/cdkd#8224), and that `--revert` / `--accept` handle it as
-# documented. See README.md for the steps.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -36,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -76,7 +60,6 @@ trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
 
-# $1 = expected exit, rest = the cdkd command. Output goes to ${LOG}.
 expect_exit() {
   local want="$1" got=0
   shift
@@ -88,7 +71,6 @@ expect_exit() {
   fi
 }
 
-# Prints "<route> <physicalId> <unset-list-has-KEY>" for a logical id.
 record_of() { # usage: record_of <logicalId> <key>
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | python3 -c "
 import json, sys
@@ -111,8 +93,6 @@ read -r TOPIC_ROUTE TOPIC TOPIC_LISTED <<<"$(record_of CcTopic DisplayName)"
 read -r ALARM_ROUTE ALARM ALARM_LISTED <<<"$(record_of CcAlarm ActionConfiguration)"
 read -r WG_ROUTE _WG_ID WG_LISTED <<<"$(record_of Wg Description)"
 echo "[verify] bucket=${BUCKET} (${BUCKET_ROUTE}, ${BUCKET_LISTED}) topic=${TOPIC} (${TOPIC_ROUTE}, ${TOPIC_LISTED}) workgroup (${WG_ROUTE}, ${WG_LISTED})"
-# The premise, true before the fix too: all four on Cloud Control, each
-# property absent from the snapshot (the Cloud Control read omits it unset).
 for pair in "CcBucket:${BUCKET_ROUTE}:VersioningConfiguration" "CcTopic:${TOPIC_ROUTE}:DisplayName" "CcAlarm:${ALARM_ROUTE}:ActionConfiguration" "Wg:${WG_ROUTE}:Description"; do
   IFS=: read -r lid route key <<<"${pair}"
   [ "${route}" = "cc-api" ] || { echo "[verify] FAIL: ${lid} is not routed through Cloud Control (${route})"; exit 1; }
@@ -130,8 +110,8 @@ echo "[verify] step 5: set the four properties out of band"
 aws s3api put-bucket-versioning --bucket "${BUCKET}" --versioning-configuration Status=Enabled --region "${REGION}" </dev/null
 aws sns set-topic-attributes --topic-arn "${TOPIC}" --attribute-name DisplayName --attribute-value oob --region "${REGION}" </dev/null
 aws athena update-work-group --work-group "${WORKGROUP}" --description oob --region "${REGION}" </dev/null
-# PutMetricAlarm replaces the entire definition. Keep the monitored metric
-# and every other setting unchanged, with actions disabled throughout.
+# PutMetricAlarm replaces the whole definition: resend every other setting unchanged, actions
+# disabled.
 aws cloudwatch put-metric-alarm --alarm-name "${ALARM}" --region "${REGION}" --cli-input-json '{
   "ActionsEnabled": false,
   "MetricName": "NoPublishedSamples",
@@ -156,8 +136,6 @@ for needle in "CcBucket (AWS::S3::Bucket)" "VersioningConfiguration" "CcTopic (A
   grep -qF "${needle}" "${LOG}" || { echo "[verify] FAIL: drift did not report ${needle} (#8224)"; exit 1; }
 done
 
-# The fix's proof, after the user-visible assertion above: each capture
-# recorded the unset property (#8224).
 for pair in "CcBucket:${BUCKET_LISTED}" "CcTopic:${TOPIC_LISTED}" "CcAlarm:${ALARM_LISTED}" "Wg:${WG_LISTED}"; do
   IFS=: read -r lid listed <<<"${pair}"
   [ "${listed}" = "listed" ] || { echo "[verify] FAIL: ${lid}: the capture did not record its unset property (#8224)"; exit 1; }

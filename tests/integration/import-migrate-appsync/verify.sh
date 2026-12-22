@@ -1,37 +1,6 @@
 #!/usr/bin/env bash
-#
-# End-to-end real-AWS validation that `cdkd import --migrate-from-cloudformation`
-# records cdkd's physical id for every AppSync type (issue #5364).
-# CloudFormation identifies the API, data source, resolver and API key by ARN
-# and the schema as `<apiId>GraphQLSchema`; before the fix those were recorded
-# verbatim, the API was reported not found and `cdkd drift` read the schema as
-# deleted.
-#
-# Flow:
-#   1. Build cdkd; install the fixture's pinned aws-cdk.
-#   2. Pre-flight orphan scan.
-#   3. `cdk deploy` the stack (the CloudFormation stack to migrate), capturing
-#      CloudFormation's physical ids.
-#   4. `cdkd import --migrate-from-cloudformation --yes`: every resource imported.
-#   5. Assert each record's physical id is cdkd's shape for that type.
-#   6. `cdkd drift --json`: nothing drifted or deleted, and the API, schema and
-#      data source were compared clean.
-#   7. `cdkd deploy` (no template change): nothing updated.
-#   7b. cdkd's stack outputs (the API key's `Arn` / `Ref`, the schema's `Ref`)
-#       equal what CloudFormation resolved in step 3 (issue #5540).
-#   8. `cdkd destroy --force`; gone-probes for the API and the state.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -52,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 REGION="${AWS_REGION:-us-east-1}"
 export AWS_REGION="${REGION}"
@@ -66,9 +34,8 @@ ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 
-# The API key's id is the AppSync credential and lands in state (its physical
-# id). The state bucket is VERSIONED, so `cdkd destroy` leaves it readable in
-# prior versions: sweep the stack's prefix and assert it on the success path.
+# The API key id is a credential stored in state, and the bucket is versioned: sweep old versions
+# and assert it on success.
 . "${REPO_ROOT}/tests/integration/s3-versions.sh"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 
@@ -76,9 +43,6 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-appsync.XXXXXX")"
 
 echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET}"
 
-# The import writes cdkd state BEFORE it retires the CloudFormation stack, so
-# at every point one of the two owns every resource: destroy through whichever
-# holds them.
 cleanup() {
   rc=$?
   set +eu
@@ -95,14 +59,11 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${STACK}" --region "${REGION}" || true
   fi
-  # The import sets Retain on every resource before retiring the stack, so a
-  # run that failed between that and the state write leaves the API behind.
   if [ -n "${API_ID:-}" ] && aws appsync get-graphql-api --api-id "${API_ID}" --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: aws appsync delete-graphql-api ${API_ID}"
     aws appsync delete-graphql-api --api-id "${API_ID}" --region "${REGION}" || true
   fi
-  # NONCURRENT only: a live state.json may be the only record of resources
-  # still standing.
+  # NONCURRENT only: a live state.json may be the only record of resources still standing.
   s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
   rm -rf "${WORK}"
   exit "${rc}"
@@ -145,14 +106,12 @@ API_ARN="$(awk '$1 == "Api" { print $2 }' "${WORK}/cfn-ids.txt")"
 API_ID="${API_ARN##*/}"
 KEY_ARN="$(awk '$1 == "Key" { print $2 }' "${WORK}/cfn-ids.txt")"
 KEY_ID="${KEY_ARN##*/}"
-# An empty id would reach a probe as `--api-id ""`, which the aws CLI does not
-# reject: it waits, and the run hangs instead of failing.
+# The aws CLI hangs on `--api-id ""` instead of rejecting it, so refuse empty ids here.
 for pair in "Api=${API_ID}" "Key=${KEY_ID}"; do
   case "${pair#*=}" in
     ""|None) echo "[verify] FAIL: could not resolve the physical id of ${pair%%=*}"; exit 1 ;;
   esac
 done
-# The premise: CloudFormation's ids are NOT cdkd's, or this run proves nothing.
 case "${API_ARN}" in
   arn:*:appsync:*:apis/"${API_ID}") ;;
   *) echo "[verify] FAIL: premise — expected the API ARN as CloudFormation's id, got ${API_ARN}"; exit 1 ;;
@@ -161,7 +120,6 @@ if [ "$(awk '$1 == "Schema" { print $2 }' "${WORK}/cfn-ids.txt")" != "${API_ID}G
   echo "[verify] FAIL: premise — expected ${API_ID}GraphQLSchema as the schema's CloudFormation id"
   exit 1
 fi
-# The oracle for step 7b: the values CloudFormation ITSELF resolved (#5540).
 aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
   --query 'Stacks[0].Outputs' --output json > "${WORK}/cfn-outputs.json"
 echo "[verify] step 3 ok: api=${API_ID} key=${KEY_ID}"
@@ -230,9 +188,6 @@ PY
 echo "[verify] step 7: cdkd deploy with an unchanged template"
 (cd "${TEST_DIR}" && ${CLI} deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}") 2>&1 | tee "${WORK}/deploy.log"
-# Matched POSITIVELY on the summary, so a replacement (or any row verb) fails
-# too, and a summary whose wording drifted fails rather than passing silently.
-# cdkd colours its output, so strip ANSI first.
 sed 's/\x1b\[[0-9;]*m//g' "${WORK}/deploy.log" > "${WORK}/deploy.plain"
 for line in 'Created: 0' 'Updated: 0' 'Deleted: 0' 'Unchanged: 5'; do
   if ! grep -qxE "[[:space:]]*${line}" "${WORK}/deploy.plain"; then

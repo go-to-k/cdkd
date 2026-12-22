@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::ECS::Gateway + its infrastructure role in ONE deploy
-# (issue #5661).
-#
-# Cloud Control's gateway create runs seconds after the role's, and ECS
-# rejects it while the role propagates: "Could not assume the infrastructure
-# role ...", then "Access denied: AWS was not able to validate the provided
-# access credentials (Service: Ecs, ...)". Before #5661 either failed the
-# deploy; now both ride the IAM-propagation retry schedule.
-#
-#   Phase 1 (create):  one deploy, no head start, `--verbose`. It must
-#                      succeed (THE assertion: pre-fix it fails at the gateway
-#                      CREATE). Then: the gateway is on Cloud Control, ACTIVE,
-#                      and bound to the role this deploy created (its
-#                      CreateDate is after this run started, so the race was
-#                      against a FRESH role). The retries per wording are
-#                      REPORTED, not asserted: a role that propagates in time
-#                      needs none.
-#   Phase 2 (destroy): `cdkd destroy`; the gateway, the role, the VPC and the
-#                      state file are gone.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
@@ -63,33 +29,24 @@ STACK="CdkdEcsGatewayRolePropagationExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
-# Fixed in lib/ecs-gateway-role-propagation-stack.ts. The pre-flight refuses to
-# deploy over a live gateway of this name.
+# Must match the gateway name in lib/ecs-gateway-role-propagation-stack.ts.
 GATEWAY_NAME="cdkd-ecs-gw-role-propagation"
-# Per-run nonce, tagged onto the gateway (`cdkd-integ-run-id`): the teardown
-# sweep deletes ONLY a gateway carrying THIS run's tag. Exported so the deploy's
-# synth sees it.
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
 RUN_TAG_KEY="cdkd-integ-run-id"
-# Whole seconds, compared against the role's CreateDate in phase 1.
 RUN_STARTED_EPOCH="$(date +%s)"
-# Set right before the deploy. Until then cleanup touches nothing: a state
-# record or a same-named gateway found before that belongs to someone else.
+# Until the deploy starts, cleanup must touch nothing: any state or same-named gateway is someone
+# else's.
 DEPLOY_STARTED=0
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 DEPLOY_LOG="$(mktemp -t cdkd-ecs-gw-role-propagation.XXXXXX)"
 
-# Ownership-gated teardown sweep for a gateway (an ALB, billed) Cloud Control
-# created but state never recorded (a run that died mid-create): `state
-# destroy` cannot see it. Touches the fixed-name gateway ONLY when it carries
-# this run's tag, and never before this run's deploy. A subshell, so the
-# best-effort `set +eu` never leaks into a strict-mode caller.
+# State may miss a created gateway: delete by name only with this run's tag. Subshell keeps `set
+# +eu` local.
 sweep_owned() { (
   set +eu
   [ "${DEPLOY_STARTED}" = "1" ] || exit 0
-  # Scope guard: the listing below keys on this name and this nonce.
   case "${GATEWAY_NAME}|${RUN_ID}" in
     "cdkd-ecs-gw-role-propagation|"?*) ;;
     *)
@@ -100,7 +57,7 @@ sweep_owned() { (
   local gw gw_tags i
   for gw in $(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json 2>/dev/null \
     | jq -r --arg n "${GATEWAY_NAME}" '.gateways[]? | select(.name == $n and .status != "DELETED") | .gatewayArn'); do
-    # A failed tag read leaves the gateway alone: ownership is never assumed.
+    # A failed tag read leaves the gateway alone: never assume ownership.
     gw_tags=$(aws ecs list-tags-for-resource --resource-arn "${gw}" --region "${REGION}" --output json 2>/dev/null)
     if ! printf '%s' "${gw_tags}" | jq -e --arg k "${RUN_TAG_KEY}" --arg v "${RUN_ID}" \
       '[.tags[]? | select((.key // .Key) == $k and (.value // .Value) == $v)] | length > 0' >/dev/null; then
@@ -130,9 +87,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
     rc=$?
     if [ "${rc}" != "0" ]; then
-      # A gateway Cloud Control created but state never recorded holds its
-      # ALB in the public subnets, so the subnet / VPC deletes above fail.
-      # Remove it, then destroy what state still records once more.
+      # An unrecorded gateway's ALB blocks subnet/VPC deletes: sweep it, then destroy again.
       sweep_owned
       node "${LOCAL_DIST}" state destroy "${STACK}" --yes --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
       rc=$?
@@ -144,8 +99,6 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
   fi
-  # After EVERY destroy, whatever its rc: a gateway Cloud Control created but
-  # state never recorded is reachable only by name, and only ours is touched.
   sweep_owned
   set -eu
 }
@@ -169,8 +122,7 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# Pre-flight, with no sweep before it: this run owns nothing yet, so a live
-# gateway of this name, a state record or a lock found now is someone else's.
+# No sweep before pre-flight: anything found now belongs to someone else.
 PREFLIGHT_GATEWAYS=$(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json \
   | jq -r --arg n "${GATEWAY_NAME}" '[.gateways[]? | select(.name == $n and .status != "DELETED")] | length')
 if [ "${PREFLIGHT_GATEWAYS}" != "0" ]; then
@@ -186,12 +138,8 @@ if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_K
   exit 1
 fi
 
-# --- Phase 1: role + gateway in one deploy ----------------------------------
 echo "==> Phase 1: deploy the infrastructure role and the gateway together (no head start)"
 DEPLOY_STARTED=1
-# `--verbose` so the retry loop's per-attempt line reaches the log. Only LOG
-# lines are read out of it (the retry line and Cloud Control's poll line),
-# never a rendered progress row. `pipefail` keeps the deploy's rc.
 if ! env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --verbose 2>&1 | tee "${DEPLOY_LOG}"; then
   echo "FAIL: phase 1: the deploy failed. If the gateway CREATE was rejected with 'Could not assume the infrastructure role' or 'AWS was not able to validate the provided access credentials (Service: Ecs,', the IAM-propagation retry for go-to-k/cdkd#5661 did not cover it" >&2
   exit 1
@@ -201,22 +149,15 @@ DEPLOY_PLAIN="$(sed 's/\x1b\[[0-9;]*m//g' "${DEPLOY_LOG}")"
 DEBUG_LINES="$(grep -ciE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z +debug ' <<< "${DEPLOY_PLAIN}" || true)"
 [ "${DEBUG_LINES}" -gt 0 ] ||
   { echo "FAIL: phase 1 deploy log holds no debug lines -- the retry report below would be vacuous" >&2; exit 1; }
-# Sentinel for the report below (testing.md: a fixture grepping cdkd's own
-# output fails loudly on drift). Cloud Control's poll line records a failed
-# attempt as `CREATE Gateway: FAILED` (src/provisioning/cloud-control-provider.ts);
-# a failed attempt in a deploy that still SUCCEEDED was retried, so the retry
-# loop's own `Retrying Gateway in ... (attempt N/M` line (src/deployment/retry.ts)
-# must be there too. One without the other means that line's wording drifted.
+# A failed create in a successful deploy was retried; no retry line means its wording in retry.ts
+# drifted.
 if grep -qE "CREATE Gateway: FAILED" <<< "${DEPLOY_PLAIN}" &&
   ! grep -qE "Retrying Gateway in .*\(attempt [0-9]+/[0-9]+" <<< "${DEPLOY_PLAIN}"; then
   echo "FAIL: the phase 1 log shows a failed gateway create but no retry line for it -- the retry line's wording changed; update this fixture" >&2
   exit 1
 fi
-# Reported PER WORDING, not asserted: the race is intermittent, and a role that
-# propagated in time needs no retry. A run with zeros here exercised nothing
-# #5661 added (the mutation probe -- the pre-fix build failing phase 1 -- is
-# what proves the arm discriminates). The spellings are the entries in
-# src/deployment/retryable-errors/patterns.ts, matched with `grep -F`.
+# Report only, do not assert: the race is intermittent. The wordings below must match
+# src/deployment/retryable-errors/patterns.ts.
 RETRY_LINES="$(grep -E 'Retrying Gateway in .*\(attempt [0-9]+/[0-9]+' <<< "${DEPLOY_PLAIN}" || true)"
 RETRY_LINE_COUNT="$(grep -c . <<< "${RETRY_LINES}" || true)"
 echo "    gateway retry lines during phase 1: ${RETRY_LINE_COUNT} (debug lines captured: ${DEBUG_LINES})"
@@ -230,9 +171,6 @@ done <<'PROPAGATION_WORDINGS'
 Could not assume the infrastructure role
 AWS was not able to validate the provided access credentials (Service: Ecs,
 PROPAGATION_WORDINGS
-# Keyed on the two #5661 wordings, not on every retry line: a run retried only
-# on some other transient (a throttle) did not exercise #5661 either. States
-# what was observed, not why.
 if [ "${WORDING_RETRIES}" = "0" ]; then
   echo "    NOTE: go-to-k/cdkd#5661: no gateway retry line carried either #5661 wording this run, so this run did not exercise the retry"
 else
@@ -247,8 +185,6 @@ GATEWAY_ARN="$(read_state "s['resources']['Gateway']['physicalId']")"
 GATEWAY_ROUTE="$(read_state "s['resources']['Gateway'].get('provisionedBy', '')")"
 ROLE_NAME="$(read_state "s['resources']['GatewayInfraRole920B8030']['physicalId']")"
 
-# The race is on the Cloud Control route; an SDK provider would be a
-# different create path, and this fixture would no longer test #5661's.
 if [ "${GATEWAY_ROUTE}" != "cc-api" ]; then
   echo "FAIL: phase 1: Gateway provisionedBy='${GATEWAY_ROUTE}', expected cc-api" >&2
   exit 1
@@ -277,13 +213,11 @@ if [ "${GATEWAY_STATUS}" != "ACTIVE" ]; then
 fi
 echo "    OK: gateway is ACTIVE and bound to the fresh role"
 
-# --- Phase 2: destroy -------------------------------------------------------
 echo "==> Phase 2: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# DeleteGateway is asynchronous and a deleted gateway stays listed as DELETED
-# for a while, so read the listing rather than a not-found probe. Strict
-# captures: a failed read fails the run instead of reading as "gone".
+# DeleteGateway is async and lists the gateway as DELETED for a while; a failed read must not
+# count as gone.
 REMAINING=""
 for _ in $(seq 1 30); do
   LISTING="$(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json)"

@@ -2,16 +2,10 @@ import * as cdk from 'aws-cdk-lib';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 
-/** The configuration id prefix; `verify.sh` builds this run's id (and deletes it on exit) from it. */
+/** verify.sh repeats this prefix to build and delete the run's configuration id; keep them in sync. */
 export const LENS_ID_PREFIX = 'cdkd-integ-sl-';
 
-/**
- * One Cloud Control-routed `AWS::S3::StorageLens` (go-to-k/cdkd#8190). The
- * template declares `Include.Buckets` only; Cloud Control's read model spells
- * the undeclared `Include.Regions` as `[]`, which S3 Control refuses when an
- * update sends it back. The configuration id is account-wide, so it is
- * unique per run (`CDKD_INTEG_RUN_ID`, set by `verify.sh`).
- */
+/** Storage Lens configuration ids are account-wide, so each run needs a unique one. */
 export class DriftRevertStorageLensStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);

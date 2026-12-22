@@ -7,9 +7,7 @@ import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
-// The container runs natively on the host: cdk-local pins `docker --platform`
-// to the declared architecture, and the X86_64 default runs under emulation on
-// an arm64 host, which faults the Go RIE.
+// Use the host architecture: the X86_64 default runs emulated on arm64, which faults the Go RIE.
 const HOST_ARCHITECTURE =
   process.arch === 'arm64' ? lambda.Architecture.ARM_64 : lambda.Architecture.X86_64;
 
@@ -27,20 +25,8 @@ exports.handler = async (event) => {
 `;
 
 /**
- * Fixture stack for `cdkd local start-api --from-state` behind an HTTP API
- * `HttpUserPoolAuthorizer` (go-to-k/cdkd#6419).
- *
- * The authorizer's Issuer is a `Fn::Join` over `Ref AWS::Region` and
- * `Ref <UserPool>`; its Audience is `[Ref <UserPoolClient>]`. Only the
- * deployed state can resolve them. Client B is NOT given to the authorizer, so
- * a token minted for it must be refused once the audience is resolved.
- *
- * A REST v1 API behind a `CognitoUserPoolsAuthorizer` on the same pool rides
- * along (go-to-k/cdkd#6717): its `ProviderARNs` is `[Fn::GetAtt <Pool>.Arn]`,
- * which only the deployed state resolves, and its method sets
- * `apiKeyRequired`, which the local server does not enforce and must warn
- * per route.
- *
+ * Client B is deliberately not given to the authorizer, so its token must be refused once the
+ * audience resolves.
  * covers: AWS::Cognito::UserPool
  * covers: AWS::Cognito::UserPoolClient
  * covers: AWS::ApiGatewayV2::Api
@@ -86,8 +72,6 @@ export class LocalStartApiUserPoolAuthorizerStack extends cdk.Stack {
         cognitoUserPools: [pool],
       }),
       authorizationType: apigw.AuthorizationType.COGNITO,
-      // Not enforced locally (API keys live in the deployed API): it must be
-      // warned per route rather than dropped silently.
       apiKeyRequired: true,
     });
 

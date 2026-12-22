@@ -1,60 +1,15 @@
-/**
- * Captures the AWS CLI's REMOVED-command list into
- * `tests/fixtures/aws-cli-removed-commands.json`, the offline oracle for
- * `scripts/check-integ-aws-commands.ts`.
- *
- * Why a captured fixture rather than shelling out to `aws` at lint time: the
- * lint runs in CI and on machines that may not have the AWS CLI installed, and
- * a checker that silently degrades to "skipped" when its oracle is missing is
- * the vacuous-pass failure mode `.claude/rules/testing.md` forbids. Capturing
- * the list keeps the check deterministic and offline; this script is how it is
- * refreshed when a new AWS CLI version removes more commands.
- *
- * Source of truth: `awscli/customizations/removals.py` in an installed AWS CLI
- * v2. That module registers `building-command-table.<service>` handlers that
- * DELETE commands from the CLI's command table, so a removed verb exists in the
- * botocore service model (and therefore in the AWS SDKs, the API reference, and
- * anything generated from them) while `aws <service> <verb>` rejects it with
- * `Found invalid choice`.
- *
- * Usage:
- *   node scripts/refresh-aws-cli-removals.ts [--aws-root <path>] [--check]
- *
- * `--check` re-captures and diffs against the committed fixture without
- * writing, for a "is our copy stale?" probe.
- */
-
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface RemovedCommandsFixture {
-  /** Provenance so a reader knows what produced this and how to refresh it. */
   $source: string;
-  /** `aws --version` of the CLI the capture came from. */
   $awsCliVersion: string;
-  /** service name (as spelled on the `aws` command line) -> removed verbs. */
   removed: Record<string, string[]>;
 }
 
-/**
- * Pure-functional parser for `removals.py` content. Split from the filesystem
- * walk so unit tests can feed source text directly.
- *
- * Recognizes the module's one and only shape:
- *
- *     cmd_remover.remove(
- *         on_event='building-command-table.emr',
- *         remove_commands=['run-job-flow', 'list-instance-groups', ...],
- *     )
- *
- * A `remove()` call whose `on_event` is not a `building-command-table.<svc>`
- * event is ignored — only command-table removals make a verb unavailable.
- */
 export function parseRemovalsSource(source: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
-  // Non-greedy up to the closing `)` of the remove(...) call. `[\s\S]` because
-  // the call is always spread across lines by the formatter.
   const callRe =
     /on_event\s*=\s*['"]building-command-table\.([a-z0-9-]+)['"]\s*,\s*remove_commands\s*=\s*\[([\s\S]*?)\]/g;
   let m: RegExpExecArray | null;
@@ -69,7 +24,6 @@ export function parseRemovalsSource(source: string): Map<string, Set<string>> {
   return out;
 }
 
-/** Locates the `awscli` package directory of the installed AWS CLI v2. */
 export function findAwsCliPackageRoot(explicitRoot?: string): string {
   if (explicitRoot) {
     if (!existsSync(join(explicitRoot, 'customizations', 'removals.py'))) {
@@ -78,9 +32,6 @@ export function findAwsCliPackageRoot(explicitRoot?: string): string {
     return explicitRoot;
   }
 
-  // `command -v` EXITS 1 when the binary is absent, so execFileSync throws
-  // before any empty-string check could run — catch it and surface the
-  // actionable message instead of a raw `Command failed: sh -c command -v aws`.
   let awsBin = '';
   try {
     awsBin = execFileSync('sh', ['-c', 'command -v aws'], { encoding: 'utf8' }).trim();
@@ -88,10 +39,6 @@ export function findAwsCliPackageRoot(explicitRoot?: string): string {
     awsBin = '';
   }
   if (!awsBin) throw new Error('aws CLI not found on PATH — pass --aws-root <awscli package dir>');
-  // `aws` is usually a symlink into the versioned install; resolve it, then walk
-  // up looking for the packaged `awscli` directory.
-  // A dangling symlink makes realpathSync throw — right after the careful
-  // try/catch above, which would be an odd place to lose the actionable error.
   let real: string;
   try {
     real = realpathSync(awsBin);
@@ -115,7 +62,6 @@ export function findAwsCliPackageRoot(explicitRoot?: string): string {
   );
 }
 
-/** `<dir>/lib/python3.X/site-packages/awscli` candidates under a venv root. */
 function pythonSitePackages(dir: string): string[] {
   const libDir = join(dir, 'lib');
   if (!existsSync(libDir)) return [];
@@ -131,14 +77,8 @@ function pythonSitePackages(dir: string): string[] {
 export function buildFixture(pkgRoot: string): RemovedCommandsFixture {
   const source = readFileSync(join(pkgRoot, 'customizations', 'removals.py'), 'utf8');
   const parsed = parseRemovalsSource(source);
-  // Reconcile against an INDEPENDENT count of the events in the file. The
-  // regex requires `on_event` to be immediately followed by `remove_commands`,
-  // so a reordered or interleaved `remove()` call would drop that service
-  // SILENTLY; a bare `size === 0` guard only catches total failure, which is
-  // the vacuous-pass shape `.claude/rules/testing.md` warns about.
-  // Scoped to lines that actually pass the event to `remove(...)`: a future
-  // DOC mention of `building-command-table.x` in a comment or docstring would
-  // otherwise throw a misleading "parser is stale" and block the refresh.
+  // Count events independently: a reordered remove() call would drop its service silently. Only
+  // on_event lines count, so a doc mention does not throw.
   const declaredEvents = new Set(
     source
       .split('\n')
@@ -159,7 +99,7 @@ export function buildFixture(pkgRoot: string): RemovedCommandsFixture {
   try {
     version = execFileSync('aws', ['--version'], { encoding: 'utf8' }).trim();
   } catch {
-    /* provenance only */
+    /** The version is provenance only, so failing to read it must not fail the refresh. */
   }
   const removed: Record<string, string[]> = {};
   for (const service of [...parsed.keys()].sort()) {
@@ -178,9 +118,6 @@ const FIXTURE_PATH = join(import.meta.dirname, '../tests/fixtures/aws-cli-remove
 function main(): void {
   const argv = process.argv.slice(2);
   const check = argv.includes('--check');
-  // Accept BOTH `--aws-root <path>` and `--aws-root=<path>`; recognising only
-  // the bare flag meant the `=` form fell through to the PATH lookup, silently
-  // defeating the validation below.
   const inlineRoot = argv.find((a) => a.startsWith('--aws-root='));
   const rootIdx = argv.indexOf('--aws-root');
   const rootValue = inlineRoot
@@ -188,8 +125,6 @@ function main(): void {
     : rootIdx >= 0
       ? argv[rootIdx + 1]
       : undefined;
-  // `--aws-root` with no value (or followed by another flag) must ERROR, not
-  // silently fall back to PATH — or worse, take `--check` as the root path.
   if ((rootIdx >= 0 || inlineRoot) && (!rootValue || rootValue.startsWith('-'))) {
     console.error('--aws-root requires a path argument (the awscli package directory)');
     process.exit(1);
@@ -201,10 +136,7 @@ function main(): void {
 
   if (check) {
     const current = existsSync(FIXTURE_PATH) ? readFileSync(FIXTURE_PATH, 'utf8') : '';
-    // Compare the removal DATA only: the captured `aws --version` differs per
-    // machine and must not make a same-data capture read as drift. A corrupt
-    // or missing fixture reports STALE (the actionable verdict) rather than
-    // throwing a parse error at the user.
+    // Compare only removal data: the captured aws --version differs per machine.
     let currentRemoved: unknown;
     try {
       currentRemoved = current === '' ? undefined : (JSON.parse(current) as RemovedCommandsFixture).removed;

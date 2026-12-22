@@ -1,51 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- the two Cloud Control NON_PROVISIONABLE types common L2 calls
-# synthesize deploy, update in place and delete through their SDK providers
-# (issue #7236): AWS::ElasticLoadBalancingV2::ListenerCertificate
-# (`listener.addCertificates`) and AWS::EC2::VPNGatewayRoutePropagation
-# (`new ec2.Vpc({ vpnGateway: true })`). Before the providers, cdkd refused the
-# stack pre-flight.
-#
-# Phases (CloudFormation measured as the oracle for each transition):
-#   1. deploy v1: the listener holds certificate A beside its default one;
-#      group A's route tables propagate the VPN gateway, group B's do not;
-#   1b. drift is clean; certificate A is removed and one of group A's tables
-#      stops propagating out of band; drift reports both resources, and
-#      drift --revert puts both back;
-#   2. deploy v2: A is swapped for B plus the listener's own default ARN, and
-#      group B's tables are added -- both in place (the physical ids are
-#      unchanged; a second ListenerCertificate holds the default ARN);
-#   3. deploy v3: addCertificates is dropped, so both ListenerCertificates are
-#      deleted while the listener stays: their deletes remove B AND the default
-#      ARN, and the listener's DEFAULT certificate is still there; group A's
-#      tables stop propagating; the listener turns on mutual TLS against a new
-#      AWS::ElasticLoadBalancingV2::TrustStore (issue #7874);
-#   4. destroy: no load balancer, trust store, gateway, VPC or state file
-#      left, in ONE destroy: the trust store's delete follows the listener's,
-#      and ELBv2 refuses it ("is currently associated") for about 6-8 s after
-#      DeleteListener returns (issue #7874).
-#
-# The certificates are IAM server certificates this script uploads (an
-# imported ACM certificate works the same way; an IAM one needs no ACM
-# access on the caller). The trust store's CA bundle is a self-signed CA this
-# script uploads to a per-run bucket.
-#
-# Required env vars:
-#   STATE_BUCKET -- cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   -- defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -66,12 +22,11 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdListenerCertVgwPropagationExample"
 REGION="${AWS_REGION:-us-east-1}"
-# Per run: the cleanup removes only this run's certificates, never a peer run's.
+# Per run, so cleanup never removes a peer run's certificates.
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
 CERT_PREFIX="cdkd-integ-lcvgw-${RUN_ID}-"
@@ -84,12 +39,9 @@ PROBE_KEY="${PROBE_PREFIX}/${STACK}/${REGION}/state.json"
 WORK_DIR="$(mktemp -d)"
 unset CDKD_TEST_UPDATE
 
-# Logical ids of the template (stable: CDK derives them from the construct paths).
 LC_ID="AlbHttpsExtra1AC60DD12"
-# v2 only: addCertificates makes one ListenerCertificate per certificate.
 LC2_ID="AlbHttpsExtra27F425DEE"
 PROP_ID="VpcRoutePropagationD79CF65C"
-# v3 only (issue #7874).
 TS_ID="TrustStore982C25D3"
 RT_A1="VpcASubnet1RouteTable1954D1BD"
 RT_A2="VpcASubnet2RouteTableB36CAB64"
@@ -142,8 +94,7 @@ trap '(exit 143); cleanup; exit 143' TERM
 command -v openssl >/dev/null || { echo "FAIL: openssl is required (the self-signed certificates)" >&2; exit 1; }
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -d node_modules ] || npm install
-# A crashed run left its certificates behind; sweep those started over 2 hours
-# ago (their names carry the start time), never a live peer run's.
+# Sweep only runs started over 2 hours ago (names carry the start time), never a live peer run's.
 sweep_stale_runs() {
   set +eu
   local cutoff=$(( $(date +%s) - 7200 )) name started
@@ -227,13 +178,11 @@ else
     --create-bucket-configuration "LocationConstraint=${REGION}" >/dev/null
 fi
 aws s3 cp "${WORK_DIR}/ca.pem" "s3://${CA_BUCKET}/ca.pem" --region "${REGION}" >/dev/null
-# ELBv2 answers CertificateNotFound for a server certificate for a few seconds
-# after its upload (measured: gone within 20 s).
+# ELBv2 answers CertificateNotFound for a few seconds after a server certificate upload.
 sleep 30
 
 echo "==> Phase 1: deploy v1 (certificate A; propagation into group A)"
 deploy "phase 1" v1
-# #8329: the synthetic cdkd id must never reach this output.
 grep -F 'Failed to resolve output UnsupportedCertificateId' "${WORK_DIR}/deploy.log" |
   grep -F 'CloudFormation does not support this attribute' || {
     echo "FAIL: phase 1: no ListenerCertificate.Id refusal" >&2; exit 1; }
@@ -252,8 +201,8 @@ PROP_PID="$(state_field ".resources.${PROP_ID}.physicalId // \"\"")"
 [ -n "${LC_PID}" ] && [ -n "${PROP_PID}" ] || { echo "FAIL: phase 1: the two resources are not recorded" >&2; exit 1; }
 TABLES_A="$(pids "${RT_A1}" "${RT_A2}")"
 
-# #8329: an import can leave an unresolved GetAtt in a sibling property.
-# Seed a copy under a separate prefix. The real deployment stays untouched.
+# Tamper only with a copy of state under a separate prefix; the real deployment must stay
+# untouched.
 aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - |
   jq -e --arg target "${LC_ID}" --arg sibling "${PROP_ID}" '
     .resources[$target].attributes.Id = "cached-id" |
@@ -308,8 +257,6 @@ deploy "phase 3" v3
 expect "phase 3: ${LC_ID} record" "$(state_field ".resources.${LC_ID} // \"<absent>\"")" "<absent>"
 expect "phase 3: ${LC2_ID} record" "$(state_field ".resources.${LC2_ID} // \"<absent>\"")" "<absent>"
 expect "phase 3: the listener's extra certificates" "$(listener_certs "${LISTENER}" false)" ""
-# THE ARM for the delete: ${LC2_ID}'s record names the default ARN, so its
-# delete sent a remove for it, and the listener's own default certificate survives.
 expect "phase 3: the listener's default certificate" "$(listener_certs "${LISTENER}" true)" "${CERT_DEFAULT}"
 expect "phase 3: the route tables propagating ${VGW}" "$(propagating "${VPC}" "${VGW}")" "${TABLES_B}"
 expect "phase 3: ${PROP_ID} physical id (in place)" "$(state_field ".resources.${PROP_ID}.physicalId // \"\"")" "${PROP_PID}"
@@ -323,9 +270,6 @@ expect "phase 3: the listener's mutual TLS trust store" \
 echo "    OK: the extra certificate is gone, the default one stays; only group B propagates; mTLS is on"
 
 echo "==> Phase 4: destroy"
-# THE ARM for issue #7874: ONE destroy removes the trust store the listener
-# held, so this command exits 0 (before the fix it failed the trust store with
-# "is currently associated" and needed a second run).
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1 |
   tee "${WORK_DIR}/destroy.log" || {
   echo "FAIL: phase 4: the first destroy failed (issue #7874: the trust store's delete after its listener's)" >&2

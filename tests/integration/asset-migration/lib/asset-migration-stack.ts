@@ -9,20 +9,8 @@ import type { Construct } from 'constructs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Fixture for the issue #1002 PR 2 migration integ
- * (tests/integration/asset-migration/verify.sh).
- *
- * Covers every asset-reference shape the §6/§7 redirection must repoint:
- * - a Lambda ZIP asset (`Code.S3Bucket` / `Code.S3Key`) on the parent stack;
- * - an `s3_assets.Asset` whose S3 URL lands in a Lambda env var (`Fn::Sub`
- *   over the bootstrap bucket name — the runtime-read shape from design
- *   §1.2 that breaks immediately when `cdk gc` deletes the object);
- * - a nested stack child carrying its OWN Lambda ZIP asset (nested child
- *   templates are a separate parse path — design §7);
- * - (separate stack) a Docker image asset (`Code.ImageUri` → the
- *   cdkd-container-assets ECR repo).
- */
+// covers: AWS::IAM::Policy
+// covers: AWS::S3::BucketPolicy
 export class AssetMigrationStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -36,8 +24,6 @@ export class AssetMigrationStack extends cdk.Stack {
       handler: 'index.handler',
       code: lambda.Code.fromAsset('lambda'),
       environment: {
-        // Renders as an Fn::Sub/Fn::Join over the bootstrap bucket name —
-        // the rewrite must repoint it to the cdkd asset bucket.
         DATA_ASSET_URL: dataAsset.s3ObjectUrl,
       },
     });
@@ -51,14 +37,6 @@ export class AssetMigrationStack extends cdk.Stack {
   }
 }
 
-/**
- * Docker-image leg, kept in its own stack so verify.sh can skip it when the
- * runner has no Docker daemon. The image asset exercises the
- * `cdk-<qualifier>-container-assets-…` → `cdkd-container-assets-…`
- * redirection + `Code.ImageUri` rewrite end-to-end (Lambda pulls the image
- * from the cdkd-owned ECR repo at create time, so a broken redirect fails
- * loudly).
- */
 export class AssetMigrationImageStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -70,39 +48,8 @@ export class AssetMigrationImageStack extends cdk.Stack {
 }
 
 /**
- * Import leg for issue 1652 — kept in its own stack because it is the ONLY
- * one deployed by the UPSTREAM `cdk deploy` before cdkd adopts it.
- *
- * `s3deploy.BucketDeployment` is the canonical shape of the bug: its
- * `Source.asset()` bind calls `asset.grantRead(handlerRole)`, so the
- * synthesized template carries BOTH
- *
- *   - a `Custom::CDKBucketDeployment` whose `SourceBucketNames` is the asset
- *     bucket, and
- *   - an `AWS::IAM::Policy` on the handler role whose `Resource` is the asset
- *     bucket ARN (rendered as an `Fn::Join` over `cdk-<qualifier>-assets-`
- *     plus the AccountId / Region pseudo-parameters).
- *
- * `IAMPolicyProvider.import()` returns only a physical id — it never reads
- * the live policy document — so nothing pulls the AWS-side value into state.
- * Before issue 1652 the import baked the REWRITTEN (cdkd) bucket into
- * `state.properties`, the deploy diff compared rewritten-against-rewritten,
- * classified NO_CHANGE, and the live grant kept naming the CDK bootstrap
- * bucket forever while the custom resource read from the cdkd bucket — a
- * runtime AccessDenied waiting to happen.
- *
- * Deliberately NO `autoDeleteObjects`: it would add a second custom resource,
- * a second role + policy and an `AWS::S3::BucketPolicy` to the import surface
- * without testing anything this fixture is about — and the second
- * `AWS::IAM::Policy` would break verify.sh's single-policy lookup, which is
- * how the fixture finds the grant under test.
- *
- * The consequence is that `verify.sh` MUST empty the bucket itself before the
- * destroy. cdkd deliberately does NOT auto-empty a non-empty bucket without
- * that opt-in — it surfaces AWS's not-empty error the way CloudFormation's
- * DELETE_FAILED does (the issue #1340 data guard,
- * `s3-bucket-provider.ts:3204`) — and `BucketDeployment` is precisely what
- * puts an object in here.
+ * No autoDeleteObjects: it adds a second IAM::Policy that breaks verify.sh's lookup, so verify.sh
+ * empties the bucket itself.
  */
 export class AssetMigrationImportStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {

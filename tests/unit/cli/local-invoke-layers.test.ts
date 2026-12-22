@@ -8,45 +8,14 @@ import {
 } from '../../../src/cli/commands/local-invoke.js';
 import type { ResolvedLambdaLayer } from '../../../src/local/lambda-resolver.js';
 
-// MUST-FIX 3 from PR #491 review: caller-integration tests verifying
-// that `ImagePlan.layerArnTmpDirs` is populated for `cdkd local invoke`
-// and that the same `extraTmpDirs` list surfaces from the helper. The
-// caller's `cleanup()` walks this list with `rmSync`; without it the
-// per-ARN unzip tmpdirs leak across invokes.
 vi.mock('../../../src/local/layer-arn-materializer.js', () => ({
   materializeLayerFromArn: vi.fn(),
-  // Re-export the error class so the production source's `import { ... }`
-  // resolves; tests below don't exercise the error path here.
   LayerMaterializationError: class extends Error {},
 }));
 
-// Eagerly imported AFTER vi.mock so the production module's
-// `materializeLayerFromArn` import is intercepted.
 import { materializeLayerFromArn } from '../../../src/local/layer-arn-materializer.js';
 const mockMaterializeLayerFromArn = vi.mocked(materializeLayerFromArn);
 
-/**
- * Tests for `materializeLambdaLayers` — the load-bearing helper of PR 6
- * of #224 (issue #232). The integ test at
- * `tests/integration/local-invoke-layers/` exercises the same code path
- * end-to-end with a real Docker container, but it's skipped in CI
- * (Docker not available in the runner) so the merge-on-host semantic
- * was previously only verified by manual integ runs. These unit tests
- * close that CI-coverage gap.
- *
- * Spec recap (from the docstring on `materializeLambdaLayers`):
- *
- *   1. zero layers → `{}` (no mount, no tmpDir).
- *   2. one layer → `{ mount: { hostPath: <asset>, /opt, ro }, tmpDir: undefined }`
- *      (bind-mount the asset dir directly — no copy).
- *   3. 2+ layers → `{ mount: { hostPath: <merged-tmpdir>, /opt, ro }, tmpDir: <set> }`
- *      where the tmpdir contains every layer's files, with LATER LAYERS
- *      OVERWRITING EARLIER ones (AWS "last layer wins" on file collision).
- */
-
-// Create a fresh fixture layer asset dir under an OS tmpdir. Returns the
-// path; caller is responsible for cleanup (via the `dirsToCleanup` ledger
-// below).
 function makeLayerAsset(label: string, files: Record<string, string>): string {
   const dir = mkdtempSync(path.join(tmpdir(), `cdkd-test-layer-${label}-`));
   for (const [relPath, contents] of Object.entries(files)) {
@@ -58,10 +27,6 @@ function makeLayerAsset(label: string, files: Record<string, string>): string {
 }
 
 describe('materializeLambdaLayers', () => {
-  // Track tmpdirs created across tests so we always clean up even when
-  // a test throws — `materializeLambdaLayers` itself returns the merged
-  // tmpdir for the caller to cleanup, but the per-layer fixture dirs
-  // are ours.
   const dirsToCleanup: string[] = [];
 
   beforeEach(() => {
@@ -102,18 +67,13 @@ describe('materializeLambdaLayers', () => {
   });
 
   it('merges multiple layers with last-wins semantics (later layers overwrite earlier files)', () => {
-    // Two layers that BOTH install `util-greetings/index.js`. The
-    // function declares `Layers: [A, B]` so B wins.
     const layerA = makeLayerAsset('a', {
       'nodejs/node_modules/util-greetings/index.js': "module.exports = 'from-A';",
       'nodejs/node_modules/util-greetings/package.json': '{"name":"util-greetings","version":"1"}',
-      // A-only file — must survive the merge (only the colliding path is
-      // overwritten, every other file stays).
       'nodejs/node_modules/util-only-a/index.js': "module.exports = 'a-only';",
     });
     const layerB = makeLayerAsset('b', {
       'nodejs/node_modules/util-greetings/index.js': "module.exports = 'from-B';",
-      // B-only file — must also survive.
       'nodejs/node_modules/util-only-b/index.js': "module.exports = 'b-only';",
     });
     dirsToCleanup.push(layerA, layerB);
@@ -132,14 +92,12 @@ describe('materializeLambdaLayers', () => {
     const tmpDir = result.tmpDir as string;
     dirsToCleanup.push(tmpDir);
 
-    // Last-wins: the colliding file resolves to B's content.
     const greetings = readFileSync(
       path.join(tmpDir, 'nodejs/node_modules/util-greetings/index.js'),
       'utf-8'
     );
     expect(greetings).toBe("module.exports = 'from-B';");
 
-    // Disjoint files from BOTH layers survive.
     const onlyA = readFileSync(
       path.join(tmpDir, 'nodejs/node_modules/util-only-a/index.js'),
       'utf-8'
@@ -193,10 +151,6 @@ describe('materializeLambdaLayers', () => {
   });
 
   it('cleanup: caller can rmSync the returned tmpDir to remove the merged tree', () => {
-    // Documents the cleanup contract: `materializeLambdaLayers` does NOT
-    // own the tmpdir's lifecycle — the caller (`localInvokeCommand`'s
-    // `cleanup()` helper, OR `cdkd local start-api`'s shutdown) owns it
-    // by recording the returned `tmpDir` and `rmSync`'ing it.
     const layerA = makeLayerAsset('cleanup-a', { 'a.txt': 'A' });
     const layerB = makeLayerAsset('cleanup-b', { 'b.txt': 'B' });
     dirsToCleanup.push(layerA, layerB);
@@ -212,8 +166,6 @@ describe('materializeLambdaLayers', () => {
     expect(existsSync(path.join(tmpDir, 'a.txt'))).toBe(true);
     expect(existsSync(path.join(tmpDir, 'b.txt'))).toBe(true);
 
-    // Caller-driven cleanup, mirroring what `localInvokeCommand`'s
-    // `cleanup()` helper and `local-start-api`'s shutdown loop do.
     rmSync(tmpDir, { recursive: true, force: true });
     expect(existsSync(tmpDir)).toBe(false);
   });
@@ -230,8 +182,6 @@ describe('materializeLambdaLayers', () => {
 });
 
 describe('materializeLambdaLayersIncludingArns (caller integration — PR #491 review MUST-FIX 3)', () => {
-  // Track per-ARN tmpdirs we hand the helper from the mock so we can
-  // clean them up at the end of each test.
   const dirsToCleanup: string[] = [];
 
   beforeEach(() => {
@@ -249,11 +199,6 @@ describe('materializeLambdaLayersIncludingArns (caller integration — PR #491 r
     }
   });
 
-  /**
-   * Provision a fake tmpdir on disk that the materializer mock can
-   * "return" — caller-side cleanup tests need a real path that
-   * `existsSync(...)` can observe before `rmSync`.
-   */
   function fakeArnLayerDir(label: string): string {
     const dir = mkdtempSync(path.join(tmpdir(), `cdkd-mock-arn-layer-${label}-`));
     mkdirSync(path.join(dir, 'nodejs'), { recursive: true });
@@ -278,18 +223,12 @@ describe('materializeLambdaLayersIncludingArns (caller integration — PR #491 r
       },
     ];
 
-    // Cast to the helper's `LocalInvokeOptions` argument shape — the
-    // helper only reads `layerRoleArn` so an empty literal is fine here.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await materializeLambdaLayersIncludingArns(layers, {} as any);
 
-    // The list of per-ARN tmpdirs surfaced for the caller's outer
-    // cleanup to walk.
     expect(result.extraTmpDirs).toEqual([arnDir]);
     expect(existsSync(arnDir)).toBe(true);
 
-    // Single-layer fast path: the helper does not create a merge tmpdir;
-    // it bind-mounts the per-ARN dir directly.
     expect(result.tmpDir).toBeUndefined();
     expect(result.mount?.hostPath).toBe(arnDir);
     expect(result.mount?.containerPath).toBe('/opt');
@@ -335,18 +274,12 @@ describe('materializeLambdaLayersIncludingArns (caller integration — PR #491 r
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const result = await materializeLambdaLayersIncludingArns(layers, {} as any);
 
-    // Both ARN dirs surface; the asset dir is NOT in extraTmpDirs (it's
-    // owned by the caller / synth output, not by cdkd's per-invoke
-    // lifecycle).
     expect(result.extraTmpDirs).toEqual([arn1Dir, arn2Dir]);
     expect(result.extraTmpDirs).not.toContain(assetDir);
 
-    // Multi-layer merge ran (3 layers → tmpDir created).
     expect(result.tmpDir).toBeDefined();
     if (result.tmpDir) dirsToCleanup.push(result.tmpDir);
 
-    // The caller cleanup contract: rmSync'ing every extraTmpDirs entry
-    // is observable end-to-end here.
     for (const dir of result.extraTmpDirs) {
       expect(existsSync(dir)).toBe(true);
       rmSync(dir, { recursive: true, force: true });
@@ -384,8 +317,8 @@ describe('materializeLambdaLayersIncludingArns (caller integration — PR #491 r
   });
 
   it.each([
-    // cdk-local reads `roleArn` by truthiness, so an EMPTY value forwarded
-    // would pull as the caller (issue #2348).
+    // cdk-local reads `roleArn` by truthiness, so a forwarded EMPTY value would pull as the
+    // caller.
     ['an EMPTY', ''],
     ['a malformed', 'arn:aws:iam::999988887777:role/x\nforged'],
   ])('refuses %s --layer-role-arn instead of forwarding it', async (_label, value) => {

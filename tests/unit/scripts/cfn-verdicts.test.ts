@@ -258,7 +258,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Explains which rule shape sends SourceSecurityGroupName; cdkd refuses nothing here.',
   },
   'scripts/gen-sdk-create-defaults.ts': {
-    hits: 16,
+    hits: 15,
     reason: 'The `cfn-refuses` site table, dated as one campaign at its sdk-create-defaults-cfn-refuses marker.',
   },
   'scripts/cc-update-measurements.ts': {
@@ -269,21 +269,9 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'Safety guard: a create must not take over a holder outside the stack.',
   },
-  'scripts/gen-sdk-attr-coverage.ts': {
-    hits: 1,
-    reason: 'Reads the getatt-cfn-rejected-attributes set to leave it out of a coverage report.',
-  },
-  'scripts/refresh-cfn-schemas.mjs': {
-    hits: 1,
-    reason: 'Refresh guidance naming a measured set; the verdict is dated at its consumer.',
-  },
   'src/provisioning/providers/s3-bucket/sub-config.ts': {
     hits: 4,
     reason: 'cdkd warns and skips an empty rules collection; it refuses and fails nothing.',
-  },
-  'scripts/measure-property-shape.ts': {
-    hits: 1,
-    reason: 'The measurement script behind the property-shape row.',
   },
 };
 

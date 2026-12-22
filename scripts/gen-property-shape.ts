@@ -1,29 +1,3 @@
-/**
- * Codegen: ship each SDK-provider type's per-path array / object kinds into
- * the runtime (issue #4357).
- *
- * Reads: tests/fixtures/cfn-schemas/*.json — the `propertyShapes` section
- * written by `scripts/refresh-cfn-schemas.mjs` (`extractPropertyShapes`).
- *
- * Also reads (#8099): tests/fixtures/cfn-registry-property-shapes.json, every
- * registry type's kinds (the same parse), and
- * tests/fixtures/cfn-property-shape-measured.json, whether a CREATE change set
- * refused the wrong kind (`scripts/measure-property-shape.ts`), into
- * `CFN_REFUSED_PROPERTY_SHAPES`: the measured-refusing registry types without
- * a schema fixture.
- *
- * Writes: src/provisioning/property-shape.generated.ts
- *
- * The deploy pre-flight (`ProviderRegistry.validateResourceProperties` ->
- * `src/provisioning/property-shape.ts`) refuses a list where the schema wants
- * an object, or the reverse, before any provider runs.
- *
- * A generated module rather than a runtime JSON read for the reason
- * `gen-property-coverage.ts` gives: `package.json` `files` ships only `dist/`.
- *
- * Usage: node --experimental-strip-types scripts/gen-property-shape.ts
- * CI runs it through `vp run gen:all-matrices` and fails on a diff.
- */
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,11 +15,7 @@ interface SchemaFixture {
   propertyShapes?: Record<string, unknown>;
 }
 
-/**
- * Collect `{ type -> [path, kind][] }`, types and paths sorted. A row whose
- * kind is not `array` / `object` is dropped rather than shipped: the runtime
- * reads every row as a refusal rule.
- */
+/** Drop any kind other than `array` / `object`: the runtime reads every row as a refusal rule. */
 export function collectPropertyShapes(
   fixtures: readonly SchemaFixture[]
 ): Array<[string, Array<[string, 'array' | 'object']>]> {
@@ -65,12 +35,6 @@ export function collectPropertyShapes(
   return out.sort(([a], [b]) => a.localeCompare(b));
 }
 
-/**
- * Collect `{ type -> [path, kind][] }` from the registry snapshot for each type
- * whose measurement refused the wrong kind at a path the snapshot still gives
- * that kind, leaving out `skip` (the schema-fixture types, whose own table
- * wins) (#8099). Types and paths sorted; a non-`array` / `object` kind dropped.
- */
 export function collectRefusedPropertyShapes(
   measured: { types?: unknown },
   snapshot: { types?: unknown },
@@ -114,9 +78,8 @@ function main(): void {
     new Set(table.map(([type]) => type))
   );
 
-  // One JSON STRING per type, parsed on first use: a string literal costs the
-  // parser almost nothing, and this module sits in the chunk every command
-  // loads, so an object literal per row would be paid on every CLI start.
+  // One JSON string per type, parsed lazily: object literals here would add parse cost to every
+  // CLI start.
   const render = (rows: Array<[string, Array<[string, 'array' | 'object']>]>): string =>
     rows
       .map(([type, paths]) => {

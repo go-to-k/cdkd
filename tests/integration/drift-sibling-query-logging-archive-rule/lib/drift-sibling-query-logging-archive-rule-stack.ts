@@ -5,23 +5,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 
 /**
- * Integ probe for go-to-k/cdkd#8241 (the #6610 sibling-owned class): two pairs
- * the spec-derived population found unhandled.
- *
- * - A standalone `AWS::Route53::QueryLoggingConfig` writes its hosted zone's
- *   `QueryLoggingConfig`, which the zone's read always emits. `comment`
- *   UPDATES the zone (its baseline re-captured with the sibling's config);
- *   `noqlc` then removes the config while the zone is unchanged. Before the
- *   fix the zone's baseline kept the config, so `cdkd drift` reported it lost
- *   and `--revert` re-created it.
- * - A standalone `AWS::AccessAnalyzer::ArchiveRule` adds a rule to an analyzer
- *   whose template declares its own `ArchiveRules`. `rule` adds it while the
- *   analyzer is unchanged, so its baseline lacks it: before the fix `cdkd
- *   drift` reported the sibling's rule as drift and `--revert` deleted it.
- *
- * Needs us-east-1 (Route 53 query logs go to a us-east-1 log group) and an
- * account with no account-level analyzer in the region (quota 1).
- *
  * covers: AWS::Route53::HostedZone
  * covers: AWS::Route53::QueryLoggingConfig
  * covers: AWS::AccessAnalyzer::Analyzer
@@ -67,7 +50,7 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
         type: 'AWS::Route53::QueryLoggingConfig',
         properties: {
           HostedZoneId: zone.ref,
-          // The documented form, without the `:*` the log group's Arn carries.
+          // The documented ARN form, without the `:*` the log group's Arn carries.
           CloudWatchLogsLogGroupArn: cdk.Stack.of(this).formatArn({
             service: 'logs',
             resource: 'log-group',
@@ -85,9 +68,8 @@ export class DriftSiblingQueryLoggingArchiveRuleStack extends cdk.Stack {
       type: 'ACCOUNT',
       archiveRules: [{ ruleName: 'cdkd-own', filter: [{ property: 'isPublic', eq: ['false'] }] }],
     });
-    // Added by a LATER deploy (`rule`) with the analyzer unchanged, so the
-    // analyzer's baseline cannot hold it. A standalone rule's AnalyzerName is
-    // a name (no ARN) and its Filter a map.
+    // Must be added by a later deploy with the analyzer unchanged, so its baseline lacks this
+    // rule.
     if (modes.includes('rule')) {
       const rule = new cdk.CfnResource(this, 'SiblingRule', {
         type: 'AWS::AccessAnalyzer::ArchiveRule',

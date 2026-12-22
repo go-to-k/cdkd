@@ -15,9 +15,8 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   }),
 }));
 
-// Issue #4639: `CreateTable` goes through a dedicated client built in the
-// shared client's region. Route that one to the shared double, so `mockSend`
-// still sees every call; any other region keeps the real class.
+// CreateTable uses a dedicated client in the shared client's region; route it to the shared double
+// so `mockSend` sees it.
 vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@aws-sdk/client-dynamodb')>();
   const { getAwsClients } = await import('../../../src/utils/aws-clients.js');
@@ -60,15 +59,6 @@ function findCalls<T>(ctor: new (...args: never[]) => T): T[] {
   return mockSend.mock.calls.filter((c) => c[0] instanceof ctor).map((c) => c[0] as T);
 }
 
-/**
- * OnDemandThroughput (issue #609 backfill) — capacity caps for
- * PAY_PER_REQUEST (on-demand) tables, shape
- * `{ MaxReadRequestUnits, MaxWriteRequestUnits }`. Unlike PITR / TTL it
- * rides DIRECTLY on CreateTable / UpdateTable (not a separate
- * post-ACTIVE control-plane API).
- */
-
-/** A readCurrentState result that must be a read (or `undefined`), never the gone sentinel. */
 function bagOf(
   r: Record<string, unknown> | typeof RESOURCE_NOT_FOUND | undefined
 ): Record<string, unknown> | undefined {
@@ -81,8 +71,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // go-to-k/cdkd#6759: a follow-up read the test does not script answers "nothing configured"
-    // (a failed sub-read now rejects the whole read, so `undefined` would be a TypeError).
+    // Unscripted follow-up reads must answer `{}`: an `undefined` response rejects the whole read
+    // with a TypeError.
     mockSend.mockResolvedValue({});
     provider = new DynamoDBTableProvider();
   });
@@ -96,10 +86,10 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
 
   describe('create', () => {
     it('passes OnDemandThroughput through to CreateTable when present', async () => {
-      mockSend.mockResolvedValueOnce({}); // CreateTable
+      mockSend.mockResolvedValueOnce({});
       mockSend.mockResolvedValueOnce({
         Table: { TableName: TABLE_NAME, TableArn: TABLE_ARN, TableStatus: 'ACTIVE' },
-      }); // waitForTableActive -> DescribeTable
+      });
 
       await provider.create('L', RESOURCE_TYPE, {
         TableName: TABLE_NAME,
@@ -118,7 +108,7 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
     });
 
     it('omits OnDemandThroughput from CreateTable when not specified', async () => {
-      mockSend.mockResolvedValueOnce({}); // CreateTable
+      mockSend.mockResolvedValueOnce({});
       mockSend.mockResolvedValueOnce({
         Table: { TableName: TABLE_NAME, TableArn: TABLE_ARN, TableStatus: 'ACTIVE' },
       });
@@ -143,8 +133,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
 
     it('issues UpdateTable with the new OnDemandThroughput when it changes', async () => {
       primeDescribeTable();
-      mockSend.mockResolvedValueOnce({}); // UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update(
         'L',
@@ -165,8 +155,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
 
     it('issues UpdateTable when OnDemandThroughput is newly added', async () => {
       primeDescribeTable();
-      mockSend.mockResolvedValueOnce({}); // UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update(
         'L',
@@ -194,12 +184,6 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
     });
 
     it('sends the -1 removal sentinel when the template drops the block (go-to-k/cdkd#3373)', async () => {
-      // INVERTED by go-to-k/cdkd#3373. This case used to pin "makes no
-      // UpdateTable call on the removal path", which was the DEFECT: an absent
-      // member KEEPS whatever maximum the table already carries, so dropping
-      // the block deployed green, was recorded as applied, and left the live
-      // maximum in force forever. `-1` is AWS's documented reset sentinel for
-      // this field and is live-verified at this position (go-to-k/cdkd#1434).
       mockSend.mockResolvedValueOnce({
         Table: {
           TableName: TABLE_NAME,
@@ -209,8 +193,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
           OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: 5 },
         },
       });
-      mockSend.mockResolvedValueOnce({}); // UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update(
         'L',
@@ -229,8 +213,6 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
     });
 
     it('removes ONLY the member the template dropped, keeping the one it still declares', async () => {
-      // PER MEMBER, never per BLOCK -- read and write maxima are independent
-      // template values and the single-member drop is the likelier user edit.
       mockSend.mockResolvedValueOnce({
         Table: {
           TableName: TABLE_NAME,
@@ -240,8 +222,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
           OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: 5 },
         },
       });
-      mockSend.mockResolvedValueOnce({}); // UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update(
         'L',
@@ -260,21 +242,6 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
     });
 
     it('does NOT write the -1 sentinel back into the caller\'s properties bag (go-to-k/cdkd#3401 finding 1)', async () => {
-      // `withOnDemandCeilingRemovals` must COPY. The hazard is not theoretical:
-      // `narrowOnDemandCeilings` returns its input BY IDENTITY when nothing
-      // needed rewriting, so `coerceOnDemandCeilingsForSend` hands back the
-      // very object the template declared -- and the deploy engine RECORDS
-      // that bag as state. A merge-in-place would persist `MaxWriteRequestUnits: -1`,
-      // which `DescribeTable` can never report (the reset reads back as
-      // ABSENCE), so every later `cdkd diff` / `drift` would report a
-      // permanent phantom and `--revert` would hold a change to push.
-      //
-      // A test reviewer measured the gap: swapping `{ ...base }` for `base`
-      // left all 1274 dynamodb cases green.
-      //
-      // The desired bag is bound ONCE and inspected afterwards -- re-reading a
-      // factory would inspect a fresh literal and assert nothing
-      // (`assertion-on-a-factory-produced-object-is-vacuous`).
       const desiredCeiling: Record<string, unknown> = { MaxReadRequestUnits: 10 };
       const desired = { OnDemandThroughput: desiredCeiling };
 
@@ -287,41 +254,23 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
           OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: 5 },
         },
       });
-      mockSend.mockResolvedValueOnce({}); // UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update('L', TABLE_NAME, RESOURCE_TYPE, desired, {
         OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: 5 },
       });
 
-      // The WIRE carried the sentinel...
       expect(findCalls(UpdateTableCommand)[0]!.input.OnDemandThroughput).toEqual({
         MaxReadRequestUnits: 10,
         MaxWriteRequestUnits: -1,
       });
-      // ...and the caller's own object did not gain it. `toEqual` alone would
-      // pass against a bag that gained an `undefined`-valued key, so the key
-      // set is asserted too.
+      // `toEqual` ignores an `undefined`-valued key, so the key set is asserted too.
       expect(desiredCeiling).toEqual({ MaxReadRequestUnits: 10 });
       expect(Object.keys(desiredCeiling)).toEqual(['MaxReadRequestUnits']);
     });
 
     it('makes NO removal call on a deploy that FLIPS the table to PROVISIONED (go-to-k/cdkd#3401 M0)', async () => {
-      // Condition 4 of `onDemandCeilingRemovals`, and condition 3 does NOT
-      // subsume it -- believing it did was a merge blocker.
-      //
-      // The live snapshot is the ONE `DescribeTable` at the top of `update()`
-      // and is never refreshed, while the removal arm runs AFTER the
-      // BillingMode flip. So on a template that flips a live on-demand table to
-      // PROVISIONED *and* drops the ceiling, neither pre-flight refusal fires
-      // (neither side DECLARES a ceiling), the flip lands, and the stale
-      // snapshot still reports the member live -- cdkd would send `-1` to a
-      // now-PROVISIONED table, AWS would reject it, and a previously-green
-      // no-op would become a HALF-APPLIED deploy.
-      //
-      // The discriminator is the SHAPE of the calls, not their count: the flip
-      // itself is an `UpdateTable`, so "did not throw" and "exactly one call"
-      // both pass against the bug.
       mockSend.mockResolvedValueOnce({
         Table: {
           TableName: TABLE_NAME,
@@ -331,8 +280,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
           OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: 5 },
         },
       });
-      mockSend.mockResolvedValueOnce({}); // the flip UpdateTable
-      primeDescribeTable(); // waitForTableActiveAfterUpdate
+      mockSend.mockResolvedValueOnce({});
+      primeDescribeTable();
 
       await provider.update(
         'L',
@@ -352,19 +301,12 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
         (c) => c.input.OnDemandThroughput !== undefined
       );
       expect(ceilingCalls).toHaveLength(0);
-      // ...and the flip itself DID go out, so the case is not vacuous.
       expect(
         findCalls(UpdateTableCommand).filter((c) => c.input.BillingMode === 'PROVISIONED')
       ).toHaveLength(1);
     });
 
     it('makes NO call on the removal path when AWS is not observed to hold the maximum', async () => {
-      // The fail-CLOSED half, and the reason the rule reads the LIVE block
-      // rather than the record alone: `DescribeTable` reports
-      // `OnDemandThroughput` only on a PAY_PER_REQUEST table, so "AWS holds it"
-      // proves there is something to remove AND keeps a doomed `-1` off a
-      // PROVISIONED table. `primeDescribeTable` reports no ceiling at all,
-      // which is also what a table with no live snapshot looks like.
       primeDescribeTable();
 
       await provider.update(
@@ -381,8 +323,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
 
   describe('readCurrentState', () => {
     function primeTtlPitrEmpty(): void {
-      mockSend.mockResolvedValueOnce({}); // DescribeContinuousBackups (empty)
-      mockSend.mockResolvedValueOnce({}); // DescribeTimeToLive (empty)
+      mockSend.mockResolvedValueOnce({});
+      mockSend.mockResolvedValueOnce({});
     }
 
     it('emits OnDemandThroughput when DescribeTable returns it', async () => {
@@ -396,8 +338,8 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
             MaxWriteRequestUnits: 5,
           },
         },
-      }); // DescribeTable
-      mockSend.mockResolvedValueOnce({ Tags: [] }); // ListTagsOfResource
+      });
+      mockSend.mockResolvedValueOnce({ Tags: [] });
       primeTtlPitrEmpty();
 
       const result = bagOf(await provider.readCurrentState(TABLE_NAME, 'L', RESOURCE_TYPE));
@@ -416,7 +358,6 @@ describe('DynamoDBTableProvider OnDemandThroughput wiring', () => {
           TableName: TABLE_NAME,
           TableArn: TABLE_ARN,
           BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
-          // OnDemandThroughput absent.
         },
       });
       mockSend.mockResolvedValueOnce({ Tags: [] });

@@ -1,28 +1,3 @@
-/**
- * `AWS::EC2::NatGateway.MaxDrainDurationSeconds` declaration guard
- * (issue [#1411](https://github.com/go-to-k/cdkd/issues/1411)).
- *
- * The property used to sit in `EC2Provider.handledProperties` while NOTHING in
- * `src/` read it — the #1392 silent-drop class: the `property-coverage`
- * pre-flight passed on the declaration alone and the value reached no API call,
- * so a template setting it deployed "successfully" with the setting discarded.
- *
- * It cannot be wired from this provider. Verified against the installed
- * `@aws-sdk/client-ec2`: `CreateNatGatewayRequest` has no such member, EC2 ships
- * no `ModifyNatGateway*` operation, and the only two inputs carrying the field
- * (`DisassociateNatGatewayAddressRequest` /
- * `UnassignPrivateNatGatewayAddressRequest`) belong to address-release calls
- * `EC2Provider.update` issues only for a regional gateway's zone addresses
- * (go-to-k/cdkd#2762), never for a zonal gateway's secondary addresses. The
- * CFn registry schema agrees it is unreadable — it is listed under
- * `writeOnlyProperties`.
- *
- * So the fix moves it to `unhandledByDesign`, which turns the invisible drop
- * into the #614 routing signal: a NAT gateway whose template sets it is
- * provisioned through Cloud Control API, where AWS's own resource handler
- * applies the value. These tests pin every step of that chain — each one fails
- * against the pre-fix declaration.
- */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { CreateNatGatewayCommand } from '@aws-sdk/client-ec2';
 
@@ -66,8 +41,6 @@ describe('AWS::EC2::NatGateway MaxDrainDurationSeconds (issue #1411)', () => {
     const handled = provider.handledProperties.get(RESOURCE_TYPE);
     expect(handled, 'EC2Provider must declare handled properties for the NAT gateway').toBeDefined();
     expect([...handled!]).not.toContain(PROPERTY);
-    // The siblings that ARE wired stay wired — this is a one-property move, not
-    // a rollback of NAT gateway support.
     expect([...handled!]).toEqual(
       expect.arrayContaining([
         'AllocationId',
@@ -89,14 +62,10 @@ describe('AWS::EC2::NatGateway MaxDrainDurationSeconds (issue #1411)', () => {
     const rationale = byDesign!.get(PROPERTY);
     expect(rationale, `${PROPERTY} must carry a rationale`).toBeDefined();
     expect(rationale!.length).toBeGreaterThan(20);
-    // The rationale is the artifact a future maintainer reads before
-    // "fixing" this by re-declaring it handled, so it has to name WHY.
     expect(rationale).toMatch(/CreateNatGateway/);
   });
 
   it('is reported as SDK-unwired at pre-flight, so the resource auto-routes via CC API', () => {
-    // The runtime consequence of the declaration move, read off the generated
-    // coverage map. Pre-fix this returned [] and nothing ever surfaced.
     const drops = findSdkUnwiredProperties(RESOURCE_TYPE, {
       SubnetId: 'subnet-1',
       MaxDrainDurationSeconds: 350,
@@ -124,12 +93,9 @@ describe('AWS::EC2::NatGateway MaxDrainDurationSeconds (issue #1411)', () => {
   });
 
   it('never forwards the value on CreateNatGateway (the SDK input has no such member)', async () => {
-    // The other half of the honesty claim: the SDK path must not pretend to
-    // carry it. AWS SDK v3 drops unknown members silently, so a "helpful"
-    // pass-through would look wired to a reader and still deliver nothing.
     mockSend.mockReset();
     mockSend.mockResolvedValueOnce({ NatGateway: { NatGatewayId: 'nat-1' } });
-    mockSend.mockResolvedValueOnce({}); // CreateTags
+    mockSend.mockResolvedValueOnce({});
     const previousNoWait = process.env['CDKD_NO_WAIT'];
     process.env['CDKD_NO_WAIT'] = 'true';
     try {

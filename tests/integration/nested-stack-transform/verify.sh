@@ -1,44 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#6395.
-#
-# A nested stack template's own Transform was never expanded, so a
-# cdk.NestedStack child was deployed raw: a HostedRotation in a NestedStack
-# failed mid-deploy with "To use the HostedRotationLambda property, you must
-# use the AWS::SecretsManager transform", after creating (and rolling back)
-# the secret.
-#
-# Phases:
-#   1. Deploy CdkdIntegNestedTransform: its child declares the SAM transform
-#      and one AWS::Serverless::Function. Assert the nested template was
-#      expanded (cdkd's own [macros] line for the nested template) and the
-#      expanded Lambda function answers MARK=v1.
-#   2. `cdkd diff` + deploy under CDKD_TEST_UPDATE=true: the function is
-#      updated in place and answers v2.
-#   3. A second deploy with no change reports no changes.
-#   4. Destroy; the function, its role and every state record are gone.
-#   5. Deploy CdkdIntegNestedTransformRot (a HostedRotation in a NestedStack):
-#      refused pre-flight after the nested expansion, naming the hosted
-#      rotation (#6385); no state, no secret.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -59,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdIntegNestedTransform"
@@ -68,7 +33,6 @@ REGION="${AWS_REGION:-us-east-1}"
 ROT_SECRET="cdkd-integ-nested-transform-rot-${REGION}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# cdkd colours its report; compare against the plain text.
 strip_ansi() { sed $'s/\x1b\\[[0-9;]*m//g'; }
 
 state_prefixes() { # every state prefix of STACK and its nested children
@@ -83,8 +47,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     node "${LOCAL_DIST}" destroy "${ROT_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   fi
-  # A regressed run of the HostedRotation arm creates the secret; its resource
-  # policy denies DeleteSecret, so drop that first.
+  # The rotation secret's resource policy denies DeleteSecret, so drop the policy first.
   aws secretsmanager delete-resource-policy --secret-id "${ROT_SECRET}" --region "${REGION}" >/dev/null 2>&1
   aws secretsmanager delete-secret --secret-id "${ROT_SECRET}" --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1
   set -eu
@@ -127,7 +90,6 @@ invoke_mark() {
   rm -f "${out}"
 }
 
-# --- Phase 1: deploy the SAM child -------------------------------------------
 echo "==> Phase 1: deploy ${STACK} (SAM transform in a NestedStack)"
 P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}")" || {
   printf '%s\n' "${P1}" >&2
@@ -139,7 +101,6 @@ if ! grep -qE '^\[macros\] Expanding CloudFormation macros for nested template .
   echo "FAIL: #6395: no [macros] line for the nested template (wording changed, or the child was not expanded)" >&2
   exit 1
 fi
-# Sentinel: the child's expanded function, not a raw SAM type, was created.
 if ! grep -qE '✓ Fn \(AWS::Lambda::Function\) created' <<<"${P1}"; then
   echo "FAIL: #6395: the child did not create the expanded AWS::Lambda::Function" >&2
   exit 1
@@ -157,7 +118,6 @@ if [ "${MARK}" != "v1" ]; then
 fi
 echo "    nested template expanded; ${FN_NAME} answers v1"
 
-# --- Phase 2: update ----------------------------------------------------------
 echo "==> Phase 2: diff + deploy under CDKD_TEST_UPDATE=true"
 DIFF_RC=0
 DIFF_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || DIFF_RC=$?
@@ -189,7 +149,6 @@ if [ "${MARK}" != "v2" ]; then
 fi
 echo "    updated in place; answers v2"
 
-# --- Phase 3: no-op redeploy ---------------------------------------------------
 echo "==> Phase 3: an unchanged redeploy reports no changes"
 P3="$(CDKD_TEST_UPDATE=true deploy_logged "${STACK}")" || {
   printf '%s\n' "${P3}" >&2
@@ -203,7 +162,6 @@ if ! grep -q 'No changes detected' <<<"${P3}"; then
 fi
 echo "    no changes"
 
-# --- Phase 4: destroy -----------------------------------------------------------
 echo "==> Phase 4: destroy ${STACK}"
 ROLE_NAME="$(aws lambda get-function --region "${REGION}" --function-name "${FN_NAME}" --query 'Configuration.Role' --output text | awk -F/ '{print $NF}')"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -216,7 +174,6 @@ done
 aws logs delete-log-group --region "${REGION}" --log-group-name "/aws/lambda/${FN_NAME}" >/dev/null 2>&1 || true
 echo "    function, role and state gone"
 
-# --- Phase 5: HostedRotation in a NestedStack ----------------------------------
 echo "==> Phase 5: deploy ${ROT_STACK} is refused pre-flight (#6395 + #6385)"
 assert_gone "secret ${ROT_SECRET} exists before the run (a previous run leaked it)" aws secretsmanager describe-secret --secret-id "${ROT_SECRET}" --region "${REGION}"
 P5_RC=0
@@ -237,7 +194,6 @@ if ! grep -q 'Refusing to start the deploy; nothing has been published or provis
   echo "FAIL: the deploy did not end in the pre-flight hosted-rotation refusal" >&2
   exit 1
 fi
-# The pre-fix symptom: the raw rotation reached Secrets Manager mid-deploy.
 if grep -q 'you must use the AWS::SecretsManager transform' <<<"${P5}"; then
   printf '%s\n' "${P5}" >&2
   echo "FAIL: #6395: the raw HostedRotationLambda reached Secrets Manager" >&2

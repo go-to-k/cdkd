@@ -1,28 +1,4 @@
-/**
- * A PR that closes a RECURRENCE names the test that closes its class.
- *
- * `implement.md` §5-b: a recurrence proves a class, and the PR owes three
- * things, the third being a GENERATED invariant test over the class's input
- * space. Prose alone failed three times (#7037, the #7823 family, #8605 /
- * PR #8611), so this is the CI half (AGENTS.md Tooling Policy rule 1).
- *
- * Trigger: the PR closes (GitHub's `closingIssuesReferences`) an issue whose TITLE
- * or BODY contains `recurrence of #` (case-insensitive; `filing.md` puts it in
- * both). A class proved only by a review-found sibling has no mechanical
- * trigger and stays with the reviewer.
- * Requirement: the body carries `Class-closure-test: <path>` lines, every named
- * path is a test file (`tests/**` ending `.test.ts` / `.test-d.ts`) the PR adds
- * or modifies -- or one `Class-closure-test: none <sep> <reason>` line with a
- * non-empty reason, which the reviewer judges.
- *
- * Tooling Policy rule 2: the check reads ONE declared key and verifies the named
- * file is in the diff; it never counts phrases or pins other wording.
- *
- * Fails closed: an unreadable PR, file list or closed issue is an error, never a
- * pass. An issue linked by hand in the Development sidebar is in the closed set
- * too, but linking raises no `pull_request` event: the verdict refreshes on the
- * next push or body edit.
- */
+/** Fails closed: an unreadable PR, file list or closed issue is an error, never a pass. */
 import { foldAnnotationText } from './annotation-text.ts';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -56,10 +32,8 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 }`;
 
 /**
- * Read the PR body and the issues GitHub itself resolves as closed by it
- * (`closingIssuesReferences`). That is the authoritative set: a `closes #N`
- * quoted in prose or a code fence is not in it, and a regex over the body
- * cannot tell those apart. Throws on any shape it cannot read (fail closed).
+ * Use GitHub's `closingIssuesReferences`: a regex over the body cannot tell a quoted `closes #N`
+ * from a real one. Fails closed.
  */
 export function parseSnapshot(json: string): PrSnapshot {
   const raw = JSON.parse(json) as {
@@ -94,7 +68,6 @@ export function parseSnapshot(json: string): PrSnapshot {
   return { body: typeof pr.body === 'string' ? pr.body : '', closing };
 }
 
-/** Applied to an issue's title and to its body. */
 export function mentionsRecurrence(text: string): boolean {
   return /recurrence of #/i.test(text);
 }
@@ -104,13 +77,11 @@ export function isTestPath(p: string): boolean {
 }
 
 export interface ClosureDecl {
-  /** Named paths, one per line (the first token of the value, backticks stripped). */
   paths: string[];
-  /** Reasons of `none <sep> <reason>` lines; an empty string means the reason was missing. */
+  /** An empty string means the reason was missing. */
   noneReasons: string[];
 }
 
-/** Read every `Class-closure-test:` line (an optional `-` / `*` bullet is allowed). */
 export function parseDeclarations(body: string): ClosureDecl {
   const decl: ClosureDecl = { paths: [], noneReasons: [] };
   const line = new RegExp(String.raw`^\s*(?:[-*]\s+)?${KEY}:[ \t]*(.*)$`, 'gm');
@@ -121,7 +92,6 @@ export function parseDeclarations(body: string): ClosureDecl {
       decl.noneReasons.push((none[1] ?? '').trim());
       continue;
     }
-    // A path may sit in backticks with prose punctuation after it: `tests/x.test.ts`.
     const token = (value.split(/\s+/)[0] ?? '')
       .replace(/[.,;]+$/, '')
       .replace(/^`+|`+$/g, '')
@@ -134,7 +104,6 @@ export function parseDeclarations(body: string): ClosureDecl {
 
 export interface Verdict {
   ok: boolean;
-  /** Recurrence issues the body closes (the trigger); empty means not triggered. */
   recurrences: number[];
   problems: string[];
 }
@@ -173,7 +142,6 @@ export function formatFailure(v: Verdict): string {
   );
 }
 
-/** Runs `gh` with these args and returns stdout; throws on failure. Injected by tests. */
 export type Gh = (args: readonly string[]) => string;
 
 const realGh: Gh = (args) =>
@@ -255,7 +223,7 @@ export function main(argv: readonly string[], gh: Gh = realGh, env = process.env
   return 1;
 }
 
-/** Realpath comparison: `argv[1]` keeps a symlink that `import.meta.url` resolves. */
+/** Compare realpaths: `argv[1]` keeps a symlink that `import.meta.url` resolves. */
 function isMainModule(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;

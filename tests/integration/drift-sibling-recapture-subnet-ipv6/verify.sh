@@ -1,40 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd integ for go-to-k/cdkd#8255 (a recurrence of #1498):
-#   AWS::EC2::Subnet <- AWS::EC2::SubnetCidrBlock (Ipv6CidrBlock, undeclared)
-#
-# Phases:
-#   1. Deploy v1 with CDKD_TEST_UPDATE=nocidr: the subnet alone, declaring no
-#      IPv6 block. Its baseline lacks Ipv6CidrBlock (premise).
-#   1b. Deploy with no mode: a SubnetCidrBlock associates a /64; the subnet is
-#      unchanged, so its baseline is not re-read (no race with the capture).
-#      `cdkd drift` exits 0.
-#   2. CDKD_TEST_UPDATE=update changes MapPublicIpOnLaunch: an in-place update
-#      that re-captures the subnet's baseline while the /64 is associated. The
-#      record must name Ipv6CidrBlock in undeclaredWrittenKeys (before the fix
-#      the re-captured /64 became a compared baseline). `cdkd drift` exits 0.
-#   3. CDKD_TEST_UPDATE=update,nocidr removes the SubnetCidrBlock; the subnet
-#      is unchanged and AWS disassociates the /64. `cdkd drift` exits 0 and
-#      does not name Ipv6CidrBlock (before the fix: exit 1, the /64 reported
-#      lost), and `drift --revert -y` changes nothing: the subnet keeps no /64
-#      (before the fix the revert associated it again).
-#   4. Destroy + gone-probes.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — any region with Amazon-provided IPv6 (default us-east-1)
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -55,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../revert-identity.sh
@@ -64,14 +30,13 @@ cd "$(dirname "$0")"
 STACK="CdkdDriftSiblingRecaptureSubnetIpv6Example"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# The phases set the mode; an inherited value would deploy one early.
+# An inherited CDKD_TEST_UPDATE would deploy a phase's change early.
 unset CDKD_TEST_UPDATE
 DRIFT_LOG=""
 REVERT_DIR=""
 SUBNET_ID=""
 VPC_ID=""
 
-# We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -115,16 +80,14 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
-# Created AFTER the pre-run cleanup above, which removes it (go-to-k/cdkd#6639).
+# Must follow the pre-run cleanup, which removes REVERT_DIR.
 REVERT_DIR="$(mktemp -d)"
 
-# The subnet's associated IPv6 blocks, space-joined ("" for none).
 live_ipv6() {
   aws ec2 describe-subnets --region "${REGION}" --subnet-ids "${SUBNET_ID}" \
     --query "Subnets[0].Ipv6CidrBlockAssociationSet[?Ipv6CidrBlockState.State=='associated'].Ipv6CidrBlock" \
     --output text | tr -s ' \t' ' ' | sed -e 's/^None$//' -e 's/ $//'
 }
-# Polled up to 120 s until the count of associated blocks is <want>.
 expect_ipv6_count() { # usage: expect_ipv6_count <label> <want>
   local got="" n=0 i
   for i in $(seq 1 24); do
@@ -143,7 +106,6 @@ expect_ipv6_count() { # usage: expect_ipv6_count <label> <want>
   fi
   echo "    ok: $1: ${n} associated IPv6 block(s) [${got}]"
 }
-# The subnet record's recorded Ipv6CidrBlock ("absent" when the baseline lacks it).
 subnet_baseline() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
     | jq -r '.resources.Subnet.observedProperties | if . == null then "no-baseline" else (.Ipv6CidrBlock // "absent") end'

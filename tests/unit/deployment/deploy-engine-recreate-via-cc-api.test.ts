@@ -1,33 +1,3 @@
-/**
- * Unit-level coverage of the `--recreate-via-cc-api` engine wire-through
- * (issue [#615]). The full happy path is verified end-to-end by
- * `tests/integration/recreate-via-cc-api/verify.sh`; this file covers
- * the failure path that the integ does NOT exercise:
- *
- *   - The destroy of the OLD resource throws → the engine re-throws
- *     (does NOT warn-and-continue, which is the legacy
- *     property-driven-replacement behavior). The re-throw is
- *     load-bearing — a swallowed destroy failure would produce a
- *     confusing `AlreadyExists` during the subsequent CREATE, since
- *     the recreate-via-cc-api path uses destroy-then-create ordering
- *     specifically because the user-supplied physical name collides
- *     with the still-alive old resource.
- *
- * Also covers the happy-path wire-through assertions a mocked test can
- * make cheaply:
- *
- *   - The destroy is called BEFORE the create (mocked provider
- *     instrumentation records the order).
- *   - The CREATE-side `getProviderFor` receives the synthetic
- *     `provisionedBy: 'cc-api'` hint so the sticky rule routes via CC
- *     even when the template carries no SDK-unwired property.
- *   - The DESTROY-side `getProviderFor` receives the RECORDED
- *     `provisionedBy` from existing state (SDK for the legacy case),
- *     so the destroy hits the right provider.
- *   - The new state record stamps `provisionedBy: 'cc-api'` so every
- *     subsequent op routes via CC (sticky).
- */
-
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { provisionResource as provisionResourceFn } from '../../../src/deployment/deploy-engine/provision.js';
@@ -35,8 +5,6 @@ import type { CloudFormationTemplate, ResourceProvider } from '../../../src/type
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 
-// go-to-k/cdkd#4438: a Retain that leaves the old resource alive rotates the
-// stack's create-token nonce; the type filter lives in the ledger module.
 const noteRetained = vi.hoisted(() =>
   vi.fn(async (_resourceType: string, _logicalId: string) => undefined)
 );
@@ -76,28 +44,19 @@ vi.mock('../../../src/deployment/intrinsic-function-resolver.js', () => ({
   })),
 }));
 
-// Bypass the per-resource-deadline wrapper so the recreate code path
-// runs synchronously without the timer / `Promise.race` plumbing.
 const deadline = vi.hoisted(() => ({ expired: false }));
 vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/deployment/resource-deadline.js')>()),
   withResourceDeadline: vi.fn(async (operation: () => Promise<unknown>) => operation()),
-  // go-to-k/cdkd#8836: a case flips it to simulate the deadline firing.
   enclosingDeadlineExpired: () => deadline.expired,
 }));
 
-/**
- * The stack the recreate targets are validated against, and the stack the
- * engine is driven with. They must be the SAME string: since issue #2567 the
- * engine honours a target only in the stack the pre-flight validated it in.
- */
 const STACK_NAME = 'MyStack';
 
 describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
   let callOrder: string[];
   let sdkProvider: ResourceProvider;
   let ccProvider: ResourceProvider;
-  /** What the registry answers for `ccRouteUnavailableReason` (issue #3899). */
   let ccRouteUnavailable: string | undefined;
   let getProviderForCalls: Array<{
     resourceType: string;
@@ -151,9 +110,6 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
     };
 
     const mockProviderRegistry = {
-      // Route based on the `provisionedBy` hint we pass — emulates the
-      // real registry's rule 2 (sticky CC) without standing up the
-      // whole property-coverage matrix.
       getProvider: vi.fn().mockReturnValue(sdkProvider),
       getProviderFor: vi.fn().mockImplementation((input: {
         resourceType: string;
@@ -193,11 +149,6 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
     );
   }
 
-  /**
-   * Reach into the engine's private `provisionResource` to exercise
-   * the UPDATE branch directly. Mirrors the call signature the
-   * top-level `executeDeployment` path uses internally.
-   */
   async function invokeProvision(
     engine: InstanceType<typeof DeployEngine>,
     change: ResourceChange,
@@ -219,13 +170,11 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       logicalId: 'MyLambda',
       changeType: 'UPDATE',
       resourceType: 'AWS::Lambda::Function',
-      // Desired must differ from current so the early no-op short-circuit
-      // (JSON.stringify-equality skip) does NOT fire and the recreate
-      // replacement code path actually runs.
+      // Desired must differ from current, or the no-op short-circuit skips the recreate path.
       currentProperties: { Runtime: 'nodejs20.x' },
       desiredProperties: { Runtime: 'nodejs22.x' },
-      // No `requiresReplacement: true` — the recreate flag is the
-      // only signal driving the replacement code path.
+      // Keep requiresReplacement false: the recreate flag must be the only signal driving the
+      // replacement.
       propertyChanges: [
         { path: 'Runtime', oldValue: 'nodejs20.x', newValue: 'nodejs22.x', requiresReplacement: false },
       ],
@@ -275,10 +224,8 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
   it('routes the destroy via the recorded provisionedBy (SDK) AND the create via the forced cc-api hint', async () => {
     const engine = makeEngine();
     await invokeProvision(engine, makeUpdateChange(), makeState(), makeTemplate());
-    // First getProviderFor call: the live-progress label's peek (CREATE/UPDATE
-    // routes via getProviderFor with the recorded sticky provisionedBy hint).
-    // Subsequent calls: the replace-decision (provisionedBy: 'cc-api' forced)
-    // and the old-delete-provider (recorded 'sdk').
+    // The first getProviderFor call is the progress label's peek, so find the call by its 'cc-api'
+    // hint.
     const replaceCall = getProviderForCalls.find(
       (c) => c.provisionedBy === 'cc-api'
     );
@@ -298,13 +245,6 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
   });
 
   describe('the retain verdict this arm records for the rollback (issue #2603)', () => {
-    // Coverage gap found by the test reviewer on PR 2634: three engine sites
-    // call `retainedOldOnReplacement.add`, and this `--recreate-via-*` one
-    // could stop recording with the whole suite green. The Set is what the
-    // `completedOperations.push` site stamps `oldResourceRetained` from, and
-    // `classifyRollbackOp` then chooses re-adopt vs re-create off that stamp —
-    // so a missing entry here makes a rollback RE-CREATE a resource this arm
-    // deliberately left running.
     const retainedSet = (engine: InstanceType<typeof DeployEngine>): Set<string> =>
       (engine as unknown as { replacementRun: { retainedOldOnReplacement: Set<string> } })
         .replacementRun.retainedOldOnReplacement;
@@ -326,10 +266,7 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       const state = makeState();
       await invokeProvision(engine, makeUpdateChange(), state, templateWithRetain());
       expect([...retainedSet(engine)]).toEqual(['MyLambda']);
-      // go-to-k/cdkd#4438: the kept resource holds the stack's create token.
       expect(noteRetained).toHaveBeenCalledWith('AWS::Lambda::Function', 'MyLambda');
-      // The verdict has to match what the arm DID: under Retain this path
-      // warns and skips the destroy entirely.
       expect(sdkProvider.delete).not.toHaveBeenCalled();
     });
 
@@ -343,18 +280,10 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
   });
 
   it('re-throws when the destroy fails — does NOT warn-and-continue (load-bearing for the destroy-then-create path)', async () => {
-    // Override sdkProvider.delete to reject.
     sdkProvider.delete = vi.fn().mockImplementation(async () => {
       throw new Error('AWS SDK: ResourceNotFoundException (transient)');
     });
     const engine = makeEngine();
-    // The engine's provisionResource catch wraps errors in
-    // ProvisioningError; the original "Failed to destroy old resource"
-    // is the `cause`. Both the wrapped surface AND the inner cause
-    // matter: the inner message proves the recreate-specific re-throw
-    // fired (not a swallowed-then-failed-create chain), and the wrap
-    // means the deploy engine's standard rollback path treats the
-    // failure consistently with other provisioning failures.
     try {
       await invokeProvision(engine, makeUpdateChange(), makeState(), makeTemplate());
       throw new Error('expected provisionResource to throw');
@@ -365,19 +294,10 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       const causeMsg = cause instanceof Error ? cause.message : String(cause);
       expect(causeMsg).toMatch(/Failed to destroy old resource MyLambda/);
     }
-    // The re-throw fires BEFORE any create attempt — verifies the
-    // engine doesn't swallow-and-create-anyway (which would hit the
-    // AlreadyExists collision the destroy-then-create order was designed
-    // to avoid).
     expect(ccProvider.create).not.toHaveBeenCalled();
   });
 
   describe('a type Cloud Control cannot create (issue #3899)', () => {
-    // `validateRecreateTargets` refuses such a type pre-flight (#3887); this is
-    // the engine's own guard, for a caller that hands it recreate targets
-    // without running that validator. `forceCcApi` routes the create to Cloud
-    // Control whatever the type, so without the guard the old resource is
-    // deleted and the create then fails.
     it('refuses BEFORE the old resource is deleted, naming the reason', async () => {
       ccRouteUnavailable = 'no Cloud Control handlers';
       const engine = makeEngine();
@@ -424,7 +344,7 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
     });
 
     it('asks about the TEMPLATE type', async () => {
-      // A Type-change row, so the two candidate types differ.
+      // A Type change, so the two candidate types differ.
       const state = makeState();
       state.MyLambda!.resourceType = 'AWS::SQS::Queue';
       const engine = makeEngine();
@@ -434,14 +354,11 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
       }).providerRegistry;
       expect(registry.ccRouteUnavailableReason).toHaveBeenCalledWith('AWS::Lambda::Function');
       expect(registry.ccRouteUnavailableReason).not.toHaveBeenCalledWith('AWS::SQS::Queue');
-      // The type is routable, so the recreate ran.
       expect(callOrder).toEqual(['sdk.delete', 'cc.create']);
     });
   });
 
   it('stops the re-create retry once the deadline timing it fired, without waiting out a backoff (#8836)', async () => {
-    // The re-create collides while the old copy's name is still releasing,
-    // and the deadline fires during that attempt.
     vi.mocked(ccProvider.create).mockImplementation(async () => {
       callOrder.push('cc.create');
       deadline.expired = true;
@@ -456,8 +373,7 @@ describe('DeployEngine — --recreate-via-cc-api wire-through (#615)', () => {
 
     expect(err).not.toBeNull();
     expect(callOrder).toEqual(['sdk.delete', 'cc.create']);
-    // The 2 s first backoff never ran, and the refusal is the collision,
-    // not the engine's "not started" refusal of a later attempt.
+    // Under 1.5 s proves the 2 s first backoff never ran.
     expect(Date.now() - started).toBeLessThan(1_500);
     expect(String(err)).not.toMatch(/not started/);
   });

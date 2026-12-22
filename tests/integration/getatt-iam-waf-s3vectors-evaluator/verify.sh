@@ -1,27 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd Fn::GetAtt read-only attributes it used to REFUSE
-# (issue #6242): AWS::IAM::ManagedPolicy AttachmentCount /
-# PermissionsBoundaryUsageCount / IsAttachable / CreateDate / UpdateDate,
-# AWS::WAFv2::WebACL Capacity, AWS::S3Vectors::VectorBucket CreationTime and
-# AWS::BedrockAgentCore::Evaluator EvaluatorType / Provider.
-#
-# Each Output must equal the value the AWS API reports, after the create and
-# after an in-place update that moves AttachmentCount / UpdateDate / Capacity
-# (and leaves CreationTime, which the vector bucket's update does not
-# re-record). Then destroys clean.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdGetattIamWafS3vectorsEvaluator"
@@ -64,7 +43,6 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Direct-API fallbacks, by the fixed names, for a destroy that did not finish.
   ACCOUNT="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)"
   if [ -n "${ACCOUNT}" ]; then
     local arn="arn:aws:iam::${ACCOUNT}:policy/${POLICY_NAME}" r
@@ -115,8 +93,8 @@ output_of() { # usage: output_of <output key>
   jq -r --arg k "$1" '.outputs[$k] // empty' <<<"${state}"
 }
 
-# The AWS CLI prints a timestamp in the caller's local zone (`+09:00`); the
-# attribute is UTC with a `Z`, whole seconds for both APIs probed here.
+# The AWS CLI prints timestamps in the local zone; the attribute is UTC with `Z`, in whole
+# seconds.
 utc_seconds() { # usage: utc_seconds <cli timestamp>
   python3 -I -c 'import datetime,sys; print(datetime.datetime.fromisoformat(sys.argv[1]).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"
 }
@@ -129,7 +107,6 @@ expect_eq() { # usage: expect_eq <label> <output value> <live value>
   echo "    OK: $1 == $3"
 }
 
-# The JSON type each value is recorded with, as CloudFormation passes it.
 assert_state_types() {
   local state
   state="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)" || return 1
@@ -144,8 +121,6 @@ assert_state_types() {
   echo "    OK: AttachmentCount / PermissionsBoundaryUsageCount / Capacity are numbers, IsAttachable a boolean"
 }
 
-# A refusal fails the deploy, so a passing deploy already proves the lookup;
-# these compare each served value with AWS's.
 assert_outputs() { # usage: assert_outputs <expected attachment count>
   local arn acl_arn acl_id ev_id live
   arn="$(output_of PolicyArn)"
@@ -182,7 +157,7 @@ CREATED_BEFORE="$(output_of VectorBucketCreationTime)"
 ACL_ARN="$(output_of AclArn)"
 EV_ID="$(output_of EvaluatorId)"
 
-# Distinct UpdateDate: IAM's dates are whole seconds.
+# IAM dates are whole seconds: wait so UpdateDate differs.
 sleep 2
 echo "==> Phase 2: in-place UPDATE (new policy version + second role, a web ACL rule, a bucket tag, evaluator Level)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG_DIR}/deploy2.log"

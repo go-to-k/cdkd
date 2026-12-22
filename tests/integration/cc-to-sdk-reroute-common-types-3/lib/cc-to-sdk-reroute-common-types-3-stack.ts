@@ -7,10 +7,8 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as servicediscovery from 'aws-cdk-lib/aws-servicediscovery';
 
 /**
- * The value each routing phase declares on every resource under test.
- * Consecutive deploys must differ: one the differ calls NO_CHANGE never
- * provisions a resource, so it could not flip. verify.sh runs its `cdkd diff`
- * with `pinned`, because `seed` and `flip` declare the same value.
+ * Consecutive deploys must declare different values: a NO_CHANGE resource is never provisioned, so
+ * cannot flip.
  */
 const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
   base: 'a',
@@ -20,19 +18,10 @@ const VALUE_BY_PHASE: Record<string, 'a' | 'b'> = {
 };
 
 /**
- * physicalId-parity arm for issue 6454, batch 3: a resource of each of five
- * types, recorded `provisionedBy: 'cc-api'`, returns to its SDK provider
- * without churn.
- *
+ * Resources under test must stay unreferenced, so --recreate-via-cc-api replaces only them.
  * covers: AWS::CloudFront::CloudFrontOriginAccessIdentity,
  * AWS::ServiceDiscovery::HttpNamespace, AWS::Glue::Database, AWS::Glue::Job,
  * AWS::ECR::Repository
- *
- * Every resource under test is a LEAF: nothing in the stack references it, so
- * verify.sh's `--recreate-via-cc-api` replaces only that resource and no
- * dependent's create-only property changes with it. Each one's logical id is
- * fixed so verify.sh can name it without reading the template. verify.sh holds
- * each type's identity witness and live readback.
  */
 export class CcToSdkRerouteCommonTypes3Stack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -74,7 +63,6 @@ export class CcToSdkRerouteCommonTypes3Stack extends cdk.Stack {
       'RerouteGlueDatabase'
     );
 
-    // The job's role is NOT under test.
     const glueRole = servicePrincipalRole('GlueRole', 'glue.amazonaws.com');
     fixed(
       new glue.CfnJob(this, 'GlueJob', {

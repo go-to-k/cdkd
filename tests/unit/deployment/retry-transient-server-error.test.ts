@@ -9,29 +9,6 @@ import {
 } from '../../../src/deployment/retryable-errors.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
-/**
- * Issue #2026: a healthy IAM-propagation sequence was terminated at ~12% of its
- * budget by ONE transient server error.
- *
- * MEASURED against real AWS, not constructed from a hypothesis
- * (`tests/integration/iam-propagation-stress`, us-east-1, 2026-08-19 08:57:30Z):
- *
- *   StressQueuePolicyDC3E35C3: gave up after 5 IAM-propagation retries over
- *   5.75s of propagation backoff - Failed to create SQS queue policy
- *   StressQueuePolicyDC3E35C3: UnknownError
- *   [name=InternalFailure http=500 requestId=ebf581cc-6072-5ffc-943a-e33312488615]
- *
- * Attempts 1-5 carried `Invalid value for the parameter Policy.` and classified
- * cleanly. Attempt 6 was an HTTP 500 `InternalFailure` whose body had no message
- * text, so the SDK substituted its `UnknownError` placeholder -- which matches
- * no message pattern, and 500 was in no status set. `withRetry` therefore took
- * its `!retryable` arm and threw, discarding 42s of budget the sequence needed
- * roughly 10s of.
- *
- * The fixtures below reproduce that exact error shape.
- */
-
-/** The shape SQS actually returned, per the capture above. */
 const awsInternalFailure = (): Error => {
   const e = new Error('UnknownError');
   e.name = 'InternalFailure';
@@ -42,7 +19,6 @@ const awsInternalFailure = (): Error => {
   return e;
 };
 
-/** ...as `sqs-queue-policy-provider.ts` rethrows it. */
 const wrapped = (aws: Error): ProvisioningError =>
   new ProvisioningError(
     `Failed to create SQS queue policy StressQueuePolicyDC3E35C3: ${aws.message}`,
@@ -67,14 +43,13 @@ const makeLogger = () => ({
 describe('isTransientServerError (issue #2026)', () => {
   it('finds the status through the provider wrapper, where the message is useless', () => {
     const err = wrapped(awsInternalFailure());
-    // The message the classifier would otherwise see carries no signal at all.
     expect(err.message).toContain('UnknownError');
     expect(isTransientServerError(err)).toBe(true);
     expect(isRetryableTransientError(err, err.message)).toBe(true);
   });
 
   it('covers the whole SDK transient set and nothing outside it', () => {
-    // Mirrors @smithy/service-error-classification's TRANSIENT_ERROR_STATUS_CODES.
+    // Must match TRANSIENT_ERROR_STATUS_CODES in @smithy/service-error-classification.
     expect([...TRANSIENT_SERVER_ERROR_STATUS_CODES].sort((a, b) => a - b)).toEqual([
       500, 502, 503, 504,
     ]);
@@ -83,9 +58,6 @@ describe('isTransientServerError (issue #2026)', () => {
       (e as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: status };
       expect(isTransientServerError(wrapped(e))).toBe(true);
     }
-    // 501 Not Implemented is excluded by the SDK too: it is a permanent
-    // "this service cannot do that", and retrying it burns the budget on a
-    // request that can never succeed.
     for (const status of [400, 403, 404, 409, 501]) {
       const e = new Error('nope');
       (e as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: status };
@@ -94,21 +66,10 @@ describe('isTransientServerError (issue #2026)', () => {
   });
 
   it('leaves isThrottlingError narrow, so the seven throttle-only call sites are unchanged', () => {
-    // Seven `isRetryable` call sites across four files pass `isThrottlingError`
-    // as a deliberately narrow classifier: `describe-type.ts:67`,
-    // `dynamodb-globaltable-provider.ts` (x4), `export.ts:1744` and
-    // `intrinsic-resolver/dynamic-ref-lookups.ts` (`sendWithThrottleRetry`). Three FURTHER sites call it as a
-    // bare classification -- `drift.ts:518`, `export.ts:1755`,
-    // `dynamodb-index-busy-delete.ts:381` -- and they make the case stronger:
-    // `drift.ts` would start reporting "cannot compare" for a resource whose
-    // read merely 500'd. Had the fix widened RETRYABLE_HTTP_STATUS_CODES
-    // instead of adding a separate set, all ten would have changed behavior.
-    // This is the assertion that fails if someone later "simplifies" the two
-    // sets into one.
+    // Throttle-only callers need `isThrottlingError` narrow: do not merge the two status sets.
     const err = wrapped(awsInternalFailure());
     expect(isThrottlingError(err)).toBe(false);
 
-    // ...while the statuses that genuinely ARE throttle signals still are.
     const throttled = new Error('Rate exceeded');
     (throttled as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: 429 };
     expect(isThrottlingError(wrapped(throttled))).toBe(true);
@@ -117,10 +78,6 @@ describe('isTransientServerError (issue #2026)', () => {
 
 describe('isTransientServerError interaction with the non-retryable marker (issue #2026)', () => {
   it('a marked refusal stays terminal even when it carries a transient status', () => {
-    // Ordering invariant inside `isRetryableTransientError`: the marker is
-    // checked FIRST, ahead of every heuristic, because it states the error
-    // cannot succeed on a retry. Hoisting the new status check above it left
-    // the whole suite green, so the invariant had no test of its own.
     const e = new Error('deliberate cdkd refusal');
     (e as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: 500 };
     markNonRetryable(e);
@@ -136,25 +93,18 @@ describe('withRetry survives the measured 500 mid-propagation (issue #2026)', ()
     const op = vi.fn().mockImplementation(async () => {
       attempt++;
       if (attempt <= 5) throw propagationError();
-      if (attempt === 6) throw wrapped(awsInternalFailure()); // the measured attempt 6
+      if (attempt === 6) throw wrapped(awsInternalFailure());
       return 'created';
     });
 
-    // The RESOLVED VALUE is the discriminator: a test asserting only the call
-    // count would also pass against a loop that made the calls and then threw.
     await expect(
       withRetry(op, 'StressQueuePolicyDC3E35C3', { logger, sleep: () => Promise.resolve() })
     ).resolves.toBe('created');
     expect(op).toHaveBeenCalledTimes(7);
-    // ...and nothing gave up, so no summary line was emitted at all.
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('still reports the status when a sequence does exhaust its budget', async () => {
-    // The instrumentation half of the fix: the give-up line is what turned this
-    // issue from "a sequence ended early for unknown reasons" into a captured
-    // name + status + request id on the FIRST occurrence. Without it the branch
-    // could not have been chosen, so it is pinned alongside the behavior.
     const logger = makeLogger();
     const op = vi.fn().mockImplementation(async () => {
       throw propagationError();
@@ -172,9 +122,6 @@ describe('withRetry survives the measured 500 mid-propagation (issue #2026)', ()
 
 describe('the 5xx retry class is reachable and legible beyond the propagation path (issue #2026)', () => {
   it.each([502, 504])('retries a %i end-to-end through withRetry, not just in the predicate', async (status) => {
-    // The predicate is looped over all four statuses above; this is the arm
-    // that proves the whole path (classifier -> withRetry -> resolve) works for
-    // the siblings of the one status that was actually measured.
     const logger = makeLogger();
     let attempt = 0;
     const op = vi.fn().mockImplementation(async () => {
@@ -195,11 +142,6 @@ describe('the 5xx retry class is reachable and legible beyond the propagation pa
   });
 
   it('retries a 500 on the DELETE-shaped explicit schedule too', async () => {
-    // `deploy-engine.ts` passes `maxRetries` / `initialDelayMs` for deletes,
-    // which opts OUT of the dense propagation schedule but NOT out of the
-    // default classifier -- so this change alters delete behavior as well as
-    // create. Pinning it here because that is deletion-path behavior, and
-    // nothing else in the suite covers it.
     const logger = makeLogger();
     let attempt = 0;
     const op = vi.fn().mockImplementation(async () => {
@@ -225,10 +167,6 @@ describe('the 5xx retry class is reachable and legible beyond the propagation pa
   });
 
   it('reports a give-up that spent only 5xx retries, instead of failing silently', async () => {
-    // Without this the new class is INVISIBLE at default verbosity: a sequence
-    // that burns its whole budget on 5xx rethrows the raw AWS error with
-    // nothing printed -- the exact silence issue #2018 removed for the
-    // propagation class, reintroduced by making a second class retryable.
     const logger = makeLogger();
     const op = vi.fn().mockImplementation(async () => {
       const e = new Error('UnknownError');
@@ -244,15 +182,12 @@ describe('the 5xx retry class is reachable and legible beyond the propagation pa
     const warnText = logger.warn.mock.calls.map((c) => String(c[0])).join('\n');
     expect(warnText).toContain('gave up after 8 transient server-error retries (HTTP 5xx)');
     expect(warnText).toContain('[name=InternalFailure http=503]');
-    // ...and it must NOT claim propagation work it never did.
     expect(warnText).not.toContain('IAM-propagation');
   });
 });
 
 describe('the give-up line accounts for BOTH retry kinds (issue #2026)', () => {
   const propagationWith5xx = (): ProvisioningError => {
-    // Both at once: a propagation MESSAGE and a transient status. The two
-    // counters must stay mutually exclusive, or a single error advances both.
     const e = new Error('Invalid value for the parameter Policy.');
     e.name = 'InternalFailure';
     (e as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: 503 };
@@ -271,18 +206,14 @@ describe('the give-up line accounts for BOTH retry kinds (issue #2026)', () => {
 
     const warnText = logger.warn.mock.calls.map((c) => String(c[0])).join('\n');
     expect(warnText).toContain('gave up after 26 IAM-propagation retries');
-    // Dropping the `else` would add a second, contradictory clause here.
     expect(warnText).not.toContain('transient server-error');
   });
 
   it('reports both kinds, joined, when a sequence spent both', async () => {
-    // Nothing else exercises `spent.join(' and ')`: truncating the array to its
-    // first element passed the whole suite.
     const logger = makeLogger();
     let attempt = 0;
     const op = vi.fn().mockImplementation(async () => {
       attempt++;
-      // Two propagation attempts, then 5xx for the rest of the budget.
       if (attempt <= 2) throw propagationError();
       const e = new Error('UnknownError');
       e.name = 'InternalFailure';
@@ -322,11 +253,6 @@ describe('the give-up line accounts for BOTH retry kinds (issue #2026)', () => {
   });
 
   it('does NOT report a 5xx retry spent under a caller-supplied classifier', async () => {
-    // `RETRYABLE_HTTP_STATUS_CODES` already contains 503, so the throttle-only
-    // call sites retry one today. Counting it here printed a default-level
-    // `warn` on graceful-degradation paths that previously printed nothing,
-    // and mislabelled the sequence -- so the counter is gated on the caller
-    // NOT having supplied its own classifier.
     const logger = makeLogger();
     const op = vi.fn().mockImplementation(async () => {
       const e = new Error('Rate exceeded');
@@ -350,9 +276,6 @@ describe('the give-up line accounts for BOTH retry kinds (issue #2026)', () => {
 
 describe('isTransientServerError depth bound (issue #2026)', () => {
   it('stops at the same depth 5 the sibling classifiers walk', () => {
-    // Nothing fenced this bound: widening it to 10 made cdkd retry a 5xx that
-    // `isThrottlingError` and `describeRetryClassificationSignals` cannot see,
-    // so the classifier and the line explaining it would disagree.
     const deep = new Error('deep');
     (deep as unknown as { $metadata: unknown }).$metadata = { httpStatusCode: 500 };
     let current: Error = deep;
@@ -365,11 +288,6 @@ describe('isTransientServerError depth bound (issue #2026)', () => {
   });
 
   it('renders the label through the ASCII allowlist, so a journal-sourced id cannot forge a line (issue #3092)', async () => {
-    // The rollback executor passes an id read from `rollback-journal.json` as
-    // this label. It renders its own copy sanitized, but `withRetry` is a
-    // cross-module reader with callers outside that file, so the entry point
-    // sanitizes too -- and this case drives THIS module's copy, not the
-    // executor's.
     const logger = makeLogger();
     const op = vi.fn().mockImplementation(async () => {
       const e = new Error('UnknownError');
@@ -385,7 +303,7 @@ describe('isTransientServerError depth bound (issue #2026)', () => {
 
     const rendered = [...logger.warn.mock.calls, ...logger.debug.mock.calls].map((c) => String(c[0]));
     const naming = rendered.filter((l) => l.includes('Vic'));
-    expect(naming.length).toBeGreaterThan(1); // the retry lines AND the give-up summary
+    expect(naming.length).toBeGreaterThan(1);
     for (const l of naming) {
       expect(l.split('\n')).toHaveLength(1);
       expect(l).not.toMatch(/[\u200b-\u200f\ufeff]/);

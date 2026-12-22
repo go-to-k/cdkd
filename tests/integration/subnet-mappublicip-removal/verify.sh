@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# Subnet MapPublicIpOnLaunch removal keeps the live value, as CloudFormation
-# does (go-to-k/cdkd#6342), with diff and drift consistent afterwards.
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -33,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 STACK="CdkdSubnetMapPublicIpRemovalExample"
@@ -69,7 +56,6 @@ deploy_phase() { # CDKD_TEST_UPDATE, CDKD_TEST_REMOVAL
   CDKD_TEST_UPDATE="$1" CDKD_TEST_REMOVAL="$2" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 }
-# The same SDK-created subnet holds the expected live value and Phase tag.
 check_live() { # expected MapPublicIpOnLaunch, expected Phase tag
   local state current route live tag
   state=$(state_json) || return 1
@@ -136,8 +122,6 @@ check_live true create
 check_drift "the create"
 
 echo "==> Remove MapPublicIpOnLaunch (and change the Phase tag): the live true stays (#6342)"
-# CloudFormation keeps the live value on this removal (measured A/B,
-# us-east-1); before the fix cdkd sent ModifySubnetAttribute false here.
 deploy_phase create true
 check_live true remove
 RECORDED=$(state_json | jq -c '.resources.Subnet.properties.MapPublicIpOnLaunch') || exit 1

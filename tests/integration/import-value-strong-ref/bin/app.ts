@@ -17,13 +17,6 @@ const consumer = new ConsumerStack(app, 'CdkdImportValueConsumer', {
   env: { region },
 });
 
-// Explicit cross-stack dependency: `cdk.Fn.importValue` is a string-token
-// shortcut that does NOT auto-propagate a stack dependency to the
-// containing stack (because no CDK Resource reference flows between the
-// two stacks — the import is a synth-time intrinsic, not a JS reference).
-// cdkd's `deploy --all` DAG ordering follows CDK's stack manifest, which
-// would otherwise report no dependency and deploy them in parallel,
-// racing Consumer's Fn::ImportValue resolve against the Producer state
-// that has not been written yet. addDependency() forces the manifest
-// to record producer-before-consumer.
+// Fn.importValue adds no stack dependency; without this `deploy --all` can deploy both in
+// parallel.
 consumer.addDependency(producer);

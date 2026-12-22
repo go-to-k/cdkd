@@ -1,9 +1,4 @@
-/**
- * What the traits harness's mocked modules read (`_traits-harness.ts`): the
- * logger, the fake AWS the running command talks to, and what `cdkd rollback`
- * builds for itself. A module of its own, loaded by each test file's
- * `vi.mock` factories before the modules they mock.
- */
+/** Kept in its own module so vi.mock factories can load it before the modules they mock. */
 import { vi } from 'vite-plus/test';
 
 export const logger: Record<string, unknown> = {};
@@ -16,7 +11,6 @@ Object.assign(logger, {
   child: () => logger,
 });
 
-/** The fake AWS the running command talks to, and its clock. */
 export const fakeRef: {
   aws:
     | undefined
@@ -26,5 +20,4 @@ export const fakeRef: {
       };
 } = { aws: undefined };
 
-/** What `cdkd rollback` builds for itself: the fake AWS's registry and the in-memory S3's backend. */
 export const cli: { registry: unknown; setup: unknown } = { registry: undefined, setup: undefined };

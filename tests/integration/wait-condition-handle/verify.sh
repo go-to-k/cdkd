@@ -1,25 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd WaitConditionHandle integ (issues #1020, #6694).
-# A stack carrying a bare AWS::CloudFormation::WaitConditionHandle failed
-# cdkd's pre-flight ("not supported by Cloud Control API and no SDK provider
-# is registered") — the type is emitted by cdk-multi-region-stack as an
-# empty-template placeholder. Phases: deploy (pre-flight must pass, handle
-# gets a pre-signed signal URL that accepts a PUT, Ref resolves into the output) -> UPDATE
-# (sibling SSM param changes; handle physical id must be stable) -> destroy
-# (the signal object is removed with the handle).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -40,16 +22,12 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdWaitConditionHandleExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PARAM="/${STACK}/param"
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
@@ -91,7 +69,6 @@ HANDLE_ID=$(printf '%s' "${STATE_JSON}" | node -e '
     );
     process.stdout.write(r ? r.physicalId : "");
   });')
-# Issue #6694: the handle is a pre-signed PUT URL into the state bucket.
 case "${HANDLE_ID}" in
   https://*X-Amz-Signature=*) echo "    OK: handle in state with a pre-signed signal URL" ;;
   *) echo "FAIL: handle physical id is not a pre-signed URL" >&2; exit 1 ;;
@@ -107,7 +84,6 @@ case "${SIGNAL_KEY}" in
   wait-condition-signals/Placeholder-*.json) echo "    OK: signal key ${SIGNAL_KEY}" ;;
   *) echo "FAIL: unexpected signal key '${SIGNAL_KEY}'" >&2; exit 1 ;;
 esac
-# Anything holding the URL can signal it, as under CloudFormation.
 curl -sSf -X PUT -H 'Content-Type:' \
   --data-binary '{"Status":"SUCCESS","UniqueId":"host","Data":"d","Reason":"r"}' "${HANDLE_ID}" >/dev/null \
   || { echo "FAIL: PUT to the handle URL was refused" >&2; exit 1; }
@@ -146,7 +122,7 @@ HANDLE_ID2=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null | node 
 echo "    OK: handle physical id stable across update"
 
 echo "==> Phase 3: a placeholder handle no wait condition waits on is left alone (#6704)"
-# A pre-#6694 handle had no signal object: remove phase 1's versions first.
+# A legacy placeholder handle has no signal object, so phase 1's versions are removed first.
 VERS_JSON=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${SIGNAL_KEY}" \
   --region "${REGION}" --output json)
 VERSION_IDS=$(printf '%s' "${VERS_JSON}" | KEY="${SIGNAL_KEY}" node -e '
@@ -190,9 +166,6 @@ HANDLE_ID3=$(printf '%s' "${STATE_JSON}" | node -e '
     );
     process.stdout.write(r ? r.physicalId : "");
   });')
-# Only a wait condition re-issues a placeholder (the re-issue updates every
-# reader); this stack has none, so the record must keep it, as
-# cdk-multi-region-stack's bare handle does.
 [ "${HANDLE_ID3}" = "${LEGACY_ID}" ] \
   || { echo "FAIL: a placeholder handle no wait condition waits on was re-issued" >&2; exit 1; }
 echo "    OK: the placeholder handle is left as it was"

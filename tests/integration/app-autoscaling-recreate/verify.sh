@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — an imported scalable target is recorded on Cloud Control, and a
-# --recreate-via-cc-api of it is refused rather than losing its scaling policy
-# (issue #4706).
-#
-# A scalable target has no SDK provider, so `cdkd import` reads it through
-# Cloud Control. Deregistering a target deletes its scaling policies. Phases:
-#   1. deploy -> one target-tracking policy on AWS.
-#   2. THE IMPORT ARM: drop the state record, `cdkd import` the stack from the
-#      recorded physical ids -> the target's record says provisionedBy=cc-api.
-#      Before the fix every imported record said `sdk`.
-#   3. `--recreate-via-cc-api <target>` is refused at pre-flight (already on
-#      Cloud Control); the target's CreationTime and its policy are untouched.
-#      Before the fix the recreate deregistered the target and the policy went
-#      with it under a green deploy.
-#   4. THE LEGACY-RECORD ARM: rewrite the target's record to `sdk`, what an
-#      earlier `cdkd import` wrote, and ask again: still refused, since the
-#      type has no SDK provider whatever its record says.
-#   5. destroy + gone-probes.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdAppAutoscalingRecreateExample"
@@ -61,8 +32,6 @@ RESOURCE_ID="table/${TABLE_NAME}"
 DIMENSION="dynamodb:table:ReadCapacityUnits"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The state record of one resource, by exact logical id. Hard-fails on no
-# match: a guessed key would make every assertion read `null`.
 record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
@@ -72,15 +41,13 @@ record() { # usage: record <logical-id> <jq-expression-over-the-resource-object>
   printf '%s' "${json}" | jq -r --arg k "$1" ".resources[\$k] | $2"
 }
 
-# The ARNs of the table's read-capacity scaling policies, sorted, one per line.
 policy_arns() {
   aws application-autoscaling describe-scaling-policies \
     --service-namespace dynamodb --resource-id "${RESOURCE_ID}" --scalable-dimension "${DIMENSION}" \
     --region "${REGION}" --query 'ScalingPolicies[].PolicyARN' --output json | jq -r '.[]' | sort
 }
 
-# The scalable target's CreationTime: it moves only when the target is
-# deregistered and registered again.
+# CreationTime changes only when the target is deregistered and registered again.
 target_created() {
   aws application-autoscaling describe-scalable-targets \
     --service-namespace dynamodb --resource-ids "${RESOURCE_ID}" --scalable-dimension "${DIMENSION}" \
@@ -91,8 +58,7 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # Every name below derives from STACK; an empty STACK would widen the
-  # table name and resource id, so the guard refuses it.
+  # An empty STACK would widen the table name and resource id being deleted, so guard it.
   case "${STACK}" in
     CdkdAppAutoscalingRecreate?*)
       for name in $(aws application-autoscaling describe-scaling-policies \
@@ -106,8 +72,6 @@ cleanup() {
         --resource-id "${RESOURCE_ID}" --scalable-dimension "${DIMENSION}" \
         --region "${REGION}" >/dev/null 2>&1 || true
       aws dynamodb delete-table --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
-      # The delete is asynchronous: a pre-run cleanup must not hand the next
-      # deploy a name still DELETING.
       aws dynamodb wait table-not-exists --table-name "${TABLE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
       ;;
     *) echo "    WARN: teardown sweep refused a stack scope outside CdkdAppAutoscalingRecreate*: '${STACK:-<empty>}'" >&2 ;;
@@ -159,7 +123,7 @@ echo "==> Phase 2: THE IMPORT ARM -- import the stack into a fresh state record"
 MAPPING=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources | with_entries(.value = .value.physicalId)')
 [ "$(printf '%s' "${MAPPING}" | jq 'length')" -ge 3 ] || { echo "FAIL: expected at least 3 recorded resources to re-import, got ${MAPPING}" >&2; exit 1; }
 aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null
-# `cdkd import` takes no region flag; the region reaches it through AWS_REGION.
+# `cdkd import` takes no region flag; pass it through AWS_REGION.
 AWS_REGION="${REGION}" node "${LOCAL_DIST}" import "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --resource-mapping-inline "${MAPPING}" --yes
 [ "$(record "${TARGET_LID}" '.physicalId')" = "${TARGET_ID}" ] || { echo "FAIL: the import recorded another id for the target" >&2; exit 1; }
@@ -168,8 +132,6 @@ LAYER_IMPORTED=$(record "${TARGET_LID}" '.provisionedBy')
 [ "$(record "${POLICY_LID}" '.provisionedBy')" = "cc-api" ] || { echo "FAIL: cdkd import did not record the scaling policy on cc-api" >&2; exit 1; }
 echo "    OK: the imported target and policy are recorded on Cloud Control"
 
-# A `--recreate-via-cc-api` of the target must be refused at pre-flight, before
-# anything changes: the target keeps its CreationTime and its policy.
 expect_recreate_refused() { # usage: expect_recreate_refused <why>
   local out rc
   set +e
@@ -213,7 +175,6 @@ POLICIES_LEFT=$(aws application-autoscaling describe-scaling-policies \
   --service-namespace dynamodb --resource-id "${RESOURCE_ID}" --region "${REGION}" \
   --query 'length(ScalingPolicies)' --output text)
 [ "${POLICIES_LEFT}" = "0" ] || { echo "FAIL: ${POLICIES_LEFT} scaling polic(ies) left after destroy" >&2; exit 1; }
-# DeleteTable returns while the table is DELETING; wait for it to go.
 aws dynamodb wait table-not-exists --table-name "${TABLE_NAME}" --region "${REGION}"
 assert_gone "DynamoDB table ${TABLE_NAME} survived destroy" \
   aws dynamodb describe-table --table-name "${TABLE_NAME}" --region "${REGION}"

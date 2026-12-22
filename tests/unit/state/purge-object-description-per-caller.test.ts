@@ -1,26 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
-/**
- * Issue [#2346](https://github.com/go-to-k/cdkd/issues/2346) — the shared
- * purge's warning must name the object the CALLER just failed to purge.
- *
- * ## What went wrong, and why "a warning was emitted" is not the test
- *
- * Before #2346 the warning's parenthetical was hard-coded to the custom-resource
- * response sidecar, which was true while the sidecar was the helper's only
- * caller. Three more callers joined in this change, and the sentence then told a
- * user chasing a warning about a bootstrap marker to go and look for "the
- * handler's full cfn-response body, including `Data`" — an object that does not
- * exist on that path.
- *
- * So this suite drives TWO REAL call sites end to end and asserts the warnings
- * DIFFER. That is the discriminator: an assertion that each site merely warns,
- * or that each warning is non-empty, passes with `objectDescription` wired to a
- * single constant — which is precisely the defect. Both halves are checked, the
- * inequality and each site's own phrase, because inequality alone would also be
- * satisfied by two wrong-but-different strings.
- */
-
 const warnSpy = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => {
   const base = {
@@ -48,10 +27,8 @@ vi.mock('../../../src/utils/aws-region-resolver.js', () => ({
 
 const s3DestroyMock = vi.hoisted(() => vi.fn());
 /**
- * Answers the version listing with ONE noncurrent row and then FAILS the
- * version delete through `Errors`, which is how `DeleteObjects` reports a
- * per-key failure — it does not throw. That failure is the only thing that
- * makes the helper warn at all, so it is what puts the descriptor on the wire.
+ * `DeleteObjects` reports per-key failures in `Errors` without throwing; that failure is what
+ * makes the helper warn.
  */
 const s3SendMock = vi.hoisted(() =>
   vi.fn(async (cmd: { _name?: string; constructor: { name: string }; input: Record<string, unknown> }) => {
@@ -70,9 +47,8 @@ const s3SendMock = vi.hoisted(() =>
 );
 
 vi.mock('@aws-sdk/client-s3', async (importOriginal) => {
-  // Spread the REAL module: this file needs the genuine command constructors
-  // (the helper reads `constructor.name`), and a hand-written factory is the
-  // very trap this change had to fix in three sibling suites.
+  // Spread the real module: the helper reads `constructor.name`, so the command constructors must
+  // be genuine.
   const actual = await importOriginal<typeof import('@aws-sdk/client-s3')>();
   return {
     ...actual,
@@ -86,7 +62,6 @@ import { uploadCfnTemplate } from '../../../src/cli/upload-cfn-template.js';
 
 const BUCKET = 'cdkd-state-123456789012';
 
-/** Only the purge warnings — the journal's own delete-failure warning is not one. */
 const purgeWarnings = (): string[] =>
   warnSpy.mock.calls.map((c) => String(c[0])).filter((w) => w.includes('noncurrent versions'));
 
@@ -123,7 +98,6 @@ describe('the purge warning names the CALLER\'s object (issue #2346)', () => {
     const w = await journalWarning();
     expect(w).toContain('the rollback journal');
     expect(w).toContain('failedOperations[].attemptedProperties');
-    // The pre-#2346 hard-coded text must be gone from THIS site.
     expect(w).not.toContain('cfn-response');
   });
 
@@ -135,9 +109,6 @@ describe('the purge warning names the CALLER\'s object (issue #2346)', () => {
   });
 
   it('THE DISCRIMINATOR: the two sites produce DIFFERENT parentheticals', async () => {
-    // A single constant — the pre-#2346 shape, and the shape a lazy wiring of
-    // this option would reproduce — makes these two equal. Everything else in
-    // this suite passes under that wiring; this is the assertion that does not.
     const journal = await journalWarning();
     warnSpy.mockClear();
     const template = await templateWarning();
@@ -151,9 +122,6 @@ describe('the purge warning names the CALLER\'s object (issue #2346)', () => {
   });
 
   it('the ACTIONABLE half is identical at both sites — only the object varies', async () => {
-    // The two IAM grants and the by-hand remedy are correct everywhere, so they
-    // are NOT parameterised. Pinning that keeps a future caller from
-    // accidentally localising the part a reader acts on.
     const journal = await journalWarning();
     warnSpy.mockClear();
     const template = await templateWarning();

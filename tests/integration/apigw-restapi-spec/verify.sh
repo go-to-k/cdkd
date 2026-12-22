@@ -1,27 +1,8 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd AWS::ApiGateway::RestApi SDK provider integ (go-to-k/cdkd#6139).
-# Phase 1 creates three REST APIs on the SDK path: an inline OpenAPI Body with
-# no Name (ImportRestApi names it from the title), a BodyS3Location asset
-# (REGIONAL), and a plain RestApi. Phase 2 checks the CloudFormation update
-# semantics measured by a CFn A/B: an overwrite put deletes a dropped path, a
-# rename keeps the id, a removed BinaryMediaTypes is cleared, a removed
-# Description is kept, and the endpoint type switches in place. Phase 3
-# (go-to-k/cdkd#6638) renames the plain API's /items OUT OF BAND and asserts
-# `cdkd drift --revert -y` exits 2 refusing to replace the Resource.
-# Phase 2e calls rollback. Use a dedicated state bucket for this fixture.
+# Use a dedicated state bucket for this fixture: phase 2e calls rollback.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -42,7 +23,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 cd "$(dirname "$0")"
@@ -120,7 +100,6 @@ echo "==> Phase 1: deploy"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# Every RestApi took the SDK path, not Cloud Control.
 PROVISIONED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).resources;process.stdout.write(Object.values(r).filter(x=>x.resourceType==="AWS::ApiGateway::RestApi").map(x=>x.provisionedBy??"sdk").sort().join(","))})')"
 expect_eq "RestApi provisionedBy" "${PROVISIONED}" "sdk,sdk,sdk,sdk,sdk"
@@ -137,7 +116,6 @@ expect_eq "plain binaryMediaTypes" "$(api_field "${PLAIN_ID}" '(j.binaryMediaTyp
 POLICY_KEPT_ID="$(one_api_id "${POLICY_KEPT_NAME}")"
 CLONE_ID="$(one_api_id "${CLONE_NAME}")"
 expect_eq "plain resources" "$(paths_of "${PLAIN_ID}")" "/ /items "
-# The root GET is a Method on the RootResourceId attribute the create recorded.
 PLAIN_ROOT="$(aws apigateway get-resources --rest-api-id "${PLAIN_ID}" --region "${REGION}" --query "items[?path=='/'].id | [0]" --output text)"
 expect_eq "plain root GET (RootResourceId resolved)" "$(aws apigateway get-method --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET --region "${REGION}" --query httpMethod --output text)" "GET"
 expect_eq "plain tags" "$(api_field "${PLAIN_ID}" 'Object.entries(j.tags||{}).filter(([k])=>!k.startsWith("aws:")).sort().map(([k,v])=>k+"="+v).join(",")')" "drop=me,keep=original"
@@ -158,8 +136,6 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
 expect_eq "inline Body overwrite (dropped path deleted)" "$(paths_of "${INLINE_ID}")" "/ /a /c "
-# go-to-k/cdkd#7869: the definition dropped image/jpeg with Mode omitted;
-# CloudFormation keeps it (before the fix the overwrite put cleared it).
 expect_eq "issue #7869: inline binaryMediaTypes re-applied, the dropped definition type kept" "$(api_field "${INLINE_ID}" '(j.binaryMediaTypes||[]).sort().join(",")')" "image/jpeg,image/png"
 expect_eq "inline name (definition title)" "$(api_field "${INLINE_ID}" 'j.name')" "${INLINE_NAME}"
 expect_eq "BodyS3Location replaced asset, Mode merge keeps /x" "$(paths_of "${ASSET_ID}")" "/ /x /y "
@@ -177,9 +153,6 @@ echo "==> Phase 2: drift (expect none)"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
 echo "==> Phase 2b: drift --revert restores a Method's integration and responses (go-to-k/cdkd#8690)"
-# The root GET's Mock integration, its 200 integration response and its 200
-# method response are changed OUT OF BAND. The read-back was in the SDK's
-# shape, so the revert sent nothing, said "not applied by AWS" and exited 2.
 aws apigateway update-integration --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET \
   --region "${REGION}" --patch-operations op=replace,path=/timeoutInMillis,value=5000 >/dev/null
 aws apigateway update-integration-response --rest-api-id "${PLAIN_ID}" --resource-id "${PLAIN_ROOT}" --http-method GET \
@@ -223,9 +196,6 @@ expect_eq "phase 2b: method response parameter removed" "$(aws apigateway get-me
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 
 echo "==> Phase 2c: drift --accept records a request parameter under its dotted key (go-to-k/cdkd#8692)"
-# The /items GET's declared header parameter is flipped and a query-string one
-# added OUT OF BAND. Both keys hold dots; --accept split the drift path on
-# every dot and nested the value, so the next drift reported it again.
 ITEMS_RES="$(aws apigateway get-resources --rest-api-id "${PLAIN_ID}" --region "${REGION}" \
   --query "items[?path=='/items'].id | [0]" --output text)"
 case "${ITEMS_RES}" in ''|None) echo "FAIL: phase 2c premise: ${PLAIN_ID} has no /items resource" >&2; exit 1 ;; esac
@@ -248,12 +218,10 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 ITEMS_GET_LID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -r --arg id "${PLAIN_ID}|${ITEMS_RES}|GET" \
   '[.resources | to_entries[] | select(.value.resourceType == "AWS::ApiGateway::Method" and .value.physicalId == $id) | .key] | if length == 1 then .[0] else empty end')"
 [ -n "${ITEMS_GET_LID}" ] || { echo "FAIL: phase 2c: no single AWS::ApiGateway::Method record holds the /items GET" >&2; exit 1; }
-# THE ARM: the accepted baseline holds both values under the flat keys, nothing nested.
 STATE_NOW="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
 expect_eq "phase 2c: accepted request parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
   '.resources[$l].observedProperties.RequestParameters' <<<"${STATE_NOW}")" \
   '{"method.request.header.X-Id8692":true,"method.request.querystring.q8692":false}'
-# --accept writes the observed baseline only; the template's properties stay.
 expect_eq "phase 2c: properties keep the template's parameters" "$(jq -cS --arg l "${ITEMS_GET_LID}" \
   '.resources[$l].properties.RequestParameters' <<<"${STATE_NOW}")" '{"method.request.header.X-Id8692":false}'
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
@@ -269,8 +237,7 @@ check_post_responses() {
   if grep -qF 'fixture-response-8698' <<<"${state}"; then
     echo "FAIL: phase 2d: NoEcho value in state" >&2; exit 1
   fi
-  # A failed deploy has written the updated properties but has not yet
-  # captured a successful observed baseline. Always check AWS below too.
+  # A failed deploy writes the new properties but captures no observed baseline.
   jq -e --arg bag "${1:-observedProperties}" '.resources.ResponseMethod |
     (.noEchoLeaves | length == 2) and
     (.[$bag].Integration.IntegrationResponses | sort_by(.StatusCode) |
@@ -344,7 +311,6 @@ for mode in explicit automatic; do
     echo "FAIL: phase 2e: ${mode} rollback did not restore ResponseMethod" >&2; exit 1; }
   check_post_responses
 done
-# A successful deploy clears the automatic rollback's failed-only journal.
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
 assert_gone "phase 2e: journal remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"
 check_post_responses
@@ -395,7 +361,6 @@ expect_eq "phase 2h: rollback refused" "${RC}" 2
 grep -qF 'has no unambiguous StatusCode' <<<"${OUT}" || {
   echo "FAIL: phase 2h: missing response identity refusal" >&2; exit 1; }
 check_post_responses properties
-# Keep the successful UPDATE in state, then deploy the normal template.
 RC=0
 OUT="$(node "${LOCAL_DIST}" rollback "${ARGS[@]}" --force --orphan ResponseMethod 2>&1)" || RC=$?
 check_output "${OUT}" rollback
@@ -408,9 +373,6 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ARGS[@]}" --yes
 check_post_responses
 
 echo "==> Phase 3: drift --revert refuses to replace a Resource (go-to-k/cdkd#6638)"
-# UpdateResource renames /items OUT OF BAND under the same resource id. The SDK
-# update() reaches a changed PathPart only by creating a new resource and
-# deleting the recorded one (with every Method under it); a revert must refuse.
 ITEMS_ID="$(aws apigateway get-resources --rest-api-id "${PLAIN_ID}" --region "${REGION}" \
   --query "items[?path=='/items'].id | [0]" --output text)"
 case "${ITEMS_ID}" in ''|None) echo "FAIL: phase 3 premise: ${PLAIN_ID} has no /items resource" >&2; exit 1 ;; esac
@@ -440,7 +402,6 @@ REFUSAL="$(sed 's/\x1b\[[0-9;]*m//g' <<<"${REVERT_OUT}" | grep -F "${ITEMS_LID} 
 [ -n "${REFUSAL}" ] || { echo "FAIL: phase 3: no 'could not revert' line for ${ITEMS_LID}" >&2; exit 1; }
 grep -q 'a drift revert never replaces a resource' <<<"${REFUSAL}" || {
   echo "FAIL: phase 3: the refusal does not say a revert never replaces: ${REFUSAL}" >&2; exit 1; }
-# THE ARM: no new /items, the renamed resource kept its id, and the record too.
 expect_eq "phase 3: paths after the refused revert" "$(paths_of "${PLAIN_ID}")" "/ /items6638 "
 expect_eq "phase 3: the resource kept its id" "$(aws apigateway get-resources --rest-api-id "${PLAIN_ID}" --region "${REGION}" \
   --query "items[?path=='/items6638'].id | [0]" --output text)" "${ITEMS_ID}"

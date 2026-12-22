@@ -5,22 +5,8 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as ecs from 'aws-cdk-lib/aws-ecs';
 
 /**
- * Integ probe for go-to-k/cdkd#7510: a property an
- * `AWS::ApplicationAutoScaling::ScalableTarget` of the same stack writes on
- * another resource is that target's at runtime. `cdkd drift` reported a scaled
- * table's write capacity and a scaled service's desired count as drift, and
- * `drift --revert` lowered both to the template's initial values (the table
- * below the target's own MinCapacity).
- *
- * - A provisioned table (1 RCU / 1 WCU) with write auto scaling (min 2, max 5:
- *   registering the target already raises it to 2) and a GSI `gsi` with its
- *   own write auto scaling (min 1, max 5).
- * - An ECS Fargate service (desiredCount 1) with task-count auto scaling
- *   (min 1, max 4), in a public-subnet-only VPC (no NAT gateway).
- * No scaling policy: Application Auto Scaling then never moves a value on its
- * own, so the out-of-band changes `verify.sh` makes (the same `UpdateTable` /
- * `UpdateService` calls a scaling activity makes) stay put while it asserts.
- *
+ * No scaling policy, so Auto Scaling never moves values and verify.sh's out-of-band changes stay
+ * put.
  * covers: AWS::ApplicationAutoScaling::ScalableTarget
  * covers: AWS::DynamoDB::Table
  * covers: AWS::ECS::Service

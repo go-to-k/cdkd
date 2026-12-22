@@ -12,33 +12,14 @@ import {
   startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 
-/**
- * The shared interrupt watch (issues #2053 / #1952 / #2104).
- *
- * Four module-local copies were consolidated here, and the consolidation is
- * what let two blockers be fixed at all: ONE latch (four could not agree,
- * because a single `delete()` traverses more than one module) and ONE error
- * type (`deploy-engine.ts` decides whether to ROLL BACK by asking what the
- * failure was, and a bare `Error` from a provider read as a genuine resource
- * failure).
- *
- * The four behaviour suites exercise this module through providers. THIS file
- * pins the three properties none of them can see directly: the arming rule,
- * the sticky latch across SEQUENTIAL waits, and one process listener across
- * OVERLAPPING ones.
- */
-
-/** A stand-in for the graceful SIGINT handler `destroy-runner.ts` installs. */
 function installCommandHandler(): () => void {
   const handler = (): void => {};
   process.on('SIGINT', handler);
   return () => process.removeListener('SIGINT', handler);
 }
 
-/** Force-quits observed instead of taken, so a probe cannot kill the runner. */
 let forcedQuits: number[] = [];
 
-/** Fire every SIGINT listener except the stand-in command handlers. */
 function fireSigint(exclude: readonly unknown[]): void {
   for (const listener of process.listeners('SIGINT')) {
     if (exclude.includes(listener)) continue;
@@ -50,8 +31,6 @@ describe('interrupt watch — arming (issue #2053 review item 4)', () => {
   let removeCommandHandler: (() => void) | undefined;
 
   beforeEach(() => {
-    // Arming is a one-way door WITHIN a command, so every test here starts from
-    // a cold module rather than inheriting whatever the previous one armed.
     disarmInterruptWatchForTests();
     forcedQuits = [];
     interruptWatchTestSeam.forceQuit = (code) => forcedQuits.push(code);
@@ -67,10 +46,6 @@ describe('interrupt watch — arming (issue #2053 review item 4)', () => {
   });
 
   it('does NOT arm outside a command scope — default terminate must survive', () => {
-    // Registering ANY listener disables Node's default terminate. `cdkd drift
-    // --revert` reaches `provider.update` and opens no scope, so an armed watch
-    // there would leave Ctrl-C setting flags nobody reads while the command
-    // kept writing to AWS.
     const before = process.listeners('SIGINT');
 
     const watch = startInterruptWatch('unarmed wait');
@@ -84,11 +59,6 @@ describe('interrupt watch — arming (issue #2053 review item 4)', () => {
   });
 
   it('is NOT armed by a concurrent provider`s TRANSIENT listener', () => {
-    // THE gap the listener-count gate had. `cdkd drift` runs `provider.update`
-    // at concurrency 4, and a concurrent CloudFront / ACM / Route53 wait
-    // installs its own SIGINT listener around its poll — so an ELBv2 update
-    // starting inside that window saw a non-zero count, armed, and kept the
-    // listener for the rest of a command that has no shutdown path.
     const transient = installCommandHandler();
     try {
       const watch = startInterruptWatch('an ELBv2 update during a CloudFront wait');
@@ -100,8 +70,6 @@ describe('interrupt watch — arming (issue #2053 review item 4)', () => {
     } finally {
       transient();
     }
-    // ...and once the transient listener is gone, nothing of ours remains to
-    // suppress the default terminate for the rest of the command.
     expect(interruptWatchListenerCount()).toBe(0);
   });
 
@@ -172,11 +140,6 @@ describe('interrupt watch — the sticky latch (issue #1952 blocker)', () => {
   });
 
   it('a wait STARTED after the signal is already interrupted', () => {
-    // THE blocker. `GlobalTable.delete()` runs the #1521 gate, then the
-    // index-busy retry loop (~18 min), then the gone-wait (~12 min), each
-    // disposing before the next begins. Clearing the latch on dispose — the
-    // first cut — left both multi-minute waits DEAF to a signal that landed in
-    // the gate, which is issue #1952's own scenario surviving its own fix.
     const first = startInterruptWatch('the #1521 gate');
     fireSigint(commandListeners);
     expect(first.isInterrupted()).toBe(true);
@@ -198,9 +161,6 @@ describe('interrupt watch — the sticky latch (issue #1952 blocker)', () => {
   });
 
   it('survives the live set emptying — dispose must not clear it', () => {
-    // Stated separately from the case above because it is the MECHANISM rather
-    // than the scenario: disposing every watch is what used to reset the flag,
-    // and sequential waits always empty the set between them.
     const only = startInterruptWatch('a wait');
     fireSigint(commandListeners);
     only.dispose();
@@ -218,7 +178,6 @@ describe('interrupt watch — the sticky latch (issue #1952 blocker)', () => {
     fireSigint(commandListeners);
     first.dispose();
 
-    // `forwardSigtermToSigint()` calls this at command start.
     resetInterruptWatchLatch();
 
     const second = startInterruptWatch('command two');
@@ -264,12 +223,6 @@ describe('interrupt watch — OVERLAPPING waits share one listener', () => {
   });
 
   it('ten concurrent waits add ONE listener, and all ten see the signal', () => {
-    // This is the claim the per-site suites CANNOT make: only one watch is ever
-    // live at fire time there, so a per-watch-listener implementation would
-    // score 1 too. `--concurrency 10` is the default, Node warns above ten
-    // listeners, and only `destroy-runner.ts` raises that ceiling — so a
-    // listener per in-flight resource is a user-visible warning on the DEPLOY
-    // path, which raises nothing.
     const watches = Array.from({ length: 10 }, (_, i) => startInterruptWatch(`resource ${i}`));
     try {
       expect(interruptWatchListenerCount()).toBe(1);
@@ -338,33 +291,11 @@ describe('interrupt watch — the LAST-listener force-quit (multi-stack destroy 
   });
 
   it('DOES force-quit once every graceful handler is gone', () => {
-    // The mechanism: with no command handler left, merely LATCHING would
-    // swallow the Ctrl-C — the process does not exit and whatever loop is
-    // running proceeds as if nothing happened.
-    //
-    // This used to be reachable on `cdkd destroy --all`: `destroy.ts` had no
-    // SIGINT handler of its own, so between two `runDestroyForStack` calls the
-    // shared watch really was the only listener. Issue #2117 closed THAT
-    // instance — `destroy.ts` / `state.ts` now hold a command-scoped handler
-    // for their whole run (`watchCommandInterrupt`), so the destroy gap is
-    // covered and the force-quit there is the command's own, which also stops
-    // the loop rather than only exiting.
-    //
-    // The case is kept even though the mechanism now has NO live population
-    // among today's commands, and the reason it has none is worth stating
-    // because the obvious answer is wrong: the commands that register no
-    // handler at all — `import` / `export` / `scrub` / `orphan` / `drift` /
-    // `state refresh-observed` — never open the command interrupt SCOPE, so
-    // this watch never arms for them and cannot force-quit there either. Every
-    // command that DOES open one holds a graceful SIGINT handler across the
-    // whole of it. What this pins is therefore a STRUCTURAL guarantee: the
-    // branch fires again the moment a command opens the scope without holding
-    // a handler across it, and the failure it prevents (a swallowed Ctrl-C
-    // mid-provider-wait) is silent.
+    // No current command reaches this; it guards one opening the interrupt scope without holding a
+    // SIGINT handler, which would swallow Ctrl-C.
     const removeCommandHandler = installCommandHandler();
     const stackOne = startInterruptWatch('stack 1 wait');
     stackOne.dispose();
-    // ...the runner's `finally` removes its handler; ours remains.
     removeCommandHandler();
 
     const ours = process.listeners('SIGINT');
@@ -375,15 +306,8 @@ describe('interrupt watch — the LAST-listener force-quit (multi-stack destroy 
   });
 
   it('prints the lock-recovery command, not just \'Interrupted.\'', () => {
-    // `destroy-runner.ts`'s own force-quit arm prints `cdkd force-unlock
-    // <stack>` because a hard exit can strand the lock. This handler cannot
-    // know whether one is held — it has no command context — so it prints the
-    // hint hedged and unconditionally. One line on the common lock-free path is
-    // the price of not leaving a user staring at a 30-minute TTL.
-    //
-    // `process.stderr.write` is REPLACED rather than spied: a spy leaves the
-    // real write in place and vitest swallows it for a passing test, so the
-    // assertion would read an empty buffer.
+    // Replace `process.stderr.write`, don't spy: vitest swallows the real write and the assertion
+    // would read an empty buffer.
     const realWrite = process.stderr.write.bind(process.stderr);
     const written: string[] = [];
     process.stderr.write = ((chunk: string) => {
@@ -407,12 +331,6 @@ describe('interrupt watch — the LAST-listener force-quit (multi-stack destroy 
   });
 
   it('does NOT force-quit while a command handler is present but ABOUT to be removed', () => {
-    // The third window, and the one three review rounds missed: a command that
-    // holds a lock, removes its handler, and only THEN releases. While the
-    // handler is still there the watch must stay quiet — the fix for that
-    // window is the ordering in `destroy-runner.ts`
-    // (`destroy-runner-lock-release-ordering.test.ts`), and this is the half of
-    // the contract that lives here.
     const removeCommandHandler = installCommandHandler();
     const commandListeners = process.listeners('SIGINT');
     const watch = startInterruptWatch('a wait while the lock is held');
@@ -427,8 +345,6 @@ describe('interrupt watch — the LAST-listener force-quit (multi-stack destroy 
   });
 
   it('force-quits on the FIRST Ctrl-C in that gap, not the second', () => {
-    // The watch's handler is not a force-quit path of its own, so a user who
-    // pressed Ctrl-C twice in the gap used to get nothing either time.
     const removeCommandHandler = installCommandHandler();
     const watch = startInterruptWatch('a wait');
     watch.dispose();
@@ -452,12 +368,6 @@ describe('interrupt watch — command scopes NEST', () => {
   });
 
   it('an INNER scope closing does not disarm the outer command', () => {
-    // A boolean flag was the first cut, and under it the inner `end` removed
-    // the shared listener and cleared the OUTER command's sticky latch mid-run
-    // — a signal landing in the re-arm gap then goes unrecorded, which is
-    // exactly what property 2 forbids, reached from a door property 2 does not
-    // watch. Unreachable on today's CLI, but the module offers itself to a host
-    // that runs more than one command.
     beginCommandInterruptScope();
     const removeCommandHandler = installCommandHandler();
     const commandListeners = process.listeners('SIGINT');
@@ -468,7 +378,6 @@ describe('interrupt watch — command scopes NEST', () => {
     endCommandInterruptScope();
 
     try {
-      // Still armed, and the outer watch still live.
       expect(interruptWatchListenerCount()).toBe(1);
       fireSigint(commandListeners);
       expect(outer.isInterrupted()).toBe(true);
@@ -490,7 +399,6 @@ describe('interrupt watch — command scopes NEST', () => {
 
     beginCommandInterruptScope();
     try {
-      // The inner scope must not erase an interrupt the outer command saw.
       expect(outer.isInterrupted()).toBe(true);
       const inner = startInterruptWatch('inner command wait');
       expect(inner.isInterrupted()).toBe(true);
@@ -510,17 +418,11 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
   });
 
   it('survives the subclass losing `instanceof`', () => {
-    // Without the explicit `setPrototypeOf`, an `Error` subclass loses
-    // `instanceof` under this repo's target and the classifier would silently
-    // answer `false` for every real interrupt.
     expect(new InterruptedWaitError('a wait')).toBeInstanceOf(InterruptedWaitError);
     expect(new InterruptedWaitError('a wait')).toBeInstanceOf(Error);
   });
 
   it('recognises it ONE hop down — the normal case, not the edge case', () => {
-    // Every provider catch re-throws AWS failures as a `ProvisioningError`
-    // threading the original as `cause` (issue #2040), so a plain `instanceof`
-    // at the engine would have been a placebo.
     const wrapped = new Error('Failed to delete table X', {
       cause: new InterruptedWaitError('a wait'),
     });
@@ -528,12 +430,6 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
   });
 
   it('recognises it under DEEP nesting — there is no ceiling', () => {
-    // The depth cap this replaces was sized against a chain that GROWS.
-    // `DagExecutor` adds no wrap (`dag-executor.ts:178` collects rather than
-    // wraps) but `deploy-engine/provision.ts`'s `provisionResource` adds one `ProvisioningError` PER
-    // NESTED-STACK LEVEL, so the flat case is 2 and every level adds one. A
-    // cap of 5 therefore missed at four levels of nesting — and missing here
-    // is not a degraded answer, it is a full automatic rollback on Ctrl-C.
     for (const levels of [2, 5, 6, 20]) {
       const chain = Array.from({ length: levels }).reduce<Error>(
         (inner) => new Error('nested stack wrap', { cause: inner }),
@@ -544,9 +440,6 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
   });
 
   it('terminates on a CYCLIC cause chain instead of hanging the failure path', () => {
-    // The termination the depth cap was really there for, kept without a
-    // ceiling: a `visited` set. An unbounded walk with no set would spin here,
-    // and it would spin on the ERROR path, where nothing else is watching.
     const a = new Error('a');
     const b = new Error('b', { cause: a });
     (a as { cause?: unknown }).cause = b;
@@ -554,8 +447,6 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
   });
 
   it('finds an interrupt sitting BEYOND a cycle`s entry point', () => {
-    // The set must bound revisits, not the walk itself: a chain that loops back
-    // once and then continues has to keep being followed.
     const interrupt = new InterruptedWaitError('a wait');
     const deep = new Error('deep', { cause: interrupt });
     const outer = new Error('outer', { cause: deep });
@@ -572,8 +463,6 @@ describe('isInterruptedWaitError — the cause-chain classifier', () => {
   });
 
   it('refuses a LOOK-ALIKE — the message is not the signal', () => {
-    // A wording test would have been satisfied by any AWS error quoting the
-    // word "interrupted", and by cdkd's own log lines.
     const lookAlike = new Error('a wait interrupted by user (SIGINT)');
     lookAlike.name = 'InterruptedWaitError';
     expect(isInterruptedWaitError(lookAlike)).toBe(false);

@@ -1,22 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — ASG rolling update WaitOnResourceSignals through cdkd's signal receiver (issue #6706).
-# Phases: deploy (CreationPolicy waits for both instances) -> --update-policy
-# rolling update (each replaced instance signals SUCCESS; the update waits for
-# both) -> a FAILURE signal stops the refresh and the deploy rolls the group
-# back -> destroy (the receiver goes with the stack).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -37,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdAsgRollingSignals"
@@ -55,7 +39,6 @@ state_field() { # usage: state_field <node expression over s>
 
 asg_name() { state_field 'Object.values(s.resources).find((r) => r.resourceType === "AWS::AutoScaling::AutoScalingGroup")?.physicalId'; }
 
-# The group's InService instance ids, sorted, space-separated.
 inservice_ids() {
   local name
   name=$(asg_name) || return 1
@@ -85,7 +68,7 @@ cleanup() {
   set +eu
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force >/dev/null 2>&1
   [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
-  # A receiver an interrupted run left (tagged by cdkd; never a stack it did not make).
+  # Delete only a receiver stack tagged by cdkd, never one it did not make.
   TAG=$(aws cloudformation describe-stacks --stack-name "${STACK}" --region "${REGION}" \
     --query "Stacks[0].Tags[?Key=='cdkd:signal-receiver'].Value | [0]" --output text 2>/dev/null)
   [ "${TAG}" = "true" ] && aws cloudformation delete-stack --stack-name "${STACK}" --region "${REGION}" >/dev/null 2>&1
@@ -121,7 +104,6 @@ grep -qE 'AsgASG[0-9A-Fa-f]*: waiting for 2 CreationPolicy signal\(s\)' "${LOG2}
   || { echo "FAIL: the rolling update did not wait for 2 signals" >&2; exit 1; }
 grep -qE 'AsgASG[0-9A-Fa-f]*: received its CreationPolicy signal' "${LOG2}" \
   || { echo "FAIL: the rolling update's signals were not received" >&2; exit 1; }
-# Sentinel for the absence check below: the fallback warning's other half.
 if grep -q 'waits PauseTime after each new instance' "${LOG2}" && ! grep -q 'WaitOnResourceSignals is not honored' "${LOG2}"; then
   echo "FAIL: the fallback warning was reworded; update this check" >&2
   exit 1
@@ -153,8 +135,6 @@ rm -f "${LOG3}"
 LT_AFTER=$(state_field 'JSON.stringify(Object.values(s.resources).find((r) => r.resourceType === "AWS::AutoScaling::AutoScalingGroup")?.properties.LaunchTemplate ?? null)')
 [ "${LT_AFTER}" = "${LT_VERSION}" ] || { echo "FAIL: the group's launch template was not rolled back (${LT_VERSION} -> ${LT_AFTER})" >&2; exit 1; }
 echo "    OK: the FAILURE signal failed the update (rc=${RC3}) and the group was rolled back"
-# The receiver serves the rolled-back group's metadata again (Phase 2's file
-# content), so an instance the rollback launched can run cfn-init.
 ASG_ID=$(state_field 'Object.entries(s.resources).find(([, r]) => r.resourceType === "AWS::AutoScaling::AutoScalingGroup")?.[0]')
 SERVED=$(aws cloudformation describe-stack-resource --stack-name "${STACK}" --logical-resource-id "${ASG_ID}" \
   --region "${REGION}" --query 'StackResourceDetail.Metadata' --output text) || { echo "FAIL: the receiver does not serve ${ASG_ID}" >&2; exit 1; }

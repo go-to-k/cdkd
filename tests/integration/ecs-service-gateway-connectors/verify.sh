@@ -1,58 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd AWS::ECS::Service GatewayConnectors integ test (issue #5634).
-#
-# Before #5634 `GatewayConnectors` was in the coverage map's SDK-unwired set,
-# so a Service declaring it routed WHOLE through Cloud Control (a sticky
-# `provisionedBy: cc-api`). Check the route at each step, including the
-# deliberate Cloud Control round trip. Read the connector from the revision.
-# DescribeServices has no `gatewayConnectors` member.
-#
-#   Phase 0 (setup):   CDKD_INTEG_PHASE=0 deploys only the gateway's
-#                      infrastructure role and what the gateway needs that
-#                      does not depend on it (VPC, cluster, task definition),
-#                      then waits GATEWAY_ROLE_SETTLE_SECONDS (30s). Reason:
-#                      ecs-gateway-role-propagation covers the retry for
-#                      go-to-k/cdkd#5661 separately.
-#   Phase 1 (create):  CDKD_TEST_UPDATE unset -> adds the gateway, the
-#                      cluster association and the service; CreateService carries a
-#                      connector with every nested block (PortName,
-#                      HealthCheck, Filters); the revision echoes it exactly.
-#   Phase 2 (update):  CDKD_TEST_UPDATE=true CHANGES the connector's filters
-#                      -> the new revision carries the new access types.
-#   Phase 3 (removal): CDKD_TEST_UPDATE=true,remove DROPS the property ->
-#                      CloudFormation KEEPS the live connector (A/B on #5634:
-#                      no deployment starts), so cdkd sends nothing and the
-#                      phase-2 connector must survive.
-#   Phase 4 (clear):   CDKD_TEST_UPDATE=true,remove,clear DECLARES `[]` -> the
-#                      clearing form under CloudFormation; the new revision
-#                      must carry no connector.
-#   Phases 4b-d:       repeat the omission on Cloud Control, then return to
-#                      the SDK so phase 5 still covers the SDK delete.
-#   Phase 5:           a plain `cdkd destroy`; assert the Service, cluster,
-#                      gateway, association, infrastructure role, VPC and
-#                      state file are gone. This is the arm for
-#                      go-to-k/cdkd#5664: the SDK service delete returned while
-#                      the service was still DRAINING, the gateway's cluster
-#                      association then stayed DISASSOCIATING, and the gateway
-#                      delete was refused ("active cluster associations"). The
-#                      delete now waits for INACTIVE, as CloudFormation does.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -73,37 +22,25 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdEcsServiceGatewayConnectorsExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Both fixed in lib/ecs-service-gateway-connectors-stack.ts. The pre-flight
-# refuses to deploy over a live one of either name (ECS CreateCluster with an
-# existing name ADOPTS that cluster).
+# Must match the names in lib/ecs-service-gateway-connectors-stack.ts.
 GATEWAY_NAME="cdkd-ecs-svc-gw-connectors"
 FIXTURE_CLUSTER_NAME="cdkd-ecs-svc-gw-connectors"
-# Per-run nonce. The stack tags the cluster and the gateway with it
-# (`cdkd-integ-run-id`), and the teardown sweep deletes ONLY a resource that
-# carries THIS run's tag: a same-named resource another run owns is never
-# touched. Exported so every deploy (and its synth) sees the same value.
 RUN_ID="$(date +%s)-$$"
 export CDKD_INTEG_RUN_ID="${RUN_ID}"
 RUN_TAG_KEY="cdkd-integ-run-id"
-# Set right before the first deploy. Until then cleanup touches nothing: no
-# resource of this run can exist, and a state record or a same-named resource
-# found before that belongs to someone else.
+# Set just before the first deploy; until then cleanup must touch nothing, as anything found is
+# another run's.
 DEPLOY_STARTED=0
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The latest service deployment's target revision carries `gatewayConnectors`.
-# Prints its compact, key-sorted JSON (`null` when the revision has no such
-# member); MISSING on any failed AWS call or unparseable reply.
-# Always returns 0, so the caller's exact-string assert prints its FAIL line.
-# One page of up to 100 (the API maximum) covers this fixture's few deployments.
+# Always returns 0 (MISSING on failure) so the caller's assert prints its FAIL line.
 revision_gateway_connectors() {
   local deployments rev revisions
   if ! deployments="$(aws ecs list-service-deployments --cluster "${CLUSTER_NAME}" --service "${SERVICE_NAME}" --region "${REGION}" --max-results 100 --output json 2>/dev/null)"; then
@@ -124,9 +61,6 @@ revision_gateway_connectors() {
   return 0
 }
 
-# The ARN of the service's newest deployment, or MISSING. Phase 3 compares it
-# across the removal: CloudFormation starts NO deployment there (A/B on
-# #5634), so a new ARN means cdkd sent something it should not have.
 latest_deployment_arn() {
   local deployments arn
   if ! deployments="$(aws ecs list-service-deployments --cluster "${CLUSTER_NAME}" --service "${SERVICE_NAME}" --region "${REGION}" --max-results 100 --output json 2>/dev/null)"; then
@@ -140,8 +74,7 @@ latest_deployment_arn() {
   printf '%s\n' "${arn}"
 }
 
-# Poll the revision for up to ~3 minutes: a fresh deployment can lag the deploy
-# summary by a few seconds, and a stale read would assert the PREVIOUS phase.
+# Poll: a new deployment can lag the deploy summary, and a stale read asserts the previous phase.
 assert_revision_connectors() { # usage: assert_revision_connectors <phase> <expected compact JSON>
   local phase="$1" expected="$2" actual=""
   for _ in $(seq 1 18); do
@@ -167,26 +100,15 @@ assert_sdk_routed() { # usage: assert_sdk_routed <phase>
   echo "    OK: $1: ECS Service is SDK-routed"
 }
 
-# Ownership-gated teardown sweep, for a gateway (an ALB, billed) or cluster
-# that Cloud Control created but state never recorded (a run that died
-# mid-create, or a create that succeeded after cdkd stopped waiting):
-# `state destroy` cannot see those. It touches a fixed-name resource ONLY when
-# it carries this run's `${RUN_TAG_KEY}` tag, and never before this run's
-# first deploy. Order: the cluster's services (waited to INACTIVE, or
-# delete-cluster refuses with ClusterContainsServices), the gateway's cluster
-# association, the gateway (deletion protection off first; delete retried
-# while the association is still DISASSOCIATING), then the cluster. A
-# subshell, so the best-effort `set +eu` never leaks into a strict-mode
-# caller; anything left is caught by the next run's pre-flight.
 owned_by_this_run() { # usage: owned_by_this_run <tags JSON array>; reads stdin
   jq -e --arg k "${RUN_TAG_KEY}" --arg v "${RUN_ID}" \
     '[.[]? | select((.key // .Key) == $k and (.value // .Value) == $v)] | length > 0' >/dev/null
 }
+# Delete only what carries this run's tag. Order: services (to INACTIVE), association, gateway,
+# cluster. The subshell keeps `set +eu` local.
 sweep_owned() { (
   set +eu
   [ "${DEPLOY_STARTED}" = "1" ] || exit 0
-  # Scope guard: the listings below key on these names and this nonce, so
-  # refuse anything but the fixture's own literals and a non-empty nonce.
   case "${GATEWAY_NAME}|${FIXTURE_CLUSTER_NAME}|${RUN_ID}" in
     "cdkd-ecs-svc-gw-connectors|cdkd-ecs-svc-gw-connectors|"?*) ;;
     *)
@@ -213,7 +135,6 @@ sweep_owned() { (
   fi
   for gw in $(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json 2>/dev/null \
     | jq -r --arg n "${GATEWAY_NAME}" '.gateways[]? | select(.name == $n and .status != "DELETED") | .gatewayArn'); do
-    # A failed tag read leaves the gateway alone: ownership is never assumed.
     gw_tags=$(aws ecs list-tags-for-resource --resource-arn "${gw}" --region "${REGION}" --output json 2>/dev/null)
     if printf '%s' "${gw_tags}" | jq '.tags // []' | owned_by_this_run; then
       :
@@ -226,8 +147,8 @@ sweep_owned() { (
       --cluster "${FIXTURE_CLUSTER_NAME}" --region "${REGION}" >/dev/null 2>&1
     if aws ecs describe-gateway --gateway "${gw}" --region "${REGION}" --output json 2>/dev/null \
       | jq -e '.gateway.deletionProtection == true' >/dev/null; then
-      # UpdateGateway requires the role and a configuration; only the members
-      # it accepts are carried over unchanged.
+      # UpdateGateway requires the role and a configuration; carry over only the members it
+      # accepts.
       upd=$(mktemp)
       aws ecs describe-gateway --gateway "${gw}" --region "${REGION}" --output json 2>/dev/null \
         | jq '{gateway: .gateway.gatewayArn, infrastructureRoleArn: .gateway.infrastructureRoleArn,
@@ -244,8 +165,7 @@ sweep_owned() { (
         sleep 10
       done
     fi
-    # Retried each poll: DeleteGateway refuses while the association is still
-    # DISASSOCIATING.
+    # Retry: DeleteGateway refuses while the association is still DISASSOCIATING.
     for _ in $(seq 1 60); do
       aws ecs delete-gateway --no-cli-auto-prompt --gateway "${gw}" --region "${REGION}" >/dev/null 2>&1
       [ "$(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json 2>/dev/null \
@@ -263,8 +183,6 @@ cleanup() {
   echo "==> Cleanup: dropping this run's state + AWS resources"
   set +eu
   if [ "${DEPLOY_STARTED}" != "1" ]; then
-    # Nothing of this run exists yet; a state record or a same-named resource
-    # here is another run's (the pre-flight names it).
     echo "    nothing deployed by this run; leaving state and resources alone"
     set -eu
     return 0
@@ -279,8 +197,6 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  # After EVERY destroy, whatever its rc: a resource Cloud Control created but
-  # state never recorded is reachable only by name, and only ours is touched.
   sweep_owned
   set -eu
 }
@@ -304,11 +220,8 @@ if [ ! -d node_modules ]; then
   npm install
 fi
 
-# Pre-flight, FIRST and with no sweep before it: refuse to deploy over a live
-# cluster or gateway of these names (a concurrent run's, or a leftover nobody
-# swept): ECS would ADOPT the cluster and the gateway create would collide.
-# There is no pre-run cleanup: this run owns nothing yet, and a state record
-# or resource found now belongs to someone else.
+# No cleanup before this check: anything found is another run's, and ECS CreateCluster would adopt
+# that cluster.
 PREFLIGHT_CLUSTER=$(aws ecs describe-clusters --clusters "${FIXTURE_CLUSTER_NAME}" --region "${REGION}" \
   --query 'clusters[0].status' --output text)
 if [ "${PREFLIGHT_CLUSTER}" = "ACTIVE" ]; then
@@ -328,9 +241,7 @@ if [ -n "${STATE_BUCKET:-}" ] && ! gone_probe aws s3api head-object --bucket "${
 fi
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 if [ -n "${STATE_BUCKET:-}" ] && ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"; then
-  # The lock body's `expiresAt` is epoch milliseconds. A past one is a lock a
-  # killed run left behind (it would stop this run's deploy partway); a future
-  # one is a live peer holding the stack.
+  # `expiresAt` is epoch milliseconds.
   LOCK_EXPIRES_AT=$(aws s3 cp "s3://${STATE_BUCKET}/${LOCK_KEY}" - --region "${REGION}" | jq -r '.expiresAt // empty')
   NOW_MS=$(( $(date +%s) * 1000 ))
   if [ -n "${LOCK_EXPIRES_AT}" ] && [ "${LOCK_EXPIRES_AT%.*}" -gt "${NOW_MS}" ] 2>/dev/null; then
@@ -341,12 +252,6 @@ if [ -n "${STATE_BUCKET:-}" ] && ! gone_probe aws s3api head-object --bucket "${
   exit 1
 fi
 
-# --- Phase 0: the gateway's infrastructure role, ahead of the gateway ---------
-# go-to-k/cdkd#5661: created in the same deploy as the gateway, the role is
-# rejected while it propagates. Deploy it (and the gateway's other
-# role-independent prerequisites) first, then wait an explicit, documented
-# interval before phase 1 creates the gateway. Covered by `state destroy` and
-# the ownership sweep exactly like every later phase's resources.
 GATEWAY_ROLE_SETTLE_SECONDS=30
 echo "==> Phase 0: deploy the gateway's infrastructure role and prerequisites (CDKD_INTEG_PHASE=0)"
 DEPLOY_STARTED=1
@@ -357,7 +262,6 @@ env -u CDKD_TEST_UPDATE CDKD_INTEG_PHASE=0 node "${LOCAL_DIST}" deploy "${STACK}
 echo "    waiting ${GATEWAY_ROLE_SETTLE_SECONDS}s for the infrastructure role to propagate (#5661)"
 sleep "${GATEWAY_ROLE_SETTLE_SECONDS}"
 
-# --- Phase 1: create ----------------------------------------------------------
 echo "==> Phase 1: deploy (CreateService with a full GatewayConnector)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -384,7 +288,6 @@ assert_sdk_routed "phase 1"
 assert_revision_connectors "phase 1" \
   '[{"filters":{"accessTypes":["PUBLIC"]},"healthCheck":{"healthCheckPath":"/health","healthyThresholdCount":3},"portName":"web"}]'
 
-# --- Phase 2: update (SET) ----------------------------------------------------
 echo "==> Phase 2: redeploy with CDKD_TEST_UPDATE=true (CHANGE the connector)"
 CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -392,20 +295,16 @@ CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --yes
 
 assert_sdk_routed "phase 2"
-# Only the filters change: ECS refuses a HealthCheck change under the
-# ROLLING deployment strategy, CloudFormation included (A/B on #5634).
+# Only the filters change: ECS refuses a HealthCheck change under ROLLING deployment.
 CHANGED_CONNECTORS='[{"filters":{"accessTypes":["PUBLIC","PRIVATE"]},"healthCheck":{"healthCheckPath":"/health","healthyThresholdCount":3},"portName":"web"}]'
 assert_revision_connectors "phase 2" "$CHANGED_CONNECTORS"
-# Captured only AFTER the revision assert: by then the newest listed
-# deployment is known to be phase 2's, not a phase-1 one read before the
-# phase-2 deployment showed up in the listing.
+# Capture only after the revision assert, or this may still read phase 1's deployment.
 DEPLOYMENT_AFTER_PHASE_2="$(latest_deployment_arn)"
 if [ "${DEPLOYMENT_AFTER_PHASE_2}" = "MISSING" ]; then
   echo "FAIL: phase 2: cannot read the service's latest deployment" >&2
   exit 1
 fi
 
-# --- Phase 3: removal -----------------------------------------------------------
 echo "==> Phase 3: redeploy with CDKD_TEST_UPDATE=true,remove (DROP GatewayConnectors)"
 CDKD_TEST_UPDATE=true,remove node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -413,11 +312,7 @@ CDKD_TEST_UPDATE=true,remove node "${LOCAL_DIST}" deploy "${STACK}" \
   --yes
 
 assert_sdk_routed "phase 3"
-# Kept, as CloudFormation keeps it. Before the A/B a reset to `[]` looked
-# plausible (VpcLatticeConfigurations clears on removal); it would read `null`.
-# A matching revision alone could be a STALE read that predates a lagging new
-# deployment, so first require that no deployment started at all, re-checked
-# across a full minute.
+# First require that no new deployment started: a matching revision alone may be a stale read.
 assert_kept_connectors() {
   local phase="$1" expected="$2" current
   for _ in $(seq 1 6); do
@@ -433,12 +328,6 @@ assert_kept_connectors() {
     "$CHANGED_CONNECTORS"
 }
 assert_kept_connectors "phase 3" "$DEPLOYMENT_AFTER_PHASE_2"
-# go-to-k/cdkd#8554: drift reads an undeclared connector and compares it
-# against unset. The deploy above KEPT the connector it stopped declaring, so
-# its capture (that one deploy) reads the kept connector into the baseline:
-# drift must not report it, and the connector must stay live. Without that
-# read the baseline lacks it, drift reports a connector cdkd's own deploy kept,
-# and a revert of it would delete it.
 P3_DRIFT="$(mktemp)"
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${P3_DRIFT}"
@@ -465,7 +354,6 @@ esac
 assert_revision_connectors "phase 3 (after drift)" "$CHANGED_CONNECTORS"
 echo "    OK: phase 3: drift does not report the kept connector, and it is still live"
 
-# --- Phase 4: declared empty list ------------------------------------------------
 echo "==> Phase 4: redeploy with CDKD_TEST_UPDATE=true,remove,clear (DECLARE GatewayConnectors: [])"
 CDKD_TEST_UPDATE=true,remove,clear node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -475,7 +363,6 @@ CDKD_TEST_UPDATE=true,remove,clear node "${LOCAL_DIST}" deploy "${STACK}" \
 assert_sdk_routed "phase 4"
 assert_revision_connectors "phase 4" 'null'
 
-# SDK updates through phase 4 must preserve the service ARN.
 SERVICE_ARN_4=$(aws ecs describe-services --cluster "${CLUSTER_NAME}" --services "${SERVICE_NAME}" \
   --region "${REGION}" --query 'services[0].serviceArn' --output text)
 if [ "${SERVICE_ARN_1}" != "${SERVICE_ARN_4}" ]; then
@@ -484,8 +371,7 @@ if [ "${SERVICE_ARN_1}" != "${SERVICE_ARN_4}" ]; then
 fi
 echo "    OK: the Service was updated in place (same ARN)"
 
-# #8310: use a fresh service on the same gateway. Pin it for the omission
-# so automatic migration to the SDK cannot make the assertion pass.
+# Pin to Cloud Control so automatic migration to the SDK cannot make the assertion pass.
 echo "==> Phase 4b: recreate with the phase 2 connector on Cloud Control"
 LOGICAL_ID=$(jq -er '[.resources | to_entries[] | select(.value.resourceType == "AWS::ECS::Service")] | if length == 1 then .[0].key else error("expected one service") end' <<< "$STATE")
 deploy_service() {
@@ -519,16 +405,13 @@ AFTER_ARN=$(read_cc_service false)
 [ "$CC_ARN" = "$AFTER_ARN" ] || { echo "FAIL: phase 4c: service replaced"; exit 1; }
 assert_kept_connectors "phase 4c" "$CC_DEPLOYMENT"
 
-# Retain the SDK delete regression in phase 5 (#5664).
 echo "==> Phase 4d: return the service to the SDK and clear the connector"
 deploy_service true,remove,clear
 assert_sdk_routed "phase 4d"
 assert_revision_connectors "phase 4d" 'null'
 
 
-# --- Phase 5: destroy -----------------------------------------------------------
 echo "==> Phase 5: destroy"
-# Captured before the destroy for the gone-checks below.
 STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
 INFRA_ROLE_NAME=$(printf '%s' "${STATE}" | jq -r '[.resources | to_entries[] | select(.key | startswith("GatewayInfraRole")) | .value.physicalId] | first // empty')
 VPC_ID=$(printf '%s' "${STATE}" | jq -r '[.resources | to_entries[] | select(.value.resourceType == "AWS::EC2::VPC") | .value.physicalId] | first // empty')
@@ -559,7 +442,7 @@ case "${CLUSTER_STATUS}" in
     exit 1
     ;;
 esac
-# ListGateways can return DELETED gateways, so only a non-DELETED one leaks.
+# ListGateways can return DELETED gateways.
 GATEWAYS=$(aws ecs list-gateways --names "${GATEWAY_NAME}" --region "${REGION}" --output json \
   | jq -r --arg n "${GATEWAY_NAME}" '[.gateways[]? | select(.name == $n and .status != "DELETED")] | length')
 if [ "${GATEWAYS}" != "0" ]; then
@@ -567,9 +450,6 @@ if [ "${GATEWAYS}" != "0" ]; then
   exit 1
 fi
 echo "    OK: gateway ${GATEWAY_NAME} gone"
-# The cluster association: a not-found on the (now inactive) cluster is gone
-# too (gone_probe hard-fails any other probe failure); a successful listing
-# must hold no association that is not INACTIVE.
 if ! gone_probe aws ecs list-gateway-cluster-associations --cluster "${CLUSTER_NAME}" --region "${REGION}"; then
   ASSOCIATIONS=$(aws ecs list-gateway-cluster-associations --cluster "${CLUSTER_NAME}" --region "${REGION}" --output json \
     | jq -r '[.gatewayClusterAssociations[]? | select((.status // "MISSING") != "INACTIVE")] | length')

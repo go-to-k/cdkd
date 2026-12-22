@@ -1,29 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — removing NodeToNodeEncryptionOptions replaces an OpenSearch
-# domain, as CloudFormation does (go-to-k/cdkd#8709).
-#
-# Pre-fix cdkd planned the removal in place, Cloud Control refused it
-# (NotUpdatable), and every later deploy failed the same way. Step 2 asserts
-# the removal is planned as a replacement (refused without
-# --force-stateful-recreation, the domain untouched); step 3 replaces it with
-# the flag and asserts a NEW domain with node-to-node encryption off and the
-# old one deleted.
-#
-# BSD/macOS-portable. NOTE: OpenSearch domain create + delete are SLOW
-# (~15-20 min each); the replacement creates a second domain.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -44,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdOsRemovalReplace"
@@ -146,7 +123,6 @@ if [ -z "${NEW_DOMAIN}" ] || [ "${NEW_DOMAIN}" = "${OLD_DOMAIN}" ]; then
   exit 1
 fi
 [ "$(n2n_enabled "${NEW_DOMAIN}")" = "False" ] || { echo "FAIL: ${NEW_DOMAIN} still has node-to-node encryption on" >&2; exit 1; }
-# The old domain is deleted (AWS may still report it as deleting).
 OLD_STATE="$(aws opensearch describe-domain --domain-name "${OLD_DOMAIN}" --region "${REGION}" \
   --query 'DomainStatus.Deleted' --output text 2>&1 || true)"
 case "${OLD_STATE}" in

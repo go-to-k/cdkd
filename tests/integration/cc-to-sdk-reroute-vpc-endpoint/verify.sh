@@ -1,26 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh -- cdkd sticky-CC -> SDK re-route parity integ for AWS::EC2::VPCEndpoint (issue 6943).
-#
-# Admission evidence for the type's `'sdk-coverage'` sticky exemption. Phases:
-# deploy on the SDK route -> force the endpoint onto Cloud Control
-# (--recreate-via-cc-api) -> the plan announces the return -> --pin-cc-api
-# declines it -> redeploy with a real change: the endpoint id AND its network
-# interface id are unchanged, the record flipped to 'sdk', the update reached
-# AWS, Ref / GetAtt intact -> `cdkd diff` shows no change -> no drift ->
-# destroy.
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -41,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdCcToSdkRerouteVpcEndpointExample"
@@ -50,8 +30,6 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOGICAL_ID=""
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The state record for the resource under test. A guessed key would make every
-# assertion below read `null` and pass vacuously, so an empty match hard-fails.
 record() { # usage: record <jq-expression-over-the-resource-object>
   local json
   json=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
@@ -102,7 +80,6 @@ cleanup() {
   if [ -f "${LOCAL_DIST}" ]; then
     destroy_out=$(node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes 2>&1)
     destroy_rc=$?
-    # No state is the normal pre-run and post-destroy answer, not a failed teardown.
     if [ "${destroy_rc}" -ne 0 ] && ! grep -q 'No state found' <<<"${destroy_out}"; then
       echo "WARN: cdkd state destroy exited ${destroy_rc}; state was kept, so check the account for leftovers" >&2
     fi
@@ -124,8 +101,6 @@ command -v jq >/dev/null || { echo "FAIL: jq required" >&2; exit 1; }
 [ -d node_modules ] || npm install
 echo "==> Pre-run cleanup"; cleanup
 
-# `--recreate-via-cc-api` validates its argument against the template's own
-# logical ids, so the id is read from the synth template, never guessed.
 node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null 2>&1
 TEMPLATE="cdk.out/${STACK}.template.json"
 [ -f "${TEMPLATE}" ] || { echo "FAIL: no synth template at ${TEMPLATE}" >&2; exit 1; }
@@ -156,9 +131,6 @@ env CDKD_TEST_PHASE=seed \
 P1=$(record '.physicalId')
 LAYER1=$(record '.provisionedBy')
 [ "${LAYER1}" = "cc-api" ] || { echo "FAIL: after --recreate-via-cc-api the record says provisionedBy=${LAYER1}, expected cc-api. Every assertion below would be vacuous." >&2; exit 1; }
-# IDENTITY WITNESSES. The endpoint id and its network interface id are both
-# AWS-minted, so a recreate MUST change them. That is what lets "both
-# survived" in phase 5 mean "the endpoint was never replaced".
 [ "${P1}" != "${P0}" ] || { echo "FAIL: the recreate kept the id (${P0}); it was not recreated, so the id cannot witness phase 5" >&2; exit 1; }
 case "${P1}" in
   vpce-*) ;;
@@ -171,8 +143,8 @@ case "${ENI1}" in eni-*) ;; *) echo "FAIL: the Cloud Control endpoint reports no
 echo "    OK: pinned to Cloud Control, freshly minted ${P1} / ${ENI1}"
 
 echo "==> Phase 3: the plan ANNOUNCES the return"
-# `pinned`, not `flip`: the seed already declares flip's group, and cdkd diff
-# renders the routing token only on a changed resource.
+# `pinned`, not `flip`: flip matches seed, and cdkd diff shows the routing token only on a changed
+# resource.
 DIFF_OUT=$(env CDKD_TEST_PHASE=pinned \
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 || true)
 grep -q 'returning to SDK provider' <<<"${DIFF_OUT}" || {
@@ -193,7 +165,6 @@ env CDKD_TEST_PHASE=pinned \
 LAYER_PINNED=$(record '.provisionedBy')
 [ "${LAYER_PINNED}" = "cc-api" ] || { echo "FAIL: --pin-cc-api did not hold the endpoint on Cloud Control (provisionedBy=${LAYER_PINNED})" >&2; exit 1; }
 [ "$(record '.physicalId')" = "${P1}" ] || { echo "FAIL: the pinned deploy changed the id" >&2; exit 1; }
-# Without this, "still cc-api" is equally explained by a NO_CHANGE deploy.
 assert_groups "phase 4 (CC update)" "${P1}" "${GROUP_A}"
 echo "    OK: still on Cloud Control, update applied via CC"
 
@@ -213,7 +184,6 @@ ENI2=$(live_enis "${P2}")
 echo "    OK: same id ${P2} and interface ${ENI2}, record flipped to sdk, update applied in place, Ref / GetAtt intact"
 
 echo "==> Phase 6: cdkd diff shows no change on the flipped record"
-# `--fail` exits 1 on a change, 0 on none; anything else is a failed run.
 set +e
 NOCHANGE_OUT=$(env CDKD_TEST_PHASE=flip \
   node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -228,8 +198,6 @@ set -e
 echo "    OK: no change after the flip"
 
 echo "==> Phase 7: no drift on the flipped record"
-# Both: rc 0 alone would also pass a read that missed the resource, so the
-# report must place it in the clean bucket.
 DRIFT_JSON=$(mktemp)
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" \

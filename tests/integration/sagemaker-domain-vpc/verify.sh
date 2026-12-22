@@ -1,50 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd SageMaker domain VpcId change (go-to-k/cdkd#7126).
-#
-# CloudFormation replaces an AWS::SageMaker::Domain on a VpcId change; Cloud
-# Control refuses it in place (NotUpdatable). The type is stateful, so cdkd
-# plans the replacement and refuses it before any call without
-# --force-stateful-recreation. DomainName is required and create-only, so with
-# the flag the create-first replacement collides with the domain keeping the
-# name, and cdkd refuses that too, deleting nothing (CloudFormation's execution
-# failed the same way, AlreadyExists).
-#
-# Phases:
-#   1. Deploy the domain in the account's default VPC. Assert it is InService
-#      there, and record its id and home EFS.
-#   2. Re-deploy with CDKD_TEST_VPC_MOVE=true (VpcId -> the stack's second VPC):
-#      2a. WITHOUT --force-stateful-recreation: refused before any call, naming
-#          Domain, VpcId, the CloudFormation measurement and the flag. Never the
-#          pre-fix in-place update Cloud Control refuses (NotUpdatable).
-#      2b. WITH the flag: the create-first replacement collides on DomainName
-#          and is refused, deleting nothing.
-#      Each: the domain keeps its id and VPC, and no second domain exists.
-#   2c. CDKD_TEST_SUBNET_DOMAIN=declared: a second domain (no home EFS) on a
-#       subnet the stack creates in the default VPC.
-#   2d. CDKD_TEST_SUBNET_DOMAIN=removal: its SubnetIds leave the template. AWS
-#       keeps them (#8040 batch 13), so the state keeps the list only as
-#       observed, with no recorded dependency on the subnet.
-#   3. Destroy. Assert the second domain is ordered before the subnet it still
-#      holds (the retained-id delete edge), both domains, the subnet and the
-#      state are gone, then sweep the home EFS and the NFS security groups
-#      SageMaker leaves behind.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -65,21 +22,18 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
 STACK="CdkdSageMakerDomainVpcExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
-# Per run, so the cleanup's by-name sweep only ever finds this run's domains.
 DOMAIN_NAME="cdkd-integ-sm-dvpc-$(date +%s)-$$"
 export CDKD_TEST_DOMAIN_NAME="${DOMAIN_NAME}"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
-# The ids of every domain named DOMAIN_NAME, one per word. No `| [0]` or
-# `length()`: the CLI applies --query per page.
+# No `| [0]` or `length()`: the CLI applies --query per page.
 domain_ids() { # usage: domain_ids [name] (default DOMAIN_NAME)
   local out
   out="$(aws sagemaker list-domains --region "${REGION}" \
@@ -87,7 +41,6 @@ domain_ids() { # usage: domain_ids [name] (default DOMAIN_NAME)
   printf '%s\n' "${out}" | tr '\t' '\n' | grep '^d-' || true
 }
 
-# "<id>\t<status>\t<vpc>" of the domain named DOMAIN_NAME, or empty.
 domain_row() {
   local ids id
   ids="$(domain_ids)" || return 1
@@ -104,9 +57,7 @@ domain_count() {
   printf '%s\n' "${ids}" | grep -c '^d-' || true
 }
 
-# Deletes a domain's leftover home EFS (mount targets first) and the two
-# security groups SageMaker made for it. Each id is guarded: an empty one
-# would match every file system or group.
+# Keep each id guarded: an empty one would match every file system or group.
 sweep_domain_leftovers() { ( # usage: sweep_domain_leftovers <domain-id> <efs-id> <domain's vpc-id>
   set +eu
   dom="$1" efs="$2" vpc="$3"
@@ -132,7 +83,6 @@ sweep_domain_leftovers() { ( # usage: sweep_domain_leftovers <domain-id> <efs-id
       ;;
     *) echo "    WARN: teardown sweep refused an EFS id outside fs-*: '${efs:-<empty>}'" >&2 ;;
   esac
-  # Only groups in the VPC the domain was read in.
   case "${vpc}" in
     vpc-?*) ;;
     *) echo "    WARN: teardown sweep refused NFS groups of ${dom} without its VPC: '${vpc:-<empty>}'" >&2
@@ -172,20 +122,15 @@ wait_domain_gone() { # usage: wait_domain_gone <domain-id>
 DOMAIN_ID=""
 EFS_ID=""
 DEFAULT_VPC=""
-# A failure message never prints an account id or a local path.
 mask() { sed -E -e 's/[0-9]{12}/<ACCOUNT_ID>/g' -e "s|${HOME}|~|g"; }
-# usage: show_log <file> -> its result rows and error lines only, masked
 show_log() {
   sed $'s/\033\\[[0-9;]*m//g' "$1" | grep -E '(✓|⚠|✗) | (ERROR|WARN) |^(Error|FAIL)' | tail -40 | mask >&2 || true
 }
 SUBNET_DOMAIN_NAME="${DOMAIN_NAME}-s"
 SUBNET_DOMAIN_ID=""
-# The VPC each domain was READ in, set only after the read; the sweeps refuse
-# a domain whose VPC is still unknown.
 DOMAIN_VPC=""
 SUBNET_DOMAIN_VPC=""
 
-# The domain ids this stack's state records, one per word (empty without one).
 recorded_domain_ids() {
   [ -n "${STATE_BUCKET:-}" ] || return 0
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" 2>/dev/null | python3 -c '
@@ -211,12 +156,9 @@ cdkd_state_destroy() {
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # Every live domain under the name, read BEFORE `state destroy` (which may
-  # delete one and leave its EFS and groups with no id to find them by).
+  # Read before `state destroy`, which can delete a domain and leave its EFS and groups with no id
+  # to find them by.
   local id efs vpc pairs=""
-  # Plus every domain the state records: an earlier run killed before its
-  # trap ran used another per-run name, and `state destroy` deletes its
-  # domain without its EFS and groups.
   for id in $(domain_ids 2>/dev/null) $(domain_ids "${SUBNET_DOMAIN_NAME}" 2>/dev/null) $(recorded_domain_ids); do
     case " ${pairs} " in *" ${id}:"*) continue ;; esac
     efs="$(aws sagemaker describe-domain --domain-id "${id}" --region "${REGION}" \
@@ -233,14 +175,12 @@ cleanup() {
     efs="${efs%:*}"
     aws sagemaker delete-domain --domain-id "${id}" --region "${REGION}" \
       --retention-policy HomeEfsFileSystem=Delete >/dev/null 2>&1
-    # In a subshell: gone_probe exits on an undetermined probe.
+    # Subshell because gone_probe exits on an undetermined probe.
     ( wait_domain_gone "${id}" ) >/dev/null 2>&1
     sweep_domain_leftovers "${id}" "${efs}" "${vpc}"
   done
-  # A domain this run deleted itself (destroy) leaves its EFS and groups.
   [ -n "${DOMAIN_ID}" ] && sweep_domain_leftovers "${DOMAIN_ID}" "${EFS_ID}" "${DOMAIN_VPC}"
   [ -n "${SUBNET_DOMAIN_ID}" ] && sweep_domain_leftovers "${SUBNET_DOMAIN_ID}" none "${SUBNET_DOMAIN_VPC}"
-  # The stack subnet, by this run's tag in the default VPC, once no domain holds it.
   case "${DOMAIN_NAME}:${DEFAULT_VPC}" in
     cdkd-integ-sm-dvpc-?*:vpc-?*)
       for sn in $(aws ec2 describe-subnets --region "${REGION}" \
@@ -251,9 +191,8 @@ cleanup() {
       ;;
     *) echo "    WARN: teardown sweep refused a subnet sweep outside cdkd-integ-sm-dvpc-* in a resolved default VPC: '${DOMAIN_NAME:-<empty>}' '${DEFAULT_VPC:-<empty>}'" >&2 ;;
   esac
-  # Again, now the sweep is done: a domain a replacement put in the stack's
-  # target VPC leaves an EFS and groups there that block that VPC's delete
-  # in the first pass.
+  # Destroy again after the sweep: leftovers in the target VPC block that VPC's delete on the
+  # first pass.
   [ -n "${pairs}" ] && cdkd_state_destroy
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
@@ -291,8 +230,6 @@ case "${DEFAULT_SUBNET}" in
      exit 1 ;;
 esac
 export CDKD_TEST_DEFAULT_VPC_ID="${DEFAULT_VPC}" CDKD_TEST_DEFAULT_SUBNET_ID="${DEFAULT_SUBNET}"
-# The phase 2c subnet: the default subnet's AZ (the domain works there) and a
-# random free /28 from the top quarter of the default VPC's range.
 CDKD_TEST_STACK_SUBNET_AZ="$(aws ec2 describe-subnets --subnet-ids "${DEFAULT_SUBNET}" --region "${REGION}" \
   --query 'Subnets[0].AvailabilityZone' --output text)"
 VPC_CIDR="$(aws ec2 describe-vpcs --vpc-ids "${DEFAULT_VPC}" --region "${REGION}" --query 'Vpcs[0].CidrBlock' --output text)"
@@ -321,7 +258,6 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- Phase 1: deploy in the default VPC -------------------------------
 echo "==> Phase 1: deploy the domain in the default VPC ${DEFAULT_VPC}"
 env -u CDKD_TEST_VPC_MOVE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -338,7 +274,6 @@ if [ "${P1_STATUS}" != "InService" ] || [ "${P1_VPC}" != "${DEFAULT_VPC}" ]; the
 fi
 EFS_ID="$(aws sagemaker describe-domain --domain-id "${DOMAIN_ID}" --region "${REGION}" \
   --query HomeEfsFileSystemId --output text)"
-# Premises of the leftover sweep: the home EFS and the two NFS groups it names.
 case "${EFS_ID}" in
   fs-?*) ;;
   *) echo "FAIL: #7126 premise: domain ${DOMAIN_ID} reports no home EFS (got '${EFS_ID}')" >&2
@@ -355,7 +290,6 @@ fi
 DOMAIN_VPC="${P1_VPC}"
 echo "    domain ${DOMAIN_ID} InService in ${DEFAULT_VPC} (home EFS ${EFS_ID})"
 
-# The domain keeps its id and VPC, and no second domain holds the name.
 assert_domain_untouched() { # usage: assert_domain_untouched <phase>
   local id status vpc count
   read -r id status vpc <<<"$(domain_row)"
@@ -370,7 +304,6 @@ assert_domain_untouched() { # usage: assert_domain_untouched <phase>
   fi
 }
 
-# --- Phase 2a: move the VPC without the flag ---------------------------
 echo "==> Phase 2a: the VpcId change WITHOUT --force-stateful-recreation (#7126)"
 P2A_LOG="$(mktemp)"
 set +e
@@ -378,7 +311,6 @@ CDKD_TEST_VPC_MOVE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${P2A_LOG}"
 P2A_RC=${PIPESTATUS[0]}
 set -e
-# The pre-fix shape: an in-place update Cloud Control refuses.
 if grep -qE 'NotUpdatable|VpcId change requires replacement' "${P2A_LOG}"; then
   echo "FAIL: #7126: the VpcId change was sent as an in-place update (Cloud Control refused it) instead of a replacement" >&2
   exit 1
@@ -397,7 +329,6 @@ fi
 assert_domain_untouched 2a
 echo "    refused without the flag; domain ${DOMAIN_ID} untouched"
 
-# --- Phase 2b: the same move with the flag -----------------------------
 echo "==> Phase 2b: the VpcId change WITH --force-stateful-recreation (#7126)"
 P2B_LOG="$(mktemp)"
 set +e
@@ -413,9 +344,6 @@ if [ "${P2B_RC}" -eq 0 ]; then
   echo "FAIL: #7126: with the flag, the VpcId replacement deployed although DomainName is kept (expected the create-first collision)" >&2
   exit 1
 fi
-# create-first.ts's refusal when cdkd cannot prove the old domain holds the
-# name (the type has no name key): it deletes nothing under any flag. Not the
-# Retain branch: the fixture's policy is Delete.
 if ! grep -qF 'requires replacement, but the create-first attempt collided' "${P2B_LOG}" \
   || ! grep -qF 'Nothing was deleted' "${P2B_LOG}"; then
   echo "FAIL: #7126: with the flag, the deploy exited ${P2B_RC} without the create-first collision refusal for DomainName" >&2
@@ -424,20 +352,17 @@ fi
 assert_domain_untouched 2b
 echo "    refused with the flag (DomainName collision); domain ${DOMAIN_ID} untouched"
 
-# The fields a FAIL line may print from those records (masked).
 record_summary() {
   jq -c '{domain: {physicalId: .SubnetDomain.physicalId, provisionedBy: .SubnetDomain.provisionedBy,
     declaresSubnetIds: (.SubnetDomain.properties // {} | has("SubnetIds")),
     dependencies: .SubnetDomain.dependencies, observedSubnetIds: .SubnetDomain.observedProperties.SubnetIds},
     subnet: .StackSubnet.physicalId}' <<<"$1" | mask
 }
-# The SubnetDomain and StackSubnet records as JSON.
 subnet_domain_records() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \
     | jq -c '.resources | {SubnetDomain, StackSubnet}'
 }
 
-# --- Phase 2c: a second domain on a stack subnet -----------------------
 echo "==> Phase 2c: a second domain on a stack subnet (${CDKD_TEST_STACK_SUBNET_CIDR}, #8040)"
 env -u CDKD_TEST_VPC_MOVE CDKD_TEST_SUBNET_DOMAIN=declared node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -469,7 +394,6 @@ SUBNET_DOMAIN_VPC="$(aws sagemaker describe-domain --domain-id "${SUBNET_DOMAIN_
   || { echo "FAIL: #8040: domain ${SUBNET_DOMAIN_ID} is in '${SUBNET_DOMAIN_VPC}', expected ${DEFAULT_VPC}" >&2; exit 1; }
 echo "    domain ${SUBNET_DOMAIN_ID} holds stack subnet ${STACK_SUBNET_ID}"
 
-# --- Phase 2d: SubnetIds removed; AWS keeps them -----------------------
 echo "==> Phase 2d: drop SubnetDomain's SubnetIds from the template (#8040 batch 13: AWS keeps them)"
 env -u CDKD_TEST_VPC_MOVE CDKD_TEST_SUBNET_DOMAIN=removal node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -490,17 +414,12 @@ P2D_SUBNETS="$(aws sagemaker describe-domain --domain-id "${SUBNET_DOMAIN_ID}" -
   || { echo "FAIL: #8040 premise: domain ${SUBNET_DOMAIN_ID} holds '${P2D_SUBNETS}' after the removal, expected AWS to keep ${STACK_SUBNET_ID}" >&2; exit 1; }
 echo "    SubnetIds left the template and the recorded dependencies; AWS and the observed record keep ${STACK_SUBNET_ID}"
 
-# --- Phase 3: destroy --------------------------------------------------
 echo "==> Phase 3: destroy"
 P3_LOG="$(mktemp)"
 CDKD_TEST_SUBNET_DOMAIN=removal node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force --verbose >"${P3_LOG}" 2>&1 \
   || { show_log "${P3_LOG}"; echo "FAIL: destroy failed" >&2; exit 1; }
 P3_PLAIN="$(sed $'s/\033\\[[0-9;]*m//g' "${P3_LOG}")"
-# #8040 batch 13: the order comes from the observed SubnetIds alone (no Ref
-# and no type pair names the subnet). The sentinel is the same edge's
-# message for any pair: present without ours means the wording held and the
-# edge is missing.
 SUBNET_EDGE='Implicit delete dependency: SubnetDomain (AWS::SageMaker::Domain) must be deleted before StackSubnet (AWS::EC2::Subnet)'
 if ! grep -qF -- "${SUBNET_EDGE}" <<<"${P3_PLAIN}"; then
   grep -F 'Implicit delete dependency:' <<<"${P3_PLAIN}" | mask >&2 || true
@@ -515,9 +434,7 @@ if grep -qiE 'DependencyViolation' <<<"${P3_PLAIN}"; then
   grep -iE 'DependencyViolation' <<<"${P3_PLAIN}" | mask >&2 || true
   echo "FAIL: #8040: destroy hit a DependencyViolation" >&2; exit 1
 fi
-# Only formatResourceLine's result rows (`✓ <id> (<type>) deleted`, or
-# `⚠ ... deleted (<left in AWS>)`), never the debug edge line naming both.
-# --verbose prefixes each line with `<ISO timestamp> <LEVEL>`.
+# Match result rows only: the --verbose debug edge line also names both resources.
 RESULT_ROW='^([^ ]+ +(DEBUG|INFO|WARN|ERROR) +)?(\[[^]]*\] )?[[:space:]]*(\[[0-9]+/[0-9]+\] )?(✓|⚠) '
 DOMAIN_DONE="$(grep -nE "${RESULT_ROW}SubnetDomain \(AWS::SageMaker::Domain\) deleted( \(.*\))?\$" <<<"${P3_PLAIN}" | head -1 | cut -d: -f1 || true)"
 SUBNET_DONE="$(grep -nE "${RESULT_ROW}StackSubnet \(AWS::EC2::Subnet\) deleted( \(.*\))?\$" <<<"${P3_PLAIN}" | head -1 | cut -d: -f1 || true)"
@@ -536,8 +453,6 @@ if [ "${DOMAIN_DONE}" -ge "${SUBNET_DONE}" ]; then
   exit 1
 fi
 echo "    destroy ordered SubnetDomain before StackSubnet from the retained SubnetIds (#8040)"
-# go-to-k/cdkd#8232: the destroy names what the domain leaves, each with the
-# command that deletes it (the EFS's mount targets, the EFS, both groups).
 P3_NEEDLES=("aws efs delete-mount-target --mount-target-id fsmt-"
   "aws efs delete-file-system --file-system-id ${EFS_ID} --region ${REGION}")
 for sg in $(printf '%s\n' "${NFS_SGS}" | tr '\t' '\n' | grep '^sg-'); do

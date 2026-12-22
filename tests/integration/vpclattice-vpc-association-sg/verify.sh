@@ -1,54 +1,10 @@
 #!/usr/bin/env bash
-# verify.sh -- VPC Lattice VPC association SecurityGroupIds removal (issue #8037)
-#
-# Removing `SecurityGroupIds` from an
-# `AWS::VpcLattice::ServiceNetworkVpcAssociation` went out as a Cloud Control
-# `remove /SecurityGroupIds`. The handler's read model still held
-# `PrivateDnsEnabled`, so it sent an UpdateServiceNetworkVpcAssociation without
-# security groups, which the API reads as "leave unchanged": the deploy exited
-# 0, AWS kept the security group, and state, `cdkd drift` and `cdkd diff` all
-# said it was gone. CloudFormation fails the same update ("At least one of the
-# following fields are required: SecurityGroupIds, PrivateDnsEnabled"), measured
-# 2026-12-11. cdkd now refuses the removal before any AWS call.
-#
-# Phases:
-#   1. Deploy the association with SecurityGroupIds [sg]. Assert AWS holds sg.
-#   2. CDKD_TEST_REMOVAL=true: `cdkd diff` exits 3 naming the removal, and
-#      `cdkd deploy` is REFUSED with the new message. Assert AWS still holds sg
-#      and the state object is byte-identical.
-#   3. Rollback arm (#8039). Drop the association, re-add it WITHOUT security
-#      groups, then deploy CDKD_TEST_FAIL=true: the security groups go on and a
-#      queue created after the association fails. The automatic rollback
-#      reverts the association toward the record without SecurityGroupIds.
-#      Assert it warns that the security groups are kept, AWS holds sg, and
-#      the state record holds [sg]; then that a deploy of the template without
-#      security groups is refused (#8037). Repeat with `--no-rollback` and
-#      `cdkd rollback`.
-#   4. PrivateDnsEnabled declared (#8040): drop the association, re-add it with
-#      sg and PrivateDnsEnabled, then remove SecurityGroupIds. The deploy
-#      succeeds (CloudFormation completes it too), AWS keeps sg, and the
-#      record has no SecurityGroupIds.
-#   5. Destroy, assert the association, service network, SG, VPC and state are gone.
-#
-# Run via: /run-integ vpclattice-vpc-association-sg
-#         or: bash tests/integration/vpclattice-vpc-association-sg/verify.sh
 
 set -euo pipefail
 
-# A pager invoked non-interactively is its own route to a hang.
 export AWS_PAGER=""
 export AWS_CLI_AUTO_PROMPT=off
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -69,7 +25,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 CDKD="node ../../../dist/cli.js"
@@ -82,8 +37,6 @@ SN_NAME="cdkd-8037-sn"
 TAG_KEY="cdkd-integ"
 TAG_VALUE="8037"
 
-# Name- and tag-scoped sweep of anything the stack leaves behind. Best effort:
-# runs from the EXIT trap under `set +eu`, so a miss never aborts the teardown.
 sweep_leftovers() {
   (
     set +eu
@@ -122,15 +75,13 @@ cleanup() {
   local rc=$?
   echo ""
   echo "==> Cleanup (errors tolerated)"
-  # A `--no-rollback` phase that died leaves a journal: replay it first.
+  # A dead `--no-rollback` phase leaves a journal: replay it before destroy.
   ${CDKD} rollback ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   ${CDKD} destroy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1 || true
   sweep_leftovers || true
   exit ${rc}
 }
 
-# Resolve a physical id out of cdkd state by the SYNTHESIZED logical id (the
-# stack-root L1s keep their construct ids) and its expected type.
 physical_id_of() { # usage: physical_id_of "<state json>" <LogicalId> <ResourceType>
   echo "$1" | python3 -c '
 import sys, json
@@ -141,7 +92,6 @@ if v is not None and v["resourceType"] == t:
 ' "$2" "$3"
 }
 
-# The association's security groups in AWS, sorted, space-separated.
 live_sgs() { # usage: live_sgs <association-arn>
   local out
   out=$(aws vpc-lattice get-service-network-vpc-association --region "${AWS_REGION}" \
@@ -159,8 +109,8 @@ aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null
   exit 1
 } || true
 
-# Armed only AFTER the pre-flight: a "state already exists" FAIL above is another
-# run's stack, which this script must not destroy on its way out.
+# Arm the trap only after the pre-flight: existing state is another run's stack, which must not be
+# destroyed.
 trap cleanup EXIT
 trap '(exit 130); cleanup; exit 130' INT
 trap '(exit 143); cleanup; exit 143' TERM
@@ -195,8 +145,6 @@ CDKD_TEST_REMOVAL=true ${CDKD} diff ${STACK} --region "${AWS_REGION}" --state-bu
 DIFF_RC=$?
 set -e
 if [[ "${DIFF_RC}" != "3" ]] || ! grep -qF "${NEEDLE}" "${DIFF_OUT}"; then
-  # Sentinel: the blocking line's own tail. Present without the needle means
-  # the wording drifted, not that the diff stopped blocking.
   if grep -qF "cdkd deploy refuses this removal before any AWS call" "${DIFF_OUT}"; then
     echo "FAIL: Phase 2: cdkd diff blocks, but its wording drifted from '${NEEDLE}'" >&2
   fi
@@ -220,8 +168,6 @@ if [[ "${DEPLOY_RC}" == "0" ]]; then
   tail -40 "${DEPLOY_OUT}" >&2
   exit 1
 fi
-# Sentinel: the refusal's own header. Present without the needle means the
-# wording drifted, not that the refusal did not happen.
 if ! grep -qF "${NEEDLE}" "${DEPLOY_OUT}"; then
   if grep -qF "property removal cannot be applied" "${DEPLOY_OUT}"; then
     echo "FAIL: Phase 2: the refusal fired but its wording drifted from '${NEEDLE}'" >&2
@@ -244,9 +190,6 @@ if [[ "${STATE_AFTER}" != "${STATE_BEFORE}" ]]; then
 fi
 echo "    deploy refused; AWS still holds ${SG_ID}; state unchanged (ok)"
 
-# --- Phase 3: rollback arm (#8039) -------------------------------------------
-# The state record's SecurityGroupIds for SnVpc as JSON ('null' when absent),
-# then whether the failing queue is in state.
 recorded_sgs() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | python3 -c '
 import sys, json
@@ -256,7 +199,6 @@ print("queue" if "FailingQueue" in r else "no-queue")
 '
 }
 
-# Drop the association, then re-add it without security groups (the v1 record).
 reset_without_sgs() { # usage: reset_without_sgs <label>
   echo ""
   echo "==> Phase 3 ($1): drop the association, re-add it without SecurityGroupIds"
@@ -275,11 +217,8 @@ reset_without_sgs() { # usage: reset_without_sgs <label>
 }
 
 KEPT_NEEDLE="SecurityGroupIds is kept, not removed"
-# After the rollback: the warning, AWS holding sg, state holding [sg], no queue.
 assert_kept() { # usage: assert_kept <label> <log>
   if ! grep -qF "${KEPT_NEEDLE}" "$2"; then
-    # Sentinel: the warning's own cause text. Present without the needle
-    # means the wording drifted, not that nothing was kept.
     if grep -qF "cannot remove every security group" "$2"; then
       echo "FAIL: Phase 3 ($1): the keep warning fired but its wording drifted from '${KEPT_NEEDLE}'" >&2
     else
@@ -363,10 +302,8 @@ fi
 assert_kept "cdkd rollback" "${RB_LOG}"
 rm -f "${RB_LOG}"
 
-# --- Phase 4: PrivateDnsEnabled declared (#8040) ------------------------------
-# CloudFormation completes a SecurityGroupIds removal beside a declared
-# PrivateDnsEnabled and AWS keeps the groups, so cdkd deploys it too: exit 0,
-# no refusal, AWS still holds sg, the record has no SecurityGroupIds.
+# CloudFormation completes this removal beside PrivateDnsEnabled and AWS keeps the groups, so AWS
+# still holding sg is expected.
 echo ""
 echo "==> Phase 4: drop the association, re-add it with SecurityGroupIds and PrivateDnsEnabled"
 CDKD_TEST_NO_ASSOC=true ${CDKD} deploy ${STACK} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
@@ -390,7 +327,6 @@ CDKD_TEST_PRIVATE_DNS=true CDKD_TEST_REMOVAL=true ${CDKD} deploy ${STACK} --regi
 DEPLOY_RC=$?
 set -e
 if [[ "${DEPLOY_RC}" != "0" ]]; then
-  # Sentinel: the #8037 refusal header means the condition did not lift it.
   if grep -qF "a property removal cannot be applied" "${DEPLOY_OUT}"; then
     echo "FAIL: Phase 4: the removal beside PrivateDnsEnabled was refused (#8040 condition not applied)" >&2
   else

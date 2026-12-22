@@ -1,17 +1,6 @@
 #!/usr/bin/env bash
-# Compare a seed-only repository input, a DNS comment and a versioned trust store bundle (#8310).
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -32,7 +21,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
@@ -48,7 +36,6 @@ NAME="cdkd-in-${RUN}"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 STATE_KEY="${STATE_PREFIX}state.json"
 LOCK_KEY="${STATE_PREFIX}lock.json"
-# Only public test certificates and a text file go under this run's private seed prefix.
 INPUTS="cdkd/${STACK}-inputs/${REGION}/"
 export CDKD_TEST_INPUT_NAME="${NAME}" CDKD_TEST_INPUT_BUCKET="${STATE_BUCKET}" CDKD_TEST_INPUT_PREFIX="${INPUTS}"
 echo "==> Testing ${NAME} with state prefix ${STATE_PREFIX} and inputs ${INPUTS}"
@@ -63,7 +50,6 @@ assert_empty() {
     jq -e --arg zone "${NAME}.invalid." 'all(.HostedZones[]; .Name != $zone)'
 }
 
-# Only the random, run-specific inputs. These can exist before the first deploy.
 purge_inputs() {
   s3_purge_prefix_versions "${STATE_BUCKET}" "${INPUTS}" all
 }
@@ -79,8 +65,6 @@ cleanup() {
       return
     fi
     if [ "${STACK_PHASE}" = active ]; then
-      # Only start recovery for this run's own regional state. The probes
-      # below distinguish a missing state from a failed read before any purge.
       if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/null 2>&1; then
         node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --stack-region "${REGION}" --yes
         destroy_rc=$?
@@ -88,14 +72,11 @@ cleanup() {
         destroy_rc=1
       fi
     fi
-    # Even a successful destroy must leave no current state or lock.
     if ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}") ||
        ! (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}"); then
       echo "WARN: state or lock present or unreadable, preserving ${STATE_PREFIX} and ${INPUTS}" >&2
       return
     fi
-    # A failed first deploy can leave history but no current state. Preserve
-    # any remaining rollback journal when state destroy did not complete.
     if [ "${destroy_rc}" -eq 0 ] || (gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"); then
       s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all
     else

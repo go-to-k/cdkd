@@ -3,9 +3,6 @@ import { aws_codecommit as codecommit, aws_ec2 as ec2, aws_elasticloadbalancingv
 import type { Construct } from 'constructs';
 
 /**
- * A private DNS record and seeded commit stay put. An unpinned trust store
- * must pick up the newer CA bundle at the same key.
- *
  * covers: AWS::Route53::RecordSet
  * covers: AWS::CodeCommit::Repository
  * covers: AWS::ElasticLoadBalancingV2::TrustStore

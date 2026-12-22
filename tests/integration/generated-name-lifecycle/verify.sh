@@ -1,64 +1,4 @@
 #!/usr/bin/env bash
-# verify.sh — generated physical names across a stack's lifetime (issue #5064).
-#
-# A stack the last v12 binary deployed is LEGACY: the local binary keeps every
-# name `{stack}-{logicalId}`, writes no stackInstanceId or name generation, and
-# keeps today's replacement behavior (a same-name collision, `--replace`
-# delete-first, a `cdkd rollback` of it). A stack the local binary deploys
-# fresh gets a stackInstanceId and names `{stack}-{logicalId}-{12 hex}`; each
-# replacement of an un-named resource creates the new one FIRST under the next
-# name GENERATION (no `--replace`), a crash re-run derives that same name, a
-# rollback records the generation the deleted copy reached, a logical id that
-# left the stack comes back under a new name, and what a rollback left in AWS
-# is not taken back. Every expected name is recomputed by `names.mjs` from
-# state.json's id, which is never printed.
-#
-# Red line (pre-fix): "replacement kept the generation / collided / needs
-# --replace", "re-added id reused a name", "orphan re-adopted".
-#
-# PHASES
-#   0  preflight, pre-run cleanup, the pinned v12 binary installed.
-#   A1 v12 deploy: `version: 12`, no id, legacy names (the premise).
-#   A2 local no-op deploy: every physical id and the RoleId unchanged, no id,
-#      no name generation anywhere.
-#   A3 local in-place update: the same.
-#   A4 local replacement WITHOUT --replace: refused as before, nothing deleted.
-#   A5 `--replace --no-rollback` with a failing sibling, then `cdkd rollback`:
-#      the legacy name throughout, no generation written.
-#   A6 destroy.
-#   B1 fresh deploy (load balancer, nested child, extras): an id; every
-#      un-named resource at generation 0's name; no generation written.
-#   B2 no-op + in-place update: names and the RoleId unchanged.
-#   C  replacement of Table (KeySchema), Role (Path), Tg (Port, behind a
-#      listener), ChildRole (Path) and Queue (`--recreate-via-cc-api`), no
-#      --replace: each at generation 1's name, created before the old one was
-#      deleted, the old one gone (the in-use target group's delete deferred).
-#   D1 crash (name-adopting): the load balancer's Scheme flips (and Tg's port,
-#      since ELBv2 keeps a target group behind one load balancer); the deploy is
-#      killed once generation 1's load balancer exists; the re-run takes THAT
-#      load balancer, and no third one is created; Tg moves to generation 2.
-#   D2 crash (non-adopting): Table's key flips; killed once generation 2's
-#      table exists; the re-run refuses naming `cdkd import`; the import adopts
-#      it; a no-op deploy changes nothing; the next replacement takes
-#      generation 3.
-#   E1 `--no-rollback` failure after Role's replacement, then `cdkd rollback`
-#      (no --revert-failed): generation 1's role back, generation 2's gone,
-#      the high-water mark 2; the retry takes generation 3.
-#   E2 automatic rollback after Role's next replacement: the high-water mark
-#      is recorded; the retry goes past it.
-#   F1 ExtraQ (Delete) and ExtraKeptQ (Retain) leave the stack: both retire at
-#      generation 0, the kept queue stays in AWS.
-#   F2 both re-added: generation 1's names; the kept copy untouched.
-#   F3 OrphanQ (Retain) is created beside a failing sibling: the rollback
-#      leaves it in AWS and retires its generation.
-#   F4 OrphanQ re-deployed: a NEW queue at generation 1, the orphan left alone,
-#      with no warning about the orphan.
-#   G  destroy and a fresh deploy (a new lifetime): every name differs.
-#   H  teardown; what Retain kept is deleted directly; state versions swept.
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
@@ -66,16 +6,6 @@ cd "$(dirname "$0")"
 
 export AWS_PAGER=""
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -96,7 +26,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 . ../s3-versions.sh
 
@@ -110,9 +39,7 @@ CHILD_LOCK_KEY="cdkd/${CHILD_STACK}/${REGION}/lock.json"
 STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CHILD_STATE_PREFIX="$(s3_stack_prefix "${CHILD_STACK}" "${REGION}")"
 
-# The LAST v12-writing cdkd release on npm when this fixture was written.
-# Phase A1 asserts it writes `version: 12` AND no id, so a wrong pin fails
-# loudly instead of quietly testing something else.
+# Must be a release that writes state `version: 12`.
 V12_CDKD_VERSION="0.301.12"
 V12_TMPDIR=""
 V12_BIN=""
@@ -122,23 +49,17 @@ STATE_FILE=""
 CHILD_STATE_FILE=""
 DEPLOY_LOG=""
 KILLED_PID=""
-# Queues `DeletionPolicy: Retain` keeps out of every destroy; deleted by
-# cleanup, by URL.
 KEPT_QUEUE_URLS=()
-# Tables a crash arm leaves outside state; deleted by cleanup, by name.
 LEFT_TABLES=()
-# Load balancers a crash arm can leave outside state; deleted by cleanup, by
-# name, BEFORE the destroy (their network interfaces would hold the VPC).
+# Delete these BEFORE the destroy: their network interfaces would hold the VPC.
 LEFT_ALB_NAMES=()
-# Target groups a crash arm can leave outside state; deleted by cleanup, by
-# name, after the load balancers and before the destroy.
+# Delete these after the load balancers and before the destroy.
 LEFT_TG_NAMES=()
 
 cleanup() {
   rc=$?
   set +eu
   echo "==> cleanup (rc=${rc})"
-  # The fixture's ONE stack name, exactly: an empty or other value refuses.
   case "${STACK}" in
     CdkdGenNameLife) ;;
     *)
@@ -175,7 +96,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
-  # Again after the destroy: one a listener still used was refused above.
+  # Retried after the destroy: a target group still used by a listener is refused above.
   for name in "${LEFT_TG_NAMES[@]}"; do
     arn="$(aws elbv2 describe-target-groups --region "${REGION}" --names "${name}" \
       --query 'TargetGroups[0].TargetGroupArn' --output text 2>/dev/null)"; [ $? -eq 0 ] || arn=""
@@ -225,12 +146,9 @@ STATE_FILE="$(mktemp)"
 CHILD_STATE_FILE="$(mktemp)"
 DEPLOY_LOG="$(mktemp)"
 
-# The synth inputs (lib/generated-name-lifecycle-stack.ts).
 export GNL_EDIT=1 GNL_TABLE_KEY=pk GNL_ROLE_PATH=/a/ GNL_TG_PORT=80 GNL_ALB=0
 export GNL_ALB_INTERNAL=0 GNL_NESTED=0 GNL_CHILD_PATH=/a/ GNL_EXTRA=0 GNL_ORPHANQ=0
 export GNL_FAIL=0 GNL_FAIL_AFTER=Table
-
-# --- helpers ----------------------------------------------------------------
 
 pass() { echo "    OK: $1"; }
 fail() {
@@ -272,8 +190,7 @@ assert_ne() { # <label> <actual> <unexpected>
   pass "$1"
 }
 
-# The name cdkd generates for <logicalId> at <generation> (`names.mjs`), from
-# the id in the given state file. Never prints the id.
+# Never print the stack instance id.
 expected_name() { # <state file> <stack> <logicalId> <generation> <kind>
   node names.mjs expected "$@" || return 1
 }
@@ -293,7 +210,6 @@ no_generation_anywhere() { # <label>
   assert_eq "$1: the record retires nothing" "$(state_field 'has("retiredNameGenerations")')" "false"
 }
 
-# Run a cdkd command, its output into DEPLOY_LOG.
 run_cdkd() { # <expect: ok|fail> <label> <binary> <args...>
   local expect="$1" label="$2" bin="$3" rc
   shift 3
@@ -318,9 +234,6 @@ deploy_local() { # <expect> <label> [extra flags...]
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes "$@"
 }
 
-# A line of cdkd's output, with a sentinel: <needle> must appear, and when the
-# <sentinel> (an independent marker of the same message) is present without
-# it, the wording drifted.
 assert_log_has() { # <label> <needle> [sentinel]
   if grep -qF -- "$2" "${DEPLOY_LOG}"; then
     pass "$1: output names '$2'"
@@ -392,8 +305,6 @@ release_lock() { # a killed run held the stack lock (and maybe the child's); rel
   aws s3api delete-object --bucket "${STATE_BUCKET}" --key "${CHILD_LOCK_KEY}" >/dev/null
 }
 
-# Deploy in the background and SIGKILL it once <probe> succeeds (the next
-# generation's resource exists). The probe is a read: it fails until then.
 deploy_and_kill_when() { # <label> <probe command...>
   local label="$1" i
   shift
@@ -420,17 +331,13 @@ deploy_and_kill_when() { # <label> <probe command...>
   pass "${label}: the deploy was killed once the next generation's resource existed"
 }
 
-# ===========================================================================
 echo "==> Phase 0: the pinned v12 binary (@go-to-k/cdkd@${V12_CDKD_VERSION})"
-# ===========================================================================
 V12_TMPDIR="$(mktemp -d)"
 (cd "${V12_TMPDIR}" && npm init -y >/dev/null && npm install --silent "@go-to-k/cdkd@${V12_CDKD_VERSION}" >/dev/null)
 V12_BIN="${V12_TMPDIR}/node_modules/@go-to-k/cdkd/dist/cli.js"
 [ -f "${V12_BIN}" ] || fail "the v12 binary was not installed at ${V12_BIN}"
 
-# ===========================================================================
 echo "==> Phase A1: a LEGACY stack (deployed by the v12 binary)"
-# ===========================================================================
 run_cdkd ok "A1 v12 deploy" "${V12_BIN}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 fetch_state "A1"
@@ -441,9 +348,7 @@ assert_eq "A1: Role holds the legacy name" "$(physical Role)" "${STACK}-Role"
 LEGACY_IDS="$(state_field '[.resources | to_entries[] | "\(.key)=\(.value.physicalId)"] | sort | join(",")')"
 LEGACY_ROLE_ID="$(role_id "${STACK}-Role")"
 
-# ===========================================================================
 echo "==> Phase A2: a local no-op deploy over the legacy record"
-# ===========================================================================
 deploy_local ok "A2 no-op"
 fetch_state "A2"
 assert_eq "A2: still no stackInstanceId" "$(state_field 'has("stackInstanceId")')" "false"
@@ -453,9 +358,7 @@ assert_eq "A2: every physical id unchanged" \
 assert_eq "A2: the role is the same role (RoleId)" "$(role_id "${STACK}-Role")" "${LEGACY_ROLE_ID}"
 no_generation_anywhere "A2"
 
-# ===========================================================================
 echo "==> Phase A3: a local in-place update"
-# ===========================================================================
 export GNL_EDIT=2
 deploy_local ok "A3 in-place update"
 fetch_state "A3"
@@ -466,9 +369,7 @@ assert_eq "A3: the role is the same role (RoleId)" "$(role_id "${STACK}-Role")" 
 assert_eq "A3: still no stackInstanceId" "$(state_field 'has("stackInstanceId")')" "false"
 no_generation_anywhere "A3"
 
-# ===========================================================================
 echo "==> Phase A4: a legacy replacement without --replace is refused, as before"
-# ===========================================================================
 export GNL_TABLE_KEY=id
 deploy_local fail "A4 replacement without --replace" --force-stateful-recreation
 assert_log_has "A4" "requires replacement" "NAMED_REPLACEMENT_COLLISION"
@@ -477,9 +378,7 @@ fetch_state "A4"
 assert_eq "A4: Table keeps the legacy name" "$(physical Table)" "${STACK}-Table"
 assert_eq "A4: nothing was deleted (the table keeps its key)" "$(table_key "${STACK}-Table")" "pk"
 
-# ===========================================================================
 echo "==> Phase A5: --replace delete-first, a failing sibling, then cdkd rollback"
-# ===========================================================================
 export GNL_FAIL=1 GNL_FAIL_AFTER=Table
 deploy_local fail "A5 --replace with a failing sibling" --replace --force-stateful-recreation --no-rollback
 fetch_state "A5 after the failure"
@@ -495,9 +394,7 @@ assert_eq "A5: still no stackInstanceId" "$(state_field 'has("stackInstanceId")'
 no_generation_anywhere "A5 after the rollback"
 export GNL_FAIL=0 GNL_TABLE_KEY=pk
 
-# ===========================================================================
 echo "==> Phase A6: destroy the legacy stack"
-# ===========================================================================
 run_cdkd ok "A6 destroy" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "A6: state file still exists" \
@@ -505,13 +402,11 @@ assert_gone "A6: state file still exists" \
 pass "A6: the state file is gone"
 assert_table_gone "A6" "${STACK}-Table"
 
-# ===========================================================================
 echo "==> Phase B1: a fresh deploy mints an id; every name is generation 0's"
-# ===========================================================================
 export GNL_EDIT=1 GNL_ALB=1 GNL_NESTED=1 GNL_EXTRA=1
 deploy_local ok "B1 fresh deploy"
 fetch_state "B1"
-# Registered first: Retain keeps it out of every destroy.
+# Register now: Retain keeps this queue out of every destroy.
 KEPT_QUEUE_URLS+=("$(physical ExtraKeptQ)")
 case "$(state_field '.stackInstanceId // ""')" in
   ????????-????-4???-????-????????????) pass "B1: the record carries a stackInstanceId" ;;
@@ -544,9 +439,7 @@ B1_ROLE="$(physical Role)"
 B1_ROLE_ID="$(role_id "${B1_ROLE}")"
 B1_IDS="$(state_field '[.resources | to_entries[] | "\(.key)=\(.value.physicalId)"] | sort | join(",")')"
 
-# ===========================================================================
 echo "==> Phase B2: a no-op and an in-place update keep every name"
-# ===========================================================================
 deploy_local ok "B2 no-op"
 export GNL_EDIT=2
 deploy_local ok "B2 in-place update"
@@ -557,9 +450,7 @@ assert_eq "B2: every physical id unchanged" \
 assert_eq "B2: the role is the same role (RoleId)" "$(role_id "${B1_ROLE}")" "${B1_ROLE_ID}"
 no_generation_anywhere "B2"
 
-# ===========================================================================
 echo "==> Phase C: replacements create generation 1 FIRST, with no --replace"
-# ===========================================================================
 B2_TG_NAME="$(held_name tg "$(physical Tg)")"
 B2_QUEUE_NAME="$(held_name queue "$(physical Queue)")"
 fetch_child_state "C before"
@@ -571,7 +462,6 @@ for spec in Table:table Role:role Tg:tg Queue:queue; do
   assert_named "C" "${spec%%:*}" 1 "${spec##*:}"
   assert_eq "C: ${spec%%:*} records generation 1" "$(generation_of "${spec%%:*}")" "1"
 done
-# The property-driven arm: the new table was created before the old deleted.
 CREATED_AT="$(log_line_no "Creating new Table")"
 DELETED_AT="$(log_line_no "Deleting old Table")"
 if [ -z "${CREATED_AT}" ] || [ -z "${DELETED_AT}" ] || [ "${CREATED_AT}" -ge "${DELETED_AT}" ]; then
@@ -579,13 +469,11 @@ if [ -z "${CREATED_AT}" ] || [ -z "${DELETED_AT}" ] || [ "${CREATED_AT}" -ge "${
   fail "C: Table was not created before the old one was deleted (create line ${CREATED_AT:-none}, delete line ${DELETED_AT:-none})"
 fi
 pass "C: Table's new table was created before the old one was deleted"
-# The recreate arm: create-first because the name moved.
 assert_log_has "C" "creating the new resource before deleting the old one" "new name differs from the one the old resource holds"
 assert_log_has "C" "Queue's new name differs from the one the old resource holds" "creating the new resource before deleting the old one"
 assert_table_gone "C" "${B1_TABLE}"
 assert_role_gone "C" "${B1_ROLE}"
 assert_queue_gone "C" "${B2_QUEUE_NAME}"
-# Behind the listener: its delete was refused while in use and retried.
 assert_tg_gone "C" "${B2_TG_NAME}"
 assert_eq "C: the function now runs as the replacement role" \
   "$(aws lambda get-function-configuration --region "${REGION}" --function-name "$(physical Fn)" --query Role --output text | sed 's#.*/##')" \
@@ -597,24 +485,18 @@ assert_eq "C: the nested child's ChildRole is at generation 1" \
 assert_eq "C: the child record says so" "$(jq -r '.resources.ChildRole.nameGeneration // 0' "${CHILD_STATE_FILE}")" "1"
 assert_role_gone "C (child)" "${B2_CHILD_ROLE}"
 
-# ===========================================================================
 echo "==> Phase D1: a killed replacement of a name-adopting type is taken back"
-# ===========================================================================
 ALB_GEN0="$(physical Alb)"
 ALB_GEN1_NAME="$(expected_name "${STATE_FILE}" "${STACK}" Alb 1 alb)" || fail "D1: name"
 VPC_ID="$(aws elbv2 describe-load-balancers --region "${REGION}" --load-balancer-arns "${ALB_GEN0}" \
   --query 'LoadBalancers[0].VpcId' --output text)"
 TG_GEN1_NAME="$(held_name tg "$(physical Tg)")" || fail "D1: tg name"
 TG_GEN2_NAME="$(expected_name "${STATE_FILE}" "${STACK}" Tg 2 tg)" || fail "D1: tg name"
-# The listener moves to the new load balancer, and ELBv2 refuses one target
-# group behind two load balancers ("cannot be associated with more than one
-# load balancer"), as it does to CloudFormation: a Scheme flip deploys only
-# with a new target group, so Tg's port flips too.
+# ELBv2 refuses one target group behind two load balancers, so a Scheme flip needs a new target
+# group: flip Tg's port too.
 export GNL_ALB_INTERNAL=1 GNL_TG_PORT=9090
-# The killed run's load balancer is in no record until the re-run takes it;
-# its target group likewise. Generation 1's target group too: its delete is
-# refused while the listener still uses it, and a failed phase must not leave
-# it billing (go-to-k/cdkd#5111).
+# Not in state until the re-run. Generation 1's target group too: its delete is refused while the
+# listener uses it.
 LEFT_ALB_NAMES+=("${ALB_GEN1_NAME}")
 LEFT_TG_NAMES+=("${TG_GEN2_NAME}" "${TG_GEN1_NAME}")
 deploy_and_kill_when "D1" aws elbv2 describe-load-balancers --region "${REGION}" --names "${ALB_GEN1_NAME}"
@@ -634,13 +516,10 @@ assert_eq "D1: exactly one load balancer is left in the VPC (no third)" \
 assert_named "D1" Tg 2 tg
 assert_eq "D1: Tg records generation 2" "$(generation_of Tg)" "2"
 assert_tg_gone "D1" "${TG_GEN1_NAME}"
-# The record names them now: the stack's destroy deletes them.
 LEFT_ALB_NAMES=()
 LEFT_TG_NAMES=()
 
-# ===========================================================================
 echo "==> Phase D2: a killed replacement of a non-adopting type: refuse, import, go on"
-# ===========================================================================
 TABLE_GEN1="$(physical Table)"
 TABLE_GEN2="$(expected_name "${STATE_FILE}" "${STACK}" Table 2 table)" || fail "D2: name"
 LEFT_TABLES+=("${TABLE_GEN1}" "${TABLE_GEN2}")
@@ -656,8 +535,6 @@ assert_log_has "D2" "cdkd import" "interrupted earlier attempt of this replaceme
 fetch_state "D2 after the refusal"
 assert_eq "D2: nothing moved (Table still at generation 1)" "$(physical Table)" "${TABLE_GEN1}"
 assert_eq "D2: nothing was deleted (generation 1's table keeps its key)" "$(table_key "${TABLE_GEN1}")" "id"
-# A replacement refused on its name keeps its generation (bb6961757): the
-# retry asks for the same name and refuses the same way, naming `cdkd import`.
 assert_eq "D2: the refused replacement raised no high-water mark" "$(high_of Table)" ""
 run_cdkd ok "D2 cdkd import" "${LOCAL_DIST}" import "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --resource "Table=${TABLE_GEN2}" --force --yes
@@ -665,15 +542,12 @@ fetch_state "D2 after the import"
 assert_eq "D2: Table now names generation 2's table" "$(physical Table)" "${TABLE_GEN2}"
 assert_eq "D2: an imported record carries no generation of its own" \
   "$(state_field '.resources.Table | has("nameGeneration")')" "false"
-# The import remembers the generation the replaced record reached (1); the
-# next replacement goes past it AND past generation 2, whose name the imported
-# record itself holds (`nextNameGeneration` skips a generation the physical id
-# spells), so it takes generation 3 below.
+# The next replacement takes generation 3, not 2: the imported table's name already spells
+# generation 2.
 assert_eq "D2: it remembers the generation the replaced record reached" "$(high_of Table)" "1"
 deploy_local ok "D2 no-op after the import"
 fetch_state "D2 no-op"
 assert_eq "D2: the no-op kept the imported table" "$(physical Table)" "${TABLE_GEN2}"
-# Generation 1's table is no record's now: delete it by hand, as the refusal said.
 aws dynamodb delete-table --region "${REGION}" --table-name "${TABLE_GEN1}" >/dev/null
 aws dynamodb wait table-not-exists --region "${REGION}" --table-name "${TABLE_GEN1}"
 export GNL_TABLE_KEY=pk
@@ -683,9 +557,7 @@ assert_named "D2 next replacement" Table 3 table
 assert_eq "D2: Table records generation 3 (past the imported one)" "$(generation_of Table)" "3"
 assert_table_gone "D2" "${TABLE_GEN2}"
 
-# ===========================================================================
 echo "==> Phase E1: --no-rollback, then cdkd rollback (no --revert-failed), then retry"
-# ===========================================================================
 ROLE_GEN1="$(physical Role)"
 ROLE_GEN2="$(expected_name "${STATE_FILE}" "${STACK}" Role 2 role)" || fail "E1: name"
 export GNL_ROLE_PATH=/c/ GNL_FAIL=1 GNL_FAIL_AFTER=Role
@@ -707,9 +579,7 @@ fetch_state "E1 retry"
 assert_named "E1 retry" Role 3 role
 assert_eq "E1: the retry took generation 3, never the rolled-back copy's" "$(generation_of Role)" "3"
 
-# ===========================================================================
 echo "==> Phase E2: an automatic rollback records the generation it reached"
-# ===========================================================================
 ROLE_GEN3="$(physical Role)"
 ROLE_GEN4="$(expected_name "${STATE_FILE}" "${STACK}" Role 4 role)" || fail "E2: name"
 export GNL_ROLE_PATH=/d/ GNL_FAIL=1 GNL_FAIL_AFTER=Role
@@ -724,9 +594,7 @@ deploy_local ok "E2 retry"
 fetch_state "E2 retry"
 assert_named "E2 retry" Role 5 role
 
-# ===========================================================================
 echo "==> Phase F1: ExtraQ (Delete) and ExtraKeptQ (Retain) leave the stack"
-# ===========================================================================
 EXTRA_KEPT_GEN0_NAME="$(held_name queue "$(physical ExtraKeptQ)")"
 EXTRA_GEN0_NAME="$(held_name queue "$(physical ExtraQ)")"
 export GNL_EXTRA=0
@@ -738,9 +606,7 @@ assert_queue_gone "F1" "${EXTRA_GEN0_NAME}"
 assert_eq "F1: the Retain queue stays in AWS" \
   "$(held_name queue "$(queue_url "${EXTRA_KEPT_GEN0_NAME}")")" "${EXTRA_KEPT_GEN0_NAME}"
 
-# ===========================================================================
 echo "==> Phase F2: both re-added under NEW names"
-# ===========================================================================
 export GNL_EXTRA=1
 deploy_local ok "F2 re-add"
 fetch_state "F2"
@@ -752,29 +618,23 @@ assert_eq "F2: ExtraKeptQ records generation 1" "$(generation_of ExtraKeptQ)" "1
 assert_eq "F2: the kept copy is untouched" \
   "$(held_name queue "$(queue_url "${EXTRA_KEPT_GEN0_NAME}")")" "${EXTRA_KEPT_GEN0_NAME}"
 
-# ===========================================================================
 echo "==> Phase F3: a rollback leaves a Retain queue in AWS"
-# ===========================================================================
 ORPHAN_GEN0_NAME="$(expected_name "${STATE_FILE}" "${STACK}" OrphanQ 0 queue)" || fail "F3: name"
 export GNL_ORPHANQ=1 GNL_FAIL=1 GNL_FAIL_AFTER=OrphanQ
 deploy_local fail "F3 failing deploy (automatic rollback)"
 ORPHAN_GEN0_URL="$(queue_url "${ORPHAN_GEN0_NAME}")"
 KEPT_QUEUE_URLS+=("${ORPHAN_GEN0_URL}")
 pass "F3: the Retain queue the rollback left is in AWS"
-# The rollback's line is the one place that names what it left in AWS.
 assert_log_has "F3" "Leaving OrphanQ (AWS::SQS::Queue) in AWS (DeletionPolicy: Retain) as ${ORPHAN_GEN0_URL}" "Rollback: Leaving OrphanQ"
 fetch_state "F3"
 assert_eq "F3: the record has no OrphanQ" "$(state_field '.resources | has("OrphanQ")')" "false"
 assert_eq "F3: OrphanQ retired at generation 0" "$(state_field '.retiredNameGenerations.OrphanQ // ""')" "0"
 
-# ===========================================================================
 echo "==> Phase F4: the next deploy creates a NEW queue and leaves the orphan alone"
-# ===========================================================================
 export GNL_FAIL=0
 deploy_local ok "F4 redeploy"
 fetch_state "F4"
 KEPT_QUEUE_URLS+=("$(physical OrphanQ)")
-# Its new name is free, so the deploy says nothing about the orphan.
 if grep -qF -e "adopt it with: cdkd import" -e "This deploy does not take" "${DEPLOY_LOG}"; then
   fail "F4: the redeploy warned about the rollback's orphan; it creates beside it silently"
 fi
@@ -784,9 +644,7 @@ assert_ne "F4: OrphanQ is a new queue" "$(physical OrphanQ)" "${ORPHAN_GEN0_URL}
 assert_eq "F4: the orphan is untouched" \
   "$(held_name queue "$(queue_url "${ORPHAN_GEN0_NAME}")")" "${ORPHAN_GEN0_NAME}"
 
-# ===========================================================================
 echo "==> Phase G: a new lifetime: destroy, and a fresh deploy differs in every name"
-# ===========================================================================
 run_cdkd ok "G destroy" "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 export GNL_EDIT=1 GNL_TABLE_KEY=pk GNL_ROLE_PATH=/a/ GNL_TG_PORT=80 GNL_ALB=0 GNL_ALB_INTERNAL=0
@@ -799,9 +657,7 @@ assert_ne "G: Queue's name differs from the earlier lifetime's" \
   "$(held_name queue "$(physical Queue)")" "${B1_QUEUE_NAME}"
 assert_ne "G: Role's name differs from the earlier lifetime's" "$(physical Role)" "${B1_ROLE}"
 
-# ===========================================================================
 echo "==> Phase H: teardown"
-# ===========================================================================
 G_TABLE="$(physical Table)"
 G_ROLE="$(physical Role)"
 G_FN="$(physical Fn)"
@@ -810,7 +666,7 @@ G_BUCKET="$(physical Bucket)"
 G_RULE="$(held_name rule "$(physical Rule)")"
 G_TG="$(held_name tg "$(physical Tg)")"
 G_LOG_GROUP="$(physical LogGroup)"
-# An empty id would make its gone-probe below pass without testing anything.
+# An empty id would make its gone-probe pass without testing anything.
 for id in "${G_TABLE}" "${G_ROLE}" "${G_FN}" "${G_TOPIC}" "${G_BUCKET}" "${G_RULE}" "${G_TG}" "${G_LOG_GROUP}"; do
   [ -n "${id}" ] || fail "H: a resource of the last lifetime has no recorded id (premise)"
 done

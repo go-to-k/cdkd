@@ -5,32 +5,6 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * A self-managed Kafka event source mapping placed in the stack's own VPC
- * through `VPC_SUBNET` / `VPC_SECURITY_GROUP` (go-to-k/cdkd#7934).
- *
- * Lambda creates a network interface for the mapping in the stack's subnets
- * and security group, under the function's execution role (RequesterId
- * `<role id>:eni-provisioning-session`, a hash Description). It removes that
- * interface while the mapping is deleting, but only while the role exists.
- * cdkd's delete returned with the mapping still `Deleting`, deleted the role
- * two seconds later, and the interface stayed behind: the security group's
- * delete failed with DependencyViolation for 16 minutes and destroy exited 2.
- *
- * The broker is a NON-EXISTENT address inside the VPC: Lambda creates the
- * interface within about a minute whether or not a broker answers, and the
- * mapping is enabled so that it does. No Kafka cluster, no NAT gateway.
- *
- * go-to-k/cdkd#7936: with context `foreignNet=<subnet id>,<security group
- * id>` (created by verify.sh OUTSIDE the stack, in a VPC of its own) the
- * mapping is placed there instead, as an MSK mapping sits in its cluster's
- * group: nothing of the stack's cleans that group, so the role's delete must
- * wait until Lambda removed the interface.
- *
- * go-to-k/cdkd#8667: with context `foreignSubnetOwnSg=<subnet id>,<vpc id>`
- * the stack's own security group is created in that outside VPC and the
- * mapping placed in that outside subnet, so only the group's delete (not a
- * subnet's) can clean a stranded interface.
- *
  * covers: AWS::Lambda::EventSourceMapping
  * covers: AWS::Lambda::Function
  * covers: AWS::IAM::Role
@@ -70,10 +44,8 @@ export class LambdaEsmVpcDestroyStack extends cdk.Stack {
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaVPCAccessExecutionRole'),
       ],
-      // A self-managed Kafka mapping in a VPC also needs the VPC / subnet /
-      // security-group reads (Lambda refuses the create with "Cannot access
-      // security groups ... ec2:DescribeSecurityGroups" without them). Inline,
-      // so phase 3 can delete the role the way cdkd did before #7934.
+      // Lambda needs these EC2 reads to create the mapping; inline so phase 3 can delete the role
+      // as cdkd once did.
       inlinePolicies: {
         EsmVpcAccess: new iam.PolicyDocument({
           statements: [

@@ -1,23 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-// Hoisted mocks so vi.mock factories can reference them safely.
-// (See feedback_vi_mock_hoisting.md.)
 const mocks = vi.hoisted(() => ({
   resolveStateBucketWithDefaultMock: vi.fn(),
   getRawObjectMock: vi.fn(),
-  /**
-   * Records every `new AwsClients(...)` config (issue #1836 round 3). This site
-   * had ZERO coverage of its client region: `S3StateBackend` reads only
-   * `profile` / `credentials` out of its own options bag, so the value that
-   * resolves the S3 endpoint here is this constructor's `region` and nothing
-   * observed it.
-   */
   awsClientsCtorMock: vi.fn(),
-  /**
-   * Records every `parseBootstrapMarker(body, key)` call. The KEY argument is
-   * diagnostics-only (it names the object in the parse-failure message), but it
-   * is the one place the second, raw-spelling probe's identity is visible.
-   */
   parseBootstrapMarkerMock: vi.fn(),
 }));
 
@@ -33,9 +19,8 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
 }));
 
 /**
- * The REAL `AwsClients` is kept (the lifecycle assertion at the bottom of this
- * file needs a genuine instance; the constructor only stores its config),
- * wrapped in a subclass that records it.
+ * Keep the REAL AwsClients (subclassed to record config): the lifecycle test needs a genuine
+ * instance.
  */
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/utils/aws-clients.js')>();
@@ -50,11 +35,6 @@ vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) => {
   };
 });
 
-/**
- * `getBootstrapMarkerKey` is kept REAL — it is the key-shape under test — while
- * `parseBootstrapMarker` is wrapped so the key it is handed is observable
- * without changing its behavior.
- */
 vi.mock('../../../src/assets/asset-storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/assets/asset-storage.js')>();
   return {
@@ -99,8 +79,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     expect(repo).toBe('my-custom-repo');
-    // The marker key is bucket-root-relative (outside the state prefix) —
-    // no double-prefixing (see asset-storage.getBootstrapMarkerKey).
     expect(mocks.getRawObjectMock).toHaveBeenCalledWith('cdkd-bootstrap/us-east-1.json');
   });
 
@@ -190,9 +168,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
         statePrefix: 'cdkd',
         stackRegion: 'eu-west-1',
       });
-      // The marker records the STACK's deploy region — the explicit
-      // --stack-region disambiguator wins over both the synth-derived
-      // region and the ambient env region (only --region outranks it).
       expect(mocks.getRawObjectMock).toHaveBeenCalledWith('cdkd-bootstrap/eu-west-1.json');
     } finally {
       if (savedRegion !== undefined) process.env['AWS_REGION'] = savedRegion;
@@ -207,8 +182,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     process.env['AWS_REGION'] = 'us-east-1';
     try {
       await loadBootstrapContainerRepo('ap-northeast-1', { statePrefix: 'cdkd' });
-      // The synth-derived stack region names the deploy region whose
-      // marker is relevant; the env region is only the last resort.
       expect(mocks.getRawObjectMock).toHaveBeenCalledWith('cdkd-bootstrap/ap-northeast-1.json');
     } finally {
       if (savedRegion !== undefined) process.env['AWS_REGION'] = savedRegion;
@@ -216,19 +189,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     }
   });
 
-  /**
-   * Issue [#1836](https://github.com/go-to-k/cdkd/issues/1836): the marker KEY is
-   * built from this chain, so an upper-cased env region used to look up
-   * `cdkd-bootstrap/US-EAST-1.json`.
-   *
-   * BOTH spellings must resolve, because the WRITE side does not fold:
-   * `cdkd bootstrap` derives its region from `options.region || AWS_REGION ||
-   * 'us-east-1'` verbatim (`src/cli/commands/bootstrap.ts` — off-limits here,
-   * aligned separately under issue #1820), so `AWS_REGION=US-EAST-1 cdkd
-   * bootstrap` really wrote the upper-cased key. A read that folded and stopped
-   * would MISS that marker and silently fall back to the conventional repo names
-   * — where the pre-fold read HIT. Hence: canonical first, raw second.
-   */
   describe('marker-key region case (issue #1836)', () => {
     const markerBody = JSON.stringify({
       assetBucket: 'my-custom-bucket',
@@ -257,18 +217,14 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
         expect(repo).toBe('my-custom-repo');
       });
 
-      // Canonical FIRST, and on a hit the raw spelling is never probed: the
-      // canonical key is what the write side should converge on.
       expect(mocks.getRawObjectMock.mock.calls).toEqual([['cdkd-bootstrap/cn-north-1.json']]);
     });
 
     it('falls back to the RAW spelling a raw-region `cdkd bootstrap` wrote', async () => {
-      // The regression the fold introduced: canonical MISSES, and before this
-      // fallback the run silently used the conventional repo names.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock
-        .mockResolvedValueOnce(null) // cdkd-bootstrap/us-east-1.json
-        .mockResolvedValueOnce(markerBody); // cdkd-bootstrap/US-EAST-1.json
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(markerBody);
 
       await withEnvRegion('US-EAST-1', async () => {
         const repo = await loadBootstrapContainerRepo(undefined, { statePrefix: 'cdkd' });
@@ -297,8 +253,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     it('issues exactly ONE probe for an already-canonical region', async () => {
-      // The counter-case: byte-identical behavior, and specifically no extra S3
-      // round trip on the path every canonical-region user takes.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock.mockResolvedValue(null);
 
@@ -310,8 +264,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     it('resolves the state bucket from the FOLDED region', async () => {
-      // The bucket NAME (`cdkd-state-{acct}-{region}`) is lowercase-only, so
-      // folding here can only ever resolve MORE buckets.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock.mockResolvedValue(null);
 
@@ -329,22 +281,12 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
       );
     });
 
-    /**
-     * Issue #1836 round 3: the raw second probe was reachable only through the
-     * two env vars, because `--stack-region` arrives at this helper ALREADY
-     * folded (the handler folds it on entry). So the one flag that names the
-     * region explicitly could not reach the marker an upper-cased
-     * `cdkd bootstrap` wrote — the exact regression the fallback exists to
-     * prevent, just via a different link of the chain. `rawStackRegion` carries
-     * the user's spelling for it.
-     */
     it('falls back to the RAW --stack-region spelling for the second probe', async () => {
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock
-        .mockResolvedValueOnce(null) // cdkd-bootstrap/us-east-1.json
-        .mockResolvedValueOnce(markerBody); // cdkd-bootstrap/US-EAST-1.json
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(markerBody);
 
-      // The option pair a real `--stack-region US-EAST-1` produces.
       const repo = await loadBootstrapContainerRepo(undefined, {
         statePrefix: 'cdkd',
         stackRegion: 'us-east-1',
@@ -359,8 +301,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     it('issues ONE probe when the raw --stack-region was already canonical', async () => {
-      // The counter-case: no extra S3 round trip on the path every
-      // canonical-region user takes.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock.mockResolvedValue(null);
 
@@ -374,9 +314,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     it('lets --region outrank the raw --stack-region, as the chain says', async () => {
-      // Ordering is `--region` > `--stack-region` > synth > env, and `--region`
-      // is itself folded at the handler entry — so the raw spelling must not
-      // jump the queue.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock.mockResolvedValue(null);
 
@@ -390,20 +327,12 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
       expect(mocks.getRawObjectMock.mock.calls).toEqual([['cdkd-bootstrap/eu-west-1.json']]);
     });
 
-    /**
-     * Issue #3622: `local run-task` now folds `AWS_REGION` in `process.env` at
-     * its handler entry, so by the time this helper runs the env holds only the
-     * canonical spelling. `rawEnvRegion` carries the spelling captured before
-     * that fold, and the raw second probe must use it.
-     */
     it('falls back to the RAW env spelling captured before the entry fold', async () => {
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock
-        .mockResolvedValueOnce(null) // cdkd-bootstrap/us-east-1.json
-        .mockResolvedValueOnce(markerBody); // cdkd-bootstrap/US-EAST-1.json
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(markerBody);
 
-      // The state a real `AWS_REGION=US-EAST-1 cdkd local run-task` leaves:
-      // process.env already folded, the raw spelling on the option.
       await withEnvRegion('us-east-1', async () => {
         const repo = await loadBootstrapContainerRepo(undefined, {
           statePrefix: 'cdkd',
@@ -444,18 +373,11 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
       expect(mocks.getRawObjectMock.mock.calls).toEqual([['cdkd-bootstrap/ap-northeast-1.json']]);
     });
 
-    /**
-     * Issue #3622 review: a stack pinned to `CDK_DEFAULT_REGION` synthesizes the
-     * already-folded region, so the synth link decides the key and is canonical.
-     * `AWS_REGION=US-EAST-1 cdkd bootstrap` wrote its marker under the RAW
-     * spelling, so when the raw env spelling names the SAME region, the second
-     * probe must use it — otherwise it repeats the canonical key.
-     */
     it('reaches the raw-env marker when the synth region is the same region, canonical', async () => {
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock
-        .mockResolvedValueOnce(null) // cdkd-bootstrap/us-east-1.json
-        .mockResolvedValueOnce(markerBody); // cdkd-bootstrap/US-EAST-1.json
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(markerBody);
 
       const repo = await loadBootstrapContainerRepo('us-east-1', {
         statePrefix: 'cdkd',
@@ -484,10 +406,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
     });
 
     it('parses the marker under the KEY the probe actually hit', async () => {
-      // Diagnostics-only, but it is the only place the second probe's identity is
-      // visible: a parse failure names the object the user has to look at, and
-      // naming the canonical key for a marker read from the raw one sends them to
-      // an object that does not exist.
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock
         .mockResolvedValueOnce(null)
@@ -517,11 +435,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
       );
     });
 
-    /**
-     * Issue #1836 round 3, fix 3: this site's `AwsClients` region had no
-     * assertion anywhere — the only client-shaped coverage was the lifecycle
-     * check at the bottom of the file, which never looks at the config.
-     */
     it('builds the S3 client with the FOLDED --region', async () => {
       mocks.resolveStateBucketWithDefaultMock.mockResolvedValue('test-bucket');
       mocks.getRawObjectMock.mockResolvedValue(null);
@@ -579,9 +492,6 @@ describe('loadBootstrapContainerRepo (issue #1025)', () => {
       region: 'us-east-1',
     });
 
-    // After the helper returns, globalClients must be null — getAwsClients()
-    // should construct a fresh, usable instance (same pattern as the
-    // loadStateForStack lifecycle tests).
     const fresh = getAwsClients();
     expect(() => fresh.s3).not.toThrow();
   });

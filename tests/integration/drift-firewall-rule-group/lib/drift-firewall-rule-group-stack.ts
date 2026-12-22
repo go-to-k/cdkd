@@ -4,21 +4,11 @@ import * as route53resolver from 'aws-cdk-lib/aws-route53resolver';
 import type { Construct } from 'constructs';
 
 /**
- * Issue #8077: `cdkd drift` right after a clean deploy reported drift on a
- * firewall rule group's `FirewallRules`, because Cloud Control reads every rule
- * back with a read-only `FirewallThreatProtectionId` and an AWS-filled
- * `FirewallDomainRedirectionAction` the template never declared.
- *
- * Two rules over two domain lists, neither declaring those members. After
- * the drift checks, associate the group with this run's own VPC to exercise
- * a protected destroy and an in-place change to DISABLED (#8310).
- *
  * covers: AWS::Route53Resolver::FirewallRuleGroup, AWS::Route53Resolver::FirewallDomainList
  * covers: AWS::Route53Resolver::FirewallRuleGroupAssociation, AWS::EC2::VPC
  */
 export class DriftFirewallRuleGroupStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
-    // Scope the state key to the same run as the cleanup's AWS resources.
     const runId = process.env.CDKD_INTEG_RUN_ID ?? 'unset';
     super(scope, runId === 'unset' ? id : `${id}-${runId}`, props);
 

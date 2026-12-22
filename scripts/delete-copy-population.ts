@@ -1,33 +1,12 @@
 /**
- * go-to-k/cdkd#8546: the types whose create may make a SAME-SERVICE COPY of
- * the resource (a replica, a replication destination, a multi-region peer)
- * that its delete can leave behind. #8232's population
- * (`cc-delete-companion-population.ts`) reads only creations in ANOTHER
- * service, so an EFS replication destination never became a candidate.
- *
- * Read off the schema captures `tests/fixtures/cfn-{create,update}-handler-actions.json`,
- * `cfn-registry-property-shapes.json` and `cfn-registry-scalar-types.json`:
- * a type is in the population when its CREATE or UPDATE handler holds an
- * action that copies (`Replicate*`, `Copy*`) or that creates, puts, adds,
- * associates, starts, updates or enables something named a replica, a
- * replication, a copy (`CreateSnapshotCopyConfiguration`), a multi-region or
- * global resource, or a cross-region one; or when its schema declares a
- * property asking for a copy ({@link isCopyProperty}). The filters are a
- * candidate filter, not proof: a matched type may be a declared copy itself,
- * or name a replication it does not copy, so every type needs a verdict.
- *
- * Each type of the population has one: a `DELETE_COMPANION_ROWS` row
- * (`src/provisioning/cloud-control/delete-companions.ts`), an entry of
- * {@link DELETE_COPY_VERDICTS}, or a line of
- * `scripts/delete-copy-unreviewed-baseline.txt`, which only shrinks
- * (`tests/unit/provisioning/delete-copy-population-8546.test.ts`).
+ * The filters only nominate candidates; each type needs a verdict. The unreviewed baseline file
+ * only shrinks.
  */
 
 const COPY_VERB = /^(?:Replicate|Copy)/;
 const WRITE_VERB = /^(?:Create|Put|Add|Associate|Start|Update|Enable)/;
 const COPY_NOUN = /Replica|Copy|MultiRegion|Global|CrossRegion/;
 
-/** Whether one IAM action (`service:Action`) may make a copy. */
 export function isCopyAction(action: string): boolean {
   const name = action.split(':')[1] ?? '';
   if (COPY_VERB.test(name)) return true;
@@ -35,29 +14,20 @@ export function isCopyAction(action: string): boolean {
   return verb !== undefined && COPY_NOUN.test(name.slice(verb.length));
 }
 
-/**
- * A schema property that asks the service for a copy: a replica, a
- * replication, a cross-region copy, a snapshot copy, a copy action or a
- * destination region. Matched on the LAST path segment.
- */
 const COPY_PROPERTY = /Replica|Replication|CrossRegion|SnapshotCopy|CopyAction|DestinationRegion/;
 
-/** Segments the pattern matches that only REPORT or size a copy, never ask for one. */
 const NOT_A_COPY_PROPERTY = new Set([
   'ReplicationStatus',
   'ReplicationFactor',
   'ReplicaStatus',
   'ReplicationState',
-  // A count or a switch for replicas inside the same resource, deleted with it.
   'NumReplicasPerShard',
   'ReplicaCount',
   'StandbyReplicas',
-  // A reference to a replication group, not a copy (`ElastiCache::Snapshot`).
   'ReplicationGroupId',
   'ReplicationGroupDescription',
 ]);
 
-/** Whether a property path's last segment asks for a copy. */
 export function isCopyProperty(path: string): boolean {
   const segment = (path.split('.').pop() ?? '').replace(/\[\]$/, '');
   return COPY_PROPERTY.test(segment) && !NOT_A_COPY_PROPERTY.has(segment);
@@ -71,19 +41,9 @@ function actionsOf(json: string, key: string): Record<string, unknown> {
   return byType;
 }
 
-/**
- * Every type in the population, with WHY (`create:<action>`,
- * `update:<action>`, `property:<path>`), sorted. Three filters: the create
- * handler's copy actions, the update handler's (a copy a property adds after
- * the create), and the schema's copy properties (a copy the service makes
- * later, asynchronously, or through an action the filters cannot spell:
- * `Redshift::Cluster`'s `DestinationRegion`). Throws on an empty capture: a
- * population read from nothing would pass every check.
- */
 export function deleteCopyPopulation(
   createActionsJson: string,
   updateActionsJson: string,
-  /** Captures keyed `types` -> property path -> anything: object/array shapes and scalar types. */
   propertyPathJsons: readonly string[]
 ): Map<string, readonly string[]> {
   const reasons = new Map<string, Set<string>>();
@@ -112,22 +72,13 @@ export function deleteCopyPopulation(
   return new Map([...reasons].sort(([a], [b]) => a.localeCompare(b)).map(([t, w]) => [t, [...w].sort()]));
 }
 
-/** Why a type of the population leaves no service-created copy unnamed. */
 export type CopyVerdictKind =
-  /** The copy is a resource the template declares (the type itself, or a sibling resource). */
   | 'declared'
-  /** The type's delete removes the copy. */
   | 'removed'
-  /** The copy lands in a resource the user owns and declares (S3 replication's bucket). */
   | 'user-owned'
-  /** The matched action names the type's own resource, not a copy of it. */
   | 'not-a-copy'
-  /** The copy is in another service: #8232's population owns its verdict. */
   | 'cross-service'
-  /**
-   * Copies a schedule makes AFTER the create, kept on purpose with the
-   * originals it also makes (backups, snapshots): data the user keeps.
-   */
+  /** Copies a schedule makes after create (backups, snapshots), kept on purpose as user data. */
   | 'runtime-data';
 
 export const DELETE_COPY_VERDICTS: Readonly<

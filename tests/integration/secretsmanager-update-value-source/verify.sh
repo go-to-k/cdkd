@@ -1,56 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — AWS::SecretsManager::Secret in-place UPDATE value-source integ
-# (issue #2472).
-#
-# `SecretsManagerSecretProvider.update()` used to re-run its local generator
-# on EVERY in-place update of a `GenerateSecretString` secret and re-send an
-# unchanged literal `SecretString`, so a Tags-only deploy minted a fresh
-# password and staged it AWSCURRENT (a database seeded from the old value
-# then rejected every consumer reading the new one). The fix sends a value
-# only when its SOURCE changed. Nothing but a real UpdateSecret proves which
-# version AWS ends up serving, so this fixture reads the version ledger back.
-#
-# Phases:
-#   1. Deploy (no env): two secrets, one per value source. Record each one's
-#      AWSCURRENT VersionId and assert exactly one version exists.
-#   2. UPDATE (CDKD_TEST_UPDATE=true): a tag is added to both secrets and
-#      nothing else. Assert the tag reached AWS, AWSCURRENT is the SAME
-#      VersionId on both, and each still has exactly one version — pre-fix
-#      both got a second version and AWSCURRENT moved.
-#      Also (#6609) the observed baseline Tags of both secrets must hold the
-#      added tag. 2r: untag the literal secret out of band; drift must report
-#      Tags, `drift --revert` must restore the tag on the same secret
-#      (revert-identity.sh's proof, AWSCURRENT kept), and a follow-up drift is clean.
-#   3. UPDATE (CDKD_TEST_UPDATE=regen), the positive control: the
-#      `GenerateSecretString` block changes (PasswordLength 32 -> 40) and the
-#      literal changes. Assert BOTH values moved — a new AWSCURRENT, the old
-#      one now AWSPREVIOUS, two versions each — so Phase 2 cannot pass on a
-#      provider that simply never sends a value.
-#   4. UPDATE (CDKD_TEST_UPDATE=regen CDKD_TEST_REMOVAL=true), issue #1160:
-#      the `Typed` secret's `Type` (DatadogApiKey, asserted live since Phase 1)
-#      is removed from the template and its Description changes. A real
-#      CloudFormation A/B updated in place and KEPT the live Type, so assert
-#      the Description moved (UpdateSecret fired) and the Type is unchanged.
-#   5. Destroy; assert every secret is gone (or scheduled for deletion), the
-#      state file is removed, and the state bucket's object versions are
-#      swept (the literal marker lands in state.json verbatim).
-#
-# Required env vars:
-#   STATE_BUCKET — cdkd state bucket (e.g. cdkd-state-{accountId})
-#   AWS_REGION   — defaults to us-east-1
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -71,15 +22,10 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 
 cd "$(dirname "$0")"
 
-# The literal secret's marker string is persisted into state.json verbatim, and
-# the state bucket is versioned, so teardown must sweep object VERSIONS (issue
-# #2096) — `aws s3 rm` alone leaves every version readable.
 . ../s3-versions.sh
-# revert_identity_* : prove a drift --revert kept every resource it touched (#6639).
 # shellcheck source=../revert-identity.sh
 . ../revert-identity.sh
 
@@ -91,16 +37,12 @@ GENERATED_NAME="${STACK}-generated"
 LITERAL_NAME="${STACK}-literal"
 TYPED_NAME="${STACK}-typed"
 
-# Resolve the built CLI path without a `cd` into dist/ that fails cryptically
-# (aborting under `set -e`) when dist/ is unbuilt -- the friendly guard below
-# reports it instead. We are in the fixture dir, three levels below repo root.
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
-  # A stale lock from a killed previous run would make `state destroy` refuse
-  # (the record is then KEPT, below), so drop it first.
+  # Drop a stale lock first, or `state destroy` refuses.
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
@@ -109,22 +51,17 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  # Best-effort delete by fixed name in case state destroy missed them.
   for name in "${GENERATED_NAME}" "${LITERAL_NAME}" "${TYPED_NAME}"; do
     aws secretsmanager delete-secret --secret-id "${name}" \
       --force-delete-without-recovery --region "${REGION}" >/dev/null 2>&1 || true
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
-    # The state record is removed ONLY after `state destroy` succeeded: on a
-    # failed destroy it is still the record of resources that may be standing,
-    # and the noncurrent purge below would otherwise reap it the moment the
-    # `rm` turned it into a noncurrent version.
+    # Remove state ONLY after a successful `state destroy`: otherwise the noncurrent purge below
+    # reaps the record of standing resources.
     if [ "${destroy_rc}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     fi
-    # `noncurrent` here: cleanup runs on the FAILURE path too, where the
-    # current state.json is kept (above). The success path below purges `all`
-    # after destroy has been asserted.
+    # `noncurrent` only: cleanup also runs on failure, where the current state.json is kept.
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent || true
   fi
   set -eu
@@ -154,11 +91,7 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-# --- version-ledger probes -------------------------------------------------
-# `list-secret-version-ids --include-deprecated` returns every version AWS
-# still holds with its staging labels; no secret VALUE is read anywhere in
-# this fixture. The JSON goes through jq rather than `--query length(...)`
-# under `--output text` (see s3-versions.sh for why that count is unreliable).
+# Count with jq: `--query length(...)` under `--output text` is unreliable.
 versions_json() { # usage: versions_json <secret-name>
   aws secretsmanager list-secret-version-ids --secret-id "$1" --include-deprecated \
     --region "${REGION}" --output json || return 1
@@ -199,7 +132,6 @@ assert_nonempty() { # usage: assert_nonempty "<what>" <value>
   fi
 }
 
-# --- Phase 1: baseline deploy -----------------------------------------------
 echo "==> Phase 1: deploy baseline (generated + literal secret, no tag)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -212,25 +144,18 @@ assert_eq "Phase 1 generated version count" "1" "$(version_count "${GENERATED_NA
 assert_eq "Phase 1 literal version count" "1" "$(version_count "${LITERAL_NAME}")"
 assert_eq "Phase 1 generated probe tag (must be absent)" "None" "$(probe_tag_value "${GENERATED_NAME}")"
 echo "    generated AWSCURRENT=${GEN_V1}, literal AWSCURRENT=${LIT_V1}, one version each"
-# Issue #1160 baseline: the Type is LIVE before Phase 4 removes it, so the
-# retention assertion there cannot pass on a secret that never had one.
 assert_eq "Phase 1 typed secret Type" "DatadogApiKey" "$(secret_field "${TYPED_NAME}" Type)"
 assert_eq "Phase 1 typed secret Description" "cdkd issue #1160 probe: Type declared" "$(secret_field "${TYPED_NAME}" Description)"
 TYPED_ARN_1="$(secret_field "${TYPED_NAME}" ARN)"
 assert_nonempty "Phase 1 typed secret ARN" "${TYPED_ARN_1}"
 echo "    typed secret Type=DatadogApiKey"
 
-# --- Phase 2: Tags-only UPDATE — the value must NOT move ---------------------
 echo "==> Phase 2: re-deploy with a tag added to both secrets (Tags-only in-place UPDATE)"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# The update REACHED AWS (so a no-op deploy cannot pass this phase)...
 assert_eq "Phase 2 generated probe tag" "true" "$(probe_tag_value "${GENERATED_NAME}")"
 assert_eq "Phase 2 literal probe tag" "true" "$(probe_tag_value "${LITERAL_NAME}")"
-# ...and the VALUE did not: same AWSCURRENT, still exactly one version. Pre-fix
-# the generated secret got a fresh password (new VersionId, count 2) and the
-# literal got a redundant version (count 2, AWSCURRENT moved).
 GEN_V2="$(current_version_id "${GENERATED_NAME}")"
 LIT_V2="$(current_version_id "${LITERAL_NAME}")"
 assert_eq "Phase 2 generated AWSCURRENT (issue #2472: a Tags-only update re-rolled the password)" "${GEN_V1}" "${GEN_V2}"
@@ -239,10 +164,6 @@ assert_eq "Phase 2 generated version count" "1" "$(version_count "${GENERATED_NA
 assert_eq "Phase 2 literal version count" "1" "$(version_count "${LITERAL_NAME}")"
 echo "    tag reached AWS; AWSCURRENT unchanged on both secrets; still one version each"
 
-# --- go-to-k/cdkd#6609 slice E: the Tags baseline after the update's tag call ---
-# DescribeSecret missed a just-written tag on single reads (measured), and the
-# deploy recorded that answer, so drift reported an untouched secret and
-# --revert removed the tag again. Phase 2's tag change must be in the baseline.
 state_json() {
   aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors
 }
@@ -279,7 +200,6 @@ assert_eq "Phase 2 generated baseline Tags (#6609: the pre-write tags recorded)"
 assert_eq "Phase 2 literal baseline Tags (#6609: the pre-write tags recorded)" "${PROBE_TAGS}" "$(baseline_user_tags "${LIT_ID}")"
 echo "    the observed baseline Tags of both secrets hold the tag this deploy added"
 
-# --- Phase 2r: an out-of-band tag change, drift --revert restores it in place ---
 echo "==> Phase 2r: untag the literal secret out of band; drift reports Tags, drift --revert restores them (#6609)"
 aws secretsmanager untag-resource --secret-id "${LITERAL_NAME}" --region "${REGION}" \
   --tag-keys cdkd-update-probe >/dev/null
@@ -308,7 +228,6 @@ revert_identity_verify "${P2R_DIR}/ids-before" "${P2R_DIR}/ids-after" 1 "${P2R_D
 [ "${P2R_RC}" -eq 0 ] || { echo "FAIL: Phase 2r: cdkd drift --revert exited ${P2R_RC}" >&2; cat "${P2R_DIR}/revert.log" >&2; exit 1; }
 rm -rf "${P2R_DIR}"
 await_live_user_tags "${LITERAL_NAME}" "${PROBE_TAGS}" "after drift --revert"
-# The value did not move either (Phase 3 also requires AWSPREVIOUS to be LIT_V2).
 assert_eq "Phase 2r literal AWSCURRENT" "${LIT_V2}" "$(current_version_id "${LITERAL_NAME}")"
 set +e
 P2R_AFTER="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json)"
@@ -323,7 +242,6 @@ if ! jq -e --arg id "${LIT_ID}" '
 fi
 echo "    --revert restored the tag on the same secret (identity proven, AWSCURRENT kept); drift clean"
 
-# --- Phase 3: source CHANGED — the value MUST move (positive control) --------
 echo "==> Phase 3: re-deploy with GenerateSecretString changed (PasswordLength 40) and a new literal"
 env -u CDKD_TEST_REMOVAL CDKD_TEST_UPDATE=regen node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -346,25 +264,18 @@ assert_eq "Phase 3 generated version count" "2" "$(version_count "${GENERATED_NA
 assert_eq "Phase 3 literal version count" "2" "$(version_count "${LITERAL_NAME}")"
 echo "    both values moved: new AWSCURRENT, previous current is AWSPREVIOUS, two versions each"
 
-# --- Phase 4: Type REMOVED — CloudFormation keeps it (issue #1160) -----------
 echo "==> Phase 4: re-deploy with the typed secret's Type removed and its Description changed"
 CDKD_TEST_UPDATE=regen CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 
-# The companion change REACHED AWS, so UpdateSecret ran in this deploy...
 assert_eq "Phase 4 typed secret Description (UpdateSecret must have fired)" "cdkd issue #1160 probe: Type removed" "$(secret_field "${TYPED_NAME}" Description)"
-# ...in place (CloudFormation does not replace the secret)...
 assert_eq "Phase 4 typed secret ARN (in-place update, no replacement)" "${TYPED_ARN_1}" "$(secret_field "${TYPED_NAME}" ARN)"
-# ...and the removed Type is KEPT, as CloudFormation does.
 assert_eq "Phase 4 typed secret Type (issue #1160: CloudFormation keeps a removed Type)" "DatadogApiKey" "$(secret_field "${TYPED_NAME}" Type)"
 echo "    Description updated in place; removed Type kept (DatadogApiKey)"
 
-# --- Phase 5: destroy --------------------------------------------------------
 echo "==> Phase 5: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
-# Each secret must be gone (ResourceNotFound) or scheduled for deletion —
-# `DeleteSecret` without force leaves it describable with a DeletedDate.
 for name in "${GENERATED_NAME}" "${LITERAL_NAME}" "${TYPED_NAME}"; do
   if gone_probe aws secretsmanager describe-secret --secret-id "${name}" --region "${REGION}"; then
     DELETED_DATE="GONE"
@@ -384,8 +295,6 @@ done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-# Success path: nothing needs the state any more, so purge EVERY version and
-# delete marker under the stack prefix, then assert the sweep (issue #2096).
 cleanup
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true

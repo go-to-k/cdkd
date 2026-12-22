@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# verify.sh — cdkd nested `required` pre-flight refusal integ (issue #1802).
-#
-# A PRESENT nested block missing a member CloudFormation requires must be
-# refused at pre-flight, before any AWS call; a partial block hidden behind an
-# unresolved `Fn::If` must NOT be refused.
-#
-# Phases:
-#   1. Fresh stack, CDKD_TEST_PARTIAL=true (partial Queue tag and Gateway):
-#      deploy must name the missing members in both resources; neither
-#      queue exists afterwards and no state file was written.
-#   2. Clean deploy: both queues exist, Queue carries owner=cdkd, and
-#      GuardedQueue (partial tag only in the unused Fn::If arm) deployed with
-#      owner=guarded — the fail-safe positive control.
-#   3. Deployed stack, CDKD_TEST_PARTIAL=true again: refused the same way, and
-#      the live tag is still owner=cdkd.
-#   4. Destroy; both queues and the state file are gone.
-#
-# Required env vars: STATE_BUCKET; AWS_REGION (defaults us-east-1).
 
 set -euo pipefail
 
-# --- issue #1097 pattern 2: strict gone-probe helpers -----------------------
-# A destroy/leak assertion must distinguish "not found" from any other probe
-# failure (throttle, auth, network); a blind `if aws ...; then` reads ANY
-# failure as "gone" and silently passes the leak check.
-# gone_probe returns 0 when the probe fails with a not-found error (resource
-# confirmed gone), 1 when the probe succeeds (resource still exists), and
-# hard-FAILs the run on any other probe failure (undetermined result).
-# The first-arg guard catches a forgotten assert_gone description: without it,
-# `assert_gone aws ...` would exec `lambda get-function ...` and the shell's
-# "command not found" error would match the signature -- a silent pass.
 gone_probe() { # usage: gone_probe aws <service> <read-verb> [args...]
   [ "${1:-}" = "aws" ] || { echo "FAIL: gone_probe: probe must start with aws (got: ${1:-<empty>})" >&2; exit 1; }
   local out
@@ -50,7 +22,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
     exit 1
   fi
 }
-# ---------------------------------------------------------------------------
 cd "$(dirname "$0")"
 
 STACK="CdkdNestedRequiredPreflight"
@@ -97,8 +68,6 @@ owner_tag() { # usage: owner_tag <queue-name>
   aws sqs list-queue-tags --queue-url "${url}" --region "${REGION}" --query 'Tags.owner' --output text
 }
 
-# The refusal must name the resource, the path and the missing member. The
-# header line is the sentinel: if cdkd failed for another reason, it is absent.
 assert_refused() { # usage: assert_refused <phase>
   local phase="$1" rc=0
   CDKD_TEST_PARTIAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -144,7 +113,6 @@ assert_refused() { # usage: assert_refused <phase>
   echo "    ${phase}: refused at pre-flight (rc=${rc}), naming Queue Tags[0] Value and all seven Gateway blocks"
 }
 
-# --- Phase 1: refusal on a fresh stack -----------------------------------
 echo "==> Phase 1: partial tag on a fresh stack must be refused before any AWS call"
 assert_refused "Phase 1"
 assert_gone "Phase 1: ${QUEUE} exists after a refused deploy" aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}"
@@ -153,7 +121,6 @@ assert_gone "Phase 1: state file written by a refused deploy" aws s3api head-obj
 assert_gone "Phase 1: lock left behind by a refused deploy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/lock.json"
 echo "    nothing created, no state written, lock released"
 
-# --- Phase 2: clean deploy (positive control) -----------------------------
 echo "==> Phase 2: complete tag deploys; the Fn::If-guarded partial is not refused"
 env -u CDKD_TEST_PARTIAL node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -163,14 +130,12 @@ echo "    Queue owner=${TAG2} GuardedQueue owner=${GTAG2}"
 [ "${TAG2}" = "cdkd" ] || { echo "FAIL: Phase 2: expected Queue owner=cdkd, got '${TAG2}'" >&2; exit 1; }
 [ "${GTAG2}" = "guarded" ] || { echo "FAIL: Phase 2: expected GuardedQueue owner=guarded (the Fn::If else arm), got '${GTAG2}'" >&2; exit 1; }
 
-# --- Phase 3: refusal on the deployed stack --------------------------------
 echo "==> Phase 3: partial tag on the deployed stack must be refused, live tag intact"
 assert_refused "Phase 3"
 TAG3="$(owner_tag "${QUEUE}")"
 [ "${TAG3}" = "cdkd" ] || { echo "FAIL: Phase 3: live Queue tag changed to '${TAG3}' by a refused deploy" >&2; exit 1; }
 echo "    live Queue tag still owner=cdkd"
 
-# --- Phase 4: destroy ------------------------------------------------------
 echo "==> Phase 4: destroy"
 env -u CDKD_TEST_PARTIAL node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${QUEUE} still exists after destroy" aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}"

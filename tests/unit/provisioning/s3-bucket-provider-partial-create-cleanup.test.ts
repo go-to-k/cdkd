@@ -5,19 +5,8 @@ const { mockSend, warnSpy } = vi.hoisted(() => ({
   warnSpy: vi.fn(),
 }));
 
-// eu-west-1, not us-east-1, and the reason is a wire fact rather than a
-// preference. Every case in this file turns on whether `CreateBucket` created
-// the bucket, and us-east-1 is the one region where a 200 does not answer that:
-// it replies to a re-create of a bucket you already own with a legacy 200 OK
-// instead of `BucketAlreadyOwnedByYou` (`@aws-sdk/client-s3`
-// `dist-types/models/errors.d.ts`). Two consequences: the adopt case below
-// cannot receive that 409 from a us-east-1 client at all, and the provider runs
-// an extra pre-flight probe there (issue #2241). Both belong to that issue and
-// are fenced in `s3-bucket-provider-us-east-1-preflight.test.ts`; this file
-// stays on the region where the 200/409 pair alone decides, so it keeps testing
-// issue #376's gate rather than #2241's probe.
-// CreateBucket goes through its own S3Client (issue #4639); forward it to the
-// shared double below.
+// eu-west-1: us-east-1 answers a re-create of an owned bucket with 200, not
+// BucketAlreadyOwnedByYou.
 vi.mock('@aws-sdk/client-s3', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@aws-sdk/client-s3')>()),
   ...(await import('./s3-create-client-forward.js')).forwardedS3Client(),
@@ -71,15 +60,9 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
   });
 
   it('issues DeleteBucketCommand when applyConfiguration fails after CreateBucket succeeded', async () => {
-    // The implementation calls CreateBucket, then applyConfiguration walks
-    // sub-config paths in order: VersioningConfiguration → Tags →
-    // OwnershipControls → PublicAccessBlock → BucketEncryption. With
-    // `VersioningConfiguration: { Status: 'Enabled' }` set, the first
-    // post-CreateBucket call is `PutBucketVersioningCommand`; reject it
-    // to trigger the inner catch + cleanup.
-    mockSend.mockResolvedValueOnce({}); // CreateBucketCommand
-    mockSend.mockRejectedValueOnce(new Error('applyConfiguration boom')); // first sub-config call
-    mockSend.mockResolvedValueOnce({}); // DeleteBucketCommand cleanup
+    mockSend.mockResolvedValueOnce({});
+    mockSend.mockRejectedValueOnce(new Error('applyConfiguration boom'));
+    mockSend.mockResolvedValueOnce({});
 
     await expect(
       provider.create('MyBucket', RESOURCE_TYPE, {
@@ -98,31 +81,11 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
   });
 
   it('does NOT issue DeleteBucketCommand when CreateBucket hit BucketAlreadyOwnedByYou (pre-existing bucket)', async () => {
-    // Pre-existing bucket: CreateBucket throws BucketAlreadyOwnedByYou
-    // (handled inline as idempotent success); a later sub-config failure
-    // must NOT delete the bucket, since deleting it would destroy a
-    // user resource that lived before this deploy.
-    //
-    // The GetBucketLocation primer is the issue #2227 region readback that now
-    // sits between the two: `BucketAlreadyOwnedByYou` is raised on OWNERSHIP,
-    // which is account-global, so the provider confirms the existing bucket is
-    // in this stack's region before adopting it. This error carries no
-    // `x-amz-bucket-region` header, so the readback takes the
-    // `GetBucketLocation` fallback, and it must report this file's mocked
-    // client region for the adopt to proceed at all.
-    //
-    // Without the primer the sub-config rejection below is consumed by the
-    // readback instead, the run dies there, and the `DeleteBucketCommand`
-    // assertion passes because `applyConfiguration` was never reached at all —
-    // a vacuous pass. The `PutBucketVersioningCommand` assertion at the end is
-    // what makes that regression fail loudly instead of going quiet again.
-    //
-    // A GENERATED name: an explicit `BucketName` is refused rather than adopted
-    // here (go-to-k/cdkd#4684), so only a generated name's holder reaches the
-    // configuration this gate guards.
+    // GetBucketLocation must report the client region, or the no-delete check passes vacuously.
+    // Only a generated name is adopted.
     mockSend.mockRejectedValueOnce(new BucketAlreadyOwnedByYou('you already own it'));
-    mockSend.mockResolvedValueOnce({ LocationConstraint: 'eu-west-1' }); // GetBucketLocation readback
-    mockSend.mockResolvedValueOnce({}); // GetBucketAbac: a bucket this create did not make
+    mockSend.mockResolvedValueOnce({ LocationConstraint: 'eu-west-1' });
+    mockSend.mockResolvedValueOnce({});
     mockSend.mockRejectedValueOnce(new Error('applyConfiguration boom'));
 
     await expect(
@@ -133,8 +96,6 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
 
     const names = mockSend.mock.calls.map((c) => c[0].constructor.name);
     expect(names).not.toContain('DeleteBucketCommand');
-    // Proves the run actually REACHED configuration, so the assertion above is
-    // about the cleanup gate rather than about an early exit.
     expect(names).toContain('PutBucketVersioningCommand');
   });
 
@@ -153,7 +114,7 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
   });
 
   it('re-throws the original error even when DeleteBucketCommand cleanup itself fails', async () => {
-    mockSend.mockResolvedValueOnce({}); // CreateBucketCommand
+    mockSend.mockResolvedValueOnce({});
     mockSend.mockRejectedValueOnce(new Error('applyConfiguration boom (original)'));
     mockSend.mockRejectedValueOnce(new Error('DeleteBucket also failed'));
 
@@ -170,8 +131,6 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
     expect(warnMsg).toContain('my-test-bucket-xxx');
   });
 
-  // go-to-k/cdkd#4583: a bucket this create made and left behind is named for
-  // `cdkd rollback --revert-failed`; one it cleaned up, or adopted, is not.
   describe('createdBeforeFailure mark (go-to-k/cdkd#4583)', () => {
     const props = { BucketName: 'my-test-bucket-xxx', VersioningConfiguration: { Status: 'Enabled' } };
     async function failure(): Promise<unknown> {
@@ -200,16 +159,14 @@ describe('S3BucketProvider partial-create cleanup (Issue #376)', () => {
       mockSend.mockRejectedValueOnce(new Error('wiring boom'));
       mockSend.mockResolvedValueOnce({});
       const error = await failure();
-      // The cleanup really ran, so the undefined is the cleanup's, not an early exit.
       expect(mockSend.mock.calls.map((c) => c[0].constructor.name)).toContain('DeleteBucketCommand');
       expect(createdBeforeFailure(error, 'MyBucket', RESOURCE_TYPE)).toBeUndefined();
     });
 
     it('does not mark an adopted pre-existing bucket (cleanup skipped)', async () => {
-      // A generated name, the only one still adopted (go-to-k/cdkd#4684).
       mockSend.mockRejectedValueOnce(new BucketAlreadyOwnedByYou('you already own it'));
       mockSend.mockResolvedValueOnce({ LocationConstraint: 'eu-west-1' });
-      mockSend.mockResolvedValueOnce({}); // GetBucketAbac: a bucket this create did not make
+      mockSend.mockResolvedValueOnce({});
       mockSend.mockRejectedValueOnce(new Error('wiring boom'));
       const error = await provider
         .create('MyBucket', RESOURCE_TYPE, { VersioningConfiguration: { Status: 'Enabled' } })

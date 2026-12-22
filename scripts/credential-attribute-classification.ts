@@ -1,28 +1,8 @@
 /**
- * The reviewed classification behind `scripts/gen-credential-attributes.ts`
- * (go-to-k/cdkd#7391): every `Fn::GetAtt` attribute path in
- * `@aws-cdk/aws-service-spec` whose last name segment or documentation
- * `needsCredentialReview` names, keyed `Type.path`, judged `credential` (the
- * value authenticates a caller or decrypts data) or `not`, with the reason.
- *
- * Judged from the spec's documentation strings and the service's API
- * reference. When unsure, the row says `credential`: a mask only hides a
- * value from display, logs and recorded-value reuse, while a miss prints a
- * secret. A path is the attribute name, then `.Member` per struct step, `[]`
- * per array element and `{}` per map value (`describeValueShape`); a
- * free-form map or json value is keyed `<map>@path` / `<json>@path` and judged
- * whole, since no name check sees its keys.
- *
- * The generator fails on a matching path with no row here and on a row the
- * spec no longer yields, so a spec bump cannot add a credential unseen. Any
- * other path a spec bump adds needs a row here too, whatever its name: only
- * the paths no one had reviewed when that rule landed are exempt, listed in
- * `scripts/credential-attribute-unreviewed-baseline.txt`, which only shrinks
- * (go-to-k/cdkd#7838). Adding a row for one of them drops its baseline line on
- * the next `vp run gen:credential-attributes`.
+ * When unsure, say `credential`: a needless mask only hides a value, a miss prints a secret. Path:
+ * `.Member` struct, `[]` array, `{}` map value.
  */
 
-/** One reviewed row. */
 export interface AttributeClassification {
   verdict: 'credential' | 'not';
   reason: string;
@@ -1697,8 +1677,6 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
         'the device activation code: whoever holds it registers a device to the environment (#7829)'
       ),
     ],
-    // Free-form map / json values (`<map>@path` / `<json>@path`): keys no name
-    // check can see, so each one is judged as a whole.
     ['AWS::ARCRegionSwitch::Plan.<map>@HealthChecksForPlan', not('health check ids by plan step')],
     [
       'AWS::Bedrock::FlowVersion.<json>@Definition.Nodes[].Configuration.Collector',
@@ -1906,11 +1884,6 @@ export const CREDENTIAL_ATTRIBUTE_CLASSIFICATION: ReadonlyMap<string, AttributeC
       'AWS::VerifiedPermissions::PolicyStore.<map>@EncryptionState.KmsEncryptionState.EncryptionContext',
       not('the KMS encryption context, non-secret by KMS design'),
     ],
-    // New read-only attributes in aws-service-spec 0.1.241.
-    // Cloud Extensions returns the key ID and the authentication mode, never the secret key.
-    // RuntimeCredentials selects ambient credentials with an empty object. See
-    // https://docs.aws.amazon.com/systems-manager/latest/userguide/cloud-extensions-profiles.html
-    // Protect the whole Approved map since individual capability names are dynamic.
     ['AWS::AgentRegistry::RegistryRecord.QuarantineStatus', not(STATUS)],
     ['AWS::AgentRegistry::RegistryRecord.QuarantinedAt', not(TIME)],
     ['AWS::AgentRegistry::RegistryRecord.QuarantinedBy', not(ID)],

@@ -5,21 +5,6 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 
 /**
- * go-to-k/cdkd#7538: removing `ReplayPolicy` from an `AWS::SNS::Subscription`
- * re-created the subscription (a new ARN; deliveries lost in the gap), where
- * CloudFormation clears it IN PLACE (`SetSubscriptionAttributes ReplayPolicy
- * "{}"`, real A/B: same subscription ARN, no ReplayPolicy read back).
- *
- * A replay needs an archive: a FIFO topic with an `ArchivePolicy`, and a FIFO
- * queue subscribed through an L1 (a stable logical id across phases). The
- * replay's `StartingPoint` must fall inside the archive, which starts when the
- * topic is created, so `verify.sh` passes it in a LATER deploy
- * (`CDKD_TEST_REPLAY_FROM`, an ISO timestamp); without it the subscription
- * declares no ReplayPolicy. SNS refuses to delete a topic that still has an
- * archive ("Cannot delete a topic with an ArchivePolicy", CloudFormation's
- * delete fails the same way), so `CDKD_TEST_NO_ARCHIVE=true` drops it before
- * the destroy.
- *
  * covers: AWS::SNS::Subscription
  * covers: AWS::SNS::Topic
  * covers: AWS::SQS::Queue
@@ -33,8 +18,8 @@ export class SnsSubscriptionReplayPolicyStack extends cdk.Stack {
     const archive = process.env.CDKD_TEST_NO_ARCHIVE !== 'true';
 
     const topic = new sns.Topic(this, 'Topic', {
-      // A fixed name, so verify.sh's cleanup can find an archived topic a
-      // failed first deploy left behind.
+      // Fixed name, so verify.sh's cleanup can find an archived topic left by a failed first
+      // deploy.
       topicName: 'cdkd-integ-replay-policy',
       fifo: true,
       contentBasedDeduplication: true,
