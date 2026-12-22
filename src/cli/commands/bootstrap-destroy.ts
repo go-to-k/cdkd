@@ -36,11 +36,19 @@ import {
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import {
   listAllStateKeys,
+  assetSourceSuffixOf,
+  unsettledDuringScan,
+  listKeysForRefusal,
+  LOCK_FILE_SUFFIX,
   describeStateKey,
   STATE_KEY_MAX_CODE_POINTS,
   STATE_FILE_SUFFIX,
   DEFAULT_STATE_PREFIX,
+  forceUnlockHint,
+  type ListedStateObject,
 } from './state-file-keys.js';
+import { mentionsAssetStorage } from './gc/asset-references.js';
+import { boundedClient, withDeletionWindow } from './gc/deletion-window.js';
 import { displayIdent } from '../../utils/display-safe.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../../utils/aws-client-defaults.js';
@@ -90,24 +98,74 @@ export async function promptBootstrapDestroyConfirm(input: {
   }
 }
 
-/**
- * Substring match over raw state JSON catches every reference shape; the whole bucket covers
- * custom --state-prefix.
- */
+/** The whole bucket covers custom --state-prefix. */
 export async function scanStateReferences(
-  stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
-  names: string[]
+  stateBackend: Pick<S3StateBackend, 'listRawObjects' | 'getRawObject'>,
+  marker: BootstrapMarker,
+  /** Receives the listing taken before the reads, for the re-list before deleting. */
+  listing?: { before?: ListedStateObject[] }
 ): Promise<string[]> {
-  const stateKeys = await listAllStateKeys(stateBackend);
-  const referencing: string[] = [];
-  for (const key of stateKeys) {
+  const byStack = new Map<
+    string,
+    { label: string; state: boolean; other: boolean; unreadable: string[] }
+  >();
+  const before = await stateBackend.listRawObjects('');
+  const heldLocks = before.map((o) => o.key).filter((k) => k.endsWith(LOCK_FILE_SUFFIX));
+  if (heldLocks.length > 0) {
+    throw new CdkdError(
+      `Refusing to destroy the asset storage while ${heldLocks.length} stack(s) hold a lock ` +
+        `(a deploy or rollback in flight can reference it before its state says so):\n` +
+        `${listKeysForRefusal(heldLocks)}\n` +
+        `Wait for the operation(s) to finish, or clear a stale lock with ` +
+        `${forceUnlockHint(heldLocks)}; --force skips this check.`,
+      'ASSET_STORAGE_LOCKED'
+    );
+  }
+  for (const { key } of before) {
+    const suffix = assetSourceSuffixOf(key);
+    if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
-    if (names.some((name) => body.includes(name))) {
-      referencing.push(describeStateKey(key, STATE_FILE_SUFFIX, DEFAULT_STATE_PREFIX));
+    let unreadable = false;
+    try {
+      JSON.parse(body);
+    } catch {
+      unreadable = true;
     }
+    if (!unreadable && !mentionsAssetStorage(body, marker)) continue;
+    const stackKey = key.slice(0, -suffix.length);
+    const entry = byStack.get(stackKey) ?? {
+      label: describeStateKey(key, suffix, DEFAULT_STATE_PREFIX),
+      state: false,
+      other: false,
+      unreadable: [],
+    };
+    if (unreadable) entry.unreadable.push(suffix.slice(1));
+    if (suffix === STATE_FILE_SUFFIX) entry.state = true;
+    else entry.other = true;
+    byStack.set(stackKey, entry);
   }
-  return referencing;
+  const { changed, locked } = unsettledDuringScan(before, await stateBackend.listRawObjects(''));
+  if (changed.length > 0 || locked.length > 0) {
+    throw new CdkdError(
+      `A deploy or rollback ran while the state bucket was scanned for references to the asset ` +
+        `storage (${locked.length} lock(s), ${changed.length} state file(s) or rollback ` +
+        `journal(s) changed) — refusing to destroy it: the scan may have missed a reference. ` +
+        `Re-run once it finished.\n${listKeysForRefusal([...changed, ...locked])}`,
+      'ASSET_STORAGE_IN_USE'
+    );
+  }
+  if (listing !== undefined) listing.before = before;
+  return [...byStack.values()].map(({ label, state, other, unreadable }) => {
+    const base = !other
+      ? label
+      : state
+        ? `${label} (and its pending rollback)`
+        : `${label} (pending rollback)`;
+    return unreadable.length === 0
+      ? base
+      : `${base} (${unreadable.join(', ')} is not valid JSON; repair or remove it)`;
+  });
 }
 
 /**
@@ -124,7 +182,8 @@ async function emptyAndDeleteBucket(
    * Set expectedRegion only for the per-region asset bucket; the state bucket may live in any
    * region.
    */
-  expectedRegion: string | undefined
+  expectedRegion: string | undefined,
+  beforeChunk?: () => Promise<void>
 ): Promise<boolean> {
   try {
     await s3Client.send(new HeadBucketCommand({ Bucket: bucket, ExpectedBucketOwner: accountId }));
@@ -168,6 +227,8 @@ async function emptyAndDeleteBucket(
       // listing-key-raw-ok: `v.Key` here is the DECODED value the `.map` above
       // already produced, not a raw listing key.
       .map((v) => ({ Key: v.Key!, ...(v.VersionId && { VersionId: v.VersionId }) }));
+    // After the page arrived and before its delete: a slow page must not outlive the lease.
+    await beforeChunk?.();
     if (entries.length > 0) {
       const response = await s3Client.send(
         new DeleteObjectsCommand({
@@ -201,13 +262,15 @@ async function deleteContainerRepo(
   containerRepo: string,
   region: string,
   profile: string | undefined,
-  logger: Logger
+  logger: Logger,
+  bounded = false
 ): Promise<void> {
-  const ecrClient = new ECRClient({
+  const client = new ECRClient({
     ...awsClientDefaults({ profile }),
     region,
     ...(profile && { profile }),
   });
+  const ecrClient = bounded ? boundedClient(client) : client;
   try {
     await ecrClient.send(
       new DeleteRepositoryCommand({ repositoryName: containerRepo, force: true })
@@ -221,7 +284,7 @@ async function deleteContainerRepo(
       throw normalizeAwsError(error, { operation: 'DeleteRepository' });
     }
   } finally {
-    ecrClient.destroy();
+    client.destroy();
   }
 }
 
@@ -435,12 +498,10 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
       marker = parseBootstrapMarker(markerBody, resolvedMarkerKey);
     }
 
+    const scanListing: { before?: ListedStateObject[] } = {};
     if (marker && !options.force) {
       logger.info('Scanning stack state for references to the asset storage...');
-      const referencing = await scanStateReferences(stateBackend, [
-        marker.assetBucket,
-        marker.containerRepo,
-      ]);
+      const referencing = await scanStateReferences(stateBackend, marker, scanListing);
       if (referencing.length > 0) {
         throw new CdkdError(
           `Refusing to destroy asset storage for region '${region}': ` +
@@ -546,24 +607,39 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
 
     // Delete the marker LAST so a crash mid-teardown leaves the region still opted in.
     if (marker) {
-      await emptyAndDeleteBucket(
-        awsClients.s3,
-        marker.assetBucket,
-        accountId,
-        'Asset bucket',
-        logger,
-        region
+      const storage = marker;
+      await withDeletionWindow(
+        {
+          backend: stateBackend,
+          region,
+          // --force skipped the scan, so there is no listing to compare against.
+          scanListing: options.force ? undefined : (scanListing.before ?? []),
+          rerun: cdkdRemedy('cdkd bootstrap', '--destroy'),
+          logger,
+        },
+        async (window) => {
+          await emptyAndDeleteBucket(
+            boundedClient(awsClients.s3),
+            storage.assetBucket,
+            accountId,
+            'Asset bucket',
+            logger,
+            region,
+            window.heartbeat
+          );
+          await window.heartbeat();
+          await deleteContainerRepo(storage.containerRepo, region, options.profile, logger, true);
+          // The bucket is versioned: purge old marker versions, even when the delete partly fails.
+          try {
+            await stateBackend.deleteRawObjects([resolvedMarkerKey]);
+          } finally {
+            await stateBackend.purgeNoncurrentVersions([resolvedMarkerKey], {
+              objectDescription:
+                "the bootstrap marker, which names this region's asset bucket and container-asset ECR repository",
+            });
+          }
+        }
       );
-      await deleteContainerRepo(marker.containerRepo, region, options.profile, logger);
-      // The bucket is versioned: purge old marker versions, even when the delete partly fails.
-      try {
-        await stateBackend.deleteRawObjects([resolvedMarkerKey]);
-      } finally {
-        await stateBackend.purgeNoncurrentVersions([resolvedMarkerKey], {
-          objectDescription:
-            "the bootstrap marker, which names this region's asset bucket and container-asset ECR repository",
-        });
-      }
       logger.info(`✓ Deleted bootstrap marker (${resolvedMarkerKey})`);
 
       // Warn, never delete: an unread sibling marker may be the only record of differently named

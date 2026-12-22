@@ -90,6 +90,7 @@ one feature each:
 | `_index/{region}/exports.json` | Exported values of every stack in the region | Rewritten by each deploy |
 | `_refactor/pending.json` | The moves a [`cdkd refactor`](cli-refactor.md#if-a-refactor-is-interrupted) started between stacks and has not finished | Deleted when the last listed move finishes |
 | `cdkd-bootstrap/{region}.json` | The region's asset bucket and ECR repository names | `cdkd bootstrap --destroy` |
+| `_cdkd-gc/{region}.json` | Whether a [`cdkd gc`](cli-gc.md#deploys-that-use-the-storage) or asset storage teardown is deleting from the region's storage, and when it last renewed that | Kept, rewritten by each run; its earlier versions are purged |
 | `custom-resource-responses/{requestId}.json` | One custom resource handler's response | Deleted after the call, or by a [lifecycle rule](cli-bootstrap.md#re-running-bootstrap) within days |
 | `cdkd-migrate-tmp/` | A template too large to send inline to CloudFormation | Deleted by the command that uploaded it |
 

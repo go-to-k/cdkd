@@ -3,28 +3,15 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 
 /**
- * go-to-k/cdkd#8829: resolve `cdkd bootstrap --state-kms-key-id <key>` to the key
- * ARN the state bucket records, refusing before any bucket write.
- *
- * S3 accepts any string as `KMSMasterKeyID` and only fails at the first
- * `PutObject`, so a key that does not exist, is disabled, is asymmetric or
- * lives in another region would leave a bucket no deploy can write. The key
- * must be an enabled, customer managed, symmetric `ENCRYPT_DECRYPT` key in the
- * bucket's region. Another service's AWS managed key (`alias/aws/ebs`) cannot
- * encrypt S3 objects, and S3's own (`alias/aws/s3`) gives no `kms:Decrypt`
- * control apart from the bucket's, the point of the flag (#8829).
- * An alias resolves to its key's ARN, so a later re-point of the alias does
- * not move the state's key under it.
+ * S3 accepts any KMS key string and fails only at PutObject; resolve aliases to the key ARN so
+ * re-pointing has no effect.
  */
 export async function resolveStateKmsKey(args: {
   kms: Pick<KMSClient, 'send'>;
   key: string;
-  /** The state bucket's region (where S3 looks for the key). */
   bucketRegion: string;
 }): Promise<string> {
   const { kms, key, bucketRegion } = args;
-  // A key or alias ARN names its region: a wrong one is refused by name here,
-  // where DescribeKey would only answer NotFound.
   if (key.startsWith('arn:')) {
     const named = key.split(':')[3];
     if (named !== undefined && named !== '' && named !== bucketRegion) {

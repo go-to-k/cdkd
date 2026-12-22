@@ -2361,6 +2361,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -2679,6 +2680,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -2874,6 +2878,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -3174,6 +3179,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -3421,6 +3429,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -3727,6 +3736,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -3918,6 +3930,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -4226,6 +4239,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l2"
         ],
         "rds-dbcluster-pitr-restore": [
@@ -4865,6 +4881,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -5259,6 +5276,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -5488,6 +5508,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -5786,6 +5807,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -6008,6 +6032,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -6451,6 +6476,9 @@
         "rds-cluster-az-removal": [
           "l2"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l2"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l2"
         ],
@@ -6704,6 +6732,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -7021,6 +7050,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l2"
         ],
         "rds-dbcluster-pitr-restore": [
@@ -9242,6 +9274,7 @@
           "l2"
         ],
         "gc-custom-asset-names": [
+          "l2",
           "literal"
         ],
         "generated-name-lifecycle": [
@@ -11631,6 +11664,7 @@
         "local-aws-emulator",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-snapshot-restore",
         "rds-express-cluster",
@@ -11669,6 +11703,9 @@
           "l1",
           "literal"
         ],
+        "rds-cluster-endpoint-member-removal": [
+          "l1"
+        ],
         "rds-dbcluster-pitr-restore": [
           "l1"
         ],
@@ -11702,6 +11739,7 @@
         "local-aws-emulator",
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
         "rds-dbinstance-backup-replication",
@@ -11745,6 +11783,9 @@
         "rds-aurora": [
           "l1",
           "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
+          "l1"
         ],
         "rds-dbinstance-additional-storage-volumes": [
           "l1",
@@ -11831,6 +11872,7 @@
         "no-wait-getatt-rds-endpoint",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbcluster-pitr-restore",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
@@ -11873,6 +11915,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l1"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l1"
         ],
         "rds-dbcluster-pitr-restore": [
@@ -15213,6 +15258,7 @@
     "AWS::ElasticLoadBalancing::LoadBalancer",
     "AWS::ElasticLoadBalancingV2::ListenerRule",
     "AWS::ElasticLoadBalancingV2::TrustStore",
+    "AWS::Elasticsearch::Domain",
     "AWS::Events::ApiDestination",
     "AWS::Events::Connection",
     "AWS::Events::EventBusPolicy",
@@ -15274,6 +15320,7 @@
     "AWS::OpenSearchServerless::Collection",
     "AWS::OpenSearchServerless::Index",
     "AWS::OpenSearchServerless::SecurityPolicy",
+    "AWS::RDS::DBClusterEndpoint",
     "AWS::RDS::DBClusterParameterGroup",
     "AWS::RDS::DBParameterGroup",
     "AWS::RDS::GlobalCluster",

@@ -36,6 +36,12 @@ const { mockS3Send, mockStsSend, mockEcrSend, stateBackendMocks, loggerMocks } =
   })
 );
 
+vi.mock('../../../src/state/gc-marker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/state/gc-marker.js')>()),
+  readGcMarker: vi.fn(async () => null),
+  writeGcMarker: vi.fn(async () => ({ etag: '"gc-marker"' })),
+}));
+
 vi.mock('../../../src/utils/bucket-region-client.js', () => ({
   rebuildClientForBucketRegion: vi.fn(async () => null),
 }));
@@ -82,6 +88,13 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     ...stateBackendMocks,
     destroyClient: vi.fn(),
+    listRawObjects: async (prefix: string) =>
+      (((await stateBackendMocks.listRawKeys(prefix)) ?? []) as string[]).map((key) => ({
+        key,
+        lastModified: new Date(0),
+        size: 1,
+        etag: '"e"',
+      })),
   })),
 }));
 

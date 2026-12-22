@@ -77,12 +77,6 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 
 
-/**
- * go-to-k/cdkd#8452: `cdkd drift --revert` hands an `AWS::EC2::Instance`'s
- * `update()` the record template's `BlockDeviceMappings` and `LaunchTemplate`,
- * against which its DeleteOnTermination gate projects the read as the drift
- * comparison did; no other type gets them.
- */
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 
 const INSTANCE = 'AWS::EC2::Instance';
@@ -94,7 +88,6 @@ function record(resourceType: string): ResourceState {
     physicalId: 'i-1',
     resourceType,
     properties: { ImageId: 'ami-1', BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT, UserData: 'secret-ish' },
-    // A sparse observed capture: the flag only.
     observedProperties: {
       ImageId: 'ami-1',
       BlockDeviceMappings: [{ DeviceName: '/dev/xvda', Ebs: { DeleteOnTermination: true } }],
@@ -133,7 +126,6 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
 
   it.each([
     [INSTANCE, { BlockDeviceMappings: TEMPLATE_BDM, LaunchTemplate: LT }, 'ami-1'],
-    // go-to-k/cdkd#8845: the whole template, whose declared members are never cleared.
     ['AWS::KinesisFirehose::DeliveryStream', record('').properties, undefined],
     ['AWS::EC2::Volume', undefined, undefined],
   ])('%s', async (resourceType, expected, expectedImage) => {
@@ -167,7 +159,6 @@ describe('cdkd drift --revert threads the instance template to update() (go-to-k
       revertRecordedImageId?: unknown;
     };
     expect(context.revertTemplateProperties).toEqual(expected);
-    // go-to-k/cdkd#8463: the recorded image, for the arming identity check.
     expect(context.revertRecordedImageId).toBe(expectedImage);
   });
 });

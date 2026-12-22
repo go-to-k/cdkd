@@ -30,40 +30,41 @@
      src/types/state/superseded-journal-segments.ts
 
    Code map (main @ 664c27275, #7524's fix merged):
-     DeployStart   deploy-flow/journal-at-start.ts:100  read the journal (see J1)
-                   :104 records the segments read (journalSegmentsAtStart)
-     LedgerPut     state/create-token-ledger.ts:1-4          `sent` recorded BEFORE the create
+     DeployStart   deploy-flow/journal-at-start.ts#settleJournalAtStart  read the journal (see J1)
+                   and record the segments read (journalSegmentsAtStart)
+     LedgerPut     state/create-token-ledger.ts              `sent` recorded BEFORE the create
                    (only LEDGER_TOKEN_RESOURCE_TYPES / generated-name intents,
-                    create-token-ledger.ts:483, generated-name-guard.ts:240) -> constant WriteAhead
+                    providers/create-token-ledger.ts#LEDGER_TOKEN_RESOURCE_TYPES,
+                    generated-name-guard.ts#recordPlannedIntents) -> constant WriteAhead
      Create/Update execute/provision-node.ts (provider call; record into newResources)
-     SaveState     execute.ts:244-264  per-resource save, async, best-effort
-     Fail          execute.ts:497      a provider op fails
-     FailSave      execute.ts:525-562  pre-rollback save of newResources
-     FailJournal   execute/rollback-after-failure.ts:124-131 (--no-rollback) appends a segment
-                   (s3-state-backend/rollback-journal.ts:68-86)
-     FinalSave     deploy-flow.ts:582  success save; deploy-flow.ts:577 stamps the segments read
+     SaveState     execute.ts#saveStateAfterResource  per-resource save, async, best-effort
+     Fail          execute.ts#executeDeploymentBody      a provider op fails
+     FailSave      execute.ts#executeDeploymentBody  pre-rollback save of newResources
+     FailJournal   execute/rollback-after-failure.ts#rollbackFailedDeploy (--no-rollback) appends a segment
+                   (s3-state-backend/rollback-journal.ts#appendRollbackJournalSegment)
+     FinalSave     deploy-flow.ts#doDeployWithPrefetch  success save, which stamps the segments read
                    at start as supersededJournalSegments (constant StampSuperseded)
-     Settle        deploy-flow/success-settle.ts:106 -> rollback/settle.ts:147
-                   deleteRollbackJournalBestEffort -> rollback-journal.ts:455
-                   + forgetRecordedCreateTokens (success-settle.ts:57)
-     SettleDelFail rollback/settle.ts:214-231: DeleteObject failed -> markRollbackJournalSuperseded
-                   (ids only read by prior-attempt-scope.ts:88 and plan/failed-ops.ts:298,
+     Settle        deploy-flow/success-settle.ts#settleSuccessfulDeploy -> rollback/settle.ts#settleJournalAfterSuccess
+                   deleteRollbackJournalBestEffort -> rollback-journal.ts#deleteRollbackJournal
+                   + forgetRecordedCreateTokens (success-settle.ts#settleSuccessfulDeploy)
+     SettleDelFail rollback/settle.ts#deleteRollbackJournalBestEffort: DeleteObject failed -> markRollbackJournalSuperseded
+                   (ids only read by prior-attempt-scope.ts#unsupersededFailedOps and plan/failed-ops.ts#demoteSupersededOrphans,
                     NOT by completed-op replay)                 -> constant DeleteMayFail
-     RbStart       cli/commands/rollback/replay.ts:181 load journal; :291 set aside a
-                   superseded segment's completed ops; :506 newest-first loop
-     RbAct         rollback-executor/plan/classify.ts:287-293 (CREATE: delete iff state record
-                   has the op's physical id), :349-358 (in-place UPDATE: revert iff same id)
-     RbSave        replay.ts:455-477 per-op state save
-     RbPop         replay.ts:676 -> deferred-readers.ts:209 popCarryingMoves -> rollback-journal.ts:271 popRollbackJournalSegment;
-                   the last pop of a first deploy's journal: replay.ts:696 -> ledger-hold.ts:60 deleteState
-                   (ledger first, state-record.ts:623), guarded by constant LedgerGuard (#7704)
+     RbStart       cli/commands/rollback/replay.ts#runRollbackReplay load journal; set aside a
+                   superseded segment's completed ops; newest-first loop
+     RbAct         rollback-executor/plan/classify.ts#classifyRollbackOp (CREATE: delete iff state record
+                   has the op's physical id), (in-place UPDATE: revert iff same id)
+     RbSave        replay.ts#saveState per-op state save
+     RbPop         replay.ts#runRollbackReplay -> deferred-readers.ts#popCarryingMoves -> rollback-journal.ts#popRollbackJournalSegment;
+                   the last pop of a first deploy's journal: replay.ts#runRollbackReplay -> ledger-hold.ts#removeFullyRolledBackRecord
+                   (ledger first, state-record.ts#deleteState), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
      Ds*           `cdkd destroy` (#7710), only under NextD (configs P5 / P5-prefix):
                    DsDel deletes a resource the record or the journal names (with its
                    incremental save); DsToken finds a create only the ledger names by its
-                   token and deletes it (ledger-only-creates.ts:278, :306), guarded by
+                   token and deletes it (ledger-only-creates.ts#settle), guarded by
                    DestroyGuard; DsDeleteState is deleteState (ledger first,
-                   state-record.ts:623) once ledger-only-creates.ts:172 settled every such
+                   state-record.ts#deleteState) once ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord settled every such
                    create; DsKeep ends a destroy that keeps the record.
 
    Abstractions: a token change -- a replacement re-created under a new create token
@@ -82,13 +83,13 @@
    against this list):
      J1 The journal read at start never fails. In the implementation a failed
         read disallows unreviewed held-key creates (#8310). Otherwise
-        journal-at-start.ts:104 records nothing and the success keeps the old
+        journal-at-start.ts#settleJournalAtStart records nothing and the success keeps the old
         stamp, so a kill before the journal delete leaves an UNSTAMPED stale
         segment that `cdkd rollback` replays: #7529's own "known residual"
         (two independent failures on one run).
-     J2 Nested stacks: a child's success never stamps (journal-at-start.ts:104).
+     J2 Nested stacks: a child's success never stamps (journal-at-start.ts#settleJournalAtStart).
      J3 A no-change success, which stamps through its refresh save only when a
-        journal holds an unnamed segment (deploy-flow/no-change.ts:463): every
+        journal holds an unnamed segment (deploy-flow/no-change.ts#deployWithoutChanges): every
         modelled deploy changes at least one resource. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -148,12 +149,12 @@ DeployStart ==
   /\ \E P \in SUBSET Res : P /= {} /\ {r \in Res : st[r] = 0} \subseteq P /\ todo' = P
   /\ ep' = ep + 1 /\ deploysLeft' = deploysLeft - 1
   /\ mem' = st /\ done' = {} /\ unsaved' = FALSE /\ pc' = "run"
-  /\ atStart' = {jr[k].ep : k \in 1..Len(jr)}   \* journal-at-start.ts:104
+  /\ atStart' = {jr[k].ep : k \in 1..Len(jr)}   \* journal-at-start.ts#settleJournalAtStart
   /\ isInit' = ~rec
   /\ UNCHANGED <<dsNamed, rec, rbLetGo, aws, props, pidRes, st, jr, ledger, nextPid, crashesLeft, rbLeft,
                  rbSeg, rbOps, rbPend, Ghost, sup>>
 
-LedgerPut(r) ==   \* write-ahead intent, state/create-token-ledger.ts:1-4
+LedgerPut(r) ==   \* write-ahead intent, state/create-token-ledger.ts
   /\ pc = "run" /\ WriteAhead /\ r \in todo /\ mem[r] = 0 /\ r \notin ledger
   /\ ledger' = ledger \cup {r}
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, pc, ep, todo, mem, done, unsaved,
@@ -190,7 +191,7 @@ Update(r) ==
                  crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
 \* The per-resource save snapshots the records when it STARTS and lands later
-\* (execute.ts:244-264 `saveChain`, not awaited by the ops): it writes the
+\* (execute.ts#saveChain, not awaited by the ops): it writes the
 \* records of the ops completed up to its snapshot (op `n` = k, in completion
 \* order: at least one op since the last save landed), so an op completed
 \* after the snapshot waits for the next save.  Found by trace validation
@@ -208,25 +209,25 @@ SaveState ==
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-Fail ==           \* execute.ts:497
+Fail ==           \* execute.ts#executeDeploymentBody
   /\ pc = "run" /\ todo /= {}
   /\ pc' = "failSave"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailSave ==       \* execute.ts:525-562
+FailSave ==       \* execute.ts#executeDeploymentBody
   /\ pc = "failSave"
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "failJournal" /\ rec' = TRUE
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, jr, ledger, ep, todo, mem, done, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FailJournal ==    \* rollback-after-failure.ts:127 -> rollback-journal.ts:68
+FailJournal ==    \* rollback-after-failure.ts#rollbackFailedDeploy -> rollback-journal.ts#appendRollbackJournalSegment
   /\ pc = "failJournal"
   /\ jr' = Append(jr, [ep |-> ep, ops |-> done, initial |-> isInit]) /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ledger, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-FinalSave ==      \* deploy-flow.ts:582; stamp: deploy-flow.ts:577
+FinalSave ==      \* deploy-flow.ts#doDeployWithPrefetch, the stamp too
   /\ pc = "run" /\ todo = {}
   /\ st' = mem /\ unsaved' = FALSE /\ pc' = "settle" /\ lastSuccess' = ep
   /\ sup' = IF StampSuperseded THEN atStart ELSE sup
@@ -235,13 +236,13 @@ FinalSave ==      \* deploy-flow.ts:582; stamp: deploy-flow.ts:577
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend,
                  staleAct, popped, dupPop, atStart>>
 
-Settle ==         \* success-settle.ts:57 forgets only recorded ids; :74 -> settle.ts:147
+Settle ==         \* success-settle.ts#settleSuccessfulDeploy forgets only recorded ids, then settle.ts#settleJournalAfterSuccess
   /\ pc = "settle"
   /\ jr' = <<>> /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-SettleDelFail ==  \* settle.ts:214-231: journal survives; supersede ids not read by replay
+SettleDelFail ==  \* settle.ts#deleteRollbackJournalBestEffort: journal survives; supersede ids not read by replay
   /\ pc = "settle" /\ DeleteMayFail
   /\ ledger' = {r \in ledger : mem[r] = 0} /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, aws, props, pidRes, st, jr, ep, todo, mem, done, unsaved, nextPid,
@@ -249,17 +250,17 @@ SettleDelFail ==  \* settle.ts:214-231: journal survives; supersede ids not read
 
 \* ---------------- cdkd rollback ----------------
 \* A segment the record names as superseded keeps none of its completed ops
-\* (cli/commands/rollback/superseded-segments.ts:13, replay.ts:292).
+\* (cli/commands/rollback/superseded-segments.ts#setAsideSuperseded, replay.ts#runRollbackReplay).
 LoadOps(seg) == IF StampSuperseded /\ seg.ep \in sup THEN {} ELSE seg.ops
 
-RbStart ==        \* replay.ts:181, 505
+RbStart ==        \* replay.ts#runRollbackReplay
   /\ pc = "idle" /\ rbLeft > 0 /\ jr /= <<>>
   /\ rbLeft' = rbLeft - 1 /\ pc' = "rb"
   /\ rbSeg' = jr[Len(jr)].ep /\ rbOps' = LoadOps(jr[Len(jr)]) /\ rbPend' = NoOp
   /\ UNCHANGED <<dsNamed, rbLetGo, rec, isInit, aws, props, pidRes, st, jr, ledger, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, Ghost, sup, atStart>>
 
-RbAct(op) ==      \* classify.ts:287-293 (CREATE), :349-358 (in-place UPDATE)
+RbAct(op) ==      \* classify.ts#classifyRollbackOp (CREATE), (in-place UPDATE)
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ op \in rbOps
   /\ IF st[op.r] = op.pid
      THEN /\ IF op.kind = "C" THEN aws' = aws \ {op.pid} ELSE aws' = aws
@@ -272,7 +273,7 @@ RbAct(op) ==      \* classify.ts:287-293 (CREATE), :349-358 (in-place UPDATE)
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, lastSuccess, popped, dupPop, sup, atStart>>
 
-RbSave ==         \* replay.ts:455-477
+RbSave ==         \* replay.ts#saveState
   /\ pc = "rb" /\ rbPend /= NoOp
   /\ IF rbPend.kind = "C" THEN st' = [st EXCEPT ![rbPend.r] = 0] ELSE st' = st
   /\ rbOps' = rbOps \ {rbPend} /\ rbPend' = NoOp
@@ -281,7 +282,7 @@ RbSave ==         \* replay.ts:455-477
   /\ UNCHANGED <<dsNamed, rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journal.ts:271
+RbPop ==          \* replay.ts#runRollbackReplay -> deferred-readers.ts#popCarryingMoves -> rollback-journal.ts#popRollbackJournalSegment
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)
@@ -289,9 +290,9 @@ RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journa
   /\ jr' = SubSeq(jr, 1, Len(jr) - 1)
   /\ IF Len(jr) = 1
      THEN /\ pc' = "idle" /\ rbSeg' = 0 /\ rbOps' = {}
-          \* replay.ts:696 -> ledger-hold.ts:60: the last segment was a first deploy's and no record
+          \* replay.ts#runRollbackReplay -> ledger-hold.ts#removeFullyRolledBackRecord: the last segment was a first deploy's and no record
           \* is left -> deleteState, which deletes the ledger first
-          \* (state-record.ts:623); with LedgerGuard, not while the ledger names a
+          \* (state-record.ts#deleteState); with LedgerGuard, not while the ledger names a
           \* create at all (the replay let go of every one it took back). One step: the record and ledger
           \* deletes are the replay's last writes.
           /\ IF /\ jr[1].initial
@@ -304,8 +305,8 @@ RbPop ==          \* replay.ts:676 -> deferred-readers.ts:209 -> rollback-journa
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, st, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbPend, lastSuccess, staleAct, atStart>>
 
-RbLetGo ==        \* replay.ts:447 -> ledger-hold.ts:19 letGoTakenBackCreates -> CreateTokenLedger.letGo
-                  \* (providers/create-token-ledger.ts:198); a failed let-go is retried
+RbLetGo ==        \* replay.ts#letGoRolledBackCreates -> ledger-hold.ts#letGoTakenBackCreates -> CreateTokenLedger.letGo
+                  \* (providers/create-token-ledger.ts#letGo); a failed let-go is retried
                   \* after the next save in the code, while here the next RbAct waits:
                   \* a left entry only keeps the record, so the model is the stricter
   /\ pc = "rb" /\ rbLetGo /= {}
@@ -340,16 +341,16 @@ DsDel(p) ==
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsToken(r) ==     \* ledger-only-creates.ts:278 find by token, :306 delete
+DsToken(r) ==     \* ledger-only-creates.ts#settle find by token, delete
   /\ pc = "ds" /\ DestroyGuard /\ LedgerOnly(r) /= {}
   /\ aws' = aws \ LedgerOnly(r)
   /\ UNCHANGED <<dsNamed, rec, isInit, rbLetGo, props, pidRes, st, jr, ledger, pc, ep, todo, mem, done, unsaved,
                  nextPid, deploysLeft, crashesLeft, rbLeft, rbSeg, rbOps, rbPend, Ghost, sup, atStart>>
 
-DsDeleteState ==  \* state-record.ts:623, the ledger first; one step with the record and journal
+DsDeleteState ==  \* state-record.ts#deleteState, the ledger first; one step with the record and journal
   /\ pc = "ds"
   /\ \A p \in aws : ~RecOrJournal(p)
-  /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts:172
+  /\ DestroyGuard => \A r \in Res : LedgerOnly(r) = {}   \* ledger-only-creates.ts#ledgerOnlyCreatesKeepRecord
   /\ rec' = FALSE /\ ledger' = {} /\ jr' = <<>> /\ sup' = {} /\ st' = [r \in Res |-> 0]
   /\ pc' = "idle"
   /\ UNCHANGED <<dsNamed, isInit, rbLetGo, aws, props, pidRes, ep, todo, mem, done, unsaved,

@@ -8,9 +8,6 @@ import {
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#8832: the rollback refusal for a reader whose revert cannot give
-// back a credential the same rollback discards.
-
 const key = (id: string): ResourceState => ({
   physicalId: id,
   resourceType: 'AWS::IAM::AccessKey',
