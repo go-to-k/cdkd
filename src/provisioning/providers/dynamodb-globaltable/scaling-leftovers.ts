@@ -186,6 +186,17 @@ export function owedAtDelete(
   return { regions, localTargets: [...localTargets.values()] };
 }
 
+/** The deploy region's index targets the template scales: AWS lists no index deleted by hand. */
+export function declaredIndexTargets(
+  properties: Record<string, unknown> | undefined,
+  currentRegion: string
+): Omit<RegionalTarget, 'region'>[] {
+  return collectAutoScalingTargets(properties ?? {}, currentRegion).filter(
+    ({ region, indexName }) =>
+      region === currentRegion && indexName !== undefined && isUsableAttemptedName(indexName)
+  );
+}
+
 /** Removes the targets an earlier update could not, unless the template now declares them. */
 export async function retryLeftTargets(
   provider: DynamoDBGlobalTableProvider,

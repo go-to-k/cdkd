@@ -46,7 +46,7 @@ import {
 import { protectedDeleteMessage } from './protection-preflight.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { replicaTeardownPlan } from './delete-replicas.js';
-import { owedAtDelete } from './scaling-leftovers.js';
+import { declaredIndexTargets, owedAtDelete } from './scaling-leftovers.js';
 import { joinedItems } from '../../../state/unsettled-properties.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 import type { DynamoDBGlobalTableProvider } from '../dynamodb-globaltable-provider.js';
@@ -226,8 +226,14 @@ export async function deleteGlobalTableResource(
   );
   // `liveIndexes`: the indexes of a table that exists; its targets there are removed anyway.
   const removeOwedLocalTargets = async (liveIndexes?: readonly string[]): Promise<void> => {
-    for (const { dimension, indexName } of owed.localTargets) {
+    // CloudFormation leaves the declared targets of a table deleted by hand.
+    const declared = liveIndexes ? declaredIndexTargets(properties, currentRegion) : [];
+    const done = new Set<string>();
+    for (const { dimension, indexName } of [...owed.localTargets, ...declared]) {
       if (liveIndexes && (indexName === undefined || liveIndexes.includes(indexName))) continue;
+      const key = `${dimension} ${indexName}`;
+      if (done.has(key)) continue;
+      done.add(key);
       await this.applyAutoScalingDiff(
         physicalId,
         dimension,

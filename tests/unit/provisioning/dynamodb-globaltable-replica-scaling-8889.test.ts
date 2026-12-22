@@ -934,13 +934,14 @@ describe('the delete of a table whose record names targets', () => {
   const OLD_WRITE = 'us-east-1 old Write';
   const destroy = (
     items: Record<string, string[]>,
-    provider = new DynamoDBGlobalTableProvider()
+    provider = new DynamoDBGlobalTableProvider(),
+    recorded: Rec = template()
   ): Promise<unknown> =>
     provider.delete(
       'T',
       TABLE,
       GLOBAL,
-      template(),
+      recorded,
       {
         expectedRegion: EAST,
         ...owedDeleteContext({
@@ -1001,6 +1002,41 @@ describe('the delete of a table whose record names targets', () => {
     await destroy({ 'Replicas.ScalableTargets.us-east-1.Read': ['old'] });
     expect(aws.tables).toEqual({});
     expect(warned(/old|us-east-1/)).toBeGreaterThan(0);
+  });
+
+  const indexed = template(undefined, { east: scaled(3, 6) });
+  const deregistered = (): string[] =>
+    sent.filter((call) => call.startsWith('Deregister')).map((call) => call.split(' ').slice(1).join(' '));
+
+  it('an index deleted by hand loses the targets the template declares, each once', async () => {
+    const keys = ['us-east-1 gsi Read', 'us-east-1 gsi Write'];
+    for (const key of [...keys, OLD_READ]) aws.targets.set(key, '3-6');
+    await destroy({ 'Replicas.ScalableTargets.us-east-1.Read': ['gsi'] }, undefined, indexed);
+    expect([...aws.targets.keys()]).toEqual([OLD_READ]);
+    expect(deregistered().filter((key) => key.includes('gsi')).sort()).toEqual(keys);
+  });
+
+  it('with the table gone too, only the owed ones go, as in CloudFormation', async () => {
+    aws.tables = {};
+    for (const key of ['us-east-1 gsi Read', 'us-east-1 gsi Write']) aws.targets.set(key, '3-6');
+    await destroy({ 'Replicas.ScalableTargets.us-east-1.Read': ['gsi'] }, undefined, indexed);
+    expect([...aws.targets.keys()]).toEqual(['us-east-1 gsi Write']);
+  });
+
+  it('an index with a fixed capacity or a masked name, or a live one, costs no call', async () => {
+    const run = async (recorded: Rec, indexes: Regional['indexes']): Promise<number> => {
+      aws.tables = { [EAST]: { read: 7, write: 3, indexes: structuredClone(indexes) } };
+      const before = calls();
+      await destroy({}, undefined, recorded);
+      return calls() - before;
+    };
+    const base = await run(template(), {});
+    const [index] = indexed['GlobalSecondaryIndexes'] as Rec[];
+    const only = (entry: Rec): Rec => ({ ...template(), GlobalSecondaryIndexes: [entry] });
+    expect(await run(only({ ...index, [WRITE]: { WriteCapacityUnits: 3 } }), {})).toBe(base);
+    expect(await run(only({ ...index, IndexName: '***' }), {})).toBe(base);
+    expect(await run(indexed, GSI)).toBe(await run(template(), GSI));
+    expect(await run(indexed, {})).toBeGreaterThan(base);
   });
 
   it('a masked name is not used', async () => {
