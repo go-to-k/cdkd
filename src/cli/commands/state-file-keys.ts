@@ -33,8 +33,9 @@ export async function listAllStateKeys(
 }
 
 /**
- * Every object the state backend keeps under a stack, by file name: true when it names assets a
- * stack still needs. A file a later replay reads properties from (a rollback) must be true.
+ * Objects cdkd keeps under a stack's prefix, by path below it (`deployments/` covers that
+ * directory): true when it names assets a stack still needs. One a later replay reads properties
+ * from (a rollback) must be true.
  */
 export const STACK_OBJECT_ASSET_SOURCES: Readonly<Record<string, boolean>> = {
   'state.json': true,
@@ -42,6 +43,8 @@ export const STACK_OBJECT_ASSET_SOURCES: Readonly<Record<string, boolean>> = {
   'retained.json': false,
   'stack-instance.json': false,
   'create-tokens.json': false,
+  'lock.json': false,
+  'deployments/': false,
 };
 
 /** The matching file-name suffix, or undefined when the key is not an asset-reference source. */

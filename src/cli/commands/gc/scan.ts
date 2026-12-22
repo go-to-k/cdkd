@@ -101,7 +101,9 @@ export async function scanReferencedAssets(
       : marker !== null
         ? 'asset references'
         : 'wait condition handle references';
-  logger.info(safeMsg`Scanning ${stateKeys.length} state file(s) for ${purpose}...`);
+  const journals =
+    otherSourceKeys.length === 0 ? '' : ` and ${otherSourceKeys.length} rollback journal(s)`;
+  logger.info(safeMsg`Scanning ${stateKeys.length} state file(s)${journals} for ${purpose}...`);
   for (const key of stateKeys) {
     const body = await stateBackend.getRawObject(key);
     if (body === null) {

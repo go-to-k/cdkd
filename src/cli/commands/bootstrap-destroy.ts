@@ -99,19 +99,26 @@ export async function scanStateReferences(
   stateBackend: Pick<S3StateBackend, 'listRawKeys' | 'getRawObject'>,
   names: string[]
 ): Promise<string[]> {
-  const referencing: string[] = [];
+  const byStack = new Map<string, { label: string; state: boolean; other: boolean }>();
   for (const key of await stateBackend.listRawKeys('')) {
     const suffix = assetSourceSuffixOf(key);
     if (suffix === undefined) continue;
     const body = await stateBackend.getRawObject(key);
     if (body === null) continue;
-    if (names.some((name) => body.includes(name))) {
-      const stack = describeStateKey(key, suffix, DEFAULT_STATE_PREFIX);
-      const entry = suffix === STATE_FILE_SUFFIX ? stack : `${stack} (pending rollback)`;
-      if (!referencing.includes(entry)) referencing.push(entry);
-    }
+    if (!names.some((name) => body.includes(name))) continue;
+    const stackKey = key.slice(0, -suffix.length);
+    const entry = byStack.get(stackKey) ?? {
+      label: describeStateKey(key, suffix, DEFAULT_STATE_PREFIX),
+      state: false,
+      other: false,
+    };
+    if (suffix === STATE_FILE_SUFFIX) entry.state = true;
+    else entry.other = true;
+    byStack.set(stackKey, entry);
   }
-  return referencing;
+  return [...byStack.values()].map(({ label, state, other }) =>
+    !other ? label : state ? `${label} (and its pending rollback)` : `${label} (pending rollback)`
+  );
 }
 
 /**

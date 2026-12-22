@@ -116,4 +116,19 @@ describe('gc reads a pending rollback journal for asset references', () => {
     );
     expect(referencing).toEqual(['App (us-east-1) (pending rollback)']);
   });
+
+  it('bootstrap --destroy counts a stack named by both files once, and keeps prefixes apart', async () => {
+    const referencing = await scanStateReferences(
+      backend({
+        'cdkd/App/us-east-1/state.json': stateBody,
+        'cdkd/App/us-east-1/rollback-journal.json': journalBody,
+        'team/App/us-east-1/state.json': stateBody,
+      }),
+      [BUCKET]
+    );
+    expect(referencing).toEqual([
+      'App (us-east-1) (and its pending rollback)',
+      'App (us-east-1)',
+    ]);
+  });
 });
