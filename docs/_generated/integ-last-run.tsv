@@ -37,7 +37,7 @@ asset-bootstrap	2026-12-21T17:28:37Z	PASS	168	verify.sh	367184c94 eu-west-2; rc 
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-21T17:28:37Z	PASS	566	verify.sh	367184c94 eu-west-2; rc ok, orph clean
 athena-workgroup-recursive-delete	2026-12-01T13:29:05Z	PASS	111	verify.sh	rc ok, orph clean
-athena-workgroup-update	2026-12-22T23:49:53Z	PASS	175	verify.sh	PR 8948 at 53a2866e5: rc ok, orph clean, hand-made resources removed
+athena-workgroup-update	2026-12-17T02:15:56Z	PASS	186	verify.sh	rc ok, orph clean, #8485 phase 4b
 aws-custom-resource	2026-12-03T15:38:23Z	PASS	126	verify.sh	PR #7650 sha 0a5090851 (#7627 b4); rc=0, orph clean
 backup	2026-12-17T05:34:19Z	PASS	155	verify.sh	rc ok, orph clean; #8485 1g LockDate arm; at 2ad2845
 basic	2026-12-11T14:52:55Z	PASS	30	standard	rc ok, orph clean; #8061 SSM::Document SDK provider
@@ -626,7 +626,7 @@ s3-replication-and-filter	2026-12-08T17:45:54Z	PASS	135	verify.sh	rc ok, orph cl
 s3-retry-own-bucket	2026-11-29T12:54:51Z	PASS	78	verify.sh	rc ok, orph clean; #7208 full sweep
 s3-subconfig-removal	2026-12-03T15:02:26Z	PASS	350	verify.sh	rc ok, orph clean (#7649 bucket preflight)
 s3-tables	2026-12-18T13:03:26Z	PASS	378	verify.sh	rc ok, orph clean; #8601 replication Metrics
-s3-vectors	2026-12-22T23:49:53Z	PASS	256	verify.sh	PR 8948 at 53a2866e5: rc ok, orph clean, hand-made resources removed
+s3-vectors	2026-12-22T20:34:56Z	PASS	245	verify.sh	rc ok, orph clean; #8939 at 01bb122f5; own bucket
 sagemaker-domain-vpc	2026-12-21T10:11:09Z	PASS	666	verify.sh	rc ok, orph clean; 2d removal + destroy order SubnetDomain before StackSubnet (#8040 batch 13)
 schedule-group-rename-rollback	2026-12-15T16:19:30Z	PASS	225	verify.sh	rc ok, orph clean, us-east-1
 scheduled-task	2026-11-29T13:01:35Z	PASS	37	standard	rc ok, orph clean; #7208 full sweep
