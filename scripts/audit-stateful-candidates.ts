@@ -998,6 +998,17 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
       'subnet associations are separate template resources.',
   ],
   [
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    '(a) The policy carries only its gateway, `MiddleboxAttachmentIds` and tags. Its delete takes its ' +
+      'entries too, but each is an `AWS::EC2::TransitGatewayMeteringPolicyEntry` template resource, so a ' +
+      'recreate restores them; as for the routes of `AWS::EC2::RouteTable`, an entry added outside the ' +
+      'template is lost, and is configuration, not data. Metered usage is billing data, held elsewhere.',
+  ],
+  [
+    'AWS::EC2::TransitGatewayMeteringPolicyEntry',
+    '(a) PolicyRuleNumber, MeteredAccount and the match criteria declare one metering rule.',
+  ],
+  [
     'AWS::EC2::TransitGatewayPolicyTable',
     '(a) The table carries only tags — the policy entries are ' +
       '`AWS::EC2::TransitGatewayPolicyTableEntry` resources in the template.',
@@ -1672,7 +1683,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1338;
+export const MAX_UNREVIEWED_BASELINE = 1336;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 
