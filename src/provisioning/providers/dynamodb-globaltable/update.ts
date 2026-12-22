@@ -559,7 +559,10 @@ export async function updateInScope(
         : switched || unsettled('BillingMode')
           ? 'switched'
           : // The previous side of a retry reads the deploy region only.
-            unsettled('WriteProvisionedThroughputSettings') || unsettled('GlobalSecondaryIndexes')
+            // A drift revert is not told what a deploy left unsettled.
+            unsettled('WriteProvisionedThroughputSettings') ||
+              unsettled('GlobalSecondaryIndexes') ||
+              context?.desiredFromAwsReadback === true
             ? 'resend'
             : 'changed';
     const leftUnsettled =
@@ -569,6 +572,10 @@ export async function updateInScope(
             properties,
             previousProperties,
             currentRegion,
+            liveRegions: new Set([
+              ...(p0.describeResp.Table?.Replicas ?? []).map((replica) => replica.RegionName),
+              ...p2.addedReplicaRegions,
+            ]),
             maskSecrets,
           })
         : [];

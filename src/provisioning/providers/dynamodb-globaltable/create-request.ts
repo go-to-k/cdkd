@@ -85,7 +85,8 @@ export async function createRequestPlan(
   const billingMode = billingModeUnread
     ? modeOfUnreadRecord(properties, currentRegion)
     : preflight.billingMode;
-  if (billingModeUnread) {
+  // A malformed mode was already announced with the preflight's choice.
+  if (billingModeUnread && (!billingModeSubstituted || billingMode !== preflight.billingMode)) {
     warn(
       `AWS::DynamoDB::GlobalTable ${logicalId}: the state record declares no usable BillingMode ` +
         `and holds no reading of the table's mode, so this replay creates the table ` +

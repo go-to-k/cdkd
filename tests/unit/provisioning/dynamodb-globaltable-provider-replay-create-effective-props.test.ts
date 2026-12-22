@@ -638,7 +638,7 @@ describe('DynamoDBGlobalTableProvider replay-CREATE effectiveProperties (issues 
 
     expect(result.effectiveProperties).toBeUndefined();
     expect(childLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('declares no BillingMode')
+      expect.stringContaining('declares no usable BillingMode')
     );
   });
 

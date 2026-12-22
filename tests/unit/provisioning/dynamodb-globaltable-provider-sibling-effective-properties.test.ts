@@ -123,7 +123,7 @@ describe('DynamoDBGlobalTableProvider sibling effectiveProperties arms (issue #1
     expect(createInput()['BillingMode']).toBe('PAY_PER_REQUEST');
     expect(result.effectiveProperties?.['BillingMode']).toBe('PAY_PER_REQUEST');
     expect(childLogger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('declares no BillingMode')
+      expect.stringContaining('declares no usable BillingMode')
     );
     expect(result.effectiveProperties).toEqual({ ...desired, BillingMode: 'PAY_PER_REQUEST' });
     expect(childLogger.warn).toHaveBeenCalledWith(
@@ -190,7 +190,7 @@ describe('DynamoDBGlobalTableProvider sibling effectiveProperties arms (issue #1
 
     await provider.create('MyTable', RESOURCE_TYPE, absent, { replayingState: true });
     expect(childLogger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('declares no BillingMode')
+      expect.stringContaining('declares no usable BillingMode')
     );
 
     childLogger.warn.mockReset();
@@ -202,7 +202,7 @@ describe('DynamoDBGlobalTableProvider sibling effectiveProperties arms (issue #1
       ],
     });
     expect(childLogger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining('declares no BillingMode')
+      expect.stringContaining('declares no usable BillingMode')
     );
   });
 

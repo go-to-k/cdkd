@@ -38,6 +38,7 @@ export function withoutReplicaReads(properties: Record<string, unknown>): Record
  * - `changed` / `resend`: the changed (or all) write bounds, in the regions the update's own steps
  *   leave out.
  * - `on-demand`: no target may stay in those regions.
+ * A removed index keeps none in any mode.
  */
 export type RegionalTargetMode = 'switched' | 'changed' | 'resend' | 'on-demand';
 
@@ -50,6 +51,8 @@ export async function settleRegionalTargets(
     properties: Record<string, unknown>;
     previousProperties: Record<string, unknown>;
     currentRegion: string;
+    /** Where AWS says a replica is: elsewhere the name may be an unrelated table's. */
+    liveRegions: ReadonlySet<unknown>;
     maskSecrets: SecretMasker;
   }
 ): Promise<string[]> {
@@ -103,13 +106,20 @@ export async function settleRegionalTargets(
       indexName,
     })),
   ];
-  const elsewhere = regionsOf(properties).filter((region) => region !== currentRegion);
+  const kept = new Set(records(properties['GlobalSecondaryIndexes']).map((i) => i['IndexName']));
+  const removedWrites = every('Write').filter(
+    ({ indexName }) => indexName !== undefined && !kept.has(indexName)
+  );
+  const elsewhere = regionsOf(properties).filter(
+    (region) => region !== currentRegion && args.liveRegions.has(region)
+  );
   for (const region of mode === 'switched' ? [currentRegion, ...elsewhere] : elsewhere) {
     if (mode === 'on-demand') {
       for (const target of [...every('Read'), ...every('Write')])
         await put(region, target, undefined);
       continue;
     }
+    for (const target of removedWrites) await put(region, target, undefined);
     for (const target of writes) await put(region, target, target.settings);
     if (mode !== 'switched') continue;
     for (const read of every('Read')) {

@@ -797,10 +797,11 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
     ])('targets on a PROVISIONED table after %s', async (_l, desired, unsettled, expected) => {
       liveReplicated('PROVISIONED');
       const mode = { BillingMode: 'PROVISIONED' };
-      await update({ ...desired, ...mode }, { ...replicated(6, 6), ...mode }, {
+      const result = await update({ ...desired, ...mode }, { ...replicated(6, 6), ...mode }, {
         ...(unsettled.length > 0 && { unsettledProperties: new Set(unsettled) }),
       });
       expect(targetCalls()).toEqual(expected);
+      expect(result.leftUnsettled).toBeUndefined();
     });
 
     it.each<[string, string, UpdateContext]>([
@@ -885,6 +886,74 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       expect(warned(new RegExp(TABLE))).toBe(false);
     });
 
+    it('a removed index leaves no write target in another region', async () => {
+      liveReplicated('PROVISIONED');
+      const mode = { BillingMode: 'PROVISIONED' };
+      const had: Rec = { ...replicated(6, 6), ...mode };
+      const desired: Rec = {
+        ...without(had, 'GlobalSecondaryIndexes'),
+        Replicas: (had['Replicas'] as Rec[]).map((entry) => without(entry, 'GlobalSecondaryIndexes')),
+      };
+      await update(desired, had);
+      expect(targetCalls().filter((call) => call.includes('us-west-2'))).toEqual([
+        'drop us-west-2 index:Write gsi',
+      ]);
+    });
+
+    it.each(['PAY_PER_REQUEST', 'PROVISIONED'])(
+      'a switch to %s touches no region where the table has no replica now',
+      async (to) => {
+        const from = to === 'PROVISIONED' ? 'PAY_PER_REQUEST' : 'PROVISIONED';
+        liveReplicated(from);
+        live['Replicas'] = [{ RegionName: 'eu-west-1', ReplicaStatus: 'ACTIVE' }];
+        await update(replicated(6, 6, { BillingMode: to }), replicated(6, 6, { BillingMode: from }));
+        expect(targetCalls().filter((call) => call.includes('us-west-2'))).toEqual([]);
+      }
+    );
+
+    it('a switch settles a region the same deploy adds', async () => {
+      liveReplicated('PAY_PER_REQUEST');
+      const send = mockSend.getMockImplementation()!;
+      mockSend.mockImplementation(async (command: unknown) => {
+        const region =
+          command instanceof UpdateTableCommand
+            ? command.input.ReplicaUpdates?.[0]?.Create?.RegionName
+            : undefined;
+        if (region !== undefined) {
+          live = {
+            ...live,
+            Replicas: [
+              ...(live['Replicas'] as Rec[]),
+              { RegionName: region, ReplicaStatus: 'ACTIVE' },
+            ],
+          };
+        }
+        return send(command);
+      });
+      const had = replicated(6, 6);
+      const added = { ...(had['Replicas'] as Rec[])[1], Region: 'eu-west-1' };
+      await update(
+        { ...had, BillingMode: 'PROVISIONED', Replicas: [...(had['Replicas'] as Rec[]), added] },
+        had
+      );
+      expect(targetCalls().filter((call) => call.includes('eu-west-1'))).toEqual([
+        'drop eu-west-1 index:Read gsi',
+        'drop eu-west-1 table:Read',
+        'put eu-west-1 index:Write gsi 3-6',
+        'put eu-west-1 table:Write 3-6',
+      ]);
+    });
+
+    it('a drift revert sends the write bounds to the other region again', async () => {
+      liveReplicated('PROVISIONED');
+      const same = replicated(6, 6, { BillingMode: 'PROVISIONED' });
+      await update(same, same, { desiredFromAwsReadback: true });
+      expect(targetCalls()).toEqual([
+        'put us-west-2 index:Write gsi 3-6',
+        'put us-west-2 table:Write 3-6',
+      ]);
+    });
+
     it('names the write side a region refused, and treats each index on its own', async () => {
       const read = { ReadCapacityAutoScalingSettings: { MinCapacity: 2, MaxCapacity: 9 } };
       const desired = {
@@ -911,6 +980,7 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
           properties: desired,
           previousProperties,
           currentRegion: 'us-east-1',
+          liveRegions: new Set(['us-west-2']),
           maskSecrets: (text) => text,
         });
       expect(await settle('switched', {})).toEqual([WRITE]);
@@ -1046,9 +1116,20 @@ describe('AWS::DynamoDB::GlobalTable with no BillingMode (#8877)', () => {
       }
     });
 
-    it('a blank recorded mode says which mode the replay chose', async () => {
+    it("a blank recorded mode says so when the region changes the mode already announced", async () => {
+      const chosen = /this replay creates the table PAY_PER_REQUEST/;
       await create(bare({ BillingMode: '' }), replayingStateCreateContext(new Map()));
-      expect(warned(/this replay creates the table PAY_PER_REQUEST/)).toBe(true);
+      expect(warned(chosen)).toBe(false);
+      live = { ...live, Replicas: [{ RegionName: 'us-west-2', ReplicaStatus: 'ACTIVE' }] };
+      await create(
+        capacity(3, {
+          BillingMode: '',
+          [READ]: { ReadCapacityUnits: 7 },
+          Replicas: [{ Region: 'us-east-1' }, { Region: 'us-west-2' }],
+        }),
+        replayingStateCreateContext(new Map())
+      );
+      expect(warned(chosen)).toBe(true);
     });
 
     it('a blank recorded mode over a full capacity records PROVISIONED and keeps the capacity', async () => {

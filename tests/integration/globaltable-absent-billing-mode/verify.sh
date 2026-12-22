@@ -57,8 +57,9 @@ targets_of() { # usage: targets_of <table> <region> -> "<resource-id> <dimension
     --query 'ScalableTargets[].[ResourceId, ScalableDimension]' --output text
 }
 drop_targets() { # usage: drop_targets <table> <region>
-  local id dimension
-  targets_of "$1" "$2" 2>/dev/null | while read -r id dimension; do
+  local id dimension listed
+  listed="$(targets_of "$1" "$2" 2>&1)" || { echo "WARN: cleanup could not list the targets of $1 in $2: ${listed}" >&2; return 0; }
+  printf '%s\n' "${listed}" | while read -r id dimension; do
     [ -n "${dimension}" ] || continue
     aws application-autoscaling deregister-scalable-target --service-namespace dynamodb \
       --resource-id "${id}" --scalable-dimension "${dimension}" --region "$2" >/dev/null 2>&1 ||
@@ -120,10 +121,26 @@ assert_capacity() { # usage: assert_capacity <phase> <table> "<mode> <read> <wri
   echo "FAIL: $1: $2 reads '${got}', expected '$3' (mode, read, write)" >&2
   exit 1
 }
+# The listing lags a register or deregister by several seconds.
 assert_target() { # usage: assert_target <phase> <table> "<min> <max>" [region] [Write|Read]
-  local got
-  got="$(target_of "$2" "${4:-}" "${5:-}")" || { echo "FAIL: $1: describe-scalable-targets $2 failed" >&2; exit 1; }
-  [ "${got}" = "$3" ] || { echo "FAIL: $1: $2's ${5:-Write} target in ${4:-${REGION}} reads '${got}', expected '$3'" >&2; exit 1; }
+  local got=""
+  for _ in $(seq 1 12); do
+    got="$(target_of "$2" "${4:-}" "${5:-}")" || { echo "FAIL: $1: describe-scalable-targets $2 failed" >&2; exit 1; }
+    [ "${got}" = "$3" ] && return 0
+    sleep 5
+  done
+  echo "FAIL: $1: $2's ${5:-Write} target in ${4:-${REGION}} reads '${got}', expected '$3'" >&2
+  exit 1
+}
+assert_no_targets() { # usage: assert_no_targets <phase> <table> <region>
+  local got=""
+  for _ in $(seq 1 12); do
+    got="$(targets_of "$2" "$3")" || { echo "FAIL: $1: describe-scalable-targets $2 in $3 failed" >&2; exit 1; }
+    [ -z "${got}" ] && return 0
+    sleep 5
+  done
+  echo "FAIL: $1: $2 still has scalable targets in $3: ${got}" >&2
+  exit 1
 }
 assert_log() { # usage: assert_log <phase> <log> <needle>
   grep -qF -- "$3" "$2" || { tail -40 "$2" >&2; echo "FAIL: $1: the output does not say '$3'" >&2; exit 1; }
@@ -224,8 +241,7 @@ echo "==> Phase 7b: a switch back to on demand leaves no target in either region
 CDKD_TEST_UPDATE=min5,tag,declare,remove-mode,replicated,max8 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_capacity "Phase 7b" "${REPLICATED}" "PAY_PER_REQUEST 0 0"
 for r in "${REGION}" "${REPLICA_REGION}"; do
-  TARGETS_LEFT="$(targets_of "${REPLICATED}" "${r}")" || { echo "FAIL: Phase 7b: describe-scalable-targets in ${r} failed" >&2; exit 1; }
-  [ -z "${TARGETS_LEFT}" ] || { echo "FAIL: Phase 7b: targets remain in ${r}: ${TARGETS_LEFT}" >&2; exit 1; }
+  assert_no_targets "Phase 7b" "${REPLICATED}" "${r}"
 done
 
 echo "==> Phase 8: destroy"
@@ -236,8 +252,7 @@ for t in "${SCALED}" "${ONDEMAND}" "${REPLICATED}"; do
   aws dynamodb wait table-not-exists --table-name "${t}" --region "${REGION}"
   assert_gone "table ${t} remains" aws dynamodb describe-table --table-name "${t}" --region "${REGION}"
   for r in "${REGION}" "${REPLICA_REGION}"; do
-    TARGETS_LEFT="$(targets_of "${t}" "${r}")" || { echo "FAIL: Phase 8: describe-scalable-targets in ${r} failed" >&2; exit 1; }
-    [ -z "${TARGETS_LEFT}" ] || { echo "FAIL: ${t} still has scalable targets in ${r} after destroy: ${TARGETS_LEFT}" >&2; exit 1; }
+    assert_no_targets "Phase 8" "${t}" "${r}"
   done
 done
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
