@@ -77,6 +77,7 @@ import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from '.
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
+import { clearExportsForReplacement } from './late-export-check.js';
 import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
   isNotUpdatableError,
@@ -426,6 +427,7 @@ export async function updateInPlace(
       );
     }
     if (ccUnsupported || replaceOptIn) {
+      const exportClearance = await clearExportsForReplacement(engine, stackName, logicalId);
       const fallbackStackInstanceId = getCurrentStackInstanceId();
       const fallbackGeneration =
         fallbackStackInstanceId === undefined
@@ -436,6 +438,7 @@ export async function updateInPlace(
       }
       const replaceFallback = () =>
         replaceFallbackFor(engine, {
+          exportClearance,
           currentProps,
           currentResource,
           logicalId,

@@ -383,7 +383,7 @@ export async function doDeployWithPrefetch(
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
     }
 
-    const { deferredExports } = await refuseUnsafePlan(engine, {
+    const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,
       legacyMaskedReads,
@@ -516,6 +516,7 @@ export async function doDeployWithPrefetch(
 
     clock.lap('first-deploy instance id, name guard');
     engine.replacementRun.plan = changes;
+    engine.replacementRun.lateExports = lateExports;
     const {
       state: newState,
       actualCounts,
