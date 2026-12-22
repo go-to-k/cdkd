@@ -692,6 +692,43 @@ describe('a kept secret in a list AWS returns in another order', () => {
     expect(resources.R.observedProperties).toEqual(next);
   });
 
+  it.each([
+    ['its reference', {}, REFERENCE],
+    ['its recorded position', { noEchoLeaves: [['L', 0, 'S']] }, '***'],
+  ])('of a key removed inside a list AWS returns in another order, known by %s', async (_n, extra, held) => {
+    const existing = { R: record({ L: [{ Kind: 'x', S: held }, { Kind: 'y' }] }, extra) };
+    const next = { L: [{ Kind: 'x' }, { Kind: 'y' }] };
+    const read = { L: [{ Kind: 'y' }, { Kind: 'x', S: OLD_SECRET }] };
+    const resources = {
+      R: withOffTemplateEchoesMasked(record(next), {}, new Set(), [existing.R]),
+    };
+    await importCapture(resources, ['R'], read, existing);
+    expect(resources.R.observedProperties).toBeDefined();
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    await importCapture(resources, [], read);
+    expect(JSON.stringify(resources)).not.toContain(OLD_SECRET);
+    const deployed = withOffTemplateEchoesMasked(
+      record(next, { observedProperties: read }),
+      { readback: read },
+      new Set(),
+      [existing.R]
+    );
+    expect(JSON.stringify(deployed)).not.toContain(OLD_SECRET);
+  });
+
+  it('of a key removed there, which only this write knows to be secret', () => {
+    const written = withOffTemplateEchoesMasked(
+      record(
+        { L: [{ Kind: 'x' }, { Kind: 'y' }] },
+        { observedProperties: { L: [{ Kind: 'y' }, { Kind: 'x', S: '***' }] } }
+      ),
+      { readback: { L: [{ Kind: 'y' }, { Kind: 'x', S: OLD_SECRET }] } },
+      new Set(),
+      [record({ L: [{ Kind: 'x', S: OLD_SECRET }, { Kind: 'y' }] })]
+    );
+    expect(written.observedMaskedLeaves).toEqual([['L', 1, 'S']]);
+  });
+
   it('leaves a literal a deploy sent readable where AWS respells it', () => {
     const read = { D: 'PLAIN' };
     const written = withOffTemplateEchoesMasked(

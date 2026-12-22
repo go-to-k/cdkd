@@ -456,7 +456,11 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       }
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
       if (at === undefined) {
-        unread.push(removal.removed);
+        const places = offTemplateOnly(unidentified(properties, removal.removed)).filter(
+          (place) => valueAtCoordinate(readback, place) !== undefined
+        );
+        if (places.length > 0) removedHits.push(...places);
+        else unread.push(removal.removed);
         continue;
       }
       removedHits.push(at);
@@ -491,8 +495,12 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
         dropped ? coordinate : removal.removed,
         isSecretReference
       );
-      const places = at ? [at] : dropped ? unidentified(priorProperties, coordinate) : [];
-      for (const place of dropped ? offTemplateOnly(places) : places) {
+      const places = at
+        ? [at]
+        : dropped
+          ? unidentified(priorProperties, coordinate)
+          : unidentified(properties, removal.removed);
+      for (const place of dropped || !at ? offTemplateOnly(places) : places) {
         const written = valueAtCoordinate(bag, place);
         if (
           maskedStringLeaves(written, mentionsMask).length > 0 ||
