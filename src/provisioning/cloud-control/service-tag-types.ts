@@ -7,7 +7,12 @@ import { parsePointer } from '../cc-patch-model.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
 import type { UpdateLiveModel } from './update-live-read.js';
-import { applyServiceTags, type ServiceTagClient, type ServiceTagsResult } from './service-tags.js';
+import {
+  applyServiceTags,
+  serviceTagClient,
+  type ServiceTagClient,
+  type ServiceTagsResult,
+} from './service-tags.js';
 
 type Model = Record<string, unknown>;
 
@@ -42,7 +47,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
         const { AssuranceClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-assurance');
         const client = new AssuranceClient({ ...ambientClientDefaults(), region });
-        return {
+        return serviceTagClient(client, {
           tag: (tags) =>
             client.send(
               new TagResourceCommand({
@@ -51,8 +56,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
               })
             ),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
-          destroy: () => client.destroy(),
-        };
+        });
       },
     },
   ],
@@ -68,7 +72,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
         const { ACMClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-acm');
         const client = new ACMClient({ ...ambientClientDefaults(), region });
-        return {
+        return serviceTagClient(client, {
           tag: (tags) =>
             client.send(
               new TagResourceCommand({
@@ -77,8 +81,7 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
               })
             ),
           untag: (TagKeys) => client.send(new UntagResourceCommand({ ResourceArn, TagKeys })),
-          destroy: () => client.destroy(),
-        };
+        });
       },
     },
   ],
@@ -93,11 +96,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
         const { CleanRoomsMLClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-cleanroomsml');
         const client = new CleanRoomsMLClient({ ...ambientClientDefaults(), region });
-        return {
+        return serviceTagClient(client, {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
-          destroy: () => client.destroy(),
-        };
+        });
       },
     },
   ],
@@ -114,11 +116,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
         const { CredentialBrokerControlClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-credentialbroker-control');
         const client = new CredentialBrokerControlClient({ ...ambientClientDefaults(), region });
-        return {
+        return serviceTagClient(client, {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
-          destroy: () => client.destroy(),
-        };
+        });
       },
     },
   ],
@@ -133,11 +134,10 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
         const { SupplyChainClient, TagResourceCommand, UntagResourceCommand } =
           await import('@aws-sdk/client-supplychain');
         const client = new SupplyChainClient({ ...ambientClientDefaults(), region });
-        return {
+        return serviceTagClient(client, {
           tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
           untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
-          destroy: () => client.destroy(),
-        };
+        });
       },
     },
   ],

@@ -15,6 +15,8 @@ type Model = Record<string, unknown>;
 export interface ServiceTagClient {
   tag(tags: Record<string, string>): Promise<unknown>;
   untag(keys: string[]): Promise<unknown>;
+  /** Whether a failed `tag` call can have set tags. */
+  maySet(): boolean;
   destroy(): void;
 }
 
@@ -42,13 +44,50 @@ export interface ServiceTagsResult {
   unsettled?: boolean;
 }
 
-function notApplied(error: unknown): boolean {
-  if (neverReachedAws(error)) return true;
-  const { httpStatusCode: status, attempts = 1 } =
-    (error as { $metadata?: { httpStatusCode?: number; attempts?: number } } | undefined)
-      ?.$metadata ?? {};
-  // After an SDK retry, an earlier attempt can have been applied.
-  return status !== undefined && status >= 400 && status < 500 && attempts === 1;
+/** For one attempt: whether its failure proves that AWS set no tag. */
+function setNothing(error: unknown): boolean {
+  const status = (error as { $metadata?: { httpStatusCode?: number } } | undefined)?.$metadata
+    ?.httpStatusCode;
+  return neverReachedAws(error) || (status !== undefined && status >= 400 && status < 500);
+}
+
+interface SdkClient {
+  readonly middlewareStack: unknown;
+  destroy(): void;
+}
+type Next = (args: object) => Promise<object>;
+interface RelativeStack {
+  addRelativeTo?(
+    middleware: (next: Next) => Next,
+    options: { name: string; relation: 'after'; toMiddleware: string }
+  ): void;
+}
+
+/** Judges every attempt: the SDK's retry reports only the last one, and an earlier one can have applied. */
+export function serviceTagClient(
+  client: SdkClient,
+  calls: Pick<ServiceTagClient, 'tag' | 'untag'>
+): ServiceTagClient {
+  let maySet = false;
+  const judged = async <T>(attempt: () => Promise<T>): Promise<T> => {
+    try {
+      return await attempt();
+    } catch (error) {
+      maySet ||= !setNothing(error);
+      throw error;
+    }
+  };
+  // Inside the retry, so that it runs once per attempt.
+  (client.middlewareStack as RelativeStack | undefined)?.addRelativeTo?.(
+    (next) => (args) => judged(() => next(args)),
+    { name: 'cdkdTagAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
+  );
+  return {
+    tag: (tags) => judged(() => calls.tag(tags)),
+    untag: calls.untag,
+    maySet: () => maySet,
+    destroy: () => client.destroy(),
+  };
 }
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
@@ -88,8 +127,8 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       try {
         await client.tag(Object.fromEntries(plan.set));
       } catch (error) {
-        // A key AWS never set is not cdkd's to remove later; any other failure may have set it.
-        if (!notApplied(error)) attempted();
+        // A key AWS never set is not cdkd's to remove later; any other key it added is.
+        if (client.maySet()) attempted();
         throw error;
       }
       attempted();

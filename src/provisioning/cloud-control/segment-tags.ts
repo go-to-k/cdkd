@@ -6,7 +6,7 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { planTagDiff, readTagList } from '../tag-list.js';
-import { applyServiceTags, type ServiceTagsResult } from './service-tags.js';
+import { applyServiceTags, serviceTagClient, type ServiceTagsResult } from './service-tags.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 
 export const SEGMENT_TYPE = 'AWS::CustomerProfiles::SegmentDefinition';
@@ -135,11 +135,10 @@ export async function applySegmentTags(input: {
       const { CustomerProfilesClient, TagResourceCommand, UntagResourceCommand } =
         await import('@aws-sdk/client-customer-profiles');
       const client = new CustomerProfilesClient({ ...ambientClientDefaults(), region });
-      return {
+      return serviceTagClient(client, {
         tag: (tags) => client.send(new TagResourceCommand({ resourceArn, tags })),
         untag: (tagKeys) => client.send(new UntagResourceCommand({ resourceArn, tagKeys })),
-        destroy: () => client.destroy(),
-      };
+      });
     },
   });
 }

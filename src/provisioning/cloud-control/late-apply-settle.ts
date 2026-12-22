@@ -11,7 +11,7 @@ import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifi
 import { InterruptedWaitError } from '../interrupt-watch.js';
 import { waitUnlessInterrupted } from './handler-settle.js';
 import { isRefusedBeforeSend } from './update-live-read.js';
-import { sameUncutValue, showsDesired } from './unapplied-update.js';
+import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
@@ -134,6 +134,7 @@ function showsSent(
     if (
       context.replayingState === true &&
       live[name] !== undefined &&
+      !holdsStandIn(restored) &&
       (sentListShown(resourceType, name, restored, live) ?? sameUncutValue(restored, live[name]))
     ) {
       return true;

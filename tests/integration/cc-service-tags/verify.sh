@@ -213,7 +213,12 @@ assert_gone "ACME endpoint still exists" aws cloudcontrol get-resource --type-na
 assert_gone "credential provider still exists" aws cloudcontrol get-resource --type-name "${PROVIDER_TYPE}" --identifier "${PROVIDER}" --region "${REGION}"
 assert_gone "Assurance environment still exists" aws cloudcontrol get-resource --type-name "${ENVIRONMENT_TYPE}" --identifier "${ENVIRONMENT}" --region "${REGION}"
 assert_gone "credential provider pool still exists" aws cloudcontrol get-resource --type-name "${POOL_TYPE}" --identifier "${POOL}" --region "${REGION}"
-assert_gone "secret still exists" aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}"
+# A deleted secret can stay describable for a moment, with its deletion date.
+if out="$(aws secretsmanager describe-secret --secret-id "${NAME}" --region "${REGION}" --query DeletedDate --output text 2>&1)"; then
+  [ "${out}" != None ] || fail "secret still exists"
+else
+  grep -qF ResourceNotFoundException <<<"${out}" || fail "cannot check the secret: ${out}"
+fi
 assert_no_state
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all

@@ -1,9 +1,11 @@
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import {
   applyTypeTags,
   explainRefusedUpdate,
   SERVICE_TAG_TYPES,
 } from '../../../src/provisioning/cloud-control/service-tag-types.js';
+import { serviceTagClient } from '../../../src/provisioning/cloud-control/service-tags.js';
 import { markTouchedKeysOnFailure } from '../../../src/provisioning/cloud-control/failed-update-marks.js';
 import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator.js';
@@ -12,8 +14,6 @@ import type { JsonPatchOp } from '../../../src/provisioning/json-patch-generator
 const calls: Array<{ client: string; region: unknown; command: string; input: unknown }> = [];
 const failing = new Set<string>();
 let status: number | undefined;
-let attempts = 1;
-let thrown: object = {};
 const destroyed: string[] = [];
 let tags: Map<string, string>;
 
@@ -24,8 +24,8 @@ function fake(name: string) {
       const kind = command.constructor.name;
       calls.push({ client: name, region: this.config.region, command: kind, input: command.input });
       if (failing.has(kind)) {
-        const $metadata = { httpStatusCode: status, attempts };
-        return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata, ...thrown }));
+        const $metadata = { httpStatusCode: status };
+        return Promise.reject(Object.assign(new Error(`${kind} denied`), { $metadata }));
       }
       const set = command.input['tags'] ?? command.input['Tags'];
       if (Array.isArray(set))
@@ -103,8 +103,6 @@ afterEach(() => {
   destroyed.length = 0;
   failing.clear();
   status = undefined;
-  attempts = 1;
-  thrown = {};
 });
 
 describe('a tags-only update of a type Cloud Control cannot update (#8873)', () => {
@@ -203,31 +201,53 @@ describe('what reaches the service', () => {
   });
 
   it.each([
-    ['may have applied', undefined, 1, 1],
-    ['may have applied', 500, 1, 1],
-    ['refused', 403, 1, 0],
-    ['refused only when retried', 429, 2, 1],
-  ])('a tag call AWS %s (status %s, attempt %s) records the added keys %s time(s)', async (_, code, tries, times) => {
+    ['may have applied', undefined, 1],
+    ['may have applied', 500, 1],
+    ['refused', 403, 0],
+  ])('a tag call AWS %s (status %s) records the added keys %s time(s)', async (_, code, times) => {
     failing.add('TagResourceCommand');
     status = code;
-    attempts = tries;
     const markAttempted = vi.fn();
     await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
     expect(markAttempted).toHaveBeenCalledTimes(times);
   });
 
-  it.each([
-    [{ code: 'ENOTFOUND' }, 0],
-    [{ code: 'ECONNREFUSED' }, 0],
-    [{ name: 'CredentialsProviderError' }, 0],
-    [{ code: 'ECONNRESET' }, 1],
-  ])('a tag call that failed with %o records the added keys %s time(s)', async (error, times) => {
-    failing.add('TagResourceCommand');
-    thrown = error;
-    attempts = 3;
-    const markAttempted = vi.fn();
-    await expect(run(PROVIDER, { context: { markAttempted } })).rejects.toThrow('denied');
-    expect(markAttempted).toHaveBeenCalledTimes(times);
+  // The real SDK retry, which reports only its last attempt.
+  it.each<[unknown[], boolean]>([
+    [['ENOTFOUND', 'ENOTFOUND', 'ENOTFOUND'], false],
+    [['ECONNRESET', 'ENOTFOUND', 'ENOTFOUND'], true],
+    [['ECONNRESET', 400], true],
+    [[500, 400], true],
+    [[429, 400], false],
+    [[400], false],
+    [['CredentialsProviderError'], false],
+  ])('attempts that end in %j may have set a tag: %s', async (outcomes, maySet) => {
+    const { ACMClient, TagResourceCommand } =
+      await vi.importActual<typeof import('@aws-sdk/client-acm')>('@aws-sdk/client-acm');
+    const left = [...outcomes];
+    const client = new ACMClient({
+      region: 'us-east-1',
+      credentials: { accessKeyId: 'a', secretAccessKey: 'b' },
+      requestHandler: {
+        handle: () => {
+          const next = left.shift();
+          if (typeof next === 'number')
+            return Promise.resolve({
+              response: { statusCode: next, headers: {}, body: Readable.from(['{}']) },
+            });
+          const named = next === 'CredentialsProviderError' ? { name: next } : { code: next };
+          return Promise.reject(Object.assign(new Error('failed'), named));
+        },
+      },
+    });
+    const input = { ResourceArn: 'arn:aws:acm:us-east-1:123456789012:acme-endpoint/a', Tags: [] };
+    const tagger = serviceTagClient(client, {
+      tag: () => client.send(new TagResourceCommand(input)),
+      untag: () => Promise.resolve(),
+    });
+    await expect(tagger.tag({ a: '1' })).rejects.toThrow();
+    expect(left).toEqual([]);
+    expect(tagger.maySet()).toBe(maySet);
   });
 
   it('restores the tags beside a secret a rollback resolved on both sides', async () => {

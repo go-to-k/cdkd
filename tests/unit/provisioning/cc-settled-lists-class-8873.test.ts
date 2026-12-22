@@ -153,6 +153,11 @@ describe('the aws: tags AWS keeps beside the sent ones (go-to-k/cdkd#8873)', () 
     };
     expect(await restores(type, name, sent, [entry('Env', 'prod'), SYSTEM], context)).toBe(false);
     expect(await restores(type, name, sent, [...sent, SYSTEM], context)).toBe(true);
+    // A snapshot that holds a reference proves nothing about the value AWS shows.
+    const redacted = { [name]: [entry('Env', '{{resolve:ssm:a}}')] };
+    const hidden = { ...context, restoredObservedProperties: redacted };
+    expect(await restores(type, name, sent, [entry('Env', 'Dev')], hidden)).toBe(false);
+    expect(await restores(type, name, sent, sent, hidden)).toBe(true);
   });
 
   it('compares an aws: tag the template itself sends', async () => {
