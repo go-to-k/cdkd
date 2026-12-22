@@ -1,6 +1,6 @@
 /**
- * After SageMaker accepts a feature or throughput change, the handler calls it again with an empty
- * `TtlDuration` if the group ever had a TTL, and reports that call's refusal (go-to-k/cdkd#8945).
+ * For a group that ever had a TTL, the handler sends a change SageMaker accepted a second time, with an
+ * empty `TtlDuration`, and reports the refusal of that call.
  */
 import type { ProgressEvent } from '@aws-sdk/client-cloudcontrol';
 import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
@@ -19,18 +19,26 @@ export const SECOND_CALL_BOUND_MS = 60_000;
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const shows = (sent: unknown, live: unknown): boolean =>
-  live !== undefined && showsDesired(sent, live);
+/** `showsDesired` skips a member the live side lacks; here that member is not proven. */
+const showsEach = (sent: unknown, live: unknown): boolean =>
+  isBag(sent) &&
+  isBag(live) &&
+  Object.keys(sent).every(
+    (name) => live[name] !== undefined && showsDesired(sent[name], live[name])
+  );
 
 /** SageMaker never removes a feature, so the group can hold more than the sent ones. */
-function showsFeatures(sent: unknown, live: unknown): boolean {
+export function showsFeatures(sent: unknown, live: unknown): boolean {
   if (!Array.isArray(sent) || !Array.isArray(live)) return false;
   return sent.every(
     (feature) =>
       isBag(feature) &&
       live.some(
         (held) =>
-          isBag(held) && held['FeatureName'] === feature['FeatureName'] && shows(feature, held)
+          isBag(held) &&
+          held['FeatureName'] === feature['FeatureName'] &&
+          held['FeatureType'] !== undefined &&
+          showsDesired(feature, held)
       )
   );
 }
@@ -38,7 +46,7 @@ function showsFeatures(sent: unknown, live: unknown): boolean {
 function showsStore(sent: unknown, live: unknown): boolean {
   if (!isBag(sent) || !isBag(live)) return false;
   const [ttl, held] = [sent['TtlDuration'], live['TtlDuration']];
-  return ttl === undefined ? held === undefined : shows(ttl, held);
+  return ttl === undefined ? held === undefined : showsEach(ttl, held);
 }
 
 /** Every member an update can change, each one `UpdateFeatureGroup` action. */
@@ -48,7 +56,7 @@ export const FEATURE_GROUP_ACTIONS: ReadonlyMap<string, (sent: unknown, live: un
     ['OnlineStoreConfig', showsStore],
     [
       'ThroughputConfig',
-      (sent, live) => shows(sent === undefined ? { ThroughputMode: 'OnDemand' } : sent, live),
+      (sent, live) => showsEach(sent === undefined ? { ThroughputMode: 'OnDemand' } : sent, live),
     ],
   ]);
 
@@ -57,6 +65,7 @@ function isSecondCallRefusal(resourceType: string, error: unknown): boolean {
     resourceType === FEATURE_GROUP_TYPE &&
     error instanceof CloudControlOperationFailedError &&
     error.ccOperation === 'UPDATE' &&
+    error.ccErrorCode === 'InvalidRequest' &&
     error.message.includes(REFUSAL)
   );
 }
@@ -81,7 +90,8 @@ export async function settleSecondCallRefusal(
     if (!isSecondCallRefusal(resourceType, error)) throw error;
     const sent = patchTouchedTopLevelKeys(patch);
     if (sent.some((name) => !FEATURE_GROUP_ACTIONS.has(name))) throw error;
-    for (let waited = 0; ; waited += POLL_MS) {
+    const start = Date.now();
+    for (;;) {
       const live = await input.read();
       const missing =
         live && sent.filter((name) => !FEATURE_GROUP_ACTIONS.get(name)!(desired[name], live[name]));
@@ -92,7 +102,7 @@ export async function settleSecondCallRefusal(
         return { OperationStatus: 'SUCCESS', ResourceModel: JSON.stringify(live) };
       }
       // Two missing actions were refused on the first call, which changes nothing.
-      if ((missing?.length ?? 0) > 1 || waited >= SECOND_CALL_BOUND_MS) throw error;
+      if ((missing?.length ?? 0) > 1 || Date.now() - start >= SECOND_CALL_BOUND_MS) throw error;
       if (enclosingDeadlineRemainingMs() <= POLL_MS) throw error;
       if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `The update of ${logicalId}`))) {
         throw error;

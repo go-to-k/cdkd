@@ -10,9 +10,20 @@ supply_chain_instance_id() { # instance name, region; for a deploy that failed b
   aws supplychain list-instances --region "$2" --output json |
     jq -r --arg n "$1" '.instances[]? | select(.instanceName == $n) | .instanceId'
 }
-supply_chain_delete_buckets() { # instance id, region; only once the instance is gone
-  local bucket batch names region="$2"
+supply_chain_instance_gone() { # instance id, region; a failed listing proves nothing
+  local listed
+  listed="$(aws supplychain list-instances --region "$2" --output json)" || return 1
+  jq -e --arg i "$1" '.instances | type == "array" and (any(.[]; .instanceId == $i and .state != "Deleted") | not)' \
+    <<<"${listed}" >/dev/null
+}
+supply_chain_delete_buckets() { # instance id, region; deletes nothing while the instance exists
+  local bucket batch names gone=false region="$2"
   names="$(supply_chain_buckets "$1")" || { echo "WARN: no Supply Chain instance id: '$1'" >&2; return 1; }
+  for _ in $(seq 1 60); do
+    if supply_chain_instance_gone "$1" "${region}"; then gone=true && break; fi
+    sleep 5
+  done
+  [ "${gone}" = true ] || { echo "WARN: the instance $1 is not proven gone; kept its buckets" >&2; return 1; }
   for bucket in ${names}; do
     # An access log can still arrive between the emptying and the delete.
     for _ in $(seq 1 12); do

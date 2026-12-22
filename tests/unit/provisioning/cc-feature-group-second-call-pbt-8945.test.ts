@@ -3,7 +3,7 @@
  * go-to-k/cdkd#8945): an update SageMaker made succeeds once the group shows it, and one it did not
  * make keeps its failure.
  */
-import { describe, expect, it } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import fc from 'fast-check';
 import {
   FEATURE_GROUP_TYPE,
@@ -27,6 +27,9 @@ const group = (features: readonly string[], ttl: number, units: number) => ({
 });
 
 describe('settleSecondCallRefusal (property twin of AppliedIsNotFailed, #8945)', () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => void vi.useRealTimers());
+
   it('holds over random updates', async () => {
     const side = fc.record({
       added: fc.subarray(['a', 'b', 'C', 'c']),
@@ -67,7 +70,10 @@ describe('settleSecondCallRefusal (property twin of AppliedIsNotFailed, #8945)',
             patch: Object.keys(desired).map((name) => ({ op: 'replace', path: `/${name}`, value: 0 })),
             desired,
             read: () => Promise.resolve((shown = reads++ < lag ? live : next) as Record<string, unknown>),
-            sleep: () => Promise.resolve(),
+            sleep: (ms) => {
+              vi.setSystemTime(Date.now() + ms);
+              return Promise.resolve();
+            },
             debug: () => undefined,
           }).then(
             (event) => ({ event }),

@@ -48,6 +48,9 @@ let lag: number;
 /** Whether the group ever had a TTL. */
 let hadTtl: boolean;
 let failure: string | undefined;
+let code: string;
+/** How long each read takes. */
+let readMs: number;
 let slept: number;
 let sends: number;
 let last: Bag;
@@ -91,9 +94,11 @@ beforeEach(() => {
   clearReadOnlyPropertiesCache();
   clearWriteOnlyPropertiesCache();
   [pending, lag, hadTtl, failure, slept, sends] = [undefined, 0, true, undefined, 0, 0];
+  [code, readMs] = ['InvalidRequest', 0];
   cfn.mockRejectedValue(new Error('no DescribeType here'));
   cc.mockImplementation(({ constructor, input }: Command) => {
     if (constructor.name === 'GetResourceCommand') {
+      vi.setSystemTime(Date.now() + readMs);
       if (pending !== undefined && pending.reads-- <= 0) [model, pending] = [pending.model, undefined];
       return Promise.resolve({ ResourceDescription: { Identifier: 'g', Properties: JSON.stringify(model) } });
     }
@@ -105,7 +110,7 @@ beforeEach(() => {
         OperationStatus: failed ? 'FAILED' : 'SUCCESS',
         TypeName: FEATURE_GROUP_TYPE,
         Identifier: 'g',
-        ...(failed && { ErrorCode: 'InvalidRequest', StatusMessage: failure ?? REFUSED }),
+        ...(failed && { ErrorCode: code, StatusMessage: failure ?? REFUSED }),
       };
       return Promise.resolve({ ProgressEvent: { RequestToken: 't' } });
     }
@@ -220,6 +225,45 @@ describe('a feature group update Cloud Control reports as failed after SageMaker
     start(live);
     failure = REFUSED;
     await expect(update(group([], 1), group(['a'], 1))).rejects.toThrow(/more than one action/);
+  });
+
+  it('fails when AWS does not show a sent capacity', async () => {
+    start(group([], 1, { ThroughputConfig: { ThroughputMode: 'Provisioned' } }));
+    failure = REFUSED;
+    lag = Number.POSITIVE_INFINITY;
+    const desired = group([], 1, { ThroughputConfig: provisioned(2) });
+    await expect(update(group([], 1), desired)).rejects.toThrow(/more than one action/);
+  });
+
+  it('counts the time the reads take', async () => {
+    start(group([], 1));
+    [lag, readMs] = [Number.POSITIVE_INFINITY, 25_000];
+    await expect(update(group([], 1), group(['a'], 1))).rejects.toThrow(/more than one action/);
+    expect(slept).toBeLessThanOrEqual(10_000);
+  });
+
+  it('confirms an unsettled feature list beside a feature the template dropped', async () => {
+    start(group(['old'], 1));
+    const context = { unsettledProperties: new Set(['FeatureDefinitions']) } as unknown as Context;
+    const result = await update(group(['old'], 1), group(['a'], 1), context);
+    expect(result.leftUnsettled).toBeUndefined();
+    expect(sends).toBe(1);
+  });
+
+  it('keeps an unsettled added feature a rollback cannot remove', async () => {
+    start(group(['old'], 1));
+    const context = {
+      replayingState: true,
+      unsettledProperties: new Set(['FeatureDefinitions']),
+    } as unknown as Context;
+    await expect(update(group(['old'], 1), group([], 1), context)).rejects.toThrow(/did not hold/);
+  });
+
+  it('reports the same words under another error code as they are', async () => {
+    start(group([], 1));
+    code = 'GeneralServiceException';
+    await expect(update(group([], 1), group(['a'], 1))).rejects.toThrow(/more than one action/);
+    expect(slept).toBeLessThan(5_000);
   });
 
   it('reports any other failure as it is, even when AWS shows the change', async () => {

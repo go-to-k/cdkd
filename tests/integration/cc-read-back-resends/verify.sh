@@ -74,16 +74,8 @@ sweep_read_model_resends() {
     done
   done
 }
+INSTANCE=""
 STARTED=false
-# The buckets stay until the instance is gone.
-sweep_instance_buckets() { # instance id
-  for _ in $(seq 1 60); do
-    [ "$(aws supplychain list-instances --region "${REGION}" --output json | jq --arg i "$1" \
-      '[.instances[]? | select(.instanceId == $i and .state != "Deleted")] | length')" != 0 ] || break
-    sleep 5
-  done
-  supply_chain_delete_buckets "$1" "${REGION}"
-}
 cleanup() { (
   set +eu
   if [ "${STARTED}" = true ]; then
@@ -91,8 +83,8 @@ cleanup() { (
       CdkdCcReadBackResendsExample-?*) ;;
       *) echo "WARN: teardown sweep refused for '${NAME}'" >&2; return 1 ;;
     esac
-    local instance_id
-    instance_id="$(supply_chain_instance_id "${NAME}" "${REGION}")"
+    local instance_id="${INSTANCE##*/}"
+    [ -n "${instance_id}" ] || instance_id="$(supply_chain_instance_id "${NAME}" "${REGION}")"
     # A first deploy can fail with only the bucket or role recorded, so destroy if state records
     # any resource.
     if aws s3 cp "s3://${STATE_BUCKET:-}/${STATE_KEY}" - --region "${REGION}" |
@@ -107,7 +99,7 @@ cleanup() { (
       jq -r --arg name "${NAME}" '.graphqlApis[] | select(.name == $name) | .apiId' |
       while read -r id; do aws appsync delete-graphql-api --api-id "${id}" --region "${REGION}"; done
     sweep_read_model_resends
-    [ -z "${instance_id}" ] || sweep_instance_buckets "${instance_id}"
+    if [ -n "${instance_id}" ]; then supply_chain_delete_buckets "${instance_id}" "${REGION}"; else echo "no Supply Chain instance of this run is listed"; fi >&2
     sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
     local page token="" id
     local -a args=()
@@ -196,14 +188,17 @@ assert_read_model_resends() { # phase
   [ "$1" != untagged ] || keys='["own"]'
   assert_model TwinChild ".Description == \$phase and (.PropertyDefinitions | keys) == ${keys}" --arg phase "$1"
 }
-assert_feature_group() { # features, throughput mode
-  local live
+assert_feature_group() { # sorted features, throughput mode, each capacity or null
+  local want live
+  want="$(jq -nc --arg f "$1" --arg mode "$2" --argjson units "$3" '[$f, $mode, $units, $units]')"
   live="$(aws sagemaker describe-feature-group --feature-group-name "${NAME}" --region "${REGION}" --output json |
-    jq -r '"\([.FeatureDefinitions[].FeatureName] | join(" ")) \(.ThroughputConfig.ThroughputMode) \(.OnlineStoreConfig.TtlDuration.Value)"')" || return 1
-  [ "${live}" = "$1 $2 1" ] || fail "expected the feature group to hold $1 $2 1, got ${live}"
-  state FeatureGroup | jq -e --arg f "$1" '
-    ([.properties.FeatureDefinitions[].FeatureName] | join(" ")) == $f and (.unsettledProperties // []) == []' >/dev/null ||
-    fail "the state of the feature group differs from $1"
+    jq -c '[([.FeatureDefinitions[].FeatureName] | sort | join(" ")), (.ThroughputConfig | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits)]')" || return 1
+  [ "${live}" = "${want}" ] || fail "expected the feature group to hold ${want}, got ${live}"
+  state FeatureGroup | jq -e --argjson want "${want}" '
+    (.properties | [([.FeatureDefinitions[].FeatureName] | sort | join(" ")),
+      (.ThroughputConfig // {ThroughputMode: "OnDemand"} | .ThroughputMode, .ProvisionedReadCapacityUnits, .ProvisionedWriteCapacityUnits)]) == $want
+    and .properties.OnlineStoreConfig.TtlDuration == {Unit: "Days", Value: 1} and (.unsettledProperties // []) == []' >/dev/null ||
+    fail "the state of the feature group differs from ${want}"
 }
 SECOND_CALL="FeatureGroup: Cloud Control reported a failure, but AWS holds the sent"
 update_with_second_call() { # phase, sent property; the output is shown either way
@@ -227,12 +222,13 @@ POOL="$(state Pool | jq -er '.physicalId')"
 assert_pool before
 assert_stream before
 assert_resolver before
+INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 assert_read_model_resends before
-assert_feature_group "id ts" OnDemand
+assert_feature_group "id ts" OnDemand null
 
 echo "==> Update the LITE pool's tag, the stream's tag and prefix, and the resolver's code on Cloud Control"
 update_with_second_call after FeatureDefinitions
-assert_feature_group "id ts added" OnDemand
+assert_feature_group "added id ts" OnDemand null
 assert_cc Pool
 assert_cc Stream
 assert_cc Resolver
@@ -245,7 +241,7 @@ assert_read_model_resends after
 echo "==> Remove the tags and the inheritance: AWS refuses each update with the values it reads back"
 IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
 update_with_second_call untagged ThroughputConfig
-assert_feature_group "id ts added" Provisioned
+assert_feature_group "added id ts" Provisioned 1
 assert_read_model_resends untagged
 KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r}" | jq -er '.physicalId'; done)"
 [ "${KEPT_IDS}" = "${IDS}" ] || fail "a resource was replaced: ${IDS} -> ${KEPT_IDS}"
@@ -253,7 +249,6 @@ KEPT_IDS="$(for r in AgentSpace SupplyChain Partnership TwinChild; do state "${r
 echo "==> Destroy and verify cleanup"
 BUCKET="$(state Bucket83908E77 | jq -er '.physicalId')"
 ROLE="$(state Role1ABCC5F0 | jq -er '.physicalId')"
-INSTANCE="$(state SupplyChain | jq -er '.physicalId')"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --state-prefix "${STATE_PREFIX}" --region "${REGION}" --force
 assert_gone "Cloud Control pool still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL}" --region "${REGION}"
