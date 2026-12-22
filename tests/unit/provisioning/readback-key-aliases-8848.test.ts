@@ -717,6 +717,23 @@ describe('a kept secret in a list AWS returns in another order', () => {
       expect((written.observedProperties as typeof read).L[1]).toEqual(read.L[1]);
     });
 
+    it('keeps the position of a removed block the first read returns empty', () => {
+      const other = { Id: 't2', Http: { Auth: 'pub', Path: 'x' } };
+      const next = { Targets: [{ Id: 't1', Input: 'y' }, other] };
+      const read = (Http: object) => ({ Targets: [{ ...other }, { Id: 't1', Input: 'y', Http }] });
+      const first = write(read({}), {}, next, {}, [
+        record({ Targets: [{ Id: 't1', Input: 'x', Http: { Auth: REFERENCE } }, other] }),
+      ]);
+      const later = write(
+        read({ Auth: OLD_SECRET }),
+        {},
+        next,
+        { observedMaskedLeaves: first.observedMaskedLeaves },
+        []
+      );
+      expect(JSON.stringify(later.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
     it('masks an echo of the value an import finds', () => {
       const read = { Targets: [item(2, { RoleArn: OLD_SECRET })], LastRole: OLD_SECRET };
       const written = withOffTemplateEchoesMasked(
@@ -727,6 +744,36 @@ describe('a kept secret in a list AWS returns in another order', () => {
         true
       );
       expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
+    it.each([
+      ['a-', 'b-'],
+      ['', 'pre-'],
+      ['pre-', ''],
+    ])('masks an echo of each value an import finds after %j and %j', (one, two) => {
+      const read = {
+        L: [
+          { R: 7, V: `${one}first-old-value` },
+          { R: 8, V: `${two}second-old-value` },
+        ],
+        E1: 'x-first-old-value',
+        E2: 'x-second-old-value',
+      };
+      const written = withOffTemplateEchoesMasked(
+        record({ L: [{ R: 7 }, { R: 8 }] }, { observedProperties: read }),
+        { readback: read },
+        new Set(),
+        [
+          record({
+            L: [
+              { R: 1, V: `${one}${REFERENCE}` },
+              { R: 2, V: `${two}${REFERENCE}` },
+            ],
+          }),
+        ],
+        true
+      );
+      expect(JSON.stringify(written.observedProperties)).not.toContain('old-value');
     });
 
     it.each([false, true])('scans a long list of resolved values once (import: %s)', (unsent) => {

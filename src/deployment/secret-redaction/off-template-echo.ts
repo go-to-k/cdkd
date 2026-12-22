@@ -366,6 +366,14 @@ function isKeyed(live: unknown, source: unknown, coordinate: NoEchoCoordinate): 
   });
 }
 
+/** What stands beside the one token of `text`: all that `plaintextFor` reads of it. */
+function textAround(text: string | undefined): string {
+  const tokens = text === undefined ? [] : dynamicReferenceTokens(text);
+  if (text === undefined || tokens.length !== 1) return JSON.stringify([text]);
+  const at = text.indexOf(tokens[0]!);
+  return JSON.stringify([text.slice(0, at), text.slice(at + tokens[0]!.length)]);
+}
+
 /** Whether `declared` spells everything `live` holds, as AWS may omit a default. */
 function spellsAll(declared: unknown, live: unknown): boolean {
   if (Array.isArray(live)) {
@@ -376,6 +384,8 @@ function spellsAll(declared: unknown, live: unknown): boolean {
   if (isPlainObject(live)) {
     return (
       isPlainObject(declared) &&
+      // An emptied block proves nothing: a later read may return what AWS held in it.
+      (Object.keys(live).length > 0 || Object.keys(declared).length === 0) &&
       Object.entries(live).every(
         ([key, value]) => Object.hasOwn(declared, key) && spellsAll(declared[key], value)
       )
@@ -484,6 +494,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     possiblePathsOf(readback, from, coordinate, isSecretReference, true);
   // One answer for every item of a list that cannot be paired, or a long one costs its cube.
   const placesByMember = new Map<string, (string | number)[][]>();
+  const learnedAt = new Map<object, Set<string>>();
   const hitOnce = (
     kind: string,
     coordinate: NoEchoCoordinate,
@@ -551,11 +562,16 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
           removedHits.push(...hits);
           hits.forEach(learnAt);
         } else if (input.unsent) {
-          hitOnce(`dropped ${generation}`, coordinate, () => {
-            const hits = offTemplateOnly(unidentified(priorProperties, coordinate));
+          const hits = hitOnce(`dropped ${generation}`, coordinate, () =>
+            offTemplateOnly(unidentified(priorProperties, coordinate))
+          );
+          const learned = learnedAt.get(hits) ?? new Set<string>();
+          learnedAt.set(hits, learned);
+          const around = textAround(text);
+          if (!learned.has(around)) {
+            learned.add(around);
             hits.forEach(learnAt);
-            return hits;
-          });
+          }
         }
         continue;
       }
