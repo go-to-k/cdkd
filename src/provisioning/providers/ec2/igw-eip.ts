@@ -41,6 +41,7 @@ import {
   isNamedError,
 } from './common.js';
 import { markDeleteStarted } from '../../delete-started.js';
+import { inlineChildHolds, leftToInlineChild } from '../../inline-parent-holders.js';
 import type { EC2Provider } from '../ec2-provider.js';
 import { awaitDeferredResource } from '../../deferred-readiness.js';
 import {
@@ -521,11 +522,19 @@ export async function updateEip(
           }
         }
       } else {
+        const child = 'AWS::EC2::EIPAssociation';
+        const holds = inlineChildHolds(child, logicalId, physicalId, oldInstanceId);
+        if (leftToInlineChild(child, logicalId, holds, this.logger)) {
+          return { physicalId, wasReplaced: false };
+        }
         const desc = await this.ec2Client.send(
           new DescribeAddressesCommand({ AllocationIds: [allocationId] })
         );
-        const associationId = desc.Addresses?.[0]?.AssociationId;
-        if (associationId) {
+        const { AssociationId: associationId, NetworkInterfaceId: eni } = desc.Addresses?.[0] ?? {};
+        if (
+          associationId &&
+          !leftToInlineChild(child, logicalId, holds, this.logger, [associationId, eni])
+        ) {
           await this.ec2Client.send(
             new DisassociateAddressCommand({ AssociationId: associationId })
           );
