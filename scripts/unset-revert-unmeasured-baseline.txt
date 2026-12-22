@@ -820,7 +820,7 @@ cc-api AWS::EntityResolution::PolicyStatement Action Arn Effect Principal Statem
 cc-api AWS::EntityResolution::SchemaMapping Description MappedInputFields SchemaName
 cc-api AWS::Events::ApiDestination ConnectionArn Description HttpMethod InvocationEndpoint InvocationRateLimitPerSecond Name
 cc-api AWS::Events::Archive ArchiveName Description EventPattern KmsKeyIdentifier RetentionDays SourceArn
-cc-api AWS::Events::Connection AuthParameters AuthorizationType Description InvocationConnectivityParameters Name
+cc-api AWS::Events::Connection AuthParameters AuthorizationType Description Name
 cc-api AWS::Events::Endpoint Description EventBuses Name ReplicationConfig RoleArn RoutingConfig
 cc-api AWS::Events::EventBus Name Policy
 cc-api AWS::Events::EventBusPolicy EventBusName Statement StatementId
@@ -1630,7 +1630,7 @@ cc-api AWS::S3Express::AccessPoint Bucket BucketAccountId Name PublicAccessBlock
 cc-api AWS::S3Express::BucketPolicy Bucket PolicyDocument
 cc-api AWS::S3Express::DirectoryBucket BucketName DataRedundancy LocationName
 cc-api AWS::S3Files::AccessPoint ClientToken FileSystemId PosixUser RootDirectory
-cc-api AWS::S3Files::FileSystem Bucket ClientToken KmsKeyId Prefix RoleArn SynchronizationConfiguration
+cc-api AWS::S3Files::FileSystem Bucket ClientToken KmsKeyId Prefix RoleArn
 cc-api AWS::S3Files::FileSystemPolicy FileSystemId Policy
 cc-api AWS::S3Files::MountTarget FileSystemId IpAddressType Ipv4Address Ipv6Address SecurityGroups SubnetId
 cc-api AWS::S3ObjectLambda::AccessPoint Name ObjectLambdaConfiguration
@@ -1683,7 +1683,7 @@ cc-api AWS::SageMaker::Model Containers EnableNetworkIsolation ExecutionRoleArn 
 cc-api AWS::SageMaker::ModelBiasJobDefinition JobDefinitionName JobResources ModelBiasAppSpecification ModelBiasBaselineConfig ModelBiasJobInput ModelBiasJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::ModelCard Content CreatedBy LastModifiedBy ModelCardName ModelCardStatus SecurityConfig
 cc-api AWS::SageMaker::ModelExplainabilityJobDefinition JobDefinitionName JobResources ModelExplainabilityAppSpecification ModelExplainabilityBaselineConfig ModelExplainabilityJobInput ModelExplainabilityJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
-cc-api AWS::SageMaker::ModelPackage AdditionalInferenceSpecifications ApprovalDescription CertifyForMarketplace Domain DriftCheckBaselines InferenceSpecification MetadataProperties ModelApprovalStatus ModelCard ModelMetrics ModelPackageDescription ModelPackageGroupName ModelPackageName ModelPackageStatusDetails ModelPackageVersion SamplePayloadUrl SecurityConfig SkipModelValidation SourceAlgorithmSpecification SourceUri Tags Task ValidationSpecification
+cc-api AWS::SageMaker::ModelPackage AdditionalInferenceSpecifications CertifyForMarketplace Domain DriftCheckBaselines InferenceSpecification MetadataProperties ModelApprovalStatus ModelCard ModelMetrics ModelPackageDescription ModelPackageGroupName ModelPackageName ModelPackageStatusDetails ModelPackageVersion SamplePayloadUrl SecurityConfig SkipModelValidation SourceAlgorithmSpecification SourceUri Tags Task ValidationSpecification
 cc-api AWS::SageMaker::ModelPackageGroup ModelPackageGroupDescription ModelPackageGroupName
 cc-api AWS::SageMaker::ModelQualityJobDefinition JobDefinitionName JobResources ModelQualityAppSpecification ModelQualityBaselineConfig ModelQualityJobInput ModelQualityJobOutputConfig NetworkConfig RoleArn StoppingCondition Tags
 cc-api AWS::SageMaker::MonitoringSchedule EndpointName FailureReason LastMonitoringExecutionSummary MonitoringScheduleConfig MonitoringScheduleName MonitoringScheduleStatus Tags

@@ -27,6 +27,7 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
         sticky('st'),
         { policyName: 'bogus', policyType: 'NoSuchPolicyType', attributes: [], instancePorts: [] },
       ],
+      badadd: [proxy('pp', 'true'), sticky('st'), { ...sticky('st9', '120'), loadBalancerPorts: [] }],
       add: [proxy('pp', 'true'), sticky('st'), extra],
       attr: [proxy('pp', 'false'), sticky('st')],
       attrst: [proxy('pp', 'false'), sticky('st', '90')],
@@ -41,7 +42,13 @@ export class ElbClassicPolicyDetachStack extends cdk.Stack {
     new elb.CfnLoadBalancer(this, 'Lb', {
       availabilityZones: [`${this.region}a`],
       listeners: [
-        { loadBalancerPort: '80', instancePort: '80', protocol: 'HTTP' },
+        {
+          loadBalancerPort: '80',
+          instancePort: '80',
+          protocol: 'HTTP',
+          // A policy no entry names: the handler fails attaching it, after it created the policies.
+          ...(phase === 'badadd' ? { policyNames: ['nopolicy'] } : {}),
+        },
         ...(phase === 'listen' || phase === 'ckadd' || phase === 'tcpcheck'
           ? [{ loadBalancerPort: '81', instancePort: '81', protocol: 'HTTP' }]
           : []),

@@ -237,6 +237,16 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
       'remove Status from an IoT topic rule destination, SecurityGroups from an S3 Files mount target or Enabled from a Payment Cryptography key.',
   },
   {
+    id: 'cc-readback-omitted-sdb-domain-description',
+    file: 'src/provisioning/cc-readback-omitted-removals.ts',
+    subject:
+      '`AWS::SDB::Domain` `Description` removal refused: CloudFormation supports no update of the type',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8874',
+    remeasure: 'deploy a SimpleDB domain with a Description, then UPDATE removing it; expect UPDATE_FAILED',
+  },
+  {
     id: 'cc-readback-omitted-virtual-mfa-tags',
     file: 'src/provisioning/cc-readback-omitted-removals.ts',
     subject:
@@ -990,6 +1000,24 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     measuredOn: '2026-11-02',
     evidence: '#5627',
     remeasure: 'a change set with FilterGroups and Webhook false; expect the handler refusal',
+  },
+  {
+    id: 'ddb-gt-undeclared-mode-capacity',
+    file: 'src/provisioning/providers/dynamodb-globaltable/undeclared-billing.ts',
+    subject: 'AWS::DynamoDB::GlobalTable: no BillingMode and a missing write or read capacity (every index and replica included) or an on-demand ceiling, on create or when a declared PAY_PER_REQUEST is removed',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8877',
+    remeasure: 'a CREATE with no BillingMode and no throughput settings; expect "You must specify write AutoScale settings". Add full capacity and WriteOnDemandThroughputSettings; expect "cannot be specified for table when BillingMode is PROVISIONED". Then an UPDATE removing BillingMode: PAY_PER_REQUEST with capacity and no SeedCapacity; expect "When switching billing mode to Provisioned"',
+  },
+  {
+    id: 'ddb-gt-undeclared-mode-on-demand-capacity',
+    file: 'src/provisioning/providers/dynamodb-globaltable/update-plan.ts',
+    subject: 'AWS::DynamoDB::GlobalTable: provisioned capacity added or changed (write MinCapacity measured) with no BillingMode in either template while the live table is PAY_PER_REQUEST',
+    kind: 'plan-time',
+    measuredOn: '2026-12-22',
+    evidence: '#8877',
+    remeasure: 'create with write auto-scaling and no BillingMode, switch the table to PAY_PER_REQUEST by hand, then change MinCapacity; expect "PAY_PER_REQUEST table mode is not scalable"',
   },
   {
     id: 'ddb-gt-write-settings-removal',

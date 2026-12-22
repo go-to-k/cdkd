@@ -841,6 +841,11 @@
       "scenarios": []
     },
     {
+      "name": "cc-removal-cfn-completes",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cc-removal-lifted-refusals",
       "annotated": false,
       "scenarios": []
@@ -2101,6 +2106,11 @@
     },
     {
       "name": "global-cluster-and-force-options",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "globaltable-absent-billing-mode",
       "annotated": false,
       "scenarios": []
     },
@@ -4004,6 +4014,11 @@
       "scenarios": []
     },
     {
+      "name": "ses-receipt-rule-head",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "sg-circular-dependency",
       "annotated": true,
       "scenarios": [
@@ -5213,6 +5228,7 @@
     "cc-read-masked-members",
     "cc-read-only-block-removals",
     "cc-readback-omitted-removal",
+    "cc-removal-cfn-completes",
     "cc-removal-lifted-refusals",
     "cc-removal-read-back-groups",
     "cc-required-name-generation",
@@ -5378,6 +5394,7 @@
     "getatt-rds-docdb-attributes",
     "getatt-vpc-managed-policy",
     "global-cluster-and-force-options",
+    "globaltable-absent-billing-mode",
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",
     "globaltable-keyschema-replace",
@@ -5589,6 +5606,7 @@
     "servicecatalog-provisioned-product-tags",
     "servicediscovery",
     "servicediscovery-http-namespace-update",
+    "ses-receipt-rule-head",
     "sg-ingress-secret-source",
     "sg-ingress-source-replacement",
     "sg-rule-description-update",

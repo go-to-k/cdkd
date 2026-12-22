@@ -106,6 +106,11 @@
             service's target group or Cloud Map service, one kept
             by an earlier deploy (#withoutRemovedReferents), and before the referent's delete,
             service-referent-detach.ts --).
+            One value is outside the model: a DynamoDB global table's
+            declared PAY_PER_REQUEST, whose removal (and a retry of it) sends
+            the default PROVISIONED (billing-removal.ts#billingModeForAbsentDesired,
+            #8877); a removed PROVISIONED sends nothing.  A revert of either
+            is the arms below.
           - t omits P, P unsettled: a retry of cdkd's own unfinished change
             converges to the CURRENT record's snapshot
             (`currentRecordObservedProperties`, unsettled-marks.ts#unsettledObservedContext,

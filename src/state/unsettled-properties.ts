@@ -186,10 +186,24 @@ export function forwardUnsettledField(
   attempted: Readonly<Record<string, unknown>> | undefined,
   record: unknown
 ): { forwardUnsettledValues?: Record<string, unknown> } {
-  if (attempted === undefined) return {};
+  const values = forwardValuesOf(attempted, unsettledPropertiesOf(record));
+  return values === undefined ? {} : { forwardUnsettledValues: values };
+}
+
+export function forwardUnsettledValuesFor(
+  attempted: Readonly<Record<string, unknown>> | undefined,
+  names: Iterable<string>
+): { unsettledForwardValues?: Record<string, unknown> } {
+  const values = forwardValuesOf(attempted, names);
+  return values === undefined ? {} : { unsettledForwardValues: values };
+}
+
+function forwardValuesOf(
+  attempted: Readonly<Record<string, unknown>> | undefined,
+  names: Iterable<string>
+): Record<string, unknown> | undefined {
+  if (attempted === undefined) return undefined;
   const values: Record<string, unknown> = {};
-  for (const name of unsettledPropertiesOf(record)) {
-    if (Object.hasOwn(attempted, name)) values[name] = attempted[name];
-  }
-  return Object.keys(values).length > 0 ? { forwardUnsettledValues: values } : {};
+  for (const name of names) if (Object.hasOwn(attempted, name)) values[name] = attempted[name];
+  return Object.keys(values).length > 0 ? values : undefined;
 }

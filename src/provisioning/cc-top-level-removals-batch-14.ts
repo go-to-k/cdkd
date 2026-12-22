@@ -1,4 +1,5 @@
 /** cfn-verdict: cc-top-level-removal-refusals-batch-14 (dated in scripts/cfn-verdicts.ts) */
+import { keptWithReadOnly8874 } from './cc-lifted-removal-rows.js';
 import type { CcRemovalMeasurement } from './cc-top-level-removals.js';
 
 type Condition = Pick<
@@ -294,7 +295,13 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ],
   [
     'AWS::DLM::LifecyclePolicy',
-    { Description: KEPT_14, ExecutionRoleArn: KEPT_14, State: KEPT_14, Tags: RESET_14 },
+    {
+      Description: KEPT_14,
+      ExecutionRoleArn: KEPT_14,
+      PolicyDetails: keptWithReadOnly8874('PolicyDetails.CrossRegionCopyConfiguration'),
+      State: KEPT_14,
+      Tags: RESET_14,
+    },
   ],
   [
     'AWS::DMS::DataMigration',
