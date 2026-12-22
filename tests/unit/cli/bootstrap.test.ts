@@ -285,7 +285,7 @@ describe('cdkd bootstrap', () => {
     expect(names).toContain(PutBucketVersioningCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
     // go-to-k/cdkd#8828: an existing bucket's default encryption is neither
-    // read nor written over without --state-kms-key.
+    // read nor written over without --state-kms-key-id.
     expect(names).not.toContain(PutBucketEncryptionCommand.name);
     expect(names).not.toContain(GetBucketEncryptionCommand.name);
     expect(mockEnsureAssetStorage).toHaveBeenCalledWith(
@@ -740,7 +740,7 @@ describe('cdkd bootstrap: the NoEcho value MAC key (go-to-k/cdkd#7270)', () => {
   });
 });
 
-describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaults (go-to-k/cdkd#8828)', () => {
+describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS defaults (go-to-k/cdkd#8828)', () => {
   const STATE_KEY = `arn:aws:kms:us-east-1:${ACCOUNT}:key/aaaaaaaa-0000-0000-0000-000000000000`;
 
   /** DescribeKey: the NoEcho MAC alias is absent; any other key answers `meta`. */
@@ -792,7 +792,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptBucket(false);
     scriptKey(usableKey);
 
-    await runBootstrap(['--region', 'us-east-1', '--state-kms-key', 'alias/state']);
+    await runBootstrap(['--region', 'us-east-1', '--state-kms-key-id', 'alias/state']);
 
     const asked = mockKmsSend.mock.calls.map((c) => (c[0] as DescribeKeyCommand).input.KeyId);
     expect(asked).toContain('alias/state');
@@ -831,7 +831,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptBucket(true, SSE_S3);
     scriptKey(usableKey);
 
-    await runBootstrap(['--region', 'us-east-1', '--state-kms-key', STATE_KEY]);
+    await runBootstrap(['--region', 'us-east-1', '--state-kms-key-id', STATE_KEY]);
 
     const names = s3CommandNames();
     expect(names).not.toContain(PutBucketVersioningCommand.name);
@@ -849,7 +849,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptBucket(true, SSE_S3);
     scriptKey(usableKey);
 
-    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY]);
 
     expect(s3CommandNames()).toEqual([
       HeadBucketCommand.name,
@@ -867,7 +867,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     });
     scriptKey(usableKey);
 
-    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY]);
 
     expect(encryptionPuts()).toEqual([
       { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: STATE_KEY } },
@@ -893,7 +893,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
       });
       scriptKey(usableKey);
 
-      await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+      await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY]);
 
       expect(encryptionPuts()).toEqual([
         {
@@ -912,7 +912,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     });
     scriptKey(usableKey);
 
-    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY]);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY]);
 
     expect(encryptionPuts()).toEqual([
       { ApplyServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms:dsse', KMSMasterKeyID: STATE_KEY } },
@@ -932,7 +932,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptKey(usableKey);
 
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY])
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY])
     ).rejects.toThrow(/s3:GetEncryptionConfiguration/);
     const names = s3CommandNames();
     expect(names).toContain(PutBucketVersioningCommand.name);
@@ -950,13 +950,13 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptKey(usableKey);
 
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key', STATE_KEY])
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY])
     ).rejects.toThrow(/AccessDenied.*s3:GetEncryptionConfiguration/s);
     expect(encryptionPuts()).toEqual([]);
     // Under --force too: refused before versioning or the policy are touched.
     mockS3Send.mockClear();
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-kms-key', STATE_KEY])
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-kms-key-id', STATE_KEY])
     ).rejects.toThrow(/s3:GetEncryptionConfiguration/);
     expect(s3CommandNames()).toEqual([HeadBucketCommand.name, GetBucketEncryptionCommand.name]);
   });
@@ -973,7 +973,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     const westKey = STATE_KEY.replace('us-east-1', 'us-west-2');
     scriptKey({ ...usableKey, Arn: westKey });
 
-    await runBootstrap(['--region', 'ap-northeast-1', '--state-kms-key', 'alias/state']);
+    await runBootstrap(['--region', 'ap-northeast-1', '--state-kms-key-id', 'alias/state']);
 
     // The NoEcho report's client is on the bootstrap region; the state key's
     // must be on the bucket's, or a valid key there reads as NotFound.
@@ -999,7 +999,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptKey(meta as Record<string, unknown> | Error);
 
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--state-kms-key', 'k'])
+      runBootstrap(['--region', 'us-east-1', '--state-kms-key-id', 'k'])
     ).rejects.toThrow(message);
 
     expect(s3CommandNames()).toEqual([HeadBucketCommand.name]);
@@ -1011,7 +1011,7 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     scriptKey(usableKey);
 
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--state-kms-key', STATE_KEY.replace('us-east-1', 'eu-west-1')])
+      runBootstrap(['--region', 'us-east-1', '--state-kms-key-id', STATE_KEY.replace('us-east-1', 'eu-west-1')])
     ).rejects.toThrow(/is in eu-west-1, not the state bucket's region us-east-1/);
 
     const asked = mockKmsSend.mock.calls.map((c) => (c[0] as DescribeKeyCommand).input.KeyId);
@@ -1019,11 +1019,11 @@ describe('cdkd bootstrap --state-kms-key (go-to-k/cdkd#8829) and kept KMS defaul
     expect(s3CommandNames()).toEqual([HeadBucketCommand.name]);
   });
 
-  it('refuses --state-kms-key with --destroy, and an empty value, before any AWS call', async () => {
+  it('refuses --state-kms-key-id with --destroy, and an empty value, before any AWS call', async () => {
     await expect(
-      runBootstrap(['--region', 'us-east-1', '--destroy', '--state-kms-key', STATE_KEY])
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--state-kms-key-id', STATE_KEY])
     ).rejects.toThrow(/cannot be combined with --destroy/);
-    await expect(runBootstrap(['--region', 'us-east-1', '--state-kms-key', ''])).rejects.toThrow(
+    await expect(runBootstrap(['--region', 'us-east-1', '--state-kms-key-id', ''])).rejects.toThrow(
       /needs a KMS key/
     );
     expect(mockS3Send).not.toHaveBeenCalled();

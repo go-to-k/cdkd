@@ -47,7 +47,7 @@ export interface StateBucketSetupArgs {
 export interface StateBucketEncryptionArgs {
   /** cdkd created the bucket in this run (no default of the user's to keep). */
   created: boolean;
-  /** `--state-kms-key`, resolved to the key ARN (go-to-k/cdkd#8829). */
+  /** `--state-kms-key-id`, resolved to the key ARN (go-to-k/cdkd#8829). */
   kmsKeyArn?: string;
 }
 
@@ -78,7 +78,7 @@ export async function createStateBucket(args: StateBucketSetupArgs): Promise<voi
 
 /**
  * The state bucket's default encryption (go-to-k/cdkd#8828, #8829): the
- * `--state-kms-key` key when given, and otherwise nothing -- a new bucket
+ * `--state-kms-key-id` key when given, and otherwise nothing -- a new bucket
  * keeps S3's SSE-S3 default and an existing bucket's default is never written
  * over unless asked, so `--force` cannot turn a KMS default back into SSE-S3.
  *
@@ -100,7 +100,7 @@ export async function applyStateBucketEncryption(
     if (current.kind === 'unread') {
       throw new CdkdError(
         safeMsg`Could not read the default encryption of ${bucketName} (${current.reason}), ` +
-          'so --state-kms-key was not applied: without it cdkd cannot tell whether the bucket ' +
+          'so --state-kms-key-id was not applied: without it cdkd cannot tell whether the bucket ' +
           'uses DSSE-KMS, which the key change must keep. Grant s3:GetEncryptionConfiguration ' +
           'on the bucket and re-run.',
         'STATE_BUCKET_ENCRYPTION_UNREAD'
@@ -130,7 +130,7 @@ export async function applyStateBucketEncryption(
       break;
     case 'unchanged':
       report(
-        "✓ Left the bucket's default encryption unchanged (pass --state-kms-key to set a KMS key)"
+        "✓ Left the bucket's default encryption unchanged (pass --state-kms-key-id to set a KMS key)"
       );
       break;
   }
@@ -147,7 +147,7 @@ export async function configureStateBucket(
   const logger = getLogger();
 
   // On an existing bucket (--force) the encryption step goes first, so
-  // --state-kms-key on an unreadable bucket refuses before any other change.
+  // --state-kms-key-id on an unreadable bucket refuses before any other change.
   // On a bucket this run created it goes last, so a refusal there leaves the
   // bucket versioned and account-only rather than half set up.
   if (!args.created) await applyStateBucketEncryption(args);
