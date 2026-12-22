@@ -1197,6 +1197,24 @@ deploy_refused "${TS_BASE},ts2,tsregional" "${LOG_DIR}/phase6d-regional.log" \
   "Phase 6d (tsregional)"
 await_vector_indexes "${REGION}" "vec1	vec2" "Phase 6d"
 
+# The declared warm throughput is below the live one, so it is never sent and stays reported.
+expect_only_warm_throughput_drift() { # usage: expect_only_warm_throughput_drift <phase>
+  local heading="${STACK} (${REGION})" row expected
+  run_drift 1 "$1"
+  row="$(sed -nE 's/^  ~ (VectorTable[A-Za-z0-9]* \(AWS::DynamoDB::GlobalTable\))$/\1/p' "${DRIFT_OUT}")"
+  expected="⚠ ${heading}: drift detected on 1 resource
+  ~ ${row}
+    - WarmThroughput: {\"ReadUnitsPerSecond\":13000}
+    + WarmThroughput: {\"ReadUnitsPerSecond\":14000}
+    ! ${row}: WarmThroughput"
+  # The whole output is compared, so any other row, notice or error fails.
+  if [ -z "${row}" ] ||
+    [ "$(grep -vE "^$|^! .*: a failed deploy, or an update AWS did not apply, left properties unsettled on 1 resource " "${DRIFT_OUT}")" != "${expected}" ]; then
+    echo "FAIL: $1: drift must report only the warm throughput cdkd did not send" >&2
+    exit 1
+  fi
+}
+
 echo "==> Phase 6e: a vector index removed"
 deploy "${TS_BASE},ts3" "${LOG_DIR}/phase6e.log"
 await_vector_indexes "${REGION}" "vec1" "Phase 6e"
@@ -1209,22 +1227,14 @@ expect_capacity "${TABLE7}" 4 3 "Phase 6e (go-to-k/cdkd#5604)"
 expect_capacity "${TABLE8}" 3 1 "Phase 6e (go-to-k/cdkd#5604)"
 expect_replica_read "${TABLE9}" 4 2 "Phase 6e (go-to-k/cdkd#5604)"
 expect_capacity "${TABLE9}" 4 6 "Phase 6e (replicated write adjustment, go-to-k/cdkd#8340)"
-run_drift 0 "Phase 6e"
-if grep -qE "${GT_ROW}" "${DRIFT_OUT}"; then
-  echo "FAIL: Phase 6e: drift reports a table just deployed (go-to-k/cdkd#5604)" >&2
-  exit 1
-fi
+expect_only_warm_throughput_drift "Phase 6e"
 echo "    OK: vec2 removed in both regions, warm throughput kept, ceiling and capacity back"
 
 echo "==> Phase 6f: both regions of ${TABLE9} move in one deploy (go-to-k/cdkd#5604)"
 deploy "${TS_BASE},ts3,ts4" "${LOG_DIR}/phase6f.log"
 expect_replica_read "${TABLE9}" 5 5 "Phase 6f"
-run_drift 0 "Phase 6f"
-if grep -qE "${GT_ROW}" "${DRIFT_OUT}"; then
-  echo "FAIL: Phase 6f: drift reports a table just deployed (go-to-k/cdkd#5604)" >&2
-  exit 1
-fi
-echo "    OK: both regions read 5 after one deploy, no drift"
+expect_only_warm_throughput_drift "Phase 6f"
+echo "    OK: both regions read 5 after one deploy, no other drift"
 
 before_refusal="$(replica_write_state)"
 echo "==> Phase 6g: the schema rejects literal write capacity before deployment (go-to-k/cdkd#5604)"
