@@ -117,6 +117,16 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
   ['AWS::ApplicationInsights::Application', { CWEMonitorEnabled: KEPT_14, Tags: RESET_14 }],
   ['AWS::ApplicationSignals::InstrumentationConfig', { Tags: RESET_14 }],
   [
+    'AWS::Assurance::Environment',
+    {
+      Description: { ...KEPT_14, evidence: '#8908' },
+      KmsKeyArn: { ...RESET_14, evidence: '#8908' },
+      OperatorRole: { ...KEPT_14, evidence: '#8908' },
+      Regions: { ...KEPT_14, evidence: '#8908' },
+      Tags: { ...RESET_14, evidence: '#8908' },
+    },
+  ],
+  [
     'AWS::B2BI::Capability',
     {
       InstructionsDocuments: refused14(

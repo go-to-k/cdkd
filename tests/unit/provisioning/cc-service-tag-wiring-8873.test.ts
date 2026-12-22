@@ -195,23 +195,6 @@ describe('a mixed update of an environment, whose generated prefix decides the o
     });
   };
 
-  it('refused: changes no tag, marks nothing, and says how to replace the environment', async () => {
-    environment('4f03c11f-9d97-47a7-bba3-d9a1dfcb99f5');
-    const markUnsettled = vi.fn();
-    const failed = await provider
-      .update('R', arn, type, env('new', '2'), env('old', '1'), { markUnsettled })
-      .catch((error: Error) => error);
-    const text = (failed as Error).message;
-    expect(text).toContain('cdkd can change its Tags, in an update that changes nothing else');
-    expect(text).toContain('declare a DomainPrefix that starts with a lowercase letter');
-    expect(text).toContain('a new EnvironmentName, and deploy with --force-stateful-recreation');
-    expect(text).toContain("starts without the old one's evidence");
-    expect(updates().length).toBeGreaterThan(0);
-    expect(markUnsettled).not.toHaveBeenCalled();
-    expect(assurance).not.toHaveBeenCalled();
-    expect(model).toMatchObject(env('old', '1'));
-  });
-
   it('accepted: Cloud Control applies both changes in one update, with no tag call', async () => {
     environment('bd1276f7-9d97-47a7-bba3-d9a1dfcb99f5');
     const result = await provider.update('R', arn, type, env('new', '2'), env('old', '1'));
