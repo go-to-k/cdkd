@@ -1,6 +1,6 @@
 /**
  * go-to-k/cdkd#8864, the property twin of `specs/tla/gc-scan`'s `NoLiveAssetDeleted`
- * (CdkdGcScan.tla:126): whatever a deploy and `cdkd rollback` of the stack do between any two of
+ * (CdkdGcScan.tla:125): whatever a deploy and `cdkd rollback` of the stack do between any two of
  * gc's (or `cdkd bootstrap --destroy`'s) backend calls, the scan either refuses or still names the
  * old asset the stack needs.
  *
