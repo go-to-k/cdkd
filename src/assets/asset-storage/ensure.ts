@@ -17,7 +17,11 @@ import { getLogger } from '../../utils/logger.js';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { buildDenyExternalAccessPolicy } from '../../utils/deny-external-access-policy.js';
-import { applyBucketDefaultEncryption } from '../../utils/bucket-default-encryption.js';
+import {
+  applyKeyedBucketEncryption,
+  describeKmsDefault,
+  type BucketEncryptionOutcome,
+} from '../../utils/bucket-default-encryption.js';
 import { pasteableCommand } from '../../utils/pasteable-command.js';
 import {
   ASSET_SUPPORT_VERSION,
@@ -51,6 +55,8 @@ export interface EnsureAssetStorageOptions {
   /** Custom name must not conflict with the existing marker's; auto-create never passes one. */
   assetBucketName?: string;
   containerRepoName?: string;
+  /** `--bootstrap-kms-key-id`, resolved to the key ARN; never passed by auto-create. */
+  kmsKeyArn?: string;
 }
 
 /**
@@ -188,15 +194,22 @@ export async function ensureAssetStorage(
     }
   }
 
-  if (!bucketExists || force) {
-    // No versioning, and no default-encryption write on existing buckets: --force must not turn a
-    // user's KMS default into SSE-S3.
-    const encryption = await applyBucketDefaultEncryption({
+  // No default-encryption write on an existing bucket without the flag: --force must not turn a
+  // user's KMS default into SSE-S3.
+  const applyEncryption = (): Promise<BucketEncryptionOutcome> =>
+    applyKeyedBucketEncryption({
       s3: s3Client,
       bucket: assetBucket,
       expectedBucketOwner: accountId,
       created: bucketCreated,
+      ...(options.kmsKeyArn !== undefined && { kmsKeyArn: options.kmsKeyArn }),
+      flag: '--bootstrap-kms-key-id',
+      unreadCode: 'ASSET_BUCKET_ENCRYPTION_UNREAD',
     });
+  if (!bucketExists || force) {
+    // An existing bucket refuses an unreadable default before any other change; a created one is
+    // hardened first, so a refusal leaves it account-only.
+    let encryption = bucketCreated ? undefined : await applyEncryption();
     await s3Client.send(
       new PutPublicAccessBlockCommand({
         Bucket: assetBucket,
@@ -220,11 +233,13 @@ export async function ensureAssetStorage(
         ),
       })
     );
-    const encryptionLabel =
-      encryption.kind === 'unchanged' ? 'default encryption left unchanged' : 'SSE-S3 encryption';
+    encryption ??= await applyEncryption();
     logger.info(
-      safeMsg`✓ Configured asset bucket (${encryptionLabel}, public access block, deny external access)`
+      safeMsg`✓ Configured asset bucket (${encryptionLabel(encryption)}, public access block, deny external access)`
     );
+  } else if (options.kmsKeyArn !== undefined) {
+    const encryption = await applyEncryption();
+    logger.info(safeMsg`✓ Asset bucket encryption: ${encryptionLabel(encryption)}`);
   }
 
   // Warn on failure: bootstrap without lifecycle permissions must still succeed.
@@ -289,4 +304,15 @@ export async function ensureAssetStorage(
   logger.info(`✓ Wrote bootstrap marker (${markerKey})`);
 
   return { assetBucket, containerRepo };
+}
+
+function encryptionLabel(outcome: BucketEncryptionOutcome): string {
+  switch (outcome.kind) {
+    case 'kms-applied':
+      return describeKmsDefault(outcome.kms);
+    case 's3-default':
+      return 'SSE-S3 encryption';
+    case 'unchanged':
+      return 'default encryption left unchanged';
+  }
 }

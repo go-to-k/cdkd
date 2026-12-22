@@ -556,6 +556,13 @@
       ]
     },
     {
+      "name": "asset-bucket-kms",
+      "annotated": true,
+      "scenarios": [
+        "cdkd-asset-storage"
+      ]
+    },
+    {
       "name": "asset-migration",
       "annotated": true,
       "scenarios": [
@@ -4374,6 +4381,7 @@
       "fixtures": [
         "asset-auto-create",
         "asset-bootstrap",
+        "asset-bucket-kms",
         "asset-migration",
         "gc-custom-asset-names"
       ]
