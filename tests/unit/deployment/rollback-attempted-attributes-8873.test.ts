@@ -2,6 +2,8 @@
 import { expect, it, vi } from 'vite-plus/test';
 import {
   replayFailedOperations,
+  replayRollback,
+  type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
@@ -69,5 +71,39 @@ it.each([true, false])(
     const context = update.mock.calls[0]![5];
     const told = automatic ? context.unsettledForwardValues : context.unsettledRecordedValues;
     expect(told).toEqual(attemptedProperties);
+  }
+);
+
+it.each([true, false])(
+  'takes the word of a provider that confirmed the list in a completed revert (%s)',
+  async (confirmed) => {
+    const live = { [KEY]: [level, { Key: 'idle', Value: '60' }] };
+    const result = { physicalId: 'tg', wasReplaced: false, ...(confirmed && { confirmedLists: [KEY] }) };
+    const provider = {
+      update: vi.fn().mockResolvedValue(result),
+      readCurrentState: vi.fn().mockResolvedValue(live),
+    };
+    const previousState: ResourceState = {
+      physicalId: 'tg',
+      resourceType: TYPE,
+      provisionedBy: 'cc-api',
+      properties: { [KEY]: [level] },
+      attributes: {},
+      dependencies: [],
+    };
+    const op = {
+      ...{ logicalId: 'R', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'tg' },
+      ...{ previousState, properties: previousState.properties, provisionedBy: 'cc-api' },
+    } as unknown as CompletedOperation;
+    const state = { R: { ...previousState, unsettledProperties: [KEY] } };
+    const ctx = {
+      region: 'us-east-1',
+      logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }) },
+      recordEvent: vi.fn(),
+    } as unknown as RollbackExecutorContext;
+    await replayRollback([op], state, 'S', ctx);
+    expect(provider.update).toHaveBeenCalledTimes(1);
+    expect(state.R.unsettledProperties ?? []).toEqual(confirmed ? [] : [KEY]);
   }
 );

@@ -32,17 +32,16 @@ const lists = Object.entries(shapes).flatMap(([type, members]) =>
     .map(([path]) => [type, path, members?.[`${path}[]`]] as const)
 );
 
-/** Settled at once, or still off when the bound passes. */
-async function settles(
+async function confirm(
   resourceType: string,
   name: string,
   sent: unknown,
   live: unknown,
   previous?: unknown,
   context: Partial<NonNullable<Input['context']>> = {}
-): Promise<boolean> {
+): ReturnType<typeof confirmLateApplyRevert> {
   let clock = 0;
-  const result = await confirmLateApplyRevert({
+  return confirmLateApplyRevert({
     logicalId: 'R',
     resourceType,
     physicalId: 'r',
@@ -61,8 +60,10 @@ async function settles(
     debug: vi.fn(),
     warn: vi.fn(),
   } as Input);
-  return result.leftUnsettled === undefined;
 }
+/** Settled at once, or still off when the bound passes. */
+const settles = async (...args: Parameters<typeof confirm>): Promise<boolean> =>
+  (await confirm(...args)).leftUnsettled === undefined;
 /** The same for a rollback, which throws at the bound. */
 const restores = (
   type: string,
@@ -228,6 +229,9 @@ describe('attribute lists AWS reads back whole (go-to-k/cdkd#8873)', () => {
         physicalId: 'r',
         confirmedLists: [name],
       });
+      expect((await confirm(type, name, sent, live)).confirmedLists).toEqual([name]);
+      const old = [entry('level', 'info')];
+      expect((await confirm(type, name, sent, old)).confirmedLists).toBeUndefined();
       const properties = { [name]: sent };
       const resource = {
         ...{ physicalId: 'r', resourceType: type, properties, attributes: {}, dependencies: [] },
