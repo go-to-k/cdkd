@@ -37,6 +37,7 @@ import {
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';
+import { failedNestedStacks } from '../../../state/empty-consumer-record.js';
 import { letGoTakenBackCreates, removeFullyRolledBackRecord } from './ledger-hold.js';
 import {
   nameScopeOf,
@@ -496,6 +497,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
     };
 
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
+    // Read before the replay pops the segments: only they name a child whose record was never saved.
+    const failedNested = failedNestedStacks(stackName, journal.segments);
     let totalFailures = 0;
     let totalWarnings = 0;
     const failedOrphanIds: string[] = [];
@@ -711,7 +714,8 @@ export async function runRollbackReplay(ctx: RollbackReplayContext): Promise<voi
         Object.keys(stateResources).length === 0 &&
         survivingOrphans.length === 0 &&
         ![baseState, supersededHost].some(holdsSupersededResources),
-      baseState
+      baseState,
+      failedNested
     );
 
     if (declinedRewrite) {

@@ -240,6 +240,12 @@ describe('a consumer that may hold something keeps blocking (#8951)', () => {
         segments: [segment({ reason: 'auto-rollback-started' })],
       },
     }],
+    ['refused its create under --no-rollback', {
+      'Consumer~Child': {
+        state: emptyRecord({ imports: undefined, outputReads: undefined }),
+        segments: [segment({ reason: 'no-rollback-failure', failedOperations: [refusedCreate] })],
+      },
+    }],
     ['never saved its record but journaled a create', {
       'Consumer~Child': {
         unlisted: true,
