@@ -28,7 +28,9 @@ function conflicts(a: unknown, b: unknown): boolean {
 export function removedKeyOf(
   coordinate: NoEchoCoordinate,
   prior: unknown,
-  next: unknown
+  next: unknown,
+  /** AWS may hold the item the template replaced, so a position alone does not name it. */
+  unsent = false
 ): RemovedSecretKey | 'dropped-item' | undefined {
   const out: (string | number)[] = [];
   let before = prior;
@@ -47,7 +49,9 @@ export function removedKeyOf(
           : -1;
       } else {
         index =
-          after.length === before.length && !conflicts(element, after[segment]) ? segment : -1;
+          after.length === before.length && !(unsent && conflicts(element, after[segment]))
+            ? segment
+            : -1;
       }
       if (index < 0) return 'dropped-item';
       out.push(index);

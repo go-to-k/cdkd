@@ -366,20 +366,8 @@ function isKeyed(live: unknown, source: unknown, coordinate: NoEchoCoordinate): 
   });
 }
 
-const isMemberName = (segment: string | number): boolean => typeof segment === 'string';
-
 const isSame = (a: unknown, b: unknown): boolean =>
   a === b || (typeof a === 'object' && typeof b === 'object' && isDeepStrictEqual(a, b));
-
-/** Whether both records hold as many items in the list `coordinate` enters last. */
-function keepsListLength(before: unknown, after: unknown, coordinate: NoEchoCoordinate): boolean {
-  const list = coordinate.slice(
-    0,
-    coordinate.findLastIndex((segment) => !isMemberName(segment))
-  );
-  const [a, b] = [valueAtCoordinate(before, list), valueAtCoordinate(after, list)];
-  return Array.isArray(a) && Array.isArray(b) && a.length === b.length;
-}
 
 /** How many items of the list `coordinate` enters last declare its member. */
 function declaredCount(properties: unknown, coordinate: NoEchoCoordinate): number {
@@ -479,6 +467,23 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     coordinates.filter((at) => isOffTemplate(bag, properties, at, isSecretReference));
   const unidentified = (from: unknown, coordinate: NoEchoCoordinate): (string | number)[][] =>
     possiblePathsOf(readback, from, coordinate, isSecretReference, true);
+  // One answer for every item of a list that cannot be paired, or a long one costs its cube.
+  const placesByMember = new Map<string, (string | number)[][]>();
+  const placesOf = (removed: NoEchoCoordinate): (string | number)[][] => {
+    const listed = removed.findLastIndex((segment) => typeof segment === 'number');
+    const member = JSON.stringify(removed.map((segment, i) => (i === listed ? null : segment)));
+    let places = placesByMember.get(member);
+    if (places === undefined) {
+      const present = unidentified(properties, removed).filter(
+        (place) => valueAtCoordinate(readback, place) !== undefined
+      );
+      const isHeldBesides = present.length > declaredCount(properties, removed);
+      places = input.unsent || isHeldBesides ? offTemplateOnly(present) : [];
+      placesByMember.set(member, places);
+      removedHits.push(...places);
+    }
+    return places;
+  };
   // Only under these keys can the bag show that a removed value was secret.
   let keysRewritten: ReadonlySet<unknown> | undefined;
   const rewrittenKeys = (): ReadonlySet<unknown> =>
@@ -497,7 +502,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       ...(noEchoLeavesOf(prior) ?? []).map((coordinate) => ({ coordinate })),
     ];
     for (const { coordinate, text } of positions) {
-      const removal = removedKeyOf(coordinate, priorProperties, properties);
+      const removal = removedKeyOf(coordinate, priorProperties, properties, input.unsent);
       if (removal === undefined) {
         if (input.unsent !== true) continue;
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
@@ -511,47 +516,20 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       if (removal === 'dropped-item') {
         // The template no longer orders it, so the earlier one locates what AWS still holds.
         const held = readbackPathOf(readback, priorProperties, coordinate, isSecretReference);
-        const member = coordinate.slice(0, coordinate.findLastIndex(isMemberName) + 1);
-        const isMember = member.some((segment) => typeof segment === 'number');
-        const present = unidentified(priorProperties, isMember ? member : coordinate).filter(
-          (place) => valueAtCoordinate(readback, place) !== undefined
-        );
-        const isHeldBesides = isMember && present.length > declaredCount(properties, member);
-        const guesses = input.unsent || isHeldBesides ? present : [];
         // A deploy sent the list, so a place known by position only holds what it sent.
         const isSure = input.unsent || isKeyed(readback, priorProperties, coordinate);
+        const guesses = input.unsent ? unidentified(priorProperties, coordinate) : [];
         const hits = offTemplateOnly(held && isSure ? [held] : guesses);
         removedHits.push(...hits);
-        if (hits.length === 0) {
-          // A later read may return it.
-          if (
-            isMember &&
-            !isSure &&
-            valueAtCoordinate(properties, member) === undefined &&
-            keepsListLength(priorProperties, properties, member)
-          ) {
-            unread.push(member);
-          }
-          continue;
-        }
-        for (const place of held ? [held] : hits) {
-          const value = valueAtCoordinate(readback, place);
-          for (const at of maskedStringLeaves(value, () => true)) {
-            const leaf = valueAtCoordinate(value, at);
-            learn(text === undefined ? leaf : plaintextFor(text, leaf));
-          }
-        }
+        if (held === undefined || hits.length === 0) continue;
+        const leaf = valueAtCoordinate(readback, held);
+        learn(text === undefined ? leaf : plaintextFor(text, leaf));
         continue;
       }
       const at = readbackPathOf(readback, properties, removal.removed, isSecretReference);
       if (at === undefined) {
-        const present = unidentified(properties, removal.removed).filter(
-          (place) => valueAtCoordinate(readback, place) !== undefined
-        );
-        const isHeldBesides = present.length > declaredCount(properties, removal.removed);
-        const places = input.unsent || isHeldBesides ? offTemplateOnly(present) : [];
-        if (places.length > 0) removedHits.push(...places);
-        else unread.push(removal.removed);
+        const places = placesOf(removal.removed);
+        if (places.length === 0) unread.push(removal.removed);
         continue;
       }
       removedHits.push(at);
@@ -580,7 +558,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       ) {
         continue;
       }
-      const removal = removedKeyOf(coordinate, priorProperties, properties);
+      const removal = removedKeyOf(coordinate, priorProperties, properties, input.unsent);
       if (removal === undefined) continue;
       const dropped = removal === 'dropped-item';
       const at = readbackPathOf(
@@ -675,7 +653,7 @@ function positionsWithoutReadback(
       ...maskedStringLeaves(record.properties, mentionsMask),
       ...(noEchoLeavesOf(record) ?? []),
     ]) {
-      const removal = removedKeyOf(coordinate, record.properties, properties);
+      const removal = removedKeyOf(coordinate, record.properties, properties, unsent);
       if (removal === undefined) {
         const at = readbackPathOf(properties, record.properties, coordinate, isSecretReference);
         const now = at && valueAtCoordinate(properties, at);

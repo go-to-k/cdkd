@@ -698,6 +698,43 @@ describe('a kept secret in a list AWS returns in another order', () => {
       expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
     });
 
+    it('masks a duplicate though another item declares the member', () => {
+      const other = { RoleArn: 'public-role' };
+      const read = { Targets: [{ Input: '{}', RoleArn: OLD_SECRET }, other], RoleArn: OLD_SECRET };
+      const written = write(read, {}, { Targets: [{ Input: '{}' }, other] }, {}, [
+        record({ Targets: [{ Input: REFERENCE, RoleArn: REFERENCE }, other] }),
+      ]);
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+      expect(JSON.stringify(written.observedProperties)).toContain('public-role');
+    });
+
+    it('masks a nested list on a later read when the first read omits it', () => {
+      const tags = (Value: string) => ({ Tags: [{ Key: 'x', Value }] });
+      const first = write({ Targets: [item(2)] }, tags(REFERENCE));
+      const later = write(
+        { Targets: [item(2, tags(OLD_SECRET))] },
+        {},
+        { Targets: [item(2)] },
+        { observedMaskedLeaves: first.observedMaskedLeaves },
+        []
+      );
+      expect(JSON.stringify(later.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
+    it('answers a long list that cannot be paired in one pass', () => {
+      const list = (each: (i: number) => object) => ({
+        Targets: Array.from({ length: 800 }, (_, i) => each(i)),
+      });
+      const read = list((i) => ({ D: `b${799 - i}`, V: `${OLD_SECRET}-${i}` }));
+      const next = list((i) => ({ D: `b${i}` }));
+      const start = performance.now();
+      const written = write(read, {}, next, {}, [
+        record(list((i) => ({ D: `a${i}`, V: REFERENCE }))),
+      ]);
+      expect(performance.now() - start).toBeLessThan(5_000);
+      expect(JSON.stringify(written.observedProperties)).not.toContain(OLD_SECRET);
+    });
+
     it('masks it on a later read when the first read omits it', () => {
       const first = write({ Targets: [item(2)] }, { RoleArn: REFERENCE });
       expect(first.observedProperties).toEqual({ Targets: [item(2)] });
