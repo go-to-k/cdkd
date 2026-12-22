@@ -17,13 +17,14 @@
      src/cli/commands/bootstrap-destroy.ts
 
    Code map:
-     Begin        command.ts:152 refuseWhileLocked, then the listing with
-                  ETags before any read (scan.ts:133; bootstrap-destroy.ts:102)
-     ReadState    the state.json reads (scan.ts:146)
-     ReadJournal  the journal reads (scan.ts:217), absent before #8864:
+     Begin        command.ts:153 refuseWhileLocked (bootstrap-destroy.ts:110,
+                  ASSET_STORAGE_LOCKED), then the listing with ETags before any
+                  read (scan.ts:129; bootstrap-destroy.ts:108)
+     ReadState    the state.json reads (scan.ts:142)
+     ReadJournal  the journal reads (scan.ts:213), absent before #8864:
                   `ReadJournals`
-     Check        unsettledDuringScan (state-file-keys.ts:69) over a second
-                  listing (scan.ts:219; bootstrap-destroy.ts:119): a lock in
+     Check        unsettledDuringScan (state-file-keys.ts:72) over a second
+                  listing (scan.ts:215; bootstrap-destroy.ts:144): a lock in
                   either listing, or a state file or journal whose ETag
                   changed, refuses; absent before #8864's review: `Settle`
      Delete       the reclaim of every unreferenced asset
