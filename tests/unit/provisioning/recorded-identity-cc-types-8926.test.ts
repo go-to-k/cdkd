@@ -135,6 +135,7 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
   (
     [
       ['its ARN holds an id AWS assigned, so the delete is exact', ['AWS::CloudTrail::EventDataStore', 'AWS::Connect::DataTable', 'AWS::DocDBElastic::ClusterSnapshot', 'AWS::Kinesis::Channel', 'AWS::NeptuneGraph::GraphSnapshot', 'AWS::Omics::RunCache', 'AWS::SageMaker::MlflowApp']],
+      ['its documented ARN holds an id AWS assigned (not measured)', ['AWS::CleanRoomsML::TrainingDataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::WorkSpacesWeb::TrustStore']],
       ['not measured: its ARN may hold only the name', ['AWS::Kinesis::Queue']],
       ['not measured: cost of the resource or of what it needs', ['AWS::ElastiCache::ServerlessCache', 'AWS::ElastiCache::ServerlessCacheSnapshot', 'AWS::Lightsail::DatabaseSnapshot', 'AWS::OpenSearchServerless::Index', 'AWS::RDS::DBShardGroup']],
       ['not measured: needs a parent resource that is costly or slow to make', ['AWS::MediaPackage::Asset', 'AWS::SCN::Dataset', 'AWS::StorageGateway::Tape']],
@@ -142,7 +143,7 @@ const NO_ROW: Record<string, string> = Object.fromEntries(
       ['not measured: needs a paid subscription', ['AWS::QuickSight::DataSet', 'AWS::QuickSight::KnowledgeBase', 'AWS::QuickSight::Space']],
       ['its Id is the account and the domain name, and the model has no creation time', ['AWS::OpenSearchService::Domain']],
       ['its CacheClusterCreateTime is the cache cluster\'s, and the model has no time of its own', ['AWS::ElastiCache::Snapshot']],
-      ['its model has no top-level id or creation time of its own', ['AWS::Cassandra::Table', 'AWS::CleanRooms::IdMappingTable', 'AWS::CleanRooms::IntermediateTable', 'AWS::CleanRoomsML::TrainingDataset', 'AWS::DataBrew::Dataset', 'AWS::ElasticLoadBalancingV2::TrustStore', 'AWS::Forecast::Dataset', 'AWS::Lightsail::Database', 'AWS::Lightsail::InstanceSnapshot', 'AWS::MemoryDB::Snapshot', 'AWS::OpenSearchServerless::CollectionIndex', 'AWS::Personalize::Dataset', 'AWS::RedshiftServerless::Snapshot', 'AWS::Rekognition::Collection', 'AWS::Rekognition::Dataset', 'AWS::ResourceExplorer2::Index', 'AWS::Timestream::Database', 'AWS::Timestream::Table', 'AWS::WorkSpacesWeb::TrustStore']],
+      ['its model has no top-level id or creation time of its own', ['AWS::Cassandra::Table', 'AWS::DataBrew::Dataset', 'AWS::Forecast::Dataset', 'AWS::Lightsail::Database', 'AWS::Lightsail::InstanceSnapshot', 'AWS::MemoryDB::Snapshot', 'AWS::OpenSearchServerless::CollectionIndex', 'AWS::Personalize::Dataset', 'AWS::RedshiftServerless::Snapshot', 'AWS::Rekognition::Collection', 'AWS::Timestream::Database', 'AWS::Timestream::Table']],
       ['holds no data: a place index is a setting for searches of the map data AWS keeps', ['AWS::Location::PlaceIndex']],
     ] as Array<[string, string[]]>
   ).flatMap(([reason, types]) => types.map((type) => [type, reason]))
@@ -177,9 +178,9 @@ describe('the data types only Cloud Control handles', () => {
       const own = type.split('::')[2]!;
       if (!/(?:Snapshot|Backup|Tape|Table|Database|Data[sS]et|Data[sS]tore|Store|Index|Collection|Cache)$/.test(own)) continue;
       const assigned = (readOnly[type] ?? []).filter((path) => path.length === 1).map((path) => path[0]!);
-      const last = paths.at(-1)!.split('/').pop()!;
-      const isArn = /arn$/i.test(last);
-      if (assigned.includes(last) && !isArn) continue;
+      const parts = paths.map((path) => path.split('/').pop()!);
+      const isArn = /arn$/i.test(parts.at(-1)!);
+      if (parts.some((part) => assigned.includes(part) && !/arn$/i.test(part))) continue;
       // An id of its own beside the ARN is what the ARN ends in.
       if (isArn && assigned.some((name) => name === 'Id' || name === `${own}Id` || (name.endsWith('Id') && own.endsWith(name.slice(0, -2))))) continue;
       if (!Object.hasOwn(NO_ROW, type) && !ccRows.includes(type)) undecided.push(type);
