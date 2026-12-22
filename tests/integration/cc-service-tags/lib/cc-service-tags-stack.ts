@@ -3,9 +3,9 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 
 /**
- * Cloud Control refuses every update of the first two types, of a dataset without primary keys, and
- * of an environment whose generated domain prefix starts with a digit, so each changes through its
- * service.
+ * Cloud Control refuses every update of an endpoint that limits no algorithms, of any credential
+ * provider, of a dataset without primary keys, and of an environment whose generated domain prefix
+ * starts with a digit, so each changes through its service.
  *
  * covers: AWS::CertificateManager::AcmeEndpoint
  * covers: AWS::CredentialBroker::CredentialProvider
@@ -50,8 +50,9 @@ export class CcServiceTagsStack extends cdk.Stack {
     const tagged = [
       add('Endpoint', 'AWS::CertificateManager::AcmeEndpoint', {
         AuthorizationBehavior: 'PRE_APPROVED',
+        // AWS keeps a limit once it is set, and from then on Cloud Control updates the endpoint.
         CertificateAuthority: {
-          PublicCertificateAuthority: { AllowedKeyAlgorithms: changes('Endpoint') ? ['RSA_2048', 'EC_prime256v1'] : ['EC_prime256v1'] },
+          PublicCertificateAuthority: phase === 'renamed' ? { AllowedKeyAlgorithms: ['RSA_2048'] } : {},
         },
         // AWS keeps the contact when the template drops it.
         Contact: phase === 'untagged' ? undefined : changes('Endpoint') ? 'NOT_REQUIRED' : 'REQUIRED',

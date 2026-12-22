@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { UpdateCredentialProviderRequest$ } from '@aws-sdk/client-credentialbroker-control';
 import { fakeAttempts } from './fake-attempts.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
-import { SERVICE_UPDATES } from '../../../src/provisioning/cloud-control/service-api-update-types.js';
+import {
+  PROVIDER_CONFIGURATION_MEMBERS,
+  SERVICE_UPDATES,
+} from '../../../src/provisioning/cloud-control/service-api-update-types.js';
 import { planServiceUpdate } from '../../../src/provisioning/cloud-control/service-api-update.js';
 import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
@@ -121,7 +124,7 @@ function apply({ constructor, input }: Command): void {
 
 function use(resourceType: string, live: Bag = {}): void {
   type = resourceType;
-  model = { Arn: ARNS[type], ...live };
+  model = { Arn: ARNS[type], ...(type === PROVIDER && { Status: 'READY' }), ...live };
   const names = [...TOP_LEVEL_PROPERTIES.get(type)!, 'Arn'];
   cfn.mockResolvedValue({
     Schema: JSON.stringify({
@@ -205,6 +208,10 @@ describe('every property the types can update (#8934)', () => {
   });
 
   it('ends each removal as measured', () => {
+    const verdict = (name: string, property: string) => CC_TOP_LEVEL_REMOVALS.get(name)![property]?.verdict;
+    expect(verdict(ENDPOINT, 'Contact')).toBe('kept-cfn-parity');
+    expect(verdict(DATASET, 'Description')).toBe('refuse-cfn-fails');
+    for (const name of [ENDPOINT, PROVIDER, DATASET]) expect(verdict(name, 'Tags')).toBe('reset');
     for (const [name, { fields }] of SERVICE_UPDATES) {
       const rows = CC_TOP_LEVEL_REMOVALS.get(name)!;
       for (const [property, field] of fields) {
@@ -282,7 +289,7 @@ describe('an ACME endpoint (#8934)', () => {
     use(ENDPOINT);
     await expect(
       update({ CertificateAuthority: value, Contact: 'REQUIRED' }, { CertificateAuthority: limit() })
-    ).rejects.toThrow('cdkd can change its Tags, CertificateAuthority, Contact, in an update');
+    ).rejects.toThrow('cdkd can change its Tags, CertificateAuthority (but not remove it), Contact, in an update');
     expect(service).not.toHaveBeenCalled();
   });
 });
@@ -333,6 +340,7 @@ describe('the secret of a credential provider (#8934)', () => {
         'only a masked or unresolved value for ProviderConfigurationInput, so nothing was changed'
       );
       expect(service).not.toHaveBeenCalled();
+      expect(cc.mock.calls.map(([c]) => (c as Command).constructor.name)).not.toContain('UpdateResourceCommand');
       expect(markUnsettled).not.toHaveBeenCalled();
     }
   );
@@ -407,6 +415,40 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(done.leftUnsettled).toBeUndefined();
   });
 
+  it.each<[string, readonly string[], boolean]>([
+    ['stays UPDATING', ['UPDATING'], false],
+    ['turns FAILED', ['UPDATING', 'FAILED'], true],
+    ['ends READY', ['UPDATING', 'READY'], undefined as never],
+  ])('of a marked property is not settled by a provider that %s', async (_, statuses, fails) => {
+    use(PROVIDER, { Name: 'n', Status: statuses[0] });
+    fakeClock();
+    const pause = provider.sleep;
+    provider.sleep = (ms) => {
+      model['Status'] = statuses.at(-1);
+      return pause(ms);
+    };
+    const updating = update(bag('n', key('two'), []), bag('n', key('one'), []), {
+      unsettledProperties: new Set(['ProviderConfigurationInput']),
+    });
+    if (fails) {
+      await expect(updating).rejects.toThrow('reports that the update of the credential provider failed');
+      return;
+    }
+    const { leftUnsettled } = await updating;
+    expect(leftUnsettled).toEqual(fails === false ? ['ProviderConfigurationInput'] : undefined);
+  });
+
+  it('names the grant types AWS keeps, and only when the update drops them', async () => {
+    use(PROVIDER, { Name: 'n' });
+    const warn = vi.spyOn(provider['logger'], 'warn').mockImplementation(() => undefined);
+    const { AllowedGrantTypes: _, ...rest } = oauth.OauthConfiguration;
+    await update(bag('n', { OauthConfiguration: rest }), bag('n', oauth));
+    expect(warn.mock.calls.flat().join()).toContain('keeps the previous AllowedGrantTypes');
+    warn.mockClear();
+    await update(bag('m', { OauthConfiguration: rest }), bag('n', { OauthConfiguration: rest }));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   const oauth = {
     OauthConfiguration: {
       AllowedGrantTypes: ['AUTHORIZATION_CODE'],
@@ -448,30 +490,57 @@ describe('the secret of a credential provider (#8934)', () => {
     });
   });
 
-  /** Every member name below a schema of the SDK: `[kind, , , , names or element, members]`. */
-  function memberNames(schema: unknown, seen = new Set<unknown>(), names = new Set<string>()) {
-    const node: unknown = typeof schema === 'function' ? (schema as () => unknown)() : schema;
-    if (!Array.isArray(node) || seen.has(node)) return names;
-    seen.add(node);
-    for (const part of node as unknown[]) {
-      if (Array.isArray(part) && part.length > 0 && part.every((p) => typeof p === 'string'))
-        for (const name of part as string[]) names.add(name);
-      memberNames(part, seen, names);
-    }
-    return names;
+  /** The members of each member below a schema of the SDK: `[kind, , , , names or element, members]`. */
+  function memberTree(schema: unknown, parent: string, tree: Record<string, Set<string>> = {}, seen: unknown[] = []) {
+    const node = (typeof schema === 'function' ? (schema as () => unknown)() : schema) as unknown[];
+    if (!Array.isArray(node) || seen.includes(node)) return tree;
+    const below = [...seen, node];
+    if (Array.isArray(node[0]) || typeof node[0] === 'function') return memberTree(node[0], parent, tree, below);
+    if (node[0] === 1 || node[0] === 2) return memberTree(node[4], parent, tree, below);
+    if (node[0] !== 3 && node[0] !== 4) return tree;
+    const names = (node[4] as string[]).map((name) => name.charAt(0).toUpperCase() + name.slice(1));
+    if (names.length > 0) (tree[parent] ??= new Set()).add(names.toSorted().join(' '));
+    names.forEach((name, i) => memberTree((node[5] as unknown[])[i], name, tree, below));
+    return tree;
   }
 
-  it('may hold exactly the members the SDK sends', () => {
-    const ids = ['credentialProviderPoolIdentifier', 'credentialProviderIdentifier', 'name'];
-    const known = [...memberNames(UpdateCredentialProviderRequest$)].filter(
-      (name) => ![...ids, 'providerConfigurationInput'].includes(name)
+  it('may hold exactly the members the SDK sends, each in its place', () => {
+    const { '': _, ...tree } = memberTree(UpdateCredentialProviderRequest$, '');
+    const known = Object.entries(tree).map(([name, members]) => [name, [...members]] as const);
+    expect(known.length).toBeGreaterThan(20);
+    expect(Object.fromEntries(known)).toEqual(
+      Object.fromEntries(
+        Object.entries(PROVIDER_CONFIGURATION_MEMBERS).map(([name, members]) => [
+          name,
+          [members.split(' ').toSorted().join(' ')],
+        ])
+      )
     );
-    expect(known.length).toBeGreaterThan(40);
     const { shape } = SERVICE_UPDATES.get(PROVIDER)!.fields.get('ProviderConfigurationInput')!;
-    const pascal = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
-    const unknown = known.filter((name) => shape!({ [pascal(name)]: 'x' }) === undefined);
-    expect(unknown).toEqual([]);
-    expect(shape!({ ApiKeyConfiguration: [{ Unknown: 'x' }] })).toBeUndefined();
+    expect(shape!(key('v'))).toEqual(wireKey('v'));
+    expect(shape!({ ApiKeyConfiguration: { ApiKey: 'v' } })).toBeUndefined();
+    expect(shape!({ ApiKeyConfiguration: [{ ApiKeySecretInput: { ApiKey: 'v' } }] })).toBeUndefined();
+    expect(shape!({ ApiKeyConfiguration: { ApiKeySecretInput: { ApiKey: { ApiKey: 'v' } } } })).toBeUndefined();
     expect(shape!('text')).toBeUndefined();
+  });
+
+  it('fails when the call itself answers FAILED, whatever a read still shows', async () => {
+    use(PROVIDER, { Name: 'old' });
+    const applied = service.getMockImplementation()!;
+    service.mockImplementation(async (command) => {
+      await applied(command);
+      return { status: 'FAILED' };
+    });
+    const markUnsettled = vi.fn();
+    await expect(
+      update(bag('new', key('two')), bag('old', key('one')), { markUnsettled })
+    ).rejects.toThrow('reports that the update of the credential provider failed');
+    expect(new Set(markUnsettled.mock.calls.flat())).toEqual(new Set(['Name', 'ProviderConfigurationInput']));
+  });
+
+  it('is not confirmed by a read that shows no status', async () => {
+    use(PROVIDER, { Name: 'old', Status: undefined });
+    const { leftUnsettled } = await update(bag('new', key('two')), bag('old', key('one')));
+    expect(leftUnsettled).toContain('ProviderConfigurationInput');
   });
 });

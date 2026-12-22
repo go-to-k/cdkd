@@ -27,6 +27,10 @@ export interface ServiceField {
   readonly removalFails?: true;
   /** The value in the shape of the call; undefined when it cannot hold every member. */
   readonly shape?: (value: unknown) => unknown;
+  /** Holds a secret of a type whose every update Cloud Control refuses, so no mask is ever sent. */
+  readonly secret?: true;
+  /** Members inside the property that AWS keeps when the template drops them, as measured. */
+  readonly keptMembers?: readonly (readonly string[])[];
 }
 
 export interface ServiceUpdate {
@@ -39,10 +43,44 @@ export interface ServiceUpdate {
   readonly shows: (name: string, desired: unknown, live: unknown) => boolean;
   /** For a service that can finish an update after it answered. */
   readonly progress?: (model: Model) => 'done' | 'running' | 'failed';
+  /** The model `progress` reads, from the call's own answer: a read right after it can be older. */
+  readonly answer?: (response: unknown) => Model;
   readonly open: (
     region: string,
     arn: string
   ) => Promise<{ client: SdkClient; send: (fields: Model) => Promise<unknown> }>;
+}
+
+/** A property AWS never reads back is held only once the service finished the update. */
+export function serviceHolds(
+  update: ServiceUpdate,
+  name: string,
+  desired: unknown,
+  model: Model
+): boolean {
+  return (
+    (update.progress?.(model) ?? 'done') === 'done' && update.shows(name, desired, model[name])
+  );
+}
+
+function memberAt(value: unknown, path: readonly string[]): unknown {
+  return path.reduce<unknown>(
+    (node, name) => (typeof node === 'object' && node !== null ? (node as Model)[name] : undefined),
+    value
+  );
+}
+
+/** The kept members this update drops, which the update cannot remove. */
+function droppedMembers(update: ServiceUpdate, names: readonly string[], input: TypeTagsInput) {
+  return names.flatMap((name) =>
+    (update.fields.get(name)?.keptMembers ?? [])
+      .filter(
+        (path) =>
+          memberAt(input.previous[name], path) !== undefined &&
+          memberAt(input.desired[name], path) === undefined
+      )
+      .map((path) => path.at(-1)!)
+  );
 }
 
 interface ServiceUpdatePlan {
@@ -77,6 +115,30 @@ export function planServiceUpdate(
   return { fields, names, tags };
 }
 
+function refuseMasked(names: readonly string[], input: TypeTagsInput, resourceType: string): void {
+  const { logicalId, physicalId, desired } = input;
+  const masked = names.filter(
+    (name) => mentionsMask(desired[name]) || valueMentionsDynamicReference(desired[name])
+  );
+  if (masked.length === 0) return;
+  throw new ProvisioningError(
+    `Refusing to update ${logicalId}: cdkd holds only a masked or unresolved value for ${masked.join(', ')}, so nothing was changed. Deploy again with the real value in the template.`,
+    resourceType,
+    logicalId,
+    physicalId
+  );
+}
+
+/** Before Cloud Control gets the update: a secret cdkd no longer holds is not worth the refusal. */
+export function refuseMaskedSecrets(update: ServiceUpdate, input: TypeTagsInput): void {
+  const names = new Set(input.patch.map((op) => parsePointer(op.path)?.[0] ?? ''));
+  refuseMasked(
+    [...names].filter((name) => update.fields.get(name)?.secret),
+    input,
+    update.resourceType
+  );
+}
+
 /** Undefined leaves Cloud Control's refusal as it is. Nothing was applied before this. */
 export async function applyServiceUpdate(
   update: ServiceUpdate,
@@ -91,14 +153,7 @@ export async function applyServiceUpdate(
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
   };
-  const masked = plan.names.filter(
-    (name) => mentionsMask(desired[name]) || valueMentionsDynamicReference(desired[name])
-  );
-  if (masked.length > 0) {
-    return fail(
-      `Refusing to update ${logicalId}: cdkd holds only a masked or unresolved value for ${masked.join(', ')}, so nothing was changed. Deploy again with the real value in the template.`
-    );
-  }
+  refuseMasked(plan.names, input, resourceType);
   if (!region || !physicalId.startsWith('arn:')) {
     return fail(
       `Cannot identify the ${noun} to update. Check its ARN and stack region before retrying.`
@@ -110,7 +165,16 @@ export async function applyServiceUpdate(
     ? await live.readRequired(`find the current ${noun} tags`, true)
     : undefined;
 
-  if (plan.names.length > 0) await sendUpdate(update, input, region, plan);
+  const failed = (model: Model | undefined): void => {
+    if (model === undefined || update.progress?.(model) !== 'failed') return;
+    fail(
+      `${service} reports that the update of the ${noun} failed. Check its status and the new ${plan.names.join(', ')} before retrying the deploy.`
+    );
+  };
+  if (plan.names.length > 0) {
+    const response = await sendUpdate(update, input, region, plan);
+    failed(update.answer?.(response));
+  }
   const tagged =
     before === undefined
       ? undefined
@@ -127,14 +191,9 @@ export async function applyServiceUpdate(
   if (plan.names.length === 0) {
     return { ...(after && { model: after }), sent: false, ...tagged };
   }
-  const progress = after === undefined ? undefined : (update.progress?.(after) ?? 'done');
-  if (progress === 'failed') {
-    return fail(
-      `${service} reports that the update of the ${noun} failed. Check its status and the new ${plan.names.join(', ')} before retrying the deploy.`
-    );
-  }
+  failed(after);
   const missing = plan.names.filter(
-    (name) => progress !== 'done' || !update.shows(name, desired[name], after?.[name])
+    (name) => !after || !serviceHolds(update, name, desired[name], after)
   );
   const unsettled = [...missing, ...(tagged?.unsettled ?? [])];
   if (missing.length > 0) {
@@ -142,6 +201,12 @@ export async function applyServiceUpdate(
     if (!after || context?.desiredFromAwsReadback || context?.replayingState) return fail(message);
     input.warn(message);
     input.unapplied.push(...missing.map((name) => [name]));
+  }
+  const kept = droppedMembers(update, plan.names, input);
+  if (kept.length > 0) {
+    input.warn(
+      `${logicalId}: ${service} keeps the previous ${kept.join(', ')}, which this update no longer declares, as with CloudFormation. To change it, declare the value you want.`
+    );
   }
   return { model: after!, sent: true, ...(unsettled.length > 0 && { unsettled }) };
 }
@@ -151,7 +216,7 @@ async function sendUpdate(
   { physicalId, context, live }: TypeTagsInput,
   region: string,
   plan: ServiceUpdatePlan
-): Promise<void> {
+): Promise<unknown> {
   const { client, send } = await update.open(region, physicalId);
   const maySet = watchAttempts(client);
   const mark = (): void => {
@@ -161,9 +226,10 @@ async function sendUpdate(
   const deadline = enclosingDeadlineSignal();
   deadline?.addEventListener('abort', mark);
   try {
-    await send(plan.fields);
+    const response = await send(plan.fields);
     // Applied, and a later tag call can still fail this update.
     for (const name of plan.names) context?.markUnsettled?.(name);
+    return response;
   } catch (error) {
     mark();
     throw error;

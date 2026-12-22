@@ -216,7 +216,8 @@ MARKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" |
   | .resources.Provider.unsettledProperties = ["ProviderConfigurationInput", "Tags"]')"
 aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" <<<"${MARKED}"
 # Colors are stripped after the run: a pipe would die first on Ctrl-C, and cdkd with it.
-if out="$(CDKD_TEST_UPDATE=rollback deploy 2>&1)"; then fail "the refused role deployed"; fi
+if out="$(CDKD_TEST_UPDATE=rollback deploy --verbose 2>&1)"; then fail "the refused role deployed"; fi
+! grep -qF not-a-real-key <<<"${out}" || fail "the output of the rollback shows the key"
 out="$(plain <<<"${out}")"
 grep -qF 'Failed to create resource Refused' <<<"${out}" || fail "the role was not what failed: ${out}"
 for id in Endpoint Provider Environment Dataset; do
@@ -225,7 +226,7 @@ for id in Endpoint Provider Environment Dataset; do
 done
 assert_tags "${AFTER}"
 assert_held Environment probe after
-assert_held Endpoint 'REQUIRED EC_prime256v1' after
+assert_held Endpoint 'REQUIRED ' after
 assert_held Provider "${NAME}" after
 assert_held Dataset probe after
 assert_key not-a-real-key "after the rollback"
@@ -234,7 +235,7 @@ echo "==> Another change beside the tags is applied to each"
 for id in Environment Endpoint Provider Dataset; do
   case "${id}" in
     Environment) OLD=probe NEW=changed ;;
-    Endpoint) OLD='REQUIRED EC_prime256v1' NEW='NOT_REQUIRED EC_prime256v1,RSA_2048' ;;
+    Endpoint) OLD='REQUIRED ' NEW='NOT_REQUIRED ' ;;
     Provider) OLD="${NAME}" NEW="${NAME}-new" ;;
     # The space and the capital must reach AWS, and be read back, as written.
     Dataset) OLD=probe NEW='Changed ' ;;
@@ -260,12 +261,17 @@ for id in Environment Endpoint Provider Dataset; do
 done
 assert_key not-a-real-key "after the key changed back"
 
-echo "==> A key rotated behind an unchanged reference goes with the next update of the provider, as with CloudFormation"
+echo "==> The endpoint takes an algorithm limit, and a key rotated behind an unchanged reference goes with the next update of the provider, as with CloudFormation"
 aws secretsmanager put-secret-value --secret-id "${NAME}" --secret-string not-a-real-key-rotated --region "${REGION}" >/dev/null
-CDKD_TEST_UPDATE=renamed deploy
+out="$(CDKD_TEST_UPDATE=renamed deploy --verbose 2>&1)" || fail "the rename failed: ${out}"
+grep -qF "Endpoint: Cloud Control refused its own read model; updated through the service's API" <<<"${out}" ||
+  fail "Cloud Control now updates an endpoint without a limit: review service-tag-types.ts"
+! grep -qF not-a-real-key <<<"${out}" || fail "the output shows the key"
+assert_held Endpoint 'REQUIRED RSA_2048' after
 [ "$(model "${PROVIDER_TYPE}" "${PROVIDER}" | jq -r .Name)" = "${NAME}-new" ] || fail "the provider was not renamed"
 assert_key not-a-real-key-rotated "after the rename"
 CDKD_TEST_UPDATE=after deploy
+assert_held Endpoint 'REQUIRED RSA_2048' after
 UPDATED_AT="$(provider_updated_at)"
 
 echo "==> Remove the tags, the environment's regions and the endpoint's contact; AWS keeps the last two"

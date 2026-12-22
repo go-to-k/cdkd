@@ -9,7 +9,7 @@ import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
 import type { UpdateLiveModel } from './update-live-read.js';
 import { ENVIRONMENT_TYPE } from './assurance-environment-update.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
-import { applyServiceUpdate } from './service-api-update.js';
+import { applyServiceUpdate, refuseMaskedSecrets } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import {
   applyServiceTags,
@@ -31,8 +31,8 @@ interface ServiceTagType {
 }
 
 /**
- * Types whose read model can fail their own schema, and then no patch corrects it: always when the
- * refused member is required and never read back, else depending on the resource's create-only
+ * Types whose read model can fail their own schema, and then no patch corrects it: always for a
+ * credential provider, whose refused member is never read back, else depending on the resource's
  * values. Each physical id is an ARN.
  */
 export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
@@ -69,7 +69,8 @@ export const SERVICE_TAG_TYPES: ReadonlyMap<string, ServiceTagType> = new Map<
     {
       noun: 'ACME endpoint',
       service: 'Certificate Manager',
-      evidence: '`required key [CertificateAuthority] not found`, also when the patch adds it',
+      evidence:
+        '`required key [CertificateAuthority] not found`, also when the patch adds it, for an endpoint that limits no key algorithms',
       refusal: 'required key [CertificateAuthority] not found',
       open: async (region, ResourceArn) => {
         const { ACMClient, TagResourceCommand, UntagResourceCommand } =
@@ -190,7 +191,12 @@ export async function applyTypeTags(
   input: TypeTagsInput
 ): Promise<ServiceTagsResult | undefined> {
   const type = SERVICE_TAG_TYPES.get(resourceType);
-  if (type === undefined || !changesOnlyTags(input)) return undefined;
+  if (type === undefined) return undefined;
+  if (!changesOnlyTags(input)) {
+    const update = SERVICE_UPDATES.get(resourceType);
+    if (update) refuseMaskedSecrets(update, input);
+    return undefined;
+  }
   const { logicalId, physicalId, live } = input;
   const fail = (message: string): never => {
     throw new ProvisioningError(message, resourceType, logicalId, physicalId);
@@ -245,13 +251,16 @@ export async function applyRefusedUpdate(
 export function explainRefusedUpdate(resourceType: string, error: unknown): unknown {
   if (!isReadModelRefusal(resourceType, error)) return error;
   const type = SERVICE_TAG_TYPES.get(resourceType);
+  const changeable = [...(SERVICE_UPDATES.get(resourceType)?.fields ?? [])].map(([name, field]) =>
+    field.removalFails ? `${name} (but not remove it)` : name
+  );
   const lead =
     `\ncdkd: Cloud Control refuses every update of this ${resourceType}, because the model it ` +
     `reads back fails its own schema (go-to-k/cdkd#8873), so this update did not change the resource. `;
   const remedy =
     type === undefined
       ? 'To change its tags, remove the app from the template and deploy, then add it back with the new tags and deploy again.'
-      : `cdkd can change its ${['Tags', ...(SERVICE_UPDATES.get(resourceType)?.fields.keys() ?? [])].join(', ')}, in an update that changes nothing else on this ${type.noun}. To change another property, replace the resource.`;
+      : `cdkd can change its ${['Tags', ...changeable].join(', ')}, in an update that changes nothing else on this ${type.noun}. To change another property, replace the resource.`;
   try {
     error.message += lead + remedy;
   } catch {

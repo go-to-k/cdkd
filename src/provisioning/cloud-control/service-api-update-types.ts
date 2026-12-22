@@ -30,6 +30,7 @@ const ACME_ENDPOINT_UPDATE: ServiceUpdate = {
         input: 'CertificateAuthority',
         removalFails: true,
         shape: (value) => (keyAlgorithms(value) === undefined ? undefined : value),
+        keptMembers: [['PublicCertificateAuthority', 'AllowedKeyAlgorithms']],
       },
     ],
     ['Contact', { input: 'Contact' }],
@@ -51,29 +52,55 @@ const ACME_ENDPOINT_UPDATE: ServiceUpdate = {
   },
 };
 
-/** The SDK drops a member it does not know, so an update that names one keeps the refusal. */
-const PROVIDER_CONFIGURATION_MEMBERS: ReadonlySet<string> = new Set(
-  (
-    'ActorTokenContent ActorTokenScopes AllowedGrantTypes AllowedSessionBindingUrls ApiKey ' +
-    'ApiKeyConfiguration ApiKeySecretInput ApiKeySecretReference AtlassianConfiguration ' +
-    'AuthorizationEndpoint AuthorizationServerMetadata ClientAuthenticationConfiguration ' +
-    'ClientAuthenticationMethod ClientId ClientSecret ClientSecretReference CognitoConfiguration ' +
-    'CognitoRegion CredentialProvider CredentialProviderSelf CustomConfiguration CustomerManaged ' +
-    'DiscoveryUrl GithubConfiguration GoogleConfiguration IamIdentityCenter InheritFromPool ' +
-    'InstanceUrl Issuer JsonKey KmsKeyIdentifier LinkedinConfiguration MicrosoftConfiguration ' +
-    'NoClient OauthConfiguration OauthDiscovery OktaConfiguration OktaDomain ' +
-    'OnBehalfOfTokenExchangeConfiguration ProviderEncryptionConfiguration ' +
-    'RequesterClientAuthenticationConfiguration SalesforceConfiguration SecretId ' +
-    'SlackConfiguration SubjectTokenSource TenantId TokenEndpoint TokenExchangeActorConfiguration ' +
-    'TokenExchangeRequesterConfiguration UserPoolId VendorConfigurationInput'
-  ).split(' ')
-);
+/**
+ * The members each member may hold. The SDK drops one it does not know there, so an update that
+ * names one keeps the refusal.
+ */
+export const PROVIDER_CONFIGURATION_MEMBERS: Readonly<Record<string, string>> = {
+  ProviderConfigurationInput: 'ApiKeyConfiguration OauthConfiguration',
+  ApiKeyConfiguration: 'ApiKeySecretInput',
+  ApiKeySecretInput: 'ApiKey ApiKeySecretReference',
+  ApiKeySecretReference: 'JsonKey SecretId',
+  OauthConfiguration:
+    'AllowedGrantTypes AllowedSessionBindingUrls ProviderEncryptionConfiguration VendorConfigurationInput',
+  ProviderEncryptionConfiguration: 'CustomerManaged InheritFromPool',
+  CustomerManaged: 'KmsKeyIdentifier',
+  VendorConfigurationInput:
+    'AtlassianConfiguration CognitoConfiguration CustomConfiguration GithubConfiguration GoogleConfiguration LinkedinConfiguration MicrosoftConfiguration OktaConfiguration SalesforceConfiguration SlackConfiguration',
+  AtlassianConfiguration: 'ClientAuthenticationConfiguration',
+  CognitoConfiguration:
+    'ClientAuthenticationConfiguration CognitoRegion OnBehalfOfTokenExchangeConfiguration UserPoolId',
+  CustomConfiguration:
+    'ClientAuthenticationConfiguration OauthDiscovery OnBehalfOfTokenExchangeConfiguration',
+  GithubConfiguration: 'ClientAuthenticationConfiguration',
+  GoogleConfiguration: 'ClientAuthenticationConfiguration',
+  LinkedinConfiguration: 'ClientAuthenticationConfiguration',
+  MicrosoftConfiguration:
+    'ClientAuthenticationConfiguration OnBehalfOfTokenExchangeConfiguration TenantId',
+  OktaConfiguration:
+    'ClientAuthenticationConfiguration OktaDomain OnBehalfOfTokenExchangeConfiguration',
+  SalesforceConfiguration:
+    'ClientAuthenticationConfiguration InstanceUrl OnBehalfOfTokenExchangeConfiguration',
+  SlackConfiguration: 'ClientAuthenticationConfiguration',
+  ClientAuthenticationConfiguration: 'ClientAuthenticationMethod ClientId ClientSecret',
+  ClientSecret: 'ClientSecret ClientSecretReference',
+  ClientSecretReference: 'JsonKey SecretId',
+  OauthDiscovery: 'AuthorizationServerMetadata DiscoveryUrl',
+  AuthorizationServerMetadata: 'AuthorizationEndpoint Issuer TokenEndpoint',
+  OnBehalfOfTokenExchangeConfiguration:
+    'SubjectTokenSource TokenExchangeActorConfiguration TokenExchangeRequesterConfiguration',
+  SubjectTokenSource: 'CredentialProvider CredentialProviderSelf IamIdentityCenter',
+  TokenExchangeActorConfiguration: 'ActorTokenContent ActorTokenScopes',
+  TokenExchangeRequesterConfiguration: 'NoClient RequesterClientAuthenticationConfiguration',
+  RequesterClientAuthenticationConfiguration: 'ClientAuthenticationMethod ClientId ClientSecret',
+};
 
-function holdsOnlyKnownMembers(value: unknown): boolean {
-  if (Array.isArray(value)) return value.every(holdsOnlyKnownMembers);
+function holdsOnlyKnownMembers(value: unknown, parent: string): boolean {
+  if (Array.isArray(value)) return !value.some((item) => typeof item === 'object');
   if (!isObject(value)) return true;
+  const known = (PROVIDER_CONFIGURATION_MEMBERS[parent] ?? '').split(' ');
   return Object.entries(value).every(
-    ([name, member]) => PROVIDER_CONFIGURATION_MEMBERS.has(name) && holdsOnlyKnownMembers(member)
+    ([name, member]) => known.includes(name) && holdsOnlyKnownMembers(member, name)
   );
 }
 
@@ -89,21 +116,20 @@ const CREDENTIAL_PROVIDER_UPDATE: ServiceUpdate = {
       {
         input: 'providerConfigurationInput',
         removalFails: true,
+        secret: true,
         shape: (value) =>
-          isObject(value) && holdsOnlyKnownMembers(value)
+          isObject(value) && holdsOnlyKnownMembers(value, 'ProviderConfigurationInput')
             ? pascalToCamelCaseKeys(value)
             : undefined,
+        keptMembers: [['OauthConfiguration', 'AllowedGrantTypes']],
       },
     ],
   ]),
   // AWS never reads the configuration back; the provider's status answers for it.
   shows: (name, desired, live) => name === 'ProviderConfigurationInput' || desired === live,
   progress: ({ Status }) =>
-    Status === 'FAILED'
-      ? 'failed'
-      : Status === undefined || Status === 'READY'
-        ? 'done'
-        : 'running',
+    Status === 'FAILED' ? 'failed' : Status === 'READY' ? 'done' : 'running',
+  answer: (response) => ({ Status: (response as { status?: unknown } | undefined)?.status }),
   open: async (region, arn) => {
     const { CredentialBrokerControlClient, UpdateCredentialProviderCommand } =
       await import('@aws-sdk/client-credentialbroker-control');

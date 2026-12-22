@@ -15,6 +15,7 @@ import { isRefusedBeforeSend } from './update-live-read.js';
 import { holdsStandIn, sameUncutValue, showsDesired } from './unapplied-update.js';
 import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tags.js';
 import { SERVICE_TAG_TYPES } from './service-tag-types.js';
+import { serviceHolds } from './service-api-update.js';
 import { SERVICE_UPDATES } from './service-api-update-types.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
@@ -142,7 +143,7 @@ function showsSent(
     return showsMeasuredRemovedShape(resourceType, name, sent);
   }
   const update = SERVICE_UPDATES.get(resourceType);
-  if (update?.fields.has(name)) return update.shows(name, sent, live[name]);
+  if (update?.fields.has(name)) return serviceHolds(update, name, sent, live);
   if (context?.restoredReadModelKeys?.has(name) === true) {
     if (live[name] === undefined && !holdsNothing(sent)) return false;
     const restored = context.restoredObservedProperties?.[name];
