@@ -25,6 +25,7 @@ import {
 } from '../../provisioning/cc-write-only-removals.js';
 import {
   ccReadbackOmittedRemovalText,
+  completedUnreadRemovalText,
   decideCcReadbackOmittedRemoval,
   type ReadbackRecord,
 } from '../../provisioning/cc-readback-omitted-removals.js';
@@ -281,6 +282,13 @@ function unprovenOmissionWarning(
   property: string
 ): string {
   const name = safe(property);
+  const measured = completedUnreadRemovalText(resourceType, property);
+  if (measured !== undefined) {
+    return (
+      `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${name}. ` +
+      measured
+    );
+  }
   return (
     `  Rollback: ${safe(logicalId)} (${safe(resourceType)}): the revert removes ${name}, but ` +
     `this resource's recorded AWS read-back lacks ${name}, so Cloud Control's read model may ` +

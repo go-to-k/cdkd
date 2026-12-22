@@ -2334,6 +2334,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
@@ -2491,6 +2492,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -2864,6 +2868,7 @@
         "cc-handler-default-name",
         "cc-nat-secondary-count",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
@@ -3017,6 +3022,9 @@
           "literal"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -3421,6 +3429,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
@@ -3573,6 +3582,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
@@ -3929,6 +3941,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types",
@@ -4083,6 +4096,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
@@ -4875,6 +4891,7 @@
         "cc-protection-flip-eks",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-removal-cfn-completes",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
@@ -5070,6 +5087,9 @@
         ],
         "cc-rds-omissions": [
           "l1"
+        ],
+        "cc-removal-cfn-completes": [
+          "l2"
         ],
         "cc-removal-read-back-groups": [
           "l1"
@@ -5534,6 +5554,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
         "cc-to-sdk-reroute-common-types-11",
@@ -5683,6 +5704,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-scheduled-action-rhp-revert": [
@@ -6046,6 +6070,7 @@
         "cc-protection-flip-eks",
         "cc-rds-instance-updates",
         "cc-rds-omissions",
+        "cc-removal-cfn-completes",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
@@ -6256,6 +6281,9 @@
         ],
         "cc-rds-omissions": [
           "l1"
+        ],
+        "cc-removal-cfn-completes": [
+          "l2"
         ],
         "cc-removal-read-back-groups": [
           "l1"
@@ -6784,6 +6812,7 @@
         "cc-final-snapshot-handlers",
         "cc-handler-default-name",
         "cc-protection-flip-eks",
+        "cc-removal-cfn-completes",
         "cc-removal-read-back-groups",
         "cc-scheduled-action-rhp-revert",
         "cc-slow-create-default-timeout",
@@ -6940,6 +6969,9 @@
           "l2"
         ],
         "cc-protection-flip-eks": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-removal-read-back-groups": [
@@ -8241,10 +8273,14 @@
     {
       "resourceType": "AWS::Events::Archive",
       "integs": [
+        "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-common-types-12",
         "eventbridge-archive"
       ],
       "signals": {
+        "cc-removal-cfn-completes": [
+          "literal"
+        ],
         "cc-to-sdk-reroute-common-types-12": [
           "l1",
           "literal"
@@ -8260,6 +8296,7 @@
       "integs": [
         "appsync",
         "cc-patch-read-back-paths",
+        "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
@@ -8281,6 +8318,9 @@
         "cc-patch-read-back-paths": [
           "l1",
           "literal"
+        ],
+        "cc-removal-cfn-completes": [
+          "l1"
         ],
         "cc-to-sdk-reroute-common-types-12": [
           "l2"
@@ -9014,6 +9054,7 @@
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
         "cc-read-only-block-removals",
+        "cc-removal-cfn-completes",
         "cc-removal-lifted-refusals",
         "cc-removal-read-back-groups",
         "cc-required-write-only-create-only",
@@ -9249,6 +9290,9 @@
           "l2"
         ],
         "cc-read-only-block-removals": [
+          "l2"
+        ],
+        "cc-removal-cfn-completes": [
           "l2"
         ],
         "cc-removal-lifted-refusals": [
@@ -9984,6 +10028,7 @@
       "integs": [
         "cc-rds-omissions",
         "cc-read-masked-members",
+        "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-2",
         "cloudtrail-trail",
@@ -10027,6 +10072,9 @@
         "cc-read-masked-members": [
           "l2",
           "literal"
+        ],
+        "cc-removal-cfn-completes": [
+          "l2"
         ],
         "cc-to-sdk-reroute-common-types": [
           "l1",
@@ -12252,6 +12300,7 @@
         "cc-handler-default-name",
         "cc-read-back-empty-lists",
         "cc-read-back-resends",
+        "cc-removal-cfn-completes",
         "cc-removal-lifted-refusals",
         "cc-to-sdk-reroute-common-types-4",
         "ci-cd",
@@ -12375,6 +12424,9 @@
         ],
         "cc-read-back-resends": [
           "l2"
+        ],
+        "cc-removal-cfn-completes": [
+          "l1"
         ],
         "cc-removal-lifted-refusals": [
           "l1"
@@ -13376,6 +13428,7 @@
         "cc-kept-removal-omission",
         "cc-late-apply-rollback",
         "cc-read-only-block-removals",
+        "cc-removal-cfn-completes",
         "cc-to-sdk-reroute-cloudfront-distribution",
         "cc-to-sdk-reroute-common-types",
         "cc-to-sdk-reroute-common-types-11",
@@ -13567,6 +13620,9 @@
           "literal"
         ],
         "cc-read-only-block-removals": [
+          "literal"
+        ],
+        "cc-removal-cfn-completes": [
           "literal"
         ],
         "cc-to-sdk-reroute-cloudfront-distribution": [
@@ -15566,6 +15622,7 @@
     "AWS::Route53Resolver::ResolverRule",
     "AWS::S3::AccessPoint",
     "AWS::S3::StorageLens",
+    "AWS::S3Files::FileSystem",
     "AWS::S3Vectors::Index",
     "AWS::SCN::Instance",
     "AWS::SES::ConfigurationSet",
@@ -15601,6 +15658,8 @@
     "AWS::StorageGateway::SMBFileShare",
     "AWS::VerifiedPermissions::PolicyStore",
     "AWS::VpcLattice::Listener",
+    "AWS::VpcLattice::ResourceConfiguration",
+    "AWS::VpcLattice::ResourceGateway",
     "AWS::VpcLattice::Rule",
     "AWS::VpcLattice::Service",
     "AWS::VpcLattice::TargetGroup",
