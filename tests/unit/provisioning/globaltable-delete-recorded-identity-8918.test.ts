@@ -62,6 +62,7 @@ let ids: (string | undefined)[];
 let refuse: (call: string) => Error | undefined;
 let protection: boolean;
 let replica: boolean;
+let witness: boolean;
 let deleted: boolean;
 /** The status of the table's index, one per read of the table (the last one repeats). */
 let indexStatus: string[];
@@ -81,6 +82,7 @@ beforeEach(() => {
   refuse = () => undefined;
   protection = false;
   replica = true;
+  witness = false;
   deleted = false;
   indexStatus = [];
   warnSpy.mockReset();
@@ -109,6 +111,10 @@ beforeEach(() => {
         ...(region === WEST ? { TableId: 'id-of-the-replica' } : id !== undefined && { TableId: id }),
         DeletionProtectionEnabled: protection,
         ...(status && { GlobalSecondaryIndexes: [{ IndexName: 'gsi1', IndexStatus: status }] }),
+        ...(witness && {
+          MultiRegionConsistency: 'STRONG',
+          GlobalTableWitnesses: [{ RegionName: WEST, WitnessStatus: 'DELETING' }],
+        }),
         Replicas: replica ? [{ RegionName: WEST, ReplicaStatus: 'ACTIVE' }] : [],
       },
     };
@@ -279,6 +285,28 @@ describe('a GlobalTable delete compares the recorded TableId', () => {
     await inner;
     expect(describes()).toBe(1);
     expect(writes()).toEqual([]);
+  });
+
+  it('a table that takes the name while only a witness goes is not deleted', async () => {
+    replica = false;
+    witness = true;
+    ids = [OURS, THEIRS];
+    const answer = ddbSend.getMockImplementation()!;
+    ddbSend.mockImplementation(async (command: Command, region: string) => {
+      const out = await answer(command, region);
+      witness = false;
+      return out;
+    });
+    const error = await failure(recorded());
+    expect(error.message).toContain('Another DynamoDB table took the name');
+    expect(sent.filter((call) => /Scal.* us-east-1/.test(call))).toEqual([]);
+    expect(deleted).toBe(false);
+  });
+
+  it('a record without an id is still deleted when the later answer has none', async () => {
+    ids = [OURS, undefined];
+    await destroy({ expectedRegion: 'us-east-1' });
+    expect(deleted).toBe(true);
   });
 
   it('a table that takes the name while an index settles is not deleted', async () => {

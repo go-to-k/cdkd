@@ -311,7 +311,8 @@ export async function deleteGlobalTableResource(
       if (error instanceof ResourceNotFoundException) alreadyGone = error;
       throw error;
     }
-    if (current.Table?.TableId === expected) return;
+    const found = current.Table?.TableId;
+    if (found === expected || (!identityRead && !isUsableIdentityValue(found))) return;
     keepProtectionOff();
     throw markNonRetryable(
       markNotGone(
@@ -332,7 +333,6 @@ export async function deleteGlobalTableResource(
       (await this.dynamoDBClient.send(new DescribeTableCommand({ TableName: physicalId })));
     const replicas = describe.Table?.Replicas ?? [];
     preDeleteTable = describe.Table;
-    const replicasBefore = replicas.filter((r) => r.RegionName !== currentRegion).length;
     if (beforeFlipId && preDeleteTable?.TableId !== beforeFlipId) {
       flip.flippedOffByThisRun = false;
       throw markNonRetryable(
@@ -462,7 +462,7 @@ export async function deleteGlobalTableResource(
         }
       }
     }
-    if (replicasBefore > 0) await confirmSameTable();
+    if (plan.batched || plan.replicaRegions.length > 0) await confirmSameTable();
     const localAsClient = await this.getLocalAutoScalingClient();
     await this.applyAutoScalingDiff(
       physicalId,
