@@ -7,6 +7,11 @@ import type {
 } from '../../types/state.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
+/** The remedy a kept copy held for its credential readers names; no trailing period. */
+export const HELD_COPY_REMEDY =
+  'cdkd keeps it in state, and a later `cdkd deploy` deletes it only once each reader is shown ' +
+  'to read another value: rotate the key again, or update the reader that still uses it';
+
 /**
  * What a kept credential copy's superseded entry carries so a later deploy can prove each holder
  * moved off it. A holder with no journaled position stays unprovable, which keeps the copy.

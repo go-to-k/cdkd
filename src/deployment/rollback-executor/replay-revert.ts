@@ -1,3 +1,4 @@
+import { HELD_COPY_REMEDY } from './credential-hold.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -323,8 +324,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       current.resourceType ?? op.resourceType,
       current.physicalId
     );
+    const held = verifiable ? readers.credentialHold?.() : undefined;
     if (verifiable) {
-      const held = readers.credentialHold?.();
       readers.recordSuperseded!({
         logicalId: op.logicalId,
         supersededAt: Date.now(),
@@ -337,9 +338,11 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
         safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        (verifiable
-          ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
-          : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
+        (held !== undefined
+          ? safeMsg`${HELD_COPY_REMEDY}.`
+          : verifiable
+            ? safeMsg`It is recorded as superseded; the next ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} deletes it once nothing uses it.`
+            : safeMsg`${UNVERIFIED_COPY_REMEDY}.`)
     );
     // Nothing else outlives the terminal to name it.
     if (!verifiable) {

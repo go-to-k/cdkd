@@ -29,6 +29,7 @@ import {
   retainedSurvivorId,
 } from '../messages.js';
 import { keptCopyIdentity, UNVERIFIED_COPY_REMEDY } from '../replaced-survivor.js';
+import { HELD_COPY_REMEDY } from '../credential-hold.js';
 import { maskedFailureText } from '../failed-line.js';
 import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '../replay-retry.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
@@ -264,7 +265,8 @@ export async function finishReverseReplacement(
   const canKeep =
     deletesNew && hooks?.onSuperseded !== undefined && canRecordSuperseded(current, {});
   const recordSuperseded = canKeep && verifiable;
-  // Holders known before any step (a landed failed reader) are on the entry from its first save.
+  // On the entry from its first save; ops replay one at a time, so only a deferred keep, after
+  // other ops settled, can add holders.
   holdFor(s.readersOnNewCopy?.(true)?.credentialHold?.());
   if (recordSuperseded) hooks?.onSuperseded?.(superseded);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
@@ -403,9 +405,15 @@ export async function finishReverseReplacement(
     });
     return survivorReason === undefined;
   };
-  const keptRemedy = recordSuperseded ? supersededKeptRemedy('not-sent') : UNVERIFIED_COPY_REMEDY;
+  const keptRemedyPlain = recordSuperseded
+    ? supersededKeptRemedy('not-sent')
+    : UNVERIFIED_COPY_REMEDY;
   const keep = (reason: string, held?: HeldCredentialReaders): void => {
     holdFor(held);
+    const keptRemedy =
+      verifiable && superseded.heldForCredentialReaders !== undefined
+        ? HELD_COPY_REMEDY
+        : keptRemedyPlain;
     logger.warn(
       mask(
         `  Rollback: old ${safe(op.logicalId)} re-created, but the new resource ` +
@@ -507,7 +515,6 @@ export async function finishReverseReplacement(
     holders.length > 0 &&
     canRecordSuperseded(current, {})
   ) {
-    holdFor(leftInUse.credentialHold?.());
     if (verifiable) leftInUse.recordSuperseded(superseded);
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);

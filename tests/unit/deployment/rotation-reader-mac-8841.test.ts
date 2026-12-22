@@ -507,6 +507,9 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         ...segmentCleanupOptions(false, host),
       });
       expect(host.supersededResources?.[0]?.heldForCredentialReaders?.holders.map((h) => h.logicalId)).toEqual(['Param']);
+      const kept = logs.lines.find((l) => l.includes('keeping its new resource'));
+      expect(kept).toContain('only once each reader is shown to read another value');
+      expect(kept).not.toContain('deletes it once nothing uses it');
     });
 
     it('rejected: no copy is held', async () => {
@@ -624,9 +627,8 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
       expect(host.supersededResources?.map((s) => s.state.physicalId)).toEqual(['AKIANEWEXAMPLE']);
     });
 
-    it('a re-created old key leaves the new one recorded held from its first record', async () => {
-      const { ops, failed, state } = await journaled(['Param']);
-      // The old key's delete was not confirmed and AWS reports it gone: the old key is re-created.
+    /** The old key's delete was not confirmed and AWS reports it gone: the old key is re-created. */
+    async function oldKeyGone(ops: CompletedOperation[]): Promise<void> {
       (ops[0] as { oldResourceMaySurvive?: string }).oldResourceMaySurvive = 'unconfirmed';
       const { RESOURCE_NOT_FOUND } = await import('../../../src/types/resource/read-state.js');
       const read = provider.readCurrentState.getMockImplementation() as (...args: unknown[]) => unknown;
@@ -640,6 +642,13 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
           noEchoAttributeNames: ['SecretAccessKey'],
         })
       );
+    }
+
+    /** A host whose every assignment of `supersededResources` is snapshotted. */
+    function snapshottingHost(): {
+      host: Pick<StackState, 'supersededResources'>;
+      firstRecorded: Array<StackState['supersededResources']>;
+    } {
       const firstRecorded: Array<StackState['supersededResources']> = [];
       let list: StackState['supersededResources'];
       const host = {} as Pick<StackState, 'supersededResources'>;
@@ -652,6 +661,69 @@ describe('rollback of a rotation whose reader update failed but landed (#8841)',
         enumerable: true,
         configurable: true,
       });
+      return { host, firstRecorded };
+    }
+
+    /**
+     * A completed CREATE of a reader of the new key whose record a later attempt replaced: its
+     * replay settles as a skip-mismatch, after the key's step, so it holds the new copy too.
+     */
+    function laterReader(
+      ops: CompletedOperation[],
+      state: Record<string, ResourceState>
+    ): void {
+      ops.unshift({
+        logicalId: 'Later',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        physicalId: '/app/later-failed-deploy',
+        wasReplaced: true,
+        previousState: {
+          physicalId: '/app/later-before',
+          resourceType: 'AWS::SSM::Parameter',
+          provisionedBy: 'sdk',
+          properties: { Name: '/app/later-before', Type: 'String', Value: SECRET_MASK },
+          dependencies: ['Key'],
+        },
+      } as CompletedOperation);
+      state['Later'] = {
+        physicalId: '/app/later-replaced',
+        resourceType: 'AWS::SSM::Parameter',
+        provisionedBy: 'sdk',
+        properties: { Name: '/app/later-replaced', Type: 'String', Value: SECRET_MASK },
+        dependencies: ['Key'],
+      } as ResourceState;
+    }
+
+    it('a reader settled after the re-create joins the hold of the deferred new key', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      laterReader(ops, state);
+      const { host, firstRecorded } = snapshottingHost();
+      const result = await replayRollback(ops, state, STACK, replayCtx(), {
+        failedOperations: failed,
+        ...segmentCleanupOptions(true, host),
+      });
+      expect(result.failures).toBe(0);
+      expect(deletedNewKey()).toBe(false);
+      const holdersIn = (entries: StackState['supersededResources']): string[] | undefined =>
+        entries
+          ?.find((e) => e.state.physicalId === 'AKIANEWEXAMPLE')
+          ?.heldForCredentialReaders?.holders.map((h) => h.logicalId);
+      // Recorded at the re-create, before Later's replay settled it; the delete step adds it.
+      expect(holdersIn(firstRecorded[0])).toEqual(['Param']);
+      expect(holdersIn(host.supersededResources)).toEqual(['Later', 'Param']);
+      const kept = logs.lines.find((l) => l.includes('was not deleted: Later, Param'));
+      expect(kept).toContain('only once each reader is shown to read another value');
+      expect(kept).toContain('rotate the key again, or update the reader');
+      expect(kept).not.toContain('retries the delete');
+    });
+
+    it('a re-created old key leaves the new one recorded held from its first record', async () => {
+      const { ops, failed, state } = await journaled(['Param']);
+      await oldKeyGone(ops);
+      const { host, firstRecorded } = snapshottingHost();
       const result = await replayRollback(ops, state, STACK, replayCtx(), {
         failedOperations: failed,
         ...segmentCleanupOptions(true, host),
