@@ -133,10 +133,20 @@ export async function updateByReplacement(
   } else if (change.prefixRename !== undefined) {
     replacementReason = prefixRenameReason(change.prefixRename);
   } else {
-    replacementReason = `immutable properties changed: ${change.propertyChanges
-      ?.filter((pc) => pc.requiresReplacement)
-      .map((pc) => pc.path)
-      .join(', ')}`;
+    // A child lost with its re-created parent, or a type change, can replace
+    // with no property requiring it: name that cause, never an empty list.
+    const immutablePaths = (change.propertyChanges ?? [])
+      .filter((pc) => pc.requiresReplacement)
+      .map((pc) => pc.path);
+    if (immutablePaths.length > 0) {
+      replacementReason = `immutable properties changed: ${immutablePaths.join(', ')}`;
+    } else if (lostWithParent !== undefined) {
+      replacementReason = `stored in ${lostWithParent}, which was re-created under the same id`;
+    } else if (typeChanged) {
+      replacementReason = 'resource type changed';
+    } else {
+      replacementReason = 'replacement required';
+    }
   }
   engine.logger.info(
     safeMsg`Replacing ${logicalId} (${typeChanged ? `${oldResourceType} -> ${resourceType}` : resourceType}) - ${replacementReason}`
