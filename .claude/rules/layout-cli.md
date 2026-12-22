@@ -147,7 +147,7 @@ Index of every area: [code-layout.md](code-layout.md).
   listings), the `--older-than` age
   guard (default 30d, inclusive-KEEP at the boundary) and `ExpectedBucketOwner`
   on every S3 call. Its deletion, and `bootstrap --destroy`'s, runs inside
-  `gc/deletion-window.ts`: the `_cdkd-gc/<region>.json` marker goes `running`
+  `src/cli/commands/gc/deletion-window.ts`: the `_cdkd-gc/<region>.json` marker goes `running`
   BEFORE the re-list (a deploy reusing an asset reads it after its lock), then
   `done` on every path (#8870). It also sweeps abandoned
   `custom-resource-responses/{requestId}.json` placeholders; that arm runs BEFORE

@@ -363,8 +363,7 @@ export async function gcCommand(options: GcOptions): Promise<void> {
           const kept = s3Candidates.length - s3Now.length + ecrCandidates.length - ecrNow.length;
           if (kept > 0) {
             logger.info(
-              `Kept ${kept} planned object(s) / image(s): uploaded again or referenced since ` +
-                `the plan was listed.`
+              safeMsg`Kept ${kept} planned object(s) / image(s): uploaded again since the plan was listed.`
             );
           }
         }
