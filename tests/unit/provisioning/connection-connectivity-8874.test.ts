@@ -8,7 +8,6 @@ import { withResourceDeadline } from '../../../src/deployment/resource-deadline.
 import {
   beginCommandInterruptScope,
   endCommandInterruptScope,
-  interruptWatchListenerCount,
   isInterruptedWaitError,
   resetInterruptWatchLatch,
 } from '../../../src/provisioning/interrupt-watch.js';
@@ -309,10 +308,11 @@ describe('removing a connection private endpoint (#8874)', () => {
       resetInterruptWatchLatch();
     });
     const pending = provider.update('Conn', 'c', TYPE, base, previous).catch((e: unknown) => e);
-    for (let second = 0; second < 60 && interruptWatchListenerCount() === 0; second++) {
+    for (let second = 0; second < 60 && calls('UpdateConnectionCommand').length === 0; second++) {
       await vi.advanceTimersByTimeAsync(100);
       await new Promise((next) => yieldToEventLoop(next));
     }
+    expect(calls('UpdateConnectionCommand')).toHaveLength(1);
     process.emit('SIGINT');
     let error: unknown;
     void pending.then((outcome) => (error = outcome));
