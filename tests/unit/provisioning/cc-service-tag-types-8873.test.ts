@@ -107,6 +107,7 @@ function run(
     live: { read, readRequired: read, invalidate: () => undefined },
     region: () => Promise.resolve('region' in args ? args.region : 'eu-west-1'),
     warn: () => undefined,
+      sleep: () => Promise.resolve(),
   });
 }
 

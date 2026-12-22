@@ -591,6 +591,7 @@ export async function applyUpdateInIdLogScope(
           previous: cleanPreviousProperties, desired: cleanProperties,
           region: () => this.cloudControlClient.config.region(),
           warn: (message: string) => idLog.warn(message),
+          sleep: (ms: number) => this.sleep(ms),
         };
         if (step) {
           segment = await step(stepInput);

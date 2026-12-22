@@ -3,6 +3,7 @@ import { UpdateCredentialProviderRequest$ } from '@aws-sdk/client-credentialbrok
 import { fakeAttempts } from './fake-attempts.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../../../src/provisioning/cc-top-level-removals.js';
 import {
+  PROVIDER_CONFIGURATION_LISTS,
   PROVIDER_CONFIGURATION_MEMBERS,
   SERVICE_UPDATES,
 } from '../../../src/provisioning/cloud-control/service-api-update-types.js';
@@ -11,6 +12,7 @@ import { SERVICE_TAG_TYPES } from '../../../src/provisioning/cloud-control/servi
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
+import { setResolvedResourceTimeouts } from '../../../src/provisioning/resource-timeout-registry.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 
@@ -146,6 +148,7 @@ beforeEach(() => {
   fault = undefined;
   heldKey = undefined;
   answered = undefined;
+  setResolvedResourceTimeouts(undefined);
   cc.mockImplementation((command: Command) => {
     if (command.constructor.name === 'GetResourceCommand') {
       const Properties = JSON.stringify(model);
@@ -421,29 +424,50 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(done.leftUnsettled).toBeUndefined();
   });
 
-  it.each<[string, readonly string[], boolean]>([
-    ['stays UPDATING', ['UPDATING'], false],
-    ['turns FAILED', ['UPDATING', 'FAILED'], true],
-    ['ends READY', ['UPDATING', 'READY'], undefined as never],
-  ])('of a marked property is not settled by a provider that %s', async (_, statuses, fails) => {
-    use(PROVIDER, { Name: 'n', Status: statuses[0] });
+  it.each<[string, string, 'settled' | 'unsettled' | 'fails', number | undefined]>([
+    ['stays UPDATING', 'UPDATING', 'unsettled', undefined],
+    ['turns FAILED', 'FAILED', 'fails', undefined],
+    ['turns FAILED before a short resource timeout', 'FAILED', 'fails', 100_000],
+    ['ends READY', 'READY', 'settled', undefined],
+  ])('of a marked property is sent once to a provider that %s', async (_, last, end, timeout) => {
+    use(PROVIDER, { Name: 'n', Status: 'UPDATING' });
+    // READY from the call, so that only the confirmation sees the later status.
+    answered = 'READY';
     fakeClock();
     const pause = provider.sleep;
     provider.sleep = (ms) => {
-      model['Status'] = statuses.at(-1);
+      model['Status'] = last;
       return pause(ms);
     };
+    if (timeout !== undefined) setResolvedResourceTimeouts({ globalMs: timeout });
     const updating = update(bag('n', key('two'), []), bag('n', key('one'), []), {
       unsettledProperties: new Set(['ProviderConfigurationInput']),
     });
-    if (fails) {
+    if (end === 'fails') {
       await expect(updating).rejects.toThrow('reports that the update of the credential provider failed');
-      return;
+    } else {
+      expect((await updating).leftUnsettled).toEqual(
+        end === 'unsettled' ? ['ProviderConfigurationInput'] : undefined
+      );
     }
-    const { leftUnsettled } = await updating;
-    expect(leftUnsettled).toEqual(fails === false ? ['ProviderConfigurationInput'] : undefined);
     // A send while the last one still runs would restart it.
     expect(sent()).toHaveLength(1);
+  });
+
+  it('is not sent again for a marked tag while the provider still updates', async () => {
+    use(PROVIDER, { Name: 'n', Status: 'UPDATING', Tags: tag('1') });
+    fakeClock();
+    const applied = service.getMockImplementation()!;
+    service.mockImplementation(async (command) => {
+      const answer = await applied(command);
+      model['Tags'] = tag('1');
+      return answer;
+    });
+    const { leftUnsettled } = await update(bag('n', key('two'), tag('2')), bag('n', key('one'), tag('1')), {
+      unsettledProperties: new Set(['Tags']),
+    });
+    expect(leftUnsettled).toEqual(['ProviderConfigurationInput', 'Tags']);
+    expect(sent().filter(([kind]) => kind === 'UpdateCredentialProvider')).toHaveLength(1);
   });
 
   it('names the grant types AWS keeps, and only when the update drops them', async () => {
@@ -498,32 +522,52 @@ describe('the secret of a credential provider (#8934)', () => {
     });
   });
 
-  /** The members of each member below a schema of the SDK: `[kind, , , , names or element, members]`. */
-  function memberTree(schema: unknown, parent: string, tree: Record<string, Set<string>> = {}, seen: unknown[] = []) {
-    const node = (typeof schema === 'function' ? (schema as () => unknown)() : schema) as unknown[];
-    if (!Array.isArray(node) || seen.includes(node)) return tree;
-    const below = [...seen, node];
-    if (Array.isArray(node[0]) || typeof node[0] === 'function') return memberTree(node[0], parent, tree, below);
-    if (node[0] === 1 || node[0] === 2) return memberTree(node[4], parent, tree, below);
-    if (node[0] !== 3 && node[0] !== 4) return tree;
-    const names = (node[4] as string[]).map((name) => name.charAt(0).toUpperCase() + name.slice(1));
-    if (names.length > 0) (tree[parent] ??= new Set()).add(names.toSorted().join(' '));
-    names.forEach((name, i) => memberTree((node[5] as unknown[])[i], name, tree, below));
-    return tree;
+  /**
+   * What each member below a schema of the SDK holds: `[kind, , , , names or element, members]` with
+   * kind 1 for a list and 3 or 4 for a structure, 64 or more for a list of scalars, else a scalar.
+   */
+  function memberKinds(schema: unknown, name: string, kinds: Record<string, Set<string>> = {}, depth = 0) {
+    expect(depth).toBeLessThan(20);
+    const node: unknown = typeof schema === 'function' ? (schema as () => unknown)() : schema;
+    const note = (kind: string) => (kinds[name] ??= new Set()).add(kind);
+    if (!Array.isArray(node)) {
+      if (node === 'unit') note('structure:');
+      else note(typeof node === 'number' && (node & 64) !== 0 ? 'list' : 'scalar');
+      return kinds;
+    }
+    if (Array.isArray(node[0]) || typeof node[0] === 'function') return memberKinds(node[0], name, kinds, depth);
+    if (node[0] === 0) note('scalar');
+    else if (node[0] === 1) note('list');
+    else {
+      expect([3, 4]).toContain(node[0]);
+      const members = (node[4] as string[]).map((member) => member.charAt(0).toUpperCase() + member.slice(1));
+      note(`structure:${members.toSorted().join(' ')}`);
+      members.forEach((member, i) => memberKinds((node[5] as unknown[])[i], member, kinds, depth + 1));
+    }
+    return kinds;
   }
 
-  it('may hold exactly the members the SDK sends, each in its place', () => {
-    const { '': _, ...tree } = memberTree(UpdateCredentialProviderRequest$, '');
-    const known = Object.entries(tree).map(([name, members]) => [name, [...members]] as const);
-    expect(known.length).toBeGreaterThan(20);
-    expect(Object.fromEntries(known)).toEqual(
-      Object.fromEntries(
-        Object.entries(PROVIDER_CONFIGURATION_MEMBERS).map(([name, members]) => [
-          name,
-          [members.split(' ').toSorted().join(' ')],
-        ])
-      )
+  it('may hold exactly the members the SDK sends, each in its place and shape', () => {
+    const kinds = memberKinds(UpdateCredentialProviderRequest$, '');
+    const known = Object.entries(kinds).filter(
+      ([name]) => !['', 'Name', 'CredentialProviderIdentifier', 'CredentialProviderPoolIdentifier'].includes(name)
     );
+    expect(known.length).toBeGreaterThan(40);
+    const structures = Object.fromEntries(
+      Object.entries(PROVIDER_CONFIGURATION_MEMBERS).map(([name, members]) => [
+        name,
+        [`structure:${members.split(' ').toSorted().join(' ')}`],
+      ])
+    );
+    const kindOf = (name: string) =>
+      structures[name] ?? [PROVIDER_CONFIGURATION_LISTS.includes(name) ? 'list' : 'scalar'];
+    for (const [name, found] of known) {
+      // `ClientSecret` is a structure, and the text inside that structure.
+      const expected = name === 'ClientSecret' ? [...kindOf(name), 'scalar'] : kindOf(name);
+      expect([name, [...found].toSorted()]).toEqual([name, expected.toSorted()]);
+    }
+    const named = new Set(known.map(([name]) => name));
+    expect([...Object.keys(structures), ...PROVIDER_CONFIGURATION_LISTS].filter((name) => !named.has(name))).toEqual([]);
     const { shape } = SERVICE_UPDATES.get(PROVIDER)!.fields.get('ProviderConfigurationInput')!;
     expect(shape!(key('v'))).toEqual(wireKey('v'));
     expect(shape!({ ApiKeyConfiguration: { ApiKey: 'v' } })).toBeUndefined();
@@ -542,7 +586,13 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(shape!(client({ ClientSecret: 'v' }))).toBeDefined();
     expect(shape!(client({ ClientSecret: { ClientSecretReference: {} } }))).toBeUndefined();
     expect(shape!(client({ ClientSecret: { ClientSecret: 'v' } }))).toBeUndefined();
-    expect(shape!({ OauthConfiguration: { ProviderEncryptionConfiguration: { InheritFromPool: {} } } })).toBeDefined();
+    const inherit = (InheritFromPool: unknown) => ({
+      OauthConfiguration: { ProviderEncryptionConfiguration: { InheritFromPool } },
+    });
+    expect(shape!(inherit({}))).toBeDefined();
+    for (const other of ['bad', ['bad'], { Bad: 1 }]) expect(shape!(inherit(other))).toBeUndefined();
+    expect(shape!(key({} as string))).toBeUndefined();
+    expect(shape!({ OauthConfiguration: { AllowedGrantTypes: 'x' } })).toBeUndefined();
   });
 
   it('fails when the call itself answers FAILED, whatever a read still shows', async () => {
@@ -555,19 +605,35 @@ describe('the secret of a credential provider (#8934)', () => {
     expect(new Set(markUnsettled.mock.calls.flat())).toEqual(new Set(['Name', 'ProviderConfigurationInput']));
   });
 
-  it('takes the answer of the call over an older read', async () => {
-    use(PROVIDER, { Name: 'n' });
+  it.each<[string, string, string, string, number]>([
+    ['settles once READY', 'UPDATING', 'READY', '', 2],
+    ['settles after an older READY', 'READY', 'READY', '', 1],
+    ['settles after an older FAILED', 'FAILED', 'READY', '', 1],
+    ['fails once FAILED', 'READY', 'FAILED', 'reports that the update', 1],
+    ['fails a rollback that never ends', 'UPDATING', 'UPDATING', 'did not confirm', 12],
+  ])('waits for an update that answers UPDATING: %s', async (_, first, last, error, waits) => {
+    use(PROVIDER, { Name: 'n', Status: first });
     answered = 'UPDATING';
-    const pending = await update(bag('n', key('two')), bag('n', key('one')));
-    expect(pending.leftUnsettled).toEqual(['ProviderConfigurationInput']);
-    await expect(
-      update(bag('n', key('two')), bag('n', key('one')), { replayingState: true })
-    ).rejects.toThrow('did not confirm');
-    // Repaired by this update, while the read still shows how the last one ended.
-    model['Status'] = 'FAILED';
+    let waited = 0;
+    provider.sleep = async (ms) => {
+      waited += ms;
+      if (waited >= waits * 5_000) model['Status'] = last;
+    };
+    const context: Context = { replayingState: true };
+    const updating = update(bag('n', key('two')), bag('n', key('one')), context);
+    if (error) await expect(updating).rejects.toThrow(error);
+    else expect((await updating).leftUnsettled).toBeUndefined();
+    expect(waited).toBe(waits * 5_000);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('takes READY from the call over an older read, without a wait', async () => {
+    use(PROVIDER, { Name: 'n', Status: 'FAILED' });
     answered = 'READY';
+    const sleep = vi.spyOn(provider, 'sleep');
     const done = await update(bag('n', key('two')), bag('n', key('one')));
     expect(done.leftUnsettled).toBeUndefined();
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it('is not confirmed by a read that shows no status', async () => {

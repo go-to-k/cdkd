@@ -158,6 +158,7 @@ export interface TypeTagsInput {
   readonly live: UpdateLiveModel;
   readonly region: () => Promise<string | undefined>;
   readonly warn: (message: string) => void;
+  readonly sleep: (ms: number) => Promise<void>;
 }
 
 /**

@@ -52,7 +52,7 @@ const ACME_ENDPOINT_UPDATE: ServiceUpdate = {
 };
 
 /**
- * The members each member may hold. The SDK drops one it does not know there, so an update that
+ * The members each structure may hold. The SDK drops one it does not know there, so an update that
  * names one keeps the refusal.
  */
 export const PROVIDER_CONFIGURATION_MEMBERS: Readonly<Record<string, string>> = {
@@ -92,14 +92,24 @@ export const PROVIDER_CONFIGURATION_MEMBERS: Readonly<Record<string, string>> = 
   TokenExchangeActorConfiguration: 'ActorTokenContent ActorTokenScopes',
   TokenExchangeRequesterConfiguration: 'NoClient RequesterClientAuthenticationConfiguration',
   RequesterClientAuthenticationConfiguration: 'ClientAuthenticationMethod ClientId ClientSecret',
+  CredentialProviderSelf: '',
+  IamIdentityCenter: '',
+  InheritFromPool: '',
+  NoClient: '',
 };
+/** The members that hold a list of scalars. Each other one not above holds one scalar. */
+export const PROVIDER_CONFIGURATION_LISTS: readonly string[] = [
+  'ActorTokenScopes',
+  'AllowedGrantTypes',
+  'AllowedSessionBindingUrls',
+];
 
 function holdsOnlyKnownMembers(value: unknown, name: string, parent?: string): boolean {
   // Inside `ClientSecret`, the member of the same name is the text itself.
   const members = name === parent ? undefined : PROVIDER_CONFIGURATION_MEMBERS[name];
   if (members === undefined) {
-    if (isObject(value)) return Object.keys(value).length === 0;
-    return !Array.isArray(value) || !value.some((item) => typeof item === 'object');
+    if (PROVIDER_CONFIGURATION_LISTS.includes(name) !== Array.isArray(value)) return false;
+    return ![value].flat().some((item) => typeof item === 'object');
   }
   if (!isObject(value)) return false;
   const known = members.split(' ');

@@ -6,6 +6,8 @@ import {
 } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { parsePointer } from '../cc-patch-model.js';
+import { InterruptedWaitError } from '../interrupt-watch.js';
+import { waitUnlessInterrupted } from './handler-settle.js';
 import type { JsonPatchOp } from '../json-patch-generator.js';
 import type { ServiceStepResult } from './omics-workflow-update.js';
 import type { TypeTagsInput } from './service-tag-types.js';
@@ -43,7 +45,7 @@ export interface ServiceUpdate {
   readonly shows: (name: string, desired: unknown, live: unknown) => boolean;
   /** For a service that can finish an update after it answered. */
   readonly progress?: (model: Model) => 'done' | 'running' | 'failed';
-  /** The model `progress` reads, from the call's own answer, which wins over an older read. */
+  /** The model `progress` reads, from the call's own answer: a read right after it can be older. */
   readonly answer?: (response: unknown) => Model;
   readonly open: (
     region: string,
@@ -96,6 +98,10 @@ function droppedMembers(update: ServiceUpdate, names: readonly string[], input: 
       .map((path) => path.at(-1)!)
   );
 }
+
+/** How long to wait for a service that is still updating. */
+const POLL_MS = 5_000;
+const MAX_POLLS = 12;
 
 interface ServiceUpdatePlan {
   readonly fields: Model;
@@ -199,18 +205,30 @@ export async function applyServiceUpdate(
           open: () => openTags(region),
         });
 
-  const after = tagged?.sent ? tagged.model : await live.readRequired(`confirm the ${noun} update`);
+  let after = tagged?.sent ? tagged.model : await live.readRequired(`confirm the ${noun} update`);
   if (plan.names.length === 0) {
     return { ...(after && { model: after }), sent: false, ...tagged };
   }
   const answer = answered && update.progress?.(answered);
+  if (answer !== 'done' && update.progress) {
+    let running = answer === 'running';
+    for (let polls = 0; polls < MAX_POLLS; polls++) {
+      if (after && update.progress(after) === 'running') running = true;
+      if (!running) break;
+      if (!(await waitUnlessInterrupted(input.sleep, POLL_MS, `the ${noun} update`))) {
+        throw new InterruptedWaitError(`the ${noun} update`);
+      }
+      live.invalidate();
+      after = await live.readRequired(`confirm the ${noun} update`);
+      running = false;
+    }
+  }
   if (after && answer !== 'done' && update.progress?.(after) === 'failed') {
     throw failedUpdate(update, plan.names, input);
   }
   const missing = plan.names.filter(
     (name) =>
       !after ||
-      answer === 'running' ||
       !(answer === 'done'
         ? update.shows(name, desired[name], after[name])
         : serviceHolds(update, name, desired[name], after))
