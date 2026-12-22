@@ -32,6 +32,8 @@ import { standaloneInlinePolicyHandedOff } from '../../deployment/inline-policy-
 import { survivingHolderOfPhysicalId } from '../surviving-holders.js';
 import { SG_EGRESS_TYPE } from '../sg-egress-holders.js';
 import { readParentSlot } from './parent-slot.js';
+import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
+import { withSnsClientInCcRegion } from './sns-topic-subscriptions.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { maskerOrIdentity } from '../masked-retry-logger.js';
 import type { DeleteContext } from '../region-check.js';
@@ -49,6 +51,7 @@ import {
   deletesThroughSdkProvider,
   type ProtectedEc2Instance,
   ccDeleteMayHaveActed,
+  removeProtectionDelegateComparesIdentity,
 } from './delete-guards.js';
 import { IdScrubLog, inIdLogScope, holdsSecretDerivedLeaf } from './id-log.js';
 import {
@@ -211,6 +214,22 @@ export async function deleteInIdLogScope(
     return;
   }
 
+  const handedOver = await childLeftToInlineParent(
+    {
+      resourceType,
+      logicalId,
+      physicalId,
+      clients: {
+        ec2: () => this.ec2ClientInCcRegion(resourceType, logicalId, physicalId),
+        sns: (use) => withSnsClientInCcRegion(this, use),
+      },
+      logger: this.logger,
+    },
+    properties,
+    context?.recreatedAs
+  );
+  if (handedOver !== undefined) return handedOver;
+
   // Must precede every mutating step below. Every later return must carry this verdict
   // (withIndeterminateGuard).
   const indeterminateGuard = await this.confirmDeleteTargetIdentity(
@@ -258,15 +277,17 @@ export async function deleteInIdLogScope(
     );
   }
 
-  // Must run before any request below, including the RDS hand-off: the SDK provider does not
+  // Must run before any request below, including the RDS hand-off: that SDK provider does not
   // compare the recorded id.
-  await assertRecordedIdentityBeforeCcDelete.call(
-    this,
-    logicalId,
-    resourceType,
-    physicalId,
-    context
-  );
+  if (!removeProtectionDelegateComparesIdentity(resourceType, context)) {
+    await assertRecordedIdentityBeforeCcDelete.call(
+      this,
+      logicalId,
+      resourceType,
+      physicalId,
+      context
+    );
+  }
 
   if (ccDeleteHandsOff('mrsc-global-table', resourceType, context)) {
     const delegate = await this.sdkDeleteDelegateInCcRegion(resourceType, logicalId, physicalId);
