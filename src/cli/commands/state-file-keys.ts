@@ -111,8 +111,9 @@ export function forceUnlockHint(lockKeys: string[]): string {
   if (!legacy) return regional;
   return (
     `${regional}. A lock key with no region segment comes from an old cdkd layout: ` +
-    `--stack-region does not reach it, and force-unlock without it releases that stack's lock ` +
-    `in every region, so run it only once no deploy of the stack runs anywhere`
+    `--stack-region does not reach it. Without the flag, force-unlock reaches it only while ` +
+    `that stack's old-layout state.json exists, and then also releases the stack's lock in ` +
+    `every region holding its state, so run it only once no deploy of the stack runs anywhere`
   );
 }
 

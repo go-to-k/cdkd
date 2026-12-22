@@ -268,7 +268,8 @@ describe('gc reads a pending rollback journal for asset references', () => {
       MARKER
     ).catch((e: Error) => e);
     expect((error as Error).message).toContain('A lock key with no region segment');
-    expect((error as Error).message).toContain('in every region');
+    expect((error as Error).message).toContain('old-layout state.json exists');
+    expect((error as Error).message).toContain('every region holding its state');
   });
 
   it('bootstrap --destroy counts a journal it cannot parse as a reference', async () => {
