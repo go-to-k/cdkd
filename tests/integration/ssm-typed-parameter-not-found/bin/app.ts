@@ -14,6 +14,7 @@ const reader = new SsmTypedParameterNotFoundStack(app, 'CdkdSsmTypedParameterNot
   description: 'cdkd deploy naming a missing SSM-typed template parameter integ probe (issue #6380)',
   env,
 });
-if (process.env.CDKD_TEST_WRITER === 'true') {
-  reader.addDependency(new SsmTypedParameterWriterStack(app, 'CdkdSsmTypedParameterNotFoundWriter', { env }));
+const writer = process.env.CDKD_TEST_WRITER;
+if (writer === 'parameter' || writer === 'custom') {
+  reader.addDependency(new SsmTypedParameterWriterStack(app, 'CdkdSsmTypedParameterNotFoundWriter', { env, writer }));
 }
