@@ -158,7 +158,9 @@ export interface ResourceProvider {
     name: string,
     desired: Record<string, unknown>,
     live: unknown,
-    liveProperties?: Record<string, unknown>
+    liveProperties?: Record<string, unknown>,
+    /** Only the unsettled convergence right after this provider's own update passes it. */
+    physicalId?: string
   ): boolean | undefined;
 
   /**

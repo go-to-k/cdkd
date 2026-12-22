@@ -234,8 +234,7 @@ export async function createListener(
   );
 
   let leftBehindArn: string | undefined;
-  // Set once CreateListener is sent: a failure with no definite answer may still have created the
-  // listener.
+  // A failed CreateListener with no definite answer may still have created the listener.
   let createSent = false;
   try {
     const defaultActions = this.convertActions(
@@ -342,7 +341,6 @@ export async function createListener(
         );
       }
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await this.getClient().send(new DeleteListenerCommand({ ListenerArn: listenerArn }));
           retractCreatedResource(logicalId, resourceType, listenerArn);

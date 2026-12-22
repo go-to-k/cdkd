@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "summary": {
-    "classifiedCount": 153,
+    "classifiedCount": 154,
     "enriched": 52,
     "noComputedAttr": 19,
     "unenrichedGap": 0,
-    "sdkFallbackGap": 82,
-    "allowListedTypes": 93
+    "sdkFallbackGap": 83,
+    "allowListedTypes": 94
   },
   "types": [
     {
@@ -1426,6 +1426,36 @@
         }
       ],
       "gaps": []
+    },
+    {
+      "resourceType": "AWS::EC2::TransitGatewayMeteringPolicy",
+      "bucket": "sdk-fallback-gap",
+      "sdkBacked": true,
+      "readOnlyProperties": [
+        "State",
+        "TransitGatewayMeteringPolicyId",
+        "UpdateEffectiveAt"
+      ],
+      "enrichedKeys": [],
+      "attributes": [
+        {
+          "name": "State",
+          "status": "gap"
+        },
+        {
+          "name": "TransitGatewayMeteringPolicyId",
+          "status": "allow-listed",
+          "rationale": "primaryIdentifier == physicalId; resolves via the resolver physicalId fallback"
+        },
+        {
+          "name": "UpdateEffectiveAt",
+          "status": "gap"
+        }
+      ],
+      "gaps": [
+        "State",
+        "UpdateEffectiveAt"
+      ]
     },
     {
       "resourceType": "AWS::EC2::VPC",

@@ -171,10 +171,7 @@ export function deploymentWaitCapMs(resourceType: string, elapsedMs = 0): number
   return Math.max(0, leftMs - marginMs);
 }
 
-/**
- * Never below margin minus 30s, so a failed deployment's rollback is still waited for inside the
- * timeout.
- */
+/** Floor of margin minus 30s keeps a failed deployment's rollback waited for inside the timeout. */
 export function settleWaitCapMs(resourceType: string, elapsedMs = 0): number {
   const { marginMs } = deploymentTimeouts(resourceType);
   return Math.max(deploymentWaitCapMs(resourceType, elapsedMs), marginMs - 30_000, 0);
@@ -223,7 +220,7 @@ export async function shiftAliasThroughCodeDeploy(
         cause instanceof Error ? cause : undefined
       )
     );
-  // Mark as refused-before-applying only if no earlier deployment started on this alias: the mark
+  // Mark refused-before-applying only if no earlier deployment started on this alias: the mark
   // drops the attempted bag.
   const earlierDeployment = host.startedAliasDeployments.has(physicalId);
   const refuse = (text: string, cause?: unknown): ProvisioningError =>
@@ -259,8 +256,7 @@ export async function shiftAliasThroughCodeDeploy(
   const startedAt = again?.startedAt ?? now();
   const clients = await host.codeDeployAliasClients();
   try {
-    // Read the live version from Lambda, never the record: after CodeDeploy rolls back, the record
-    // is wrong.
+    // Read the live version from Lambda: after a CodeDeploy rollback the record is wrong.
     let liveError: unknown;
     const live = await liveAliasState(clients, functionName, aliasName, (error) => {
       liveError = error;
@@ -323,8 +319,7 @@ export async function shiftAliasThroughCodeDeploy(
       );
     }
 
-    // Check split only with no deployment running; a revert clears a leftover split unless its
-    // state declares RoutingConfig.
+    // Check for a split only when no deployment is running.
     let weighted = live.weighted;
     if (weighted && replaying && properties['RoutingConfig'] == null) {
       await clearRoutingConfig(clients, functionName, aliasName, fail);

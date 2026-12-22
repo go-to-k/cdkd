@@ -208,6 +208,9 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   'AWS::EC2::GatewayRouteTableAssociation': Object.freeze({
     AssociationId: new Set(['RouteTableId']),
   }),
+  'AWS::EC2::TransitGatewayMeteringPolicy': Object.freeze({
+    UpdateEffectiveAt: new Set(['MiddleboxAttachmentIds']),
+  }),
   'AWS::EC2::VPCEndpoint': Object.freeze({
     NetworkInterfaceIds: new Set(['SubnetIds']),
     DnsEntries: new Set(['SubnetIds', 'PrivateDnsEnabled', 'DnsOptions', 'IpAddressType']),

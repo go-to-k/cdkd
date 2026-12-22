@@ -63,8 +63,8 @@ export async function create(
     logicalId,
     { maxLength: 64 }
   );
-  // The physical name is rewritten from the template value, so mask it as a needle when that value
-  // is a secret.
+  // The physical name is rewritten from the template value, so mask it too when that value is a
+  // secret.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -73,8 +73,7 @@ export async function create(
   const { value: v } = log;
   log.debug(`Creating IAM role ${logicalId}`);
 
-  // Mark only a role left behind: set once CreateRole returns (or a replay adopts it), cleared if
-  // cleanup deletes it.
+  // Set once CreateRole returns (or a replay adopts it), cleared if cleanup deletes the role.
   let leftBehind = false;
   let createdRoleIdentity: string | undefined;
   try {
@@ -186,7 +185,6 @@ export async function create(
       // Never strip an adopted role: its identity was read once and these calls go by name.
       if (!adopted) {
         try {
-          // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
           await continueAfterDeadline(async () => {
             await this.detachAllManagedPolicies(roleName, log);
             await this.deleteAllInlinePolicies(roleName, log);
@@ -198,8 +196,8 @@ export async function create(
             );
           });
         } catch (cleanupError) {
-          // The name can be a secret: build commands with pasteableAwsCommand and the masker.
-          // Quote <arn>/<name>; bare, they are shell redirections.
+          // The name can be a secret: build commands with pasteableAwsCommand and the masker;
+          // quote <arn>/<name> or the shell redirects.
           const aws = pasteableAwsCommand(log.mask);
           const cleanupFailure = describeAwsFailure(cleanupError);
           const cleanupHead = `Failed to clean up partially-created IAM role ${logicalId} (${v(roleName)}): `;

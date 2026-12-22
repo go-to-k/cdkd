@@ -47,8 +47,8 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 
 /**
- * Fixed wording, no interpolation: retry classifiers match substrings, and AWS error text can
- * carry them.
+ * Fixed wording, no interpolation: retry classifiers match substrings, which AWS error text can
+ * carry.
  */
 export const SNS_SUBSCRIPTION_DELETE_THREW_REASON =
   'the Unsubscribe call did not complete, so the old subscription is unproven';
@@ -159,7 +159,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       const attributes: Record<string, string> = {};
 
       // `!== undefined`, not truthiness: an empty FilterPolicy must reach Subscribe, which is how
-      // AWS clears it (drift revert).
+      // AWS clears it.
       const filterPolicy = properties['FilterPolicy'];
       if (filterPolicy !== undefined) {
         attributes['FilterPolicy'] =
@@ -215,7 +215,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
 
       return {
         physicalId: subscriptionArn,
-        // Cache only a real ARN, from the response: not the constructed fallback, nor Subscribe's
+        // Cache only a real ARN from the response, never the constructed fallback or Subscribe's
         // `pending confirmation` literal.
         attributes: definedAttributes({
           Arn: response.SubscriptionArn?.startsWith('arn:') ? response.SubscriptionArn : undefined,
@@ -289,8 +289,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   }
 
   /**
-   * Plan against what AWS holds, never previousProperties: a drift revert passes the record as
-   * both bags, and recorded values can be masks.
+   * Plan against what AWS holds, not previousProperties: a drift revert passes the record as both
+   * bags, and recorded values can be masks.
    */
   private async planInPlaceUpdate(
     logicalId: string,
@@ -349,8 +349,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   }
 
   /**
-   * Thrown messages are persisted, and AWS text can name the caller's ARN or quote secrets: keep
-   * it to the class, with masked text at debug.
+   * Thrown messages are persisted and AWS text can name the caller's ARN or secrets: throw the
+   * class only, log masked text at debug.
    */
   private wrapMaskedAwsCallError(
     mask: (text: string) => string,
@@ -398,8 +398,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
 
-    // Create only if the old subscription is proven gone. Throw outside the try, non-retryable,
-    // with reason and physicalId only in the warn line, not the error.
     const notDeletedReason = deleteThrew
       ? SNS_SUBSCRIPTION_DELETE_THREW_REASON
       : deleteResult?.outcome === 'skipped'
@@ -426,7 +424,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       );
     }
 
-    // Pass the masker only: this create is not a state replay (`replayingState`).
     const createResult = await this.create(
       logicalId,
       resourceType,
@@ -437,8 +434,6 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
-      // SNS refuses a second subscription of an endpoint with different attributes, so rollback
-      // must delete the new one first.
       oldDeletedBeforeCreate: true,
       attributes: createResult.attributes ?? {},
     };
@@ -497,8 +492,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         return;
       }
 
-      // SNS cannot unsubscribe a pending subscription (it expires), so treat as deleted, as
-      // CloudFormation does. It proves the region, so no region check.
+      // SNS cannot unsubscribe a pending subscription (it expires): treat as deleted. The error
+      // proves the region, so no region check.
       if (isPendingConfirmationError(error)) {
         this.logPendingConfirmationSkip(logicalId, mask(physicalId));
         return;
@@ -516,7 +511,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   }
 
   /**
-   * Never report this as `skipped`: update() aborts the replacement on a skip, so it would fail
+   * Never report this as `skipped`: update() aborts a replacement on a skip, so it would fail
    * permanently.
    */
   private logPendingConfirmationSkip(logicalId: string, physicalId: string): void {

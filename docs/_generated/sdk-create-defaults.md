@@ -18,9 +18,9 @@ showed the same result), or `unmeasured` (the provider sends nothing and only a 
 can say what CloudFormation sends).
 `vp run audit:sdk-create-defaults:check` fails on an unmapped one.
 
-- Types: 153 (5 without an SDK create call)
-- Create operations audited: 164
-- Required members CloudFormation also requires: 178
+- Types: 154 (5 without an SDK create call)
+- Create operations audited: 165
+- Required members CloudFormation also requires: 179
 - Sites: 139 (constant 14, derived 87, cfn-required 22, cfn-refuses 15, cfn-same 1, unmeasured 0, unmapped 0)
 - Measured-half candidates: 250
 
@@ -492,6 +492,7 @@ reading is listed unreviewed: an empty `Settled` cell is no evidence it was read
 | AWS::EC2::Subnet | auto | ec2:CreateSubnet |  |
 | AWS::EC2::SubnetNetworkAclAssociation | override | ec2:ReplaceNetworkAclAssociation | association is a replace |
 | AWS::EC2::SubnetRouteTableAssociation | override | ec2:AssociateRouteTable | association verb |
+| AWS::EC2::TransitGatewayMeteringPolicy | auto | ec2:CreateTransitGatewayMeteringPolicy |  |
 | AWS::EC2::VPC | override | ec2:CreateVpc | SDK spells Vpc |
 | AWS::EC2::VPCEndpoint | override | ec2:CreateVpcEndpoint | SDK spells Vpc |
 | AWS::EC2::VPCGatewayAttachment | override | ec2:AttachInternetGateway, ec2:AttachVpnGateway | one attach per gateway kind |

@@ -38,7 +38,7 @@ import {
 } from './instance-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
 
-/** Must make no AWS call: a replacement runs it before terminating the old instance. */
+/** Must make no AWS call: replacement runs it before terminating the old instance. */
 export function createInstancePreflight(
   this: EC2Provider,
   logicalId: string,
@@ -79,8 +79,8 @@ export function createInstancePreflight(
     logicalId
   );
 
-  // A replayed state record can hold a stand-in (unresolved `{{resolve:...}}` or redaction mask),
-  // which must never be sent.
+  // A replayed state record can hold a stand-in (unresolved reference or redaction mask), which
+  // must never be sent.
   let ssmAssociations = instanceSsmAssociationEntries(properties['SsmAssociations']);
   let skippedSsmAssociations = false;
   if (ssmAssociations.length > 0 && isRecordedStandIn(properties['SsmAssociations'])) {
@@ -134,12 +134,11 @@ export async function createInstance(
   try {
     const securityGroupIds = properties['SecurityGroupIds'] as string[] | undefined;
     const securityGroups = properties['SecurityGroups'] as string[] | undefined;
-    // CFn `IamInstanceProfile` is a profile name string, not the SDK's `{Arn,Name}` object.
     const iamInstanceProfile = this.normalizeIamInstanceProfile(properties['IamInstanceProfile']);
 
     const networkInterfaces = this.buildNetworkInterfaces(properties);
 
-    // Release the token only once its instance is gone or create succeeded: EC2 replays it ~24h,
+    // Release the token only once termination is accepted or create succeeded: EC2 replays it ~24h,
     // even for a terminated instance.
     const runInstancesToken = acquireIdempotencyToken({
       scope: 'RunInstances',
@@ -203,8 +202,8 @@ export async function createInstance(
     reportCreatedResource(logicalId, resourceType, instanceId);
 
     try {
-      // Retry not-found here too: applyTags only warns on failure, which would leave the new
-      // instance untagged.
+      // Retry not-found here: applyTags only warns on failure, which would leave the instance
+      // untagged.
       if (!tagsApplied)
         await this.applyTags(
           instanceId,
@@ -214,8 +213,8 @@ export async function createInstance(
           (call) => this.whileLaunchedInstanceNotVisible(logicalId, instanceId, call)
         );
 
-      // Declared `Volumes` and `SsmAssociations` wait even under --no-wait: a `pending` instance
-      // cannot take them.
+      // Volumes and SsmAssociations wait even under --no-wait: a `pending` instance cannot take
+      // them.
       const volumes = instanceVolumeEntries(properties['Volumes']);
       const waitsForRunning =
         process.env['CDKD_NO_WAIT'] !== 'true' || volumes.length > 0 || ssmAssociations.length > 0;
@@ -250,7 +249,7 @@ export async function createInstance(
         );
       }
 
-      // RunInstances can silently launch with no profile while a new one propagates; a `pending`
+      // RunInstances can silently launch without a profile while a new one propagates; a `pending`
       // instance cannot be associated.
       if (iamInstanceProfile) {
         if (!waitsForRunning) {
@@ -270,7 +269,7 @@ export async function createInstance(
               `NO profile attached when the profile was created moments earlier. Verify with: ` +
               `${aws`aws ec2 describe-iam-instance-profile-associations --filters Name=instance-id,Values=${instanceId}`.render()}` +
               ` — and if it is missing, re-associate with: ` +
-              // A `,` inside shorthand `Arn=<value>` starts another CLI key, so withhold the
+              // A `,` inside shorthand Arn=<value> starts another CLI key, so withhold the
               // command.
               (profileRef.includes(',')
                 ? WITHHELD_AWS_COMMAND
@@ -298,7 +297,7 @@ export async function createInstance(
       }
 
       for (const volume of volumes) {
-        throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+        throwIfDeadlineExpired();
         await this.attachInstanceVolume(logicalId, instanceId, resourceType, volume, () => {
           volumeAttachIssued = true;
         });
@@ -321,8 +320,7 @@ export async function createInstance(
       const runningInstance = describeResponse.Reservations?.[0]?.Instances?.[0];
 
       if (propagateToVolumes && !tagsApplied && desiredTags.length > 0) {
-        // CloudFormation propagates tags only to launch-created volumes, not to declared
-        // `Volumes`.
+        // CloudFormation propagates tags only to launch-created volumes, not to declared Volumes.
         const declaredVolumeIds = new Set(volumes.map((v) => v.VolumeId));
         const volumeIds = (runningInstance?.BlockDeviceMappings ?? [])
           .map((m) => m.Ebs?.VolumeId)
@@ -335,7 +333,7 @@ export async function createInstance(
           );
         }
         for (const volumeId of volumeIds) {
-          throwIfDeadlineExpired(); // go-to-k/cdkd#8837
+          throwIfDeadlineExpired();
           await this.applyTags(
             volumeId,
             desiredTags,
@@ -372,8 +370,8 @@ export async function createInstance(
         await continueAfterDeadline(() =>
           this.ec2Client.send(new TerminateInstancesCommand({ InstanceIds: [instanceId] }))
         );
-        // An attached volume stays `in-use` until termination finishes, which would block the
-        // rollback from deleting it.
+        // An attached volume stays `in-use` until termination finishes, blocking rollback from
+        // deleting it.
         const terminated = volumeAttachIssued
           ? await continueAfterDeadline(() =>
               this.waitForFailedLaunchTerminated(logicalId, instanceId)
@@ -385,8 +383,8 @@ export async function createInstance(
           );
         }
         retractCreatedResource(logicalId, resourceType, instanceId);
-        // If terminate fails, the token must be kept so a retry gets this live instance instead of
-        // launching a second.
+        // If terminate fails, keep the token so a retry gets this instance instead of launching a
+        // second.
         runInstancesToken.release();
         this.logger.debug(
           `Terminate requested for partially-created EC2 Instance ${logicalId} (${instanceId}) after wiring failure (${terminated === undefined ? 'not waiting for terminated state' : `termination wait: ${terminated}`})`
@@ -505,7 +503,7 @@ export async function ensureIamInstanceProfileAssociated(
         );
         break;
       } catch (error) {
-        // Use `.detail`, not `.summary`: the `includes` tests below need AWS's own wording.
+        // Use .detail, not .summary: the includes tests need AWS's own wording.
         const msg = describeAwsFailure(error).detail;
         if (msg.includes('IncorrectState') || msg.includes('already associated')) {
           this.logger.debug(

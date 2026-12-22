@@ -80,7 +80,7 @@ export async function update(
     { maxLength: 64 }
   );
   // On a revert, also pair the recorded name with the desired value: a truncated secret-derived
-  // name holds no copy of the derived needle.
+  // name lacks the derived needle.
   const log = withDerivedNameMasks(
     this.logger,
     createMaskedLogSinks(this.logger, context?.maskSecrets),
@@ -268,8 +268,8 @@ export async function update(
       idOf: (response) => response.Role?.RoleId,
     });
 
-    // go-to-k/cdkd#8837: a refused read of a document to put back stops the
-    // update before the first write to this role.
+    // Read documents to put back before the first write, so a refused read stops the update with
+    // the role unchanged.
     const newInline = properties['Policies'] as
       | Array<{ PolicyName: string; PolicyDocument: unknown }>
       | undefined;
@@ -497,8 +497,6 @@ export async function updateInlinePolicies(
   const oldMap = new Map((oldPolicies || []).map((p) => [p.PolicyName, p.PolicyDocument]));
   const plan = planInlinePolicyNames(newMap.keys(), oldMap.keys());
 
-  // listed (`putRespelledInlinePolicy`).
-  // go-to-k/cdkd#8837: `update()` prepares them before its first write.
   const prepared =
     preparedRespells ??
     (await prepareInlineRespells(newPolicies, oldPolicies, readRolePolicy.call(this, roleName), v));
@@ -547,11 +545,7 @@ export async function updateInlinePolicies(
   }
 }
 
-/**
- * go-to-k/cdkd#8837: every respelling's document to put back, found by the
- * principal's `update()` before its first write (`prepareRespell`), so a
- * refused read changes nothing on the role, user or group.
- */
+/** Called before the principal's first write, so a refused read changes nothing. */
 export async function prepareInlineRespells(
   newPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
   oldPolicies: Array<{ PolicyName: string; PolicyDocument: unknown }> | undefined,
@@ -567,12 +561,11 @@ export async function prepareInlineRespells(
     const oldDocument = oldNames[0] === undefined ? undefined : oldMap.get(oldNames[0]);
     prepared.set(newName, await prepareRespell({ oldNames, newName, oldDocument, read, v }));
   }
-  // A read can end past the deadline: the principal's writes follow.
+  // A read can end past the deadline, and the principal's writes follow.
   throwIfDeadlineExpired();
   return prepared;
 }
 
-/** The live inline policy document of a role (`prepareInlineRespells`). */
 export function readRolePolicy(
   this: IAMRoleProvider,
   roleName: string

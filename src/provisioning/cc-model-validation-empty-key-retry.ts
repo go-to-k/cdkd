@@ -101,8 +101,8 @@ export function parseEmptyValueRefusal(error: unknown): EmptyValueRefusal | unde
     : { key: found.path[0]!, constraint: found.constraint };
 }
 
-// Service validation text may sit inside a handler's `Resource handler returned message: "..."`
-// quote, with SDK trailers.
+// Service validation text may be quoted inside `Resource handler returned message: "..."`, with
+// SDK trailers.
 const SERVICE_HEAD = /(?:^|: )("?)([1-9]\d*) validation errors? detected: /;
 const SERVICE_ENTRY =
   /^Value (null|'\[\]'|'\{\}'|'') at '([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*)' failed to satisfy constraint: (.+)$/s;
@@ -182,10 +182,6 @@ function isEmptyAs(shape: Exclude<EmptyShape, 'null'>, value: unknown): boolean 
   }
 }
 
-/**
- * Ambiguous or array-crossing segments map nowhere; a null member maps to its containing empty
- * map.
- */
 function resolveRefusal(
   sent: Json,
   refusal: EmptyMemberRefusal
@@ -358,10 +354,7 @@ function isUndeclarableEmpty(value: unknown): boolean {
 
 export type RemovableMember = (tokens: readonly string[]) => boolean;
 
-/**
- * Only a schema-named optional list or string is removable, never a map entry. Paths overlapping
- * createOnly, readOnly or immutable ones are excluded: AWS refuses them.
- */
+/** Exclude createOnly, readOnly and immutable paths (AWS refuses them) and map entries. */
 export function removableMembersOf(
   schema: unknown,
   immutable: ReadonlyArray<readonly string[]> = []
@@ -399,7 +392,6 @@ function schemaGuards(resourceType: string): Promise<SchemaGuards | undefined> {
       };
     })
     .catch(() => undefined);
-  // Cache only a schema that was read; a failed lookup is retried.
   removableCache.set(resourceType, lookup);
   void lookup.then((found) => {
     if (found === undefined) removableCache.delete(resourceType);
@@ -421,10 +413,7 @@ export function schemaReplaceableKeys(resourceType: string): Promise<Replaceable
   return schemaGuards(resourceType).then((guards) => guards?.replaceable);
 }
 
-/**
- * CloudFormation sends the template alone. Empty maps are untouched (presence can enable a
- * feature); never empty an object unless keepObjects is off.
- */
+/** Leave empty maps alone: presence can enable a feature. */
 export function withUndeclaredEmptyMembersRemoved(
   patch: readonly JsonPatchOp[],
   desired: Record<string, unknown>,
@@ -438,8 +427,7 @@ export function withUndeclaredEmptyMembersRemoved(
   if (sent === undefined) return [...patch];
   const opPaths = patch.map((op) => parsePointer(op.path)!);
   const removals: JsonPatchOp[] = [];
-  // Values copied from the live model into an op are never pruned: a pruned one reads as a change
-  // to the handler.
+  // Never prune values copied from the live model into an op: the handler reads that as a change.
   const restated = patch.flatMap((op) => carriedLivePaths(op));
   const walk = (node: unknown, tokens: readonly string[]): void => {
     if (Array.isArray(node)) {
@@ -455,7 +443,8 @@ export function withUndeclaredEmptyMembersRemoved(
         if (opPaths.some((op) => isPrefix(at, op))) continue;
         const held = valueAtIndexed(liveModel, at);
         if (held !== undefined && held !== null && !isUndeclarableEmpty(held)) continue;
-        // Elements match by index: below an op, only through elements AWS holds unchanged.
+        // Array elements match by index, so below an op descend only into elements AWS holds
+        // unchanged.
         const moved = at.some((token, i) => {
           const element = at.slice(0, i + 1);
           return (
@@ -479,8 +468,8 @@ export function withUndeclaredEmptyMembersRemoved(
 }
 
 /**
- * An empty-value refusal is retried once only. This is safe even after a FAILED event: the patch
- * states end values and the live model is re-read.
+ * Retry an empty-value refusal once only; safe after a FAILED event because the patch states end
+ * values and the model is re-read.
  */
 export async function sendWithEmptyKeyRetry<T>(args: {
   patch: readonly JsonPatchOp[];
@@ -494,10 +483,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   onRemovalRefused?: (paths: readonly string[]) => void;
   onUpFrontRemovalsDropped?: (paths: readonly string[]) => void;
   onKeptUndeclaredRemoved?: (paths: readonly string[]) => void;
-  /**
-   * Named-member retry is only for template bags: never drift revert (read-back bag) or a
-   * protection flip.
-   */
+  /** Template bags only: never for drift revert (read-back bag) or a protection flip. */
   retryNamedUndeclaredMembers?: boolean;
   namedRemovable?: () => Promise<RemovableMember | undefined>;
   onNamedMemberRetry?: (paths: readonly string[]) => void;
@@ -517,7 +503,7 @@ export async function sendWithEmptyKeyRetry<T>(args: {
   } catch {
     preRead = undefined;
   }
-  // Respelled keys are part of the base request: the removal-refusal loop must never drop them.
+  // Respelled keys belong to the base request: the removal-refusal loop must never drop them.
   const respelled = templateBag
     ? withMeasuredRespelledKeysDeclared(args.resourceType!, args.patch, args.desired, preRead)
     : args.patch;
@@ -556,7 +542,6 @@ export async function sendWithEmptyKeyRetry<T>(args: {
     }
   }
   let preRemovals = patch.slice(base.length);
-  // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
   let lastRefusal: unknown;
   for (;;) {
     throwIfDeadlineExpired(lastRefusal);
@@ -618,8 +603,6 @@ async function retryEmptyMemberRefusal<T>(
   if ('declaredEmpty' in decision) {
     throw withAppendedCause(error, declaredEmptyReadBackCause(decision.declaredEmpty));
   }
-  // An empty read-model member under a create-only path cannot be removed: Cloud Control refuses
-  // create-only changes.
   const held = decision.members.filter((m) => holdsMember(liveModel, m));
   const fixed = await membersUnderCreateOnly(args.resourceType, held);
   if (fixed.length > 0) throw withAppendedCause(error, createOnlyEmptyMemberCause(fixed));
@@ -673,7 +656,6 @@ async function retryNamedMemberRefusal<T>(
   if (args.retryNamedUndeclaredMembers !== true || args.desiredIsReadBack === true) throw error;
   const message = refusalText(error);
   if (message === undefined) throw error;
-  // Retry only a refusal of a value, never a denial, throttle, timeout or fault.
   if (!isContentRefusalCode((error as { ccErrorCode?: unknown }).ccErrorCode)) throw error;
   let liveModel: Record<string, unknown> | undefined;
   try {
@@ -704,8 +686,6 @@ async function retryNamedMemberRefusal<T>(
   try {
     return await args.send(retry);
   } catch (retryError) {
-    // The re-send's error carries the first one: a coincidental name match must not hide the
-    // original cause.
     const changes = [
       ...(removed.length > 0
         ? [`without ${removed.map((p) => displayIdent(p)).join(', ')} (go-to-k/cdkd#8165)`]
@@ -720,7 +700,7 @@ async function retryNamedMemberRefusal<T>(
       (retryError as { message: string }).message +=
         `\ncdkd: this was a re-send ${changes.join(' and ')}; the first attempt was refused: ${message}`;
     } catch {
-      // A frozen error: propagate it as AWS sent it.
+      // frozen error: throw as sent
     }
     throw retryError;
   }

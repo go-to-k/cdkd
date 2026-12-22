@@ -55,10 +55,7 @@ import {
   keepsIpv4DefaultEgress,
 } from './security-group-default-egress.js';
 
-/**
- * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
- * group.
- */
+/** Must make no AWS call: replacement runs it before deleting the old group. */
 export function createSecurityGroupPreflight(
   this: EC2Provider,
   logicalId: string,
@@ -96,8 +93,8 @@ export async function createSecurityGroup(
   let leftBehindId: string | undefined;
   let described: SecurityGroup | undefined | null;
   try {
-    // No idempotency token: a replay collides on the group name; the create client surfaces a 5xx
-    // so `withRetry` can mark it.
+    // No idempotency token: a replay collides on the group name, so the create client surfaces 5xx
+    // for withRetry to mark.
     const createClient = await this.getCreateClient();
     const { response, tagsApplied } = await this.sendTaggedCreate(
       logicalId,
@@ -119,11 +116,11 @@ export async function createSecurityGroup(
     const groupId = response.GroupId!;
     reportCreatedResource(logicalId, resourceType, groupId);
 
-    // Delete the group if wiring fails: state never records it and its name cannot repeat in the
-    // VPC, so every redeploy would fail.
+    // Delete the group if wiring fails: state never records it and its name cannot be reused, so
+    // redeploys would fail.
     try {
-      // Drain every branch before throwing, or the cleanup delete races in-flight calls; rethrow
-      // the first failure in time (retry classifiers read it).
+      // Drain every branch before throwing, or cleanup races in-flight calls; rethrow the first
+      // failure for retry classifiers.
       const ingressRules = properties['SecurityGroupIngress'] as
         | Array<Record<string, unknown>>
         | undefined;
@@ -161,7 +158,6 @@ export async function createSecurityGroup(
       }
     } catch (innerError) {
       try {
-        // go-to-k/cdkd#8837: a failed create's cleanup runs on past the --resource-timeout.
         await continueAfterDeadline(async () => {
           await this.ec2Client.send(new DeleteSecurityGroupCommand({ GroupId: groupId }));
           retractCreatedResource(logicalId, resourceType, groupId);
@@ -362,8 +358,7 @@ export async function deleteSecurityGroup(
       this.logger.debug(`Successfully deleted SecurityGroup ${logicalId}`);
       return;
     } catch (error) {
-      // A journaled orphan counts as gone only on EC2's own not-found code; message substrings
-      // could drop a live one.
+      // A journaled orphan counts as gone only on EC2's own not-found code.
       if (
         this.isNotFoundError(error) &&
         (context?.failedCreateOrphan !== true ||
@@ -386,7 +381,7 @@ export async function deleteSecurityGroup(
         }
         return;
       }
-      // Use `.detail`, not `.summary`: the substring test matches AWS's own wording.
+      // Use .detail, not .summary: the substring test matches AWS's own wording.
       const msg = describeAwsFailure(error).detail;
       const retryable = msg.includes('dependent object') && attempt < maxAttempts;
       let stoppedByDeadline = retryable && enclosingDeadlineExpired();
@@ -399,8 +394,7 @@ export async function deleteSecurityGroup(
         stoppedByDeadline = true;
       }
       const cause = error instanceof Error ? error : undefined;
-      // A delete the deadline stopped retrying must never count the group as gone, whatever its
-      // message says.
+      // A delete the deadline stopped retrying must never count the group as gone.
       const failure = this.wrapDeleteError(
         maskerOrIdentity(context?.maskSecrets),
         error,
@@ -430,8 +424,8 @@ export async function cleanupSecurityGroupLambdaEnis(
 }
 
 /**
- * Best-effort: `undefined`, never ''. Describe can answer NotFound right after create, so that
- * alone is retried.
+ * Returns undefined, never ''. Describe can answer NotFound right after create, so only that is
+ * retried.
  */
 export async function readSecurityGroupVpcId(
   this: EC2Provider,
@@ -454,7 +448,7 @@ export function securityGroupVpcIdOf(
   return vpcId;
 }
 
-/** `null`: the describe answered without the group; `undefined`: the describe failed. */
+/** null: describe answered without the group; undefined: describe failed. */
 export async function describeSecurityGroupBestEffort(
   this: EC2Provider,
   groupId: string
@@ -695,7 +689,7 @@ export async function applySecurityGroupRuleDiff(
     }
   }
 
-  // Update descriptions after the revokes, so a failed description call cannot keep a rule being
+  // Update descriptions after revokes, so a failed description call cannot keep a rule being
   // removed.
   for (const rule of toDescribe) {
     if (isRedactedRecordedValue(rule['Description'])) continue;

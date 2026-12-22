@@ -25,12 +25,7 @@ import {
   deadlineRetrySleep,
 } from '../../../deployment/resource-deadline.js';
 
-/**
- * The wrap `create()`'s catch throws, shared with {@link createPreflight} so a
- * refusal raised from the pre-flight reads byte-identically. `beforeCreate`:
- * no `CreateProject` returned yet, so the connection race may read as
- * retryable.
- */
+/** `beforeCreate`: no CreateProject has returned yet, so the connection race may read as retryable. */
 function wrapCreateProjectError(
   provider: CodeBuildProvider,
   mask: MaskerFn,
@@ -55,12 +50,7 @@ function wrapCreateProjectError(
   );
 }
 
-/**
- * `create()`'s pre-flight: every check it makes on the bag before any AWS
- * call, and the reads the create then uses. It makes no call, so a
- * destroy-then-create replacement runs it BEFORE deleting the old project
- * (`refuseCreate`, go-to-k/cdkd#7627).
- */
+/** Must make no AWS call: it also runs before a replacement's delete. */
 export function createPreflight(
   this: CodeBuildProvider,
   logicalId: string,
@@ -75,10 +65,8 @@ export function createPreflight(
 } {
   const mask = maskerOrIdentity(context?.maskSecrets);
 
-  // go-to-k/cdkd#2762: the visibility call runs AFTER `CreateProject`, so an
-  // unusable value is refused before it, where nothing exists yet. A state
-  // replay leaves the project at the default (PRIVATE, no role) with a
-  // warning instead of refusing the restore: the narrower exposure.
+  // The visibility call runs after CreateProject, so refuse bad values first; a state replay only
+  // warns and stays PRIVATE.
   const visibilityRead = readVisibility(properties, mask);
   if (visibilityRead.kind === 'unusable') {
     if (context?.replayingState !== true) {
@@ -93,8 +81,6 @@ export function createPreflight(
     );
   }
 
-  // go-to-k/cdkd#5627: the same shape for the webhook, whose call also runs
-  // after `CreateProject`. A replay gets no webhook and a warning.
   const triggersRead = readTriggers(properties, mask);
   if (triggersRead.kind === 'unusable') {
     if (context?.replayingState !== true) {
@@ -110,9 +96,6 @@ export function createPreflight(
 
   let input: ReturnType<CodeBuildProvider['mapProperties']>;
   try {
-    // go-to-k/cdkd#5095: an un-named project gets the generated name a
-    // stack with an instance id gives every type; a legacy stack keeps the
-    // bare logical id it always sent.
     input = this.mapProperties(
       () => generatedNameFor('AWS::CodeBuild::Project', logicalId),
       properties
@@ -139,8 +122,6 @@ export async function create(
     context
   );
 
-  // Set once CreateProject returns: a later failure is the webhook or
-  // visibility call's, against a project no state record will hold.
   let createdName: string | undefined;
   try {
     const result = await this.getCreateClient().send(new CreateProjectCommand(input));
@@ -148,15 +129,13 @@ export async function create(
     const projectName = result.project!.name!;
     const projectArn = result.project!.arn!;
     createdName = projectName;
-    // go-to-k/cdkd#5511: report before the visibility call.
+    // Report before the follow-up calls, which can fail.
     reportCreatedResource(logicalId, resourceType, createdName);
 
     if (triggersRead.kind === 'enabled') {
       await this.createWebhookOnNewProject(projectName, triggersRead);
     }
 
-    // Only a declaration other than the default needs the call: a new
-    // project is already PRIVATE with no role.
     if (
       visibilityRead.kind === 'usable' &&
       (visibilityRead.visibility !== DEFAULT_PROJECT_VISIBILITY ||
@@ -175,8 +154,6 @@ export async function create(
     };
   } catch (error) {
     if (createdName !== undefined) markAuxiliaryFailure(error, logicalId);
-    // Past `CreateProject` a retry of `create()` collides with the project it
-    // made, so only that call's connection race may read as retryable.
     const thrown = wrapCreateProjectError(
       this,
       mask,
@@ -185,8 +162,6 @@ export async function create(
       resourceType,
       createdName === undefined
     );
-    // The project exists and no state record will hold it, so name it for
-    // the failed-CREATE journal — only once CreateProject returned.
     if (createdName !== undefined) {
       markCreatedBeforeFailure(thrown, logicalId, resourceType, createdName);
     }
@@ -195,10 +170,8 @@ export async function create(
 }
 
 /**
- * `CreateWebhook` (go-to-k/cdkd#5627), on the create client: it carries no
- * idempotency token, so the SDK's replay of a 5xx whose request had succeeded
- * answers `ResourceAlreadyExistsException` (the `getCreateClient` hazard).
- * The answer is discarded unread: it can hold the webhook's secret.
+ * CreateWebhook has no idempotency token: use the create client. Discard the response, which can
+ * hold the webhook secret.
  */
 export async function createWebhook(
   this: CodeBuildProvider,
@@ -221,16 +194,8 @@ export async function createWebhook(
 }
 
 /**
- * `CreateWebhook` inside `create()`, retried HERE (go-to-k/cdkd#5627). The
- * project exists by now, so a retry of `create()` would collide with it and
- * never reach the webhook: every failure leaves this loop marked terminal.
- * Four runs on a just-created role never failed this call, because
- * `CreateProject` had already waited out the role, so the loop covers a 5xx or
- * a throttle rather than a measured race.
- *
- * A new project has no webhook, so `ResourceAlreadyExistsException` after an
- * AMBIGUOUS attempt means that attempt landed. After a throttle or a denial,
- * which did nothing, it is a real failure.
+ * Retry here and fail terminally: a create() retry would collide. AlreadyExists after an ambiguous
+ * attempt means it landed.
  */
 export async function createWebhookOnNewProject(
   this: CodeBuildProvider,
@@ -254,7 +219,6 @@ export async function createWebhookOnNewProject(
         if (!retryable || attempt === NEW_PROJECT_WEBHOOK_ATTEMPTS) {
           throw markNonRetryable(error);
         }
-        // A second apart at most, as `withRetry` probes.
         let remaining = NEW_PROJECT_WEBHOOK_RETRY_BASE_MS * 2 ** (attempt - 1);
         while (remaining > 0) {
           if (watch.isInterrupted()) throw watch.onInterrupted();

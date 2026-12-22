@@ -109,6 +109,13 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       'ec2:DeleteVpcEndpoints, ec2:DescribeVpcEndpoints, ec2:DeleteTags (the endpoint is deleted with its network interfaces and route-table entries; the handler, like delete(), waits until it is gone)'
     )
   ),
+  none(
+    'AWS::EC2::TransitGatewayMeteringPolicy',
+    'DeleteTransitGatewayMeteringPolicyCommand',
+    perms(
+      'ec2:DeleteTransitGatewayMeteringPolicy, ec2:DescribeTransitGatewayMeteringPolicies, ec2:DeleteTags (EC2 deletes the policy with any entry still on it, measured in #8878)'
+    )
+  ),
   none('AWS::EC2::RouteTable', 'DeleteRouteTableCommand', perms('ec2:DeleteRouteTable')),
   none('AWS::EC2::Route', 'DeleteRouteCommand', perms('ec2:DeleteRoute')),
   none(

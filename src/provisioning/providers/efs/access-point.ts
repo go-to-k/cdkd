@@ -37,8 +37,8 @@ import { reportCreatedResource } from '../../created-resource-sink.js';
 import { waitForAccessPointAvailable } from './settle-waits.js';
 
 /**
- * An unset PosixUser is described as null or absent, so either matches an absent request.
- * SecondaryGids is an unordered set; omitted equals empty.
+ * An unset PosixUser reads back as null or absent; SecondaryGids is an unordered set and omitted
+ * equals empty.
  */
 function samePosixUser(
   requested: PosixUser | undefined,
@@ -55,8 +55,8 @@ function samePosixUser(
 }
 
 /**
- * EFS reads an omitted RootDirectory back as `{ Path: "/" }`; Permissions is an octal string, so
- * `755` equals `0755`.
+ * EFS reads an omitted RootDirectory back as { Path: "/" }; Permissions is octal, so 755 equals
+ * 0755.
  */
 function sameRootDirectory(
   requested: RootDirectory | undefined,
@@ -84,8 +84,8 @@ export async function updateAccessPoint(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks
 ): Promise<ResourceUpdateResult> {
-  // A recorded dynamic reference or mask never equals the resolved value, so skip that leaf only;
-  // still compare its siblings.
+  // A recorded dynamic reference or mask never equals the resolved value: skip that leaf only,
+  // still compare siblings.
   const isPlainObject = (v: unknown): v is Record<string, unknown> =>
     typeof v === 'object' && v !== null && !Array.isArray(v);
   const sameExceptSecretLeaves = (desired: unknown, recorded: unknown): boolean => {
@@ -200,8 +200,8 @@ export async function createAccessPoint(
 
   const tags = properties['AccessPointTags'] as Array<{ Key: string; Value: string }> | undefined;
 
-  // The SDK auto-fills a fresh ClientToken per request, so pass one stable across retries of this
-  // create, not a hash that outlives it.
+  // The SDK auto-fills a fresh ClientToken per request: pass one stable across retries of this
+  // create, but not outliving it.
   const clientToken = acquireIdempotencyToken({
     scope: 'CreateAccessPoint',
     logicalId,
@@ -276,8 +276,8 @@ export async function createAccessPoint(
 }
 
 /**
- * EFS refuses a repeated ClientToken: adopt only once confirmed, and never rethrow bare, or it
- * reads as a name collision and can trigger a delete.
+ * EFS refuses a reused ClientToken: adopt only once confirmed; never rethrow bare, it reads as a
+ * name collision and can trigger a delete.
  */
 export async function createOrAdoptAccessPoint(
   this: EFSProvider,
@@ -295,14 +295,13 @@ export async function createOrAdoptAccessPoint(
     if (!alreadyExists) {
       throw error;
     }
-    // The thrown message is persisted: no property values or AWS text. AWS's AccessDenied wording
-    // would also match the IAM-propagation retry.
+    // The message is persisted: no property values or AWS text. AWS's AccessDenied wording would
+    // also match the IAM-propagation retry.
     const decline = (reason: string): never => {
       log.warn(
         `CreateAccessPoint for ${logicalId} was refused because the idempotency token cdkd sent is already bound to an access point, and cdkd declined to adopt it: ${reason}.`
       );
-      // markNonRetryable because a user-chosen logicalId in the message could match a retryable
-      // pattern.
+      // Non-retryable: a user-chosen logicalId in the message could match a retryable pattern.
       throw markNonRetryable(
         new ProvisioningError(
           `EFS refused CreateAccessPoint for ${logicalId}: the idempotency token cdkd sent is already bound to an access point, and cdkd could not confirm that access point is the one this deploy created (${reason}). That access point is NOT recorded in cdkd state -- find it with: ${withPasteableAwsProfile('aws efs describe-access-points')} --query "AccessPoints[?ClientToken=='${input.ClientToken}']"`,

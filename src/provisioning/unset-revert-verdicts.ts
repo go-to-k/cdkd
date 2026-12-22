@@ -47,6 +47,8 @@ const EMR_CREATE_ONLY: UnsetRevertVerdict = {
     'EMR fixes it when the cluster is created and no EMR call changes or removes it afterwards; only a replacement puts the recorded value back',
 };
 
+const M_8878 = { measuredOn: '2026-12-22', evidence: '#8878' } as const;
+
 const M_8448 = { measuredOn: '2026-12-17', evidence: '#8448' } as const;
 const FIREHOSE_OPENSEARCH_SWITCH: UnsetRevertVerdict = {
   ...M_8448,
@@ -205,6 +207,18 @@ export const UNSET_REVERT_VERDICTS: Readonly<
     ['AWS::EC2::RouteTable', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::NetworkAcl', { Tags: BY_OPERATION_8283 }],
     ['AWS::EC2::EIP', { Tags: BY_OPERATION_8283 }],
+    [
+      'AWS::EC2::TransitGatewayMeteringPolicy',
+      {
+        MiddleboxAttachmentIds: { ...M_8878, verdict: 'reset-by-operation' },
+        Tags: { ...M_8878, verdict: 'reset-by-operation' },
+        TransitGatewayId: {
+          ...M_8878,
+          verdict: 'irreversible',
+          reason: 'EC2 has no call that moves a metering policy to another transit gateway',
+        },
+      },
+    ],
     [
       'AWS::S3Vectors::VectorBucket',
       {

@@ -126,7 +126,10 @@ export function resetInterruptWatchLatch(): void {
 
 export function beginCommandInterruptScope(): void {
   commandInterruptScopeDepth += 1;
-  if (commandInterruptScopeDepth === 1) resetInterruptWatchLatch();
+  if (commandInterruptScopeDepth !== 1) return;
+  resetInterruptWatchLatch();
+  // Armed at scope entry, not at the first wait: a Ctrl-C before any wait must still latch.
+  armSharedSigintHandler();
 }
 
 export function endCommandInterruptScope(): void {
@@ -141,6 +144,10 @@ export function endCommandInterruptScope(): void {
 
 export function interruptWatchListenerCount(): number {
   return sharedSigintHandler === undefined ? 0 : 1;
+}
+
+export function isInterruptWatchSigintListener(listener: unknown): boolean {
+  return sharedSigintHandler !== undefined && listener === sharedSigintHandler;
 }
 
 export function disarmInterruptWatchForTests(): void {

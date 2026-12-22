@@ -166,6 +166,7 @@ describe('provider UpdateContext fence — the real tree', () => {
       'DynamoDBGlobalTableProvider',
       'DynamoDBTableProvider',
       'EC2Provider',
+      'EC2TransitGatewayMeteringPolicyProvider',
       'EC2VPCEndpointProvider',
       'EC2VPNGatewayRoutePropagationProvider',
       'ECRProvider',

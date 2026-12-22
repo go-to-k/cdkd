@@ -1,9 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 
-// go-to-k/cdkd#8837: a write that restores something the same operation
-// changed still goes out after `--resource-timeout`. Each case runs the real
-// function under a real `withResourceDeadline`.
-
 const { ccSend, ec2Send, providerLogger } = vi.hoisted(() => ({
   ccSend: vi.fn(),
   ec2Send: vi.fn(),
@@ -74,7 +70,6 @@ import {
   withResourceDeadline,
 } from '../../../src/deployment/resource-deadline.js';
 
-/** Run `work` under a deadline of `timeoutMs`, advancing fake time to the end. */
 async function underDeadline<T>(
   timeoutMs: number,
   work: () => Promise<T>
@@ -156,7 +151,6 @@ describe('Kinesis encryption key change under --resource-timeout (#8837)', () =>
   it('starts the new key after a deadline in the wait that follows the stop', async () => {
     let polls = 0;
     const send = vi.fn(async (cmd: unknown) => {
-      // Five UPDATING polls, 2 s apart, cross the 5 s deadline.
       if (cmd instanceof DescribeStreamSummaryCommand) {
         return summary(++polls <= 5 ? 'UPDATING' : 'ACTIVE');
       }
@@ -164,7 +158,6 @@ describe('Kinesis encryption key change under --resource-timeout (#8837)', () =>
     });
     const { inner, outer } = await underDeadline(5_000, () => update(send, 24));
     await expect(outer).rejects.toThrow('deadline fired');
-    // The old code stopped in that wait: the stream was left unencrypted.
     await caught(inner);
     expect(sent(send, StopStreamEncryptionCommand)).toHaveLength(1);
     expect(sent(send, StartStreamEncryptionCommand).map((c) => c.input)).toEqual([
@@ -180,7 +173,6 @@ describe('Kinesis encryption key change under --resource-timeout (#8837)', () =>
     });
     const { inner } = await underDeadline(1_000, () => update(send, 48));
     const error = await caught(inner);
-    // The old code stopped the old key past the deadline.
     expect(sent(send, IncreaseStreamRetentionPeriodCommand)).toHaveLength(1);
     expect(sent(send, StopStreamEncryptionCommand)).toHaveLength(0);
     expect(sent(send, StartStreamEncryptionCommand)).toHaveLength(0);
@@ -196,7 +188,6 @@ describe('VPN gateway swap under --resource-timeout (#8837)', () => {
         attached[cmd.input.VpnGatewayId!] = 'detached';
       } else if (cmd instanceof AttachVpnGatewayCommand) {
         const id = cmd.input.VpnGatewayId!;
-        // The new gateway never leaves `attaching`, so its wait is stopped.
         attached[id] = id === 'vgw-new' ? 'attaching' : 'attached';
       } else if (cmd instanceof DescribeVpnGatewaysCommand) {
         const id = cmd.input.VpnGatewayIds![0]!;
@@ -218,8 +209,6 @@ describe('VPN gateway swap under --resource-timeout (#8837)', () => {
       )
     );
     expect(await caught(inner)).toBeInstanceOf(Error);
-    // The old code's recovery stopped before detaching the new gateway, so the
-    // VPC kept it.
     expect(sent(ec2Send, DetachVpnGatewayCommand).map((c) => c.input['VpnGatewayId'])).toEqual([
       'vgw-old',
       'vgw-new',
@@ -264,7 +253,6 @@ describe('Lake Formation role switch under --resource-timeout (#8837)', () => {
             },
           };
         }
-        // The restore needs one poll sleep, which an expired deadline ends.
         if (token === 'create-2' && ++restorePolls === 1) {
           return { ProgressEvent: { OperationStatus: 'IN_PROGRESS' } };
         }
@@ -282,8 +270,6 @@ describe('Lake Formation role switch under --resource-timeout (#8837)', () => {
         log: providerLogger,
       })
     );
-    // The register's own failure is the outcome; the old code reported the
-    // restore as failed too, its wait cut off by the deadline.
     const error = (await caught(inner)) as Error;
     expect(error.message).toContain('register refused');
     expect(error.message).not.toContain('failed too');
@@ -328,7 +314,6 @@ describe('QUIC target re-registration under --resource-timeout (#8837)', () => {
         props('0x0123456789abcdef')
       )
     );
-    // Without the put-back the target stays deregistered.
     expect(((await caught(inner)) as Error).message).toContain('register refused');
     expect(sent(send, DeregisterTargetsCommand)).toHaveLength(1);
     expect(sent(send, RegisterTargetsCommand).map((c) => c.input['Targets'])).toEqual([
@@ -367,8 +352,6 @@ describe('Glue trigger update under --resource-timeout (#8837)', () => {
       )
     );
     const error = await caught(inner);
-    // The stop went out, so the swap runs whole (runSwap): the update and the
-    // restart both go out past the deadline, the update before the restart.
     expect(sent(send, UpdateTriggerCommand)).toHaveLength(1);
     expect(sent(send, StartTriggerCommand).map((c) => c.input)).toEqual([{ Name: 'trigger' }]);
     const order = send.mock.calls.map(([c]) => c).filter((c) => c instanceof UpdateTriggerCommand || c instanceof StartTriggerCommand);
@@ -391,7 +374,6 @@ describe('Cloud Control --remove-protection delete under --resource-timeout (#88
         return { ProgressEvent: { RequestToken: off ? 'off' : 'on' } };
       }
       if (cmd instanceof GetResourceRequestStatusCommand) {
-        // The flip lands past the deadline.
         if (cmd.input.RequestToken === 'off') {
           return later(5_000, () => ({ ProgressEvent: { OperationStatus: 'SUCCESS' } }));
         }
@@ -408,7 +390,6 @@ describe('Cloud Control --remove-protection delete under --resource-timeout (#88
       })
     );
     expect(isResourceDeadlineStop(await caught(inner))).toBe(true);
-    // The delete itself is not started past the deadline.
     expect(sent(ccSend, DeleteResourceCommand)).toHaveLength(0);
     expect(
       sent(ccSend, UpdateResourceCommand).map(
@@ -418,8 +399,6 @@ describe('Cloud Control --remove-protection delete under --resource-timeout (#88
       [{ op: 'add', path: '/DeletionProtectionEnabled', value: false }],
       [{ op: 'add', path: '/DeletionProtectionEnabled', value: true }],
     ]);
-    // The old code sent no re-enable past the deadline, leaving the guard off;
-    // its wait runs to the end here.
     expect(restorePolls).toBe(2);
     expect(providerLogger.warn).toHaveBeenCalledWith(expect.stringContaining('re-enabled on id'));
     expect(providerLogger.error).not.toHaveBeenCalled();
@@ -436,7 +415,6 @@ describe('GlobalTable replica drop under --resource-timeout (#8837)', () => {
           const answer = () => ({
             Table: { TableStatus: 'ACTIVE', DeletionProtectionEnabled: protection[region] },
           });
-          // The second region's first read answers past the deadline.
           return region === 'ap-northeast-1' ? later(30_000, answer) : answer();
         }
         if (cmd instanceof UpdateTableCommand) {
@@ -469,8 +447,6 @@ describe('GlobalTable replica drop under --resource-timeout (#8837)', () => {
       )
     );
     const error = await caught(inner);
-    // Unwrapped, the throttled restore's backoff stops and the replica is
-    // left unprotected.
     expect(
       sent(regional['eu-west-1']!, UpdateTableCommand).map(
         (c) => c.input['DeletionProtectionEnabled']

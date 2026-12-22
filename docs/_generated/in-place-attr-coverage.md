@@ -12,8 +12,8 @@ Whether an in-place update moves each read-only `Fn::GetAtt` attribute (issue [#
 
 Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the live-registry snapshot `tests/fixtures/cfn-registry-create-only-paths.json`.
 
-- SDK-provider types: **134**, pairs classified by hand: **398** (moving: **89**)
-- Cloud Control types: **1631**, pairs: **5875** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 658, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 678; by hand: **120**; in the baseline: **1616**
+- SDK-provider types: **135**, pairs classified by hand: **401** (moving: **90**)
+- Cloud Control types: **1630**, pairs: **5872** — by rule: `no-in-place-update` 1005, `creation-timestamp` 401, `own-identity` 657, `primary-identifier` 586, `arn-template` 125, `update-timestamp` 390, `creator` 26, `owner-account` 31, `identifier-arn-member` 91, `update-marker` 146, `parent-fixed` 2, `operational-status` 677; by hand: **120**; in the baseline: **1615**
 
 ## SDK-provider types (hand classification)
 
@@ -305,6 +305,12 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 ### `AWS::EC2::SubnetRouteTableAssociation`
 
 - `Id`: never — its subnet and route table are create-only
+
+### `AWS::EC2::TransitGatewayMeteringPolicy`
+
+- `State`: never — recorded only from an `available` read, as CloudFormation serves it
+- `TransitGatewayMeteringPolicyId`: never — an id AWS mints at create, fixed for the resource life
+- `UpdateEffectiveAt`: moved by `MiddleboxAttachmentIds` — EC2 sets when the latest change takes effect (#8878)
 
 ### `AWS::EC2::VPC`
 
@@ -1198,7 +1204,6 @@ Each is a row of `IN_PLACE_UPDATE_DERIVED_ATTRS` (any in-place update promotes i
 | `AWS::EC2::TransitGateway` | `EncryptionSupportState` |
 | `AWS::EC2::TransitGatewayConnect` | `State` |
 | `AWS::EC2::TransitGatewayConnectPeer` | `State` |
-| `AWS::EC2::TransitGatewayMeteringPolicy` | `State` |
 | `AWS::EC2::TransitGatewayMeteringPolicyEntry` | `State` |
 | `AWS::EC2::TransitGatewayMulticastDomain` | `State` |
 | `AWS::EC2::TransitGatewayMulticastDomainAssociation` | `State` |
@@ -1897,7 +1902,6 @@ Pairs no rule settles, per type (the list is in the JSON). Shrinking it is track
 | `AWS::EC2::NetworkInterface` | 5 |
 | `AWS::EC2::PrefixList` | 1 |
 | `AWS::EC2::SqlHaStandbyDetectedInstance` | 1 |
-| `AWS::EC2::TransitGatewayMeteringPolicy` | 1 |
 | `AWS::EC2::TransitGatewayMeteringPolicyEntry` | 1 |
 | `AWS::EC2::TransitGatewayNetworkFunctionAttachment` | 1 |
 | `AWS::EC2::TransitGatewayPeeringAttachment` | 3 |

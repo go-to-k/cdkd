@@ -60,7 +60,7 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'UpdateAccount overwrites the one account setting; fixed id ApiGatewayAccount',
     '#7322',
     'apigateway/account.ts',
-    'sends nothing (go-to-k/cdkd#7322)',
+    'held-key guard: sends nothing',
     NO_OP_DELETE
   ),
   'AWS::ApiGateway::Authorizer': unique(MINTED),
@@ -157,6 +157,9 @@ export const HELD_KEY_CREATES: Readonly<Record<string, HeldKeyRow>> = {
     'ec2/network-acl.ts'
   ),
   'AWS::EC2::SubnetRouteTableAssociation': refuses('AssociateRouteTable answers Resource.AlreadyAssociated'),
+  'AWS::EC2::TransitGatewayMeteringPolicy': refuses(
+    'CreateTransitGatewayMeteringPolicy: a transit gateway that has a policy is refused (MeteringPolicyLimitExceeded, measured)'
+  ),
   'AWS::EC2::VPC': unique(MINTED),
   'AWS::EC2::VPCEndpoint': unique(MINTED),
   'AWS::EC2::VPCGatewayAttachment': holder(

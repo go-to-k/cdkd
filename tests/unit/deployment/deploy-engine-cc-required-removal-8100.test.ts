@@ -379,7 +379,10 @@ describe('cdkd diff end to end: a template without a required property blocks (#
       STACK,
       { getState: async () => null } as never,
       new DiffCalculator(),
-      { preflight: { registry: previewRegistry() } }
+      {
+        preflight: { registry: previewRegistry() },
+        parentUnresolvedParameters: new Set(['Flag']),
+      }
     );
     expect(result.blocking).toEqual([]);
     expect(

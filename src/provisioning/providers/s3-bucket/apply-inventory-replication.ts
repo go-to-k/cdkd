@@ -78,7 +78,7 @@ export async function putIntelligentTieringConfigurations(
   return { skipped, substituted };
 }
 
-/** Must stay call-free: create()'s pre-flight runs it before CreateBucket. */
+/** Must make no AWS calls: create()'s pre-flight runs it before CreateBucket. */
 export function parseIntelligentTieringItem(
   config: Record<string, unknown>,
   onUnusable?: (message: string) => void

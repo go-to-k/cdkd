@@ -52,8 +52,8 @@ export function getClient(this: EFSProvider): EFSClient {
 }
 
 /**
- * CreateMountTarget has no idempotency token, so an SDK replay of a succeeded 5xx hits
- * MountTargetConflict; this client does not retry 5xx.
+ * CreateMountTarget has no idempotency token and a replayed success hits MountTargetConflict, so
+ * this client does not retry 5xx.
  */
 export function getMountTargetCreateClient(this: EFSProvider): EFSClient {
   this.getClient();
@@ -79,8 +79,8 @@ export function wrapMaskedError(
 }
 
 /**
- * Delete classifiers read `NotFound` as already deleted; mark another object's NotFound class so
- * the record is kept.
+ * Delete classifiers read `NotFound` as already deleted: mark another object's NotFound so the
+ * record is kept.
  */
 export function wrapDeleteError(
   this: EFSProvider,
@@ -264,7 +264,6 @@ export async function retryOnTransientControlPlane<T>(
   let delayMs = 2000;
   let lastRefusal: unknown;
   for (let attempt = 1; ; attempt++) {
-    // go-to-k/cdkd#8837: a re-send past --resource-timeout reports the refusal it retried.
     throwIfDeadlineExpired(lastRefusal);
     try {
       return await op();
@@ -279,7 +278,6 @@ export async function retryOnTransientControlPlane<T>(
         name === 'IncorrectFileSystemLifeCycleState' ||
         name === 'ConflictException' ||
         name === 'ThrottlingException' ||
-        // PutFileSystemPolicy refuses a principal that IAM has not propagated yet.
         isResourcePolicyPrincipalError(msg);
       if (!transient || attempt >= maxAttempts) throw error;
       lastRefusal = error;

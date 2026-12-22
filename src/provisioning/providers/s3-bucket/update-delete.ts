@@ -111,8 +111,8 @@ async function updateBucket(
   previousProperties: Record<string, unknown>,
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
-  // The previous `BucketName` may be secret-derived and, after rotation, in no masker bag, so the
-  // recorded name is masked too.
+  // The previous `BucketName` may be secret-derived and, after rotation, in no masker bag, so mask
+  // the recorded name too.
   if (this.opMask === undefined) {
     const sinks = withDerivedNameMasks(
       this.logger,
@@ -397,8 +397,8 @@ export async function deleteImpl(
 }
 
 /**
- * Thrown messages are persisted to deployment events, so AWS text carrying caller identity must
- * stay out of them (debug log only).
+ * Thrown messages are persisted to deployment events, so AWS text carrying caller identity stays
+ * out of them (debug log only).
  */
 export function wrapOperationError(
   this: S3BucketProvider,
@@ -616,7 +616,6 @@ export async function deleteBucketWithEmptyRetry(
       throw error;
     }
   }
-  // Final attempt after emptying (go-to-k/cdkd#8837: not past the deadline).
   throwIfDeadlineExpired();
   await this.s3Client.send(new DeleteBucketCommand({ Bucket: bucketName }));
   this.logger.debug(`Successfully deleted S3 bucket ${displaySafe(logicalId)}`);

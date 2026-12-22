@@ -119,7 +119,10 @@ export async function resolveParameters(
         } catch (error) {
           // SSM reports a missing path as a message-less ParameterNotFound, so the path must be
           // added here.
-          if ((error as { name?: unknown } | null)?.name !== 'ParameterNotFound') throw error;
+          const failure = (error as { name?: unknown } | null)?.name;
+          if (failure !== 'ParameterNotFound' && failure !== 'ParameterVersionNotFound') {
+            throw error;
+          }
           const region =
             resolver.explicitRegion !== undefined
               ? ` in region ${displaySafe(resolver.explicitRegion, { asciiOnly: true })}`

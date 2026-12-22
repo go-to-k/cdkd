@@ -85,7 +85,7 @@ const SETTLED_STATES = new Set(['ENABLED', 'DISABLED']);
 const FAILED_STATES = new Set(['CREATE_FAILED', 'UPDATE_FAILED']);
 
 /**
- * SDK rather than Cloud Control: on AWS Emulator a CC create reports success but the archive never
+ * SDK rather than Cloud Control: on AWS Emulator a CC create succeeds but the archive never
  * reaches EventBridge.
  */
 export class EventBridgeArchiveProvider implements ResourceProvider {
@@ -107,8 +107,8 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
   ]);
 
   /**
-   * CloudFormation leaves removed properties live, and UpdateArchive refuses a call with none of
-   * them; only create-only keys are listed.
+   * CloudFormation leaves removed properties live, and UpdateArchive refuses a call with none;
+   * list only create-only keys.
    */
   removalHandledInUpdate = new Map<string, ReadonlySet<string>>([
     ['AWS::Events::Archive', new Set(['ArchiveName', 'SourceArn'])],
@@ -359,7 +359,7 @@ export class EventBridgeArchiveProvider implements ResourceProvider {
         const state = resp.State;
         if (state === undefined || SETTLED_STATES.has(state)) return resp.ArchiveArn;
         if (FAILED_STATES.has(state)) {
-          // StateReason can name the caller's role, so log it at debug only, never in the thrown
+          // StateReason can name the caller's role: log it at debug only, never in the thrown
           // message.
           if (resp.StateReason) {
             this.logger.debug(

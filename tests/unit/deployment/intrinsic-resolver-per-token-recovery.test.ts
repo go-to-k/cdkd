@@ -238,7 +238,7 @@ describe('per-token recovery in resolveDynamicReferences (go-to-k/cdkd#3181)', (
       resolveDynamicReferences(resolver, `${DELETED}/${LIVE}`, {
         recordedSecretValues: new Map<string, string>(),
       } as never)
-    ).rejects.toThrow(/not found/);
+    ).rejects.toThrow(/'\/deleted\/param' is missing/);
   });
 
   it('still ABORTS on an IntrinsicResolutionRefusalError, not just the nameless spellings', async () => {

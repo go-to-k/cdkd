@@ -1,6 +1,6 @@
 /**
- * Cloud Control writes can become visible after SUCCESS; a revert sent meanwhile is a no-op, so
- * poll until values stay stable, re-sending.
+ * Writes can become visible after SUCCESS, making a revert sent meanwhile a no-op; poll until
+ * stable, re-sending.
  */
 import type { ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
@@ -17,9 +17,18 @@ import { SEGMENT_TYPE, segmentTagBaseline, segmentTagsHeld } from './segment-tag
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { CC_TOP_LEVEL_REMOVALS } from '../cc-top-level-removals.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { TOP_LEVEL_DEFAULTS } from '../top-level-required.generated.js';
 import { showsMeasuredRemovedShape } from '../cc-read-only-removal-proof.js';
 import { isRedactedRecordedValue } from '../redacted-delete-address.js';
+import {
+  CLASSIC_ELB_RESOURCE_TYPE,
+  buildClassicElbPolicyClient,
+  holdsDesiredAttachments,
+  classicElbPoliciesShown,
+  previouslyManagedNames,
+  type ClassicElbPolicyClient,
+} from './elb-classic-policy-detach.js';
 
 export const LATE_APPLY_STABLE_MS = 60_000;
 export const LATE_APPLY_BOUND_MS = 300_000;
@@ -39,6 +48,8 @@ export interface LateApplySettleInput {
   sleep: (ms: number) => Promise<void>;
   pause?: (ms: number) => Promise<boolean>;
   now?: () => number;
+  /** Classic ELB: whether ELB attaches the sent policies; the read model cannot show it. */
+  attachmentsHeld?: () => Promise<boolean | undefined>;
   debug: (message: string) => void;
   warn: (message: string) => void;
 }
@@ -121,7 +132,7 @@ function showsSent(
   live: Record<string, unknown>,
   context: UpdateContext | undefined
 ): boolean {
-  // Removed-shape check precedes the snapshot branch, else a snapshot at that shape confirms a
+  // Check the removed shape before the snapshot branch, else a snapshot of that shape confirms a
   // re-add of another shape.
   if (showsMeasuredRemovedShape(resourceType, name, live[name])) {
     return showsMeasuredRemovedShape(resourceType, name, sent);
@@ -169,6 +180,14 @@ export async function confirmLateApplyRevert(
   );
   if (names.length === 0) return input.first;
   const replaying = context?.replayingState === true;
+  const elbPolicies = (name: string) =>
+    name === 'Policies' && input.resourceType === CLASSIC_ELB_RESOURCE_TYPE;
+  // A live policy the previous sides never named is kept by the update too (out-of-band).
+  const previouslyManaged = previouslyManagedNames(
+    classicElbPreviousSides(input.previous, context),
+    { ...desired },
+    false
+  );
   const bound = boundMs(input.resourceType, replaying);
   const now = input.now ?? Date.now;
   const pause =
@@ -179,10 +198,12 @@ export async function confirmLateApplyRevert(
   let heldSince: number | undefined;
   let resends = 0;
   let unmade = 0;
-  // Re-send only a stable window after the last send: a send in flight would restart the service's
-  // write.
+  // Re-send only after a stable window since the last send: an in-flight send would restart the
+  // service's write.
   let lastSend = start;
   let off: string[] = names;
+  // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
+  let attachmentsProven = false;
   for (;;) {
     const live = await input.read();
     const previous =
@@ -191,7 +212,6 @@ export async function confirmLateApplyRevert(
         : live && omics
           ? omicsTagBaseline(input.previous ?? {}, live, desired, context)
           : undefined;
-    // A failed read is never evidence that AWS holds the value.
     off =
       live === undefined
         ? names
@@ -202,10 +222,32 @@ export async function confirmLateApplyRevert(
                   desired[name],
                   live[name]
                 )
-              : removals.has(name)
-                ? !showsRemoved(input.resourceType, name, live[name], context)
-                : !showsSent(input.resourceType, name, desired[name], live, context)
+              : elbPolicies(name)
+                ? !classicElbPoliciesShown(
+                    { ...desired },
+                    live,
+                    (n) => !previouslyManaged.has(n),
+                    previouslyManaged
+                  )
+                : removals.has(name)
+                  ? !showsRemoved(input.resourceType, name, live[name], context)
+                  : !showsSent(input.resourceType, name, desired[name], live, context)
           );
+    // An unread attachment is not held, but no reason to re-send (each re-send detaches again).
+    let unread = false;
+    if (
+      live !== undefined &&
+      input.attachmentsHeld !== undefined &&
+      names.includes('Policies') &&
+      !off.includes('Policies')
+    ) {
+      const attached = await input.attachmentsHeld();
+      attachmentsProven = attached === true;
+      if (attached !== true) {
+        off = [...off, 'Policies'];
+        unread = attached === undefined;
+      }
+    }
     const t = now();
     if (off.length === 0) {
       heldSince ??= t;
@@ -217,20 +259,26 @@ export async function confirmLateApplyRevert(
       }
     } else {
       heldSince = undefined;
-      if (live !== undefined && t - lastSend >= LATE_APPLY_STABLE_MS) {
+      const onlyUnread = unread && off.length === 1;
+      if (live !== undefined && !onlyUnread && t - lastSend >= LATE_APPLY_STABLE_MS) {
         resends += 1;
         input.debug(
           `${input.logicalId}: AWS shows ${off.join(', ')} other than the sent value; sending the update again (re-send ${resends}, go-to-k/cdkd#8098)`
         );
-        // go-to-k/cdkd#8837: the read may have crossed --resource-timeout.
         throwIfDeadlineExpired();
         try {
           result = await input.resend(
             removals.size === 0
               ? previous
-              : withRemovalsToResend(previous ?? input.previous, removals, off, live)
+              : withManagedClassicElbPolicies(
+                  withRemovalsToResend(previous ?? input.previous, removals, off, live),
+                  elbPolicies('Policies') && removals.has('Policies')
+                    ? previouslyManaged
+                    : undefined
+                )
           );
           lastSend = now();
+          attachmentsProven = false;
         } catch (error) {
           if (!isRefusedBeforeSend(error)) throw error;
           resends -= 1;
@@ -246,7 +294,9 @@ export async function confirmLateApplyRevert(
       throw new InterruptedWaitError('the update confirmation');
     }
   }
-  const unheld = off.length > 0 ? off : names;
+  const unproven =
+    input.attachmentsHeld !== undefined && names.includes('Policies') && !attachmentsProven;
+  const unheld = off.length > 0 ? [...new Set([...off, ...(unproven ? ['Policies'] : [])])] : names;
   const what =
     `Cloud Control accepted the update of ${input.logicalId}, but AWS did not hold the sent ` +
     `${unheld.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s within ${bound / 1000}s ` +
@@ -290,6 +340,12 @@ export async function confirmedUpdate(
       log: IdLogSink
     ) => Promise<Record<string, unknown> | undefined>;
     sleep: (ms: number) => Promise<void>;
+    noteClassicElbAttachmentsHeld?: (
+      physicalId: string,
+      desired: Record<string, unknown> | undefined
+    ) => void;
+    cloudControlClient?: { config: { region: () => Promise<string | undefined> } };
+    buildClassicElbClient?: typeof buildClassicElbPolicyClient;
   },
   ids: {
     logicalId: string;
@@ -303,6 +359,40 @@ export async function confirmedUpdate(
   run: (previous?: Record<string, unknown>, physicalId?: string) => Promise<ResourceUpdateResult>
 ): Promise<ResourceUpdateResult> {
   let current = ids.physicalId;
+  let elb: Promise<ClassicElbPolicyClient> | undefined;
+  const attachmentsHeld =
+    ids.resourceType === CLASSIC_ELB_RESOURCE_TYPE && provider.cloudControlClient !== undefined
+      ? async (): Promise<boolean | undefined> => {
+          const client = provider.cloudControlClient;
+          if (client === undefined) return undefined;
+          if (elb === undefined) {
+            elb = (provider.buildClassicElbClient ?? buildClassicElbPolicyClient)(() =>
+              client.config.region()
+            );
+            elb.catch((error: unknown) =>
+              ids.log.warn(
+                `${ids.logicalId}: cdkd cannot read the Classic ELB policy attachments, so it cannot confirm the sent Policies: ${describeAwsFailure(error).detail}`
+              )
+            );
+          }
+          try {
+            const live = await (await elb).describe(current);
+            return (
+              live !== undefined &&
+              holdsDesiredAttachments(
+                { ...ids.desired },
+                live,
+                classicElbPreviousSides(ids.previous, ids.context)
+              )
+            );
+          } catch (error) {
+            ids.log.debug(
+              `${ids.logicalId}: could not read the Classic ELB attachments: ${describeAwsFailure(error).detail}`
+            );
+            return undefined;
+          }
+        }
+      : undefined;
   const tracked = async (previous?: Record<string, unknown>) => {
     const moved = current !== ids.physicalId;
     const base = previous ?? (moved ? ids.previous : undefined);
@@ -313,8 +403,9 @@ export async function confirmedUpdate(
     current = result.physicalId;
     return result;
   };
+  let confirmed = false;
   try {
-    return await confirmLateApplyRevert({
+    const result = await confirmLateApplyRevert({
       ...ids,
       first: await tracked(),
       read: () => provider.readCcResourceModel(ids.resourceType, current, ids.log),
@@ -322,10 +413,54 @@ export async function confirmedUpdate(
       sleep: (ms) => provider.sleep(ms),
       debug: (message) => ids.log.debug(message),
       warn: (message) => ids.log.warn(message),
+      ...(attachmentsHeld === undefined ? {} : { attachmentsHeld }),
     });
+    confirmed = elb !== undefined && !(result.leftUnsettled ?? []).includes('Policies');
+    return result;
   } catch (error) {
     if (current === ids.physicalId) throw error;
     markMovedIdentifier(error, ids.logicalId, ids.resourceType, current);
     throw error instanceof Error ? markNonRetryable(error) : error;
+  } finally {
+    if (ids.resourceType === CLASSIC_ELB_RESOURCE_TYPE) {
+      if (current !== ids.physicalId)
+        provider.noteClassicElbAttachmentsHeld?.(ids.physicalId, undefined);
+      provider.noteClassicElbAttachmentsHeld?.(current, confirmed ? { ...ids.desired } : undefined);
+    }
+    if (elb !== undefined) await elb.then((client) => client.destroy()).catch(() => undefined);
   }
+}
+
+/**
+ * The sides a Classic ELB revert's managed policy names come from: a rollback replaces an unsettled
+ * `Policies` in `previous` with AWS's read-back, so the recorded and forward values name them.
+ */
+function classicElbPreviousSides(
+  previous: Readonly<Record<string, unknown>> | undefined,
+  context: UpdateContext | undefined
+): Record<string, unknown>[] {
+  const base: Record<string, unknown> = { ...(previous ?? {}) };
+  const recorded = context?.unsettledRecordedValues;
+  // Each unsettled previous key is the read-back (Listeners list ELB's default SSL policy); the record says what cdkd sent.
+  for (const name of context?.unsettledProperties ?? []) delete base[name];
+  const sides = [{ ...base, ...(recorded ?? {}) }];
+  if (context?.unsettledForwardValues !== undefined)
+    sides.push({ ...context.unsettledForwardValues });
+  return sides;
+}
+
+/** A re-send's previous `Policies` taken from AWS, less what cdkd never managed (kept by the update). */
+function withManagedClassicElbPolicies(
+  previous: Record<string, unknown>,
+  managed: ReadonlySet<string> | undefined
+): Record<string, unknown> {
+  const policies = previous['Policies'];
+  if (managed === undefined || !Array.isArray(policies)) return previous;
+  return {
+    ...previous,
+    Policies: policies.filter((entry: unknown) => {
+      const name = (entry as { PolicyName?: unknown } | null)?.PolicyName;
+      return typeof name === 'string' && managed.has(name);
+    }),
+  };
 }

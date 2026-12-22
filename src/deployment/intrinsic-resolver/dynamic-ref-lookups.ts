@@ -1,6 +1,7 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
 import { injectiveKey } from '../../state/record-keys.js';
+import { displaySafe } from '../../utils/display-safe.js';
 import { stringifyValue } from '../../utils/stringify.js';
 import {
   MAX_DYNAMIC_REFERENCE_THROTTLE_RETRIES,
@@ -117,7 +118,19 @@ export async function resolveSecretsManagerReference(
       ],
       context
     )
-  );
+  ).catch((error: unknown) => {
+    if (!isMissingAnswer(error)) throw error;
+    const answer = error instanceof Error ? error.message : '';
+    // Mark: a delete path would read a user-chosen name such as `not found` as already deleted.
+    throw markNonRetryable(
+      new Error(
+        `Dynamic reference: secret ${quotedRender(loggedSecretId, "'")}, or the version the ` +
+          `reference asks for, is missing${missingWhere(resolver)}. Create it there, or fix the ` +
+          `{{resolve:secretsmanager:...}} reference. AWS answered: ${answer}`,
+        { cause: error }
+      )
+    );
+  });
   const secretString = response.SecretString;
   if (versionOut !== undefined && typeof response.VersionId === 'string') {
     versionOut.version = response.VersionId;
@@ -158,6 +171,20 @@ export async function resolveSecretsManagerReference(
   }
 
   return secretString;
+}
+
+function isMissingAnswer(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return (
+    name === 'ParameterNotFound' ||
+    name === 'ParameterVersionNotFound' ||
+    name === 'ResourceNotFoundException'
+  );
+}
+
+function missingWhere(resolver: IntrinsicFunctionResolver): string {
+  const region = resolver.explicitRegionLogText ?? resolver.explicitRegion;
+  return region === undefined ? '' : ` in region ${displaySafe(region, { asciiOnly: true })}`;
 }
 
 export async function sendWithThrottleRetry<T>(
@@ -224,7 +251,19 @@ export async function resolveSSMReference(
     () => client.send(command),
     `${service}:${loggedParameterName}`,
     namedRequestMasks(resolver, [[parameterName, loggedParameterName]], context)
-  );
+  ).catch((error: unknown) => {
+    if (!isMissingAnswer(error)) throw error;
+    // SSM answers with no message at all, so the name must be added here.
+    throw markNonRetryable(
+      new Error(
+        `Dynamic reference: SSM parameter ${quotedRender(loggedParameterName, "'")}` +
+          `${(error as Error).name === 'ParameterVersionNotFound' ? ', or the version the reference asks for,' : ''} is ` +
+          `missing${missingWhere(resolver)}. Create it there, or fix the ` +
+          `{{resolve:${service}:...}} reference.`,
+        { cause: error }
+      )
+    );
+  });
   const paramValue = response.Parameter?.Value;
 
   if (paramValue === undefined || paramValue === null) {

@@ -10,8 +10,8 @@ import {
 } from '../../deployment/resource-deadline.js';
 
 /**
- * ELB refuses deleting an attached policy (409) and Cloud Control cannot detach: its read model
- * shows InstancePorts as []. So detach via the ELB API first.
+ * ELB refuses deleting an attached policy and Cloud Control cannot detach (read model shows
+ * InstancePorts []), so detach via ELB first.
  */
 export const CLASSIC_ELB_RESOURCE_TYPE = 'AWS::ElasticLoadBalancing::LoadBalancer';
 
@@ -145,6 +145,151 @@ function desiredAttachments(desired: Bag): {
   return { backend, listener };
 }
 
+const STICKINESS_ATTRIBUTE: Record<string, [key: string, type: string]> = {
+  LBCookieStickinessPolicy: ['CookieExpirationPeriod', 'LBCookieStickinessPolicyType'],
+  AppCookieStickinessPolicy: ['CookieName', 'AppCookieStickinessPolicyType'],
+};
+
+function attributeKey(attributes: unknown): string {
+  return JSON.stringify(
+    arrayOf(attributes)
+      .filter(isObject)
+      .map((a) => [String(a['Name']), String(a['Value'])])
+      .sort((x, y) => (x[0]! < y[0]! ? -1 : x[0]! > y[0]! ? 1 : 0))
+  );
+}
+
+/** What an entry spells: an SSL policy naming a reference is that reference, expanded or not. */
+function spellingOf(policy: Bag): string {
+  const type = String(policy['PolicyType']);
+  if (type === 'SSLNegotiationPolicyType') {
+    const reference = arrayOf(policy['Attributes']).find(
+      (a) => isObject(a) && a['Name'] === REFERENCE
+    ) as Bag | undefined;
+    if (typeof reference?.['Value'] === 'string') return `${type}|ref:${reference['Value']}`;
+  }
+  return `${type}|${attributeKey(policy['Attributes'])}`;
+}
+
+/**
+ * Whether the read model shows the template's `Policies`. Cloud Control reads every port list as
+ * `[]`, a stickiness policy under its own key, a reference SSL policy expanded, and the ELB's
+ * default SSL policy although no template names it. Ports are confirmed against ELB elsewhere.
+ */
+export function classicElbPoliciesShown(
+  desired: Bag,
+  live: Bag,
+  tolerated: (name: string) => boolean = () => false,
+  managed: ReadonlySet<string> = new Set()
+): boolean {
+  const want = new Map<string, string>();
+  for (const [name, policy] of declaredPolicies(desired)) want.set(name, spellingOf(policy));
+  const elsewhere = new Set<string>();
+  for (const key of Object.keys(STICKINESS_ATTRIBUTE)) {
+    for (const name of namesIn(desired[key])) elsewhere.add(name);
+  }
+  const held = new Map<string, string>();
+  for (const entry of arrayOf(live['Policies'])) {
+    const name = policyName(entry);
+    if (name === undefined) continue;
+    if (!want.has(name) && ((isDefaultSslPolicy(entry) && !managed.has(name)) || tolerated(name)))
+      continue;
+    held.set(name, spellingOf(entry as Bag));
+  }
+  for (const [key, [attribute, type]] of Object.entries(STICKINESS_ATTRIBUTE)) {
+    for (const entry of arrayOf(live[key])) {
+      const name = policyName(entry);
+      if (name === undefined || elsewhere.has(name)) continue;
+      if (!want.has(name) && tolerated(name)) continue;
+      const value = (entry as Bag)[attribute];
+      held.set(
+        name,
+        spellingOf({
+          PolicyType: type,
+          Attributes: value === undefined ? [] : [{ Name: attribute, Value: value }],
+        })
+      );
+    }
+  }
+  return (
+    held.size === want.size && [...want].every(([name, spelling]) => held.get(name) === spelling)
+  );
+}
+
+/**
+ * The names the previous sides manage; a read-back side also lists ELB's default SSL policy, which
+ * no template names (its shape is indistinguishable from a template SSL policy named like its reference).
+ */
+export function previouslyManagedNames(
+  previous: Bag | readonly Bag[],
+  desired: Bag,
+  readBack: boolean
+): Set<string> {
+  const declared = declaredPolicies(desired);
+  const out = new Set<string>();
+  for (const side of Array.isArray(previous) ? previous : [previous]) {
+    if (!readBack) {
+      for (const name of managedNames(side)) out.add(name);
+      continue;
+    }
+    const defaults = new Set(
+      [...declaredPolicies(side)]
+        .filter(([name, entry]) => !declared.has(name) && isDefaultSslPolicy(entry))
+        .map(([name]) => name)
+    );
+    for (const name of managedNames(side)) if (!defaults.has(name)) out.add(name);
+  }
+  return out;
+}
+
+/** What the previous side manages; a read-back side's default SSL policy only when `recorded` declares it. */
+function previousManagedNames(
+  previous: Bag,
+  desired: Bag,
+  recorded: readonly Bag[] | undefined
+): Set<string> {
+  if (recorded === undefined) return managedNames(previous);
+  return new Set([
+    ...previouslyManagedNames(previous, desired, true),
+    ...recorded.flatMap((side) => [...managedNames(side)]),
+  ]);
+}
+
+/**
+ * Whether ELB attaches exactly the template's policies at each port. Names the template never
+ * mentions (an HTTPS listener's default SSL policy) are left out of the comparison.
+ */
+export function holdsDesiredAttachments(
+  desired: Bag,
+  live: ClassicElbAttachments,
+  previous: Bag | readonly Bag[] = {},
+  previousReadBack = false
+): boolean {
+  const want = desiredAttachments(desired);
+  const managed = new Set<string>([
+    ...previouslyManagedNames(previous, desired, previousReadBack),
+    ...managedNames(desired),
+    ...[...want.listener.values()].flatMap((names) => [...names]),
+  ]);
+  const same = (wanted: Map<string, Set<string>>, held: Map<string, string[]>): boolean =>
+    [...new Set([...wanted.keys(), ...held.keys()])].every((port) => {
+      const have = new Set((held.get(port) ?? []).filter((name) => managed.has(name)));
+      const need = wanted.get(port) ?? new Set<string>();
+      return have.size === need.size && [...need].every((name) => have.has(name));
+    });
+  return same(want.backend, live.backend) && same(want.listener, live.listener);
+}
+
+/** What {@link holdsDesiredAttachments} confirmed for `desired`, as one comparable string. */
+export function attachmentsFingerprint(desired: Bag): string {
+  const { backend, listener } = desiredAttachments(desired);
+  const flat = (map: Map<string, Set<string>>) =>
+    [...map]
+      .map(([port, names]) => [port, [...names].sort()] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([flat(backend), flat(listener), canonical(desired['Policies'] ?? [])]);
+}
+
 export function touchesPolicies(previous: Bag, desired: Bag): boolean {
   return ['Policies', 'Listeners', 'LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'].some(
     (key) => !sameCanonical(previous[key], desired[key])
@@ -186,8 +331,8 @@ export function stickinessPoliciesToDelete(
 }
 
 /**
- * The handler re-creates every Policies entry differing from its read model, whose port lists are
- * always [].
+ * The handler re-creates every Policies entry that differs from its read model, whose port lists
+ * are always [].
  */
 export function recreatedPolicies(
   previous: Bag,
@@ -209,17 +354,23 @@ export function recreatedPolicies(
 }
 
 /**
- * On a drift revert, never detach a backend policy that is still declared but has no ports: the
- * handler would not re-attach it.
+ * On a drift revert, never detach a still-declared backend policy that has no ports: the handler
+ * would not re-attach it.
  */
 export function planClassicElbDetaches(
   previous: Bag,
   desired: Bag,
   live: ClassicElbAttachments,
-  options: { desiredFromAwsReadback?: boolean | undefined } = {}
+  options: {
+    desiredFromAwsReadback?: boolean | undefined;
+    previousPoliciesReadBack?: readonly Bag[] | undefined;
+  } = {}
 ): ClassicElbDetach[] {
   const readback = options.desiredFromAwsReadback === true;
-  const managed = new Set([...managedNames(previous), ...managedNames(desired)]);
+  const managed = new Set([
+    ...previousManagedNames(previous, desired, options.previousPoliciesReadBack),
+    ...managedNames(desired),
+  ]);
   const wanted = desiredAttachments(desired);
   const after = declaredPolicies(desired);
   const recreated = recreatedPolicies(previous, desired, {
@@ -282,15 +433,15 @@ function isDefaultSslPolicy(entry: unknown): boolean {
 }
 
 /**
- * The handler deletes live policies the patched model lacks, so re-state undeclared ones verbatim.
- * A drift revert still drops out-of-band policies.
+ * The handler deletes live policies missing from the patched model, so re-state undeclared ones
+ * verbatim (not on a drift revert).
  */
 export function keepUndeclaredLivePolicies(
   patch: readonly PatchOp[],
   previous: Bag,
   desired: Bag,
   liveModel: Bag,
-  options: { readback?: boolean } = {}
+  options: { readback?: boolean; previousPoliciesReadBack?: readonly Bag[] | undefined } = {}
 ): { patch: PatchOp[]; kept: string[] } | undefined {
   const out = [...patch];
   const kept: string[] = [];
@@ -303,8 +454,12 @@ export function keepUndeclaredLivePolicies(
       kept.push(...named(live));
     }
   } else {
+    const managedBefore = previousManagedNames(previous, desired, options.previousPoliciesReadBack);
     const declared = new Set([
-      ...declaredPolicies(previous).keys(),
+      ...[...declaredPolicies(previous).keys()].filter((name) => managedBefore.has(name)),
+      ...(options.previousPoliciesReadBack ?? []).flatMap((side) => [
+        ...declaredPolicies(side).keys(),
+      ]),
       ...declaredPolicies(desired).keys(),
     ]);
     const keep = live.filter((entry) =>
@@ -338,8 +493,8 @@ export function keepUndeclaredLivePolicies(
 const STICKINESS_KEYS = ['LBCookieStickinessPolicy', 'AppCookieStickinessPolicy'] as const;
 
 /**
- * Re-stated entries must keep the read model's empty port lists: the handler compares verbatim and
- * would delete an attached policy (409).
+ * Re-stated entries keep empty port lists: the handler compares verbatim and would delete an
+ * attached policy (409).
  */
 export function markPolicyListsRestated(patch: readonly PatchOp[]): void {
   for (const op of patch) {
@@ -404,8 +559,8 @@ export function sslPoliciesSpelledAsReadModel(
 }
 
 /**
- * CreateLoadBalancerPolicy rejects Reference-Security-Policy with other attributes; send it alone
- * only when the others equal its expansion exactly.
+ * CreateLoadBalancerPolicy rejects Reference-Security-Policy with other attributes: send it alone
+ * only if they match its expansion.
  */
 export function respellSslPolicies(
   patch: readonly PatchOp[],
@@ -573,20 +728,17 @@ export interface ClassicElbDetachInput {
   properties: Bag;
   previousProperties: Bag;
   desiredFromAwsReadback?: boolean | undefined;
+  /** Set when the previous `Policies` is AWS's read-back: the template-sourced sides that name what cdkd sent. */
+  previousPoliciesReadBack?: readonly Bag[] | undefined;
   log: IdLogSink;
   patch?: PatchOp[] | undefined;
   live?: UpdateLiveModel | undefined;
-  /** Called once AWS took each detach or delete (go-to-k/cdkd#8837). */
   onWrite?: (() => void) | undefined;
 }
 
 export interface ClassicElbUpdateFinish {
   plan: ClassicElbDetach[];
   reattach(): Promise<void>;
-  /**
-   * Put back what the detaches took off, but a deleted policy (warned): for
-   * an update that was never sent (go-to-k/cdkd#8837).
-   */
   restoreDetached(): Promise<void>;
   destroy(): void;
 }
@@ -618,6 +770,7 @@ export async function prepareClassicElbUpdate(
         ? undefined
         : keepUndeclaredLivePolicies(patch, previousProperties, properties, model, {
             readback: input.desiredFromAwsReadback === true,
+            previousPoliciesReadBack: input.previousPoliciesReadBack,
           });
     if (rewritten === undefined) {
       markPolicyListsRestated(patch);
@@ -630,7 +783,7 @@ export async function prepareClassicElbUpdate(
     markPolicyListsRestated(patch);
     return model;
   };
-  // Read before any write, so a still-throttled read refuses the update with nothing changed.
+  // Read before any write, so a throttled read refuses the update with nothing changed.
   if (patch !== undefined && liveModel !== undefined && patch.length > 0) {
     await liveModel.readRequired(purpose);
   }
@@ -643,19 +796,15 @@ export async function prepareClassicElbUpdate(
     kind: 'backend' | 'listener';
     port: string;
     names: string[];
-    /** What the detach left attached. */
     keep: string[];
   }> = [];
   const gone = new Set<string>();
   const finish: ClassicElbUpdateFinish = {
     plan: [],
-    // Puts back what prepare detached when the update never went out; it
-    // finishes past the per-resource deadline (go-to-k/cdkd#8837).
     restoreDetached: () =>
       continueAfterDeadline(async () => {
         for (const { kind, port, names, keep } of done.reverse()) {
           const back = names.filter((name) => !gone.has(name));
-          // Nothing to put back when only deleted policies were taken off.
           if (back.length === keep.length && back.every((name, i) => name === keep[i])) continue;
           if (kind === 'backend') await client.setBackend(physicalId, port, back);
           else await client.setListener(physicalId, port, back);
@@ -665,8 +814,6 @@ export async function prepareClassicElbUpdate(
           `${logicalId}: the update did not apply after cdkd deleted Classic ELB stickiness ${gone.size === 1 ? 'policy' : 'policies'} ${[...gone].join(', ')}; re-run the deploy to create ${gone.size === 1 ? 'it' : 'them'} again`
         );
       }),
-    // A restore of what the update took off: it finishes past the
-    // per-resource deadline (go-to-k/cdkd#8837).
     reattach: () =>
       continueAfterDeadline(async () => {
         const after = await client.describe(physicalId);
@@ -685,12 +832,14 @@ export async function prepareClassicElbUpdate(
   try {
     const live = await client.describe(physicalId);
     if (live === undefined) return finish;
-    const options = { desiredFromAwsReadback: input.desiredFromAwsReadback };
+    const options = {
+      desiredFromAwsReadback: input.desiredFromAwsReadback,
+      previousPoliciesReadBack: input.previousPoliciesReadBack,
+    };
     finish.plan = planClassicElbDetaches(previousProperties, properties, live, options);
     const deleted = stickinessPoliciesToDelete(previousProperties, properties, live, options);
-    // The deadline is checked once, before the first write: a stop between
-    // two detaches would leave some taken off and the update unsent, with
-    // nothing re-attaching them (go-to-k/cdkd#8837).
+    // Check the deadline only before the first write: stopping between detaches would leave them
+    // off with nothing re-attaching.
     if (finish.plan.length > 0 || deleted.length > 0) throwIfDeadlineExpired();
     await continueAfterDeadline(async () => {
       for (const step of finish.plan) {
@@ -721,7 +870,6 @@ export async function prepareClassicElbUpdate(
     if (model !== undefined) await respellReadModelSslPolicies(input, model, client);
     return finish;
   } catch (error) {
-    // go-to-k/cdkd#8837: the update is not sent; put back what went out.
     if (done.length > 0 || gone.size > 0) {
       await finish
         .restoreDetached()

@@ -1,6 +1,6 @@
 /**
- * Post-write policy reads are eventually consistent; re-read only on the afterOwnWrite capture,
- * never drift/import, where real changes must report.
+ * Re-read eventually consistent policies only on the afterOwnWrite capture, never drift/import,
+ * where real changes must report.
  */
 import { coerceCfnBoolean } from './config-shape.js';
 import {
@@ -182,8 +182,8 @@ export function declaredPolicyDocument(properties: unknown): unknown {
 }
 
 /**
- * SQS stores a one-element condition list as a scalar; S3, SQS, SNS, KMS, Secrets Manager and IAM
- * trust policies add `Version: 2008-10-17` when omitted.
+ * SQS stores a one-element condition list as a scalar; several services add `Version: 2008-10-17`
+ * to policies that omit it.
  */
 export function policyDocumentMatchesDeclared(
   answer: unknown,
