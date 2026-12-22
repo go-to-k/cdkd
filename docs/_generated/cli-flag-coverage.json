@@ -3500,6 +3500,7 @@
         "cc-late-apply-rollback",
         "cc-protection-flip",
         "cc-rds-omissions",
+        "cc-service-tags",
         "cc-write-only-secret-version",
         "cdk-cross-account-lookup-role",
         "cognito",

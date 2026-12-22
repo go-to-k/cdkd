@@ -41,7 +41,7 @@ export const OMICS_WORKFLOW_FIELDS: ReadonlyMap<string, Readonly<Record<string, 
 export interface ServiceStepResult {
   readonly model?: Model;
   readonly sent: boolean;
-  readonly unsettled?: boolean;
+  readonly unsettled?: readonly string[];
   readonly written?: readonly string[];
 }
 
