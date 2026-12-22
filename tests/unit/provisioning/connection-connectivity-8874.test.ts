@@ -37,6 +37,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
             '/properties/Arn',
             '/properties/SecretArn',
             '/properties/InvocationConnectivityParameters/ResourceParameters/ResourceAssociationArn',
+            '/properties/AuthParameters/ConnectivityParameters/ResourceParameters/ResourceAssociationArn',
           ],
           writeOnlyProperties: ['/properties/AuthParameters/ApiKeyAuthParameters/ApiKeyValue'],
         }),
@@ -262,6 +263,15 @@ describe('removing a connection private endpoint (#8874)', () => {
     expect(error).toBeUndefined();
     expect(calls('UpdateConnectionCommand')[0].input.KmsKeyIdentifier).toBe('');
     // Cloud Control's model no longer holds it, so a second removal would fail.
+    expect(patches().flat().map((op) => op.path)).not.toContain('/KmsKeyIdentifier');
+  });
+
+  it('does not remove a key again that an earlier attempt already removed', async () => {
+    const { [PROPERTY]: _gone, ...rest } = live;
+    live = rest;
+    state = 'AUTHORIZED';
+    const { error } = await update(base, { ...previous, KmsKeyIdentifier: 'key-1' });
+    expect(error).toBeUndefined();
     expect(patches().flat().map((op) => op.path)).not.toContain('/KmsKeyIdentifier');
   });
 
