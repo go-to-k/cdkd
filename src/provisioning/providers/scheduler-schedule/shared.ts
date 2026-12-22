@@ -95,8 +95,8 @@ export function groupShown(group: string): string {
 }
 
 /**
- * AWS error text is persisted and can name role ARNs: keep it out of messages. `build` runs twice:
- * no side effects, `error` as cause.
+ * Messages are persisted and AWS error text can name role ARNs: keep it out of them. `build` runs
+ * twice: no side effects, `error` as cause.
  */
 export function wrapCaughtError(
   this: SchedulerScheduleProvider,

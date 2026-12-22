@@ -75,7 +75,7 @@ describe('deadline helpers at the deadline (#8837 round 1)', () => {
 
   it('deadlineSleep never sleeps 0 ms at the deadline\u2019s last millisecond (the 1 ms floor)', async () => {
     const steps: number[] = [];
-    // The sleep advances only the clock, not timers, so the loop sees 0 ms left before the
+    // `setSystemTime` moves the clock but runs no timers, so the loop sees 0 ms left before the
     // deadline timer has run.
     const sleep = vi.fn(async (ms: number) => {
       steps.push(ms);

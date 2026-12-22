@@ -77,7 +77,7 @@ export async function updatePhaseReplicas(
   if (modeUpdate === 'DISABLED' && readReplicationMode(properties).kind === 'absent') {
     await this.sendReplicationMode(physicalId, logicalId, modeUpdate, maskSecrets);
   }
-  // AWS allows only one ReplicaUpdates entry per call: serialize and wait between each.
+  // AWS allows one ReplicaUpdates entry per call for these changes: serialize and wait between.
   const replicaDiff = diffReplicas(
     (previousProperties['Replicas'] ?? []) as Array<Record<string, unknown>>,
     (properties['Replicas'] ?? []) as Array<Record<string, unknown>>

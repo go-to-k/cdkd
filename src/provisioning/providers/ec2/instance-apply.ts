@@ -124,7 +124,7 @@ export function planPrivateDnsNameOptions(
       request[member] = want[member];
     }
   }
-  // A `drift --revert` previous side is the readback, so an omitted member there is no removal.
+  // A `drift --revert` desired side is the readback, so a member it omits is no removal.
   const removedMembers =
     context?.desiredFromAwsReadback === true
       ? []

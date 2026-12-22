@@ -311,8 +311,8 @@ export class IAMAccessKeyProvider implements ResourceProvider {
   }
 
   /**
-   * Delete only keys absent from the baseline, created since the attempt began, and not made by
-   * this process; a wrong delete is worse.
+   * Delete only keys absent from the baseline, created since the attempt began (less clock skew)
+   * and not recorded by this process; a wrong delete is worse.
    */
   private async deleteOrphanFromFailedAttempt(
     userName: string,
@@ -423,7 +423,7 @@ export class IAMAccessKeyProvider implements ResourceProvider {
 
     const userName = properties['UserName'] as string | undefined;
     // Unusable Status: refuse on template updates, but on replay/drift revert warn and keep the
-    // previous status, never default to Active.
+    // previous status, so an Inactive key never turns Active.
     const previousStatus = previousProperties['Status'] === 'Inactive' ? 'Inactive' : 'Active';
     const stateBorneDesired =
       context?.replayingState === true || context?.desiredFromAwsReadback === true;

@@ -559,7 +559,6 @@ export async function waitForUnsettledSettled(
       if (args.isInterrupted()) return 'interrupted';
       const left = deadline - Date.now();
       if (left <= 0) return 'moving';
-      // A plain timer: a rejecting sleep that loses the race would surface as unhandled.
       await Promise.race([
         done,
         new Promise((resolve) => setTimeout(resolve, Math.min(250, left))),

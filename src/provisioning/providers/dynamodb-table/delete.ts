@@ -314,7 +314,7 @@ export async function deleteTableResource(
       },
       sleepSeam: deleteTableRetryDelays,
     });
-    // The delete is accepted, so this wait warns and returns, never throws.
+    // The delete is accepted, so this wait warns and returns when its own time runs out.
     const mask = maskerOrIdentity(context?.maskSecrets);
     await waitForGoneAfterDelete({
       what: mask(`DynamoDB table ${physicalId}`),

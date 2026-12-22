@@ -48,7 +48,7 @@ export async function createGraphQLApi(
   );
 
   // EnvironmentVariables needs a separate API after create: on failure delete the new API, or it
-  // orphans and the retry collides on name.
+  // orphans and the retry makes a second one.
   let createdApiId: string | undefined;
 
   try {

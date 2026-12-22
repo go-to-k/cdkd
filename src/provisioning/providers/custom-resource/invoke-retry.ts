@@ -47,8 +47,8 @@ import {
 } from '../../../deployment/resource-deadline.js';
 
 /**
- * Never replay after delivery: the running handler PUTs to that attempt's response URL. Each retry
- * needs a fresh one.
+ * Never replay a throw after delivery: the handler may still be running and PUTs to that attempt's
+ * response URL. Each retry needs a fresh one.
  */
 export async function invokeCustomResourceWithRetry(
   this: CustomResourceProvider,
@@ -308,7 +308,6 @@ export async function generateResponseURL(
   // deploy region.
   await this.ensureResponseClient();
 
-  // The exhausted throw is markNonRetryable so the invoke loop does not add a second retry budget.
   const bucket = this.responseBucket;
   // Deliberately not awaited: no custom resource waits on it, and the promise never rejects.
   if (this.responsePrefix === CUSTOM_RESOURCE_RESPONSE_PREFIX) {
@@ -336,6 +335,7 @@ export async function generateResponseURL(
       }
     );
   } catch (error) {
+    // Non-retryable, so the invoke loop does not add a second retry budget.
     if (error instanceof Error) throw markNonRetryable(error);
     const failure = describeAwsFailure(error);
     this.logger.debug(

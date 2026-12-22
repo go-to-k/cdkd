@@ -234,8 +234,8 @@ export async function waitForAcceleratedRecoveryMutable(
     Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 600000
   );
   const deadline = Date.now() + timeoutMs;
-  // Fail only on this direction's *_FAILED, after a transition was read: the first reads can show
-  // a stale pre-call failure.
+  // Fail only on this direction's *_FAILED. After a change to an existing zone, wait for a
+  // transition first: early reads can show a stale pre-call failure.
   const TERMINAL_FAILED = new Set<string>(
     purpose.settledAt === 'ENABLED'
       ? ['ENABLE_FAILED']

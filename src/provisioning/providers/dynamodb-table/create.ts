@@ -182,8 +182,8 @@ export function createPreflight(
         maskSecrets(`${ttlCreateRefusal}. The table is created without TimeToLive.`)
       );
     }
-    // A state replay warns and uses the AWS owned key, unless the record names SSEType or
-    // KMSMasterKeyId: then it refuses.
+    // On an unusable SSESpecification a state replay warns and uses the AWS owned key, unless the
+    // record names SSEType or KMSMasterKeyId: then it refuses.
     const sseCreateRefusal = sseSpecificationRefusal(properties['SSESpecification'], logicalId);
     if (sseCreateRefusal !== undefined && context?.replayingState !== true) {
       throw new ProvisioningError(
@@ -300,7 +300,7 @@ export async function create(
       );
     }
 
-    // Rebuild the block: ResourcePolicy and Tags are not CreateTable members.
+    // Rebuild the block: the SDK's StreamSpecification has no ResourcePolicy or Tags.
     if (properties['StreamSpecification']) {
       const streamSpec = properties['StreamSpecification'] as Record<string, unknown>;
       createParams.StreamSpecification = {

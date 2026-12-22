@@ -70,8 +70,8 @@ export const NAME_COOLDOWN_TOTAL_BUDGET_MS = 64_000;
 
 export interface WithRetryOptions {
   /**
-   * Starts no new attempt once the enclosing resource deadline has fired. Leave unset for cleanup
-   * that must finish past it.
+   * Sends no retry once the enclosing resource deadline has fired. Leave unset for cleanup that
+   * must finish past it.
    */
   stopAtResourceDeadline?: boolean;
   /** Setting this or any other schedule knob opts out of the dense IAM and name-cooldown schedules. */
@@ -83,7 +83,7 @@ export interface WithRetryOptions {
   onInterrupted?: () => Error;
   sleep?: (ms: number) => Promise<void>;
   /**
-   * May contain redacted text (caller identity, secrets): classify on it, never log, throw or
+   * The text may hold unredacted secrets and caller identity: classify on it, never log, throw or
    * persist it.
    */
   isRetryable?: (classificationText: string, error: unknown) => boolean;

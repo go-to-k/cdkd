@@ -55,8 +55,7 @@ describe('provider poll-loop cap tightness (#1175 / #1176)', () => {
     expect(violations, `sparse poll-loop caps found (tighten to <= ${MAX_ALLOWED_CAP_MS}ms):\n${violations.join('\n')}`).toEqual([]);
   });
 
-  // SDK waiter delays are randomized up to maxDelay, so mean detection lag at saturation is
-  // maxDelay/2.
+  // A saturated SDK waiter polls every maxDelay, so its mean detection lag is maxDelay/2.
   const MAX_ALLOWED_WAITER_MAXDELAY_S = 10;
 
   function srcFiles(dir: string): string[] {

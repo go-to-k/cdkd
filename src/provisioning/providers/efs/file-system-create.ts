@@ -205,7 +205,7 @@ export async function createFileSystem(
 
 /**
  * Adopt a live holder only if this create may have made it and its CreationTime (AWS clock) is not
- * before the first send.
+ * before the first send, less clock skew.
  */
 export async function sendCreateFileSystem(
   this: EFSProvider,

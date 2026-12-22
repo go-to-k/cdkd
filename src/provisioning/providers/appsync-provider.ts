@@ -251,8 +251,8 @@ export class AppSyncProvider implements ResourceProvider {
         'PipelineConfig',
         'Runtime',
         'Code',
-        // The *S3Location members have no SDK field: the S3 object body is fetched and inlined.
         'CachingConfig',
+        // The *S3Location members have no SDK field: the S3 object body is fetched and inlined.
         'CodeS3Location',
         'MaxBatchSize',
         'MetricsConfig',

@@ -648,8 +648,8 @@ export class LambdaMicrovmImageProvider implements ResourceProvider {
   }
 
   /**
-   * Thrown messages are persisted: AWS text (may name role ARNs) goes only to debug;
-   * `markRedactedCause` keeps retry classification.
+   * Thrown messages are persisted: AWS text (may name role ARNs) goes only to debug and the raw
+   * `cause`; `markRedactedCause` keeps retry classification.
    */
   private wrapError(
     operation: string,

@@ -119,8 +119,8 @@ export async function waitForBackingLambdaReady(
 }
 
 /**
- * Best effort, only Ctrl-C throws. Check state first: the waiter retries EVERY exception, burning
- * its budget on unreadable ARNs.
+ * Best effort: only Ctrl-C and the resource deadline throw. Check state first: the waiter retries
+ * EVERY exception, burning its budget on unreadable ARNs.
  */
 export async function waitForReferencedLambdasActive(
   this: CustomResourceProvider,

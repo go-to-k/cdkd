@@ -138,8 +138,8 @@ export async function createInstance(
 
     const networkInterfaces = this.buildNetworkInterfaces(properties);
 
-    // Release the token only once its instance is gone or create succeeded: EC2 replays it ~24h,
-    // even for a terminated one.
+    // Release the token only once termination is accepted or create succeeded: EC2 replays it ~24h,
+    // even for a terminated instance.
     const runInstancesToken = acquireIdempotencyToken({
       scope: 'RunInstances',
       logicalId,

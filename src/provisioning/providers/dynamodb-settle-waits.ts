@@ -31,8 +31,8 @@ export interface DynamoDBSettleWaitOptions {
 
 export interface ContributorInsightsSettleOptions extends DynamoDBSettleWaitOptions {
   /**
-   * While answered ENABLING/DISABLING, the expected status may predate the call, so it counts only
-   * after the grace polls.
+   * While answered ENABLING/DISABLING, an expected status read before any settling one may predate
+   * the call, so it counts only after the grace polls.
    */
   readonly answeredStatus?: string;
 }

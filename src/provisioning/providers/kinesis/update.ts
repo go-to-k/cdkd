@@ -256,7 +256,7 @@ export async function update(
         );
       if (oldIsKms && newIsKms) {
         // A key change stops then starts encryption: the start must follow a sent stop, and a
-        // refused new key restores the old one.
+        // refused new key must try the old one again.
         await runSwap({
           what: `Kinesis stream ${physicalId} encryption key change`,
           first: async (accepted) => {

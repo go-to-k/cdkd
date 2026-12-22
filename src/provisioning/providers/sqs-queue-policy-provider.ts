@@ -492,8 +492,8 @@ export class SQSQueuePolicyProvider implements ResourceProvider {
   }
 
   /**
-   * AWS error text names account and role and is persisted: log at debug only; keep the cause for
-   * retry classifiers.
+   * Messages are persisted and AWS error text names account and role: log it at debug only; keep
+   * the cause for retry classifiers.
    */
   private wrapOperationError(
     operation: 'create' | 'update' | 'delete',

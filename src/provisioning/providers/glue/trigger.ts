@@ -272,8 +272,8 @@ export async function triggerUpdate(
       // StopTrigger is async and Update/StartTrigger fail until it settles. Restart even past the
       // deadline; the update's own error wins.
       let restartSent = false;
-      // Set once the trigger is seen DEACTIVATED: a failed UpdateTrigger leaves it so, and no
-      // re-read is needed.
+      // Set once the trigger is seen DEACTIVATED or CREATED: a failed UpdateTrigger leaves it so,
+      // and no re-read is needed.
       let settled = false;
       await runSwap({
         what: `Glue Trigger ${physicalId} update`,

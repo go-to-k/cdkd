@@ -137,8 +137,8 @@ export async function waitForFileSystemAvailable(
 }
 
 /**
- * Ignore STORAGE_OPTIMIZATION and actions before the threshold; Describe may lag, so require
- * seeing a new action.
+ * Ignore STORAGE_OPTIMIZATION and actions before the threshold. Describe may lag, so
+ * `requireActionObservation` insists on seeing a new action.
  */
 export async function waitForUpdateActionComplete(
   this: FSxFileSystemProvider,

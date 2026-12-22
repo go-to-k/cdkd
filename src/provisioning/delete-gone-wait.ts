@@ -9,8 +9,8 @@ import { deadlineSleep } from '../deployment/resource-deadline.js';
 type WaitLogger = { debug(message: string): void; warn(message: string): void };
 
 /**
- * The delete is already accepted: throw only for `failedStatus`, else a re-run finds nothing to
- * delete while state keeps the record.
+ * The delete is already accepted: throw only for `failedStatus` or the resource deadline, else a
+ * re-run finds nothing to delete while state keeps the record.
  */
 export async function waitForGoneAfterDelete(opts: {
   what: string;

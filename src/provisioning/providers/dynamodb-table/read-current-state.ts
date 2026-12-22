@@ -108,7 +108,7 @@ export async function readCurrentState(
         result['OnDemandThroughput'] = ceilings;
       }
     }
-    // AWS returns WarmThroughput for every table, so emit it only when declared.
+    // AWS returns WarmThroughput for every table: an informative bag must declare it to emit it.
     if (table.WarmThroughput && declaresWarmThroughput(properties)) {
       const informative = properties !== undefined && desiredBagIsInformative(properties);
       const wt = readbackWarmThroughput(
@@ -425,7 +425,7 @@ export async function readIndexContributorInsights(
   const emittedGsis = result['GlobalSecondaryIndexes'];
   if (!bagInformative || !Array.isArray(emittedGsis)) return;
   const desiredByName = desiredIndexEntriesByName(properties?.['GlobalSecondaryIndexes']);
-  // Sequential on purpose: a throttled read drops its block from the baseline.
+  // Sequential on purpose: a throttle fails the whole read.
   for (const emitted of emittedGsis as Array<Record<string, unknown>>) {
     const indexName = emitted['IndexName'];
     if (typeof indexName !== 'string') continue;

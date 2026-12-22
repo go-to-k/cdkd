@@ -468,8 +468,8 @@ export function withUndeclaredEmptyMembersRemoved(
 }
 
 /**
- * Retry once only; safe after a FAILED event because the patch states end values and the model is
- * re-read.
+ * Retry an empty-value refusal once only; safe after a FAILED event because the patch states end
+ * values and the model is re-read.
  */
 export async function sendWithEmptyKeyRetry<T>(args: {
   patch: readonly JsonPatchOp[];

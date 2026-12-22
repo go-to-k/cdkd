@@ -360,13 +360,15 @@ const CALLER_FINISHES: Record<string, { count: number; finisher: string | null; 
   'src/provisioning/providers/ec2/subnet-attributes.ts': { count: 1, finisher: 'src/provisioning/providers/ec2/subnet.ts', reason: 'the subnet update turns the cleared attributes back on, then checks' },
 };
 
-// `continueAfterDeadline` wraps by file. The write check skips what they cover, so on a count
-// change, review the new wrap for forward writes.
+// Swap finishers by file, exempt from the deadline: only the swap's last, restoring step may run
+// inside one, and no scan checks that.
 const FINISHES: Record<string, number> = {
   'src/provisioning/providers/ec2/instance-apply.ts': 1,
   'src/provisioning/providers/ec2/subnet.ts': 2,
 };
 
+// `continueAfterDeadline` wraps by file. The write check skips what they cover, so on a count
+// change, review the new wrap for forward writes.
 const KEEP_GOING: Record<string, { count: number; reason: string }> = {
   'src/provisioning/providers/asg/instance-refresh.ts': { count: 1, reason: "cancels this process's own instance refresh, from every caller" },
   'src/provisioning/providers/ec2/instance-ssm.ts': { count: 1, reason: "a terminated instance's SSM association cleanup" },

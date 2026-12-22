@@ -11,6 +11,7 @@ export interface ResourceDeadlineOptions {
   warnAfterMs: number;
   timeoutMs: number;
   onWarn?: (elapsedMs: number) => void;
+  /** Return the error: a throw here escapes the timer and the wrapper never settles. */
   onTimeout: (elapsedMs: number) => Error;
 }
 

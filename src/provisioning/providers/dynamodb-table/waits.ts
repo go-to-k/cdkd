@@ -63,10 +63,6 @@ export async function waitForTableActive(
   throw new Error(`Table ${tableName} did not reach ACTIVE status within ${maxAttempts} seconds`);
 }
 
-/**
- * A BillingMode flip can exceed 60 s, so it gets 600 s; other updates keep 60 s so a wedged edit
- * does not hang for 10 minutes.
- */
 export async function waitForTableActiveAfterUpdate(
   this: DynamoDBTableProvider,
   tableName: string,
