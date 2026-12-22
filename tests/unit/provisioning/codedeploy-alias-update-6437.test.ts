@@ -13,6 +13,7 @@ import {
   type CodeDeployAliasClients,
   type CodeDeployAliasHost,
 } from '../../../src/provisioning/cloud-control/codedeploy-alias-update.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import {
   isMarkedNonRetryable,
@@ -1198,8 +1199,15 @@ describe('helpers', () => {
     expect(functionNameOf('not-an-arn', undefined)).toBeUndefined();
   });
 
-  it('deploymentWaitCapMs keeps a margin inside the resource timeout', () => {
+  it('deploymentWaitCapMs keeps a margin inside the resource timeout', async () => {
     expect(deploymentWaitCapMs(TYPE)).toBe(133 * 60_000);
+    // The emulator's alias provider: an SDK row, whose deadline is 30 minutes.
+    const inSdkRow = await withResourceDeadline(async () => deploymentWaitCapMs(TYPE), {
+      warnAfterMs: 1_000,
+      timeoutMs: 30 * 60_000,
+      onTimeout: () => new Error('deadline'),
+    });
+    expect(Math.round(inSdkRow / 60_000)).toBe(28);
     setResolvedResourceTimeouts({ globalMs: 10 * 60_000 });
     expect(deploymentWaitCapMs(TYPE, 60_000)).toBe(8 * 60_000);
   });

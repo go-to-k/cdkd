@@ -147,7 +147,7 @@ When the deployment does not succeed:
   names the version the alias then serves and whether its traffic is still
   split.
 - A deployment still running two minutes before the resource timeout
-  (`--resource-timeout`, 30 minutes by default; a tenth of a timeout shorter
+  (`--resource-timeout`, 2 hours 15 minutes by default; a tenth of a timeout shorter
   than 20 minutes) is stopped with CodeDeploy's rollback and fails the
   update.
 - Ctrl-C stops the deployment too, and waits up to a minute for CodeDeploy's

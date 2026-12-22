@@ -9,6 +9,7 @@ import {
   isRetryableTransientError,
 } from '../../deployment/retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../deployment/prior-attempt-scope.js';
+import { enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
 import { startInterruptWatch } from '../interrupt-watch.js';
 import { resolvedResourceTimeoutMs } from '../resource-timeout-registry.js';
 import { ccOperationBudget } from '../slow-cc-operation-timeouts.js';
@@ -162,7 +163,9 @@ export function aliasAppSpec(
 /** The wait must end, and stop the deployment, before the engine's resource timeout. */
 export function deploymentWaitCapMs(resourceType: string, elapsedMs = 0): number {
   const { timeoutMs, marginMs } = deploymentTimeouts(resourceType);
-  return Math.max(0, timeoutMs - marginMs - Math.max(0, elapsedMs));
+  // The emulator's alias provider runs this on the SDK route, whose deadline is shorter.
+  const leftMs = Math.min(timeoutMs - Math.max(0, elapsedMs), enclosingDeadlineRemainingMs());
+  return Math.max(0, leftMs - marginMs);
 }
 
 /**

@@ -32,9 +32,8 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 TYPE="AWS::Timestream::InfluxDBInstance"
-# The poll cap an ordinary Cloud Control type had before go-to-k/cdkd#8869 is 900 s. The measured
-# duration also holds cdkd's own setup and read-back, so ask for 45 s more than the cap.
-MIN_CREATE_SECONDS=945
+# The poll cap an ordinary Cloud Control type had before go-to-k/cdkd#8869.
+OLD_CAP_SECONDS=900
 
 fixture_vpcs() { # usage: fixture_vpcs -- ids, one per line, or a hard failure
   aws ec2 describe-vpcs --region "${REGION}" \
@@ -76,7 +75,8 @@ CLEANUP_FILES="${LOG}"
 
 echo "==> Phase 1: deploy at default settings (about 20 minutes)"
 set +e
-node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 | tee "${LOG}"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1 |
+  while IFS= read -r line; do printf '%s %s\n' "$(date +%s)" "${line}"; done | tee "${LOG}"
 RC=${PIPESTATUS[0]}
 set -e
 CLEAN="$(sed 's/\x1b\[[0-9;]*m//g' "${LOG}")"
@@ -98,17 +98,17 @@ case "${SERVICE_SECRET}" in arn:*) ;; *) echo "FAIL: phase 1 premise: no service
 aws secretsmanager describe-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}" --query 'Name' --output text
 
 echo "==> Phase 2: the create outlived the old cap"
-EVENTS="$(node "${LOCAL_DIST}" events "${STACK}" --state-bucket "${STATE_BUCKET}" --stack-region "${REGION}" --json)"
-CREATE_MS="$(jq -r --arg id "${INFLUX_LID}" '[.. | objects | select(.eventType? == "RESOURCE_SUCCEEDED" and .operation? == "CREATE" and .logicalId? == $id) | .durationMs] | last // empty' <<<"${EVENTS}")"
-case "${CREATE_MS}" in
-  '' | *[!0-9]*) echo "FAIL: phase 2: no create duration for ${INFLUX_LID} in 'cdkd events' ('${CREATE_MS}')" >&2; exit 1 ;;
-esac
-CREATE_SECONDS=$((CREATE_MS / 1000))
-echo "    ${INFLUX_LID} was created in ${CREATE_SECONDS}s"
-if [ "${CREATE_SECONDS}" -ge 660 ]; then
-  grep -q "Still waiting for the CREATE of ${INFLUX_LID} (${TYPE}) after 10m" <<<"${CLEAN}" || {
-    echo "FAIL: phase 2: no 'Still waiting' line in a ${CREATE_SECONDS}s create" >&2; exit 1; }
-fi
+# The poll itself, not cdkd's setup or read-back around it: Cloud Control's own finish time, less
+# the poll's start, which is 10 minutes or a little more before the first 'Still waiting' line.
+FINISHED="$(aws cloudcontrol list-resource-requests --region "${REGION}" \
+  --resource-request-status-filter Operations=CREATE,OperationStatuses=SUCCESS \
+  --query "ResourceRequestStatusSummaries[?Identifier=='${INFLUX_ID}'].EventTime | [0]" --output text)"
+FINISHED_AT="$(python3 -I -c 'import sys,datetime;v=sys.argv[1];print(int(float(v)) if v.replace(".","",1).isdigit() else int(datetime.datetime.fromisoformat(v.replace("Z","+00:00")).timestamp()))' "${FINISHED}")" || {
+  echo "FAIL: phase 2: Cloud Control names no finish time for the create of ${INFLUX_ID} ('${FINISHED}')" >&2; exit 1; }
+TEN_MINUTES_AT="$(sed -n "s/^\([0-9]*\) .*Still waiting for the CREATE of ${INFLUX_LID} .* after 10m.*/\1/p" <<<"${CLEAN}" | head -1)"
+POLL_SECONDS=0
+[ -z "${TEN_MINUTES_AT}" ] || POLL_SECONDS=$((FINISHED_AT - TEN_MINUTES_AT + 600))
+echo "    cdkd polled the create of ${INFLUX_LID} for at least ${POLL_SECONDS}s"
 
 echo "==> Phase 3: destroy at default settings"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -119,15 +119,17 @@ LEFT_VPCS="$(fixture_vpcs)"
 # Timestream made this secret, not the stack, so one left behind is no failure of the destroy.
 if ! gone_probe aws secretsmanager describe-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}"; then
   echo "WARN: the secret Timestream made for the instance is still there: ${SERVICE_SECRET}; deleting it" >&2
-  aws secretsmanager delete-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}" --force-delete-without-recovery >/dev/null 2>&1 || true
+  aws secretsmanager delete-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}" --force-delete-without-recovery >/dev/null
+  sleep 20
+  assert_gone "the secret ${SERVICE_SECRET} outlived its deletion" aws secretsmanager describe-secret --secret-id "${SERVICE_SECRET}" --region "${REGION}"
 fi
 INFLUX_ID=""
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PREFIX}" "stack state teardown"
 
 # Last, so a fast run still tears everything down. It is not a pass: nothing passed the old cap.
-if [ "${CREATE_SECONDS}" -lt "${MIN_CREATE_SECONDS}" ]; then
-  echo "NOT EXERCISED: AWS created ${INFLUX_LID} in ${CREATE_SECONDS}s, not clearly past the old 900s cap; rerun" >&2
+if [ "${POLL_SECONDS}" -le "${OLD_CAP_SECONDS}" ]; then
+  echo "NOT EXERCISED: cdkd polled the create of ${INFLUX_LID} for ${POLL_SECONDS}s, inside the old ${OLD_CAP_SECONDS}s cap (0: no 'Still waiting' line, so under 10 minutes); rerun" >&2
   exit 1
 fi
-echo "[verify] PASS — ${TYPE} took ${CREATE_SECONDS}s to create and finished at default settings"
+echo "[verify] PASS — cdkd polled the create of ${TYPE} for ${POLL_SECONDS}s and finished at default settings"

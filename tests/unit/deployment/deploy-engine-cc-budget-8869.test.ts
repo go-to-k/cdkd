@@ -22,7 +22,6 @@ import {
 } from '../../../src/provisioning/resource-timeout-registry.js';
 import { loadProviderClasses } from '../../../src/provisioning/register-providers.js';
 import { enclosingDeadlineRemainingMs } from '../../../src/deployment/resource-deadline.js';
-import { resourceDeadlineBudget } from '../../../src/deployment/deploy-engine/resource-budget.js';
 import { withOptionalResourceDeadline } from '../../../src/deployment/optional-resource-deadline.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -87,6 +86,7 @@ let dir: string;
 let states: Map<string, StackState>;
 /** Minutes the enclosing deadline left each operation as it started. */
 let left: Record<string, number>;
+let leftAtCreate: number;
 
 beforeEach(() => {
   // Real `setImmediate`: the engine's real file reads and lazy imports settle between steps.
@@ -110,6 +110,7 @@ const slow = (id: string, type: string): Promise<void> => {
 };
 const leaf = {
   create: vi.fn(async (id: string, type: string) => {
+    leftAtCreate = enclosingDeadlineRemainingMs() / MIN;
     await slow(id, type);
     return { physicalId: `${id}-id`, attributes: {} };
   }),
@@ -378,17 +379,24 @@ describe('what a removal or a changed type deletes (#8869)', () => {
     }
   });
 
-  it('a type changed under one logical id covers the old type\'s delete', () => {
-    const budget = (replaced?: string) =>
-      resourceDeadlineBudget(
-        { providerRegistry: { getProvider: () => leaf }, options: {} } as never,
-        'AWS::Cognito::UserPoolGroup',
-        'UPDATE',
-        true,
-        replaced
-      ).timeoutMs;
-    expect(budget()).toBe(30 * MIN);
-    expect(budget(MWAA)).toBe(135 * MIN);
+  // The row's deadline as the new resource's create starts: it must cover the old type's delete.
+  it.each([
+    ['a Cloud Control record', MWAA, 'cc-api', undefined, 135],
+    ['an SDK record', TOPIC, 'sdk', undefined, 30],
+    ['a Cloud Control record, under an explicit value', MWAA, 'cc-api', { globalMs: 20 * MIN }, 20],
+  ] as const)('a type changed under one logical id: %s', async (_what, type, by, flags, minutes) => {
+    const next = 'AWS::Cognito::UserPoolGroup';
+    Object.assign(MINUTES, { [type]: 0.1, [next]: 0.1 });
+    try {
+      seed(type, by);
+      expect(
+        await deploy(chain(next), flags, {}, { forceStatefulRecreation: true })
+      ).toBeUndefined();
+      expect(vi.mocked(leaf.create)).toHaveBeenCalledTimes(1);
+      expect(leftAtCreate).toBe(minutes);
+    } finally {
+      Object.assign(MINUTES, { [MWAA]: 38, [TOPIC]: 47 });
+    }
   });
 });
 
