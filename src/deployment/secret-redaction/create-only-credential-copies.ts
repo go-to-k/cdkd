@@ -123,7 +123,9 @@ const OUTPUT_BAG_KEYS: ReadonlySet<string> = new Set(['outputs', 'previousOutput
 function plaintextCredentialsIn(node: unknown): Set<string> {
   const found = new Set<string>();
   const seen = new Set<object>();
-  const walk = (value: unknown): void => {
+  // `isMap`: `value` is a state body's `resources` map (by POSITION), whose
+  // entries are records whatever their logical ids.
+  const walk = (value: unknown, isMap = false): void => {
     if (value === null || typeof value !== 'object' || seen.has(value)) return;
     seen.add(value);
     if (Array.isArray(value)) {
@@ -150,16 +152,15 @@ function plaintextCredentialsIn(node: unknown): Set<string> {
     // A VALUE bag is never a record: an object shaped like a key record
     // inside a property, an attribute or an output (a custom resource's
     // `Data`) must not register its strings as process-wide needles. Judged
-    // by the PARENT's shape, so a record whose logical id is `outputs` in a
-    // `resources` map is still read.
-    const isRecord = typeof record.resourceType === 'string';
-    const holdsRecords = 'resources' in record || 'operations' in record;
+    // by POSITION: a state body's `resources` map holds records whatever
+    // their logical ids (`outputs`, `resources`), and a body's output bags
+    // are values whatever their output names (`resourceType`, `physicalId`).
+    const isRecord = !isMap && typeof record.resourceType === 'string';
+    const holdsRecords = !isMap && ('resources' in record || 'operations' in record);
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       if (isRecord && !RECORD_CHILD_KEYS.has(key)) continue;
-      // A record-shaped child is a record whatever its key (a logical id
-      // `outputs` beside one named `resources`).
-      if (holdsRecords && OUTPUT_BAG_KEYS.has(key) && !isRecordShaped(child)) continue;
-      walk(child);
+      if (holdsRecords && OUTPUT_BAG_KEYS.has(key)) continue;
+      walk(child, holdsRecords && key === RECORD_MAP_KEY);
     }
   };
   walk(node);
@@ -246,7 +247,8 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(
   // `spared`: this leaf is a RECORD's own `physicalId`. A record inside a
   // value bag (an output, a property) is no record: `inBag` follows the
   // parent's shape, as the needle walk does.
-  const walk = (value: unknown, spared: boolean, inBag: boolean): unknown => {
+  // `isMap`: a state body's `resources` map, by position (see the needle walk).
+  const walk = (value: unknown, spared: boolean, inBag: boolean, isMap = false): unknown => {
     if (typeof value === 'string') {
       if (spared || !containsCreateOnlyCredential(value)) return value;
       masked += 1;
@@ -259,14 +261,19 @@ export function maskCreateOnlyCredentialCopiesCounted<T>(
     if (value !== null && typeof value === 'object') {
       let out: Record<string, unknown> | undefined;
       const isRecord =
-        !inBag && typeof (value as { resourceType?: unknown }).resourceType === 'string';
-      const holdsRecords = !inBag && ('resources' in value || 'operations' in value);
+        !inBag && !isMap && typeof (value as { resourceType?: unknown }).resourceType === 'string';
+      const holdsRecords = !inBag && !isMap && ('resources' in value || 'operations' in value);
       for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
         const childInBag =
           inBag ||
           (isRecord && !RECORD_CHILD_KEYS.has(childKey)) ||
-          (holdsRecords && OUTPUT_BAG_KEYS.has(childKey) && !isRecordShaped(child));
-        const next = walk(child, isRecord && childKey === RECORD_PHYSICAL_ID, childInBag);
+          (holdsRecords && OUTPUT_BAG_KEYS.has(childKey));
+        const next = walk(
+          child,
+          isRecord && childKey === RECORD_PHYSICAL_ID,
+          childInBag,
+          holdsRecords && childKey === RECORD_MAP_KEY
+        );
         if (next !== child) {
           out ??= { ...(value as Record<string, unknown>) };
           out[childKey] = next;

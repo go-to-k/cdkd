@@ -208,6 +208,16 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
     expect(value.resources.R.physicalId).toBe('p');
   });
 
+  it('masks a state outputs bag holding outputs named resourceType and physicalId', () => {
+    noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
+    const state = {
+      resources: {},
+      outputs: { resourceType: 'x', properties: {}, attributes: {}, physicalId: EMBED },
+    };
+    const { value } = maskCreateOnlyCredentialCopiesCounted(state);
+    expect(value.outputs.physicalId).toBe('***');
+  });
+
   it('masks a record-shaped output value whole, physicalId included (the printed outputs)', () => {
     noteCreateOnlyCredentials({ Key: keyRecord(SECRET) });
     const display = buildDisplayOutputs(
@@ -264,6 +274,19 @@ describe('needle spellings (go-to-k/cdkd#8832)', () => {
       outputs: { O: { resourceType: 'AWS::IAM::AccessKey', attributes: { SecretAccessKey: lookalike } } },
     });
     expect(containsCreateOnlyCredential(SECRET)).toBe(true);
+    expect(containsCreateOnlyCredential(lookalike)).toBe(false);
+  });
+
+  it('takes no needle from an outputs bag whose outputs are named like a key record', () => {
+    const lookalike = 'public-output-not-a-secret-0123';
+    noteCreateOnlyCredentials({
+      resources: { Key: keyRecord(SECRET) },
+      outputs: {
+        resourceType: 'AWS::IAM::AccessKey',
+        properties: {},
+        attributes: { SecretAccessKey: lookalike },
+      },
+    });
     expect(containsCreateOnlyCredential(lookalike)).toBe(false);
   });
 

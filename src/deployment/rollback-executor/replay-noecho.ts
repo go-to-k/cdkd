@@ -399,7 +399,12 @@ export async function substituteMarkedNoEchoLeaves(input: {
     holdsMaskLeaf(valueAtCoordinate(live.properties, ['SecretString'])) &&
     valueAtCoordinate(live.properties, ['SecretString']) ===
       valueAtCoordinate(desired, ['SecretString']) &&
-    readsAccessKeySecretAlone(baseline, live, input.stateResources)
+    readsAccessKeySecretAlone(
+      baseline,
+      live,
+      input.stateResources,
+      ctx.liveRecordsInMemory === true
+    )
   ) {
     return { ...identity, inert: pending };
   }
@@ -590,14 +595,16 @@ export function maskRestoredNoEchoRecord(
 function readsAccessKeySecretAlone(
   baseline: ResourceState,
   live: ResourceState,
-  resources: Readonly<Record<string, ResourceState>> | undefined
+  resources: Readonly<Record<string, ResourceState>> | undefined,
+  liveInMemory: boolean
 ): boolean {
   if (resources === undefined) return false;
   const before = maskedPropertyFingerprintsOf(baseline).get('SecretString');
   // The live record the automatic rollback holds in memory has none yet (the
-  // save writes it); a saved one (`cdkd rollback`) must match.
+  // save writes it); a saved one (`cdkd rollback`) must carry a match.
   const after = maskedPropertyFingerprintsOf(live).get('SecretString');
-  if (before === undefined || (after !== undefined && before !== after)) return false;
+  if (before === undefined) return false;
+  if (after === undefined ? !liveInMemory : before !== after) return false;
   // The producer must be a dependency of BOTH records: a live record with no
   // fingerprint proves its source only through its own dependency.
   const liveDependencies = Array.isArray(live.dependencies) ? live.dependencies : [];

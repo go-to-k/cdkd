@@ -102,7 +102,8 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
   async function substitute(
     source: unknown,
     liveSource: unknown = source,
-    liveRecord: (record: ResourceState) => ResourceState = (record) => record
+    liveRecord: (record: ResourceState) => ResourceState = (record) => record,
+    liveRecordsInMemory?: true
   ): Promise<unknown> {
     const readCurrentState = vi.fn().mockResolvedValue({ Description: 'd2' });
     return substituteMarkedNoEchoLeaves({
@@ -113,6 +114,7 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
       ctx: {
         region: 'us-east-1',
         providerRegistry: { getProviderFor: () => ({ provider: { readCurrentState } }) },
+        liveRecordsInMemory,
       } as never,
       secrets: new Map(),
       routedVia: ['sdk'],
@@ -128,13 +130,27 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
     expect(out.inert).toEqual([['SecretString']]);
   });
 
+  const unfingerprinted = (record: ResourceState): ResourceState => {
+    const { maskedPropertyFingerprints: _f, ...rest } = record;
+    return rest;
+  };
+
+  it("accepts an unfingerprinted live record only as the automatic rollback's in-memory one", async () => {
+    const source = { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] };
+    const out = (await substitute(source, undefined, unfingerprinted, true)) as { inert: unknown };
+    expect(out.inert).toEqual([['SecretString']]);
+    await expect(substitute(source, undefined, unfingerprinted)).rejects.toThrow(
+      /cannot read the value AWS holds/
+    );
+  });
+
   it('refuses when the live record has no fingerprint and no dependency on the key', async () => {
     await expect(
       substitute({ 'Fn::GetAtt': ['Key', 'SecretAccessKey'] }, undefined, (record) => {
         const { maskedPropertyFingerprints: _f, ...rest } = record;
         return { ...rest, dependencies: [] };
       })
-    ).rejects.toThrow();
+    ).rejects.toThrow(/cannot read the value AWS holds/);
   });
 
   it("refuses when the saved forward record's SecretString source differs (another key)", async () => {
@@ -143,10 +159,10 @@ describe('the inert Secrets Manager arm of a rollback revert (go-to-k/cdkd#8832)
         { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] },
         { 'Fn::GetAtt': ['OtherKey', 'SecretAccessKey'] }
       )
-    ).rejects.toThrow();
+    ).rejects.toThrow(/cannot read the value AWS holds/);
   });
 
   it('refuses when SecretString comes from a NoEcho parameter (its value may have changed)', async () => {
-    await expect(substitute({ Ref: 'SecretParam' })).rejects.toThrow();
+    await expect(substitute({ Ref: 'SecretParam' })).rejects.toThrow(/cannot read the value AWS holds/);
   });
 });

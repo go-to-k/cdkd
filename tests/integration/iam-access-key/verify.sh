@@ -1126,19 +1126,12 @@ echo "    OK: the rollback put both back at ${MOVED_PATH} from the observed snap
 # which now waits for the secret: the forward deploy creates a third key and
 # writes its secret to the secret before the queue fails.
 #
-# The rollback of that is NOT pinned here, because src does not settle it: the
-# key's reversal depends on whether the old key's delete was still deferred to
-# the cleanup pass (then it survives and is re-adopted, the new key deleted),
-# and the secret's in-place revert must send a SecretString its record holds
-# only as `***` -- the NoEcho replay (rollback-executor/replay-noecho.ts) either
-# substitutes AWS's current value (the NEW key's secret, left in place) or
-# refuses with ROLLBACK_REDACTED_BASELINE. Either way the secret may end up
-# holding a deleted key's secret. So this phase asserts only what must hold
-# whichever way it goes: the deploy fails, no state object it leaves holds a
-# key, and a retry of the rotation (without the queue) succeeds -- the retry
-# replaces the key again unless the rollback kept the new one, so the secret
-# ends on a live key either way -- and leaves exactly the keys state records
-# on both users (no orphan from the rolled-back half).
+# The rollback refuses the secret's revert (ROLLBACK_CREDENTIAL_UNRESTORABLE):
+# its baseline holds the old key's secret only as `***`, and the new key it
+# now holds is kept for it. This phase asserts that refusal, that no state
+# object holds a key, and that a retry of the rotation (without the queue)
+# succeeds and leaves exactly the keys state records on both users (no orphan
+# from the rolled-back half).
 echo "==> Phase 2e: rotate again (CDKD_TEST_ROTATE=3) beside the refused queue; observe the rollback"
 DEPLOY_2E_RC=0
 "${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_PATH_ROLLBACK=true CDKD_TEST_ROTATE=3 \
@@ -1152,6 +1145,17 @@ print_if_keyless "Phase 2e deploy" "${CMD_OUT}"
   { echo "FAIL: Phase 2e: the deploy beside the refused DoomedQueue succeeded" >&2; exit 1; }
 grep -iE "DoomedQueue.*(fail|error)|(fail|error).*DoomedQueue" "${CMD_SHOWN}" >/dev/null ||
   { echo "FAIL: Phase 2e: no failure line names DoomedQueue" >&2; exit 1; }
+# The secret's revert refuses: its baseline holds the old key's secret only
+# as `***`, and the new key it now holds is kept for it (go-to-k/cdkd#8832).
+# Sentinel: the refusal's remedy, independent of the parsed phrase.
+if ! grep -F "may now hold a secret minted by the new copy" "${CMD_SHOWN}" >/dev/null; then
+  if grep -F "which finishes the rotation" "${CMD_SHOWN}" >/dev/null; then
+    echo "FAIL: Phase 2e: the rotation refusal's remedy printed without its cause (wording drift?)" >&2
+  else
+    echo "FAIL: Phase 2e: the rollback did not refuse to revert the secret over the rotated key" >&2
+  fi
+  exit 1
+fi
 # Premise: the rotation landed before the failure. One of the secret's two
 # stages holds a 40-char value that is neither key met so far (after Phase 1g
 # AWSPREVIOUS holds Phase 1's, so excluding only Phase 1g's would pass
