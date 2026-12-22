@@ -39,6 +39,8 @@ export async function sendWithoutUpFrontRemovals<T>(
   try {
     return await args.send(base);
   } catch (retryError) {
+    // The sender answers with the first refusal itself when it could not send again.
+    if (retryError === error) throw error;
     try {
       (retryError as { message: string }).message +=
         `\ncdkd: this was a re-send keeping the empty members the read model holds (go-to-k/cdkd#8708); the first attempt was refused: ${first}`;

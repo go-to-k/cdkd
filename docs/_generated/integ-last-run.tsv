@@ -84,7 +84,7 @@ cc-protection-flip-eks	2026-12-11T03:03:40Z	PASS	767	verify.sh	PR #8034 0cd10b49
 cc-rds-instance-updates	2026-12-20T16:24:00Z	PASS	1873	verify.sh	c0f0e3f91: replica tag + SQL volume removal in place, no credential reset (Sql, Src); destroy 0 errors, 0 orphans
 cc-rds-omissions	2026-12-20T15:24:50Z	PASS	1167	verify.sh	rc ok, orph clean (batch11 #8741 re-run)
 cc-read-back-empty-lists	2026-12-18T01:45:04Z	PASS	937	verify.sh	rc ok
-cc-read-back-resends	2026-12-22T08:02:16Z	PASS	281	verify.sh	rc ok, orph clean
+cc-read-back-resends	2026-12-22T11:39:50Z	PASS	516	verify.sh	us-east-1: rc 0, clean destroy, orph clean; 1st run failed on S3 socket timeout, hand-destroyed
 cc-read-masked-members	2026-12-20T08:36:08Z	PASS	185	verify.sh	rc ok, orph clean; Phase 3c SSE step (#8729) passed
 cc-read-only-block-removals	2026-12-21T14:03:31Z	PASS	831	verify.sh	rc ok, orph clean; #8822 phases 4-5 rollback keep + plan refusal (integ VM)
 cc-readback-omitted-removal	2026-12-13T07:04:02Z	PASS	155	verify.sh	final sha 2e32e6b rc 0 orph clean
@@ -268,7 +268,7 @@ efs-immutable-replacement	2026-12-15T13:42:43Z	PASS	84	verify.sh	862a2ecf9 rc ok
 efs-lambda	2026-11-29T01:27:38Z	PASS	467	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
 efs-standalone	2026-12-20T14:45:39Z	PASS	796	verify.sh	PR #8744 8071a934e us-east-1 rc ok, orph clean
-eks-service-omissions	2026-12-15T21:03:50Z	PASS	1111	verify.sh	us-east-1: preserved EKS cluster, active CA, nodegroup, and addon after write-only omissions; destroy 8 deleted, 0 errors, 0 orphans
+eks-service-omissions	2026-12-22T10:57:38Z	PASS	1092	verify.sh	us-east-1: rc 0, incl. node group Version upgrade and removal arm; destroy 10 deleted, 0 errors, 0 orphans
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc ok, orph clean; Step 2a4 unsettled NumNodeGroups heals (#8750)
 elasticache-snapshot-arns	2026-12-20T19:46:18Z	PASS	646	verify.sh	rc ok, orph clean (PR #8767)

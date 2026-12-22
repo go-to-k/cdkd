@@ -62,6 +62,26 @@ export class EksServiceOmissionsStack extends cdk.Stack {
         ...(!omit && { ForceUpdateEnabled: true }),
       },
     });
+    // Behind the cluster by one minor version until the version phase: one node group then declares
+    // the upgrade, the other drops its Version.
+    const oldVersion = process.env.CDKD_TEST_NODE_VERSION;
+    const newVersion = process.env.CDKD_TEST_NEW_NODE_VERSION;
+    for (const [logicalId, name, version] of [
+      ['UpgradedNodes', 'UpgradedNodes', newVersion ?? oldVersion],
+      ['UnpinnedNodes', 'UnpinnedNodes', newVersion ? undefined : oldVersion],
+    ] as const) {
+      new cdk.CfnResource(this, logicalId, {
+        type: 'AWS::EKS::Nodegroup',
+        properties: {
+          ClusterName: cluster.ref,
+          NodegroupName: name,
+          NodeRole: nodeRole.roleArn,
+          Subnets: subnets,
+          ScalingConfig: { DesiredSize: 0, MinSize: 0, MaxSize: 1 },
+          ...(version && { Version: version }),
+        },
+      });
+    }
     new cdk.CfnResource(this, 'Addon', {
       type: 'AWS::EKS::Addon',
       properties: {
