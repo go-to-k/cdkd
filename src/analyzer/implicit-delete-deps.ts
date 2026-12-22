@@ -414,10 +414,12 @@ const SUBNET: readonly [string, RegExp] = ['AWS::EC2::Subnet', /^subnet-[a-f0-9]
 const CERT: readonly [string, RegExp] = ['AWS::Transfer::Certificate', /^cert-[a-f0-9]+$/];
 const DOMAIN: readonly [string, RegExp] = ['AWS::SecurityAgent::TargetDomain', /^td-[a-f0-9-]+$/];
 const RETAINED_ID_LISTS = new Map<string, ReadonlyMap<string, readonly [string, RegExp]>>([
+  ['AWS::AmazonMQ::Broker', new Map([['SecurityGroups', SG]])],
   ['AWS::DocDB::DBCluster', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::DMS::ReplicationInstance', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::EC2::ClientVpnEndpoint', new Map([['SecurityGroupIds', SG]])],
   ['AWS::ElastiCache::CacheCluster', new Map([['VpcSecurityGroupIds', SG]])],
+  ['AWS::ElastiCache::ServerlessCache', new Map([['SecurityGroupIds', SG]])],
   ['AWS::MemoryDB::Cluster', new Map([['SecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxy', new Map([['VpcSecurityGroupIds', SG]])],
   ['AWS::RDS::DBProxyEndpoint', new Map([['VpcSecurityGroupIds', SG]])],
@@ -535,7 +537,7 @@ export function retainedReferences(resource: DeleteOrderingResource): ReadonlySe
       result.add(typedId(...child));
       continue;
     }
-    if (/ids?$/i.test(key)) {
+    if (/ids?$|^SecurityGroups$/i.test(key)) {
       addRetainedId(result, resource, key, value);
       continue;
     }

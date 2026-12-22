@@ -148,6 +148,7 @@ AWS::Connect::EvaluationForm AIVersion InstanceArn ScoringStrategy
 AWS::Connect::HoursOfOperation ChildHoursOfOperations
 AWS::Connect::Instance Tags
 AWS::Connect::InstanceStorageConfig KinesisFirehoseConfig KinesisStreamConfig KinesisVideoStreamConfig S3Config
+AWS::Connect::IntegrationAssociation Tags
 AWS::Connect::Metric Description PositiveTrendIndicator Tags
 AWS::Connect::PredefinedAttribute Purposes
 AWS::Connect::Queue AdditionalEmailAddresses OutboundEmailConfig
@@ -255,15 +256,13 @@ AWS::EMRServerless::Application IdentityCenterConfiguration ImageConfiguration
 AWS::EVS::Environment Tags
 AWS::ElastiCache::CacheCluster AZMode PreferredAvailabilityZones
 AWS::ElastiCache::GlobalReplicationGroup Engine
-AWS::ElastiCache::ReplicationGroup ClusterMode
+AWS::ElastiCache::ReplicationGroup ClusterMode NumCacheClusters
 AWS::ElastiCache::ServerlessCache Endpoint ReaderEndpoint
 AWS::ElasticBeanstalk::Environment Tier
 AWS::ElasticLoadBalancingProxy::Proxy Attributes
 AWS::ElasticLoadBalancingV2::LoadBalancer MinimumLoadBalancerCapacity
 AWS::ElasticLoadBalancingV2::TargetGroup QuicCidEncryption
-AWS::Elasticsearch::Domain AccessPolicies AdvancedOptions CognitoOptions DomainEndpointOptions EBSOptions ElasticsearchClusterConfig EncryptionAtRestOptions LogPublishingOptions NodeToNodeEncryptionOptions SnapshotOptions Tags VPCOptions
-AWS::ElementalInference::Dictionary Tags
-AWS::ElementalInference::Feed AccessRoleArn Tags
+AWS::Elasticsearch::Domain EncryptionAtRestOptions NodeToNodeEncryptionOptions VPCOptions
 AWS::EntityResolution::IdMappingWorkflow Description IdMappingIncrementalRunConfig OutputSourceConfig Tags
 AWS::EntityResolution::IdNamespace IdMappingWorkflowProperties InputSourceConfig RoleArn
 AWS::Events::Connection InvocationConnectivityParameters
@@ -606,8 +605,6 @@ AWS::Route53RecoveryReadiness::RecoveryGroup Cells Tags
 AWS::Route53RecoveryReadiness::ResourceSet Tags
 AWS::Route53Resolver::FirewallRuleGroupAssociation MutationProtection Name Tags
 AWS::Route53Resolver::OutpostResolver InstanceCount Tags
-AWS::Route53Resolver::ResolverEndpoint Dns64Enabled Ipv6InternetAccessEnabled ResolverEndpointType
-AWS::Route53Resolver::ResolverRule DelegationRecord ResolverEndpointId
 AWS::S3::AccessGrant AccessGrantsLocationConfiguration ApplicationArn
 AWS::S3::AccessGrantsInstance IdentityCenterArn
 AWS::S3::Bucket MetadataTableConfiguration
@@ -657,7 +654,6 @@ AWS::SageMaker::ClusterSchedulerConfig Description Tags
 AWS::SageMaker::ComputeQuota ActivationState Description Tags
 AWS::SageMaker::Device Device Tags
 AWS::SageMaker::DeviceFleet Description Tags
-AWS::SageMaker::Extension ConfigurationValues ExtensionVersion Tags
 AWS::SageMaker::FeatureGroup OnlineStoreConfig
 AWS::SageMaker::HumanTaskUi Tags
 AWS::SageMaker::ImageVersion Horovod JobType MLFramework Processor ProgrammingLang ReleaseNotes VendorGuidance

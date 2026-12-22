@@ -128,7 +128,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     expect(reset).toBeGreaterThan(0);
   });
 
-  it('classifies every measured kept Id(s) or Target and orders only the matching physical resource and type', () => {
+  it('classifies every measured kept Id(s), SecurityGroups or Target and orders only the matching physical resource and type', () => {
     const network = 'global-network-0123456789abcdef0';
     const site = 'site-0123456789abcdef0';
     const kms = '00000000-0000-0000-0000-000000000001';
@@ -176,6 +176,8 @@ describe('delete a retained reference before its target (#8260)', () => {
       // Names a cluster, parameter group, snapshot or security group by SourceType.
       ['AWS::Redshift::EventSubscription.SourceIds', undefined],
       // #8040 batch 14.
+      ['AWS::AmazonMQ::Broker.SecurityGroups', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
+      ['AWS::ElastiCache::ServerlessCache.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
       ['AWS::DMS::ReplicationInstance.VpcSecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
       ['AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId', ['AWS::KMS::Key', kms, kms]],
       ['AWS::EC2::ClientVpnEndpoint.SecurityGroupIds', ['AWS::EC2::SecurityGroup', 'sg-abcd1234', 'sg-abcd1234']],
@@ -192,7 +194,7 @@ describe('delete a retained reference before its target (#8260)', () => {
     ]);
     for (const [resourceType, rows] of CC_TOP_LEVEL_REMOVALS) {
       for (const [key, row] of Object.entries(rows)) {
-        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$/i.test(key)) continue;
+        if (row.verdict !== 'kept-cfn-parity' || !/ids?$|^Target$|^SecurityGroups$/i.test(key)) continue;
         const name = `${resourceType}.${key}`;
         const entry = cases.get(name);
         expect(cases.delete(name), name).toBe(true);

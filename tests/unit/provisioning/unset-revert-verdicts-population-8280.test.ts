@@ -19,8 +19,8 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const ROOT = resolve(__dirname, '../../..');
 const BASELINE_FILE = 'scripts/unset-revert-unmeasured-baseline.txt';
-const BASELINE_PAIRS = 11120;
-const BASELINE_DIGEST = '9648ec15b73a26322c0c27015ac94f349ec4bba9c49706969ab718fa22652a65';
+const BASELINE_PAIRS = 11098;
+const BASELINE_DIGEST = '58dd5d7db66a0631c8013cfc01606a9670626114b9a1b7ea5622b775608cba98';
 
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());

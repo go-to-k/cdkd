@@ -38,7 +38,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_11B: ReadonlyArray<
       Durability: KEPT_14,
       IpDiscovery: KEPT_14,
       LogDeliveryConfigurations: KEPT_14,
-      NumCacheClusters: RESET_14,
       ReplicasPerNodeGroup: KEPT_13,
       AutoMinorVersionUpgrade: KEPT_11,
       AutomaticFailoverEnabled: KEPT_11,

@@ -216,7 +216,6 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_14: ReadonlyArray<
     'AWS::Comprehend::Flywheel',
     { ActiveModelArn: KEPT_14, DataSecurityConfig: KEPT_14, Tags: RESET_14 },
   ],
-  ['AWS::Connect::IntegrationAssociation', { Tags: RESET_14 }],
   [
     'AWS::Connect::TestCase',
     {

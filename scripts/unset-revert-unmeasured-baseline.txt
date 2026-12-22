@@ -454,7 +454,7 @@ cc-api AWS::Connect::EvaluationForm AIVersion Description InstanceArn Items Scor
 cc-api AWS::Connect::HoursOfOperation ChildHoursOfOperations Config HoursOfOperationOverrides InstanceArn Name TimeZone
 cc-api AWS::Connect::Instance Attributes IdentityManagementType InstanceAlias Tags
 cc-api AWS::Connect::InstanceStorageConfig InstanceArn KinesisFirehoseConfig KinesisStreamConfig KinesisVideoStreamConfig ResourceType S3Config StorageType
-cc-api AWS::Connect::IntegrationAssociation InstanceId IntegrationArn IntegrationType SourceApplicationName SourceApplicationUrl SourceType
+cc-api AWS::Connect::IntegrationAssociation InstanceId IntegrationArn IntegrationType SourceApplicationName SourceApplicationUrl SourceType Tags
 cc-api AWS::Connect::Metric Description InstanceArn MetricCalculation Name PositiveTrendIndicator Status Tags Unit
 cc-api AWS::Connect::Notification Content ExpiresAt InstanceArn Priority Recipients
 cc-api AWS::Connect::PhoneNumber CountryCode SourcePhoneNumberArn TargetArn Type
@@ -774,7 +774,7 @@ cc-api AWS::EKS::PodIdentityAssociation ClusterName DisableSessionTags Namespace
 cc-api AWS::ElastiCache::CacheCluster AZMode AutoMinorVersionUpgrade CacheNodeType CacheParameterGroupName CacheSubnetGroupName ClusterName Engine EngineVersion IpDiscovery NetworkType NotificationTopicArn NumCacheNodes Port PreferredAvailabilityZones PreferredMaintenanceWindow SnapshotRetentionLimit SnapshotWindow TransitEncryptionEnabled VpcSecurityGroupIds
 cc-api AWS::ElastiCache::GlobalReplicationGroup Engine GlobalReplicationGroupDescription Members
 cc-api AWS::ElastiCache::ParameterGroup CacheParameterGroupFamily Description Properties
-cc-api AWS::ElastiCache::ReplicationGroup AtRestEncryptionEnabled AutoMinorVersionUpgrade AutomaticFailoverEnabled CacheNodeType ClusterMode DataTieringEnabled Durability Engine GlobalReplicationGroupId IpDiscovery LogDeliveryConfigurations NetworkType Port ReplicasPerNodeGroup ReplicationGroupDescription ReplicationGroupId SnapshotRetentionLimit SnapshotWindow SnapshottingClusterId TransitEncryptionEnabled TransitEncryptionMode
+cc-api AWS::ElastiCache::ReplicationGroup AtRestEncryptionEnabled AutoMinorVersionUpgrade AutomaticFailoverEnabled CacheNodeType ClusterMode DataTieringEnabled Durability Engine GlobalReplicationGroupId IpDiscovery LogDeliveryConfigurations NetworkType NumCacheClusters Port ReplicasPerNodeGroup ReplicationGroupDescription ReplicationGroupId SnapshotRetentionLimit SnapshotWindow SnapshottingClusterId TransitEncryptionEnabled TransitEncryptionMode
 cc-api AWS::ElastiCache::SecurityGroup Description Tags
 cc-api AWS::ElastiCache::SecurityGroupIngress CacheSecurityGroupName EC2SecurityGroupName EC2SecurityGroupOwnerId
 cc-api AWS::ElastiCache::ServerlessCache ConnectionType DailySnapshotTime Description Endpoint Engine KmsKeyId MajorEngineVersion NetworkType ReaderEndpoint SecurityGroupIds ServerlessCacheName SnapshotRetentionLimit SubnetIds
