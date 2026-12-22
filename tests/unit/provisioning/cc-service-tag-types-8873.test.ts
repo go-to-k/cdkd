@@ -115,6 +115,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   slow = 0;
+  vi.restoreAllMocks();
   calls.length = 0;
   destroyed.length = 0;
   failing.clear();
@@ -273,7 +274,10 @@ describe('what reaches the service', () => {
   });
 
   /** Runs `step` under a `--resource-timeout` it crosses, and waits for what it does after that. */
-  async function pastDeadline(step: () => Promise<unknown>): Promise<unknown> {
+  async function pastDeadline(
+    step: () => Promise<unknown>,
+    atTimeout: () => void = () => undefined
+  ): Promise<unknown> {
     let inner: Promise<unknown> = Promise.resolve();
     const timedOut = withResourceDeadline(() => (inner = step()), {
       warnAfterMs: 5,
@@ -281,6 +285,7 @@ describe('what reaches the service', () => {
       onTimeout: () => new Error('timed out'),
     });
     await expect(timedOut).rejects.toThrow('timed out');
+    atTimeout();
     return inner.then(
       () => undefined,
       (error: unknown) => error
@@ -290,11 +295,23 @@ describe('what reaches the service', () => {
   it('removes no tag once the resource timed out while tags were added', async () => {
     slow = 60;
     const markAttempted = vi.fn();
-    const error = await pastDeadline(() => run(PROVIDER, { context: { markAttempted } }));
+    // The engine saves the marks when the timeout is reported, before the call ends.
+    const error = await pastDeadline(
+      () => run(PROVIDER, { context: { markAttempted } }),
+      () => expect(markAttempted).toHaveBeenCalledWith('Tags', ['add'])
+    );
     expect(isResourceDeadlineStop(error)).toBe(true);
     expect(calls.map((call) => call.command)).toEqual(['TagResourceCommand']);
-    expect(markAttempted).toHaveBeenCalledWith('Tags', ['add']);
     expect(destroyed).toHaveLength(1);
+  });
+
+  it('records nothing at the timeout while the SDK waits after an attempt that never connected', async () => {
+    const tagger = await realTagger(['ENOTFOUND', 'ENOTFOUND', 'ENOTFOUND']);
+    const seen: boolean[] = [];
+    // The SDK waits up to 100 ms before the second attempt.
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+    await pastDeadline(() => tagger.tag({ a: '1' }), () => seen.push(tagger.maySet()));
+    expect(seen).toEqual([false]);
   });
 
   it('lets the SDK send no second attempt once the resource timed out', async () => {

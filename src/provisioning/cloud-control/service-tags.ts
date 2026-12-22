@@ -1,5 +1,8 @@
 /** Tag changes through a service's own API, for a resource Cloud Control cannot update. */
-import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
+import {
+  enclosingDeadlineSignal,
+  throwIfDeadlineExpired,
+} from '../../deployment/resource-deadline.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import {
@@ -16,7 +19,7 @@ type Model = Record<string, unknown>;
 export interface ServiceTagClient {
   tag(tags: Record<string, string>): Promise<unknown>;
   untag(keys: string[]): Promise<unknown>;
-  /** Whether a failed `tag` call can have set tags. */
+  /** Whether a `tag` call that failed or still runs can have set tags. */
   maySet(): boolean;
   destroy(): void;
 }
@@ -70,21 +73,25 @@ export function serviceTagClient(
   calls: Pick<ServiceTagClient, 'tag' | 'untag'>
 ): ServiceTagClient {
   let maySet = false;
+  let sending = false;
   // Inside the retry, so that it runs once per attempt, and never for a call that made none.
   (client.middlewareStack as RelativeStack).addRelativeTo(
     (next) => async (args) => {
       // A read or an earlier attempt may have crossed --resource-timeout; nothing is sent after it.
       throwIfDeadlineExpired();
+      sending = true;
       try {
         return await next(args);
       } catch (error) {
         maySet ||= !setNothing(error);
         throw error;
+      } finally {
+        sending = false;
       }
     },
     { name: 'cdkdTagAttempts', relation: 'after', toMiddleware: 'retryMiddleware' }
   );
-  return { ...calls, maySet: () => maySet, destroy: () => client.destroy() };
+  return { ...calls, maySet: () => maySet || sending, destroy: () => client.destroy() };
 }
 
 export async function applyServiceTags(input: ServiceTagsInput): Promise<ServiceTagsResult> {
@@ -121,12 +128,20 @@ export async function applyServiceTags(input: ServiceTagsInput): Promise<Service
       const attempted = (): void => {
         if (added.length) context?.markAttempted?.('Tags', added);
       };
+      // At --resource-timeout the engine saves the marks at once, not when this call ends.
+      const deadline = enclosingDeadlineSignal();
+      const timedOut = (): void => {
+        if (client.maySet()) attempted();
+      };
+      deadline?.addEventListener('abort', timedOut);
       try {
         await client.tag(Object.fromEntries(plan.set));
       } catch (error) {
         // A key AWS never set is not cdkd's to remove later; any other key it added is.
         if (client.maySet()) attempted();
         throw error;
+      } finally {
+        deadline?.removeEventListener('abort', timedOut);
       }
       attempted();
     }
