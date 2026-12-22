@@ -87,6 +87,7 @@ const CASES: Array<{ name: string; rec: ResourceState; named: boolean }> = [
   { name: 'declared ::/0 rule', rec: record([NO_TRAFFIC, DUAL_V6], [NO_TRAFFIC, DUAL_V6]), named: false },
   { name: 'no baseline', rec: record([NO_TRAFFIC]), named: false },
   { name: 'IPv4-only baseline', rec: record([NO_TRAFFIC], [NO_TRAFFIC, V4_DEFAULT]), named: false },
+  { name: 'all-traffic IPv4 declared, where AWS adds ::/0 itself', rec: record([V4_DEFAULT], [V4_DEFAULT, V6_DEFAULT]), named: false },
   { name: 'no egress declared', rec: record(undefined, [V4_DEFAULT, V6_DEFAULT]), named: false },
   {
     name: 'a described ::/0 rule (accepted out of band, not the default)',

@@ -13,7 +13,10 @@ import {
 } from './common.js';
 import { narrowRouteDestinations } from './network-support.js';
 import { alignCidrSpellings } from './cidr-spelling.js';
-import { withoutLegacyIpv6DefaultEgress } from './security-group-default-egress.js';
+import {
+  withAwsAddedIpv6Egress,
+  withoutLegacyIpv6DefaultEgress,
+} from './security-group-default-egress.js';
 import {
   canonicalizeSgInlineRuleProtocols,
   canonicalizeSgRuleProtocol,
@@ -161,7 +164,8 @@ export async function canonicalizeDriftPair(
   }
   const alignedAws = alignCidrSpellings(resourceType, baseline, aws);
   if (resourceType === 'AWS::EC2::SecurityGroup') {
-    return { baseline: withoutLegacyIpv6DefaultEgress(baseline, properties), aws: alignedAws };
+    const kept = withoutLegacyIpv6DefaultEgress(baseline, properties);
+    return { baseline: withAwsAddedIpv6Egress(kept, alignedAws, properties), aws: alignedAws };
   }
   const key = 'Ipv6CidrBlock';
   if (resourceType === 'AWS::EC2::Subnet') {

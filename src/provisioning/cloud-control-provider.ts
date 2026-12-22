@@ -112,6 +112,7 @@ import {
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
+import { withAwsAddedIpv6Egress } from './providers/ec2/security-group-default-egress.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
   buildCodeDeployAliasClients,
@@ -754,7 +755,7 @@ export class CloudControlProvider implements ResourceProvider {
     return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
-  /** Canonicalize only the AWS side to the baseline's spelling; never rewrite the baseline. */
+  /** Respell only the AWS side; the baseline gains nothing but a rule AWS adds by itself. */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
@@ -762,6 +763,9 @@ export class CloudControlProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
+    if (resourceType === 'AWS::EC2::SecurityGroup') {
+      return { baseline: withAwsAddedIpv6Egress(baseline, aligned, properties), aws: aligned };
+    }
     if (resourceType !== 'AWS::EC2::Instance') return { baseline, aws: aligned };
     const io = {
       ec2: () => this.ec2ClientInCcRegion(resourceType, 'drift baseline', 'lookup'),
